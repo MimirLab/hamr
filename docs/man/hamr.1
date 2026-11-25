@@ -85,17 +85,21 @@ to request an installed treatment. Use
 .BI \-\-channel " NUMBER"
 to choose a source channel numbered from one.
 .TP
-.B "\-\-cast-analysis enhanced"
-Add to
+.B "\-\-cast-analysis enhanced, \-\-cast-analysis code"
+Full Cast uses a configured local model in
 .BR plan ,
 .BR queue ,
 or
 .B open
-with full casting after
+after
 .BR "hamr setup \-\-cast-analysis" .
-The local model reviews uncertain speakers. Each choice is tied to its source
-occurrence. Authored and manual assignments take precedence. Completed job
-analysis batches are reused on resume.
+Use
+.B enhanced
+to require local analysis or
+.B code
+to skip new model calls. The model reviews uncertain identities and speakers.
+Authored and manual assignments take precedence. Completed analysis batches
+are reused on resume.
 .TP
 .B "cast inspect, cast export"
 Inspect a saved book's character assignments and pinned references, or export

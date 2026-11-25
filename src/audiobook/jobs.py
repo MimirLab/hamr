@@ -35,7 +35,7 @@ def document(j):
 
 def create(store,source,voice=None,policy=None,output=None,aliases=None,label=None,parallel=1,*,
            context_reviewer=None,mastering_mode=mastering.DEFAULT,source_options=None,announce=False,
-           preview_sha=None,cast_analysis=False):
+           preview_sha=None,cast_analysis=None):
     from .intake import inspect_saved
 
     if mastering_mode not in mastering.MODES:
@@ -73,7 +73,8 @@ def create(store,source,voice=None,policy=None,output=None,aliases=None,label=No
                        'plan_sha256':key({'pending_import':sha})}
             j.update(source_selection=selection.json(),
                      intake={'state':'pending','policy':policy,'aliases':aliases,'context_reviewer':context_reviewer,
-                             **({'cast_analysis':'enhanced'} if cast_analysis else {})},
+                             **({'cast_analysis':'enhanced' if cast_analysis is True else cast_analysis}
+                                if cast_analysis else {})},
                      document=Document(source.stem,selection.route,sha,[]).json(),plan=pending)
             with store.lock():
                 store.save(j)
@@ -112,8 +113,8 @@ def finish_intake(store,jid):
     from .intake import inspect_saved
     from .installation import command
 
-    enhanced = store.get(jid).get('intake',{}).get('cast_analysis')=='enhanced'
-    pipeline = store.lock('pipeline') if enhanced else nullcontext()
+    cast_mode = store.get(jid).get('intake',{}).get('cast_analysis')
+    pipeline = store.lock('pipeline') if cast_mode else nullcontext()
     with store.lock('intake-'+jid), pipeline, store.lock():
         job = store.get(jid)
         intake = job.get('intake',{})
@@ -132,9 +133,9 @@ def finish_intake(store,jid):
             if not any(b.source.strip() and b.role not in ('cover','furniture') for b in doc.blocks) and not any(b.issue for b in doc.blocks):
                 raise Error('empty_document','The selected book has no narratable text.')
             policy = intake['policy']
-            if intake.get('cast_analysis')=='enhanced':
-                from .cast_analysis import enhanced_policy
-                policy = enhanced_policy(store,doc,policy,store.path(job)/'cast-analysis.json')
+            if cast_mode:
+                from .cast_analysis import prepare
+                policy = prepare(store,doc,policy,cast_mode,store.path(job)/'cast-analysis.json')
             job['intake'] = {'state':'complete','route':job['source_selection']['route']}
             job.update(status='queued',error=None)
             finalize_intake(store,job,doc,policy,intake['aliases'],intake['context_reviewer'])

@@ -146,7 +146,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern):
     return found
 
 
-def discover(document, initial_roles, reporting_rules):
+def discover(document, initial_roles, reporting_rules, identity=None):
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import policy, resolve_scene
     from .dialogue_identity import REVISION as identity_revision, bind_names, heading, viewpoints
@@ -238,6 +238,7 @@ def discover(document, initial_roles, reporting_rules):
                                     for item,first,last in locations
                                     if first<observed['reporting_end'] and observed['reporting_start']<last],
                                  'actor':' '.join(observed['actor'].split()),
+                                 'scene_mention':(observed['mention_start'],observed['mention_end']),
                                  'mention_start':observed['mention_start']-start,
                                  'mention_end':observed['mention_end']-start})
 
@@ -258,6 +259,20 @@ def discover(document, initial_roles, reporting_rules):
         label = evidence[0]['label']
         names.setdefault((label.casefold(),None),label)
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256)
+    identity_questions = []
+    approved = []
+    if identity is not None:
+        from .character_review import name_questions, resolve, viewpoint_questions
+
+        identity_questions = name_questions(names,reports,scenes,bindings,initial_roles)
+        identity_questions.extend(viewpoint_questions(scenes,reports,viewpoint_evidence,names))
+        approved = resolve(identity_questions,identity,bindings,roles,initial_roles,viewpoint_evidence)
+        for rows in viewpoint_evidence.values():
+            label = rows[0]['label']
+            binding = (label.casefold(),None)
+            if binding not in bindings:
+                added,_ = bind_names({binding:label},roles,document.source_sha256)
+                bindings.update(added)
     viewpoint_roles = {}
     explicit_names = {row['actor'].casefold() for row in observations}
     for frame,evidence in viewpoint_evidence.items():
@@ -356,6 +371,8 @@ def discover(document, initial_roles, reporting_rules):
                 span['reported_turns'] = list(dict.fromkeys(turns[item]['turn'] for item in span['reported_turns']))
     return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved,
             'viewpoints':viewpoint_roles,
+            'identity_questions':identity_questions,'identity_links':approved,
+            'frames_by_scene':frames_by_scene,
             'block_scenes':block_scenes,
             'identity_revision':identity_revision,
             'context_revision':policy()['revision'],

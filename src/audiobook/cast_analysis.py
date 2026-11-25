@@ -22,6 +22,34 @@ VIEWPOINT_GUIDANCE = (
 )
 
 
+def mode(store, policy, requested=None):
+    from .cast_setup import active
+
+    cast = (policy or {}).get('full_cast')
+    enabled = cast is True or isinstance(cast,dict)
+    if requested and not enabled:
+        raise Error('cast_required','Select --full-cast or --cast-file with a cast analysis mode.')
+    if requested=='code':
+        return None
+    if requested=='enhanced':
+        return requested
+    if enabled and not (isinstance(cast,dict) and 'analysis' in cast) and active(store):
+        return 'auto'
+    return None
+
+
+def prepare(store, doc, policy, mode, checkpoint=None):
+    try:
+        return enhanced_policy(store,doc,policy,checkpoint)
+    except Error as error:
+        if mode!='auto' or not error.code.startswith(('cast_analysis_','cast_cache_','local_text_')):
+            raise
+        cast = policy['full_cast']
+        config = dict(cast) if isinstance(cast,dict) else {}
+        return {**policy,'full_cast':{**config,'analysis_fallback':{'code':error.code,
+                'message':error.message,'action':error.action}}}
+
+
 def targets(analysis):
     """Identify uncertain occurrences with no overlap with source or user ownership."""
     from .full_cast import NARRATOR, authored_ownership
@@ -57,6 +85,19 @@ def targets(analysis):
                 yield {**fragment,'roles':sorted(roles),'proof':[
                     {**part,'sha256':digest(analysis.blocks[part['block']].source[
                         part['start']:part['end']].encode())} for part in parts]}
+
+
+def identity_results(receipt, source_sha256):
+    if not isinstance(receipt,dict) or 'identity' not in receipt:
+        return None
+    answers = receipt['identity']
+    if (receipt.get('revision')!=REVISION or receipt.get('source_sha256')!=source_sha256
+            or not isinstance(answers,dict)
+            or any(not isinstance(row,dict) or row.get('link') not in ('yes','no','unknown')
+                   for row in answers.values())
+            or receipt.get('sha256')!=key({name:value for name,value in receipt.items() if name!='sha256'})):
+        raise Error('cast_analysis_receipt','The saved identity review does not match this source and receipt revision.')
+    return answers
 
 
 def apply(analysis):
@@ -228,6 +269,7 @@ class Passages:
 def enhanced_policy(store,doc,policy,checkpoint=None):
     """Acquire a stage-scoped runtime, checkpoint replies, then release it before synthesis."""
     from .cast_setup import active, verified_recipe, verify_cache
+    from .character_review import read_question
     from .full_cast import Analysis
     from .local_text import ContextLimit, LocalTextRuntime
 
@@ -236,8 +278,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
         raise Error('cast_required','Select a full-cast reading to use enhanced analysis.')
     config = {} if specified is True else dict(specified)
     config.pop('analysis',None)
-    analysis = Analysis(doc,config)
-    pending = list(targets(analysis))
+    config.pop('analysis_fallback',None)
     binding = key([REVISION,doc.json(),config])
     saved = {}
     if checkpoint and checkpoint.is_file():
@@ -255,8 +296,13 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
         partial = saved.get('receipt',{})
         if partial.get('profile')!=profile:
             partial = {}
+        identity = partial.get('identity',{})
+        analysis = Analysis(doc,config,identity=identity)
+        questions = [row for row in analysis.discovery['identity_questions'] if row['id'] not in identity]
+        pending = list(targets(analysis))
         receipt = {'revision':REVISION,'source_sha256':doc.source_sha256,
-                   'profile':profile if pending else None,'decisions':partial.get('decisions',{}),
+                   'profile':profile if pending or questions else None,
+                   'identity':identity,'decisions':partial.get('decisions',{}),
                    'runs':partial.get('runs',[]),'oversized':partial.get('oversized',[]),
                    'execution':partial.get('execution')}
         def save(complete=False):
@@ -264,13 +310,29 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
                 writejson(checkpoint,{'binding':binding,'complete':complete,
                                       'sha256':key(receipt),'receipt':receipt})
         done = set(receipt['decisions'])|set(receipt['oversized'])
-        if any(row['id'] not in done for row in pending):
+        if questions or any(row['id'] not in done for row in pending):
             recipe,actual_profile = verified_recipe(store)
             receipt['profile'] = actual_profile
-            passages = Passages(analysis)
             with LocalTextRuntime(recipe,store.root/'runtime') as runtime:
                 verify_cache(runtime,recipe)
                 receipt['execution'] = {'placement':runtime.placement,'allocation':runtime.allocation}
+                if questions:
+                    # An incomplete checkpoint from before identity review
+                    # may contain answers against a different role roster.
+                    receipt.update(decisions={},runs=[],oversized=[])
+                    done.clear()
+                    for row in questions:
+                        try:
+                            link,observed = read_question(runtime,row)
+                        except ContextLimit:
+                            link,observed = 'unknown',None
+                        identity[row['id']] = {'kind':row['kind'],'link':link,'forms':row['pair'],
+                                               'evidence':row['evidence'],'observed':observed}
+                        save()
+                        fault('after_cast_identity')
+                    analysis = Analysis(doc,config,identity=identity)
+                    pending = list(targets(analysis))
+                passages = Passages(analysis)
 
                 def review(batch,padding):
                     completed = sum(row['id'] in done for row in batch)

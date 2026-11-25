@@ -91,7 +91,7 @@ def export_assignments(job):
 
 
 class Analysis:
-    def __init__(self, document, config):
+    def __init__(self, document, config, *, identity=None):
         if config is True:
             config = {}
         if not isinstance(config, dict):
@@ -109,6 +109,7 @@ class Analysis:
         self.performance_registry = loadjson(RULES_FILE)
         self.reporting_rules = attribution_rules(self.performance_registry,CONTEXT_VERSION,{})
         self.blocks = {block.id:block for block in document.blocks}
+        self.block_order = {block:index for index,block in enumerate(self.blocks)}
         supplied = config.get('roles', {})
         if not isinstance(supplied, dict):
             raise Error('cast_roles', 'Cast roles must map role IDs to voice or role settings.')
@@ -130,7 +131,10 @@ class Analysis:
         for span in spans:
             self.add_manual(span)
         from .dialogue_analysis import discover
-        self.discovery = discover(document,self.roles,self.reporting_rules)
+        from .cast_analysis import identity_results
+        if identity is None:
+            identity = identity_results(self.config.get('analysis'),document.source_sha256)
+        self.discovery = discover(document,self.roles,self.reporting_rules,identity)
         self.roles = self.discovery['roles']
         self.enhanced = None
         if config.get('analysis') is not None:
@@ -173,6 +177,13 @@ class Analysis:
         projection = SpanProjection(reading, spoken)
         boundaries = {0, len(spoken)}
         projected = []
+        scene = self.discovery['block_scenes'][block.id]
+        frame = self.discovery['frames_by_scene'][scene]
+        viewpoint = self.discovery['viewpoints'].get(frame)
+        reveal = None
+        if viewpoint and viewpoint['evidence'][0]['kind']=='local_viewpoint_address':
+            source = viewpoint['evidence'][0]['source']
+            reveal = (self.block_order[source['block']],source['end'])
         for span in spans:
             speaker = span.get('speaker', NARRATOR)
             if speaker not in self.roles:
@@ -194,8 +205,11 @@ class Analysis:
             part = {'block':block.id,'start':span['start'],'end':span['end']}
             discovered = next((row.get('turn') for row in self.discovery['spans'].get(block.id,[])
                                if row['start']==span['start'] and row['end']==span['end']),None)
+            unnamed = (reveal is not None and speaker==viewpoint['speaker']
+                       and (self.block_order[block.id],span['start'])<reveal)
             projected.append({'start':start, 'end':end, 'speaker':speaker, 'basis':span.get('basis', 'authored'),
                               'delivery':span.get('delivery'),
+                              'presentation_label':'Viewpoint speaker' if unnamed else None,
                               'reported_turns':span.get('reported_turns',[]),
                               'source':{**part,'turn':span.get('turn') or discovered or source_turn_id(self.document.source_sha256,[part]),
                                         'sha256':digest(block.source[span['start']:span['end']].encode())}})
@@ -224,6 +238,7 @@ class Analysis:
             rows.append({'start':start, 'end':end, 'speaker':speaker, 'kind':kind,
                          'evidence':[owner['source']] if owner else [], 'basis':owner['basis'] if owner else 'narration',
                          'delivery':delivery,
+                         'presentation_label':owner.get('presentation_label') if owner else None,
                          'reported_turns':owner.get('reported_turns',[]) if owner else []})
         self.projected[block.id] = rows
 
@@ -319,6 +334,7 @@ class Analysis:
                         runs[-1]['kind'] = 'narration'
                 else:
                     runs.append({'start':start, 'end':end, 'speaker':speaker, 'delivery':delivery,'kind':kind,
+                                 'presentation_label':owner.get('presentation_label') if owner else None,
                                  'reported_turns':reported,'entry':edge,'exit':edge,
                                  'evidence':list(owner['evidence']) if owner else []})
             emitted = []
@@ -328,7 +344,8 @@ class Analysis:
                 if not spoken:
                     continue
                 speaker = run['speaker']
-                cast = {'speaker':speaker, 'label':self.roles[speaker]['label'], 'evidence':run['evidence'],'kind':run['kind']}
+                cast = {'speaker':speaker, 'label':run['presentation_label'] or self.roles[speaker]['label'],
+                        'evidence':run['evidence'],'kind':run['kind']}
                 a = run['start'] + len(raw) - len(raw.lstrip())
                 b = run['start'] + len(raw.rstrip())
                 reading = to_reading.span(a, b) if to_reading else (a, b)
@@ -364,6 +381,8 @@ class Analysis:
                 **({'analysis':self.enhanced} if self.enhanced is not None else {}),
                 'context_revision':self.discovery['context_revision'],
                 'identity_revision':self.discovery['identity_revision'],
+                **({'identity_links':self.discovery['identity_links']} if self.discovery['identity_links'] else {}),
+                **({'analysis_fallback':self.config['analysis_fallback']} if 'analysis_fallback' in self.config else {}),
                 'viewpoints':self.discovery['viewpoints'],
                 'source_sha256':self.document.source_sha256,
                 'roles':[self.roles[role] for role in sorted(self.roles)], 'fallbacks':self.fallbacks,

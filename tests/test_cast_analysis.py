@@ -47,8 +47,10 @@ def local_model(monkeypatch):
         def decide(self,messages,schema,limit):
             payload = json.loads(messages[1]['content'])
             events.append(payload)
+            if 'question' in payload:
+                return {'link':'yes'},{'preflight_tokens':82}
             picks = {role['name']:slot for slot,role in payload['roles'].items()}
-            return {slot:picks[name] for slot,name in zip(payload['requested'],('Mira','Jon'))},{'preflight_tokens':125}
+            return {slot:picks.get(name,'unknown') for slot,name in zip(payload['requested'],('Mira','Jon'))},{'preflight_tokens':125}
 
     monkeypatch.setattr(local_text,'LocalTextRuntime',Model)
     return events
@@ -60,10 +62,10 @@ def actor_rows(result,text):
 
 def test_plan_routes_identical_quotes_by_source_and_preserves_confirmed_actors(source,tmp_path,local_model,capsys):
     arguments = ['--home',str(tmp_path/'store'),'plan',str(source),'--full-cast','--offline','--json']
-    assert cli.main(arguments)==0
+    assert cli.main([*arguments,'--cast-analysis','code'])==0
     baseline = json.loads(capsys.readouterr().out)
     assert not local_model
-    assert cli.main([*arguments,'--cast-analysis','enhanced'])==0
+    assert cli.main(arguments)==0
     enhanced = json.loads(capsys.readouterr().out)
     assert actor_rows(enhanced,'“Are you ready?”')==actor_rows(baseline,'“Are you ready?”')==['Mira','Jon']
     assert actor_rows(enhanced,'“Yes.”')==['Mira','Jon']
@@ -72,6 +74,50 @@ def test_plan_routes_identical_quotes_by_source_and_preserves_confirmed_actors(s
     assert len(local_model[1]['requested'])==len(local_model[1]['fixed'])==2
     assert len(enhanced['full_cast']['analysis']['applied'])==2
     assert 'full_cast' not in enhanced['decisions'][0]['section_policy']
+
+
+def test_automatic_identity_review_keeps_alias_and_viewpoint_source_bound(tmp_path,local_model,capsys):
+    source = tmp_path/'story.txt'
+    source.write_text(
+        'I stood by the window and watched the clouds.\n\n'
+        '“May I come inside?” I said.\n\n'
+        '“Of course, Bea,” Gray answered.\n\n'
+        '“Honestly, take your time,” Edward Gray replied.\n\n'
+        '“I thought you had gone,” I said.\n\n'
+        'A gust shook the shutters.\n\n“Now the clouds are gone.”',encoding='utf-8')
+    assert cli.main(['--home',str(tmp_path/'store'),'plan',str(source),'--full-cast','--offline','--json'])==0
+    result = json.loads(capsys.readouterr().out)
+    links = result['full_cast']['identity_links']
+    assert {row['kind'] for row in links}=={'alias','viewpoint'}
+    roles = result['full_cast']['roles']
+    gray = next(row for row in roles if row['label']=='Gray')
+    assert set(gray['aliases'])=={'Gray','Edward Gray'}
+    assert sorted(row['label'] for row in roles)==['Bea','Gray','Narrator']
+    cast = [u['cast'] for u in result['utterances'] if u['text'] in ('“May I come inside?”','“I thought you had gone,”')]
+    assert [row['label'] for row in cast]==['Viewpoint speaker','Bea']
+    assert cast[0]['speaker']==cast[1]['speaker']
+    assert {name for call in local_model if isinstance(call,dict) for name in call.get('names',[])}=={
+        'Gray','Edward Gray','Bea'}
+    assert local_model.count('started')==local_model.count('closed')==1
+    assert any(isinstance(call,dict) and 'requested' in call for call in local_model)
+
+
+def test_automatic_mode_reports_fallback_and_explicit_mode_requires_runtime(source,tmp_path,local_model,
+                                                                             monkeypatch,capsys):
+    from audiobook.core import Error
+
+    def unavailable(store):
+        raise Error('cast_analysis_fit','This model needs more memory.')
+
+    monkeypatch.setattr(cast_setup,'verified_recipe',unavailable)
+    arguments = ['--home',str(tmp_path/'store'),'plan',str(source),'--full-cast','--json']
+    assert cli.main(arguments)==0
+    result = json.loads(capsys.readouterr().out)
+    assert result['full_cast']['analysis_fallback']['code']=='cast_analysis_fit'
+    assert actor_rows(result,'“Are you ready?”')==['Mira','Jon']
+    assert cli.main([*arguments,'--cast-analysis','enhanced'])==2
+    assert json.loads(capsys.readouterr().out)['error']['code']=='cast_analysis_fit'
+    assert not local_model
 
 
 def test_queue_resumes_committed_analysis_without_loading_the_model_again(source,tmp_path,local_model,monkeypatch):

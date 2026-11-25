@@ -76,8 +76,8 @@ Set `palette` in the cast recipe to limit automatic choices for unassigned roles
 ```sh
 hamr doctor
 hamr setup --cast-analysis
-hamr plan "My book.epub" --full-cast --cast-analysis enhanced --json
-hamr open "My book.epub" --full-cast --cast-analysis enhanced --voice cast:nigel-thornberry
+hamr plan "My book.epub" --full-cast --json
+hamr open "My book.epub" --full-cast --voice cast:nigel-thornberry
 ```
 
 Setup considers the pinned Ternary Bonsai 2 profiles that fit the current host. It checks the selected device, complete context and attribution of two identical lines before saving the runtime recipe. This check qualifies installation and execution. Broader editorial accuracy is measured separately.
@@ -86,7 +86,9 @@ Linux can use an eligible AMD ROCm device, Vulkan or CPU. When a matched casting
 
 Use `hamr doctor --json` to see each fitting profile, its cache format, memory estimate and download size. Setup accepts `--cast-profile PROFILE` for an exact choice and `--cast-context TOKENS` for a required context. Ordinary decoding is the automatic choice while DFlash2 quality and speed are being qualified across workloads. Explicit DFlash2 profiles use their trained matching head and check that the runtime actually verified draft tokens.
 
-Enhanced analysis considers unattributed and weakly attributed quotations. It reads nearby source text and selects a role Hamr has already discovered. Authored and manual assignments take precedence. Every accepted choice records its exact quote and source window. The job saves completed analysis batches for `hamr resume JOB` and releases the text model before rendering. Use `hamr cast inspect JOB --json` to inspect applied choices and unresolved results.
+Full Cast uses the configured local model for uncertain identities and dialogue. Hamr asks about name forms found in the book and records exact evidence for accepted links. First-person lines keep their actor, with the listener-facing name shown from its source reveal. Authored and manual assignments take precedence. The job saves completed analysis batches for `hamr resume JOB` and releases the text model before rendering.
+
+Without a usable local model, Full Cast uses source rules. Use `--cast-analysis enhanced` to require the model or `--cast-analysis code` to skip new model calls. Use `hamr cast inspect JOB --json` to inspect applied choices, unresolved results and any model fallback.
 
 ## For the curious
 
