@@ -299,3 +299,32 @@ def test_recognizer_surname_spelling_does_not_hide_changed_values_or_names():
     assert 'negation' in critical('Reed did not go.','Reid did go.')
     assert comparison_tokens('Reed')!=comparison_tokens('Read')
     assert comparison_tokens('Mara Reed')!=comparison_tokens('Model Read')
+
+
+def test_automatic_named_speakers_and_vocative_through_the_planner():
+    text='“Ben, listen,” Alice said, “before you touch the wire.”'
+    document=Document('The wire','text','snapshot',[Block('line',text,{})])
+    result=plan(document,{'full_cast':{}})
+    assert [(u['text'],u['cast']['label']) for u in result['utterances']]==[
+        ('“Ben, listen,”','Alice'),('Alice said,','Narrator'),('“before you touch the wire.”','Alice')]
+    assert {r['label'] for r in result['full_cast']['roles']}=={'Narrator','Alice'}
+
+
+def test_two_speakers_in_one_paragraph_use_separate_reporting_mentions():
+    source='“Stop,” said Mira. The signal changed. Jon shouted, “Go!”'
+    document=Document('Signals','text','snapshot',[Block('line',source,{})])
+    result=plan(document,{'full_cast':{}})
+    quotes=[u for u in result['utterances'] if u['cast']['speaker']!='narrator']
+    assert [(u['text'],u['cast']['label']) for u in quotes]==[('“Stop,”','Mira'),('“Go!”','Jon')]
+    assert ' '.join(u['text'] for u in result['utterances'])==source
+
+
+def test_continuing_dialogue_crosses_real_text_paragraphs_before_chapter_selection(tmp_path):
+    path=tmp_path/'conversation.txt'
+    path.write_text('Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.')
+    document=inspect_source(path)
+    result=plan(document,{'full_cast':{}})
+    spoken=[(u['text'],u['cast']['label']) for u in result['utterances']]
+    assert any('First, the road was empty.' in text and actor=='Anna' for text,actor in spoken)
+    assert any('Then the rain came.' in text and actor=='Anna' for text,actor in spoken)
+    assert any('Ben shut the window.' in text and actor=='Narrator' for text,actor in spoken)

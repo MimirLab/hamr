@@ -629,7 +629,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                  passages=source_passages,formula_blocks=formula_blocks)
     if casting:
         from .full_cast import annotate_performance
+        from .cadence import annotate as annotate_cadence
         annotate_performance(result,doc)
+        annotate_cadence(result)
         result['schema_version'] = 2
         result['full_cast'] = casting.report()
     if intake:=doc.metadata.get('intake'):

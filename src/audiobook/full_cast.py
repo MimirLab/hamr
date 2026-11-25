@@ -6,7 +6,7 @@ from .core import Error, digest, key, loadjson
 from .source_projection import SpanProjection
 
 
-REVISION = 'full-cast-1'
+REVISION = 'full-cast-2'
 NARRATOR = 'narrator'
 
 
@@ -88,6 +88,9 @@ class Analysis:
             raise Error('cast_spans', 'Manual cast spans must be a JSON array.')
         for span in spans:
             self.add_manual(span)
+        from .dialogue_analysis import discover
+        self.discovery = discover(document,self.roles,self.reporting_rules)
+        self.roles = self.discovery['roles']
         from .cast import characters
 
         palette = config.get('palette')
@@ -120,7 +123,7 @@ class Analysis:
 
     def prepare(self, block, spoken, *, reading=None, audit=None):
         """Project ownership after all source and pronunciation changes finish."""
-        spans = self.known_attribution(block)
+        spans = [*self.discovery['spans'].get(block.id,[]),*self.known_attribution(block)]
         if owner := block.locator.get('speech_owner'):
             spans.append({'start':0, 'end':len(block.source), **owner})
         for span in block.locator.get('inline_semantics', []):
@@ -164,7 +167,12 @@ class Analysis:
         ordered = sorted(boundaries)
         for start, end in zip(ordered, ordered[1:]):
             owner = next((span for span in reversed(projected) if span['start'] <= start and end <= span['end']), None)
-            rows.append({'start':start, 'end':end, 'speaker':owner['speaker'] if owner else NARRATOR,
+            speaker = owner['speaker'] if owner else NARRATOR
+            basis = owner['basis'] if owner else 'narration'
+            kind = ('dialogue' if speaker!=NARRATOR else 'speaker_label' if basis=='tei_speaker'
+                    else 'reporting_clause' if basis=='reporting_clause' else block.role if block.role!='body'
+                    else 'narration')
+            rows.append({'start':start, 'end':end, 'speaker':speaker, 'kind':kind,
                          'evidence':[owner['source']] if owner else [], 'basis':owner['basis'] if owner else 'narration',
                          'delivery':owner.get('delivery') if owner else None})
         self.projected[block.id] = rows
@@ -185,10 +193,18 @@ class Analysis:
             name.casefold() for name in [role['label'],*role.get('aliases',[])]}]
         if len(candidates) != 1:
             return []
-        return [{'start':match.start(field),'end':match.end(field),'speaker':candidates[0],
+        spans = [{'start':match.start(field),'end':match.end(field),'speaker':candidates[0],
                  'basis':'explicit_reporting_clause','delivery':recipes.get(match['verb'])}
                 for field in ('quote','continuation')
                 if match.groupdict().get(field)]
+        cursor = 0
+        for span in list(spans):
+            if block.source[cursor:span['start']].strip():
+                spans.append({'start':cursor,'end':span['start'],'speaker':NARRATOR,'basis':'reporting_clause'})
+            cursor = span['end']
+        if block.source[cursor:].strip():
+            spans.append({'start':cursor,'end':len(block.source),'speaker':NARRATOR,'basis':'reporting_clause'})
+        return spans
 
     def split(self, joined, fragments, source_ids, pieces):
         """Walk all planned tokens once so repeated dialogue retains its occurrence."""
@@ -229,11 +245,12 @@ class Analysis:
                 owner = next((span for span in scoped if span['start'] <= start and end <= span['end']), None)
                 speaker = owner['speaker'] if owner else NARRATOR
                 delivery = owner.get('delivery') if owner else None
-                if runs and (runs[-1]['speaker'],runs[-1]['delivery']) == (speaker,delivery):
+                kind = owner['kind'] if owner else 'narration'
+                if runs and (runs[-1]['speaker'],runs[-1]['delivery'],runs[-1]['kind']) == (speaker,delivery,kind):
                     runs[-1]['end'] = end
                     runs[-1]['evidence'].extend(owner['evidence'] if owner else [])
                 else:
-                    runs.append({'start':start, 'end':end, 'speaker':speaker, 'delivery':delivery,
+                    runs.append({'start':start, 'end':end, 'speaker':speaker, 'delivery':delivery,'kind':kind,
                                  'evidence':list(owner['evidence']) if owner else []})
             emitted = []
             for run in runs:
@@ -241,7 +258,7 @@ class Analysis:
                 if not spoken:
                     continue
                 speaker = run['speaker']
-                cast = {'speaker':speaker, 'label':self.roles[speaker]['label'], 'evidence':run['evidence']}
+                cast = {'speaker':speaker, 'label':self.roles[speaker]['label'], 'evidence':run['evidence'],'kind':run['kind']}
                 if run['delivery']:
                     cast['delivery'] = run['delivery']
                 cast['occurrence'] = key([source_ids, first + run['start'], last, speaker])[:24]
@@ -253,7 +270,8 @@ class Analysis:
     def report(self):
         return {'schema_version':1, 'revision':REVISION,
                 'source_sha256':self.document.source_sha256,
-                'roles':[self.roles[role] for role in sorted(self.roles)], 'fallbacks':self.fallbacks}
+                'roles':[self.roles[role] for role in sorted(self.roles)], 'fallbacks':self.fallbacks,
+                'mentions':self.discovery['mentions'],'unresolved':self.discovery['unresolved']}
 
 
 def annotate_performance(plan, document):

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "revision": "cast-cadence-1",
+  "targets_ms": {
+    "speaker_label": 350,
+    "reporting_clause": 220,
+    "dialogue_to_narration": 450,
+    "narration_to_dialogue": 400,
+    "dialogue_exchange": 320,
+    "question_response": 360,
+    "hesitation": 650,
+    "interruption": 60,
+    "short_chapter": 800
+  },
+  "short_chapter_words": 80
+}

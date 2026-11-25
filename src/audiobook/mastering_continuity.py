@@ -108,15 +108,21 @@ def cast_boundaries(units, receipts, levels, observations):
     for index,(left,right) in enumerate(zip(units,units[1:])):
         pause = left['pause_samples']
         same_chapter = (left['chapter'],left.get('chapter_id'))==(right['chapter'],right.get('chapter_id'))
-        if not same_chapter or pause not in (960,1200,4320,7200,8400):
+        cadence = left.get('cadence')
+        if cadence is None and (not same_chapter or pause not in (960,1200,4320,7200,8400)):
             continue
         actor_change = levels[index].get('voice_identity')!=levels[index+1].get('voice_identity')
-        target = min(pause,4320) if actor_change else pause
+        if cadence is not None:
+            target = cadence['target_samples']
+        else:
+            target = min(pause,4320) if actor_change else pause
         quiet = effective_edges[index][1]+effective_edges[index+1][0]
         revised = max(0,target-quiet)
         if revised!=pause:
             edits.setdefault(left['id'],{}).update(pause_samples=revised,planned_pause_samples=pause,
                                                    target_pause_samples=target,existing_quiet_samples=quiet)
+            if cadence:
+                edits[left['id']]['cadence_kind'] = cadence['kind']
     return edits
 
 

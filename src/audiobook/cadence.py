@@ -1,0 +1,57 @@
+"""Compile story boundaries into pause intent before acoustic assembly."""
+
+from collections import Counter
+from pathlib import Path
+import re
+
+from .core import Error, RATE, key, loadjson
+
+
+RULES = Path(__file__).with_name('cast_cadence.json')
+
+
+def annotate(plan):
+    registry = loadjson(RULES)
+    configured = plan['policy'].get('full_cast', {})
+    overrides = configured.get('cadence', {}) if isinstance(configured,dict) else {}
+    if not isinstance(overrides,dict) or overrides.keys()-registry['targets_ms'].keys():
+        raise Error('cast_cadence','Cadence settings must map known transition kinds to milliseconds.')
+    if any(type(value) is not int or not 0<=value<=5000 for value in overrides.values()):
+        raise Error('cast_cadence','Pause targets must be integer milliseconds between zero and 5000.')
+    targets = {**registry['targets_ms'],**overrides}
+    units = plan['utterances']
+    pause_blocks = {row['block'] for row in plan['decisions'] if row['action']=='pause'}
+    words = Counter()
+    for unit in units:
+        words[unit.get('chapter_id') or unit['chapter']] += len(unit['text'].split())
+    for left,right in zip(units,units[1:]):
+        first = left.get('chapter_id') or left['chapter']
+        second = right.get('chapter_id') or right['chapter']
+        before,after = left['cast']['kind'],right['cast']['kind']
+        target = left['pause_samples']
+        if first!=second:
+            kind = 'short_chapter' if words[first]<=registry['short_chapter_words'] else 'chapter'
+        elif target>=12000 and pause_blocks.intersection(left['sources']):
+            kind = 'scene_break'
+        elif before=='heading':
+            kind = 'heading'
+        elif before=='speaker_label':
+            kind = 'speaker_label'
+        elif before=='dialogue' and re.search(r'(?:…|\.{3})[”\"\']?$',left['text']):
+            kind = 'hesitation'
+        elif before=='dialogue' and after=='dialogue' and re.search(r'—[”\"\']?$',left['text']):
+            kind = 'interruption'
+        elif 'reporting_clause' in (before,after):
+            kind = 'reporting_clause'
+        elif before=='dialogue' and after!='dialogue':
+            kind = 'dialogue_to_narration'
+        elif before!='dialogue' and after=='dialogue':
+            kind = 'narration_to_dialogue'
+        elif before==after=='dialogue':
+            kind = 'question_response' if re.search(r'\?[”\"\']?$',left['text']) else 'dialogue_exchange'
+        else:
+            kind = 'paragraph'
+        if kind in targets:
+            target = round(targets[kind]*RATE/1000)
+        left['cadence'] = {'revision':registry['revision'],'kind':kind,'target_samples':target,
+                           'registry_sha256':key(registry),'source_blocks':list(dict.fromkeys(left['sources']+right['sources']))}

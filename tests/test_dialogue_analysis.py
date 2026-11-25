@@ -1,0 +1,61 @@
+from audiobook.dialogue_analysis import quotations
+
+
+def outer(text):
+    return [text[quote.start:quote.end] for quote in quotations(text).quotations if quote.depth == 0]
+
+
+def test_quote_ranges_are_unicode_code_points_and_keep_repeated_occurrences():
+    source = '🌊 “Yes.” Ada stopped. “Yes.”'
+    scan = quotations(source)
+    assert not scan.unresolved
+    assert [(quote.start,quote.end) for quote in scan.quotations] == [(2,8),(22,28)]
+    assert outer(source)==['“Yes.”','“Yes.”']
+
+
+def test_nested_reenactment_retains_the_outer_turn_and_its_parent_relationship():
+    source = '“When Ben said ‘go,’ I went,” Anna said.'
+    scan = quotations(source)
+    parent,child = scan.quotations
+    assert source[parent.start:parent.end]=='“When Ben said ‘go,’ I went,”'
+    assert source[child.start:child.end]=='‘go,’'
+    assert parent.depth==0 and child.depth==1 and child.parent_start==parent.start
+
+
+def test_continuing_curly_paragraphs_share_one_source_turn():
+    source = 'Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.'
+    scan = quotations(source)
+    quote, = scan.quotations
+    assert not scan.unresolved
+    assert quote.continued_at==(source.index('“Then'),)
+    assert source[quote.start:quote.end]=='“First, the road was empty.\n\n“Then the rain came.”'
+
+
+def test_apostrophes_in_words_and_measurement_marks_do_not_open_dialogue():
+    source = 'She couldn’t move the 12" pipe. O\'Brien said, "Don\'t touch it."'
+    assert outer(source)==['"Don\'t touch it."']
+    assert not quotations(source).unresolved
+
+
+def test_escaped_literal_quotes_and_nested_straight_quotes():
+    source = 'The string \\"literal\\" stays outside. “He said "Go!" today.”'
+    assert outer(source)==['“He said "Go!" today.”']
+
+
+def test_mixed_ocr_delimiters_record_the_original_spelling():
+    source = 'Iona said: “The ﬀerry is late." The fog hid the pier.'
+    quote, = quotations(source).quotations
+    assert source[quote.start:quote.end]=='“The ﬀerry is late."'
+    assert quote.mixed_delimiters
+
+
+def test_titles_and_terms_are_observations_awaiting_speech_evidence():
+    source = 'The term “latent heat” appears in “An Introduction to Thermodynamics.”'
+    assert outer(source)==['“latent heat”','“An Introduction to Thermodynamics.”']
+
+
+def test_unclosed_text_is_reported_without_inventing_a_closing_boundary():
+    source = 'Anna said, “Keep going.'
+    scan = quotations(source)
+    assert scan.quotations==[]
+    assert scan.unresolved==[{'start':source.index('“'),'end':len(source),'reason':'unclosed_quotation'}]
