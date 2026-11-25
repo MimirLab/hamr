@@ -10,7 +10,7 @@ import time
 import zipfile
 
 from .backend import acquire, remaining_bytes, runtime_tree, verified_runtime
-from .cast_profiles import DEFAULT_CONTEXT, asset_path, candidates, files
+from .cast_profiles import DEFAULT_CONTEXT, asset_path, candidates, files, fit, route_fingerprint
 from .core import Error, filehash, key, loadjson, writejson
 from .hardware import GIB, inspect_host
 from .installation import command
@@ -69,6 +69,51 @@ def installed_assets(store,record,row):
     except (KeyError,ValueError,TypeError,OSError):
         return False
     return True
+
+
+def verified_recipe(store):
+    """Check the recorded recipe, current device budget and pinned bytes before use."""
+    install = command(store.root,'setup','--cast-analysis')
+    record = active(store)
+    if record is None:
+        raise Error('cast_analysis_setup','Enhanced cast analysis needs a verified local text model.',install)
+    saved = record['identity']
+    context = saved.get('context')
+    if type(context) is not int or not 0<context<=262144:
+        raise Error('cast_analysis_setup','The saved cast analysis context could not be verified.',install)
+    host = inspect_host()
+    row = next((item for item in candidates(store,host,context) if identity(item)==saved),None)
+    if row is None or not installed_assets(store,record,row):
+        raise Error('cast_analysis_changed','The device, profile or installed files no longer match cast setup.',install)
+    gpu = None if row['backend']=='cpu' else next((device for device in host['gpus']
+        if route_fingerprint(host,device,row['backend'])==row['host_fingerprint']),None)
+    if row['backend']!='cpu' and gpu is None:
+        raise Error('cast_analysis_changed','The configured cast analysis device is unavailable.',install)
+    if reason:=fit(host,gpu,row['memory']):
+        raise Error('cast_analysis_fit',reason,command(store.root,'doctor'))
+    recipe = record['recipe']
+    archive_directory = asset_path(store,row['runtime']).parent
+    executable = Path(recipe['executable'])
+    try:
+        tree = archive_directory / executable.relative_to(archive_directory).parts[0]
+        if (any(folder.is_symlink() or folder.is_junction()
+                 for folder in (tree,archive_directory,archive_directory.parent))
+                or not tree.is_dir() or not executable.resolve().is_relative_to(tree)
+                or key(runtime_tree(tree))!=record['runtime_tree_sha256']):
+            raise ValueError('runtime')
+        targets = {field:asset_path(store,row[pin]) if row[pin] else None
+                   for field,pin in (('model','target'),('draft','draft'))}
+        for field,pin in (('model','target'),('draft','draft')):
+            if (path:=targets[field]) and (
+                path.parent.is_symlink() or path.parent.is_junction() or filehash(path)!=row[pin]['sha256']
+            ):
+                raise ValueError(field)
+        device = None if row['backend']=='cpu' else record['measurement']['placement']['device']
+        result = LocalTextRecipe(executable,targets['model'],context,row['cache_key'],row['cache_value'],
+                                 row['threads'],device,row['pci_bus'],targets['draft'])
+    except (OSError,KeyError,IndexError,ValueError,TypeError) as error:
+        raise Error('cast_analysis_integrity','A cast analysis model or runtime failed its pinned integrity check.',install) from error
+    return result, saved
 
 
 def advise(store,host,context=DEFAULT_CONTEXT):
@@ -158,6 +203,18 @@ def device_name(row,executable):
     raise Error('cast_device','The pinned runtime did not unambiguously match the selected hardware device.')
 
 
+def verify_cache(runtime,recipe):
+    allocation = runtime.allocation
+    modes = [(entry['key'],entry['value']) for entry in allocation['cache'] if entry['key']!='none']
+    modes.extend((entry['key'],entry['value']) for entry in allocation['structured_cache']
+                 if entry['layers']>0 and entry['storage_mib']>0)
+    if not modes or modes[0]!=(recipe.cache_key,recipe.cache_value):
+        raise Error('cast_cache_unverified','The runtime did not verify the selected target cache format.')
+    expected = recipe.draft_cache_key,recipe.draft_cache_value
+    if recipe.draft and (len(modes)<2 or any(mode!=expected for mode in modes[1:])):
+        raise Error('cast_cache_unverified','The runtime did not verify the selected draft cache format.')
+
+
 def configure(store,row,cache,progress):
     pending = [(artifact,owned_asset_directory(store,artifact)) for artifact in files(row)]
     need = sum(remaining_bytes(artifact['url'],path,artifact['sha256'],artifact['bytes'])
@@ -181,15 +238,9 @@ def configure(store,row,cache,progress):
     start = time.monotonic()
     with LocalTextRuntime(recipe,store.root/'runtime') as runtime:
         opened = time.monotonic()
+        verify_cache(runtime,recipe)
         result,probe = runtime.decide(CONTROL,SCHEMA,40)
         finished = time.monotonic()
-        cache_modes = [(entry['key'],entry['value']) for entry in runtime.allocation['cache'] if entry['key']!='none']
-        cache_modes.extend((entry['key'],entry['value']) for entry in runtime.allocation['structured_cache']
-                           if entry['layers']>0 and entry['storage_mib']>0)
-        if not cache_modes or cache_modes[0]!=(row['cache_key'],row['cache_value']):
-            raise Error('cast_cache_unverified','The runtime did not verify the selected target cache format.')
-        if row['draft'] and (len(cache_modes)<2 or any(mode!=('f16','f16') for mode in cache_modes[1:])):
-            raise Error('cast_cache_unverified','The runtime did not verify the selected draft cache format.')
         if result!=EXPECTED or (row['draft'] and not probe['timings'].get('draft_n_accepted')):
             raise Error('cast_control','The local runtime did not pass the repeated-line casting control.')
         rss = process_peak_rss(runtime.process.pid)

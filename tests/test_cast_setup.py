@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from audiobook import cast_profiles, cast_setup, cli, hardware
-from audiobook.core import Error, Store, key, writejson
+from audiobook.core import Error, Store, digest, key, writejson
 from audiobook.local_text import buffer_report
 
 
@@ -108,6 +108,36 @@ def test_automatic_setup_records_rejected_profile_before_activating_next(tmp_pat
     result = cast_setup.provision(store,None)
     assert result['rejected'][0]['profile']=='first'
     assert cast_setup.active(store)['identity']['profile']=='next'
+
+
+def test_verified_recipe_rejects_same_size_replaced_assets(tmp_path,monkeypatch):
+    store = Store(tmp_path/'state')
+    host = cpu_host(4*hardware.GIB)
+    monkeypatch.setattr(cast_setup,'inspect_host',lambda:host)
+    target = {'sha256':digest(b'gguf'), 'bytes':4, 'path':'model.gguf'}
+    archive = {'sha256':'b'*64,'path':'runtime.tar.gz'}
+    row = {'profile':'test-cpu','model_revision':'test','backend':'cpu','device':None,'pci_bus':None,
+           'host_fingerprint':'host','context':2048,'cache_key':'f16','cache_value':'f16',
+           'decoding':'ordinary','threads':4,'runtime':archive,'target':target,'draft':None,
+           'memory':{'estimated_host_bytes':32,'estimated_device_bytes':0}}
+    monkeypatch.setattr(cast_setup,'candidates',lambda *args:[row])
+    model = cast_setup.owned_asset_directory(store,target)
+    model.write_bytes(b'gguf')
+    root = cast_setup.owned_asset_directory(store,archive).parent
+    tree = root/'runtime'
+    tree.mkdir()
+    executable = tree/'llama-server'
+    executable.write_bytes(b'executable')
+    record = {'identity':cast_setup.identity(row),
+              'recipe':{'executable':str(executable),'model':str(model),'draft':None},
+              'runtime_tree_sha256':key(cast_setup.runtime_tree(tree))}
+    writejson(store.root/cast_setup.SETTINGS,{'schema_version':1,'qualification':record,'fingerprint':key(record)})
+    recipe, _ = cast_setup.verified_recipe(store)
+    assert recipe.model==model and recipe.executable==executable
+    model.write_bytes(b'bad!')
+    with pytest.raises(Error) as corrupted:
+        cast_setup.verified_recipe(store)
+    assert corrupted.value.code=='cast_analysis_integrity'
 
 
 def test_qualification_reports_structured_kvarn_body_and_tail():

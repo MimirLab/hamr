@@ -71,11 +71,13 @@ A voice change regenerates that role's affected requests. Other checked recordin
 
 Set `palette` in the cast recipe to limit automatic choices for unassigned roles. If the palette is small, Hamr prioritizes distinct voices for characters whose dialogue occurs near each other. An empty palette lets remaining roles use the narrator’s voice. Hamr keeps explicit choices and reports nearby dialogue that shares a conditioning reference under `voice_allocation` in `hamr cast inspect JOB --json`.
 
-### Check the optional local analysis runtime
+### Review uncertain speakers locally
 
 ```sh
 hamr doctor
 hamr setup --cast-analysis
+hamr plan "My book.epub" --full-cast --cast-analysis enhanced --json
+hamr open "My book.epub" --full-cast --cast-analysis enhanced --voice cast:nigel-thornberry
 ```
 
 Setup considers the pinned Ternary Bonsai 2 profiles that fit the current host. It checks the selected device, complete context and attribution of two identical lines before saving the runtime recipe. This check qualifies installation and execution. Broader editorial accuracy is measured separately.
@@ -83,6 +85,8 @@ Setup considers the pinned Ternary Bonsai 2 profiles that fit the current host. 
 Linux can use an eligible AMD ROCm device, Vulkan or CPU. When a matched casting comparison covers the detected hardware and context, `doctor` explains which backend it favors and why.
 
 Use `hamr doctor --json` to see each fitting profile, its cache format, memory estimate and download size. Setup accepts `--cast-profile PROFILE` for an exact choice and `--cast-context TOKENS` for a required context. Ordinary decoding is the automatic choice while DFlash2 quality and speed are being qualified across workloads. Explicit DFlash2 profiles use their trained matching head and check that the runtime actually verified draft tokens.
+
+Enhanced analysis considers unattributed and weakly attributed quotations. It reads nearby source text and selects a role Hamr has already discovered. Authored and manual assignments take precedence. Every accepted choice records its exact quote and source window. The job saves completed analysis batches for `hamr resume JOB` and releases the text model before rendering. Use `hamr cast inspect JOB --json` to inspect applied choices and unresolved results.
 
 ## For the curious
 

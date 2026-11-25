@@ -311,9 +311,12 @@ def discover(document, initial_roles, reporting_rules):
                 attribute(fragment,best['speaker'],'contextual_speaker',observed)
     for turn,observed in reports.items():
         if turns[turn]['speaker'] is None:
+            fragment = turns[turn]
+            fragment.update(delivery=recipes.get(observed['verb']),
+                            reporting_parts=observed['reporting_parts'])
             alternatives = ambiguous_names.get(observed['actor'].casefold())
             if alternatives:
-                turns[turn]['ambiguous_name'] = alternatives
+                fragment['ambiguous_name'] = alternatives
             unresolved.extend({**part,'reason':'unresolved_reporting_mention','mention':observed['actor']}
                               for part in observed['parts'])
     for viewpoint in viewpoint_roles.values():

@@ -35,7 +35,7 @@ def document(j):
 
 def create(store,source,voice=None,policy=None,output=None,aliases=None,label=None,parallel=1,*,
            context_reviewer=None,mastering_mode=mastering.DEFAULT,source_options=None,announce=False,
-           preview_sha=None):
+           preview_sha=None,cast_analysis=False):
     from .intake import inspect_saved
 
     if mastering_mode not in mastering.MODES:
@@ -67,12 +67,13 @@ def create(store,source,voice=None,policy=None,output=None,aliases=None,label=No
              'clips':{},'repairs':[],'error':None,'created':time.time(),'speech_contract':2,
              'audio_gate':True,'mastering':mastering_mode,'mastering_contract':3}
         expanded = selection.kind!='file' or selection.route not in ('epub','pdf','markdown','text') or selection.route_override
-        if expanded:
+        if expanded or cast_analysis:
             pending = {'issues':[],'utterances':[],'aliases':aliases or {},'policy':policy or {},
                        'rule_revision':RULES,'chapters':[],'estimated_minutes':0,
                        'plan_sha256':key({'pending_import':sha})}
             j.update(source_selection=selection.json(),
-                     intake={'state':'pending','policy':policy,'aliases':aliases,'context_reviewer':context_reviewer},
+                     intake={'state':'pending','policy':policy,'aliases':aliases,'context_reviewer':context_reviewer,
+                             **({'cast_analysis':'enhanced'} if cast_analysis else {})},
                      document=Document(source.stem,selection.route,sha,[]).json(),plan=pending)
             with store.lock():
                 store.save(j)
@@ -111,7 +112,9 @@ def finish_intake(store,jid):
     from .intake import inspect_saved
     from .installation import command
 
-    with store.lock('intake-'+jid), store.lock():
+    enhanced = store.get(jid).get('intake',{}).get('cast_analysis')=='enhanced'
+    pipeline = store.lock('pipeline') if enhanced else nullcontext()
+    with store.lock('intake-'+jid), pipeline, store.lock():
         job = store.get(jid)
         intake = job.get('intake',{})
         if intake.get('state')!='pending' or job['status']=='cancelled':
@@ -128,9 +131,13 @@ def finish_intake(store,jid):
                 raise Error(missing['error_code'], 'Raster OCR is unavailable for the saved scan. '+missing['reason'])
             if not any(b.source.strip() and b.role not in ('cover','furniture') for b in doc.blocks) and not any(b.issue for b in doc.blocks):
                 raise Error('empty_document','The selected book has no narratable text.')
+            policy = intake['policy']
+            if intake.get('cast_analysis')=='enhanced':
+                from .cast_analysis import enhanced_policy
+                policy = enhanced_policy(store,doc,policy,store.path(job)/'cast-analysis.json')
             job['intake'] = {'state':'complete','route':job['source_selection']['route']}
             job.update(status='queued',error=None)
-            finalize_intake(store,job,doc,intake['policy'],intake['aliases'],intake['context_reviewer'])
+            finalize_intake(store,job,doc,policy,intake['aliases'],intake['context_reviewer'])
         except Error as exc:
             job.update(intake=intake,status='needs_review',error={
                 'code':exc.code,'message':exc.message,

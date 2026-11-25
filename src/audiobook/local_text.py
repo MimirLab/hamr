@@ -18,6 +18,11 @@ from .deadlines import wall_budget
 from .platform_support import spawn_owned, stop_owned
 
 
+class ContextLimit(Error):
+    def __init__(self,message):
+        super().__init__('local_text_context',message)
+
+
 @dataclass(frozen=True)
 class LocalTextRecipe:
     executable: Path
@@ -183,7 +188,7 @@ class LocalTextRuntime:
 
     def decide(self,messages,schema,max_tokens):
         if type(max_tokens) is not int or not 0<max_tokens<self.recipe.context:
-            raise Error('local_text_context','The requested decision cannot fit in the selected context.')
+            raise ContextLimit('The requested decision cannot fit in the selected context.')
         template = {'messages':messages,'chat_template_kwargs':{'enable_thinking':False}}
         payload = {**template,'stream':False,'temperature':0,'seed':42,
                    'cache_prompt':False,'max_tokens':max_tokens,
@@ -197,7 +202,7 @@ class LocalTextRuntime:
                 if not isinstance(tokens,list) or any(type(token) is not int for token in tokens):
                     raise ValueError('Invalid local tokenization.')
                 if len(tokens)+max_tokens>=self.recipe.context:
-                    raise Error('local_text_context','The complete prompt and decision exceed the selected context.')
+                    raise ContextLimit('The complete prompt and decision exceed the selected context.')
                 reply = self._post('/v1/chat/completions',payload)
             choices = reply['choices']
             if len(choices)!=1 or choices[0]['finish_reason']!='stop':

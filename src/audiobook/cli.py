@@ -188,6 +188,7 @@ def choose_backend(store, json_mode, *, automatic=False, advanced=False, include
 def add_source(p):
     p.add_argument('--full-cast',action='store_true',help='Give speaking characters distinct voices')
     p.add_argument('--cast-file',type=Path,help='Source-bound character assignments and voice choices as JSON')
+    p.add_argument('--cast-analysis',choices=['enhanced'],help='Review uncertain speakers with the installed local text model')
     p.add_argument('--entry',help='Publication ID when a directory or archive contains more than one book')
     p.add_argument('--format',dest='source_format',help='Reader to use for an ambiguous file type')
     p.add_argument('--encoding',help='Known encoding of plain text, AsciiDoc, Org, LaTeX, reStructuredText, TextBundle or compiled HTML Help')
@@ -517,7 +518,7 @@ def dispatch(argv=None):
                 from .cast_profiles import DEFAULT_CONTEXT
                 from .cast_setup import provision as provision_cast
                 context=a.cast_context if a.cast_context is not None else DEFAULT_CONTEXT
-                with s.lock():
+                with s.lock('pipeline'), s.lock():
                     result={'schema_version':1,'cast_analysis':provision_cast(s,progress,a.cache,a.cast_profile,context)}
             elif a.wash_only:
                 from .wash_setup import provision as provision_wash
@@ -600,13 +601,22 @@ def dispatch(argv=None):
             emit(extract_location(a.book,a.location,a.output),jm)
         elif a.command=='plan':
             from .intake import inspect_source
+            selected = policy(a)
+            if a.cast_analysis and 'full_cast' not in selected:
+                raise Error('cast_required','Select --full-cast or --cast-file with enhanced cast analysis.')
             doc=inspect_source(a.source,s.root/'extractions',entry=a.entry,format=a.source_format,offline=a.offline,
                                encoding=a.encoding)
-            result = plan(doc,policy(a),a.aliases,context_reviewer=a.context_review_endpoint)
+            if a.cast_analysis:
+                from .cast_analysis import enhanced_policy
+                with s.lock('pipeline'), s.lock():
+                    selected = enhanced_policy(s,doc,selected)
+            result = plan(doc,selected,a.aliases,context_reviewer=a.context_review_endpoint)
             emit(result,True)
         elif a.command in ('queue','open'):
             from .book_flow import check_source, finish_book, play_output, preflight
             from .intake import inspect_source
+            if a.cast_analysis and not (a.full_cast or a.cast_file):
+                raise Error('cast_required','Select --full-cast or --cast-file with enhanced cast analysis.')
             source_options = {'entry':a.entry,'format':a.source_format,'offline':a.offline,'encoding':a.encoding}
             check_source(a.source,**source_options)
             preview_sha = None
@@ -630,6 +640,8 @@ def dispatch(argv=None):
                     if counts['code']: print(f'{counts["code"]} literal blocks: {p["policy"]["code"]}. Exact commands remain in the timed companion. Enter c to change.',file=sys.stderr)
                     if delivery:=p.get('performance'):
                         print(f'Delivery cues identified: {delivery["candidates"]} ({delivery["mode"]}).',file=sys.stderr)
+                    if a.cast_analysis:
+                        print('After confirmation, the installed local model will review uncertain dialogue before synthesis.',file=sys.stderr)
                     print(f'{len(p["issues"])} locations need review.',file=sys.stderr)
                     try: answer=input('Start recommended? [y/N, t tables, c literals] ').strip().lower()
                     except EOFError: return 0
@@ -639,7 +651,8 @@ def dispatch(argv=None):
                     break
             result=create(s,a.source,voice,policy(a),a.output,a.aliases,label=a.label,parallel=a.parallel,
                           context_reviewer=a.context_review_endpoint,mastering_mode=a.mastering,
-                          source_options=source_options,announce=not jm,preview_sha=preview_sha)
+                          source_options=source_options,announce=not jm,preview_sha=preview_sha,
+                          cast_analysis=bool(a.cast_analysis))
             if a.command=='open' and result['status']!='needs_review': result=finish_book(s,result['job'],announce=not jm)
             if not jm: emit(result)
             if a.command=='open' and a.play and result['status']=='ready': play_output(result,quiet=jm)

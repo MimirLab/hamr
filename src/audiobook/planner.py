@@ -190,7 +190,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if rule_revision in CONTEXTUAL_RULES:
         from .contextual import Resolver
         resolver=Resolver(doc,policy,document_policy,aliases or {},unified=unified_source,rule_revision=rule_revision)
-    section_defaults={k:v for k,v in policy.items() if k not in ('document','context','context_implementation','context_review','context_review_receipt')}
+    section_defaults={k:v for k,v in policy.items() if k not in (
+        'document','context','context_implementation','context_review','context_review_receipt','full_cast')}
     from .source_passages import (SourcePassages, SourceReadings, chapter_at, chapter_layout,
                                   layout_disputes, prepared_paragraph, split_printed_word)
     projected_source = rule_revision in PROJECTED_SOURCE_RULES
@@ -299,6 +300,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                 if rule_revision in ASIDES and PAUSE_ONLY.fullmatch(part):
                     if utterances and utterances[-1]['chapter']==chapter and utterances[-1].get('chapter_id')==chapter_id:
                         utterances[-1]['pause_samples']=max(12000,utterances[-1]['pause_samples'])
+                        if casting:
+                            utterances[-1]['authored_pause_samples']=12000
                         utterances[-1]['sources']=list(dict.fromkeys(utterances[-1]['sources']+source_ids))
                     continue
                 utterance={'text':part,'sources':list(dict.fromkeys(source_ids)),'chapter':chapter,'language':'en','pause_samples':4320 if continuous else 7200}
@@ -541,6 +544,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             flush()
             if utterances and utterances[-1]['chapter']==chapter and utterances[-1].get('chapter_id')==chapter_id:
                 utterances[-1]['pause_samples']=max(12000,utterances[-1]['pause_samples'])
+                if casting:
+                    utterances[-1]['authored_pause_samples']=12000
                 utterances[-1]['sources']=list(dict.fromkeys(utterances[-1]['sources']+[b.id]))
         if text:
             table_passage=rule_revision in TABLE_PASSAGE_RULES and b.locator.get('table_grid') and action=='speak'

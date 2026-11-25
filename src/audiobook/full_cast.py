@@ -132,6 +132,10 @@ class Analysis:
         from .dialogue_analysis import discover
         self.discovery = discover(document,self.roles,self.reporting_rules)
         self.roles = self.discovery['roles']
+        self.enhanced = None
+        if config.get('analysis') is not None:
+            from .cast_analysis import apply
+            self.enhanced = apply(self)
         from .cast import characters
 
         palette = config.get('palette')
@@ -357,6 +361,7 @@ class Analysis:
                          self.discovery['quotation_fragments'])
         allocation = assign(self.roles,dossiers,self.palette,NARRATOR)
         return {'schema_version':2, 'revision':REVISION,
+                **({'analysis':self.enhanced} if self.enhanced is not None else {}),
                 'context_revision':self.discovery['context_revision'],
                 'identity_revision':self.discovery['identity_revision'],
                 'viewpoints':self.discovery['viewpoints'],

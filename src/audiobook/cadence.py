@@ -76,5 +76,6 @@ def annotate(plan):
             kind = 'paragraph'
         if kind in targets:
             target = round(targets[kind]*RATE/1000)
+        target = max(target,left.get('authored_pause_samples',0))
         left['cadence'] = {'revision':registry['revision'],'kind':kind,'target_samples':target,
                            'registry_sha256':key(registry),'source_blocks':list(dict.fromkeys(left['sources']+right['sources']))}

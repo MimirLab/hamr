@@ -2,7 +2,7 @@
 
 import pytest
 
-from audiobook.core import Block, Document, Error, RATE, Store
+from audiobook.core import Block, Document, Error, RATE, Store, digest
 from audiobook.intake import inspect_source
 from audiobook.jobs import clip_key, create, repair
 from audiobook.planner import plan
@@ -44,6 +44,20 @@ def test_scene_break_overrides_dialogue_exchange_and_long_chapters_keep_their_pa
     assert scene['cadence']['target_samples']==scene['pause_samples']>=RATE//2
     chapter=next(u for u in result['utterances'] if u.get('cadence',{}).get('kind')=='chapter')
     assert chapter['cadence']['target_samples']==chapter['pause_samples']==RATE*3//2
+
+
+def test_a_printed_pause_between_actors_survives_cadence_compilation():
+    source = '“Wait.” -- “Go.”'
+    roles = {'ada':'cast:james-burke','ben':'cast:cave-johnson'}
+    spans = [{'block':'exchange','start':start,'end':end,'speaker':role,'reason':'Explicit actor',
+              'expected_source_sha256':digest(source[start:end].encode())}
+             for start,end,role in ((0,7,'ada'),(11,len(source),'ben'))]
+    result = plan(Document('Pause','text','snapshot',[Block('exchange',source,{})]),
+                  {'full_cast':{'roles':roles,'spans':spans}})
+    first,second = result['utterances']
+    assert (first['text'],second['text'])==('“Wait.”','“Go.”')
+    assert first['cadence']['kind']=='dialogue_exchange'
+    assert first['cadence']['target_samples']==first['authored_pause_samples']==RATE//2
 
 
 def test_cadence_overrides_change_only_assembly_inputs(tmp_path):
