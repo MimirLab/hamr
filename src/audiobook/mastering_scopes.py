@@ -5,7 +5,7 @@ import subprocess
 
 from . import quote_timing
 from .core import Error, digest, key
-from .mastering_levels import POLICY_FILE, _edges
+from .mastering_levels import POLICY_FILE, _edges, delivery_recipe
 from .core import loadjson
 from .performance import QUOTATION
 
@@ -21,7 +21,7 @@ def prepare(store, job, takes, receipts, cache, *, checkpoint=None):
     bands = loadjson(POLICY_FILE)['delivery_bands_lu']
     decisions = {d['block']:d for d in job['plan']['decisions']}
     for unit,(path,_),receipt in zip(job['plan']['utterances'],takes,receipts,strict=True):
-        if unit.get('performance',{}).get('recipe') not in bands or _edges(unit,receipt) is not None:
+        if delivery_recipe(unit,receipt) not in bands or _edges(unit,receipt) is not None:
             analyzed.append(receipt)
             continue
         quotations = [match.span() for match in re.finditer(QUOTATION,unit['text'])]

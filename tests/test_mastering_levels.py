@@ -57,6 +57,42 @@ def test_measured_calibration_does_not_claim_to_come_from_a_published_book(tmp_p
     assert 'calibration_origin' not in report
 
 
+def test_repeated_outlier_cannot_outvote_independent_ordinary_readings(tmp_path):
+    job,takes,receipts,levels,cache=fixture(tmp_path,[('narrator',-20,None),('ada',-33,None),
+        ('ada',-34,None),('ada',-20,None),('ada',-20,None),('ada',-20,None)])
+    for index in (4,5):
+        receipts[index] = receipts[3]
+        takes[index] = takes[3]
+    edits,report,_=control.plan(job,takes,receipts,levels,{},cache)
+    ada = next(voice for voice in report['voices'].values() if voice['voice']=='ada')
+    assert ada['ordinary_takes']==3
+    assert ada['lufs']==-33
+    assert edits['u1']['gain_db']==13
+    assert edits['u3']['gain_db']==edits['u4']['gain_db']==edits['u5']['gain_db']==1.5
+
+
+def test_verified_reporting_can_establish_ordinary_level_without_a_standalone_take(tmp_path):
+    job,takes,receipts,levels,cache=fixture(tmp_path,[('narrator',-21,'whisper')],solo=True)
+    unit=job['plan']['utterances'][0]
+    unit['text']='“Wait,” Ada whispered. The door shut.'
+    edge={'before':0,'start':1000,'end':8500,'after':9000}
+    receipts[0]['quote_timing']={'selected':'directed','decoder_attempt':{
+        'pcm_sha256':receipts[0]['sha256'],'quote_edges_samples':[edge]}}
+    for start,end,value in [(1000,8500,-28),(9000,RATE,-22)]:
+        cache['speech_loudness'][key([control.SPEECH_METER,'take0',start,end,RATE])] = {
+            'integrated_lufs':value,'true_peak_dbtp':-12}
+    edits,report,_=control.plan(job,takes,receipts,levels,{},cache)
+    assert report['nominal_speech_lufs']==-22
+    assert edits['u0']['calibration_basis']=='ordinary_book_reporting'
+    assert [r['gain_db'] for r in edits['u0']['gain_regions']]==[0,0]
+    # The ramp was allowed to extend into a quiet margin that was trimmed.
+    edits,report,_=control.plan(job,takes,receipts,levels,{'u0':{'trim_leading_samples':500}},cache)
+    assert edits['u0']['gain_regions'][0]['before']==500
+    edits,report,_=control.plan(job,takes,receipts,levels,{'u0':{'trim_leading_samples':1200}},cache)
+    assert 'gain_regions' not in edits['u0']
+    assert report['unresolved']==[{'utterance':'u0','reason':'mixed_delivery_scope_unverified'}]
+
+
 @pytest.mark.parametrize('recipe',[None,'heading','technical'])
 @pytest.mark.parametrize('protection',['source_structure','too_little_active_speech','directed_or_possible_performance'])
 def test_boundary_protection_does_not_exclude_ordinary_speech_from_level_control(tmp_path,recipe,protection):
@@ -145,6 +181,32 @@ def test_peak_headroom_and_gain_caps_report_unsatisfied_target(tmp_path):
     edits,_,_=control.plan(job,takes,receipts,levels,{},cache)
     assert edits['u2']['gain_db']==5
     assert edits['u2']['residual_gain_db']==25
+
+
+def test_mixed_reporting_uses_its_own_peak_headroom(tmp_path):
+    job,takes,receipts,levels,cache=fixture(tmp_path,[('narrator',-20,None),
+        ('ada',-32,None),('ada',-30,'whisper')])
+    unit=job['plan']['utterances'][2]
+    unit.pop('cast')  # The same actor reads the quotation and reporting text.
+    job['voice']={'name':'ada'}
+    unit['text']='“Careful,” Ada whispered. The stair was broken.'
+    edge={'before':0,'start':1000,'end':8500,'after':9000}
+    receipts[2]['quote_timing']={'selected':'directed','decoder_attempt':{
+        'pcm_sha256':'take2','quote_edges_samples':[edge]}}
+    for start,end,lufs,peak in [(0,RATE,-30,-4),(1000,8500,-28,-4),(9000,RATE,-32,-26)]:
+        cache['speech_loudness'][key([control.SPEECH_METER,'take2',start,end,RATE])] = {
+            'integrated_lufs':lufs,'true_peak_dbtp':peak}
+    calibration={'nominal_speech_lufs':-20,'voices':{
+        key({'name':'ada'}):{'lufs':-32,'basis':'ordinary_book_speech'},
+        key({'name':'narrator'}):{'lufs':-20,'basis':'ordinary_book_speech'}}}
+    edits,_,_=control.plan(job,takes,receipts,levels,{},cache,calibration=calibration)
+    edit=edits['u2']
+    assert edit['gain_db']==1
+    whisper,reporting=edit['gain_regions']
+    assert whisper['gain_db']==0
+    assert whisper['residual_gain_db']==2.5
+    assert reporting['gain_db']==11
+    assert reporting['residual_gain_db']==0
 
 
 def test_gain_automation_is_invariant_to_the_one_second_stream_chunk(tmp_path):

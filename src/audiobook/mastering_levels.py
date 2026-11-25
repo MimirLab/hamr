@@ -91,9 +91,14 @@ def _edges(unit, receipt):
 
 
 def _baseline(values, context):
-    # A corrupted quiet take must not define an actor with only two lines.
-    comparable = [v for v in values if abs(v-context)<=8]
-    return median(comparable or values)
+    # Two conflicting takes have no majority. An independent book anchor can
+    # break that tie. Three or more takes get their own median, even when the
+    # voice is consistently much quieter or louder than the narrator.
+    if len(values)==2 and context is not None:
+        comparable = [v for v in values if abs(v-context)<=8]
+        if len(comparable)==1:
+            return comparable[0]
+    return median(values)
 
 
 def _ordinary_delivery(unit, receipt):
@@ -105,6 +110,34 @@ def _ordinary_delivery(unit, receipt):
             and receipt.get('quote_timing',{}).get('selected')!='directed')
 
 
+def delivery_recipe(unit, receipt):
+    recipe = unit.get('performance',{}).get('recipe')
+    timed = receipt.get('quote_timing',{})
+    if recipe is None and timed.get('selected')=='directed':
+        return 'murmured' if timed.get('direction')=='softened' else 'whisper'
+    return recipe
+
+
+def _local_targets(scopes, first, last, band, ordinary_band):
+    """Keep ramps inside the retained audio and measure the unaffected prose."""
+    targets = []
+    cursor = first
+    for edge in scopes:
+        if edge['start']<first or edge['end']>last:
+            return None
+        before = max(first,edge['before'])
+        after = min(last,edge['after'])
+        if before-cursor>=RATE//10:
+            targets.append(({'before':cursor,'start':cursor,'end':before,'after':before},
+                            ordinary_band,'ordinary_reporting'))
+        targets.append(({**edge,'before':before,'after':after},band,'delivery'))
+        cursor = after
+    if last-cursor>=RATE//10:
+        targets.append(({'before':cursor,'start':cursor,'end':last,'after':last},
+                        ordinary_band,'ordinary_reporting'))
+    return targets
+
+
 def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibration=None):
     from .mastering import METER, meter
     from .mastering_continuity import sample_bounds
@@ -113,23 +146,59 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
     observations = dict(cache.get('speech_loudness',{}))
     references = dict(cache.get('reference_loudness',{}))
     rows = []
-    ordinary = defaultdict(list)
+    ordinary = defaultdict(dict)
+    reporting = defaultdict(dict)
     by_voice = {}
+    unresolved = []
+    narrator_actor = None
     for index,(unit,(path,_),receipt,level) in enumerate(zip(job['plan']['utterances'],takes,receipts,levels,strict=True)):
         voice = effective_voice(job,unit)
         actor = key(voice_identity(voice) if voice.get('reference_sha256') and voice.get('transcript') else voice)
         by_voice[actor] = voice
+        if unit.get('cast',{}).get('speaker','narrator')=='narrator':
+            narrator_actor = actor
         first,last = sample_bounds(receipt['samples'],edits.get(unit['id'],{}))
-        identity = key([SPEECH_METER,receipt['sha256'],first,last,RATE])
-        reading = _reading(observations,identity,lambda:observe_region(path,first,last))
-        row = {**level,'actor':actor,**reading,'first':first,'last':last}
+        def measure(start,end):
+            identity = key([SPEECH_METER,receipt['sha256'],start,end,RATE])
+            return _reading(observations,identity,lambda:observe_region(path,start,end))
+        reading = measure(first,last)
+        band = policy['delivery_bands_lu'].get(delivery_recipe(unit,receipt))
+        scopes = _edges(unit,receipt) if band else []
+        targets = _local_targets(scopes,first,last,band,policy['ordinary_band_lu']) if scopes else scopes
+        local = []
+        if targets is None:
+            unresolved.append({'utterance':unit['id'],'reason':'mixed_delivery_scope_unverified'})
+        for edge,target_band,kind in targets or []:
+            start,end = edge['start'],edge['end']
+            measured = measure(start,end)
+            value = measured['integrated_lufs']
+            if value is None:
+                unresolved.append({'utterance':unit['id'],'reason':'delivery_region_unmeasurable'})
+                continue
+            local.append({**edge,**measured,'kind':kind,'target_band_lu':target_band})
+            if kind=='ordinary_reporting' and end-start>=RATE*2//5:
+                # Multiple reporting clauses from one generation are one
+                # observation, as are repeated uses of the same accepted PCM.
+                reporting[actor].setdefault(receipt['sha256'],{})[start,end] = value
+        row = {**level,'actor':actor,**reading,'first':first,'last':last,
+               'band':band,'scopes':scopes,'local':local}
         rows.append(row)
-        if level['protection'] is None and reading['integrated_lufs'] is not None:
-            ordinary[actor].append(reading['integrated_lufs'])
+        if (level['protection'] is None and _ordinary_delivery(unit,receipt)
+                and reading['integrated_lufs'] is not None):
+            ordinary[actor].setdefault(receipt['sha256'],reading['integrated_lufs'])
         if checkpoint and (index+1)%32==0:
             checkpoint({'speech_loudness':observations,'reference_loudness':references})
-    pool = [v for values in ordinary.values() for v in values]
-    context = median(pool) if pool else None
+    evidence = {}
+    for actor in by_voice:
+        if ordinary[actor]:
+            evidence[actor] = ('ordinary_book_speech',list(ordinary[actor].values()))
+        elif reporting[actor]:
+            evidence[actor] = ('ordinary_book_reporting',[
+                median(regions.values()) for regions in reporting[actor].values()])
+    observed = {actor:median(values) for actor,(_,values) in evidence.items()}
+    context = observed.get(narrator_actor)
+    if context is None and observed:
+        context = median(observed.values())
     baselines = {}
     for actor,voice in by_voice.items():
         previous = (calibration or {}).get('voices',{}).get(actor)
@@ -137,9 +206,13 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
                 and math.isfinite(previous['lufs'])):
             baselines[actor] = dict(previous)
             continue
-        values = ordinary[actor]
-        if values:
-            baselines[actor] = {'lufs':_baseline(values,context),'basis':'ordinary_book_speech',
+        if actor in evidence:
+            basis,values = evidence[actor]
+            peers = [value for other,value in observed.items() if other!=actor]
+            anchor = observed.get(narrator_actor) if narrator_actor!=actor else None
+            if anchor is None and peers:
+                anchor = median(peers)
+            baselines[actor] = {'lufs':_baseline(values,anchor),'basis':basis,
                                 'ordinary_takes':len(values)}
             continue
         path = Path(voice['reference']) if voice.get('reference') else None
@@ -155,55 +228,25 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
     for actor in by_voice:
         baselines.setdefault(actor,{'lufs':fallback,'basis':'book_context_estimate','ordinary_takes':0})
         baselines[actor]['voice'] = by_voice[actor].get('name',actor)
-    narrators = [r['integrated_lufs'] for unit,r in zip(job['plan']['utterances'],rows,strict=True)
-                 if unit.get('cast',{}).get('speaker','narrator')=='narrator'
-                 and r['protection'] is None and r['integrated_lufs'] is not None]
-    nominal = _baseline(narrators,fallback) if narrators else median(b['lufs'] for b in baselines.values())
+    if narrator_actor in evidence:
+        nominal = baselines[narrator_actor]['lufs']
+    elif evidence:
+        nominal = median(baselines[actor]['lufs'] for actor in evidence)
+    else:
+        nominal = median(b['lufs'] for b in baselines.values())
     if (calibration and all(actor in calibration.get('voices',{}) for actor in by_voice)
             and type(calibration.get('nominal_speech_lufs')) in (int,float)
             and math.isfinite(calibration['nominal_speech_lufs'])):
         nominal = calibration['nominal_speech_lufs']
     result = {}
-    unresolved = []
-    for unit,(path,_),receipt,row in zip(job['plan']['utterances'],takes,receipts,rows,strict=True):
+    for unit,receipt,row in zip(job['plan']['utterances'],receipts,rows,strict=True):
         actor = baselines[row['actor']]
         voice_gain = nominal - actor['lufs']
         gain = voice_gain
-        recipe = unit.get('performance',{}).get('recipe')
-        timed = receipt.get('quote_timing',{})
-        if recipe is None and timed.get('selected')=='directed':
-            recipe = 'murmured' if timed.get('direction')=='softened' else 'whisper'
-        band = policy['delivery_bands_lu'].get(recipe)
-        scopes = _edges(unit,receipt) if band else []
+        band = row['band']
         value = row['integrated_lufs']
         adjustment = 0
-        gain_regions = []
-        if band and scopes is None:
-            unresolved.append({'utterance':unit['id'],'reason':'mixed_delivery_scope_unverified'})
-        elif band and scopes:
-            targets = [(edge,band,'delivery') for edge in scopes]
-            cursor = row['first']
-            for edge in scopes:
-                if edge['before']-cursor>=RATE//10:
-                    targets.append(({'before':cursor,'start':cursor,'end':edge['before'],'after':edge['before']},
-                                    policy['ordinary_band_lu'],'ordinary_reporting'))
-                cursor = edge['after']
-            if row['last']-cursor>=RATE//10:
-                targets.append(({'before':cursor,'start':cursor,'end':row['last'],'after':row['last']},
-                                policy['ordinary_band_lu'],'ordinary_reporting'))
-            for edge,target_band,kind in sorted(targets,key=lambda target:target[0]['start']):
-                identity = key([SPEECH_METER,receipt['sha256'],edge['start'],edge['end'],RATE])
-                local = _reading(observations,identity,lambda:observe_region(path,edge['start'],edge['end']))
-                measured = local['integrated_lufs']
-                if measured is not None:
-                    offset = measured + voice_gain - nominal
-                    delta = min(target_band[1],max(target_band[0],offset)) - offset
-                    gain_regions.append({**edge,'gain_db':round(max(-policy['max_gain_db'],min(policy['max_gain_db'],delta)),3),
-                                         'input_lufs':measured,'true_peak_dbtp':local['true_peak_dbtp'],
-                                         'kind':kind,'target_band_lu':target_band})
-                else:
-                    unresolved.append({'utterance':unit['id'],'reason':'delivery_region_too_short_for_loudness'})
-        elif value is not None:
+        if row['scopes']==[] and value is not None:
             ordinary_take = row['active_samples']>0 and _ordinary_delivery(unit,receipt)
             target_band = band if band else policy['ordinary_band_lu'] if ordinary_take else None
             if target_band:
@@ -215,11 +258,21 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
         peak = row['true_peak_dbtp']
         if gain>0 and peak is not None:
             gain = min(gain,max(0,policy['boost_ceiling_dbtp']-peak))
-        for region in gain_regions:
-            delta = max(-policy['max_gain_db']-gain,min(policy['max_gain_db']-gain,region['gain_db']))
-            if delta>0 and region['true_peak_dbtp'] is not None:
-                delta = min(delta,max(0,policy['boost_ceiling_dbtp']-region['true_peak_dbtp']-gain))
-            region['gain_db'] = round(delta,3)
+        gain_regions = []
+        for local in row['local']:
+            target_band = local['target_band_lu']
+            measured = local['integrated_lufs']
+            offset = measured - nominal + voice_gain
+            desired = voice_gain + min(target_band[1],max(target_band[0],offset)) - offset
+            combined = max(-policy['max_gain_db'],min(policy['max_gain_db'],desired))
+            # A peak elsewhere in the take must not keep a verified, quieter
+            # speech region from receiving its own available gain.
+            local_peak = local['true_peak_dbtp']
+            if combined>0 and local_peak is not None:
+                combined = min(combined,max(0,policy['boost_ceiling_dbtp']-local_peak))
+            gain_regions.append({**{field:reading for field,reading in local.items() if field!='integrated_lufs'},
+                                 'gain_db':round(combined-gain,3),'input_lufs':measured,
+                                 'residual_gain_db':round(desired-combined,3)})
         # Keep explicit components even at unity: the report is the audit trail.
         result[unit['id']] = {'gain_db':round(gain,3),'level_recipe':policy['recipe'],
             'voice_calibration_db':round(voice_gain,3),
