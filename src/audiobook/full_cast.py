@@ -331,13 +331,18 @@ class Analysis:
                 raise Error('cast_coverage', 'Cast projection did not preserve every prepared word.')
             yield from emitted
 
-    def report(self):
+    def report(self, utterances):
+        from .cast_dossier import build
+
+        dossiers = build(self.blocks, utterances, self.discovery['block_scenes'],
+                         self.discovery['quotation_fragments'])
         return {'schema_version':2, 'revision':REVISION,
                 'context_revision':self.discovery['context_revision'],
                 'identity_revision':self.discovery['identity_revision'],
                 'viewpoints':self.discovery['viewpoints'],
                 'source_sha256':self.document.source_sha256,
                 'roles':[self.roles[role] for role in sorted(self.roles)], 'fallbacks':self.fallbacks,
+                'dossiers':dossiers,
                 'mentions':self.discovery['mentions'],'unresolved':self.discovery['unresolved'],
                 'quotation_fragments':self.discovery['quotation_fragments'],
                 'dialogue_turns':self.discovery['dialogue_turns']}

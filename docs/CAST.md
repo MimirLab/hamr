@@ -49,10 +49,13 @@ To choose the actors yourself, queue the book and export its cast:
 hamr queue 'My book.epub' --full-cast \
   --voice cast:the-stanley-parable-narrator --output ~/Audiobooks
 hamr cast inspect JOB
+hamr cast dossier JOB
 hamr cast export JOB --output cast.json
 ```
 
 Replace `JOB` with the printed job ID. In `cast.json`, change a role's `voice` to an included ID such as `cast:garak`, a saved custom voice, or `narrator`. You can also edit its display `label` and `brief`. Keep the role IDs and source checksum. Export prints the exact revision-checked repair command to apply the file; run that command after editing, then `hamr resume JOB`.
+
+Use `hamr cast dossier JOB --role 'Mara Reed'` to see which lines and voice descriptions support the casting. Hamr shows a suggested voice brief, adjacent exchanges, and preview commands for passages in the saved selection. The dossier follows planned speaking assignments across the whole book, including chapters outside the current render. It keeps differing descriptions and their sources available so you can direct the change in delivery. Copy or adapt the suggestion into the role’s `brief` in the exported cast file. Use `--json` for the exact wording, source offsets and checksums.
 
 A voice change regenerates that role's affected requests. Other checked recordings remain reusable. A label or brief change keeps the same conditioning audio. `hamr preview JOB --utterance ID --play` auditions a planned passage with its selected actor. The companion records who spoke each segment and which voice reference was used.
 

@@ -330,6 +330,10 @@ def parser():
     z=cast_commands.add_parser('inspect',help='Show a saved book cast and voice fingerprints')
     z.add_argument('job')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('dossier',help='Read character evidence and suggested voice briefs')
+    z.add_argument('job')
+    z.add_argument('--role',help='Show one character by name or exact role ID')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     z=cast_commands.add_parser('export',help='Write an editable, source-bound cast recipe')
     z.add_argument('job')
     z.add_argument('--output',type=Path,help='Write a new cast file; omit to print the JSON recipe')
@@ -629,9 +633,38 @@ def dispatch(argv=None):
             if 'full_cast' not in j['plan']:
                 raise Error('cast_required','This book uses a single narrator.',
                             'Use --full-cast for a new book or repair --cast-file FILE for this job.')
-            if a.cast_command=='export':
+            if a.cast_command=='dossier':
+                from .cast_dossier import inspect as dossier
+                result = dossier(j,a.role,lambda uid:command(s.root,'preview',j['id'],'--utterance',uid,'--play'))
+                if jm:
+                    emit(result,True)
+                else:
+                    print(f'{result["title"]} · Cast dossiers · revision {result["revision"]}')
+                    if result['scope']=='saved_selection':
+                        print('This older plan supplies dialogue evidence for its saved chapter selection.')
+                    for role in result['roles']:
+                        words = role.get('spoken_words',0)
+                        print(f'{role["label"]} · {words:,} planned words · {role["id"]}')
+                        if a.role is None:
+                            continue
+                        if voice:=role.get('voice'):
+                            print(f'  Voice  {voice}')
+                        if brief:=role.get('brief'):
+                            print(f'  Saved brief\n  {brief}')
+                        if suggested:=role['suggested_brief']:
+                            print(f'  Suggested brief\n  {suggested}')
+                        for description in role.get('voice_descriptions',[]):
+                            print(f'  Source description  {description["source"]["text"]}')
+                        for relation in role.get('nearby_roles',[])[:4]:
+                            print(f'  Nearby dialogue with {relation["label"]} · {relation["nearby_dialogue_count"]}')
+                        for example in role.get('examples',[]):
+                            print(f'  {example["chapter"]} · {example["spoken"]}')
+                            if example.get('preview'):
+                                print(f'  {example["preview"]}')
+                    if a.role is None:
+                        print('Show a character’s voice brief and representative lines with --role NAME.')
+            elif a.cast_command=='export':
                 from .full_cast import export_assignments
-                from .installation import command
                 recipe=export_assignments(j)
                 if a.output is None:
                     emit(recipe,True)
@@ -661,7 +694,6 @@ def dispatch(argv=None):
                         context_reviewer=a.context_review_endpoint,performance_mode=a.performance,mastering_mode=a.mastering,
                         cast_policy=loadjson(a.cast_file) if a.cast_file else None),jm)
         elif a.command in ('pause','cancel'):
-            from .installation import command
             with s.lock():
                 j=s.get(a.job); j['status']='paused' if a.command=='pause' else 'cancelled'
                 if a.command=='pause':j['error']={'code':'user_paused','message':'Paused by request.',

@@ -1,0 +1,219 @@
+"""Summarize actual dialogue ownership and source-linked evidence for casting."""
+from collections import Counter, defaultdict
+from itertools import pairwise
+import re
+from statistics import median
+
+from .core import Error, digest
+
+
+NARRATOR = 'narrator'
+VOICE_TRAITS = r'low-pitched|high-pitched|deep|bright|rough|husky|smooth|measured|rapid|breathy|nasal'
+RECURRING_VOICE = re.compile(
+    rf'\s*(?:(?:said|asked|replied|continued|answered)\s+)?in\s+(?:her|his|their)\s+'
+    rf'(?:usual|familiar)\s+(?P<traits>(?:{VOICE_TRAITS})(?:(?:,\s*|\s+and\s+|\s+)'
+    rf'(?:{VOICE_TRAITS})){{0,2}})\s+voice\b', re.IGNORECASE)
+TRAITS = re.compile(rf'\b(?:{VOICE_TRAITS})\b', re.IGNORECASE)
+TRAIT_GROUPS = {
+    'register':{'low-pitched','deep','high-pitched'},
+    'pace':{'measured','rapid'},
+}
+
+
+def source_part(blocks, part):
+    block = blocks.get(part['block'])
+    if block is None:
+        return None
+    start,end = part['start'],part['end']
+    if not 0<=start<end<=len(block.source):
+        return None
+    text = block.source[start:end]
+    sha256 = digest(text.encode())
+    if part.get('sha256',sha256)!=sha256:
+        return None
+    return {'block':block.id,'start':start,'end':end,'sha256':sha256,'text':text}
+
+
+def occurrence(unit, blocks):
+    cast = unit['cast']
+    seen = set()
+    parts = []
+    for part in cast.get('evidence',[]):
+        identity = part['block'],part['start'],part['end']
+        if identity not in seen and (anchor:=source_part(blocks,part)):
+            parts.append(anchor)
+            seen.add(identity)
+    return {'occurrence':cast['occurrence'],'speaker':cast['speaker'],'chapter':unit['chapter'],
+            'spoken':unit['text'],'parts':parts,'delivery':cast.get('delivery')}
+
+
+def recurring_traits(blocks, fragments, effective_turns):
+    evidence = defaultdict(list)
+    seen = set()
+    for fragment in fragments:
+        part = fragment.get('mention')
+        speaker = fragment.get('speaker')
+        turn = fragment.get('turn')
+        if not part or speaker is None or effective_turns.get(turn)!= {speaker}:
+            continue
+        if fragment.get('basis') not in ('explicit_reporting_clause','direct_attribution','first_person_viewpoint'):
+            continue
+        block = blocks.get(part['block'])
+        if block is None:
+            continue
+        match = RECURRING_VOICE.match(block.source,part['end'],part['end']+100)
+        if not match or (part['block'],part['start'],match.end()) in seen:
+            continue
+        source = source_part(blocks,{**part,'end':match.end()})
+        if source:
+            seen.add((part['block'],part['start'],match.end()))
+            evidence[speaker].append({'traits':TRAITS.findall(match['traits'].lower()),'chapter':block.chapter,
+                                      'scope':'recurring_voice_description','source':source})
+    return evidence
+
+
+def build(blocks, units, block_scenes, fragments):
+    """Collect bounded examples alongside whole-book counts of planned speech."""
+    positions = defaultdict(list)
+    dialogue_positions = []
+    by_chapter = defaultdict(dict)
+    turns = defaultdict(set)
+    owners = defaultdict(set)
+    relations = defaultdict(Counter)
+    exchanges = {}
+    scenes = {}
+    for index,unit in enumerate(units):
+        cast = unit['cast']
+        role = cast['speaker']
+        positions[role].append(index)
+        chapter_id = unit.get('chapter_id') or unit['chapter']
+        chapter = by_chapter[role].setdefault(chapter_id,{
+            'id':chapter_id,'chapter':unit['chapter'],'spoken_words':0,'requests':0,'delivery':Counter()})
+        chapter['spoken_words'] += len(unit['text'].split())
+        chapter['requests'] += 1
+        if delivery:=cast.get('delivery'):
+            chapter['delivery'][delivery] += 1
+        if role==NARRATOR:
+            continue
+        dialogue_positions.append(index)
+        scenes[index] = {block_scenes[block] for block in unit['sources'] if block in block_scenes}
+        for turn in cast.get('source_turns') or [cast['occurrence']]:
+            turns[role].add(turn)
+            owners[turn].add(role)
+    for left,right in pairwise(dialogue_positions):
+        first,second = units[left],units[right]
+        a,b = first['cast']['speaker'],second['cast']['speaker']
+        if (a==b or len(scenes[left])!=1 or scenes[left]!=scenes[right]
+                or right-left>6
+                or sum(len(unit['text'].split()) for unit in units[left+1:right])>48):
+            continue
+        relations[a][b] += 1
+        relations[b][a] += 1
+        pair = (min(a,b),max(a,b))
+        if pair not in exchanges:
+            exchanges[pair] = (left,right)
+    traits = recurring_traits(blocks,fragments,owners)
+    results = {}
+    for role,indices in positions.items():
+        samples = [units[index] for index in indices]
+        lengths = [len(unit['text'].split()) for unit in samples]
+        midpoint = median(lengths)
+        directions = Counter(unit['cast']['delivery'] for unit in samples if unit['cast'].get('delivery'))
+        examples = []
+        if role!=NARRATOR:
+            ordinary = [unit for unit in samples if not unit['cast'].get('delivery')] or samples
+            typical = min(ordinary,key=lambda unit:abs(len(unit['text'].split())-midpoint))
+            examples.append({'reason':'representative',**occurrence(typical,blocks)})
+            for delivery,_ in sorted(directions.items(),key=lambda item:(-item[1],item[0]))[:4]:
+                unit = next(unit for unit in samples if unit['cast'].get('delivery')==delivery)
+                if unit['cast']['occurrence']!=typical['cast']['occurrence']:
+                    examples.append({'reason':'delivery_range',**occurrence(unit,blocks)})
+        neighbors = []
+        for other,count in sorted(relations[role].items(),key=lambda row:(-row[1],row[0])):
+            pair = (min(role,other),max(role,other))
+            neighbors.append({'role':other,'nearby_dialogue_count':count,
+                              'exchange':[occurrence(units[index],blocks) for index in exchanges[pair]]})
+        explicit = sorted({trait for row in traits[role] for trait in row['traits']})
+        conflicts = []
+        for group,tags in TRAIT_GROUPS.items():
+            candidates = sorted(tags.intersection(explicit))
+            opposing = len(candidates)>1 if group=='pace' else 'high-pitched' in candidates and len(candidates)>1
+            if opposing:
+                conflicts.append({'dimension':group,'descriptions':candidates})
+        results[role] = {'spoken_words':sum(lengths),'requests':len(samples),
+                         'owned_source_turns':len(turns[role]),'median_words_per_request':midpoint,
+                         'delivery':dict(directions),'chapters':list(by_chapter[role].values()),
+                         'nearby_roles':neighbors,'examples':examples,
+                         'voice_descriptions':traits[role],'contrasting_descriptions':conflicts}
+    return results
+
+
+def suggested_brief(role, evidence, names):
+    if role==NARRATOR:
+        return 'Carry the prose and attribution steadily, with enough room for the dialogue changes.'
+    if not evidence.get('requests'):
+        return None
+    clauses = []
+    traits = sorted({trait for row in evidence['voice_descriptions'] for trait in row['traits']})
+    conflicting = {trait for row in evidence['contrasting_descriptions'] for trait in row['descriptions']}
+    stable = [trait for trait in traits if trait not in conflicting]
+    if stable:
+        clauses.append('Start with the documented '+', '.join(stable)+' voice qualities.')
+    if conflicting:
+        clauses.append('Review the differing voice descriptions in their source scenes.')
+    if evidence['median_words_per_request']<=8:
+        clauses.append('Keep the short replies clear and conversational.')
+    if ranges:=evidence['delivery']:
+        spoken = ['whispered' if name=='whisper' else name.replace('_',' ') for name in ranges]
+        clauses.append('Follow the source cues for '+', '.join(spoken)+' delivery.')
+    if neighbors:=evidence['nearby_roles']:
+        clauses.append('Keep this voice distinguishable from '+names[neighbors[0]['role']]+
+                       ' in their nearby dialogue.')
+    return ' '.join(clauses) or 'Use a clear, consistent voice across this character’s dialogue.'
+
+
+def inspect(job, name, preview):
+    from .core import Block
+
+    cast = job['plan']['full_cast']
+    roles = {role['id']:role for role in cast['roles']}
+    names = {identifier:role['label'] for identifier,role in roles.items()}
+    if name is not None:
+        matches = [name] if name in roles else [
+            identifier for identifier,role in roles.items()
+            if name.casefold() in {value.casefold() for value in (role['label'],*role.get('aliases',[]))}]
+        if len(matches)!=1:
+            raise Error('cast_dossier_role','Choose a unique cast role by name or exact ID.',
+                        'Run hamr cast dossier JOB to see the roles and their IDs.')
+        selected = matches
+    else:
+        selected = list(roles)
+    units = job['plan']['utterances']
+    dossiers = cast.get('dossiers')
+    scope = 'whole_book'
+    if dossiers is None:
+        scope = 'saved_selection' if job['plan']['policy'].get('chapters') else 'whole_book'
+        blocks = {row['id']:Block(**row) for row in job['document']['blocks']}
+        scenes = {part['block']:fragment['scene'] for fragment in cast.get('quotation_fragments',[])
+                  for part in fragment['parts']}
+        dossiers = build(blocks,units,scenes,cast.get('quotation_fragments',[]))
+    current = {(u['cast']['occurrence'],u['cast']['speaker'],u['text']):u['id'] for u in units}
+
+    def current_example(example):
+        identity = example['occurrence'],example['speaker'],example['spoken']
+        return {**example,**({'preview':preview(current[identity])} if identity in current else {})}
+
+    result = []
+    for identifier in selected:
+        role = roles[identifier]
+        stats = dossiers.get(identifier,{})
+        voice = job['voice']['name'] if identifier==NARRATOR and job.get('voice') else role.get('voice')
+        row = {**role,**stats,'voice':voice,'suggested_brief':suggested_brief(identifier,stats,names)}
+        if stats:
+            row['examples'] = [current_example(example) for example in stats['examples']]
+            row['nearby_roles'] = [{**relation,'label':names[relation['role']],
+                'exchange':[current_example(example) for example in relation['exchange']]}
+                for relation in stats['nearby_roles']]
+        result.append(row)
+    return {'schema_version':1,'job':job['id'],'revision':job['revision'],'title':job['document']['title'],
+            'source_sha256':job['document']['source_sha256'],'scope':scope,'roles':result}

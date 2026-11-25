@@ -609,6 +609,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     for issue in flow_issues:
         location=next(b.locator for b in doc.blocks if b.id==issue['block'])
         issues.append({**issue,'location':location,'repair':'Use a verified reading for this exact source occurrence.'})
+    cast_report=casting.report(utterances) if casting else None
     catalog=None
     if 'chapters' in policy:
         if rule_revision not in SOURCE_STRUCTURE:raise Error('selection_rules','Chapter selection requires an explicit narration-rules upgrade.')
@@ -633,7 +634,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         annotate_performance(result,doc)
         annotate_cadence(result)
         result['schema_version'] = 2
-        result['full_cast'] = casting.report()
+        result['full_cast'] = cast_report
     if intake:=doc.metadata.get('intake'):
         source_fields = ('page','member','occurrence','frame','label','route','status',
                          'raw_OCR_reused','reason','location_id','sheet','slide','part')

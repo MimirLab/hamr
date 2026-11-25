@@ -163,6 +163,7 @@ def discover(document, initial_roles, reporting_rules):
     frames = {}
     frames_by_scene = {}
     frame = None
+    block_scenes = {}
     scene = 0
     previous_chapter = None
     for block in document.blocks:
@@ -180,6 +181,7 @@ def discover(document, initial_roles, reporting_rules):
             frame = block.id
             frames[frame] = viewpoint
         frames_by_scene[scene] = frame
+        block_scenes[block.id] = scene
         previous_chapter = chapter
         if block.role!='body' or block.issue or printed_boundary and len(block.source.splitlines())==1:
             continue
@@ -349,6 +351,7 @@ def discover(document, initial_roles, reporting_rules):
                 span['reported_turns'] = list(dict.fromkeys(turns[item]['turn'] for item in span['reported_turns']))
     return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved,
             'viewpoints':viewpoint_roles,
+            'block_scenes':block_scenes,
             'identity_revision':identity_revision,
             'context_revision':policy()['revision'],
             'quotation_fragments':list(turns.values()),'dialogue_turns':dialogue_turns}

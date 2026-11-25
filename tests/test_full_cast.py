@@ -57,8 +57,60 @@ def test_chapter_projection_keeps_the_whole_book_cast(tmp_path):
     whole = plan(doc, {'full_cast':{}})
     chapter = plan(doc, {'full_cast':{}, 'chapters':[2]})
     assert whole['full_cast']['roles'] == chapter['full_cast']['roles']
+    assert whole['full_cast']['dossiers'] == chapter['full_cast']['dossiers']
     assert [u['cast'] for u in whole['utterances'] if u['chapter'] == 'The crossing'] == [
         u['cast'] for u in chapter['utterances']]
+
+
+def test_dossiers_cite_descriptions_and_exchanges_without_conflating_conflicting_traits():
+    sources = [
+        '“Stay here,” Ada said in her usual deep, rough voice.',
+        '“I will,” Ben replied.',
+        '“Farther back,” Ada said in her familiar high-pitched voice.',
+        '“Careful,” Ben whispered.',
+    ]
+    doc = Document('The crossing','text','snapshot',[Block(str(i),text,{}) for i,text in enumerate(sources)])
+    cast = plan(doc,{'full_cast':{}})['full_cast']
+    ids = {role['label']:role['id'] for role in cast['roles']}
+    ada,ben = (cast['dossiers'][ids[name]] for name in ('Ada','Ben'))
+    assert ada['contrasting_descriptions']==[{'dimension':'register','descriptions':['deep','high-pitched']}]
+    assert [row['source']['text'] for row in ada['voice_descriptions']]==[
+        'Ada said in her usual deep, rough voice','Ada said in her familiar high-pitched voice']
+    assert all(sources[int(row['source']['block'])][row['source']['start']:row['source']['end']]==row['source']['text']
+               for row in ada['voice_descriptions'])
+    relation, = ada['nearby_roles']
+    assert relation['role']==ids['Ben'] and relation['nearby_dialogue_count']==3
+    assert [item['spoken'] for item in relation['exchange']]==['“Stay here,”','“I will,”']
+    assert ben['delivery']=={'whisper':1}
+    assert {example['delivery'] for example in ben['examples']}=={None,'whisper'}
+    assert ben['owned_source_turns']==2
+
+
+def test_dossier_cli_uses_saved_complete_cast_and_links_only_selected_audio(tmp_path,capsys):
+    source,_ = authored_document(tmp_path)
+    store = Store(tmp_path/'state')
+    jid = create(store,source,voice='cast:james-burke',
+                 policy={'full_cast':{},'chapters':[2]})['job']
+    original = store.get(jid)
+    args = ['--home',str(store.root),'cast','dossier',jid,'--role','mara reed']
+    assert main([*args,'--json'])==0
+    dossier = json.loads(capsys.readouterr().out)
+    assert dossier['scope']=='whole_book'
+    role, = dossier['roles']
+    assert role['owned_source_turns']==2
+    assert {chapter['chapter'] for chapter in role['chapters']}=={'The pier','The crossing'}
+    assert any(example['chapter']=='The pier' and 'preview' not in example for example in role['examples'])
+    heard = next(example for example in role['examples'] if example['chapter']=='The crossing')
+    assert 'preview' in heard and 'preview '+jid in heard['preview']
+    assert main(args)==0 and 'Suggested brief' in capsys.readouterr().out
+    assert store.get(jid)==original
+    # An older saved selection has no whole-book record of authored requests.
+    del original['plan']['full_cast']['dossiers']
+    store.save(original)
+    assert main([*args,'--json'])==0
+    restored = json.loads(capsys.readouterr().out)
+    assert restored['scope']=='saved_selection'
+    assert restored['roles'][0]['owned_source_turns']==1
 
 
 def test_manual_repeated_spans_and_completed_abbreviation_reading():
@@ -216,6 +268,7 @@ def test_cast_render_recovers_checked_takes_and_publishes_actor_timeline(tmp_pat
     assert set(calls)==expected and len(calls)==len(expected)
     companion=loadjson(Path(result['output'])/'companion.json')
     assert companion['full_cast']['source_sha256']==job['document']['source_sha256']
+    assert 'dossiers' in job['plan']['full_cast'] and 'dossiers' not in companion['full_cast']
     for unit,row in zip(job['plan']['utterances'],companion['segments'],strict=True):
         assert row['cast']['speaker']==unit['cast']['speaker']
         assert row['voice']['name']==effective_voice(job,unit)['name']

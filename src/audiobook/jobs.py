@@ -717,7 +717,8 @@ def publish(store,j,*,record_run_metrics=None):
     aliases = {block_id:location for block_id,location in block_locations.items() if block_id!=location}
     writejson(stage/'companion.json',{'schema_version':1,'original_source':original,'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'sample_rate':RATE,'samples':total,'chapters':chapters,'segments':rows,'decisions':j['plan']['decisions'],'source_inventory':j['document']['inventory'],'source_metadata':j['document'].get('metadata',{}),'source_links':source_links,
         'source_kind':source_kind,'source_locations':source_locations,
-        **({'full_cast':j['plan']['full_cast']} if 'full_cast' in j['plan'] else {}),
+        **({'full_cast':{field:value for field,value in j['plan']['full_cast'].items() if field!='dossiers'}}
+           if 'full_cast' in j['plan'] else {}),
         **({'source_block_locations':aliases} if aliases else {})})
     def ts(sec):
         ms=round(sec*1000); return f'{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02}.{ms%1000:03}'

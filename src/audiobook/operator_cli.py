@@ -95,6 +95,7 @@ def capabilities(parser):
                           'whole_book_roster_before_chapter_selection':True,
                           'attribution':'Authored owners, reporting subjects and ranked evidence from nearby turns',
                           'inspection':'hamr cast inspect JOB','editable_recipe':'hamr cast export JOB',
+                          'dossier':'hamr cast dossier JOB --role NAME --json',
                           'repair':'hamr repair JOB --cast-file FILE --expect-revision REVISION',
                           'voice_choices':['built-in cast','saved reference','narrator'],
                           'details':'plan.full_cast; plan.utterances[].cast'},
