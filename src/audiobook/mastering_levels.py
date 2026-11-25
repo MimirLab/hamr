@@ -5,7 +5,7 @@ from statistics import median
 import math
 import re
 
-from .core import RATE, filehash, key, loadjson
+from .core import RATE, digest, filehash, key, loadjson
 from .full_cast import effective_voice, voice_identity
 from .performance import QUOTATION
 
@@ -68,9 +68,10 @@ def _edges(unit, receipt):
     if unit.get('cast',{}).get('kind')=='dialogue' or not quotes or not re.search(r'\w',remainder):
         return []  # The delivery owns this complete take.
     timing = receipt.get('quote_timing',{})
-    if timing.get('selected')!='directed':
-        return None
-    reports = [timing.get('decoder_attempt',{}), *timing.get('inline_attempts',[]), *timing.get('trials',[])]
+    reports = ([timing.get('decoder_attempt',{}), *timing.get('inline_attempts',[]), *timing.get('trials',[])]
+               if timing.get('selected')=='directed' else [])
+    if (derived:=receipt.get('mastering_scopes')) and derived.get('source_text_sha256')==digest(text.encode()):
+        reports.append(derived)
     for report in reversed(reports):
         edges = report.get('quote_edges_samples')
         if edges is None and len(quotes)==1 and isinstance(report.get('edges_samples'),dict):
@@ -295,16 +296,26 @@ def preview_wav(store, job, unit, data, receipt, destination):
     """Present a consumer audition relative to ordinary voice, not its whisper."""
     import tempfile
     import wave
-    from .core import Error, atomic, digest
+    from .core import Error, atomic, digest, writejson
     from .mastering import GALLERY, FLOAT_INPUT, _assess, _take_reading, meter, run_audio
     from .mastering_continuity import render
 
     with tempfile.TemporaryDirectory(prefix='preview-levels-',dir=store.path(job)) as scratch:
-        path = Path(scratch)/'accepted.pcm'
+        path = Path(scratch)/'audio.pcm'
         atomic(path,data)
         preview_job = {**job,'plan':{**job['plan'],'utterances':[unit]}}
         rows = _assess(preview_job,[receipt],{receipt['sha256']:_take_reading(path)})['takes']
-        edits,report,_ = plan(preview_job,[(path,0)],[receipt],rows,{}, {})
+        cache_path = store.path(job)/'preview-mastering-analysis.json'
+        try:
+            cache = loadjson(cache_path)
+        except (OSError,ValueError):
+            cache = {}
+        if not isinstance(cache,dict):
+            cache = {}
+        from .mastering_scopes import prepare
+        analyzed,scopes = prepare(store,preview_job,[(path,0)],[receipt],cache.get('delivery_scopes'))
+        edits,report,observations = plan(preview_job,[(path,0)],analyzed,rows,{},cache)
+        writejson(cache_path,{**observations,'delivery_scopes':scopes})
         input_reading = meter(chunks=render([(path,0)],[unit],edits),pcm_input=FLOAT_INPUT)
         gain = min(18,GALLERY['target_lufs']-report['nominal_speech_lufs'])
         if input_reading['true_peak_dbtp'] is not None:

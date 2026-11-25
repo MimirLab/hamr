@@ -499,36 +499,37 @@ def bind(store, job):
             or not (job.get('voice') or {}).get('reference_sha256')
             or not any(unit.get('quote_timing') for unit in job['plan']['utterances'])):
         return
-    from .checks_setup import configured, configured_fluid
+    if recipe:=alignment_models(store):
+        has_opening = any(target.get('version')==OPENING_VERSION and 'quotation' in target
+                          for unit in job['plan']['utterances'] if (target:=unit.get('quote_timing')))
+        revision = 11 if has_opening else 9 if supports_inline_whisper(job['backend']) else 7
+        job['quote_timing_models'] = {**recipe,'timing_algorithm':revision,'narrator_return':NARRATOR_RETURN_VERSION}
+        if job.get('mastering_contract',1)>=3:
+            # Freeze synthesis selection independently of later output modes.
+            job['quote_timing_models']['level_owner'] = 'mastering-v1'
 
-    if saved:=configured(store):
-        try:
-            models = []
-            for field in ('second_model', 'model'):
-                directory = Path(saved[field])
-                models.append({'path':str(directory), 'files':{name:fingerprint(directory/name) for name in MODEL_FILES}})
-            if models[0]['files']['model.bin'] != models[1]['files']['model.bin']:
-                has_opening = any(
-                    target.get('version')==OPENING_VERSION and 'quotation' in target
-                    for unit in job['plan']['utterances'] if (target:=unit.get('quote_timing')))
-                revision = 11 if has_opening else 9 if supports_inline_whisper(job['backend']) else 7
-                job['quote_timing_models'] = {'worker':fingerprint(WORKER), 'python':saved['python'],
-                                              'models':models, 'timing_algorithm':revision,
-                                              'narrator_return':NARRATOR_RETURN_VERSION}
-                if job.get('mastering_contract',1)>=3:
-                    # This is a frozen synthesis-selection policy. Changing
-                    # mastering later must never change a take's cache key.
-                    job['quote_timing_models']['level_owner'] = 'mastering-v1'
-                if saved.get('requested_profile')!='whisper' and (fluid:=configured_fluid(saved)):
-                    try:
-                        _, identity = asr_fluid.observer_identity()
-                        job['quote_timing_models']['fluid'] = {
-                            'observer_sha256':identity, 'model':fluid['model'], 'python':fluid['python'],
-                        }
-                    except Error:
-                        pass
-        except OSError:
-            return
+
+def alignment_models(store):
+    """Use the same installed observers for post-synthesis word-bound analysis."""
+    from .checks_setup import configured, configured_fluid
+    saved = configured(store)
+    if not saved:
+        return None
+    try:
+        models = [{'path':saved[field], 'files':{name:fingerprint(Path(saved[field])/name) for name in MODEL_FILES}}
+                  for field in ('second_model','model')]
+        if models[0]['files']['model.bin']==models[1]['files']['model.bin']:
+            return None
+        recipe = {'worker':fingerprint(WORKER),'python':saved['python'],'models':models,'timing_algorithm':11}
+        if saved.get('requested_profile')!='whisper' and (fluid:=configured_fluid(saved)):
+            try:
+                _,identity = asr_fluid.observer_identity()
+                recipe['fluid']={'observer_sha256':identity,'model':fluid['model'],'python':fluid['python']}
+            except Error:
+                pass
+        return recipe
+    except OSError:
+        return None
 
 
 def active(job, unit):

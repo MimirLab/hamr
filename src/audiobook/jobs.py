@@ -622,7 +622,7 @@ def publish(store,j,*,record_run_metrics=None):
             edits=master_report.get('take_levels',{}).get('continuity',{}).get('edits',{})
     elif mode=='natural':
         try:
-            input_reading,diagnostics,reused=mastering.analyze(store.path(j)/'mastering-analysis.json',j,takes,receipts)
+            input_reading,diagnostics,reused=mastering.analyze(store.path(j)/'mastering-analysis.json',j,takes,receipts,store=store)
         except Error as exc:
             raise Error(exc.code,exc.message+' Checked narration is retained.',recover) from exc
         edits=diagnostics.get('continuity',{}).get('edits',{})
@@ -663,7 +663,13 @@ def publish(store,j,*,record_run_metrics=None):
         master_report['audio_stream_copy']=True
     elif input_reading is not None:
         try:
-            master_report.update(mastering.encode_checked(book,input_reading,mastering.BOOK,encode),
+            recipe = mastering.BOOK
+            reference = None
+            if control:=diagnostics.get('level_control'):
+                reference = control['nominal_speech_lufs']
+                recipe = {**recipe,'target_lufs':control['policy']['ordinary_target_lufs'],
+                          'max_boost_db':control['policy']['programme_max_boost_db']}
+            master_report.update(mastering.encode_checked(book,input_reading,recipe,encode,gain_reference_lufs=reference),
                                  analysis_cache_reused=reused,take_levels=diagnostics)
             if diagnostics.get('level_control'):
                 from .mastering_levels import verify_decoded

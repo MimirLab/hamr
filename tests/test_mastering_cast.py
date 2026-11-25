@@ -149,6 +149,7 @@ def test_default_natural_export_and_remaster_keep_raw_audio_and_exact_timing(tmp
     quiet = next(u['id'] for u in job['plan']['utterances'] if 'Can you hear' in u['text'])
     assert edits[quiet]['gain_db'] == 18
     assert report['mastering']['decoded']['true_peak_dbtp'] <= -2
+    assert report['mastering']['gain_reference']=='ordinary_speech'
     checked = report['mastering']['decoded_speech_levels']['regions']
     assert len(checked)==len(job['plan']['utterances'])
     assert all(r['deviation_lu'] is None or abs(r['deviation_lu'])<=1 for r in checked)

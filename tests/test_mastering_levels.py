@@ -203,3 +203,35 @@ def test_consumer_preview_does_not_normalize_a_whisper_back_to_ordinary_volume(t
     assert levels[0]==pytest.approx(-22,abs=.2)
     assert levels[1]<=levels[0]-4.3
     assert filehash(reference)==original
+
+
+def test_an_all_whispered_book_keeps_its_offset_after_final_normalization(tmp_path):
+    import wave
+    from audiobook.backend import validate_pcm
+    from audiobook.core import filehash
+    source=(3000*np.sin(np.arange(RATE)*2*np.pi*311/RATE)).astype('<i2')
+    reference=tmp_path/'normal-reference.wav'
+    with wave.open(str(reference),'wb') as wav:
+        wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(RATE);wav.writeframes(source.tobytes())
+    path=tmp_path/'accepted.pcm'
+    path.write_bytes((source*2).astype('<i2').tobytes())  # Deliberately too loud raw delivery.
+    _,receipt=validate_pcm(path.read_bytes())
+    unit={'id':'u','text':'Stay close.','performance':{'recipe':'whisper'}}
+    job={'voice':{'name':'Original','reference':str(reference),'reference_sha256':filehash(reference),'transcript':'Reference.'},
+         'plan':{'utterances':[unit]}}
+    level={'utterance':'u','chapter':'one','scene':0,'samples':RATE,'active_samples':RATE,
+           'protection':'directed_or_possible_performance'}
+    takes=[(path,0)]
+    edits,report,_=control.plan(job,takes,[receipt],[level],{}, {})
+    reading=mastering.meter(chunks=render(takes,[unit],edits),pcm_input=mastering.FLOAT_INPUT)
+    book=tmp_path/'whisper-book.m4b'
+    def encode(gain):
+        mastering.run_audio(['ffmpeg','-y','-v','error',*mastering.FLOAT_INPUT,'-af',f'volume={gain}dB',
+                            '-c:a','aac','-b:a','96k',str(book)],render(takes,[unit],edits),
+                           error_code='test_encode',message='AAC control encoding failed.')
+    policy=report['policy']
+    receipt=mastering.encode_checked(book,reading,{**mastering.BOOK,'max_boost_db':policy['programme_max_boost_db']},encode,
+                                    gain_reference_lufs=report['nominal_speech_lufs'])
+    assert receipt['gain_reference']=='ordinary_speech'
+    assert receipt['input']==reading  # Actual measured input, not a fabricated reference reading.
+    assert receipt['decoded']['integrated_lufs']==pytest.approx(-23.5,abs=.3)

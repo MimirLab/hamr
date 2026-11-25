@@ -140,7 +140,7 @@ def test_failed_master_stops_and_prints_working_recovery_choices(tmp_path, monke
     source.write_text('Keep the original words.')
     store, job = prepared(tmp_path, source)
 
-    def failed(*args):
+    def failed(*args, **kwargs):
         raise Error('mastering_peak', 'The decoded export exceeded the peak ceiling.')
 
     monkeypatch.setattr(mastering, 'encode_checked', failed)

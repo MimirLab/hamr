@@ -91,8 +91,8 @@ def meter(source=None, *, chunks=None, pcm_input=PCM_INPUT):
             'true_peak_dbtp': peak if math.isfinite(peak) else None}
 
 
-def initial_gain(reading, recipe):
-    loudness = reading['integrated_lufs']
+def initial_gain(reading, recipe, *, gain_reference_lufs=None):
+    loudness = reading['integrated_lufs'] if gain_reference_lufs is None else gain_reference_lufs
     gain = 0 if loudness is None else min(recipe['target_lufs'] - loudness, recipe['max_boost_db'])
     peak = reading['true_peak_dbtp']
     if peak is not None:
@@ -100,9 +100,9 @@ def initial_gain(reading, recipe):
     return math.floor(gain * 100 + 1e-8) / 100
 
 
-def encode_checked(path, reading, recipe, encode):
+def encode_checked(path, reading, recipe, encode, *, gain_reference_lufs=None):
     """Retry only from the approved input stream, with static gain and codec headroom."""
-    gain = initial_gain(reading, recipe)
+    gain = initial_gain(reading, recipe,gain_reference_lufs=gain_reference_lufs)
     attempts = []
     for _ in range(3):
         encode(gain)
@@ -112,10 +112,11 @@ def encode_checked(path, reading, recipe, encode):
         if peak is None and reading['true_peak_dbtp'] is not None:
             raise Error('mastering_measure_failed', 'The decoded export lost all measurable signal.')
         if peak is None or peak <= recipe['export_ceiling_dbtp']:
-            loudness = reading['integrated_lufs']
+            loudness = reading['integrated_lufs'] if gain_reference_lufs is None else gain_reference_lufs
             peak_limited = (loudness is not None and gain < min(recipe['target_lufs'] - loudness,
                          recipe['max_boost_db']) - .011)
             return {'meter': METER, 'recipe': recipe, 'input': reading, 'applied_gain_db': gain,
+                    **({'gain_reference':'ordinary_speech','gain_reference_lufs':gain_reference_lufs} if gain_reference_lufs is not None else {}),
                     'decoded': measured, 'peak_limited': peak_limited, 'attempts': attempts}
         gain = math.floor((gain - (peak - recipe['export_ceiling_dbtp']) - .1) * 100 + 1e-8) / 100
     raise Error('mastering_peak', f'The decoded export reached {peak:.2f} dBTP after three attempts. '
@@ -215,7 +216,7 @@ def _assess(job, receipts, readings):
     return {'meter': TAKE_METER, 'offset_threshold_db': OFFSET_DB, 'takes': levels, 'findings': findings}
 
 
-def analyze(cache_path, job, takes, receipts):
+def analyze(cache_path, job, takes, receipts, *, store=None):
     try:
         cache = loadjson(cache_path)
     except (OSError, ValueError):
@@ -263,6 +264,11 @@ def analyze(cache_path, job, takes, receipts):
         edits = continuity.plan(job, receipts, diagnostics['takes'], margins,cast_edges,calibrated=calibrated)
         if calibrated:
             from .mastering_levels import plan as level_plan
+            if store is not None:
+                from .mastering_scopes import prepare
+                receipts,scopes = prepare(store,job,takes,receipts,cache.get('delivery_scopes'),
+                    checkpoint=lambda scopes:writejson(cache_path,{**updated,'delivery_scopes':scopes}))
+                updated['delivery_scopes'] = scopes
             gains,control,observations = level_plan(job,takes,receipts,diagnostics['takes'],edits,cache,
                 checkpoint=lambda observations:writejson(cache_path,{**updated,**observations}))
             for uid,correction in gains.items():
