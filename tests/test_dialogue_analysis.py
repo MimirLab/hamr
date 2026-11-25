@@ -76,3 +76,12 @@ def test_unclosed_text_is_reported_without_inventing_a_closing_boundary():
     scan = quotations(source)
     assert scan.quotations==[]
     assert scan.unresolved==[{'start':source.index('“'),'end':len(source),'reason':'unclosed_quotation'}]
+
+
+def test_indirect_reply_does_not_own_the_preceding_question():
+    from audiobook.dialogue_analysis import direct_evidence
+
+    source = '“Did you see it?” Alice replied that she had. “Look again,” said Ben that morning.'
+    observed = direct_evidence(source,quotations(source).quotations,'said|replied','Alice|Ben')
+    assert [(source[r['quote'].start:r['quote'].end],r['actor']) for r in observed]==[
+        ('“Look again,”','Ben')]

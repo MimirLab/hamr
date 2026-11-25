@@ -119,6 +119,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern):
     before_inverted = re.compile(rf'(?<!\w){reverse}\s*[:,]\s*$')
     after = re.compile(rf'\s*,?\s*{forward}')
     inverted = re.compile(rf'\s*,?\s*{reverse}')
+    indirect = re.compile(
+        r'\s+(?:that(?!\s+(?:day|morning|afternoon|evening|night|week|month|year|time|moment)\b)'
+        r'|whether|if)\s+',re.IGNORECASE)
     outer = [quote for quote in quotes if quote.depth==0]
     found = []
     for index,quote in enumerate(outer):
@@ -128,6 +131,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern):
         suffix = text[quote.end:following].split('\n\n',1)[0]
         prefix_match = before.search(prefix) or before_inverted.search(prefix)
         suffix_match = after.match(suffix) or inverted.match(suffix)
+        if suffix_match and indirect.match(suffix,suffix_match.end()):
+            suffix_match = None
         # Postposed reporting owns the preceding quote. A new preposed clause
         # immediately before the next quote supplies that next turn's anchor.
         match = suffix_match or prefix_match
