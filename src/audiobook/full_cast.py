@@ -300,3 +300,6 @@ def annotate_performance(plan, document):
         candidate['id'] = candidate_id(document.source_sha256,candidate)
         unit['performance_candidate'] = candidate
         plan['performance']['candidates'] += 1
+        # The ordinary analyzer can finish an empty plan before cast-owned
+        # directions exist. These new requests still need the backend binding.
+        plan['performance']['bound'] = False

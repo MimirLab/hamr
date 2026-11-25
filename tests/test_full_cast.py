@@ -328,3 +328,39 @@ def test_continuing_dialogue_crosses_real_text_paragraphs_before_chapter_selecti
     assert any('First, the road was empty.' in text and actor=='Anna' for text,actor in spoken)
     assert any('Then the rain came.' in text and actor=='Anna' for text,actor in spoken)
     assert any('Ben shut the window.' in text and actor=='Narrator' for text,actor in spoken)
+
+
+@pytest.mark.parametrize('extension',['txt','md','html','pdf'])
+def test_cast_directions_bind_without_a_heading_through_normal_queue(tmp_path,extension):
+    from audiobook import performance
+    from audiobook.core import writejson
+
+    text='“Stay behind me,” Ben whispered, “until the footsteps pass.”'
+    source=tmp_path/('scene.'+extension)
+    if extension=='pdf':
+        from reportlab.pdfgen import canvas
+        pdf=canvas.Canvas(str(source))
+        pdf.setFont('Times-Roman',12)
+        pdf.drawString(72,700,text)
+        pdf.save()
+    else:
+        source.write_text('<html><body><p>'+text+'</p></body></html>' if extension=='html' else text)
+    result=plan(inspect_source(source),{'full_cast':{}})
+    assert result['performance']['candidates']==2
+    assert not result['performance']['bound']
+    runtime,models,archives=performance.pinned_backends()
+    store=Store(tmp_path/'state')
+    writejson(store.root/'settings.json',{'profile':'cpu-q8','runtime_revision':runtime,
+        'runtime_archive_sha256':archives['linux_x86_64'],'model_sha256':models['cpu-q8'],
+        'settings':{'device':'cpu'}})
+    created=create(store,source,voice='cast:james-burke',policy={'full_cast':{}})
+    job=store.get(created['job'])
+    assert job['plan']['performance']['bound'] and job['plan']['performance']['active']==2
+    quotes=[u for u in job['plan']['utterances'] if u['cast']['speaker']!='narrator']
+    assert len(quotes)==2
+    for unit in quotes:
+        assert unit['performance_state']=='automatic'
+        text,options=performance.request(unit)
+        assert text==unit['text'] and 'whisper' in options['instruction'].lower()
+    narrator=next(u for u in job['plan']['utterances'] if u['cast']['speaker']=='narrator')
+    assert 'performance' not in narrator
