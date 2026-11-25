@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from audiobook.core import Error
-from audiobook.local_text import LocalTextRecipe, LocalTextRuntime, placement
+from audiobook.local_text import LocalTextRecipe, LocalTextRuntime, buffer_report, placement, verify_model_buffers
 
 
 def test_placement_requires_target_draft_and_exact_context():
@@ -22,6 +22,18 @@ def test_placement_requires_target_draft_and_exact_context():
     with pytest.raises(Error) as error:
         placement(recipe,log.replace('8192','4096'))
     assert error.value.code=='local_text_context'
+
+
+def test_reported_full_offload_requires_the_selected_device_to_hold_the_model():
+    log = ('load_tensors: offloaded 65/65 layers to GPU\n'
+           'load_tensors: CPU_Mapped model buffer size = 6807.02 MiB\n'
+           'load_tensors: Vulkan0 model buffer size = 55.09 MiB\n'
+           'llama_context: Vulkan0 compute buffer size = 7168.00 MiB\n')
+    with pytest.raises(Error) as error:
+        verify_model_buffers('Vulkan0',buffer_report(log))
+    assert error.value.code=='local_text_placement'
+    assert '55.09 MiB' in error.value.message
+    verify_model_buffers('Vulkan0',buffer_report(log.replace('6807.02','322.07').replace('55.09','6539.67')))
 
 
 def test_context_budget_stops_before_inference(monkeypatch,tmp_path):

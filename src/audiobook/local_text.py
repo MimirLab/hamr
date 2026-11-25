@@ -108,6 +108,21 @@ def buffer_report(log):
                                 for k,v,group,layers,size,reference in kvarn]}
 
 
+def verify_model_buffers(device, allocation):
+    if device is None:
+        return
+    models = [row for row in allocation['buffers'] if row['kind']=='model']
+    resident = sum(row['mib'] for row in models if row['device']==device)
+    elsewhere = sum(row['mib'] for row in models if row['device']!=device)
+    # llama.cpp can count layers as offloaded while retaining the tensors of
+    # an unsupported weight format on mapped CPU buffers.
+    if resident<=elsewhere:
+        raise Error('local_text_placement',
+                    f'{device} reported GPU layer offload but placed only {resident:.2f} MiB of model buffers '
+                    f'on that device and {elsewhere:.2f} MiB elsewhere.',
+                    'Run hamr doctor and select an analysis profile with verified device placement.')
+
+
 class LocalTextRuntime:
     START_SECONDS = 120
     REQUEST_SECONDS = 300
@@ -151,6 +166,7 @@ class LocalTextRuntime:
                             details = log.read_text(encoding='utf-8',errors='replace')
                             self.placement = placement(self.recipe,details)
                             self.allocation = buffer_report(details)
+                            verify_model_buffers(self.recipe.device,self.allocation)
                             return self
                     except httpx.TransportError:
                         pass
