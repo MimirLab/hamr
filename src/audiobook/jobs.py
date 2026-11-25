@@ -1027,7 +1027,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             j['document']=doc.json(); j['plan']=plan(doc,selected_policy,aliases,rule_revision=revision,
                                                    context_reviewer=context_reviewer,automatic_prose=automatic_prose,
                                                    delivery_context=delivery_context)
-            full_cast.bind(store,j)
+            full_cast.bind(store,j,preserve_choices=cast_policy is None)
             performance.bind(j['plan'],j['backend'],j['voice'],fallbacks=j.get('performance_fallbacks',()),
                              previous=pinned_directions if performance_mode is None and not (upgrade_rules or voice or cast_policy is not None) else None,
                              voices=j.get('cast_voices'))

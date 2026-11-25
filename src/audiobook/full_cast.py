@@ -31,7 +31,7 @@ def voice_identity(voice):
     return {'reference_sha256':voice['reference_sha256'], 'transcript':voice['transcript']}
 
 
-def bind(store, job):
+def bind(store, job, *, preserve_choices=False):
     """Pin references once while retaining earlier bindings across resume."""
     from .cast import resolve_voice
 
@@ -44,6 +44,8 @@ def bind(store, job):
         identifier, voice = role['id'], role.get('voice')
         if identifier == NARRATOR or voice is None:
             continue
+        if preserve_choices and identifier in selected:
+            voice = role['voice'] = selected[identifier]
         if voice == NARRATOR:
             bindings[identifier] = job.get('voice')
             selected[identifier] = voice
@@ -332,6 +334,8 @@ class Analysis:
     def report(self):
         return {'schema_version':2, 'revision':REVISION,
                 'context_revision':self.discovery['context_revision'],
+                'identity_revision':self.discovery['identity_revision'],
+                'viewpoints':self.discovery['viewpoints'],
                 'source_sha256':self.document.source_sha256,
                 'roles':[self.roles[role] for role in sorted(self.roles)], 'fallbacks':self.fallbacks,
                 'mentions':self.discovery['mentions'],'unresolved':self.discovery['unresolved'],

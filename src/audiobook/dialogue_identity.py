@@ -1,0 +1,285 @@
+"""Source-bound identities for naming variants and first-person reporting tags."""
+
+from bisect import bisect_right
+from collections import defaultdict
+import re
+
+from .core import key
+
+
+REVISION = 1
+TITLES = frozenset(('mr','mrs','ms','miss','dr','prof','rev','capt','sgt','col','sir','lady'))
+NON_NAMES = frozenset(('a','an','the','my','his','her','we','i','you','he','she','they',
+                       'no','yes','oh','then','now','what','when','why','how'))
+CHAPTER = re.compile(r'(?i:chapter|book|part)\s+(?:\d+|[IVXLCDMivxlcdm]+|'
+    r'(?i:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|'
+    r'fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:[- ]\w+)?|thirty(?:[- ]\w+)?))(?!\w)')
+POV_LABEL = re.compile(r'\s*(?:[·|]|[:—]\s*(?i:POV)\s*:?\s*)\s*(?P<name>\S.*?)\s*$')
+NAME_WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*\.?")
+SELF_NAME = re.compile(r'(?<!\w)[Mm]y name (?:is|was)\s+(?P<name>[^.!?;:\n]+?)(?=[.!?;,:\n]|$)')
+FIRST_PERSON = re.compile(r"\b(?:I|me|my|myself)\b")
+TO_ME = re.compile(r"\b(?:turned|looked|spoke|said|cried|replied|added|whispered|called)\s+to me"
+                   r"(?:\s+[a-z]+ly)?\s*[.!?:,]\s*$")
+
+
+def normalize_name(label):
+    words = label.casefold().split()
+    if words and words[0].rstrip('.') in TITLES:
+        words[0] = words[0].rstrip('.')
+    return ' '.join(words)
+
+
+def person_name(label):
+    label = label.strip().removesuffix('.')
+    words = label.split()
+    if (not 1<=len(words)<=3 or normalize_name(label).split()[0] in NON_NAMES
+            or any(not word[0].isupper() or not NAME_WORD.fullmatch(word) for word in words)
+            or len(words)==1 and normalize_name(label) in TITLES):
+        return None
+    return ' '.join(words)
+
+
+def heading(block):
+    """Return whether a block starts a story section, plus a printed POV label."""
+    lines = block.source.strip().splitlines()
+    line = lines[0] if lines else ''
+    if len(lines)==2 and line.strip().casefold() in {'chapter','book','part'}:
+        line += ' '+lines[1].strip()
+    match = CHAPTER.match(line.strip())
+    if not match:
+        return False, None
+    rest = line.strip()[match.end():]
+    if labelled := POV_LABEL.fullmatch(rest):
+        name = person_name(labelled['name'])
+        if name and len(block.source.splitlines())==1:
+            start = block.source.index(labelled['name'])
+            return True, {'label':name,'kind':'named_viewpoint_heading',
+                          'source':{'block':block.id,'start':start,'end':start+len(labelled['name'])}}
+    subtitle = len(lines)==1 and rest.lstrip().startswith((':','—','·','|'))
+    return bool(re.fullmatch(r'\s*[.]?\s*',rest) or subtitle or block.role=='heading'), None
+
+
+def bind_names(names, roles, source_sha):
+    """Keep scoped roles separate and reject ambiguous short family names."""
+    entries = defaultdict(set)
+    for (surface,scope),label in names.items():
+        entries[normalize_name(label),scope].add(surface)
+    role_names = defaultdict(set)
+    for ident,role in roles.items():
+        if ident!='narrator':
+            for label in (role['label'],*role.get('aliases',[])):
+                role_names[normalize_name(label),role.get('scope_scene')].add(ident)
+
+    families = defaultdict(set)
+    for normalized,scope in entries.keys()|role_names.keys():
+        words = normalized.split()
+        if scope is None and len(words)>=2:
+            families[words[-1]].add(normalized)
+
+    bindings, ambiguities = {}, {}
+    for (normalized,scope),surfaces in sorted(entries.items(),key=lambda row:(row[0][1] is not None,row[0][0],str(row[0][1]))):
+        if scope is None and ' ' not in normalized and len(families.get(normalized,()))>1:
+            ambiguities[normalized] = sorted(families[normalized])
+            continue
+        ids = role_names.get((normalized,scope),set())
+        # An authored role can be addressed by its exact label in any scene.
+        if not ids and scope is not None:
+            ids = role_names.get((normalized,None),set())
+        if len(ids)>1:
+            continue
+        labels = sorted(names[surface,scope] for surface in surfaces)
+        ident = next(iter(ids)) if ids else 'character:'+key([source_sha,labels[0].casefold(),scope])[:24]
+        role = roles.setdefault(ident,{'id':ident,'label':labels[0]})
+        if role.get('label')==ident:
+            role['label'] = labels[0]
+        role['aliases'] = list(dict.fromkeys([*role.get('aliases',[]),*labels]))
+        role.setdefault('discovery','explicit_reporting_clause')
+        role.setdefault('scope_scene',scope)
+        for surface in surfaces:
+            bindings[surface,scope] = ident
+    return bindings, ambiguities
+
+
+def source_at(locations, offsets, start, end):
+    i = bisect_right(offsets,start)-1
+    block,first,last = locations[i]
+    if first<=start<end<=last:
+        return {'block':block.id,'start':start-first,'end':end-first}
+    return None
+
+
+def address(line):
+    """Read a printed vocative and identify its offset in the quote interior."""
+    candidates = []
+    opening = re.match(r"\s*(?:(?i:my dear|listen|look|well|oh)\s*,?\s+)?([^,!?;:]+?),",line)
+    closing = re.search(r",\s*((?:(?i:my dear)\s+)?[^,;:!?]+)[.!?]?\s*$",line.rstrip().removesuffix(','))
+    middle = re.finditer(r",\s*([^,!?;:]+?),\s*(?=[^.!?;]*(?:\byou\b|\byour\b))",line)
+    for match in (opening,closing,*middle):
+        if match:
+            raw = match[1].strip()
+            label = person_name(re.sub(r'^(?i:my dear)\s+','',raw))
+            if label:
+                start = match.start(1)+match[1].index(label) if label in match[1] else match.start(1)
+                candidates.append((label,start))
+    if len({normalize_name(label) for label,_ in candidates})==1:
+        return candidates[0]
+    return None
+
+
+def summons(line):
+    """A string of calls can print the short and long form of the same name."""
+    matches = list(re.finditer(r'(?:^|(?<=!))\s*(?:I say,\s*)?([^!]+)!',line))
+    # Do not use a shout that names several different people.
+    names = [(label,match.start(1),match.end(1)) for match in matches if (label := person_name(match[1]))]
+    if not names or len(names)!=len(matches) or not line.rstrip().endswith('!'):
+        return []
+    forms = {normalize_name(label).split()[0] for label,_,_ in names
+             if ' ' in label and normalize_name(label).split()[0] not in TITLES}
+    if len(forms)>1 or len({normalize_name(label).split()[-1] for label,_,_ in names})!=1:
+        return []
+    return sorted(names,key=lambda row:(-len(row[0].split()),row[1]))
+
+
+def viewpoints(scenes, reports, frames):
+    """Find a narrator per printed section or coherent, unnamed viewpoint."""
+    narration = defaultdict(int)
+    report_counts = defaultdict(int)
+    exact = defaultdict(list)
+    directed = defaultdict(list)
+    addresses = defaultdict(list)
+    for frame,text,quotes,locations in scenes:
+        offsets = [first for _,first,_ in locations]
+
+        def add(container,label,start,end,kind):
+            if witness := source_at(locations,offsets,start,end):
+                row = {'label':label,'kind':kind,'source':witness}
+                container[frame].append(row)
+                return row
+            return None
+
+        own = [reports.get(q['fragment']['id']) for q in quotes]
+        is_i = [bool(report and report['actor']=='I') for report in own]
+        report_counts[frame] += sum(is_i)
+        cursor = 0
+        for start,end in [*((q['start'],q['end']) for q in quotes),(len(text),len(text))]:
+            narration[frame] += len(FIRST_PERSON.findall(text,cursor,start))
+            for found in SELF_NAME.finditer(text,cursor,start):
+                preceding = text[max(cursor,found.start()-32):found.start()].rstrip()
+                if (not preceding or preceding[-1] in '.!?') and (label := person_name(found['name'])):
+                    add(exact,label,*found.span('name'),'narrator_self_name')
+            cursor = end
+        for i,row in enumerate(quotes):
+            first,last = row['start'],row['end']
+            line = text[first+1:last-1]
+            if is_i[i]:
+                for match in SELF_NAME.finditer(line):
+                    if label := person_name(match['name']):
+                        start,end = match.span('name')
+                        add(exact,label,first+1+start,first+1+end,'spoken_self_name')
+                continue
+            if i+1<len(quotes) and is_i[i+1]:
+                reply = quotes[i+1]
+                response = text[reply['start']+1:reply['end']-1].strip()
+                if (not text[last:reply['start']].strip() and re.fullmatch(
+                        r"(?i)(?:it['’]s|that['’]s|there['’]s) [^.!?]{1,45} (?:calling|asking for) me[,.!?]?",response)):
+                    calls = summons(line)
+                    if calls:
+                        label,start,end = calls[0]
+                        call = add(exact,label,first+1+start,first+1+end,'narrator_answers_name_call')
+                        aliases = []
+                        for other,start,end in calls[1:]:
+                            if witness := source_at(locations,offsets,first+1+start,first+1+end):
+                                aliases.append({'label':other,'source':witness})
+                        if call:
+                            call['aliases'] = aliases
+            named = address(line)
+            if not named:
+                continue
+            label,relative = named
+            start = first+1+relative
+            if (not re.search(r'[!?]|\.(?=\s)',line[:relative]) and
+                    TO_ME.search(text[quotes[i-1]['end'] if i else 0:first])):
+                add(directed,label,start,start+len(label),'narrator_addressed_directly')
+            # An immediately adjacent reply with an explicit “I” tag offers
+            # weaker evidence. Multiple independent occurrences are required.
+            for neighbor in (i-1,i+1):
+                if not 0<=neighbor<len(quotes) or not is_i[neighbor]:
+                    continue
+                left,right = sorted((i,neighbor))
+                a,b = quotes[left]['end'],quotes[right]['start']
+                gap = text[a:b]
+                for report in (own[left],own[right]):
+                    if report and a<=report['reporting_start']<report['reporting_end']<=b:
+                        p,q = report['reporting_start']-a,report['reporting_end']-a
+                        gap = gap[:p]+' '*(q-p)+gap[q:]
+                if not re.search(r'\w',gap) and len(gap)<180:
+                    add(addresses,label,start,start+len(label),'repeated_address_next_to_i_tag')
+                    break
+            else:
+                stop = quotes[i+1]['start'] if i+1<len(quotes) else len(text)
+                report = own[i]
+                after = report['reporting_end'] if report and last<=report['reporting_end']<=stop else last
+                if re.match(r'\s*[.?!]?\s*I\s+(?:said|asked|replied|answered|nodded|shook|looked|rose|went|took|turned)\b',
+                            text[after:stop]):
+                    add(addresses,label,start,start+len(label),'address_before_first_person_response')
+
+    chosen = {}
+    def groups(rows):
+        result = defaultdict(list)
+        for row in rows:
+            result[normalize_name(row['label'])].append(row)
+        return result
+
+    for frame,rows in directed.items():
+        replies = groups(addresses[frame])
+        for label,witnesses in groups(rows).items():
+            locations = {(row['source']['block'],row['source']['start']) for row in (*witnesses,*replies[label])}
+            if len(locations)>1:
+                exact[frame].extend(witnesses)
+
+    for frame,printed in frames.items():
+        if not report_counts[frame] or not narration[frame]:
+            continue
+        if printed:
+            chosen[frame] = [printed]
+        elif len(identified := groups(exact[frame]))==1:
+            chosen[frame] = next(iter(identified.values()))
+
+    if not any(frames.values()):
+        # A book-wide name requires repeated address in at least two printed
+        # sections and a clear lead. Conflicting explicit names block carryover.
+        by_name = defaultdict(dict)
+        for frame,observed in addresses.items():
+            if narration[frame]>=3 and report_counts[frame]:
+                for label,rows in groups(observed).items():
+                    by_name[label][frame] = rows
+        ranked = sorted(by_name,key=lambda label:(-sum(map(len,by_name[label].values())),label))
+        if ranked:
+            label = ranked[0]
+            support = by_name[label]
+            total = sum(map(len,support.values()))
+            runner = sum(map(len,by_name[ranked[1]].values())) if len(ranked)>1 else 0
+            facts = {normalize_name(row['label']) for rows in exact.values() for row in rows}
+            if len(facts)==1:
+                fact = next(iter(facts))
+                known = [row for rows in exact.values() for row in rows if normalize_name(row['label'])==fact]
+                if any(row['kind'] in ('narrator_self_name','spoken_self_name','narrator_answers_name_call') for row in known):
+                    aliases = {fact,*(normalize_name(a['label']) for row in known for a in row.get('aliases',[]))}
+                    titled = {form for form in by_name if form.split()[0] in TITLES and
+                              form.partition(' ')[2] in aliases}
+                    if len(titled)==1:
+                        aliases.update(titled)
+                    matching_frames = {frame for form in aliases for frame in by_name.get(form,{})}
+                    if len(matching_frames)>=2:
+                        anchors = [*known,*(rows[0] for form in sorted(aliases)
+                                            for rows in by_name.get(form,{}).values())]
+                        for frame in frames:
+                            if report_counts[frame] and narration[frame]:
+                                chosen[frame] = anchors
+                        return chosen
+            if len(support)>=2 and total>=4 and total>2*runner and not facts-{label}:
+                anchors = [rows[0] for rows in support.values()]
+                for frame in frames:
+                    if report_counts[frame] and narration[frame]:
+                        chosen.setdefault(frame,anchors)
+    return chosen

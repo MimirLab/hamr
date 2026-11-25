@@ -340,6 +340,61 @@ def test_local_context_routes_reply_and_pronoun_but_resets_at_the_scene_break(tm
     assert any(u['text']=='“Keep close,”' and u['cast']['delivery']=='whisper' for u in result['utterances'])
 
 
+def test_first_person_dialogue_uses_its_section_name_while_prose_stays_with_narrator(tmp_path):
+    source = tmp_path / 'voyage.txt'
+    source.write_text('Chapter One · Leena\n\nI set down the compass. “I am ready,” I said.\n\n'
+                      'Chapter Two · Thom\n\nI took the oar. “Keep close,” I whispered.\n\n'
+                      'Chapter Three: London\n\nI looked up. “Can you see it?” I asked.')
+    plan_result = plan(inspect_source(source),{'full_cast':{}})
+    cast = plan_result['full_cast']
+    roles = {r['id']:r['label'] for r in cast['roles']}
+    assert [roles.get(q['speaker']) for q in cast['quotation_fragments']]==['Leena','Thom',None]
+    assert all(u['cast']['speaker']=='narrator' for u in plan_result['utterances']
+               if u['text'] not in ('“I am ready,”','“Keep close,”'))
+    assert {v['evidence'][0]['kind'] for v in cast['viewpoints'].values()}=={'named_viewpoint_heading'}
+    assert any(u['text']=='“Keep close,”' and u['cast']['delivery']=='whisper' for u in plan_result['utterances'])
+
+
+def test_first_person_vocatives_require_independent_evidence_and_never_recast_prose(tmp_path):
+    source = tmp_path / 'story.txt'
+    scene = ('I walked to the doorway.\n\n“Come along, Clara,” Neri said.\n\n“I will,” I said.\n\n'
+             '“Are you sure, Clara?” Neri asked.\n\n“I am ready,” I replied.\n\n')
+    source.write_text('Chapter One\n\n'+scene+'Chapter Two\n\n'+scene+
+                      'She turned to me. “A moment. Sit down, Evie.”\n\n“I waited,” I said.')
+    result = plan(inspect_source(source),{'full_cast':{}})['full_cast']
+    roles = {r['id']:r['label'] for r in result['roles']}
+    narrator_tags = [q for q in result['quotation_fragments'] if q.get('surface_label')=='I']
+    assert len(narrator_tags)==5
+    assert {roles[q['speaker']] for q in narrator_tags}=={'Clara'}
+    assert all(len(v['evidence'])>=2 for v in result['viewpoints'].values())
+
+
+def test_named_aliases_and_scene_scoped_roles_never_collapse_distinct_people(tmp_path):
+    source = tmp_path / 'keepers.txt'
+    source.write_text('“Wait,” said Mr. Smith.\n\n“Here,” said Mr Smith.\n\n'
+                      '“Hello,” said Mary Smith.\n\n“Who goes?” Smith asked.\n\n'
+                      '“Open it,” said the guard.\n\n* * *\n\n“Close it,” said the guard.')
+    cast = plan(inspect_source(source),{'full_cast':{}})['full_cast']
+    first,second,mary,ambiguous,north,south = cast['quotation_fragments']
+    assert first['speaker']==second['speaker'] and first['speaker']!=mary['speaker']
+    assert ambiguous['speaker'] is None and len(ambiguous['ambiguous_name'])==2
+    assert north['speaker']!=south['speaker']
+
+
+def test_answering_a_printed_name_call_supplies_exact_viewpoint_aliases(tmp_path):
+    source = tmp_path / 'scene.txt'
+    source.write_text('I got up. A voice called: “Holt! I say, Holt! Clara Holt!”\n\n'
+                      '“It’s a neighbor calling me,” I explained.\n\n'
+                      'I put down the book. “I will go,” I said.')
+    result = plan(inspect_source(source),{'full_cast':{}})['full_cast']
+    speaker = next(role for role in result['roles'] if role['label']=='Clara Holt')
+    assert set(speaker['aliases'])=={'Clara Holt','Holt'}
+    assert [q['speaker'] for q in result['quotation_fragments']]==[None,speaker['id'],speaker['id']]
+    evidence, = next(iter(result['viewpoints'].values()))['evidence']
+    assert evidence['kind']=='narrator_answers_name_call'
+    assert len(evidence['aliases'])==2
+
+
 def test_continuing_dialogue_crosses_real_text_paragraphs_before_chapter_selection(tmp_path):
     path=tmp_path/'conversation.txt'
     path.write_text('Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.')
