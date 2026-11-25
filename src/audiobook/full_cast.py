@@ -15,7 +15,7 @@ def effective_voice(job, unit):
     if 'cast' not in unit:
         return job.get('voice')
     speaker = unit['cast']['speaker']
-    if speaker == NARRATOR:
+    if speaker == NARRATOR or job.get('cast_voice_selections',{}).get(speaker)==NARRATOR:
         return job['voice']
     try:
         return job['cast_voices'][speaker]
@@ -43,6 +43,10 @@ def bind(store, job):
     for role in cast['roles']:
         identifier, voice = role['id'], role.get('voice')
         if identifier == NARRATOR or voice is None:
+            continue
+        if voice == NARRATOR:
+            bindings[identifier] = job.get('voice')
+            selected[identifier] = voice
             continue
         if identifier not in bindings or selected.get(identifier) != voice:
             bindings[identifier] = resolve_voice(store, voice)
@@ -152,9 +156,11 @@ class Analysis:
                 return
             start, end = target
             boundaries.update((start, end))
+            from .dialogue_analysis import source_turn_id
+            part = {'block':block.id,'start':span['start'],'end':span['end']}
             projected.append({'start':start, 'end':end, 'speaker':speaker, 'basis':span.get('basis', 'authored'),
                               'delivery':span.get('delivery'),
-                              'source':{'block':block.id, 'start':span['start'], 'end':span['end'],
+                              'source':{**part,'turn':span.get('turn') or source_turn_id(self.document.source_sha256,[part]),
                                         'sha256':digest(block.source[span['start']:span['end']].encode())}})
         for start,end in (audit or {}).get('narration',[]):
             if target:=projection.span(start,end):
@@ -259,6 +265,7 @@ class Analysis:
                     continue
                 speaker = run['speaker']
                 cast = {'speaker':speaker, 'label':self.roles[speaker]['label'], 'evidence':run['evidence'],'kind':run['kind']}
+                cast['source_turns'] = list(dict.fromkeys(row['turn'] for row in run['evidence'] if 'turn' in row))
                 if run['delivery']:
                     cast['delivery'] = run['delivery']
                 cast['occurrence'] = key([source_ids, first + run['start'], last, speaker])[:24]
@@ -271,7 +278,8 @@ class Analysis:
         return {'schema_version':1, 'revision':REVISION,
                 'source_sha256':self.document.source_sha256,
                 'roles':[self.roles[role] for role in sorted(self.roles)], 'fallbacks':self.fallbacks,
-                'mentions':self.discovery['mentions'],'unresolved':self.discovery['unresolved']}
+                'mentions':self.discovery['mentions'],'unresolved':self.discovery['unresolved'],
+                'quotation_turns':self.discovery['quotation_turns']}
 
 
 def annotate_performance(plan, document):

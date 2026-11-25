@@ -9,6 +9,11 @@ from .core import key
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
 
 
+def source_turn_id(source_sha256, parts):
+    """An original occurrence keeps its identity when readings are normalized."""
+    return key([source_sha256,parts])[:24]
+
+
 @dataclass(frozen=True)
 class Quotation:
     start: int
@@ -113,6 +118,7 @@ def discover(document, initial_roles, reporting_rules):
     recipes,cue_pattern,_ = reporting_rules
     roles = {identifier:dict(role) for identifier,role in initial_roles.items()}
     observations = []
+    turns = {}
     unresolved = []
     groups = []
     pending = []
@@ -141,6 +147,19 @@ def discover(document, initial_roles, reporting_rules):
             locations.append((block,position,position+len(block.source)))
             position += len(block.source)+2
         scan = quotations(text)
+        def parts_for(quote):
+            return [{'block':block.id,'start':max(start,quote.start)-start,'end':min(end,quote.end)-start}
+                    for block,start,end in locations if start<quote.end and quote.start<end]
+        turn_ids = {}
+        for quote in scan.quotations:
+            if quote.depth:
+                continue
+            parts = parts_for(quote)
+            identifier = source_turn_id(document.source_sha256,parts)
+            turn_ids[quote.start,quote.end] = identifier
+            turns[identifier] = {'id':identifier,'scene':scene,'parts':parts,'speaker':None,
+                                 'kind':'quotation','continued':bool(quote.continued_at),
+                                 'mixed_delimiters':quote.mixed_delimiters}
         for issue in scan.unresolved:
             for block,start,end in locations:
                 if start<=issue['start']<end:
@@ -148,14 +167,14 @@ def discover(document, initial_roles, reporting_rules):
                                        'reason':issue['reason']})
         for observed in direct_evidence(text,scan.quotations,cue_pattern,attribution_actor(CONTEXT_VERSION)):
             quote = observed['quote']
-            parts = [{'block':block.id,'start':max(start,quote.start)-start,'end':min(end,quote.end)-start}
-                     for block,start,end in locations if start<quote.end and quote.start<end]
+            parts = parts_for(quote)
             mention = next(((block,start) for block,start,end in locations
                             if start<=observed['mention_start'] and observed['mention_end']<=end),None)
             if not parts or mention is None:
                 continue
             block,start = mention
             observations.append({**observed,'block':block.id,'scene':scene,'parts':parts,
+                                 'turn':turn_ids[quote.start,quote.end],
                                  'actor':' '.join(observed['actor'].split()),
                                  'mention_start':observed['mention_start']-start,
                                  'mention_end':observed['mention_end']-start})
@@ -179,8 +198,12 @@ def discover(document, initial_roles, reporting_rules):
             identifier = candidates[0]
         else:
             identifier = 'character:'+key([document.source_sha256,folded,scope])[:24]
-            roles[identifier] = {'id':identifier,'label':label,'aliases':[label],
-                                 'discovery':'explicit_reporting_clause','scope_scene':scope}
+            role = roles.setdefault(identifier,{'id':identifier,'label':label})
+            if role.get('label')==identifier:
+                role['label'] = label
+            role['aliases'] = list(dict.fromkeys([*role.get('aliases',[]),label]))
+            role.setdefault('discovery','explicit_reporting_clause')
+            role.setdefault('scope_scene',scope)
         bindings[folded,scope] = identifier
 
     spans = {}
@@ -196,7 +219,13 @@ def discover(document, initial_roles, reporting_rules):
             spans.setdefault(part['block'],[]).append({
                 'start':part['start'],'end':part['end'],'speaker':identifier,'basis':observed['basis'],
                 'delivery':recipes.get(observed['verb']),
+                'turn':observed['turn'],
                 'mention':{'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']}})
+        turns[observed['turn']].update(kind='dialogue',speaker=identifier,basis=observed['basis'],
+            surface_label=observed['actor'],delivery=recipes.get(observed['verb']),
+            mention={'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']})
         mentions.append({'block':observed['block'],'start':observed['mention_start'],
                          'end':observed['mention_end'],'entity':identifier})
-    return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved}
+    mentions = list({(row['block'],row['start'],row['end'],row['entity']):row for row in mentions}.values())
+    return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved,
+            'quotation_turns':list(turns.values())}

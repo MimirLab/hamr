@@ -39,6 +39,15 @@ def test_only_final_reference_and_metadata_pass(tmp_path):
     assert result['characters'] == 1 and result['character_files'] == 2
 
 
+def test_cast_timing_code_requires_its_resident_rules(tmp_path):
+    files=contents()
+    files['audiobook/cadence.py']=b'# Source-owned timing compiler.\n'
+    with pytest.raises(ReleaseError,match='cadence registry'):
+        audit(wheel(tmp_path,files),'0.2.1')
+    files['audiobook/cast_cadence.json']=b'{"schema_version":1}\n'
+    assert audit(wheel(tmp_path,files),'0.2.1')['characters']==1
+
+
 @pytest.mark.parametrize('name', [
     '.git/config', 'evidence/book-plan.json', 'jobs/state.sqlite',
     'audiobook/cast_assets/example/sample.wav',

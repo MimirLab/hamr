@@ -364,3 +364,63 @@ def test_cast_directions_bind_without_a_heading_through_normal_queue(tmp_path,ex
         assert text==unit['text'] and 'whisper' in options['instruction'].lower()
     narrator=next(u for u in job['plan']['utterances'] if u['cast']['speaker']=='narrator')
     assert 'performance' not in narrator
+
+
+def test_source_turn_identity_survives_normalized_reading_and_request_splitting(tmp_path):
+    text='“There are 57 gates,” Ben whispered.'
+    document=Document('The gates','text','snapshot',[Block('line',text,{})])
+    first=plan(document,{'full_cast':{}})
+    second=plan(document,{'full_cast':{}},aliases={'gates':'doors'})
+    one=next(u for u in first['utterances'] if u['cast']['speaker']!='narrator')
+    two=next(u for u in second['utterances'] if u['cast']['speaker']!='narrator')
+    assert one['text']!=two['text'] and one['cast']['source_turns']==two['cast']['source_turns']
+    assert len(one['cast']['source_turns'])==1
+    raw_turn,=first['full_cast']['quotation_turns']
+    assert raw_turn['id']==one['cast']['source_turns'][0]
+    part,=raw_turn['parts']
+    assert text[part['start']:part['end']]=='“There are 57 gates,”'
+    source=tmp_path/'continuing.txt'
+    source.write_text('Anna said, “First, the road was empty.\n\n“Then the rain came.”')
+    continued=plan(inspect_source(source),{'full_cast':{}})
+    quotes=[u for u in continued['utterances'] if u['cast']['speaker']!='narrator']
+    assert len(quotes)>=2 and len({turn for u in quotes for turn in u['cast']['source_turns']})==1
+
+
+def test_actor_can_use_narrator_voice_without_losing_identity_on_repair(tmp_path):
+    source=tmp_path/'scene.txt'
+    source.write_text('“Yes,” Ada said, “there is still time.”')
+    discovered=plan(inspect_source(source),{'full_cast':{}})
+    role=next(r['id'] for r in discovered['full_cast']['roles'] if r['label']=='Ada')
+    assert len(discovered['full_cast']['mentions'])==1
+    store=Store(tmp_path/'state')
+    created=create(store,source,voice='cast:james-burke',policy={'full_cast':{'roles':{role:'narrator'}}})
+    job=store.get(created['job'])
+    actor=next(u for u in job['plan']['utterances'] if u['cast']['speaker']==role)
+    assert effective_voice(job,actor)==job['voice']
+    assert actor['cast']['label']=='Ada' and actor['cast']['speaker']!='narrator'
+    repair(store,job['id'],voice='cast:garak',expect_revision=1)
+    updated=store.get(job['id'])
+    actor=next(u for u in updated['plan']['utterances'] if u['cast']['speaker']==role)
+    assert effective_voice(updated,actor)==updated['voice']!=job['voice']
+    assert updated['cast_voices'][role]==updated['voice']
+
+
+def test_discovery_preserves_explicit_voice_label_and_brief_for_automatic_roles(tmp_path):
+    source=tmp_path/'scene.txt'
+    source.write_text('“Stay,” Ada said.\n\n“Why?” Ben asked.')
+    discovered=plan(inspect_source(source),{'full_cast':{}})
+    roles={role['label']:role['id'] for role in discovered['full_cast']['roles']}
+    config={'roles':{roles['Ada']:{'label':'The guide','voice':'cast:sylvanas','brief':'Patient and decisive.'},
+                     roles['Ben']:'cast:garak'}}
+    store=Store(tmp_path/'state')
+    job=store.get(create(store,source,voice='cast:james-burke',policy={'full_cast':config})['job'])
+    guide=next(role for role in job['plan']['full_cast']['roles'] if role['id']==roles['Ada'])
+    assert guide['label']=='The guide' and guide['brief']=='Patient and decisive.' and 'Ada' in guide['aliases']
+    assert job['cast_voices'][roles['Ada']]['character']=='sylvanas'
+    assert job['cast_voices'][roles['Ben']]['character']=='garak'
+    before={u['id']:clip_key(u,job) for u in job['plan']['utterances']}
+    config['roles'][roles['Ada']]['voice']='cast:cave-johnson'
+    repair(store,job['id'],cast_policy=config,expect_revision=1)
+    revised=store.get(job['id'])
+    changed={u['id'] for u in revised['plan']['utterances'] if clip_key(u,revised)!=before[u['id']]}
+    assert changed=={u['id'] for u in job['plan']['utterances'] if u['cast']['speaker']==roles['Ada']}
