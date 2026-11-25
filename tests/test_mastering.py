@@ -190,10 +190,10 @@ def test_continuity_edits_are_local_and_companion_tracks_real_pause_samples(tmp_
     companion = json.loads((output/'companion.json').read_text())
     edits = report['mastering']['take_levels']['continuity']['edits']
     assert edits[units[2]['id']]['fade_out_samples'] == 8
-    assert edits[units[3]['id']]['gain_db'] == 3
-    assert len([e for e in edits.values() if 'gain_db' in e]) == 1
-    assert units[0]['id'] not in edits
-    assert units[-2]['id'] not in edits
+    assert edits[units[3]['id']]['gain_db'] == pytest.approx(10.5,abs=.2)
+    assert len([e for e in edits.values() if abs(e.get('gain_db',0))>=.25]) == 1
+    assert edits[units[0]['id']]['gain_db'] == 0
+    assert edits[units[-2]['id']]['gain_db'] == 0
     saved_pause = sum(e.get('planned_pause_samples', 0) - e.get('pause_samples', 0) for e in edits.values())
     assert saved_pause > 0 and companion['samples'] == original_samples - saved_pause
     assert companion['chapters'][1]['start_sample'] == original_chapters[1]['start_sample'] - saved_pause

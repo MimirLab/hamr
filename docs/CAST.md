@@ -37,7 +37,7 @@ hamr open 'My book.epub' --full-cast \
 
 Full-cast planning reads the whole source before selecting chapters. It preserves authored speaker ownership and recognizes explicit reporting subjects in prose. Reporting words stay with the narrator, including the tag between two parts of a whispered quotation. Pauses distinguish names, reporting clauses, dialogue, narration and chapter breaks, counting quiet already present in a recording.
 
-Natural mastering balances unusually quiet or loud ordinary takes against the scene's narration, including characters with only one or two lines. It leaves normal variation intact and keeps authored whispers below ordinary speech when they come out too loud. Other directed performances keep their levels. Corrections use one bounded gain per recording; they preserve the words, inflection and timing. The report records each adjustment and any remaining offset. Original recordings stay available.
+Natural mastering calibrates the actors' ordinary speech to a shared baseline, then regulates authored quiet or forceful delivery relative to it. It handles roles with only one or two lines and reports when a role's ordinary level must be estimated. Adjustments preserve words, acting and timing; verified mixed dialogue/reporting scopes are controlled separately. The report records voice calibration, delivery gain, constraints and final decoded levels. Original recordings stay available.
 
 To remaster an existing book without generating new speech, run `hamr repair JOB --mastering natural`, then `hamr resume JOB --no-synthesis`. The previous edition remains available. `--mastering off` bypasses mastering when you want the original levels.
 

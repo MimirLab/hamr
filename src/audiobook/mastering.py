@@ -259,7 +259,16 @@ def analyze(cache_path, job, takes, receipts):
                 cast_edges[sha] = (observation if continuity.valid_cast_edges(observation,receipt['samples'])
                                    else continuity.observe_cast_edges(path,receipt['samples']))
             updated.update(cast_edge_meter=continuity.CAST_EDGE_METER,cast_edges=cast_edges)
-        edits = continuity.plan(job, receipts, diagnostics['takes'], margins,cast_edges)
+        calibrated = job.get('mastering_contract',1)>=3
+        edits = continuity.plan(job, receipts, diagnostics['takes'], margins,cast_edges,calibrated=calibrated)
+        if calibrated:
+            from .mastering_levels import plan as level_plan
+            gains,control,observations = level_plan(job,takes,receipts,diagnostics['takes'],edits,cache,
+                checkpoint=lambda observations:writejson(cache_path,{**updated,**observations}))
+            for uid,correction in gains.items():
+                edits.setdefault(uid,{}).update(correction)
+            diagnostics['level_control'] = control
+            updated.update(observations)
         edit_identity = continuity.identity(receipts, units, edits)
         diagnostics['continuity'] = {'recipe': continuity.RECIPE, 'identity': edit_identity, 'edits': edits}
         if edits:

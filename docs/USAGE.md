@@ -376,7 +376,9 @@ The default planner keeps complete paragraphs and sentences together within its 
 
 ## Audio mastering
 
-New books use natural mastering automatically. After speech verification, Hamr measures the book and applies gain on the CPU with FFmpeg. Full-cast scenes correct unusually quiet or loud ordinary recordings against their narration, including roles with few lines. Explicit whispers, murmurs and quiet scenes are lowered when they come out louder than the surrounding ordinary speech; already quiet performances stay quiet. Other directed performances retain their levels. Each correction is a bounded, constant gain over the take, preserving its inflection and timing. The original takes stay available for recovery and revision.
+New books use natural mastering automatically. After speech verification, Hamr measures ordinary speech for each voice, brings the actors to a shared baseline, then regulates explicit quiet or forceful delivery relative to it. Whisper phonation and audible volume are separate: Breeze supplies the performance and Hamr controls its level. Other emotional readings keep their natural relationship to that voice's baseline. This works for solo and full-cast books on the CPU.
+
+Gain is constant within each controlled performance, with smooth transitions at verified boundaries. When a take combines dialogue and reporting words, timing evidence tied to that exact recording lets Hamr adjust them separately. Unverified mixed scopes remain visible in the report. Very brief speech uses a labeled short-region estimate; a role without ordinary book speech uses its pinned reference or a reported context estimate. The final decoded export is checked for speech-level drift as well as peaks. Original takes and timing remain available for recovery and revision.
 
 For an isolated level jump, Hamr compares the take to steady neutral narration on both sides within the same chapter and scene. When the active speech and peak measurements agree, it can correct up to 3 dB. It counts quiet margins already present at ordinary narration joins toward the planned pause, up to 120 milliseconds or half the inserted pause. A fade of eight samples can smooth an isolated discontinuity on the very edge of a take. Dialogue, expressive cues, authored sounds, and scene and chapter boundaries are excluded from these joins.
 
@@ -392,6 +394,8 @@ hamr resume JOB --no-synthesis
 Hamr makes a new edition and keeps the previous one playable. When a saved take is missing or needs speech checking, `hamr resume JOB` uses the ordinary recovery workflow. Use `hamr repair JOB --mastering off` to make an edition at the original playback level. A metadata-only revision copies the existing audio packets.
 
 Cast introductions are balanced separately for browsing. They are the clips you hear from the cast guide and `hamr voice sample CHARACTER --play`.
+
+Ordinary passage previews use the same delivery policy against a consistent normal-voice playback reference. A whisper preview stays quieter than ordinary speech. The advanced `preview --compare` workflow retains raw synthesis variants for diagnosing model settings; its recordings are distinct from the consumer preview.
 
 ## Recovery and repair
 

@@ -1,13 +1,13 @@
 from __future__ import annotations
 import argparse,json,os,signal,subprocess,sys,time,wave
 from pathlib import Path
-from . import __version__
+from . import __version__,quote_timing
 from .core import Error,Store,RATE,atomic,dumps,loadjson,writejson
 from .importers import inspect,cached_inspect
 from .planner import plan
 from .backend import Engine,doctor,save_voice,setup
 from .cast import preference
-from .jobs import bind_speech,cleanup,create,render,repair,speak,summary,excerpt
+from .jobs import bind_speech,clip_key,cleanup,create,render,repair,speak,summary,excerpt
 from .installation import command, shell_command
 
 
@@ -816,10 +816,20 @@ def dispatch(argv=None):
                     comparison = audition(s, j, u, read_controls(a.compare))
                 else:
                     from .full_cast import effective_voice
-                    with Engine(s,j['backend']) as e: data,receipt=speak(e,u,effective_voice(j,u))
+                    with Engine(s,j['backend']) as e:
+                        if quote_timing.active(j,u):
+                            data,receipt=quote_timing.render(s,j,u,clip_key(u,j),
+                                lambda text,options:e.speech(text,effective_voice(j,u),**options))
+                        else:
+                            data,receipt=speak(e,u,effective_voice(j,u))
                     dest=s.path(j)/'preview.wav'
-                    with wave.open(str(dest),'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE); w.writeframes(data)
-                    emit({'schema_version':1,'preview':str(dest),'ready':False,'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],'receipt':receipt},True)
+                    presentation = {'mode':'off'}
+                    if j.get('mastering')=='natural' and j.get('mastering_contract',1)>=3:
+                        from .mastering_levels import preview_wav
+                        presentation = preview_wav(s,j,u,data,receipt,dest)
+                    else:
+                        with wave.open(str(dest),'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE); w.writeframes(data)
+                    emit({'schema_version':1,'preview':str(dest),'ready':False,'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],'receipt':receipt,'mastering':presentation},True)
                     if a.play: subprocess.run(['mpv','--no-video',str(dest)],check=True)
             if a.compare:
                 if jm:

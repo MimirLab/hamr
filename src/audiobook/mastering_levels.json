@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "recipe": "voice-and-delivery-1",
+  "ordinary_band_lu": [-1.5, 1.5],
+  "max_gain_db": 18,
+  "boost_ceiling_dbtp": -3,
+  "delivery_bands_lu": {
+    "whisper": [-7, -4.5],
+    "murmured": [-5, -2.5],
+    "quiet_scene": [-5, -2.5],
+    "forceful": [1.5, 4.5]
+  }
+}

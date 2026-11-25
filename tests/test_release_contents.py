@@ -48,6 +48,15 @@ def test_cast_timing_code_requires_its_resident_rules(tmp_path):
     assert audit(wheel(tmp_path,files),'0.2.1')['characters']==1
 
 
+def test_voice_level_control_requires_its_resident_policy(tmp_path):
+    files=contents()
+    files['audiobook/mastering_levels.py']=b'# Voice calibration and delivery controller.\n'
+    with pytest.raises(ReleaseError,match='delivery level policy'):
+        audit(wheel(tmp_path,files),'0.2.1')
+    files['audiobook/mastering_levels.json']=b'{"schema_version":1}\n'
+    assert audit(wheel(tmp_path,files),'0.2.1')['characters']==1
+
+
 @pytest.mark.parametrize('name', [
     '.git/config', 'evidence/book-plan.json', 'jobs/state.sqlite',
     'audiobook/cast_assets/example/sample.wav',

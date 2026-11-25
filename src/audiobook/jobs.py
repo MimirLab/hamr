@@ -65,7 +65,7 @@ def create(store,source,voice=None,policy=None,output=None,aliases=None,label=No
              'source_name':source.name,'publication_label':label,'voice':saved_voice,'backend':backend,
              'output_parent':str(Path(output or Path.home()/'Audiobooks').absolute()),
              'clips':{},'repairs':[],'error':None,'created':time.time(),'speech_contract':2,
-             'audio_gate':True,'mastering':mastering_mode,'mastering_contract':2}
+             'audio_gate':True,'mastering':mastering_mode,'mastering_contract':3}
         expanded = selection.kind!='file' or selection.route not in ('epub','pdf','markdown','text') or selection.route_override
         if expanded:
             pending = {'issues':[],'utterances':[],'aliases':aliases or {},'policy':policy or {},
@@ -665,6 +665,9 @@ def publish(store,j,*,record_run_metrics=None):
         try:
             master_report.update(mastering.encode_checked(book,input_reading,mastering.BOOK,encode),
                                  analysis_cache_reused=reused,take_levels=diagnostics)
+            if diagnostics.get('level_control'):
+                from .mastering_levels import verify_decoded
+                master_report['decoded_speech_levels']=verify_decoded(book,rows,edits,master_report['applied_gain_db'])
         except Error as exc:
             raise Error(exc.code,exc.message+' Checked narration is retained.',recover) from exc
     else:
@@ -840,7 +843,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             if mastering_mode not in mastering.MODES:
                 raise Error('mastering_mode', 'Choose natural or off for mastering.')
             j['mastering']=mastering_mode
-            j['mastering_contract']=2
+            j['mastering_contract']=3
         if metadata is not None:
             from .media import merge_overrides
             j['metadata_overrides']=merge_overrides(j.get('metadata_overrides',{}),metadata)

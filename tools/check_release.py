@@ -98,7 +98,7 @@ def audit(path, version):
     for name, data in files.items():
         runtime = name.removeprefix(package) if name.startswith(package) else ''
         allowed_runtime = re.fullmatch(
-            r'audiobook/(?:[a-z_]+\.py|cast\.json|cast_cadence\.json|catalog\.json|asr_(?:fluid_)?assets\.json|gguf_recipes\.json|context_rules\.json|performance_rules\.json|asr(?:-windows|-fluid)?\.lock|wash-runtime\.lock|agent_guide\.md|cast_assets/[a-z0-9-]+/(?:reference\.wav|voice\.json))'
+            r'audiobook/(?:[a-z_]+\.py|cast\.json|cast_cadence\.json|mastering_levels\.json|catalog\.json|asr_(?:fluid_)?assets\.json|gguf_recipes\.json|context_rules\.json|performance_rules\.json|asr(?:-windows|-fluid)?\.lock|wash-runtime\.lock|agent_guide\.md|cast_assets/[a-z0-9-]+/(?:reference\.wav|voice\.json))'
             r'|hamr/__(?:init|main)__\.py', runtime)
         allowed_metadata = wheel and name.startswith(metadata) and name.removeprefix(metadata) in (
             'METADATA', 'WHEEL', 'RECORD', 'entry_points.txt', 'licenses/LICENSE')
@@ -137,6 +137,8 @@ def audit(path, version):
     if package + 'audiobook/cadence.py' in files:
         if package + 'audiobook/cast_cadence.json' not in files:
             raise ReleaseError('Missing the source-role cadence registry.')
+    if package + 'audiobook/mastering_levels.py' in files and package + 'audiobook/mastering_levels.json' not in files:
+        raise ReleaseError('Missing the voice and delivery level policy.')
     if b'timing_name_spellings.json' in files.get(package + 'audiobook/quote_timing.py',b''):
         if not {package+name for name in TIMING_NAME_ASSETS} <= files.keys():
             raise ReleaseError('Missing timing name spellings or their attribution and license.')

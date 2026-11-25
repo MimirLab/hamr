@@ -63,7 +63,7 @@ hamr open "$HOME/Downloads/My book.epub" --voice cast:nigel-thornberry
 
 Review the reading plan and enter `y`. Hamr renders and checks the speech, then prints the job ID and the path to a chaptered `book.m4b` under `~/Audiobooks/JOB-r1/`. The folder includes the original document and a timed companion. The same command accepts PDF, Markdown, and text files.
 
-Hamr balances the finished book’s playback level while preserving the differences between whispers, narration, and shouts. It counts quiet margins at ordinary joins so the pauses in the recording and assembly work together. [Audio mastering](docs/USAGE.md#audio-mastering)
+Hamr balances each voice's ordinary speech, then sets whispers and forceful lines against that baseline. Breeze supplies the acting; Hamr keeps the dialogue audible and checks the levels again after export. It also counts quiet already present at joins so the recording and planned pauses work together. [Audio mastering](docs/USAGE.md#audio-mastering)
 
 Use `--output DIRECTORY` to choose a destination, `--play` to start listening when it finishes, or `--yes` to run unattended. If interrupted, run `hamr resume JOB` with the job ID it printed. [See how recovery works](#resume-and-repair)
 

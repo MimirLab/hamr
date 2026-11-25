@@ -147,8 +147,11 @@ def test_default_natural_export_and_remaster_keep_raw_audio_and_exact_timing(tmp
     report = json.loads((first / 'report.json').read_text())
     edits = report['mastering']['take_levels']['continuity']['edits']
     quiet = next(u['id'] for u in job['plan']['utterances'] if 'Can you hear' in u['text'])
-    assert edits[quiet]['gain_db'] == 12
+    assert edits[quiet]['gain_db'] == 18
     assert report['mastering']['decoded']['true_peak_dbtp'] <= -2
+    checked = report['mastering']['decoded_speech_levels']['regions']
+    assert len(checked)==len(job['plan']['utterances'])
+    assert all(r['deviation_lu'] is None or abs(r['deviation_lu'])<=1 for r in checked)
     assert all(filehash(path) == sha for path, sha in raw.items())
     first_hash = filehash(first / 'book.m4b')
     repair(store, job['id'], mastering_mode='natural')

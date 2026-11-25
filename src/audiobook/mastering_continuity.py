@@ -8,7 +8,7 @@ from .core import Error, RATE, key
 from .performance import QUOTATION
 
 
-RECIPE = 'continuity-3'
+RECIPE = 'continuity-4'
 CAST_EDGE_METER = 'cast-quiet-margins-5ms-v1'
 CAST_EDGE_LIMIT = RATE * 2
 CAST_QUIET_PEAK = 32
@@ -161,12 +161,13 @@ def _reading_offset(index, levels, units):
             'anchors': [row['utterance'] for row in nearby]}
 
 
-def plan(job, receipts, levels, edges, cast_edges=None):
+def plan(job, receipts, levels, edges, cast_edges=None, *, calibrated=False):
     units = job['plan']['utterances']
     edits = cast_boundaries(units,receipts,levels,cast_edges) if cast_edges is not None else {}
     from .mastering_cast import plan as cast_levels
-    for uid, correction in cast_levels(units, levels).items():
-        edits.setdefault(uid, {}).update(correction)
+    if not calibrated:
+        for uid, correction in cast_levels(units, levels).items():
+            edits.setdefault(uid, {}).update(correction)
     protected = [_protected_form(unit) for unit in units]
     for index, (unit, receipt, level) in enumerate(zip(units, receipts, levels, strict=True)):
         uid = unit['id']
@@ -190,7 +191,7 @@ def plan(job, receipts, levels, edges, cast_edges=None):
                     transition.update(pause_samples=pause - reduction, planned_pause_samples=pause,
                                       trailing_quiet_samples=observation['trailing_quiet'],
                                       leading_quiet_samples=following['leading_quiet'])
-        if 2 <= index < len(units) - 2:
+        if not calibrated and 2 <= index < len(units) - 2:
             if 'gain_db' not in transition and (correction := _reading_offset(index, levels, units)):
                 transition.update(correction)
         if transition:
@@ -202,6 +203,27 @@ def identity(receipts, units, edits):
     return key({'recipe': RECIPE,
                 'takes': [(r['sha256'], r['samples'], u['pause_samples'], edits.get(u['id']))
                           for u, r in zip(units, receipts, strict=True)]})
+
+
+def _region_gain(samples, position, regions):
+    """Smooth level transitions; coordinates refer to immutable raw samples."""
+    points = np.arange(position,position+len(samples))
+    for region in regions:
+        first,start,end,last = (region[k] for k in ('before','start','end','after'))
+        if first==start:
+            start = min(end,first+RATE//200)
+        if end==last:
+            end = max(start,last-RATE//200)
+        strength = np.zeros(len(samples),dtype=np.float64)
+        inside = (points>=start)&(points<end)
+        strength[inside] = 1
+        if start>first:
+            rising = (points>=first)&(points<start)
+            strength[rising] = .5-.5*np.cos(np.pi*(points[rising]-first)/(start-first))
+        if last>end:
+            falling = (points>=end)&(points<last)
+            strength[falling] = .5+.5*np.cos(np.pi*(points[falling]-end)/(last-end))
+        samples *= 1+(10**(region['gain_db']/20)-1)*strength
 
 
 def render(takes, units, edits):
@@ -221,6 +243,7 @@ def render(takes, units, edits):
                 if samples.size == 0:
                     raise OSError(f'Unexpected EOF in accepted take: {path}')
                 samples *= gain
+                _region_gain(samples,end_sample-remaining,edit.get('gain_regions',[]))
                 if first:
                     samples[:first] *= np.linspace(0, 1, first)
                     first = 0

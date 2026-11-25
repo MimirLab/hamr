@@ -515,6 +515,10 @@ def bind(store, job):
                 job['quote_timing_models'] = {'worker':fingerprint(WORKER), 'python':saved['python'],
                                               'models':models, 'timing_algorithm':revision,
                                               'narrator_return':NARRATOR_RETURN_VERSION}
+                if job.get('mastering_contract',1)>=3:
+                    # This is a frozen synthesis-selection policy. Changing
+                    # mastering later must never change a take's cache key.
+                    job['quote_timing_models']['level_owner'] = 'mastering-v1'
                 if saved.get('requested_profile')!='whisper' and (fluid:=configured_fluid(saved)):
                     try:
                         _, identity = asr_fluid.observer_identity()
@@ -732,9 +736,17 @@ def verified_edges(job, trial, receipt, text, quotations, target):
         return [],[]
 
 
+def engine_level_control(job):
+    return job.get('quote_timing_models',{}).get('level_owner')=='mastering-v1'
+
+
 def check_narrator_return(checkpoint, job, text, ordinary, target, quotations, synthesize, anchors):
     """Compare a weak reporting phrase with an ordinary take at the same seed."""
     recipe = job['quote_timing_models']
+    if engine_level_control(job):
+        # This comparison diagnoses level, not phonation. Verified reporting
+        # regions receive ordinary gain independently during natural mastering.
+        return None
     if recipe.get('narrator_return')!=NARRATOR_RETURN_VERSION:
         return None
     version = job['plan'].get('performance',{}).get('context_version',performance.CONTEXT_VERSION)
@@ -829,7 +841,7 @@ def decoder_take(trial, job, text, ordinary, target, quotations, instruction, sy
     # around it is a poor automatic substitution. Keep the timed fallback.
     opening = target.get('version') == OPENING_VERSION
     limit = QUIET_QUOTE_POWER if opening else 1
-    if contrast is None or contrast>limit:
+    if not engine_level_control(job) and (contrast is None or contrast>limit):
         reason = 'insufficient_contrast' if opening else 'whisper_louder_than_opening'
         return None,{**report,'reason':reason}
     if check_return and not check_return(trial,result,options,report):
@@ -912,7 +924,7 @@ def inline_take(checkpoint, job, text, ordinary, target, quotations, instruction
         if corroborated:
             report['fluid_corroborated_quotes'] = corroborated
         report['maximum_quote_power_ratio'] = contrast = maximum_quote_power(data,measured)
-        if contrast is None or contrast>QUIET_QUOTE_POWER:
+        if not engine_level_control(job) and (contrast is None or contrast>QUIET_QUOTE_POWER):
             report['reason'] = 'insufficient_contrast'
             break
         if (len(windows)==len(quotations) and (index or
@@ -941,7 +953,7 @@ def causal_take(checkpoint, job, text, ordinary, target, quotations, instruction
     power = attempt.get('maximum_quote_power_ratio')
     if (job['quote_timing_models'].get('timing_algorithm',3)>=8 and supports_inline_whisper(job['backend'])
             and attempt.get('reason')!='quote_guidance_unavailable'
-            and (decoded is None or power is None or power>QUIET_QUOTE_POWER)):
+            and (decoded is None or not engine_level_control(job) and (power is None or power>QUIET_QUOTE_POWER))):
         inline, trials = inline_take(checkpoint,job,text,ordinary,target,quotations,instruction,synthesize,check_return)
         reports['inline_attempts'] = trials
         if inline is not None:
@@ -1037,7 +1049,7 @@ def render(store, job, unit, clip, synthesize):
     schedule = ANCHOR
     seed = ordinary['seed']
     anchors = {}
-    ordinary_anchor = opening and not multiple and recipe.get('timing_algorithm',3)>=10
+    ordinary_anchor = opening and not multiple and recipe.get('timing_algorithm',3)>=10 and not engine_level_control(job)
     attempts = 4 if multiple or ordinary_anchor else 3
     allow_short_taper = multiple and recipe.get('timing_algorithm',3)>=4
     allow_exit_overlap = recipe.get('timing_algorithm',3)>=5
@@ -1110,7 +1122,7 @@ def render(store, job, unit, clip, synthesize):
                 tapered = (not contained and multiple and index >= attempts-1
                            and all(edges.contains(window,allow_tapered_tail=True) for edges,window in pairs))
                 if contained or tapered:
-                    if opening:
+                    if opening and not engine_level_control(job):
                         contrast = maximum_quote_power(data,measured)
                         history[-1]['maximum_quote_power_ratio'] = contrast
                         if contrast is None or contrast>QUIET_QUOTE_POWER:

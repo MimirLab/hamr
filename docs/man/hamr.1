@@ -149,8 +149,10 @@ Use
 followed by
 .B "hamr resume JOB --no-synthesis"
 to master a new edition from the saved and checked recordings.
-The default mastering applies one gain to the whole book and checks the
-encoded playback peaks. Timing and the previous edition are preserved.
+Default mastering calibrates each voice's ordinary speech, then adjusts
+explicit quiet and forceful delivery relative to it. Verified mixed dialogue
+and reporting scopes receive separate level control. The encoded speech levels
+and peaks are checked. Timing and the previous edition are preserved.
 .TP
 .B "pause, cancel, cleanup"
 Mark an idle job paused or cancelled, or inspect unreferenced data.
