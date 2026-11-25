@@ -126,6 +126,8 @@ def recognize(python, model, clips):
     return checked
 
 def observe(store,j,utterances,python,model,*,saved_observer=None):
+    from .installation import command
+
     worker=Path(__file__).with_name('qa_worker.py')
     identity=saved_observer if saved_observer is not None else observer_identity(python,model,worker)
     # A unique verified take is recognized once, even if it occurs repeatedly in the plan.
@@ -141,7 +143,6 @@ def observe(store,j,utterances,python,model,*,saved_observer=None):
         if old is not None: raw[k]=old;reused+=1
     todo=[k for k in takes if k not in raw]
     if saved_observer is not None and todo:
-        from .installation import command
         raise Error('qa_observations_missing',
                     f'{len(todo)} current take(s) lack an exact saved transcript from the previous verifier.',
                     'Check the existing recordings to fill in the missing transcripts. This does not render speech.\n'
@@ -155,7 +156,7 @@ def observe(store,j,utterances,python,model,*,saved_observer=None):
             'total_unique_takes':len(takes),'reused_observations':reused,'recognized_this_run':recognized,
             'maximum_uncheckpointed_takes':BATCH_SIZE,'elapsed_seconds':elapsed,
             'eta_seconds':elapsed/recognized*(len(todo)-recognized) if recognized else (0 if not todo else None),
-            'updated':time.time(),'resume':f'hamr resume {j["id"]}',
+            'updated':time.time(),'resume':command(store.root,'resume',j['id']),
             'meaning':'Last durable QA checkpoint; this file alone does not establish a live worker or quality acceptance.'})
     progress('checking')
     try:

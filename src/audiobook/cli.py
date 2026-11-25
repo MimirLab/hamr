@@ -636,9 +636,11 @@ def dispatch(argv=None):
                         context_reviewer=a.context_review_endpoint,performance_mode=a.performance,mastering_mode=a.mastering,
                         cast_policy=loadjson(a.cast_file) if a.cast_file else None),jm)
         elif a.command in ('pause','cancel'):
+            from .installation import command
             with s.lock():
                 j=s.get(a.job); j['status']='paused' if a.command=='pause' else 'cancelled'
-                if a.command=='pause':j['error']={'code':'user_paused','message':'Paused by request.','action':f'hamr resume {a.job}, or hamr run with the saved observer options.'}
+                if a.command=='pause':j['error']={'code':'user_paused','message':'Paused by request.',
+                    'action':command(s.root,'resume',a.job)}
                 s.save(j); emit(summary(s,j),jm)
         elif a.command=='cleanup': emit(cleanup(s,a.purge_job,a.apply),jm)
         elif a.command=='voice':

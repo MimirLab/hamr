@@ -58,6 +58,9 @@ def test_interrupted_batch_resumes_completed_observations(case,monkeypatch):
     with pytest.raises(Error,match='retained'):qa(case)
     progress=loadjson(s.path(s.get(jid))/'qa-progress.json');assert progress['completed_unique_takes']==1
     assert progress['phase']=='interrupted_or_failed'
+    import shlex
+    recovery=shlex.split(progress['resume'])
+    assert recovery[-4:]==['--home',str(s.root),'resume',jid]
     monkeypatch.setattr(cache.subprocess,'run',run);before=len(calls);qa(case)
     assert len(calls)-before==len(s.get(jid)['plan']['utterances'])-1
 
