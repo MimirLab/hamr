@@ -2,12 +2,12 @@ from __future__ import annotations
 import argparse,json,os,signal,subprocess,sys,time,wave
 from pathlib import Path
 from . import __version__,quote_timing
-from .core import Error,Store,RATE,atomic,dumps,loadjson,writejson
+from .core import Error,Store,RATE,atomic,dumps,loadjson,writejson,key
 from .importers import inspect,cached_inspect
 from .planner import plan
 from .backend import Engine,doctor,save_voice,setup
 from .cast import preference
-from .jobs import bind_speech,clip_key,cleanup,create,render,repair,speak,summary,excerpt
+from .jobs import bind_speech,clip_key,cleanup,create,render,repair,speak,summary,excerpt,valid_clip
 from .installation import command, shell_command
 
 
@@ -21,6 +21,9 @@ def emit(value,json_mode=False):
                     'listening_review':'Listening review needed', 'source_review':'Source review needed'}.get(error.get('code'),'Needs review')
         print(f'{value["job"]} · {status} · {value.get("title","")}')
         if value.get('output'): print(Path(value['output']) / 'book.m4b')
+        if (checks:=value.get('mastering_checks')) and checks['unresolved_delivery_regions']:
+            print(f'Hamr kept the model\'s volume changes in {checks["unresolved_passages"]} passage(s) because timing or loudness was uncertain.')
+            print(f'Level report: {checks["report"]}\nPreview the first affected passage:\n{checks["preview"]}')
         if (delivery:=value.get('performance')) and delivery['fallbacks']:
             print(f'Ordinary reading used after a speech check on {delivery["fallbacks"]} directed passage(s).')
         if error.get('message'): print(error['message'])
@@ -815,21 +818,28 @@ def dispatch(argv=None):
                     from .preview_compare import audition, read_controls
                     comparison = audition(s, j, u, read_controls(a.compare))
                 else:
-                    from .full_cast import effective_voice
-                    with Engine(s,j['backend']) as e:
-                        if quote_timing.active(j,u):
-                            data,receipt=quote_timing.render(s,j,u,clip_key(u,j),
-                                lambda text,options:e.speech(text,effective_voice(j,u),**options))
-                        else:
-                            data,receipt=speak(e,u,effective_voice(j,u))
+                    from .full_cast import effective_voice,voice_identity
+                    selected_voice = effective_voice(j,u)
+                    k=clip_key(u,j)
+                    receipt=valid_clip(s,k,voice_sha256=key(voice_identity(selected_voice)) if 'cast' in u else None)
+                    cached = receipt is not None
+                    if cached:
+                        data=(s.root/'clips'/k/'audio.pcm').read_bytes()
+                    else:
+                        with Engine(s,j['backend']) as e:
+                            if quote_timing.active(j,u):
+                                data,receipt=quote_timing.render(s,j,u,k,
+                                    lambda text,options:e.speech(text,selected_voice,**options))
+                            else:
+                                data,receipt=speak(e,u,selected_voice)
                     dest=s.path(j)/'preview.wav'
                     presentation = {'mode':'off'}
-                    if j.get('mastering')=='natural' and j.get('mastering_contract',1)>=3:
+                    if j.get('mastering')=='natural':
                         from .mastering_levels import preview_wav
                         presentation = preview_wav(s,j,u,data,receipt,dest)
                     else:
                         with wave.open(str(dest),'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE); w.writeframes(data)
-                    emit({'schema_version':1,'preview':str(dest),'ready':False,'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],'receipt':receipt,'mastering':presentation},True)
+                    emit({'schema_version':1,'preview':str(dest),'ready':False,'cached_recording':cached,'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],'receipt':receipt,'mastering':presentation},True)
                     if a.play: subprocess.run(['mpv','--no-video',str(dest)],check=True)
             if a.compare:
                 if jm:

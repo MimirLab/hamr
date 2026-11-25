@@ -111,7 +111,8 @@ def test_no_narration_baseline_gives_actors_equal_weight():
     assert not mastering_cast.plan(units, levels)
 
 
-def test_default_natural_export_and_remaster_keep_raw_audio_and_exact_timing(tmp_path):
+@pytest.mark.parametrize('saved_contract',[1,2,3])
+def test_default_natural_export_and_remaster_keep_raw_audio_and_exact_timing(tmp_path,monkeypatch,capsys,saved_contract):
     from audiobook.backend import validate_pcm
     from audiobook.core import Store
     from audiobook.jobs import bind_speech, clip_key, create, render, repair
@@ -120,12 +121,13 @@ def test_default_natural_export_and_remaster_keep_raw_audio_and_exact_timing(tmp
     source = tmp_path / 'cast.txt'
     source.write_text('The friends stopped.\n\n“Can you hear that?” Ada asked.\n\n'
                       'The gate swung open.\n\n“Keep close,” Ben whispered.\n\n'
-                      'The footsteps faded.\n\n“Now we can cross,” Ada said.')
+                      'The footsteps faded.\n\n“Yes,” Ada said.\n\n“Now we can cross,” Ada said.')
     store = Store(tmp_path / 'state')
     (tmp_path / 'books').mkdir()
     job = store.get(create(store, source, voice='cast:james-burke', output=tmp_path / 'books',
                            policy={'full_cast': {}})['job'])
     assert job['mastering'] == 'natural'
+    job['mastering_contract'] = saved_contract  # Older unfinished natural jobs get the same output policy on resume.
     job['backend'] = {'test': 'mastering signal control'}
     job['audio_gate'] = False
     bind_speech(store, job)
@@ -135,7 +137,11 @@ def test_default_natural_export_and_remaster_keep_raw_audio_and_exact_timing(tmp
         amplitude = 800 if 'Can you hear' in unit['text'] else 8000
         if unit.get('performance_candidate'):
             amplitude = 3000
-        pcm = (amplitude * np.sin(np.arange(RATE) * 2 * np.pi * 311 / RATE)).astype('<i2').tobytes()
+        samples=RATE
+        if unit['text']=='“Yes,”':
+            amplitude=2000
+            samples=RATE//5
+        pcm = (amplitude * np.sin(np.arange(samples) * 2 * np.pi * 311 / RATE)).astype('<i2').tobytes()
         _, receipt = validate_pcm(pcm)
         k = clip_key(unit, job)
         path = store.root / 'clips' / k / 'audio.pcm'
@@ -148,12 +154,23 @@ def test_default_natural_export_and_remaster_keep_raw_audio_and_exact_timing(tmp
     edits = report['mastering']['take_levels']['continuity']['edits']
     quiet = next(u['id'] for u in job['plan']['utterances'] if 'Can you hear' in u['text'])
     assert edits[quiet]['gain_db'] == 18
+    short=next(u['id'] for u in job['plan']['utterances'] if u['text']=='“Yes,”')
+    assert 10<edits[short]['gain_db']<12
+    assert edits[short]['speech_measurement']=='short_padded_energy_estimate'
     assert report['mastering']['decoded']['true_peak_dbtp'] <= -2
     assert report['mastering']['gain_reference']=='ordinary_speech'
     checked = report['mastering']['decoded_speech_levels']['regions']
     assert len(checked)==len(job['plan']['utterances'])
     assert all(r['deviation_lu'] is None or abs(r['deviation_lu'])<=1 for r in checked)
     assert all(filehash(path) == sha for path, sha in raw.items())
+    from audiobook import cli
+    def unnecessary_engine(*args,**kwargs):
+        pytest.fail('A book preview must reuse the published job recording.')
+    monkeypatch.setattr(cli,'Engine',unnecessary_engine)
+    assert cli.main(['--home',str(store.root),'preview',job['id'],'--utterance',quiet,'--json'])==0
+    preview=json.loads(capsys.readouterr().out)
+    assert preview['cached_recording']
+    assert preview['mastering']['level_control']['calibration_origin']=='published_book'
     first_hash = filehash(first / 'book.m4b')
     repair(store, job['id'], mastering_mode='natural')
     second = Path(render(store, job['id'], allow_synthesis=False)['output'])

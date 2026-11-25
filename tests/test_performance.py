@@ -1398,6 +1398,12 @@ def test_queue_binds_preview_and_render_to_same_directed_request(tmp_path,monkey
     saved=store.get(job['id'])
     clip=jobs.valid_clip(store,jobs.clip_key(saved['plan']['utterances'][0],saved))
     assert clip['control_request']==preview
+    def unnecessary_engine(*args,**kwargs):
+        pytest.fail('Preview must reuse the exact cached recording without loading Breeze.')
+    monkeypatch.setattr(cli,'Engine',unnecessary_engine)
+    assert cli.main(['--home',str(store.root),'preview',job['id'],'--utterance',request,'--json'])==0
+    reused=json.loads(capsys.readouterr().out)
+    assert reused['cached_recording'] and reused['receipt']['sha256']==clip['sha256']
 
 
 def test_preview_comparison_preserves_book_and_records_each_effective_request(tmp_path, monkeypatch, capsys):

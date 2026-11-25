@@ -50,6 +50,35 @@ def test_baseline_calibration_precedes_ordinary_take_and_delivery_adjustment(tmp
     assert (job,levels,cache) == before
 
 
+def test_measured_calibration_does_not_claim_to_come_from_a_published_book(tmp_path):
+    job,takes,receipts,levels,cache=fixture(tmp_path,[('narrator',-20,None),('ada',-30,None)])
+    edits,report,_=control.plan(job,takes,receipts,levels,{},cache)
+    assert edits['u1']['voice_calibration_db']==10
+    assert 'calibration_origin' not in report
+
+
+@pytest.mark.parametrize('recipe',[None,'heading','technical'])
+@pytest.mark.parametrize('protection',['source_structure','too_little_active_speech','directed_or_possible_performance'])
+def test_boundary_protection_does_not_exclude_ordinary_speech_from_level_control(tmp_path,recipe,protection):
+    job,takes,receipts,levels,cache=fixture(tmp_path,[('narrator',-20,None),('narrator',-20,None),
+                                                  ('narrator',-32,recipe)])
+    levels[2]['protection']=protection
+    edits,_,_=control.plan(job,takes,receipts,levels,{},cache)
+    assert edits['u2']['gain_db']==10.5
+    # These are gain-only edits: structural pauses/line breaks are untouched.
+    assert not any('pause' in field or 'trim' in field for field in edits['u2'])
+
+
+def test_neutral_fallback_is_leveled_without_flattening_active_emotion_or_vocal_events(tmp_path):
+    job,takes,receipts,levels,cache=fixture(tmp_path,[('narrator',-20,None),('narrator',-20,None),
+        ('narrator',-32,None),('narrator',-32,'tearful'),('narrator',-32,'laugh')])
+    job['plan']['utterances'][2].update(performance_candidate={'recipe':'tearful'},performance_state='neutral_fallback')
+    levels[2]['protection']='directed_or_possible_performance'
+    edits,_,_=control.plan(job,takes,receipts,levels,{},cache)
+    assert edits['u2']['gain_db']==10.5
+    assert edits['u3']['gain_db']==edits['u4']['gain_db']==0
+
+
 @pytest.mark.parametrize('solo',[True,False])
 @pytest.mark.parametrize('value,expected',[(-16,-8.5),(-26,0),(-40,13)])
 def test_whisper_is_regulated_in_both_directions_for_solo_and_full_cast(tmp_path,solo,value,expected):

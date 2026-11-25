@@ -96,7 +96,16 @@ def _baseline(values, context):
     return median(comparable or values)
 
 
-def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None):
+def _ordinary_delivery(unit, receipt):
+    # Boundary protection is not a volume instruction. Headings, verse and
+    # technical readings still need audible ordinary speech; a neutral retake
+    # has no active acting even if its rejected candidate remains in the plan.
+    recipe = unit.get('performance',{}).get('recipe')
+    return (recipe in (None,'heading','technical')
+            and receipt.get('quote_timing',{}).get('selected')!='directed')
+
+
+def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibration=None):
     from .mastering import METER, meter
     from .mastering_continuity import sample_bounds
 
@@ -123,6 +132,11 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None):
     context = median(pool) if pool else None
     baselines = {}
     for actor,voice in by_voice.items():
+        previous = (calibration or {}).get('voices',{}).get(actor)
+        if (isinstance(previous,dict) and type(previous.get('lufs')) in (int,float)
+                and math.isfinite(previous['lufs'])):
+            baselines[actor] = dict(previous)
+            continue
         values = ordinary[actor]
         if values:
             baselines[actor] = {'lufs':_baseline(values,context),'basis':'ordinary_book_speech',
@@ -145,12 +159,16 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None):
                  if unit.get('cast',{}).get('speaker','narrator')=='narrator'
                  and r['protection'] is None and r['integrated_lufs'] is not None]
     nominal = _baseline(narrators,fallback) if narrators else median(b['lufs'] for b in baselines.values())
+    if (calibration and all(actor in calibration.get('voices',{}) for actor in by_voice)
+            and type(calibration.get('nominal_speech_lufs')) in (int,float)
+            and math.isfinite(calibration['nominal_speech_lufs'])):
+        nominal = calibration['nominal_speech_lufs']
     result = {}
     unresolved = []
     for unit,(path,_),receipt,row in zip(job['plan']['utterances'],takes,receipts,rows,strict=True):
         actor = baselines[row['actor']]
-        calibration = nominal - actor['lufs']
-        gain = calibration
+        voice_gain = nominal - actor['lufs']
+        gain = voice_gain
         recipe = unit.get('performance',{}).get('recipe')
         timed = receipt.get('quote_timing',{})
         if recipe is None and timed.get('selected')=='directed':
@@ -178,7 +196,7 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None):
                 local = _reading(observations,identity,lambda:observe_region(path,edge['start'],edge['end']))
                 measured = local['integrated_lufs']
                 if measured is not None:
-                    offset = measured + calibration - nominal
+                    offset = measured + voice_gain - nominal
                     delta = min(target_band[1],max(target_band[0],offset)) - offset
                     gain_regions.append({**edge,'gain_db':round(max(-policy['max_gain_db'],min(policy['max_gain_db'],delta)),3),
                                          'input_lufs':measured,'true_peak_dbtp':local['true_peak_dbtp'],
@@ -186,9 +204,10 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None):
                 else:
                     unresolved.append({'utterance':unit['id'],'reason':'delivery_region_too_short_for_loudness'})
         elif value is not None:
-            target_band = band if band else policy['ordinary_band_lu'] if row['protection'] is None else None
+            ordinary_take = row['active_samples']>0 and _ordinary_delivery(unit,receipt)
+            target_band = band if band else policy['ordinary_band_lu'] if ordinary_take else None
             if target_band:
-                offset = value + calibration - nominal
+                offset = value + voice_gain - nominal
                 adjustment = min(target_band[1],max(target_band[0],offset)) - offset
                 gain += adjustment
         requested = gain
@@ -203,7 +222,7 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None):
             region['gain_db'] = round(delta,3)
         # Keep explicit components even at unity: the report is the audit trail.
         result[unit['id']] = {'gain_db':round(gain,3),'level_recipe':policy['recipe'],
-            'voice_calibration_db':round(calibration,3),
+            'voice_calibration_db':round(voice_gain,3),
             'ordinary_correction_db':round(adjustment,3) if band is None else 0,
             'delivery_correction_db':round(adjustment,3) if band else 0,
             'calibration_basis':actor['basis'],'ordinary_voice_lufs':round(actor['lufs'],3),
@@ -215,6 +234,7 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None):
         if gain_regions:
             result[unit['id']]['gain_regions'] = gain_regions
     return result,{'recipe':policy['recipe'],'policy':policy,'nominal_speech_lufs':nominal,
+                   **({'calibration_origin':'published_book'} if calibration else {}),
                    'voices':baselines,'unresolved':unresolved}, {
                    'speech_loudness':observations,'reference_loudness':references}
 
@@ -306,15 +326,27 @@ def preview_wav(store, job, unit, data, receipt, destination):
         preview_job = {**job,'plan':{**job['plan'],'utterances':[unit]}}
         rows = _assess(preview_job,[receipt],{receipt['sha256']:_take_reading(path)})['takes']
         cache_path = store.path(job)/'preview-mastering-analysis.json'
-        try:
-            cache = loadjson(cache_path)
-        except (OSError,ValueError):
-            cache = {}
-        if not isinstance(cache,dict):
-            cache = {}
+        cache = {}
+        for previous in (store.path(job)/'mastering-analysis.json',cache_path):
+            try:
+                saved = loadjson(previous)
+            except (OSError,ValueError):
+                continue
+            if isinstance(saved,dict):
+                for field in ('speech_loudness','reference_loudness','delivery_scopes'):
+                    if isinstance(saved.get(field),dict):
+                        cache.setdefault(field,{}).update(saved[field])
         from .mastering_scopes import prepare
         analyzed,scopes = prepare(store,preview_job,[(path,0)],[receipt],cache.get('delivery_scopes'))
-        edits,report,observations = plan(preview_job,[(path,0)],analyzed,rows,{},cache)
+        calibration = None
+        from .jobs import final_path, publication_report
+        try:
+            published = publication_report(final_path(job),job)
+            if published:
+                calibration = published['mastering']['take_levels']['level_control']
+        except (OSError,ValueError,KeyError,TypeError):
+            pass
+        edits,report,observations = plan(preview_job,[(path,0)],analyzed,rows,{},cache,calibration=calibration)
         writejson(cache_path,{**observations,'delivery_scopes':scopes})
         input_reading = meter(chunks=render([(path,0)],[unit],edits),pcm_input=FLOAT_INPUT)
         gain = min(18,GALLERY['target_lufs']-report['nominal_speech_lufs'])

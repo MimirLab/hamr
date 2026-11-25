@@ -238,7 +238,7 @@ def analyze(cache_path, job, takes, receipts, *, store=None):
     edits = {}
     source = rendered_pcm
     pcm_input = PCM_INPUT
-    if job.get('mastering_contract', 1) >= 2:
+    if job.get('mastering_contract', 1) >= 2 or job.get('mastering')=='natural':
         margins = {}
         saved = cache.get('edges') if cache.get('edge_meter') == continuity.EDGE_METER else None
         for (path, _), receipt in zip(takes, receipts, strict=True):
@@ -260,7 +260,7 @@ def analyze(cache_path, job, takes, receipts, *, store=None):
                 cast_edges[sha] = (observation if continuity.valid_cast_edges(observation,receipt['samples'])
                                    else continuity.observe_cast_edges(path,receipt['samples']))
             updated.update(cast_edge_meter=continuity.CAST_EDGE_METER,cast_edges=cast_edges)
-        calibrated = job.get('mastering_contract',1)>=3
+        calibrated = job.get('mastering')=='natural' and job.get('voice') is not None
         edits = continuity.plan(job, receipts, diagnostics['takes'], margins,cast_edges,calibrated=calibrated)
         if calibrated:
             from .mastering_levels import plan as level_plan

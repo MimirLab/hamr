@@ -353,6 +353,14 @@ def summary(store,j):
                                  'export':command(store.root,'excerpt',jid,'--start',uid,'--count','1',
                                                   '--output',f'hamr-review-{jid}-{uid}-r{rev}')}
     result['mastering']=j.get('mastering','off')
+    if j['status']=='ready' and (report:=publication_report(final,j)):
+        control=report.get('mastering',{}).get('take_levels',{}).get('level_control')
+        if isinstance(control,dict):
+            unresolved=control.get('unresolved',[])
+            result['mastering_checks']={'unresolved_delivery_regions':len(unresolved),
+                'unresolved_passages':len({entry['utterance'] for entry in unresolved}),'report':str(final/'report.json')}
+            if unresolved:
+                result['mastering_checks']['preview']=command(store.root,'preview',j['id'],'--utterance',unresolved[0]['utterance'])
     if intake:=j.get('intake'):
         result['intake'] = {'state':intake['state'],'route':j['source_selection']['route']}
     if delivery:=performance.status(j):
