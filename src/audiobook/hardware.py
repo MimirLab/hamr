@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import ctypes.util
 import io
+import os
 from pathlib import Path
 import platform
 import re
@@ -123,6 +124,8 @@ def inspect_host(sysroot=Path('/sys'), procroot=Path('/proc'), command=_command)
         total, used = gpu.get('vram_bytes'), gpu.get('used_bytes')
         gpu['available_vram_bytes'] = max(0, total-used) if total is not None and used is not None else None
         gpu['memory_kind'] = 'dedicated' if total else 'unknown_or_shared'
+        if linux and gpu['vendor']=='AMD' and gpu['driver']=='amdgpu':
+            gpu['rocm_kfd_access'] = os.access('/dev/kfd',os.R_OK|os.W_OK)
     vulkan = {'status': 'unknown', 'loader_found': bool(ctypes.util.find_library('vulkan')), 'devices': [],
               'reason': 'vulkaninfo is not installed; GPU/driver presence alone does not prove usable Vulkan. Install vulkan-tools and run vulkaninfo --summary.'}
     if shutil.which('vulkaninfo'):
@@ -157,13 +160,22 @@ def inspect_host(sysroot=Path('/sys'), procroot=Path('/proc'), command=_command)
             for index, device in enumerate(probe.get('devices', [])):
                 if device.get('type') not in ('INTEGRATED_GPU', 'DISCRETE_GPU', 'VIRTUAL_GPU'):
                     continue
-                gpu = next((g for g in gpus if not g.get('vulkan_device') and g.get('pci_id', '').lower() == f'0x{device.get("device_id", -1):04x}'), None)
+                bus = device.get('pci_bus')
+                gpu = next((g for g in gpus if g.get('pci_bus')==bus and bus),None)
+                if gpu is None:
+                    gpu = next((g for g in gpus if not g.get('vulkan_device') and (not bus or not g.get('pci_bus'))
+                                and g.get('pci_id', '').lower() == f'0x{device.get("device_id", -1):04x}'), None)
                 if gpu is None:
                     gpu = next((g for g in gpus if not g.get('vulkan_device') and not g.get('pci_id') and g['name'].casefold() == device['name'].casefold()), None)
                 if gpu is None:
                     gpu = {'device': f'vulkan:{index}', 'vendor': {0x1002:'AMD',0x10de:'NVIDIA',0x8086:'Intel'}.get(device.get('vendor_id'), 'Unknown'), 'driver': 'Vulkan', 'pci_id': f'0x{device.get("device_id", 0):04x}'}
                     gpus.append(gpu)
-                gpu.update(name=device['name'], vulkan_device=True)
+                gpu.update(name=device['name'], vulkan_device=True, vulkan_index=index,
+                           vulkan_api=device.get('api_version'), vulkan_driver=device.get('driver_version'),
+                           vulkan_driver_cache=device.get('driver_cache_uuid'), vulkan_device_uuid=device.get('device_uuid'),
+                           vulkan_driver_uuid=device.get('driver_uuid'))
+                if bus:
+                    gpu['pci_bus'] = bus
                 gpu['memory_kind'] = 'shared' if device['type'] == 'INTEGRATED_GPU' else 'dedicated'
                 if not gpu.get('vram_bytes'):
                     gpu['vram_bytes'] = device.get('vram_bytes')
@@ -179,8 +191,9 @@ def inspect_host(sysroot=Path('/sys'), procroot=Path('/proc'), command=_command)
         total, available, avx2 = windows_memory()
     host_available=available
     if linux:available=effective_ram(available,sysroot,procroot)
+    cpu_count = len(os.sched_getaffinity(0)) if hasattr(os,'sched_getaffinity') else os.cpu_count()
     return {'system': system, 'arch': platform.machine(), 'gpus': gpus,
-            'ram_total_bytes': total, 'ram_available_bytes': available, 'cpu_avx2': avx2, 'vulkan': vulkan,
+            'ram_total_bytes': total, 'ram_available_bytes': available, 'cpu_avx2': avx2, 'cpu_count': cpu_count, 'vulkan': vulkan,
             'host_ram_available_bytes':host_available,'cgroup_ram_limited':linux and available!=host_available}
 
 

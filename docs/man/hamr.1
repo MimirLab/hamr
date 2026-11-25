@@ -54,6 +54,15 @@ to add OCR during ordinary setup.
 sets up local voice preparation. Use
 .BI \-\-wash-profile " PROFILE"
 to choose an exact preparation profile.
+.B \-\-cast-analysis
+checks a local text analysis runtime on this hardware and saves its recipe.
+Use
+.BI \-\-cast-profile " PROFILE"
+to select an exact candidate shown by
+.B "hamr doctor \-\-json"
+or
+.BI \-\-cast-context " TOKENS"
+to request a larger complete context.
 .TP
 .B "doctor, profiles"
 Describe this installation and hardware, or list speech profiles.

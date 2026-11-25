@@ -50,6 +50,7 @@ def doctor(store):
     from .intake import capabilities as describe_intake
     from .asr_fluid import advice as speech_diagnostic
     from .wash_setup import describe as describe_washing
+    from .cast_setup import advise as cast_advice
     host=inspect_host();advice=advise(host,loadjson(CATALOG))
     if choice:=advice['recommended_profile']:
         choice['command']=command(store.root,'setup','--profile',choice['profile'])
@@ -58,7 +59,7 @@ def doctor(store):
     installation,installation_issues=inspect_installation()
     if not dependencies['mpv']:
         issues.append({'code':'missing_player','executable':'mpv','action':'Install mpv to use hamr playback commands.'})
-    return {'schema_version':1,'issues':issues+installation_issues,'os':platform.platform(),'arch':host['arch'],'gpus':host['gpus'],'ram_available_kib':(host['ram_available_bytes'] or 0)//1024,'disk_free':shutil.disk_usage(store.root).free,'dependencies':dependencies,'private_ocr':str(Path.home()/'.local/share/audiobook-tools/ocr/usr/bin/tesseract') if (Path.home()/'.local/share/audiobook-tools/ocr/usr/bin/tesseract').exists() else None,'setup':(store.root/'settings.json').exists(),'speech_checks_ready':configured(store) is not None,'speech_diagnostic':speech_diagnostic(store,host),'speech_verifier':speech_advice(store,host),'installation':installation,'state':str(store.root),'automatic_profile':None,'qualification':'Recommendations are advisory; setup validates model startup before activation.','hardware':host,'ocr':describe_ocr(store,host),'intake':describe_intake(),'voice_preparation':describe_washing(store,host),**advice}
+    return {'schema_version':1,'issues':issues+installation_issues,'os':platform.platform(),'arch':host['arch'],'gpus':host['gpus'],'ram_available_kib':(host['ram_available_bytes'] or 0)//1024,'disk_free':shutil.disk_usage(store.root).free,'dependencies':dependencies,'private_ocr':str(Path.home()/'.local/share/audiobook-tools/ocr/usr/bin/tesseract') if (Path.home()/'.local/share/audiobook-tools/ocr/usr/bin/tesseract').exists() else None,'setup':(store.root/'settings.json').exists(),'speech_checks_ready':configured(store) is not None,'speech_diagnostic':speech_diagnostic(store,host),'speech_verifier':speech_advice(store,host),'installation':installation,'state':str(store.root),'automatic_profile':None,'qualification':'Recommendations are advisory; setup validates model startup before activation.','hardware':host,'ocr':describe_ocr(store,host),'intake':describe_intake(),'voice_preparation':describe_washing(store,host),'cast_analysis':cast_advice(store,host),**advice}
 
 def bound_partial(dst,wanted):
     part=dst.with_suffix(dst.suffix+'.part'); identity=part.with_suffix(part.suffix+'.json')
@@ -140,8 +141,8 @@ def runtime_tree(directory):
     return files
 
 
-def verified_runtime(root,archive,archive_sha,variant,progress):
-    if progress: progress.stage('Checking the Breeze runtime against its pinned archive')
+def verified_runtime(root,archive,archive_sha,variant,progress,*,program='breeze-server'):
+    if progress: progress.stage(f'Checking {program} against its pinned archive')
     stage=root/f'.runtime-{archive_sha}.partial'
     if stage.is_symlink() or stage.is_junction() or stage.exists() and not stage.is_dir():
         raise Error('unsafe_path','The runtime staging path must be an owned Hamr directory.')
@@ -152,9 +153,10 @@ def verified_runtime(root,archive,archive_sha,variant,progress):
     try:
         extract_hoppou(archive,stage,variant)
         windows=variant=='windows_x86_64'
-        candidates=list(stage.rglob('breeze-server.exe' if windows else 'breeze-server'))
+        executable=program+('.exe' if windows else '')
+        candidates=list(stage.rglob(executable))
         if len(candidates)!=1 or not candidates[0].is_file():
-            raise Error('runtime_layout','Expected one breeze-server executable.')
+            raise Error('runtime_layout',f'Expected one {executable} executable.')
         relative=candidates[0].relative_to(stage)
         if not windows: candidates[0].chmod(0o755)
         expected=runtime_tree(stage)

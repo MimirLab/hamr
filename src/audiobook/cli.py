@@ -87,6 +87,15 @@ def print_doctor(result):
         print(f'  {washing["reason"]}')
         if not names and washing['recommended_profile']:
             print(f'  {washing["setup_command"]}')
+    if analysis:=result.get('cast_analysis'):
+        active=analysis['active']
+        print(f'Local cast analysis runtime: {active["identity"]["profile"] if active else "optional setup available" if analysis["recommended"] else "unavailable"}.')
+        print(f'  {analysis["reason"]}')
+        if choice:=analysis['recommended']:
+            print(f'  Setup candidate {choice["profile"]} · {choice["context"]} tokens · '
+                  f'{choice["cache_key"]}/{choice["cache_value"]} cache · {choice["decoding"]} decoding.')
+        if analysis['setup_command'] and not analysis['ready']:
+            print(f'  {analysis["setup_command"]}')
     for gpu in host['gpus']:
         memory=gpu.get('available_vram_bytes')
         detail=f'{memory/1024**3:.1f} GiB available budget/free memory' if memory is not None else 'shared or unknown memory'
@@ -251,6 +260,9 @@ def parser():
     scope.add_argument('--diagnostic-asr',choices=('auto','fluid-int8'),help='Install only the optional local speech diagnostic')
     scope.add_argument('--ocr-only',action='store_true',help='Set up offline OCR for scanned PDFs')
     scope.add_argument('--wash-only',action='store_true',help='Set up local preparation of custom voice references')
+    scope.add_argument('--cast-analysis',action='store_true',help='Set up the optional local Full Cast analysis runtime')
+    q.add_argument('--cast-profile',help='Select an exact local analysis profile from hamr doctor --json')
+    q.add_argument('--cast-context',type=int,help='Minimum analysis context tokens to keep available')
     q.add_argument('--wash-profile',help='Voice preparation profile from hamr doctor (default: auto)')
     from .checks_setup import PROFILES as asr_profiles
     q.add_argument('--asr-profile',choices=asr_profiles,help='Choose offline speech verification (default: auto)')
@@ -489,6 +501,8 @@ def dispatch(argv=None):
             from .setup_progress import SetupProgress
             progress=SetupProgress()
             asr_options={'asr_profile':a.asr_profile} if a.asr_profile else {}
+            if not a.cast_analysis and (a.cast_profile is not None or a.cast_context is not None):
+                raise Error('setup_scope','--cast-profile and --cast-context require --cast-analysis.')
             if a.wash_profile and not a.wash_only:
                 raise Error('setup_scope','--wash-profile requires --wash-only.')
             if a.wash_only and (a.asr_profile or a.ocr_profile or a.backend_profile or a.auto or a.choose):
@@ -497,7 +511,15 @@ def dispatch(argv=None):
                 raise Error('setup_scope','--asr-profile requires ordinary setup or --checks-only.')
             if a.ocr_profile and (a.checks_only or a.engine_only or a.diagnostic_asr):
                 raise Error('setup_scope','--ocr-profile needs ordinary setup or --ocr-only.')
-            if a.wash_only:
+            if a.cast_analysis:
+                if a.asr_profile or a.ocr_profile or a.backend_profile or a.auto or a.choose:
+                    raise Error('setup_scope','--cast-analysis installs the text runtime independently.')
+                from .cast_profiles import DEFAULT_CONTEXT
+                from .cast_setup import provision as provision_cast
+                context=a.cast_context if a.cast_context is not None else DEFAULT_CONTEXT
+                with s.lock():
+                    result={'schema_version':1,'cast_analysis':provision_cast(s,progress,a.cache,a.cast_profile,context)}
+            elif a.wash_only:
                 from .wash_setup import provision as provision_wash
                 with s.lock():
                     result={'schema_version':1,'voice_preparation':provision_wash(s,progress,a.cache,a.wash_profile or 'auto')}
@@ -559,6 +581,9 @@ def dispatch(argv=None):
                 if result.get('ocr'): print('Offline scanned PDF support ready.')
                 if result.get('voice_preparation'):
                     print(f'Local voice preparation ready: {result["voice_preparation"]["profile"]}.')
+                if analysis:=result.get('cast_analysis'):
+                    installed=analysis['qualification']['identity']
+                    print(f'Local cast analysis runtime verified: {installed["profile"]} · {installed["context"]} tokens.')
                 if result.get('speech_diagnostic'):
                     print('Fluid diagnostic ready. Use hamr transcribe CLIP.wav to compare local recognizers.')
                 elif result.get('speech_diagnostic_advice'):

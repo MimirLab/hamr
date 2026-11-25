@@ -83,6 +83,26 @@ def unique_object(items):
     return value
 
 
+def native_environment(executable):
+    env = {k:v for k,v in os.environ.items() if not k.startswith(('LLAMA_','GGML_'))}
+    if os.name!='nt':
+        directory = executable.resolve().parent
+        env['LD_LIBRARY_PATH'] = os.pathsep.join((str(directory),str(directory/'lib')))
+    return env
+
+
+def buffer_report(log):
+    caches = re.findall(r'K \(([^)]+)\):\s*([\d.]+) MiB, V \(([^)]+)\):\s*([\d.]+) MiB',log)
+    buffers = re.findall(r':\s+(\S+) (model|KV|RS|compute|output) buffer size\s*=\s*([\d.]+) MiB',log)
+    kvarn = re.findall(r'llama_kv_cache_kvarn: type = kvarn_k(\d+)v(\d+)_g(\d+), layers = (\d+), '
+                       r'groups/stream = \d+, streams = \d+, KVarN = ([\d.]+) MiB, equivalent F16 = ([\d.]+) MiB',log)
+    return {'cache':[{'key':k,'key_mib':float(kb),'value':v,'value_mib':float(vb)} for k,kb,v,vb in caches],
+            'buffers':[{'device':device,'kind':kind,'mib':float(mem)} for device,kind,mem in buffers],
+            'structured_cache':[{'key':'kvarn'+k,'value':'kvarn'+v,'group':int(group),'layers':int(layers),
+                                 'storage_mib':float(size),'equivalent_f16_mib':float(reference)}
+                                for k,v,group,layers,size,reference in kvarn]}
+
+
 class LocalTextRuntime:
     START_SECONDS = 120
     REQUEST_SECONDS = 300
@@ -100,11 +120,8 @@ class LocalTextRuntime:
             address = port.getsockname()[1]
         token = secrets.token_urlsafe(32)
         argv = self.recipe.argv(address)
-        env = {k:v for k,v in os.environ.items() if not k.startswith(('LLAMA_','GGML_'))}
+        env = native_environment(self.recipe.executable)
         env['LLAMA_API_KEY'] = token
-        if os.name!='nt':
-            directory = self.recipe.executable.resolve().parent
-            env['LD_LIBRARY_PATH'] = os.pathsep.join((str(directory),str(directory/'lib')))
         try:
             self._directory = tempfile.TemporaryDirectory(prefix='local-text-',dir=self.state_runtime)
             log = Path(self._directory.name)/'native.log'
@@ -126,7 +143,9 @@ class LocalTextRuntime:
                             authorized = self.client.get('/v1/models',timeout=2)
                             if rejected.status_code!=401 or not authorized.is_success:
                                 raise Error('local_text_auth','The owned local runtime did not enforce its launch key.')
-                            self.placement = placement(self.recipe,log.read_text(encoding='utf-8',errors='replace'))
+                            details = log.read_text(encoding='utf-8',errors='replace')
+                            self.placement = placement(self.recipe,details)
+                            self.allocation = buffer_report(details)
                             return self
                     except httpx.TransportError:
                         pass
