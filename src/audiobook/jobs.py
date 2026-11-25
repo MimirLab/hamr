@@ -563,7 +563,12 @@ def timeline(utterances,receipts,edits=None):
             if identity is not None:
                 chapter['chapter_id']=identity
             chapters.append(chapter)
-        end=pos+r['samples']; rows.append({**u,'start_sample':pos,'end_sample':end,'start':pos/RATE,'end':end/RATE,'destination':'source.html#'+u['sources'][0]})
+        take_start,take_end=mastering_continuity.sample_bounds(r['samples'],edit)
+        end=pos+take_end-take_start
+        row={**u,'start_sample':pos,'end_sample':end,'start':pos/RATE,'end':end/RATE,'destination':'source.html#'+u['sources'][0]}
+        if take_start or take_end!=r['samples']:
+            row.update(take_start_sample=take_start,take_end_sample=take_end,take_samples=r['samples'])
+        rows.append(row)
         pos=end+u['pause_samples']
     for i,c in enumerate(chapters): c['end_sample']=chapters[i+1]['start_sample'] if i+1<len(chapters) else pos
     return rows,chapters,pos

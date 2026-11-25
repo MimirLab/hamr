@@ -2,7 +2,7 @@
 
 Bounded cardinal, negation and contextual abbreviation readings are
 canonicalized. Decimal/version strings and leading zeros remain distinct.
-Homophones such as for/four and know/no are deliberately not equated.
+Counts and negation retain their distinct comparison tokens.
 """
 from calendar import monthrange
 from difflib import SequenceMatcher
@@ -13,7 +13,7 @@ from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
 from .spoken_forms import roman
 
-POLICY='bounded-english-composed-scale-typed-v53'
+POLICY='bounded-english-composed-scale-typed-v54'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -28,7 +28,9 @@ SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored
                    'gonorrhoea':'gonorrhea','mould':'mold','moulds':'molds',
                    'odour':'odor','odours':'odors',
                    'maximise':'maximize','recognise':'recognize',
-                   'traveller':'traveler','travellers':'travelers'}
+                   'traveller':'traveler','travellers':'travelers',
+                   # CMUdict gives both surname spellings the phones R IY1 D.
+                   'reid':'reed'}
 COMPOUND_SPELLINGS={'dustbowl':('dust','bowl'),'mathml':('math','ml'),'dtbook':('dt','book'),
                     'textbox':('text','box'),'textboxes':('text','boxes'),
                     'shortname':('short','name'),'shortnames':('short','names'),

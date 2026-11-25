@@ -231,3 +231,71 @@ def test_split_quote_keeps_expression_with_its_actor_and_respects_plain_mode(tmp
     assert 'performance_candidate' not in narrator
     plain=plan(document,{'full_cast':{},'performance':'off'})
     assert all('performance_candidate' not in u for u in plain['utterances'])
+
+
+def test_cast_padding_repair_preserves_samples_and_updates_the_timeline(tmp_path):
+    import numpy as np
+
+    from audiobook import mastering_continuity as continuity
+    from audiobook.core import RATE
+    from audiobook.jobs import timeline
+
+    speech=(np.sin(np.arange(RATE//2)*2*np.pi*220/RATE)*10000).astype('<i2')
+    padding=np.zeros(RATE,dtype='<i2')
+    padding[-1]=25  # A tiny decoder residue must not preserve a second of padding.
+    first=np.concatenate((speech,padding))
+    paths=[tmp_path/'first.pcm',tmp_path/'next.pcm']
+    paths[0].write_bytes(first.tobytes())
+    paths[1].write_bytes(speech.tobytes())
+    units=[{'id':'first','text':'Yes.','sources':['one'],'chapter':'Scene','pause_samples':8400},
+           {'id':'next','text':'The bell rang.','sources':['two'],'chapter':'Scene','pause_samples':8400}]
+    receipts=[{'sha256':'first','samples':len(first)},{'sha256':'next','samples':len(speech)}]
+    observations={r['sha256']:continuity.observe_cast_edges(p,r['samples']) for p,r in zip(paths,receipts)}
+    levels=[{'voice_identity':'actor'},{'voice_identity':'narrator'}]
+    edits=continuity.cast_boundaries(units,receipts,levels,observations)
+    assert edits['first']['trim_trailing_samples']>=RATE*3//4
+    assert edits['first']['pause_samples']<8400
+    source=[(p,u['pause_samples']) for p,u in zip(paths,units)]
+    actual=np.frombuffer(b''.join(continuity.render(source,units,edits)),dtype='<f4')
+    assert np.array_equal(actual[:len(speech)],speech.astype('<f4')/32768)
+    rows,chapters,total=timeline(units,receipts,edits)
+    assert len(actual)==total==chapters[-1]['end_sample']
+    assert rows[0]['take_samples']==len(first)
+    assert rows[1]['start_sample']==rows[0]['end_sample']+rows[0]['pause_samples']
+
+
+def test_quiet_acted_ending_and_chapter_break_are_protected(tmp_path):
+    import numpy as np
+
+    from audiobook import mastering_continuity as continuity
+    from audiobook.core import RATE
+
+    speech=np.full(RATE//2,5000,dtype='<i2')
+    quiet=(np.sin(np.arange(RATE)*2*np.pi*200/RATE)*16).astype('<i2')
+    data=np.concatenate((speech,quiet))
+    path=tmp_path/'quiet-ending.pcm'
+    path.write_bytes(data.tobytes())
+    observation=continuity.observe_cast_edges(path,len(data))
+    assert observation['trailing']>=RATE
+    units=[{'id':'whisper','text':'Keep close.','chapter':'One','pause_samples':36000,
+            'performance_candidate':{'recipe':'whisper'}},
+           {'id':'next','text':'Next chapter.','chapter':'Two','pause_samples':8400}]
+    receipts=[{'sha256':'quiet','samples':len(data)}]*2
+    edits=continuity.cast_boundaries(units,receipts,[{'voice_identity':'a'},{'voice_identity':'b'}],{'quiet':observation})
+    assert 'whisper' not in edits
+    with pytest.raises(Error,match='audio bounds'):
+        continuity.sample_bounds(100,{'trim_trailing_samples':100})
+
+
+def test_recognizer_surname_spelling_does_not_hide_changed_values_or_names():
+    from audiobook.pipeline import critical
+    from audiobook.speech_compare import comparison_tokens, residual_edits
+
+    intended='Mara Reed and Ada Reed reached the bell.'
+    observed='Mara Reid and Ada Reed reached the bell.'
+    assert comparison_tokens(intended)==comparison_tokens(observed)
+    assert residual_edits(comparison_tokens(intended),comparison_tokens(observed))==[]
+    assert 'quantity' in critical('Reed counted four birds.','Reid counted five birds.')
+    assert 'negation' in critical('Reed did not go.','Reid did go.')
+    assert comparison_tokens('Reed')!=comparison_tokens('Read')
+    assert comparison_tokens('Mara Reed')!=comparison_tokens('Model Read')

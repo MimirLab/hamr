@@ -4,11 +4,16 @@ from statistics import median
 
 import numpy as np
 
-from .core import RATE, key
+from .core import Error, RATE, key
 from .performance import QUOTATION
 
 
-RECIPE = 'continuity-1'
+RECIPE = 'continuity-2'
+CAST_EDGE_METER = 'cast-quiet-margins-5ms-v1'
+CAST_EDGE_LIMIT = RATE * 2
+CAST_QUIET_PEAK = 32
+CAST_EDGE_GUARD = RATE * 80 // 1000
+CAST_MIN_TRIM = RATE // 4
 EDGE_METER = 'quiet-edges-5ms-v1'
 WINDOW = RATE // 200
 EDGE_LIMIT = RATE // 5
@@ -19,10 +24,10 @@ STEP_SAMPLES = 8
 MIN_STEP = 700
 
 
-def _quiet_samples(edge):
+def _quiet_samples(edge, peak=QUIET_PEAK):
     count = len(edge) // WINDOW
     windows = edge[:count * WINDOW].reshape(count, WINDOW)
-    found = np.flatnonzero(np.max(np.abs(windows), axis=1) > QUIET_PEAK)
+    found = np.flatnonzero(np.max(np.abs(windows), axis=1) > peak)
     return int(found[0] if found.size else count) * WINDOW
 
 
@@ -53,6 +58,66 @@ def valid_edges(reading, samples):
                     for field in fields)
             and reading['leading_step'] in (0, STEP_SAMPLES)
             and reading['trailing_step'] in (0, STEP_SAMPLES))
+
+
+def observe_cast_edges(path, samples):
+    """Measure bounded padding and keep a strict-zero option for quiet acting."""
+    width = min(samples, CAST_EDGE_LIMIT)
+    with path.open('rb') as stream:
+        head = np.frombuffer(stream.read(width * 2), dtype='<i2').astype(np.int32)
+        stream.seek((samples - width) * 2)
+        tail = np.frombuffer(stream.read(width * 2), dtype='<i2').astype(np.int32)[::-1]
+    return {'leading':_quiet_samples(head,CAST_QUIET_PEAK),
+            'trailing':_quiet_samples(tail,CAST_QUIET_PEAK),
+            'strict_leading':_quiet_samples(head,0), 'strict_trailing':_quiet_samples(tail,0)}
+
+
+def valid_cast_edges(reading, samples):
+    return (isinstance(reading,dict) and set(reading)=={'leading','trailing','strict_leading','strict_trailing'}
+            and all(type(value) is int and 0<=value<=min(samples,CAST_EDGE_LIMIT) for value in reading.values()))
+
+
+def sample_bounds(samples, edit):
+    first = edit.get('trim_leading_samples',0)
+    last = samples - edit.get('trim_trailing_samples',0)
+    if type(first) is not int or type(last) is not int or not 0<=first<last<=samples:
+        raise Error('mastering_trim','The planned audio bounds would remove or exceed the take.')
+    return first,last
+
+
+def cast_boundaries(units, receipts, levels, observations):
+    """Account for existing quiet margins once at each connected cast handoff."""
+    edits = {}
+    effective_edges = []
+    for unit,receipt in zip(units,receipts,strict=True):
+        observation = observations[receipt['sha256']]
+        protected = bool(unit.get('performance_candidate') or unit.get('performance')
+                         or unit.get('quote_timing') or unit.get('cast',{}).get('delivery'))
+        prefix = 'strict_' if protected else ''
+        leading,trailing = observation[prefix+'leading'],observation[prefix+'trailing']
+        first = max(0,leading-CAST_EDGE_GUARD)
+        last = max(0,trailing-CAST_EDGE_GUARD)
+        first = first if first>=CAST_MIN_TRIM else 0
+        last = last if last>=CAST_MIN_TRIM else 0
+        if first+last>=receipt['samples']:
+            first=last=0
+        if first or last:
+            edits[unit['id']]={'trim_leading_samples':first,'trim_trailing_samples':last,
+                               'edge_meter':CAST_EDGE_METER}
+        effective_edges.append((leading-first,trailing-last))
+    for index,(left,right) in enumerate(zip(units,units[1:])):
+        pause = left['pause_samples']
+        same_chapter = (left['chapter'],left.get('chapter_id'))==(right['chapter'],right.get('chapter_id'))
+        if not same_chapter or pause not in (960,1200,4320,7200,8400):
+            continue
+        actor_change = levels[index].get('voice_identity')!=levels[index+1].get('voice_identity')
+        target = min(pause,4320) if actor_change else pause
+        quiet = effective_edges[index][1]+effective_edges[index+1][0]
+        revised = max(0,target-quiet)
+        if revised!=pause:
+            edits.setdefault(left['id'],{}).update(pause_samples=revised,planned_pause_samples=pause,
+                                                   target_pause_samples=target,existing_quiet_samples=quiet)
+    return edits
 
 
 def _comparable(left, right):
@@ -90,15 +155,15 @@ def _reading_offset(index, levels, units):
             'anchors': [row['utterance'] for row in nearby]}
 
 
-def plan(job, receipts, levels, edges):
+def plan(job, receipts, levels, edges, cast_edges=None):
     units = job['plan']['utterances']
-    edits = {}
+    edits = cast_boundaries(units,receipts,levels,cast_edges) if cast_edges is not None else {}
     protected = [_protected_form(unit) for unit in units]
     for index, (unit, receipt, level) in enumerate(zip(units, receipts, levels, strict=True)):
         uid = unit['id']
         if level['protection'] or protected[index]:
             continue
-        transition = {}
+        transition = dict(edits.get(uid,{}))
         observation = edges[receipt['sha256']]
         # Enforce the same protection on both sides of an edited join.
         if 0 < index and not protected[index - 1] and _comparable(levels[index - 1], level) and observation['leading_step']:
@@ -108,7 +173,7 @@ def plan(job, receipts, levels, edges):
                 transition['fade_out_samples'] = observation['trailing_step']
             following = edges[receipts[index + 1]['sha256']]
             pause = unit['pause_samples']
-            if pause in (4320, 7200, 8400):
+            if cast_edges is None and pause in (4320, 7200, 8400):
                 trailing = max(0, observation['trailing_quiet'] - GUARD)
                 leading = max(0, following['leading_quiet'] - GUARD)
                 reduction = min(trailing + leading, MAX_COMPENSATION, pause // 2)
@@ -138,7 +203,9 @@ def render(takes, units, edits):
         first = edit.get('fade_in_samples', 0)
         last = edit.get('fade_out_samples', 0)
         with path.open('rb') as stream:
-            remaining = path.stat().st_size // 2
+            start_sample,end_sample = sample_bounds(path.stat().st_size//2,edit)
+            stream.seek(start_sample*2)
+            remaining = end_sample-start_sample
             while remaining:
                 chunk = stream.read(min(remaining, RATE) * 2)
                 samples = np.frombuffer(chunk, dtype='<i2').astype('<f4')

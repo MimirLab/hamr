@@ -247,7 +247,19 @@ def analyze(cache_path, job, takes, receipts):
             margin = saved.get(sha) if isinstance(saved, dict) else None
             margins[sha] = margin if continuity.valid_edges(margin, receipt['samples']) else continuity.observe_edges(path, receipt['samples'])
         updated.update(edge_meter=continuity.EDGE_METER, edges=margins)
-        edits = continuity.plan(job, receipts, diagnostics['takes'], margins)
+        cast_edges = None
+        if 'full_cast' in job['plan']:
+            cast_edges = {}
+            saved = cache.get('cast_edges') if cache.get('cast_edge_meter')==continuity.CAST_EDGE_METER else None
+            for (path,_),receipt in zip(takes,receipts,strict=True):
+                sha = receipt['sha256']
+                if sha in cast_edges:
+                    continue
+                observation = saved.get(sha) if isinstance(saved,dict) else None
+                cast_edges[sha] = (observation if continuity.valid_cast_edges(observation,receipt['samples'])
+                                   else continuity.observe_cast_edges(path,receipt['samples']))
+            updated.update(cast_edge_meter=continuity.CAST_EDGE_METER,cast_edges=cast_edges)
+        edits = continuity.plan(job, receipts, diagnostics['takes'], margins,cast_edges)
         edit_identity = continuity.identity(receipts, units, edits)
         diagnostics['continuity'] = {'recipe': continuity.RECIPE, 'identity': edit_identity, 'edits': edits}
         if edits:
