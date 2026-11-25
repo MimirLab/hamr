@@ -1,9 +1,11 @@
 {
   "schema_version": 1,
-  "revision": "cast-cadence-1",
+  "revision": "cast-cadence-2",
   "targets_ms": {
     "speaker_label": 350,
     "reporting_clause": 220,
+    "directed_reporting_clause": 350,
+    "delivery_change": 450,
     "dialogue_to_narration": 450,
     "narration_to_dialogue": 400,
     "dialogue_exchange": 320,

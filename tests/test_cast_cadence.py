@@ -26,11 +26,11 @@ def test_real_source_roles_choose_different_pause_intents(tmp_path):
     assert units['Ada']['cadence']['kind']=='speaker_label'
     assert units['Wait.']['cadence']['kind']=='dialogue_to_narration'
     assert units['Mara whispered,']['cast']['kind']=='reporting_clause'
-    assert units['“Keep close,”']['cadence']['kind']=='reporting_clause'
-    assert units['Mara whispered,']['cadence']['kind']=='reporting_clause'
+    assert units['“Keep close,”']['cadence']['kind']=='directed_reporting_clause'
+    assert units['Mara whispered,']['cadence']['kind']=='directed_reporting_clause'
     assert units['“until the gate opens.”']['cadence']['kind']=='dialogue_to_narration'
     assert units['They crossed the road.']['cadence']['kind']=='short_chapter'
-    assert units['Ada']['cadence']['target_samples']>units['Mara whispered,']['cadence']['target_samples']
+    assert units['Ada']['cadence']['target_samples']==units['Mara whispered,']['cadence']['target_samples']
     assert units['Wait.']['cadence']['target_samples']>units['Ada']['cadence']['target_samples']
     assert 'cadence' not in result['utterances'][-1]
 
@@ -75,3 +75,20 @@ def test_end_punctuation_distinguishes_hesitation_and_interruption():
     first=next(u for u in units if 'Well' in u['text'])
     assert first['cadence']['kind']=='hesitation'
     assert first['cadence']['target_samples']>RATE//2
+
+
+def test_delivery_change_has_its_own_timing_without_delaying_plain_exchange():
+    from audiobook.cadence import annotate
+
+    units=[{'id':str(i),'text':text,'chapter':'One','pause_samples':8400,'sources':['line'],
+            'cast':{'speaker':speaker,'kind':'dialogue',**({'delivery':mode} if mode else {})}}
+           for i,(text,speaker,mode) in enumerate([
+               ('Wait.','a',None),('“Come here,”','b','whisper'),
+               ('“Did you hear?”','c','whisper'),('“Yes.”','b','whisper')])]
+    annotate({'policy':{'full_cast':{}},'utterances':units,'decisions':[]})
+    assert units[0]['cadence']['kind']=='delivery_change'
+    assert units[1]['cadence']['kind']=='dialogue_exchange'
+    assert units[2]['cadence']['kind']=='question_response'
+    assert units[0]['cadence']['target_samples']>units[1]['cadence']['target_samples']
+    annotate({'policy':{'full_cast':{},'performance':'off'},'utterances':units,'decisions':[]})
+    assert units[0]['cadence']['kind']=='dialogue_exchange'
