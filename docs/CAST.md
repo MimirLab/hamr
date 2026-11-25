@@ -59,6 +59,8 @@ Use `hamr cast dossier JOB --role 'Mara Reed'` to see which lines and voice desc
 
 A voice change regenerates that role's affected requests. Other checked recordings remain reusable. A label or brief change keeps the same conditioning audio. `hamr preview JOB --utterance ID --play` auditions a planned passage with its selected actor. The companion records who spoke each segment and which voice reference was used.
 
+Set `palette` in the cast recipe to limit automatic choices for unassigned roles. If the palette is small, Hamr prioritizes distinct voices for characters whose dialogue occurs near each other. An empty palette lets remaining roles use the narrator’s voice. Hamr keeps explicit choices and reports nearby dialogue that shares a conditioning reference under `voice_allocation` in `hamr cast inspect JOB --json`.
+
 ## For the curious
 
 *Nature and science.*

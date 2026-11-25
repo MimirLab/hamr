@@ -40,12 +40,14 @@ def bind(store, job, *, preserve_choices=False):
         return
     bindings = job.setdefault('cast_voices', {})
     selected = job.setdefault('cast_voice_selections', {})
+    pinned = []
     for role in cast['roles']:
         identifier, voice = role['id'], role.get('voice')
         if identifier == NARRATOR or voice is None:
             continue
         if preserve_choices and identifier in selected:
             voice = role['voice'] = selected[identifier]
+            pinned.append(identifier)
         if voice == NARRATOR:
             bindings[identifier] = job.get('voice')
             selected[identifier] = voice
@@ -53,6 +55,21 @@ def bind(store, job, *, preserve_choices=False):
         if identifier not in bindings or selected.get(identifier) != voice:
             bindings[identifier] = resolve_voice(store, voice)
             selected[identifier] = voice
+    if allocation:=cast.get('voice_allocation'):
+        from .cast_allocator import shared_voices
+
+        selectors = {role['id']:role['voice'] for role in cast['roles']
+                     if role['id']!=NARRATOR and role.get('voice') is not None}
+        fingerprints = {role:key(voice_identity(bindings[role])) for role in selectors if bindings.get(role)}
+        clashes = shared_voices(selectors,cast['dossiers'],fingerprints)
+        basis = 'pinned_conditioning' if len(fingerprints)==len(selectors) else 'partial_conditioning'
+        actual = {**allocation,'pinned':sorted(set(allocation['pinned'])|set(pinned)),
+                  'collision_basis':basis,
+                  'shared_neighbor_voices':clashes}
+        if actual!=allocation:
+            cast['voice_allocation'] = actual
+            job['plan']['plan_sha256'] = key({name:value for name,value in job['plan'].items()
+                                             if name!='plan_sha256'})
 
 
 def export_assignments(job):
@@ -112,11 +129,9 @@ class Analysis:
         palette = config.get('palette')
         if palette is None:
             palette = ['cast:' + row['id'] for row in characters()]
-        if not isinstance(palette, list) or not palette or not all(isinstance(v, str) and v for v in palette):
-            raise Error('cast_palette', 'Supply a nonempty array of saved or built-in voice IDs.')
-        palette = sorted(set(palette))
-        for index, identifier in enumerate(sorted(set(self.roles) - {NARRATOR})):
-            self.roles[identifier].setdefault('voice', palette[index % len(palette)])
+        if not isinstance(palette, list) or not all(isinstance(v, str) and v for v in palette):
+            raise Error('cast_palette', 'Supply an array of saved or built-in voice IDs.')
+        self.palette = palette
 
     def add_manual(self, span):
         if not isinstance(span, dict):
@@ -332,10 +347,12 @@ class Analysis:
             yield from emitted
 
     def report(self, utterances):
+        from .cast_allocator import assign
         from .cast_dossier import build
 
         dossiers = build(self.blocks, utterances, self.discovery['block_scenes'],
                          self.discovery['quotation_fragments'])
+        allocation = assign(self.roles,dossiers,self.palette,NARRATOR)
         return {'schema_version':2, 'revision':REVISION,
                 'context_revision':self.discovery['context_revision'],
                 'identity_revision':self.discovery['identity_revision'],
@@ -343,6 +360,7 @@ class Analysis:
                 'source_sha256':self.document.source_sha256,
                 'roles':[self.roles[role] for role in sorted(self.roles)], 'fallbacks':self.fallbacks,
                 'dossiers':dossiers,
+                'voice_allocation':allocation,
                 'mentions':self.discovery['mentions'],'unresolved':self.discovery['unresolved'],
                 'quotation_fragments':self.discovery['quotation_fragments'],
                 'dialogue_turns':self.discovery['dialogue_turns']}

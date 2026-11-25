@@ -2,6 +2,7 @@
 
 - Full-cast narration recognizes source-linked speaking turns, keeps reporting words with the narrator, and supports an editable `hamr cast export JOB --output cast.json` workflow. Cast-aware pauses account for generated quiet margins and changes of delivery.
 - Use `hamr cast dossier JOB` to inspect whole-book dialogue, source descriptions, and suggested voice briefs. Focus on a role to see nearby exchanges and listen to representative passages from the saved chapter selection.
+- With a limited voice palette, automatic casting prioritizes distinct voices for nearby dialogue. Cast inspection reports neighboring roles that share the same conditioning audio.
 - Full Cast ranks likely speakers for some untagged replies and pronouns using nearby dialogue and action. The cast report shows the evidence. Spaced apostrophes and dialect contractions inside double quotes no longer hide later dialogue.
 - Full Cast recognizes chapter viewpoint labels and some source-supported first-person identities. A character can speak their own quoted lines while the narrator reads the surrounding prose. Ordinary repairs retain saved voice choices for recognized roles.
 - Natural mastering calibrates ordinary speech per voice, then controls explicit quiet and forceful delivery using measured loudness. It preserves the acting while handling sparse roles, short lines and verified mixed dialogue/reporting scopes. Decoded speech levels are checked after export. Existing books can be remastered without new speech; original recordings and previous editions stay available.

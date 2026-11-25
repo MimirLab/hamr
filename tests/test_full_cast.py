@@ -113,6 +113,53 @@ def test_dossier_cli_uses_saved_complete_cast_and_links_only_selected_audio(tmp_
     assert restored['roles'][0]['owned_source_turns']==1
 
 
+def test_small_palette_keeps_adjacent_roles_distinct_and_honors_pins():
+    from itertools import product
+    from audiobook.cast_allocator import assign
+
+    graph = {'a':{'c':6},'b':{'c':3},'c':{'a':6,'b':3},'d':{}}
+    dossiers = {role:{'nearby_roles':[
+        {'role':other,'nearby_dialogue_count':count} for other,count in neighbors.items()]}
+        for role,neighbors in graph.items()}
+    roles = {role:({'voice':'red'} if role=='a' else {}) for role in graph}
+    options = ['blue','red']
+    report = assign(roles,dossiers,options,'narrator')
+    assert report['pinned']==['a'] and report['shared_neighbor_voices']==[]
+    assert (roles['a']['voice'],roles['b']['voice'],roles['c']['voice'])==('red','red','blue')
+    minimum = min(sum(count for role,neighbors in graph.items() for other,count in neighbors.items()
+                      if role<other and proposal[role]==proposal[other])
+                  for proposal in ({'a':'red',**dict(zip('bcd',choices,strict=True))}
+                                   for choices in product(options,repeat=3)))
+    assert minimum==sum(row['nearby_dialogue_count'] for row in report['shared_neighbor_voices'])
+    reversed_roles = {role:({'voice':'red'} if role=='a' else {}) for role in reversed(graph)}
+    assert assign(reversed_roles,dossiers,list(reversed(options)),'narrator')==report
+    assert reversed_roles==roles
+
+
+def test_cast_binding_reports_distinct_saved_names_with_same_conditioning(tmp_path):
+    from audiobook.cast import resolve_voice
+    from audiobook.core import writejson
+
+    source = tmp_path/'scene.txt'
+    source.write_text('“Stay,” Ada said.\n\n“Why?” Ben asked.')
+    store = Store(tmp_path/'state')
+    shared = resolve_voice(store,'cast:hal-9000')
+    for name in ('first','second'):
+        directory = store.root/'voices'/name
+        directory.mkdir()
+        writejson(directory/'voice.json',{**shared,'name':name})
+    planned = plan(inspect_source(source),{'full_cast':{'palette':['first','second']}})
+    assert planned['full_cast']['voice_allocation']['shared_neighbor_voices']==[]
+    job = store.get(create(store,source,voice='cast:james-burke',
+                           policy={'full_cast':{'palette':['first','second']}})['job'])
+    recorded = job['plan']['full_cast']['voice_allocation']
+    assert recorded['collision_basis']=='pinned_conditioning'
+    clash, = recorded['shared_neighbor_voices']
+    assert set(clash['voices'])=={'first','second'} and clash['nearby_dialogue_count']==1
+    solo_palette = plan(inspect_source(source),{'full_cast':{'palette':[]}})['full_cast']
+    assert {role['voice'] for role in solo_palette['roles'] if role['id']!='narrator'}=={'narrator'}
+
+
 def test_manual_repeated_spans_and_completed_abbreviation_reading():
     block = Block('reply','Dr. Ada said yes. Dr. Ada said yes.', {'format':'text'})
     doc = Document('Repeated replies','text','snapshot', [block])
