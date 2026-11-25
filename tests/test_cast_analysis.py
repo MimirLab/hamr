@@ -272,15 +272,20 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
                     found.append({'facet':payload['permitted_facets'][0],'basis':'narrator_assertion',
                                   'stance':'asserted','scope':'recurring_habit','support':[slot],
                                   'related':'none','statement':'Mira has always stammered.'})
+                if 'I can still keep the light on' in text:
+                    found.append({'facet':payload['permitted_facets'][0],'basis':'inference',
+                                  'stance':'asserted','scope':'event','support':[slot],
+                                  'related':'none','statement':'Mira knew how the lantern was made.'})
             return {'claims':found},{}
+        if 'claims' in payload:
+            judgments = {}
+            for slot,claim in payload['claims'].items():
+                evidence = payload['evidence'][claim['references'][0]]
+                judgments[slot] = {
+                    'verdict':'contradicted' if 'always' in claim['statement'] else 'supported',
+                    'scope':'narrative_phase','witnesses':[next(iter(evidence['lines']))]}
+            return judgments,{}
         if 'state' in payload:
-            state = payload['state']
-            if 'claims' in state:
-                judgments = {}
-                for slot,claim in state['claims'].items():
-                    judgments[slot] = 'contradicted' if 'always' in claim['statement'] else 'supported'
-                    judgments[f'{slot}_scope'] = 'narrative_phase'
-                return judgments,{}
             return dict.fromkeys(payload['questions'],'supported'),{}
         if 'accepted_claims' in payload:
             return {'sections':[{'topic':'contradictions_and_change','text':'By summer her speech has recovered.',
@@ -308,10 +313,15 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
     assert {row['statement'] for row in diary['claims']}=={'By summer Mira’s speech had recovered.'}
     assert all(claim['scope']=='narrative_phase' for claim in diary['claims'])
     assert any(row.get('reason')=='contradicted' for row in diary['unresolved'])
+    assert diary['review']['ambiguous']
     sources = {block.id:block.source for block in doc.blocks}
     for proof in diary['evidence']:
         anchor = proof['source']
         assert sources[anchor['block']][anchor['start']:anchor['end']]==anchor['text']
+    witnesses = [span for claim in diary['claims'] for span in claim['witnesses']]
+    assert witnesses
+    for span in witnesses:
+        assert sources[span['block']][span['start']:span['end']]==span['text']
     code = plan(doc,{'full_cast':{}})
     assert ' '.join(row['text'] for row in code['utterances'])==' '.join(row['text'] for row in result['utterances'])
     assert local_model.count('started')==local_model.count('closed')==2

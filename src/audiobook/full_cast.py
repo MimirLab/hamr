@@ -380,7 +380,7 @@ class Analysis:
         if ledger := receipt.get('dossier'):
             from . import cast_claims, cast_evidence, cast_persona
 
-            if ledger.get('revision')!=cast_claims.REVISION:
+            if ledger.get('revision') not in cast_claims.READABLE_REVISIONS:
                 raise Error('cast_analysis_receipt','This character dossier has an unsupported revision.')
             context = (receipt['profile'] or {}).get('context',2048)
             evidence = cast_claims.accepted(cast_evidence.packets(self,context),ledger)

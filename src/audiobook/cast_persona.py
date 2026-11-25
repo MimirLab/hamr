@@ -2,7 +2,7 @@
 import json
 import re
 
-from .cast_claims import enumeration
+from .cast_claims import EVIDENCE_COMMENT, enumeration
 from .core import Error, key
 from .local_judgment import choose
 from .local_text import ContextLimit
@@ -23,7 +23,9 @@ WRITE = (
     'Put the supporting IDs only in the claims field. The text field is clean biography for a reader. '
     'Keep identity, baseline speech and supported recovery visible. Do not repeat a trait in several '
     'entries or include drafting commentary. Keep each complete section under 45 words. Do not '
-    'make up repetition, consequences, motives, knowledge, biography, dialogue or acting.'
+    'make up repetition, consequences, motives, knowledge, biography, dialogue or acting. Preserve '
+    'the direction of interactions and whether the recipient responded. Keep narration about the '
+    'world separate from what a character knows about it.'
 )
 
 
@@ -50,7 +52,7 @@ def write(runtime, labels, role, claims):
     sections = [{**row,'text':' '.join(row['text'].split()),
                  'claims':list(dict.fromkeys(ids[slot] for slot in row['claims']))}
                 for row in rows if COMPLETE_SENTENCE.search(row['text'].strip())
-                and not WORKING_NOTE.search(row['text'])]
+                and not WORKING_NOTE.search(row['text']) and not EVIDENCE_COMMENT.search(row['text'])]
     return sections,observation
 
 
@@ -58,10 +60,11 @@ def verify(acquire, sections, claims):
     state = {f's{index+1}':{'biography':row['text'],'accepted_claims':[
                 {name:claims[identifier][name] for name in ('statement','scope','basis','stance')}
                 for identifier in row['claims']]} for index,row in enumerate(sections)}
-    questions = {slot:{'question':f'Does EVERY factual or interpretive assertion in section {slot} '
-                       'follow from its own cited claims? Check each actor, occurrence, frequency, '
-                       'causal explanation and motive. An extra occurrence, consequence or motive '
-                       'requires an explicit source claim. If one assertion fails, choose unsettled.',
+    questions = {slot:{'question':f'Try to find a reading where all cited claims for {slot} hold '
+                       'and an assertion in the biography would still be false. Check actor, '
+                       'recipient, response, knowledge, frequency, cause and motive. For example '
+                       'being asked can be true whether or not the character agreed. Choose '
+                       'unsettled if any material part could be false.',
                        'options':{'supported':'Cited claims support the whole section.',
                                   'unsettled':'The section adds or alters a claim or overstates scope.'}}
                  for slot in state}
@@ -136,7 +139,14 @@ def biographies(results, ledger):
         observations = []
         for claim in claims.values():
             parts = [row['evidence'][identifier] for identifier in claim['support']]
-            observations.append({**claim,'observed_at':[{
+            witnesses = []
+            for span in claim.get('witnesses',()):
+                source = row['evidence'][span['evidence']]['source']
+                start,end = span['start'],span['end']
+                witnesses.append({'evidence':span['evidence'],'block':source['block'],
+                                  'start':source['start']+start,'end':source['start']+end,
+                                  'text':source['text'][start:end]})
+            observations.append({**claim,**({'witnesses':witnesses} if witnesses else {}),'observed_at':[{
                 'chapter':part['chapter'],'scene':part['scene'],'evidence':part['id']} for part in parts]})
         yield role,{'claims':observations,'evidence':list(row['evidence'].values()),'sections':sections,
                     'unsummarized_claims':[identifier for identifier in claims if identifier not in used],
