@@ -314,6 +314,8 @@ def discover(document, initial_roles, reporting_rules):
             fragment = turns[turn]
             fragment.update(delivery=recipes.get(observed['verb']),
                             reporting_parts=observed['reporting_parts'])
+            if observed['actor'].casefold()=='i':
+                fragment['first_person_report'] = True
             alternatives = ambiguous_names.get(observed['actor'].casefold())
             if alternatives:
                 fragment['ambiguous_name'] = alternatives

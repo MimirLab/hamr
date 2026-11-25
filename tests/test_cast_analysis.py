@@ -174,3 +174,17 @@ def test_speaker_resolution_preserves_a_printed_whisper(source,tmp_path,local_mo
     tag = next(u for u in result['utterances'] if 'she whispered.' in u['text'])
     assert tag['cast']['speaker']=='narrator'
     assert 'performance_candidate' not in tag
+
+
+def test_an_unnamed_first_person_speaker_is_distinct_from_named_roles(source,tmp_path,local_model):
+    text = source.read_text(encoding='utf-8').replace('“Yes.”','“Yes,” I said.',1)
+    source.write_text(text,encoding='utf-8')
+    doc = inspect_source(source)
+    result = plan(doc,cast_analysis.enhanced_policy(Store(tmp_path/'store'),doc,{'full_cast':{}}))
+    prompt = local_model[1]
+    assert 'viewpoint' in prompt['fixed'].values()
+    assert len(prompt['requested'])==1
+    quoted = next(row for row in result['full_cast']['quotation_fragments'] if row.get('first_person_report'))
+    assert quoted['speaker'] is None
+    reading = next(u for u in result['utterances'] if '“Yes,” I said.' in u['text'])
+    assert reading['cast']['speaker']=='narrator'
