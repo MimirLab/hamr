@@ -8,15 +8,20 @@ from audiobook.core import Error, Store, key, digest, writejson
 from audiobook.full_cast import export_assignments
 
 
-def setup_cast(tmp_path):
-    source = tmp_path / 'scene.txt'
-    source.write_text('The gate was still.\n\n“Stay close,” Ada whispered, “until the signal.”\n\n'
-                      '“Not yet,” Ben whispered.\n\nThey waited together.')
+def setup_store(tmp_path):
     store = Store(tmp_path / 'state')
     runtime, models, archives = performance.pinned_backends()
     writejson(store.root / 'settings.json', {'profile': 'cpu-q8', 'runtime_revision': runtime,
         'runtime_platform': 'linux_x86_64', 'runtime_archive_sha256': archives['linux_x86_64'],
         'model_sha256': models['cpu-q8'], 'settings': {'device': 'cpu'}})
+    return store
+
+
+def setup_cast(tmp_path):
+    source = tmp_path / 'scene.txt'
+    source.write_text('The gate was still.\n\n“Stay close,” Ada whispered, “until the signal.”\n\n'
+                      '“Not yet,” Ben whispered.\n\nThey waited together.')
+    store = setup_store(tmp_path)
     job = store.get(jobs.create(store, source, voice='cast:james-burke', policy={'full_cast': {}})['job'])
     assert job['plan']['performance']['active'] == 3
     config = export_assignments(job)
@@ -53,6 +58,8 @@ def test_legacy_compound_pins_and_fallback_survive_replan(tmp_path):
     pinned, fallback = acted[0], acted[-1]
     for unit in (pinned, fallback):
         candidate = unit['performance_candidate']
+        candidate['source'] = {k:v for k,v in candidate['source'].items() if k!='reading_parts'}
+        unit['performance']['source'] = candidate['source']
         legacy = key([job['document']['source_sha256'], candidate['source'], candidate['recipe'], candidate['neutral']])
         candidate['id'] = legacy
         unit['performance']['id'] = legacy
@@ -137,3 +144,58 @@ def test_manual_cast_can_be_replaced_explicitly_during_reimport(tmp_path, monkey
     after = store.get(job['id'])
     assert 'spans' not in after['plan']['policy']['full_cast']
     assert any('replaces the old quote' in u['text'] for u in after['plan']['utterances'])
+
+
+@pytest.mark.parametrize('legacy',[False,True])
+def test_retaking_one_repeated_dialogue_chunk_keeps_the_other_requests(tmp_path, monkeypatch, legacy):
+    from collections import Counter
+
+    source = tmp_path / 'repeat.txt'
+    source.write_text('“' + ' '.join(['Wait by the gate.'] * 180) + '” Ada whispered.')
+    store = setup_store(tmp_path)
+    job = store.get(jobs.create(store,source,voice='cast:james-burke',policy={'full_cast':{}})['job'])
+    units = job['plan']['utterances']
+    acted = [u for u in units if 'performance' in u]
+    text, count = Counter(u['text'] for u in acted).most_common(1)[0]
+    assert count >= 3
+    repeated = [u for u in acted if u['text']==text]
+    target, fallback, sibling = repeated[:3]
+    assert len({u['performance_candidate']['id'] for u in repeated}) == len(repeated)
+    assert len({jobs.take_selection(u) for u in repeated}) == len(repeated)
+    assert len({jobs.clip_key(u,job) for u in repeated}) == 1
+    block = job['document']['blocks'][0]['id']
+    compiled = next(row['spoken'] for row in job['plan']['decisions'] if row['block']==block)
+    for u in acted:
+        part, = u['cast']['reading_parts']
+        assert part['block'] == block and compiled[part['start']:part['end']] == u['text']
+    if legacy:
+        for u in units:
+            u['cast'].pop('reading_parts')
+            if 'performance_candidate' in u:
+                for field in ('performance_candidate','performance'):
+                    u[field]['source'].pop('reading_parts')
+                    u[field]['id'] = performance.candidate_id(job['document']['source_sha256'],u[field])
+        # A genuine old retake applied to every identical request. Preserve its
+        # existing audio when the user explicitly asks to retake one occurrence.
+        job['retakes'] = {jobs.take_selection(target):43}
+        for u in repeated:
+            u['seed'] = 43
+    else:
+        fallback.pop('performance')
+        fallback['performance_state'] = 'neutral_fallback'
+        c = fallback['performance_candidate']
+        job['performance_fallbacks'] = [{**c,'candidate':c['id']}]
+    store.save(job)
+    before = [jobs.clip_key(u,job) for u in units]
+    jobs.repair(store,job['id'],retake=target['id'],expect_revision=1)
+    revised = store.get(job['id'])
+    after = [jobs.clip_key(u,revised) for u in revised['plan']['utterances']]
+    assert {u['id'] for u,a,b in zip(units,before,after,strict=True) if a!=b} == {target['id']}
+    assert revised['plan']['utterances'][units.index(sibling)]['performance_state']=='automatic'
+    fresh = jobs.document(revised)
+    fresh.blocks[0].id += '-new-import'
+    monkeypatch.setattr(jobs,'cached_inspect',lambda *args: deepcopy(fresh))
+    jobs.repair(store,job['id'],reimport=True,expect_revision=2)
+    reimported = store.get(job['id'])
+    assert [jobs.clip_key(u,reimported) for u in reimported['plan']['utterances']] == after
+    assert all(p['block'].endswith('-new-import') for u in reimported['plan']['utterances'] for p in u['cast']['reading_parts'])

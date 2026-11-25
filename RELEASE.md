@@ -6,6 +6,7 @@
 - Mixed solo passages can reuse offline word timing to control dialogue and reporting words separately. Final gain follows the ordinary-speech baseline, keeping a mostly whispered book quieter instead of bringing the whisper back to normal volume.
 - Passage previews reuse matching cached speech and timing observations, avoiding another model startup or a different rendition of the line being reviewed.
 - Reimport full-cast books without losing exact manual speaker spans, saved delivery decisions, direction dependencies or selected retakes. Reassigning a speaker preserves the author's delivery over those words. Conflicting source mappings leave the saved job unchanged.
+- Retake one occurrence of repeated dialogue in a long speaking turn. Identical synthesis requests can still share a cached recording until a specific occurrence needs a retake.
 - Read a sentence opening like “At 7:43, the keeper opened the gate” as “at seven forty-three.” The rule uses shared text preparation for documents and scans. Existing jobs can adopt it with `hamr repair JOB --upgrade-rules`.
 
 # hamr 0.4.9.dev89

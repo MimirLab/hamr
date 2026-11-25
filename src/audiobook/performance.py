@@ -1501,14 +1501,17 @@ def candidate_id(source_digest, candidate):
 
 
 def source_blocks(source):
-    return {part['block'] for part in source.get('parts', [source])}
+    return {part['block'] for part in (*source.get('parts', [source]), *source.get('reading_parts', []))}
 
 
 def rebase_source(source, mapping):
     if not source_blocks(source) <= mapping.keys():
         return None
     if 'parts' in source:
-        return {**source, 'parts':[{**part, 'block':mapping[part['block']]} for part in source['parts']]}
+        return {**source, **{
+            field:[{**part, 'block':mapping[part['block']]} for part in source[field]]
+            for field in ('parts', 'reading_parts') if field in source
+        }}
     return {**source, 'block':mapping[source['block']]}
 
 
@@ -1624,26 +1627,29 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
         pinned_direction = compatible_registry and reference is not None and supports_prose_direction(backend)
         prose = pinned_direction and summary.get('automatic_scope') == 'prose'
         cid = candidate['id']
+        legacy_id = None
+        if source_digest and 'reading_parts' in candidate['source']:
+            legacy_source = {k:v for k,v in candidate['source'].items() if k!='reading_parts'}
+            legacy_id = candidate_id(source_digest, {**candidate, 'source':legacy_source})
         schedule = candidate.get('frame_guidance')
         scheduled = schedule is not None
         if scheduled and not (reference and supports_frame_guidance(backend,multiple='windows' in schedule)):
             raise Error('frame_guidance_unavailable', 'This passage needs a voice reference and a backend with frame-local guidance.')
         if candidate.get('narration_instruction') and not supports_narration_conditioning(backend):
             raise Error('narration_conditioning_unavailable','This passage needs a backend with separate narration conditioning.')
-        if cid in fallback_ids:
+        if cid in fallback_ids or legacy_id in fallback_ids:
             unit['performance_state'] = 'neutral_fallback'
             continue
         if (anchor:=candidate.get('anchor')) and anchor not in active_ids:
             unit['performance_state']='anchor_neutral'
             continue
-        if cid in previous:
-            old = previous[cid]
+        if (old := previous.get(cid) or previous.get(legacy_id)) is not None:
             active = old.get('performance')
             unit['performance_state'] = old.get('performance_state','unqualified')
             if active:
                 unit['text'] = active['speech']
                 unit['performance'] = {**active,**{field:candidate[field] for field in ('anchor','evidence','source','id') if field in candidate}}
-                if cid in instructions_only:
+                if cid in instructions_only or legacy_id in instructions_only:
                     use_instruction_only(unit)
                 active_ids.add(cid)
             continue
@@ -1677,7 +1683,7 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
                 candidate={**candidate,'instruction':candidate['instruction']+' '+suffix}
             unit['performance'] = candidate
             active_ids.add(cid)
-            if (cid in instructions_only or (directed and candidate.get('control_labels'))
+            if (cid in instructions_only or legacy_id in instructions_only or (directed and candidate.get('control_labels'))
                     or (directed and full_delivery and event and event['position']!='within'
                         and not qualified and candidate.get('instruction'))):
                 use_instruction_only(unit)

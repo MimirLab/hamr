@@ -6,7 +6,7 @@ from .core import Error, digest, key, loadjson
 from .source_projection import SpanProjection
 
 
-REVISION = 'full-cast-2'
+REVISION = 'full-cast-3'
 NARRATOR = 'narrator'
 
 
@@ -242,8 +242,10 @@ class Analysis:
     def split(self, joined, fragments, source_ids, pieces):
         """Walk all planned tokens once so repeated dialogue retains its occurrence."""
         ranges = []
+        block_ranges = []
         offset = 0
         for fragment, block in zip(fragments, source_ids):
+            block_ranges.append((block, offset, offset + len(fragment)))
             for span in self.projected.get(block, []):
                 ranges.append({**span, 'start':span['start'] + offset, 'end':span['end'] + offset})
             offset += len(fragment) + 1
@@ -258,6 +260,7 @@ class Analysis:
                 raise Error('cast_reading_changed', 'A prepared passage changed its word order while projecting the cast.')
             source = joined[expected[0].start():expected[-1].end()] if expected else ''
             projection = SpanProjection(source, text)
+            to_reading = SpanProjection(text, source) if source != text else None
             scoped = []
             boundaries = {0, len(text)}
             first = expected[0].start() if expected else 0
@@ -296,11 +299,24 @@ class Analysis:
                                  'evidence':list(owner['evidence']) if owner else []})
             emitted = []
             for run in runs:
-                spoken = text[run['start']:run['end']].strip()
+                raw = text[run['start']:run['end']]
+                spoken = raw.strip()
                 if not spoken:
                     continue
                 speaker = run['speaker']
                 cast = {'speaker':speaker, 'label':self.roles[speaker]['label'], 'evidence':run['evidence'],'kind':run['kind']}
+                a = run['start'] + len(raw) - len(raw.lstrip())
+                b = run['start'] + len(raw.rstrip())
+                reading = to_reading.span(a, b) if to_reading else (a, b)
+                if reading is None:
+                    raise Error('cast_reading_changed', 'A passage no longer maps to its prepared reading.')
+                a, b = (first + point for point in reading)
+                # These coordinates refer to the completed block reading.
+                # Keep the original quotation spans as attribution evidence.
+                cast['reading_parts'] = [
+                    {'block':block, 'start':max(a, start) - start, 'end':min(b, end) - start}
+                    for block, start, end in block_ranges if a < end and start < b
+                ]
                 cast['entry'],cast['exit'] = run['entry'],run['exit']
                 cast['source_turns'] = list(dict.fromkeys(row['turn'] for row in run['evidence'] if 'turn' in row))
                 if run['reported_turns']:
@@ -340,7 +356,7 @@ def annotate_performance(plan, document):
             continue
         candidate = {'recipe':recipe,'speech':unit['text'],'synthesis':unit['text'],
                      'instruction':registry['directions'][recipe]['instruction'],'cfg_scale':1,
-                     'source':{'parts':cast['evidence']},
+                     'source':{'parts':cast['evidence'], 'reading_parts':cast['reading_parts']},
                      'evidence':[{'kind':'direct_attribution','form':'cast_owned_quote',
                                   'speaker':cast['speaker'],'source_spans':cast['evidence']}],
                      'contextual':True,'neutral':unit['text'],'registry_sha256':key(registry),

@@ -813,12 +813,45 @@ def publish(store,j,*,record_run_metrics=None):
     if not verify_publication(final,j): raise Error('publication_validation','Published directory failed checksum validation.')
 
 
-def take_selection(u):
+def take_selection(u, *, scoped=True):
     identity={'text':u['text'],'sources':u['sources']}
+    if scoped and (parts:=u.get('cast',{}).get('reading_parts')):
+        identity['reading_parts']=parts
     if active:=performance.request_identity(u):identity['performance']=active
     if timing:=u.get('quote_timing'):identity['quote_timing']=timing
     if echo:=u.get('fragment_echo'):identity['fragment_echo']=echo
     return key(identity)
+
+
+def rebase_take(u, mapping):
+    rebased = {**u, 'sources':[mapping[bid] for bid in u['sources']]}
+    if parts := u.get('cast',{}).get('reading_parts'):
+        rebased['cast'] = {**u['cast'], 'reading_parts':[
+            {**part,'block':mapping[part['block']]} for part in parts]}
+    return rebased
+
+
+def legacy_cast_take_map(old_units, new_units, mapping):
+    """Locate old saved cast decisions in the same prepared reading."""
+    from collections import defaultdict
+
+    if mapping is None:
+        def position(u):
+            return u['cast']['occurrence'], take_selection(u,scoped=False)
+        positions = {position(u):u for u in new_units if 'cast' in u}
+        return {u['id']:positions[position(u)] for u in old_units if position(u) in positions}
+
+    old_groups, new_groups = defaultdict(list), defaultdict(list)
+    def group(u):
+        return take_selection(u,scoped=False),u['cast']['speaker']
+    for u in old_units:
+        if all(bid in mapping for bid in u['sources']):
+            old_groups[group(rebase_take(u,mapping))].append(u)
+    for u in new_units:
+        if 'cast' in u:
+            new_groups[group(u)].append(u)
+    return {old['id']:new for k,old_rows in old_groups.items()
+            if len(old_rows)==len(new_groups[k]) for old,new in zip(old_rows,new_groups[k])}
 
 
 def automatic_take_selections(job):
@@ -842,11 +875,19 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         pinned_directions={u['performance_candidate']['id']:u for u in j['plan']['utterances']
                            if 'performance_state' in u}
         takes=j.get('retakes',{});rebased_takes={};rebased_automatic={}
+        legacy_units = [u for u in j['plan']['utterances'] if 'cast' in u and 'reading_parts' not in u['cast']]
+        legacy_keys = {u['id']:take_selection(u) for u in legacy_units}
+        legacy_identities = set(legacy_keys.values())
+        mapping = None
+        legacy_target = None
+        retake_record = None
         target=None
         blocked_reading=None
         if retake:
             target=next((u for u in j['plan']['utterances'] if u['id']==retake),None)
             if target is None: raise Error('unknown_utterance','Retake ID does not belong to this approved plan.')
+            if retake in legacy_keys:
+                legacy_target = target
             from .qa import reading_identity
             reading=reading_identity(j,target)
             if any(r.get('reading_sha256')==reading and r.get('status')=='open'
@@ -891,17 +932,21 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                 seed=takes.pop(original)
                 if not all(bid in mapping for bid in unit['sources']):
                     continue
-                replacement=take_selection({**unit,'sources':[mapping[bid] for bid in unit['sources']]})
+                if original in legacy_identities:
+                    takes[original] = seed  # Migrated by occurrence after the new plan is available.
+                    continue
+                replacement=take_selection(rebase_take(unit,mapping))
                 if original in automatic_selections:
                     rebased_automatic[replacement]=seed
                 else:
                     rebased_takes[replacement]=seed
-            if target:target={**target,'sources':[mapping[bid] for bid in target['sources']]}
+            if target:target=rebase_take(target,mapping)
             pinned_directions=performance.rebase(pinned_directions,mapping,j.get('performance_fallbacks',()),fresh.source_sha256)
             for record in j.get('automatic_retakes',[]):
-                if record.get('sources') and all(bid in mapping for bid in record['sources']):
-                    record['sources']=[mapping[bid] for bid in record['sources']]
-                    record['identity']=take_selection(record)
+                if (record.get('sources') and record['identity'] not in legacy_identities
+                        and all(bid in mapping for bid in record['sources'])):
+                    rebased=rebase_take(record,mapping)
+                    record.update(rebased,identity=take_selection(rebased))
             if stored is not None:j['plan']['policy']={**j['plan']['policy'],'document':rebased_policy}
             if isinstance(stored_cast,dict) and 'spans' in stored_cast:
                 j['plan']['policy']={**j['plan']['policy'],'full_cast':{**stored_cast,'spans':[
@@ -919,8 +964,11 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                  'replacement':text,'source_sha256':doc.source_sha256})
         if voice: j['voice']=resolve_voice(store,voice)
         if target:
-            identity=take_selection(target); takes[identity]=target.get('seed',42)+1
-            if reimport:rebased_takes[identity]=takes[identity]
+            identity=take_selection(target)
+            seed=target.get('seed',42)+1
+            if legacy_target is None:
+                takes[identity]=seed
+                if reimport:rebased_takes[identity]=seed
             if automatic is not None:
                 history=j.setdefault('automatic_retakes',[])
                 if len(history)>=automatic['limit'] or sum(r['identity']==identity for r in history)>=2:
@@ -935,12 +983,15 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                     original = {'previous_clip':previous_key,'previous_pcm_sha256':receipt['sha256']}
                     if witness:
                         original['word_disagreement'] = witness
-                history.append({'identity':identity,'utterance':retake,'reasons':automatic['reasons'],'at':time.time(),
+                retake_record = {'identity':identity,'utterance':retake,'reasons':automatic['reasons'],'at':time.time(),
                                 'text':target['text'],'sources':target['sources'],'revision':j['revision']+1,
-                                'seed':takes[identity],
+                                'seed':seed,
                                 **original,
-                                **({'performance':target['performance']} if target.get('performance') else {})})
-            j['repairs'].append({'kind':'retake','utterance':retake,'seed':takes[identity]})
+                                **({'cast':{'reading_parts':target['cast']['reading_parts']}}
+                                   if 'reading_parts' in target.get('cast',{}) else {}),
+                                **({'performance':target['performance']} if target.get('performance') else {})}
+                history.append(retake_record)
+            j['repairs'].append({'kind':'retake','utterance':retake,'seed':seed})
         j['retakes']=takes
         refresh=upgrade_rules or performance_mode is not None or context is not None or (context_review is not None or context_reviewer is not None) and j['plan']['rule_revision']!=RULES
         revision=RULES if refresh else j['plan']['rule_revision']
@@ -980,6 +1031,31 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             performance.bind(j['plan'],j['backend'],j['voice'],fallbacks=j.get('performance_fallbacks',()),
                              previous=pinned_directions if performance_mode is None and not (upgrade_rules or voice or cast_policy is not None) else None,
                              voices=j.get('cast_voices'))
+            if legacy_units and (takes or legacy_target or j.get('automatic_retakes')):
+                from .source_rebase import conflict
+                legacy_map = legacy_cast_take_map(legacy_units, j['plan']['utterances'], mapping)
+                deferred = set()
+                for old_id, old_key in legacy_keys.items():
+                    if old_key not in takes:
+                        continue
+                    if newer := legacy_map.get(old_id):
+                        takes.setdefault(take_selection(newer),takes[old_key])
+                    elif reimport and old_key not in automatic_selections:
+                        conflict()
+                    elif not reimport:
+                        deferred.add(old_key)
+                for old_key in legacy_identities - deferred:
+                    takes.pop(old_key,None)
+                for record in j.get('automatic_retakes',()):
+                    uid=record['utterance']
+                    if record['identity']==legacy_keys.get(uid) or record is retake_record and legacy_target:
+                        if newer := legacy_map.get(uid):
+                            record.update(cast={'reading_parts':newer['cast']['reading_parts']},
+                                          sources=newer['sources'],identity=take_selection(newer))
+                if legacy_target is not None:
+                    if (newer := legacy_map.get(retake)) is None:
+                        conflict()
+                    takes[take_selection(newer)]=legacy_target.get('seed',42)+1
         if rebased_takes or rebased_automatic:
             from collections import Counter
             from .source_rebase import conflict
@@ -991,6 +1067,8 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         if replan:
             for u in j['plan']['utterances']:
                 seed=takes.get(take_selection(u))
+                if seed is None and 'reading_parts' in u.get('cast',{}):
+                    seed=takes.get(take_selection(u,scoped=False))
                 if seed: u['seed']=seed
             j['plan'].pop('plan_sha256',None)
             j['plan']['plan_sha256']=key(j['plan'])
