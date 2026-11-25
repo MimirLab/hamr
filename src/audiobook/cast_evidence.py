@@ -1,0 +1,185 @@
+"""Retrieve literal whole-edition evidence for character interpretation."""
+from collections import defaultdict
+import re
+
+from .boundaries import sentence_spans
+from .cast_dossier import source_part
+from .core import key
+
+
+EVIDENCE_CHARS = 760
+DIRECT = {'explicit_reporting_clause', 'direct_attribution', 'first_person_viewpoint', 'manual',
+          'authored', 'tei_speech', 'epub_speech', 'docx_speech', 'html_speech'}
+QUESTIONS = {
+    'formation': (
+        ('embodiment', 'social_formation'),
+        r'\b(?:born|grew up|years old|learned|tongue|came from|worked|trained|brought up|raised)\b',
+        'Where did this person come from, what formed their speech or social identity, and who '
+        'or what are they? Prioritize explicit origin, upbringing, species, age and learned languages.'),
+    'voice_and_phases': (
+        ('speech_behavior', 'narrative_change', 'embodiment'),
+        r'\b(?:voice|accent|stammer\w*|speech|spoke|healed|recovered|again|no longer|at first|by summer)\b',
+        'How do their voice and speech ordinarily behave? Identify any separately evidenced onset '
+        'and recovery after injury, disguise, age or a major event. Preserve stable voice traits '
+        'alongside episode-specific changes.'),
+    'disposition': (
+        ('wants_and_costs', 'public_mask', 'knowledge'),
+        r'\b(?:wanted?|wished?|refused?|dared?|feared?|pretended?|laughed?|promised?|believed?|swore|rather)\b',
+        'What do they pursue or protect and what does it cost them? What do they know, deny, '
+        'pretend or fear? Find evidence of the behavior and its cause when present.'),
+    'relationships': (
+        ('relationships', 'public_mask', 'wants_and_costs'),
+        r'\b(?:protect\w*|owe\w*|trust\w*|betray\w*|gave|told|toward|apprentice|aunt|father|mother)\b',
+        'How does their behavior change with distinct people? Consider the recipient of each action '
+        'and who made a charged claim. Preserve an accusation or joke as reported speech.'),
+}
+
+
+def literal_ranges(block):
+    """Keep windows contiguous and exclude hidden source rather than shipping it to the worker."""
+    hidden = sorted((span['source_start'],span['source_end'])
+                    for span in block.locator.get('inline_semantics',()) if span['kind']=='hidden')
+    start = 0
+    for first,last in [*hidden,(len(block.source),len(block.source))]:
+        if start < first:
+            text = block.source[start:first]
+            edges = [row['end'] for row in sentence_spans(text)] if len(text)>EVIDENCE_CHARS else []
+            left = 0
+            while len(text)-left > EVIDENCE_CHARS:
+                target = left+EVIDENCE_CHARS
+                end = max((edge for edge in edges if left<edge<=target),default=left)
+                if end==left:
+                    blank = text.rfind(' ',left,target)
+                    end = blank+1 if blank>left else target
+                yield start+left,start+end
+                left = end
+            if text[left:].strip():
+                yield start+left,first
+        start = max(start,last)
+
+
+def evidence_index(analysis):
+    from .full_cast import NARRATOR, authored_ownership
+
+    roles = analysis.roles
+    discovery = analysis.discovery
+    by_name = defaultdict(set)
+    for role,row in roles.items():
+        if role!=NARRATOR:
+            for name in {row['label'],*row.get('aliases',())}-{role}:
+                by_name[name.casefold()].add(role)
+    names = sorted(by_name,key=lambda name:(-len(name),name))
+    pattern = re.compile(r'(?<!\w)(?:'+'|'.join(map(re.escape,names))+r')(?!\w)',re.I) if names else None
+    if not pattern and not analysis.manual and not analysis.document.metadata.get('authored_speakers'):
+        return {}
+
+    quotes = defaultdict(list)
+    for fragment in discovery['quotation_fragments']:
+        for part in fragment['parts']:
+            quotes[part['block']].append({'start':part['start'],'end':part['end'],
+                'speaker':None,'basis':'unassigned_quotation'})
+    index = defaultdict(dict)
+    previous = None
+    previous_targets = set()
+    for block in analysis.document.blocks:
+        if block.issue or block.role!='body':
+            previous,previous_targets = None,set()
+            continue
+        scene = discovery['block_scenes'][block.id]
+        original = block.source
+        authored = [dict(span,basis=span.get('basis','authored'))
+                    for span in authored_ownership(original,block.locator)]
+        spans = [*quotes.get(block.id,()),*discovery['spans'].get(block.id,()),
+                 *analysis.known_attribution(block),*authored,*analysis.manual.get(block.id,())]
+        # Use the same precedence as the spoken projection. Narrator reporting
+        # clauses may overlap unknown quotation ranges but cannot turn them into facts.
+        edges = sorted({value for row in spans for value in (row['start'],row['end'])})
+        speech = []
+        for left,right in zip(edges,edges[1:]):
+            owner = next((row for row in reversed(spans) if row['start']<=left<right<=row['end']
+                          and (row.get('speaker')!=NARRATOR or row.get('basis')=='manual')),None)
+            if owner is not None:
+                speaker = owner.get('speaker')
+                basis = owner.get('basis','authored')
+                if speech and speech[-1]['end']==left and (speech[-1]['speaker'],speech[-1]['basis'])==(speaker,basis):
+                    speech[-1]['end'] = right
+                else:
+                    speech.append({'start':left,'end':right,'speaker':speaker,'basis':basis})
+        windows = []
+        targets = set()
+        for start,end in literal_ranges(block):
+            part = source_part(analysis.blocks,{'block':block.id,'start':start,'end':end})
+            if not part:
+                continue
+            markings = [{**mark,'start':max(mark['start'],start)-start,'end':min(mark['end'],end)-start}
+                        for mark in speech if mark['start']<end and start<mark['end']]
+            mentions = []
+            for match in pattern.finditer(part['text']) if pattern else ():
+                eligible = [role for role in by_name.get(match[0].casefold(),())
+                            if roles[role].get('scope_scene') in (None,scene)]
+                if len(eligible)==1:
+                    mentions.append({'role':eligible[0],'start':match.start(),'end':match.end()})
+            row = {'source':part,'chapter':block.locator.get('chapter_id') or block.chapter,
+                   'scene':scene,'mentions':mentions,'speech':markings}
+            row['id'] = key(row)[:24]
+            windows.append(row)
+            named = {mark['role'] for mark in mentions}
+            owned = {mark['speaker'] for mark in markings if mark['speaker'] in roles}-{NARRATOR}
+            direct = {mark['speaker'] for mark in markings if mark['basis'] in DIRECT}&owned
+            for role in named|owned:
+                index[role][row['id']] = (row,3 if role in direct else 2 if role in named else 1)
+            targets.update(named|direct)
+        if previous and windows and previous[-1]['scene']==scene:
+            # Keep neighboring narration available as context when the author
+            # carries on with pronouns. It carries no automatic ownership.
+            for role in targets:
+                row = previous[-1]
+                index[role].setdefault(row['id'],(row,0))
+            for role in previous_targets:
+                row = windows[0]
+                index[role].setdefault(row['id'],(row,0))
+        previous,previous_targets = windows,targets
+    return index
+
+
+def retrieve(rows, cue_pattern, count):
+    """Mix early, late, relevant and nearby evidence across the actual edition."""
+    anchors = [index for index,(_,weight) in enumerate(rows) if weight]
+    seen = set()
+    if not anchors:
+        return []
+    chosen = [anchors[0]]
+    if anchors[-1]!=anchors[0]:
+        chosen.append(anchors[-1])
+    for index in chosen:
+        seen.add((rows[index][0]['chapter'],rows[index][0]['scene']))
+    cue = re.compile(cue_pattern,re.I) if cue_pattern else None
+    for _ in range(min(count,len(rows))-len(chosen)):
+        index = max((i for i in range(len(rows)) if i not in chosen),key=lambda i:(
+            bool(cue and cue.search(rows[i][0]['source']['text'])),
+            (rows[i][0]['chapter'],rows[i][0]['scene']) not in seen,
+            rows[i][1],min(abs(i-j) for j in chosen),-i))
+        chosen.append(index)
+        seen.add((rows[index][0]['chapter'],rows[index][0]['scene']))
+    return [rows[index][0] for index in sorted(chosen)]
+
+
+def packets(analysis, context):
+    facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
+    labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
+    for role,entries in sorted(evidence_index(analysis).items()):
+        rows = sorted(entries.values(),key=lambda entry:(analysis.block_order[entry[0]['source']['block']],
+                                                       entry[0]['source']['start']))
+        # Large roles get separate topical passes. Smaller ones can share a
+        # single pass while whole-book retrieval still looks beyond their first line.
+        count = min(8,max(4,context//960))
+        groups = QUESTIONS if len(rows)>min(5,count) else {'character':(facets,None,
+            'What does the evidence establish about this person, their voice or their behavior with others?')}
+        for group,(wanted,cue,prompt) in groups.items():
+            evidence = retrieve(rows,cue,count)
+            if evidence:
+                seen = {mark['role'] for row in evidence for mark in row['mentions']}
+                seen.update(mark['speaker'] for row in evidence for mark in row['speech'])
+                labels = {item:labels_by_role[item] for item in sorted((seen|{role})&labels_by_role.keys())}
+                yield {'id':key([role,group,wanted,prompt,evidence,labels])[:24],'role':role,
+                       'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,'labels':labels}

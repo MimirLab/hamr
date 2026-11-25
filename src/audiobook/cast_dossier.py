@@ -210,10 +210,10 @@ def inspect(job, name, preview):
         voice = job['voice']['name'] if identifier==NARRATOR and job.get('voice') else role.get('voice')
         row = {**role,**stats,'voice':voice,'suggested_brief':suggested_brief(identifier,stats,names)}
         if stats:
-            row['examples'] = [current_example(example) for example in stats['examples']]
+            row['examples'] = [current_example(example) for example in stats.get('examples',())]
             row['nearby_roles'] = [{**relation,'label':names[relation['role']],
                 'exchange':[current_example(example) for example in relation['exchange']]}
-                for relation in stats['nearby_roles']]
+                for relation in stats.get('nearby_roles',())]
         result.append(row)
     return {'schema_version':1,'job':job['id'],'revision':job['revision'],'title':job['document']['title'],
             'source_sha256':job['document']['source_sha256'],'scope':scope,'roles':result}

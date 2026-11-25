@@ -49,6 +49,8 @@ def local_model(monkeypatch):
             events.append(payload)
             if 'question' in payload:
                 return {'link':'yes'},{'preflight_tokens':82}
+            if 'permitted_facets' in payload:
+                return {'claims':[]},{}
             picks = {role['name']:slot for slot,role in payload['roles'].items()}
             return {slot:picks.get(name,'unknown') for slot,name in zip(payload['requested'],('Mira','Jon'))},{'preflight_tokens':125}
 
@@ -124,7 +126,7 @@ def test_queue_resumes_committed_analysis_without_loading_the_model_again(source
     store = Store(tmp_path/'store')
 
     def interrupt(point):
-        if point=='after_cast_analysis_batch':
+        if point=='after_cast_analysis':
             raise InterruptedError('after checkpoint')
 
     monkeypatch.setattr(cast_analysis,'fault',interrupt)
@@ -152,9 +154,11 @@ def test_resume_keeps_context_windows_when_a_batch_was_split(source,tmp_path,loc
     store = Store(tmp_path/'store')
 
     def small_context(self,messages,schema,limit):
+        template = json.loads(messages[1]['content'])
+        if 'permitted_facets' in template:
+            return {'claims':[]},{}
         if len(schema['properties'])>8:
             raise local_text.ContextLimit('The prompt is too large.')
-        template = json.loads(messages[1]['content'])
         local_model.append(template['source'])
         role = next(iter(template['roles']))
         return dict.fromkeys(template['requested'],role),{}
@@ -234,3 +238,80 @@ def test_an_unnamed_first_person_speaker_is_distinct_from_named_roles(source,tmp
     assert quoted['speaker'] is None
     reading = next(u for u in result['utterances'] if '“Yes,” I said.' in u['text'])
     assert reading['cast']['speaker']=='narrator'
+
+
+def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_the_source(
+    tmp_path,local_model,monkeypatch,
+):
+    source = tmp_path/'lantern.md'
+    source.write_text(
+        '# Winter\n\nMira hurt her jaw that winter and stumbled over her words.\n\n'
+        '“Mira has always stammered,” Jon said, though Mira had never stammered before the injury.\n\n'
+        '“I can still keep the light on,” Mira said.\n\n'
+        '# Summer\n\nBy summer Mira’s jaw had healed and her speech was steady again.\n\n'
+        '“All is well,” Mira said.\n',encoding='utf-8')
+    doc = inspect_source(source)
+    store = Store(tmp_path/'state')
+    original = local_text.LocalTextRuntime.decide
+    calls = []
+
+    def deliberate(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        calls.append(payload)
+        if 'permitted_facets' in payload:
+            if payload['character']!='Mira':
+                return {'claims':[]},{}
+            found = []
+            for slot,row in payload['evidence'].items():
+                text = row['text']
+                if 'jaw had healed' in text:
+                    found.append({'facet':payload['permitted_facets'][0],'basis':'narrator_assertion',
+                                  'stance':'asserted','scope':'narrative_phase','support':[slot],
+                                  'related':'none','statement':'By summer Mira’s speech had recovered.'})
+                if 'has always stammered' in text:
+                    found.append({'facet':payload['permitted_facets'][0],'basis':'narrator_assertion',
+                                  'stance':'asserted','scope':'recurring_habit','support':[slot],
+                                  'related':'none','statement':'Mira has always stammered.'})
+            return {'claims':found},{}
+        if 'state' in payload:
+            state = payload['state']
+            if 'claims' in state:
+                judgments = {}
+                for slot,claim in state['claims'].items():
+                    judgments[slot] = 'contradicted' if 'always' in claim['statement'] else 'supported'
+                    judgments[f'{slot}_scope'] = 'narrative_phase'
+                return judgments,{}
+            return dict.fromkeys(payload['questions'],'supported'),{}
+        if 'accepted_claims' in payload:
+            return {'sections':[{'topic':'contradictions_and_change','text':'By summer her speech has recovered.',
+                                 'claims':[next(iter(payload['accepted_claims']))]}]},{}
+        return original(self,messages,schema,limit)
+
+    def interrupt(stage):
+        if stage=='after_cast_claims':
+            raise InterruptedError
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',deliberate)
+    checkpoint = tmp_path/'analysis.json'
+    with monkeypatch.context() as controls:
+        controls.setattr(cast_analysis,'fault',interrupt)
+        with pytest.raises(InterruptedError):
+            cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
+    first = calls[-1]
+    assert 'permitted_facets' in first
+    config = cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
+    assert calls.count(first)==1
+    result = plan(doc,config)
+    identity = next(row['id'] for row in result['full_cast']['roles'] if row['label']=='Mira')
+    diary = result['full_cast']['dossiers'][identity]['biography']
+    assert diary['sections'] and diary['review']['supported']
+    assert {row['statement'] for row in diary['claims']}=={'By summer Mira’s speech had recovered.'}
+    assert all(claim['scope']=='narrative_phase' for claim in diary['claims'])
+    assert any(row.get('reason')=='contradicted' for row in diary['unresolved'])
+    sources = {block.id:block.source for block in doc.blocks}
+    for proof in diary['evidence']:
+        anchor = proof['source']
+        assert sources[anchor['block']][anchor['start']:anchor['end']]==anchor['text']
+    code = plan(doc,{'full_cast':{}})
+    assert ' '.join(row['text'] for row in code['utterances'])==' '.join(row['text'] for row in result['utterances'])
+    assert local_model.count('started')==local_model.count('closed')==2

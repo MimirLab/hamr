@@ -1,5 +1,6 @@
 """Resolve uncertain dialogue against exact source occurrences in a local model."""
 from bisect import bisect_right
+from contextlib import ExitStack
 import json
 
 from .core import Error, digest, fault, key, loadjson, writejson
@@ -100,9 +101,10 @@ def identity_results(receipt, source_sha256):
     return answers
 
 
-def apply(analysis):
+def apply(analysis, receipt=None):
     """Replay validated selections against the current discovery and exact source."""
-    receipt = analysis.config.get('analysis')
+    if receipt is None:
+        receipt = analysis.config.get('analysis')
     if receipt is None:
         return None
     if (not isinstance(receipt,dict) or receipt.get('revision')!=REVISION
@@ -268,6 +270,7 @@ class Passages:
 
 def enhanced_policy(store,doc,policy,checkpoint=None):
     """Acquire a stage-scoped runtime, checkpoint replies, then release it before synthesis."""
+    from . import cast_claims, cast_evidence, cast_persona
     from .cast_setup import active, verified_recipe, verify_cache
     from .character_review import read_question
     from .full_cast import Analysis
@@ -289,7 +292,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
     if (not isinstance(saved,dict) or saved.get('binding')!=binding
             or not isinstance(saved.get('receipt'),dict) or saved.get('sha256')!=key(saved['receipt'])):
         saved = {}
-    receipt = saved.get('receipt') if saved.get('complete') else None
+    prior_dossier = saved.get('receipt',{}).get('dossier',{})
+    receipt = saved.get('receipt') if saved.get('complete') and prior_dossier.get('revision')==cast_claims.REVISION else None
     if receipt is None:
         current = active(store)
         profile = current['identity'] if current else None
@@ -300,22 +304,37 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
         analysis = Analysis(doc,config,identity=identity)
         questions = [row for row in analysis.discovery['identity_questions'] if row['id'] not in identity]
         pending = list(targets(analysis))
-        receipt = {'revision':REVISION,'source_sha256':doc.source_sha256,
-                   'profile':profile if pending or questions else None,
+        ledger = partial.get('dossier',{})
+        if ledger.get('revision')!=cast_claims.REVISION:
+            ledger = {'revision':cast_claims.REVISION,'packets':{},'personas':{}}
+        receipt = {'revision':REVISION,'source_sha256':doc.source_sha256,'profile':profile,
                    'identity':identity,'decisions':partial.get('decisions',{}),
                    'runs':partial.get('runs',[]),'oversized':partial.get('oversized',[]),
-                   'execution':partial.get('execution')}
-        def save(complete=False):
+                   'execution':partial.get('execution'),'dossier':ledger}
+
+        def save(stage=None, complete=False):
             if checkpoint:
                 writejson(checkpoint,{'binding':binding,'complete':complete,
                                       'sha256':key(receipt),'receipt':receipt})
+            if stage:
+                fault(stage)
+
         done = set(receipt['decisions'])|set(receipt['oversized'])
-        if questions or any(row['id'] not in done for row in pending):
-            recipe,actual_profile = verified_recipe(store)
-            receipt['profile'] = actual_profile
-            with LocalTextRuntime(recipe,store.root/'runtime') as runtime:
-                verify_cache(runtime,recipe)
-                receipt['execution'] = {'placement':runtime.placement,'allocation':runtime.allocation}
+        with ExitStack() as session:
+            runtime = None
+            recipe = None
+
+            def acquire():
+                nonlocal runtime,recipe
+                if runtime is None:
+                    recipe,receipt['profile'] = verified_recipe(store)
+                    runtime = session.enter_context(LocalTextRuntime(recipe,store.root/'runtime'))
+                    verify_cache(runtime,recipe)
+                    receipt['execution'] = {'placement':runtime.placement,'allocation':runtime.allocation}
+                return runtime
+
+            if questions or any(row['id'] not in done for row in pending):
+                acquire()
                 if questions:
                     # An incomplete checkpoint from before identity review
                     # may contain answers against a different role roster.
@@ -382,6 +401,19 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
                 width = min(48,max(1,recipe.context//128))
                 for start in range(0,len(pending),width):
                     review(pending[start:start+width],1800)
+
+            if not ledger.get('complete'):
+                apply(analysis,{**receipt,'sha256':key(receipt)})
+                context = (receipt['profile'] or {}).get('context',2048)
+                packets = list(cast_evidence.packets(analysis,context))
+                for packet in packets:
+                    if not ledger['packets'].get(packet['id'],{}).get('completed'):
+                        cast_claims.complete(acquire,packet,ledger,save)
+                evidence = cast_claims.accepted(packets,ledger)
+                if any(row['claims'] for row in evidence.values()):
+                    labels = {role:row['label'] for role,row in analysis.roles.items()}
+                    cast_persona.complete(acquire,evidence,labels,ledger,save)
+                ledger['complete'] = True
         save(complete=True)
         fault('after_cast_analysis')
     return {**policy,'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}}

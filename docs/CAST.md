@@ -67,6 +67,8 @@ In `cast.json`, change a role's `voice` to an included ID such as `cast:garak`, 
 
 Use `hamr cast dossier JOB --role 'Mara Reed'` to see which lines and voice descriptions support the casting. Hamr shows a suggested voice brief, adjacent exchanges, and preview commands for passages in the saved selection. The dossier follows planned speaking assignments across the whole book, including chapters outside the current render. It keeps differing descriptions and their sources available so you can direct the change in delivery. Copy or adapt the suggestion into the role’s `brief` in the exported cast file. Use `--json` for the exact wording, source offsets and checksums.
 
+With local analysis configured, Hamr also shows a cited character biography. It checks each proposed claim against its passages, keeping a character's accusations and guesses attached to the person who said them. The JSON includes the scene, claim scope, reviewed source and unresolved contradictions. The biography stays in job inspection. An episode's evidence can contain plot developments outside the current render.
+
 A voice change regenerates that role's affected requests. Other checked recordings remain reusable. A label or brief change keeps the same conditioning audio. `hamr preview JOB --utterance ID --play` auditions a planned passage with its selected actor. The companion records who spoke each segment and which voice reference was used.
 
 Set `palette` in the cast recipe to limit automatic choices for unassigned roles. If the palette is small, Hamr prioritizes distinct voices for characters whose dialogue occurs near each other. An empty palette lets remaining roles use the narrator’s voice. Hamr keeps explicit choices and reports nearby dialogue that shares a conditioning reference under `voice_allocation` in `hamr cast inspect JOB --json`.
@@ -86,7 +88,7 @@ Linux can use an eligible AMD ROCm device, Vulkan or CPU. When a matched casting
 
 Use `hamr doctor --json` to see each fitting profile, its cache format, memory estimate and download size. Setup accepts `--cast-profile PROFILE` for an exact choice and `--cast-context TOKENS` for a required context. Ordinary decoding is the automatic choice while DFlash2 quality and speed are being qualified across workloads. Explicit DFlash2 profiles use their trained matching head and check that the runtime actually verified draft tokens.
 
-Full Cast uses the configured local model for uncertain identities and dialogue. Hamr asks about name forms found in the book and records exact evidence for accepted links. First-person lines keep their actor, with the listener-facing name shown from its source reveal. Authored and manual assignments take precedence. The job saves completed analysis batches for `hamr resume JOB` and releases the text model before rendering.
+Full Cast uses the configured local model for uncertain identities, dialogue and character dossiers. Hamr asks about name forms found in the book and records exact evidence for accepted links. First-person lines keep their actor, with the listener-facing name shown from its source reveal. Authored and manual assignments take precedence. The job saves completed analysis batches for `hamr resume JOB` and releases the text model before rendering.
 
 Without a usable local model, Full Cast uses source rules. Use `--cast-analysis enhanced` to require the model or `--cast-analysis code` to skip new model calls. Use `hamr cast inspect JOB --json` to inspect applied choices, unresolved results and any model fallback.
 

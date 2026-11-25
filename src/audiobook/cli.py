@@ -715,6 +715,17 @@ def dispatch(argv=None):
                             print(f'  Saved brief\n  {brief}')
                         if suggested:=role['suggested_brief']:
                             print(f'  Suggested brief\n  {suggested}')
+                        if biography:=role.get('biography'):
+                            if biography['sections']:
+                                print('  Character biography')
+                                for section in biography['sections']:
+                                    print(f'  {section["text"]}')
+                            remaining = set(biography['unsummarized_claims'])
+                            for claim in biography['claims']:
+                                if claim['id'] in remaining:
+                                    print(f'  Source finding  {claim["statement"]}')
+                            if count:=len(biography['unresolved']):
+                                print(f'  {count} unresolved dossier observations · Use --json for their evidence.')
                         for description in role.get('voice_descriptions',[]):
                             print(f'  Source description  {description["source"]["text"]}')
                         for relation in role.get('nearby_roles',[])[:4]:

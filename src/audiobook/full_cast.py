@@ -376,6 +376,16 @@ class Analysis:
 
         dossiers = build(self.blocks, utterances, self.discovery['block_scenes'],
                          self.discovery['quotation_fragments'])
+        receipt = self.config.get('analysis',{})
+        if ledger := receipt.get('dossier'):
+            from . import cast_claims, cast_evidence, cast_persona
+
+            if ledger.get('revision')!=cast_claims.REVISION:
+                raise Error('cast_analysis_receipt','This character dossier has an unsupported revision.')
+            context = (receipt['profile'] or {}).get('context',2048)
+            evidence = cast_claims.accepted(cast_evidence.packets(self,context),ledger)
+            for role,biography in cast_persona.biographies(evidence,ledger):
+                dossiers.setdefault(role,{})['biography'] = biography
         allocation = assign(self.roles,dossiers,self.palette,NARRATOR)
         return {'schema_version':2, 'revision':REVISION,
                 **({'analysis':self.enhanced} if self.enhanced is not None else {}),
