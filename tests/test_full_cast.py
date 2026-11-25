@@ -537,7 +537,11 @@ def test_cast_directions_bind_without_a_heading_through_normal_queue(tmp_path,ex
     for unit in quotes:
         assert unit['performance_state']=='automatic'
         text,options=performance.request(unit)
-        assert text==unit['text'] and 'whisper' in options['instruction'].lower()
+        assert text==unit['text']
+        assert options['instruction']==(
+            'Whisper the entire line in a close, breathy, almost unvoiced whisper. '
+            'Keep the character and every word clear.'
+        )
     narrator=next(u for u in job['plan']['utterances'] if u['cast']['speaker']=='narrator')
     assert 'performance' not in narrator
 

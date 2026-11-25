@@ -385,8 +385,9 @@ def annotate_performance(plan, document):
         if (recipe is None or cast['speaker']==NARRATOR or 'performance_candidate' in unit
                 or any(block in disabled for block in unit['sources'])):
             continue
+        direction = registry['directions'][recipe]
         candidate = {'recipe':recipe,'speech':unit['text'],'synthesis':unit['text'],
-                     'instruction':registry['directions'][recipe]['instruction'],'cfg_scale':1,
+                     'instruction':direction.get('cast_instruction',direction['instruction']),'cfg_scale':1,
                      'source':{'parts':cast['evidence'], 'reading_parts':cast['reading_parts']},
                      'evidence':[{'kind':'direct_attribution','form':'cast_owned_quote',
                                   'speaker':cast['speaker'],'source_spans':cast['evidence']}],
