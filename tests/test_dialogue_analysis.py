@@ -85,3 +85,15 @@ def test_indirect_reply_does_not_own_the_preceding_question():
     observed = direct_evidence(source,quotations(source).quotations,'said|replied','Alice|Ben')
     assert [(source[r['quote'].start:r['quote'].end],r['actor']) for r in observed]==[
         ('“Look again,”','Ben')]
+
+
+def test_relative_subject_reports_the_quote_after_its_intervening_action():
+    from audiobook.dialogue_analysis import direct_evidence
+
+    source = ('She was met by Lydia, who, flying to her, cried in a half whisper, “We are early.” '
+              'Lydia, who reached for the curtains, waited for “the right moment.”')
+    report, = direct_evidence(source,quotations(source).quotations,'said','Lydia')
+    assert source[report['quote'].start:report['quote'].end]=='“We are early.”'
+    assert source[report['mention_start']:report['mention_end']]=='Lydia'
+    assert source[report['reporting_start']:report['reporting_end']]==(
+        'Lydia, who, flying to her, cried in a half whisper, ')

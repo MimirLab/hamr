@@ -117,6 +117,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern):
     reverse = rf'{verb}\s+{speaker}{adverb}'
     before = re.compile(rf'(?<!\w){forward}\s*[:,]\s*$')
     before_inverted = re.compile(rf'(?<!\w){reverse}\s*[:,]\s*$')
+    # The named subject can reach a speech verb through a relative clause,
+    # as in “by Lydia, who, flying to her, cried in a half whisper”.
+    relative = r',\s+who(?:,\s+[^,.!?;:\r\n]{1,160},)?\s+'
+    manner = r'(?:\s+in\s+(?:a|an)\s+(?:[a-z]+[ -]){0,3}(?:voice|tone|whisper))?'
+    before_relative = re.compile(rf'(?<!\w){speaker}{relative}{aux}{verb}{adverb}{manner}\s*[:,]\s*$')
     after = re.compile(rf'\s*,?\s*{forward}')
     inverted = re.compile(rf'\s*,?\s*{reverse}')
     indirect = re.compile(
@@ -129,7 +134,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern):
         following = outer[index+1].start if index+1<len(outer) else len(text)
         prefix = text[previous:quote.start].rsplit('\n\n',1)[-1]
         suffix = text[quote.end:following].split('\n\n',1)[0]
-        prefix_match = before.search(prefix) or before_inverted.search(prefix)
+        prefix_match = before.search(prefix) or before_inverted.search(prefix) or before_relative.search(prefix)
         suffix_match = after.match(suffix) or inverted.match(suffix)
         if suffix_match and indirect.match(suffix,suffix_match.end()):
             suffix_match = None
