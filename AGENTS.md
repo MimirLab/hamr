@@ -1,5 +1,9 @@
 # hamr
 
+The finished audiobook is the primary quality measure across Hamr. Use deterministic code for reliable source interpretation, exact spoken text, invariants and recovery. Use qualified local models as a standard stage where they improve the outcome. Compare the approaches on representative source material and actual rendered audio.
+
+Fit the strongest useful recipe to the available hardware. Group compatible work for one model load, reuse verified assets and completed results, and release memory before moving to an incompatible stage. Preserve a practical lower-resource path and verify the ordinary unattended workflow.
+
 For operating hamr on a user's behalf, read [the operator guide](src/audiobook/agent_guide.md) or use `hamr agent guide`. Discover the installed command contract with `hamr agent capabilities`.
 
 For questions about available features, start with [the front-page feature guide](README.md#what-hamr-can-do) and [release notes](RELEASE.md). The [expressive narration guide](docs/USAGE.md#expressive-narration) covers automatic dialogue tone, pace, emphasis, authored sounds, and PDF support. Use `hamr agent inspect JOB --content` to see which directions ran in a saved job.
