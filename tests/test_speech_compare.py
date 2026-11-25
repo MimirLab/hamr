@@ -334,3 +334,13 @@ def test_common_english_spelling_variants_preserve_changed_words():
     assert c('Two travellers favour the new defences.') != c('Two travellers fear the new offences.')
     assert c('Descent from a common ancestor.') != c('Dissent from a common ancestor.')
     assert c('The fox caches food.') != c('The fox catches food.')
+
+
+def test_equivalent_name_spellings_preserve_adjacent_words_and_changed_sounds():
+    from audiobook.speech_compare import notation_observation
+
+    assert c(notation_observation('Jon asked,','John asked.'))==c('Jon asked,')
+    assert c(notation_observation('John asked,','Jon asked.'))==c('John asked,')
+    assert c(notation_observation('Jon asked,','Joan asked.'))!=c('Jon asked,')
+    assert c(notation_observation('Jon asked,','John.'))!=c('Jon asked,')
+    assert c(notation_observation('Jon counted four birds.','John counted five birds.'))!=c('Jon counted four birds.')

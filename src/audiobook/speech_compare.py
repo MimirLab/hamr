@@ -13,7 +13,7 @@ from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
 from .spoken_forms import roman
 
-POLICY='bounded-english-composed-scale-typed-v54'
+POLICY='bounded-english-composed-scale-typed-v55'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -77,7 +77,12 @@ SPOKEN_CODE_PAIR=re.compile(
     rf'\b({SPOKEN_DIGIT}(?: {SPOKEN_DIGIT}){{0,3}}) ([A-Z](?: [A-Z]){{1,5}}), '
     rf'({SPOKEN_DIGIT}(?: {SPOKEN_DIGIT}){{1,7}}), (and|or) '
     rf'({SPOKEN_DIGIT}(?: {SPOKEN_DIGIT}){{1,7}})\b')
-NAME_OBSERVATIONS = ((re.compile(r'\bSymPy\b'),re.compile(r'\bsimpy\b',re.I)),)
+NAME_OBSERVATIONS = (
+    (re.compile(r'\bSymPy\b'),re.compile(r'\bsimpy\b',re.I)),
+    # Both English first names have the same CMUdict phone sequence.
+    (re.compile(r'\bJon\b'),re.compile(r'\bjohn\b',re.I)),
+    (re.compile(r'\bJohn\b'),re.compile(r'\bjon\b',re.I)),
+)
 LEGACY_POSSESSIVE = re.compile(r"(?<=[A-Za-z])\u0313(?=[sS](?!\w))")
 APOSTROPHE_S = re.compile(r"(?P<stem>[a-z]{2,})(?P<mark>['’]?)s", re.I)
 DOTTED_US = re.compile(r'(?<![\w.])U\.S\.(?!\w)')
