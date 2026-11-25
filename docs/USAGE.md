@@ -376,13 +376,13 @@ The default planner keeps complete paragraphs and sentences together within its 
 
 ## Audio mastering
 
-New books use natural mastering automatically. After speech verification, Hamr measures the book and applies gain on the CPU with FFmpeg. Intentional changes in delivery keep their relative levels. The original takes stay available for recovery and revision.
+New books use natural mastering automatically. After speech verification, Hamr measures the book and applies gain on the CPU with FFmpeg. Full-cast scenes correct unusually quiet or loud ordinary recordings against their narration, including roles with few lines. Explicit whispers, murmurs and quiet scenes are lowered when they come out louder than the surrounding ordinary speech; already quiet performances stay quiet. Other directed performances retain their levels. Each correction is a bounded, constant gain over the take, preserving its inflection and timing. The original takes stay available for recovery and revision.
 
 For an isolated level jump, Hamr compares the take to steady neutral narration on both sides within the same chapter and scene. When the active speech and peak measurements agree, it can correct up to 3 dB. It counts quiet margins already present at ordinary narration joins toward the planned pause, up to 120 milliseconds or half the inserted pause. A fade of eight samples can smooth an isolated discontinuity on the very edge of a take. Dialogue, expressive cues, authored sounds, and scene and chapter boundaries are excluded from these joins.
 
 The target is −19 LUFS for the mono audiobook. Hamr limits book-wide boost to 6 dB and checks the decoded M4B against a −2 dBTP ceiling. On a peak overshoot it lowers gain and encodes again from the saved recordings. Peaks or very short material can keep a book below target. `report.json` records level findings, corrections, and the decoded measurements. When a join is adjusted, the timed companion records the planned and actual inserted pauses. Chapter and subtitle times follow the finished sample sequence. Every export checks the decoded audio length against that sample sequence, independently of the chapter markers. If the check fails, Hamr retains the verified speech and prints the exact resume command.
 
-Use `--mastering off` on `open` or `queue` to keep the assembly's original playback level. Saved jobs retain the mastering recipe they were created with. An explicit remaster uses the current recipe. To master an existing book from its checked takes:
+Use `--mastering off` on `open` or `queue` to keep the assembly's original playback level. Saved jobs retain their mastering mode. Published editions stay unchanged; an explicit remaster uses the current recipe. To master an existing book from its checked takes:
 
 ```sh
 hamr repair JOB --mastering natural

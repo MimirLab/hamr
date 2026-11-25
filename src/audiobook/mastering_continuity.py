@@ -8,7 +8,7 @@ from .core import Error, RATE, key
 from .performance import QUOTATION
 
 
-RECIPE = 'continuity-2'
+RECIPE = 'continuity-3'
 CAST_EDGE_METER = 'cast-quiet-margins-5ms-v1'
 CAST_EDGE_LIMIT = RATE * 2
 CAST_QUIET_PEAK = 32
@@ -164,6 +164,9 @@ def _reading_offset(index, levels, units):
 def plan(job, receipts, levels, edges, cast_edges=None):
     units = job['plan']['utterances']
     edits = cast_boundaries(units,receipts,levels,cast_edges) if cast_edges is not None else {}
+    from .mastering_cast import plan as cast_levels
+    for uid, correction in cast_levels(units, levels).items():
+        edits.setdefault(uid, {}).update(correction)
     protected = [_protected_form(unit) for unit in units]
     for index, (unit, receipt, level) in enumerate(zip(units, receipts, levels, strict=True)):
         uid = unit['id']
@@ -188,7 +191,7 @@ def plan(job, receipts, levels, edges, cast_edges=None):
                                       trailing_quiet_samples=observation['trailing_quiet'],
                                       leading_quiet_samples=following['leading_quiet'])
         if 2 <= index < len(units) - 2:
-            if correction := _reading_offset(index, levels, units):
+            if 'gain_db' not in transition and (correction := _reading_offset(index, levels, units)):
                 transition.update(correction)
         if transition:
             edits[uid] = transition
