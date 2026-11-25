@@ -378,7 +378,7 @@ class Analysis:
                          self.discovery['quotation_fragments'])
         receipt = self.config.get('analysis',{})
         if ledger := receipt.get('dossier'):
-            from . import cast_claims, cast_evidence, cast_persona
+            from . import cast_actor, cast_claims, cast_evidence, cast_persona
 
             if ledger.get('revision') not in cast_claims.READABLE_REVISIONS:
                 raise Error('cast_analysis_receipt','This character dossier has an unsupported revision.')
@@ -386,6 +386,8 @@ class Analysis:
             evidence = cast_claims.accepted(cast_evidence.packets(self,context),ledger)
             for role,biography in cast_persona.biographies(evidence,ledger):
                 dossiers.setdefault(role,{})['biography'] = biography
+                if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{})):
+                    dossiers[role]['actor_proposal'] = proposal
         allocation = assign(self.roles,dossiers,self.palette,NARRATOR)
         return {'schema_version':2, 'revision':REVISION,
                 **({'analysis':self.enhanced} if self.enhanced is not None else {}),

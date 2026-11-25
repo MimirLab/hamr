@@ -264,7 +264,7 @@ def parser():
     scope.add_argument('--wash-only',action='store_true',help='Set up local preparation of custom voice references')
     scope.add_argument('--cast-analysis',action='store_true',help='Set up the optional local Full Cast analysis runtime')
     q.add_argument('--cast-profile',help='Select an exact local analysis profile from hamr doctor --json')
-    q.add_argument('--cast-context',type=int,help='Minimum analysis context tokens to keep available')
+    q.add_argument('--cast-context',type=int,help='Analysis context tokens. By default, setup chooses a window that fits.')
     q.add_argument('--wash-profile',help='Voice preparation profile from hamr doctor (default: auto)')
     from .checks_setup import PROFILES as asr_profiles
     q.add_argument('--asr-profile',choices=asr_profiles,help='Choose offline speech verification (default: auto)')
@@ -516,11 +516,9 @@ def dispatch(argv=None):
             if a.cast_analysis:
                 if a.asr_profile or a.ocr_profile or a.backend_profile or a.auto or a.choose:
                     raise Error('setup_scope','--cast-analysis installs the text runtime independently.')
-                from .cast_profiles import DEFAULT_CONTEXT
                 from .cast_setup import provision as provision_cast
-                context=a.cast_context if a.cast_context is not None else DEFAULT_CONTEXT
                 with s.lock('pipeline'), s.lock():
-                    result={'schema_version':1,'cast_analysis':provision_cast(s,progress,a.cache,a.cast_profile,context)}
+                    result={'schema_version':1,'cast_analysis':provision_cast(s,progress,a.cache,a.cast_profile,a.cast_context)}
             elif a.wash_only:
                 from .wash_setup import provision as provision_wash
                 with s.lock():
@@ -715,6 +713,11 @@ def dispatch(argv=None):
                             print(f'  Saved brief\n  {brief}')
                         if suggested:=role['suggested_brief']:
                             print(f'  Suggested brief\n  {suggested}')
+                        if proposal:=role.get('actor_proposal'):
+                            if direction:=proposal.get('reference_direction'):
+                                print(f'  Proposed actor direction\n  {direction}')
+                            else:
+                                print(f'  Actor direction · {proposal["status"].replace("_"," ")}')
                         if biography:=role.get('biography'):
                             if biography['sections']:
                                 print('  Character biography')

@@ -5,7 +5,7 @@ import pytest
 
 from audiobook import cast_profiles, cast_setup, cli, hardware
 from audiobook.core import Error, Store, digest, key, writejson
-from audiobook.local_text import buffer_report
+from audiobook.local_text import LocalTextRuntime, buffer_report
 
 
 def cpu_host(available):
@@ -23,6 +23,9 @@ def test_small_host_gets_a_ternary_cpu_candidate(tmp_path):
     assert candidate['requested_context']==2001 and candidate['context']==2048
     assert all(pin['sha256'] for pin in cast_profiles.files(candidate))
     assert not advice['ready'] and not list((store.root/'assets').iterdir())
+    automatic = cast_setup.advise(store,data)['recommended']
+    assert automatic['model']=='Ternary Bonsai 2 2B'
+    assert automatic['context']==32768 and automatic['context_selection']=='automatic'
 
 
 def test_shared_device_counts_both_allocations_against_one_pool():
@@ -44,6 +47,14 @@ def test_backend_preference_uses_exact_measured_device_driver_and_context(tmp_pa
     matched = cast_setup.advise(store,host,8192)
     assert matched['recommended']['profile']=='bonsai-27b-rocm'
     assert matched['recommended']['comparison']['correct']==8
+    automatic = cast_setup.advise(store,host)['recommended']
+    assert automatic['profile']=='bonsai-27b-rocm' and automatic['context']==65536
+    assert 'comparison' not in automatic
+    wide = cast_setup.advise(store,host,100000)
+    compressed = next(row for row in wide['profiles'] if row['profile']=='bonsai-27b-rocm-bee-k2v3')
+    assert compressed['context']==100096 and compressed['microbatch']==8
+    assert not compressed['auto_eligible'] and compressed['cache_value']=='kvarn3'
+    assert compressed['memory']['kv_bytes']<2*hardware.GIB
     assert cast_setup.advise(store,host,16384)['recommended']['profile']=='bonsai-27b-vulkan'
     gpu['vulkan_driver']+=1
     assert cast_setup.advise(store,host,8192)['recommended']['profile']=='bonsai-27b-vulkan'
@@ -151,6 +162,20 @@ def test_qualification_reports_structured_kvarn_body_and_tail():
          'storage_mib':27.53,'equivalent_f16_mib':64.0}]
 
 
+def test_native_long_context_tokenizer_keeps_the_complete_token_array(tmp_path):
+    from contextlib import nullcontext
+
+    total = 220000
+    reply = b'{"tokens":[' + b','.join([b'12345']*total) + b']}'
+    response = SimpleNamespace(headers={},raise_for_status=lambda:None,iter_raw=lambda:iter([reply]))
+    runtime = LocalTextRuntime(SimpleNamespace(context=262144),tmp_path)
+    runtime.client = SimpleNamespace(stream=lambda *a,**k:nullcontext(response))
+    assert len(reply)>runtime.RESPONSE_BYTES
+    assert len(runtime._post('/tokenize',{'content':'document'})['tokens'])==total
+    with pytest.raises(ValueError,match='byte budget'):
+        runtime._post('/v1/chat/completions',{})
+
+
 def test_setup_main_keeps_cast_options_separate_from_synthesis(tmp_path,monkeypatch,capsys):
     home = tmp_path/'state'
     seen = []
@@ -162,6 +187,9 @@ def test_setup_main_keeps_cast_options_separate_from_synthesis(tmp_path,monkeypa
                      '--cast-context','3000','--json'])==0
     assert seen==[('bonsai-4b-cpu',3000)]
     assert 'cast_analysis' in json.loads(capsys.readouterr().out)
+    assert cli.main(['--home',str(home),'setup','--cast-analysis','--json'])==0
+    assert seen[-1]==(None,None)
+    capsys.readouterr()
     assert not (home/'settings.json').exists()
     assert cli.main(['--home',str(home),'setup','--cast-context','3000','--json'])==2
     assert json.loads(capsys.readouterr().out)['error']['code']=='setup_scope'

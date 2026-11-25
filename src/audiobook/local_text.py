@@ -36,6 +36,7 @@ class LocalTextRecipe:
     draft: Path | None = None
     draft_cache_key: str = 'f16'
     draft_cache_value: str = 'f16'
+    microbatch: int | None = None
 
     def argv(self, port):
         args = [str(self.executable.resolve()),'-m',str(self.model.resolve()),
@@ -46,6 +47,8 @@ class LocalTextRecipe:
                 '-ngl','999' if self.device else '0']
         if self.device:
             args.extend(('--device',self.device))
+        if self.microbatch is not None:
+            args.extend(('--ubatch-size',str(self.microbatch)))
         if self.draft is None:
             args.extend(('--spec-type','none'))
         else:
@@ -191,13 +194,19 @@ class LocalTextRuntime:
                 self._directory.cleanup()
 
     def _post(self,path,payload):
+        limit = self.RESPONSE_BYTES
+        if path in ('/apply-template','/tokenize'):
+            # Long prompts need room for the rendered template and the JSON
+            # token array. Ordinary response limits still apply to decisions.
+            bytes_per_token = 32 if path=='/apply-template' else 12
+            limit = max(limit,self.recipe.context*bytes_per_token+4096)
         data = bytearray()
         with self.client.stream('POST',path,json=payload) as response:
             response.raise_for_status()
             if response.headers.get('content-encoding','identity')!='identity':
                 raise ValueError('Unexpected response encoding.')
             for chunk in response.iter_raw():
-                if len(data)+len(chunk)>self.RESPONSE_BYTES:
+                if len(data)+len(chunk)>limit:
                     raise ValueError('Response exceeded its byte budget.')
                 data.extend(chunk)
         return json.loads(data,object_pairs_hook=unique_object)
@@ -217,8 +226,10 @@ class LocalTextRuntime:
                 tokens = self._post('/tokenize',{'content':prompt,'add_special':True})['tokens']
                 if not isinstance(tokens,list) or any(type(token) is not int for token in tokens):
                     raise ValueError('Invalid local tokenization.')
-                if len(tokens)+max_tokens>=self.recipe.context:
-                    raise ContextLimit('The complete prompt and decision exceed the selected context.')
+                required_context = len(tokens)+max_tokens+1
+                if required_context>self.recipe.context:
+                    raise ContextLimit(f'This decision needs {required_context:,} context tokens '
+                                       f'and the selected window provides {self.recipe.context:,}.')
                 reply = self._post('/v1/chat/completions',payload)
             choices = reply['choices']
             if len(choices)!=1 or choices[0]['finish_reason']!='stop':
@@ -231,6 +242,7 @@ class LocalTextRuntime:
                     or type(usage['total_tokens']) is not int
                     or not len(tokens)<usage['total_tokens']<self.recipe.context):
                 raise Error('local_text_context','The runtime did not verify the complete decision context.')
-            return value,{'usage':usage,'timings':reply.get('timings',{}),'preflight_tokens':len(tokens)}
+            return value,{'usage':usage,'timings':reply.get('timings',{}),'preflight_tokens':len(tokens),
+                          'completion_budget':max_tokens,'required_context':required_context}
         except (httpx.HTTPError,KeyError,IndexError,TypeError,ValueError,RecursionError) as error:
             raise Error('local_text_reply','Local text analysis did not return a complete structured decision.') from error

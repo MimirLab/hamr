@@ -192,6 +192,14 @@
       "revision": "84b65301551d60881143228bca2c5b0d1f6332aa",
       "expanded_budget_bytes": 201326592
     },
+    "linux-x86_64-bee-rocm": {
+      "path": "beellama-v0.5.0-bin-ubuntu-rocm-7.2-x64.tar.gz",
+      "url": "https://github.com/Anbeeld/beellama.cpp/releases/download/v0.5.0/beellama-v0.5.0-bin-ubuntu-rocm-7.2-x64.tar.gz",
+      "bytes": 544205501,
+      "sha256": "2a1f4a0481ab1073828e696ebcbab0adbe40b2e6e30ce1de388e075678c7ed63",
+      "revision": "84b65301551d60881143228bca2c5b0d1f6332aa",
+      "expanded_budget_bytes": 2348810240
+    },
     "linux-x86_64-rocm": {
       "path": "llama-prism-b12178-03ec600-bin-ubuntu-rocm-7.2-x64.tar.gz",
       "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12178-03ec600/llama-prism-b12178-03ec600-bin-ubuntu-rocm-7.2-x64.tar.gz",

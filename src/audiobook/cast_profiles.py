@@ -9,7 +9,8 @@ from .hardware import GIB
 
 
 CATALOG = Path(__file__).with_name('cast_analysis_assets.json')
-DEFAULT_CONTEXT = 2048
+DEFAULT_CONTEXT = 32768
+AUTO_CONTEXTS = (65536, DEFAULT_CONTEXT, 16384, 8192)
 MIB = 1024**2
 
 
@@ -47,8 +48,10 @@ def memory(model, weights, context, route, cache, draft=None):
     width = model['attention_layers']*model['kv_heads']*model['head_size']
     # GGML Q8_0 stores 32 values and one two-byte scale per block.
     kv = width*context*34//16 if cache=='q8_0' else width*context*4
-    # Estimate KVarN conservatively using F16 until this architecture's
-    # persistent and transient allocations can be measured separately.
+    if cache=='k2v3' and model['head_size']==256:
+        # Conservative persistent budget for the measured D256 K2/V3 layout.
+        # Keep a separate workspace reserve for transient materialization.
+        kv = kv//5+width*640*4+8192*model['attention_layers']
     recurrent = model['recurrent_layers']*4*MIB*(9 if draft else 1)
     compute = 384*MIB
     cache_transients = 1280*MIB if cache=='k2v3' else 0
@@ -100,9 +103,10 @@ def asset_path(store,artifact):
     return store.root/'assets'/'cast-analysis'/artifact['sha256']/artifact['path']
 
 
-def candidates(store,host,requested_context=DEFAULT_CONTEXT):
+def candidates(store,host,requested_context=None):
     catalog = loadjson(CATALOG)
-    context = allocated_context(requested_context)
+    automatic = requested_context is None
+    contexts = AUTO_CONTEXTS if automatic else (allocated_context(requested_context),)
     system = host['system'].lower()
     stem = f'{system}-{architecture(host)}'
     free_disk = shutil.disk_usage(store.root).free
@@ -126,41 +130,59 @@ def candidates(store,host,requested_context=DEFAULT_CONTEXT):
                     continue
                 suffix = '-dflash2' if draft else '-q8' if cache=='q8_0' else '-ptq' if packing=='ptq1_0' else ''
                 row = profile(store,host,gpu,tier,model,bundle,packing,cache,draft,
-                              context,requested_context,route,suffix,free_disk)
+                              contexts,requested_context,route,suffix,free_disk)
                 evidence = route_evidence(catalog,host,gpu,tier,row)
                 if evidence:
                     row['comparison'] = evidence
+                elif automatic and route_evidence(catalog,host,gpu,tier,row,at_requested_context=False):
+                    row['previously_preferred_backend'] = True
+                tier_rows.append(row)
+            if tier=='27b' and route=='rocm' and (bundle:=catalog['runtimes'].get(f'{stem}-bee-rocm')):
+                row = profile(store,host,gpu,tier,model,bundle,'pq2_0','k2v3',None,
+                              contexts,requested_context,route,'-bee-k2v3',free_disk)
+                row['microbatch'] = 8
                 tier_rows.append(row)
         if tier=='4b' and (bundle:=catalog['runtimes'].get(f'{stem}-bee-cpu')):
             tier_rows.append(profile(store,host,None,tier,model,bundle,'pq2_0','k2v3',None,
-                                     context,requested_context,'cpu','-bee-k2v3',free_disk))
-        result.extend(sorted(tier_rows,key=lambda row:'comparison' not in row))
+                                     contexts,requested_context,'cpu','-bee-k2v3',free_disk))
+        result.extend(sorted(tier_rows,key=lambda row:not (
+            'comparison' in row or row.get('previously_preferred_backend'))))
+    if automatic:
+        # Aim for a useful long-form window before falling back on a small
+        # host. Preserve the quality and backend ordering inside that group.
+        result.sort(key=lambda row:max(0,DEFAULT_CONTEXT-row['context']))
     return result
 
 
-def route_evidence(catalog,host,gpu,tier,row):
+def route_evidence(catalog,host,gpu,tier,row,*,at_requested_context=True):
     if gpu is None:
         return None
     for comparison in catalog.get('comparisons',[]):
         if (comparison['system']==host['system'] and comparison['arch']==architecture(host)
                 and all(comparison[name]==gpu.get(name) for name in ('pci_id','driver','vulkan_driver'))
                 and comparison['packing']==row['packing'] and comparison['cache']==row['cache_key']==row['cache_value']
-                and comparison['decoding']==row['decoding'] and row['context']<=comparison['max_context']
+                and comparison['decoding']==row['decoding']
+                and (not at_requested_context or row['context']<=comparison['max_context'])
                 and comparison['preferred_backend']==row['backend']):
             return comparison['models'].get(tier)
     return None
 
 
-def profile(store,host,gpu,tier,model,bundle,packing,cache,draft,context,requested,route,suffix,free_disk):
+def profile(store,host,gpu,tier,model,bundle,packing,cache,draft,contexts,requested,route,suffix,free_disk):
     target = model['assets'][packing]
-    budget = memory(model,target,context,route,cache,draft)
+    for context in contexts:
+        budget = memory(model,target,context,route,cache,draft)
+        reason = fit(host,gpu,budget)
+        if reason is None:
+            break
     device_slot = f'-{host["gpus"].index(gpu)}' if gpu and len(host['gpus'])>1 else ''
     identifier = f'bonsai-{tier}-{route}{device_slot}{suffix}'
     row = {'profile':identifier,'model':f'Ternary Bonsai 2 {tier.upper()}','packing':packing,
            'model_revision':model['revision'],'runtime':bundle,'target':target,'draft':draft,
            'backend':route,'device':gpu['name'] if gpu else None,'pci_bus':gpu.get('pci_bus') if gpu else None,
            'vulkan_index':gpu.get('vulkan_index') if gpu else None,'host_fingerprint':route_fingerprint(host,gpu,route),
-           'requested_context':requested,'context':context,
+           'requested_context':requested if requested is not None else DEFAULT_CONTEXT,'context':context,
+           'context_selection':'automatic' if requested is None else 'explicit',
            'cache_key':'kvarn2' if cache=='k2v3' else cache,'cache_value':'kvarn3' if cache=='k2v3' else cache,
            'decoding':'dflash2' if draft else 'ordinary','memory':budget,
            'auto_eligible':draft is None and cache!='k2v3',
@@ -171,7 +193,6 @@ def profile(store,host,gpu,tier,model,bundle,packing,cache,draft,context,request
         if not path.is_file() or path.stat().st_size!=artifact['bytes']:
             missing += artifact['bytes']
     peak_disk = missing+bundle['expanded_budget_bytes']
-    reason = fit(host,gpu,budget)
     if reason is None and peak_disk+GIB>free_disk:
         reason = f'Needs about {(peak_disk+GIB)/GIB:.2f} GiB of disk space including extraction and headroom.'
     row.update(fits=reason is None,reason=reason,download_bytes=missing,peak_disk_bytes=peak_disk,

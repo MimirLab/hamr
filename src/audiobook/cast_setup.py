@@ -33,7 +33,8 @@ SCHEMA = {'type':'object','properties':{q:{'type':'string','enum':['mira','jon']
 def identity(row):
     return {name:row[name] for name in ('profile','model_revision','backend','device','pci_bus','host_fingerprint',
                                       'context','cache_key','cache_value','decoding','threads')} | {
-                'archives':[artifact['sha256'] for artifact in files(row)]}
+                'archives':[artifact['sha256'] for artifact in files(row)],
+                **({'microbatch':row['microbatch']} if 'microbatch' in row else {})}
 
 
 def active(store):
@@ -110,13 +111,14 @@ def verified_recipe(store):
                 raise ValueError(field)
         device = None if row['backend']=='cpu' else record['measurement']['placement']['device']
         result = LocalTextRecipe(executable,targets['model'],context,row['cache_key'],row['cache_value'],
-                                 row['threads'],device,row['pci_bus'],targets['draft'])
+                                 row['threads'],device,row['pci_bus'],targets['draft'],
+                                 microbatch=row.get('microbatch'))
     except (OSError,KeyError,IndexError,ValueError,TypeError) as error:
         raise Error('cast_analysis_integrity','A cast analysis model or runtime failed its pinned integrity check.',install) from error
     return result, saved
 
 
-def advise(store,host,context=DEFAULT_CONTEXT):
+def advise(store,host,context=None):
     rows = candidates(store,host,context)
     installed = active(store)
     selected = next((row for row in rows if row['fits'] and row['auto_eligible']),None)
@@ -129,10 +131,15 @@ def advise(store,host,context=DEFAULT_CONTEXT):
     if installed:
         reason = ('The installed profile matches the current device and estimated budget.'
                   if ready else 'The saved profile needs requalification. Check its assets, device, driver and available memory.')
+        if ready and selected and selected['context']>saved_context:
+            reason += (f' The saved window is {saved_context:,} tokens. Setup can check a '
+                       f'{selected["context"]:,}-token window on this host.')
     elif selected:
-        reason = f'{selected["model"]} is the largest available candidate that fits the estimated {context}-token budget.'
+        reason = f'{selected["model"]} fits the estimated {selected["context"]:,}-token analysis window.'
     else:
         reason = 'No packaged analysis candidate fits the measured host resources.'
+    if context is None and selected and selected['context']<DEFAULT_CONTEXT:
+        reason += f' Available memory limits the automatic {DEFAULT_CONTEXT:,}-token target.'
     if selected and (measured:=selected.get('comparison')):
         reason += (f' On this GPU and driver, ROCm completed a matched casting test in '
                    f'{measured["rocm_seconds"]:.2f} seconds versus {measured["vulkan_seconds"]:.2f} on Vulkan.')
@@ -226,7 +233,7 @@ def configure(store,row,cache,progress):
     check_archive(archive,shipping['expanded_budget_bytes'])
     variant = 'windows_x86_64' if archive.suffix=='.zip' else 'linux_x86_64'
     directory,executable = verified_runtime(archive.parent,archive,shipping['sha256'],variant,progress,program='llama-server')
-    current = next((option for option in candidates(store,inspect_host(),row['requested_context'])
+    current = next((option for option in candidates(store,inspect_host(),row['context'])
                     if identity(option)==identity(row)),None)
     if current is None or not current['fits']:
         raise Error('cast_profile_changed','The device or available resources changed during installation.',
@@ -234,7 +241,8 @@ def configure(store,row,cache,progress):
     if progress:
         progress.stage(f'Checking {row["profile"]} on an attributed repeated-line control')
     recipe = LocalTextRecipe(executable,target,row['context'],row['cache_key'],row['cache_value'],
-                             row['threads'],device_name(row,executable),row['pci_bus'],draft[0] if draft else None)
+                             row['threads'],device_name(row,executable),row['pci_bus'],draft[0] if draft else None,
+                             microbatch=row.get('microbatch'))
     start = time.monotonic()
     with LocalTextRuntime(recipe,store.root/'runtime') as runtime:
         opened = time.monotonic()
@@ -251,7 +259,8 @@ def configure(store,row,cache,progress):
     return {'identity':identity(row),'recipe':{
                 'executable':str(recipe.executable),'model':str(recipe.model),'context':recipe.context,
                 'cache_key':recipe.cache_key,'cache_value':recipe.cache_value,'threads':recipe.threads,
-                'device':recipe.device,'pci_bus':recipe.pci_bus,'draft':str(recipe.draft) if recipe.draft else None},
+                'device':recipe.device,'pci_bus':recipe.pci_bus,'draft':str(recipe.draft) if recipe.draft else None,
+                **({'microbatch':recipe.microbatch} if recipe.microbatch is not None else {})},
             'runtime_tree_sha256':key(runtime_tree(directory)),'model_sha256':row['target']['sha256'],
             'draft_sha256':row['draft']['sha256'] if row['draft'] else None,'measurement':measured}
 
@@ -265,7 +274,7 @@ def process_peak_rss(pid):
     return int(found[1])*1024 if found else None
 
 
-def provision(store,progress,cache=None,profile=None,context=DEFAULT_CONTEXT):
+def provision(store,progress,cache=None,profile=None,context=None):
     rows = candidates(store,inspect_host(),context)
     if profile:
         rows = [row for row in rows if row['profile']==profile]

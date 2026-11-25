@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from audiobook import cast_analysis, cast_setup, cli, jobs, local_text
+from audiobook import cast_actor, cast_analysis, cast_setup, cli, jobs, local_text
 from audiobook.core import Store
 from audiobook.intake import inspect_source
 from audiobook.planner import plan
@@ -290,6 +290,12 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
         if 'accepted_claims' in payload:
             return {'sections':[{'topic':'contradictions_and_change','text':'By summer her speech has recovered.',
                                  'claims':[next(iter(payload['accepted_claims']))]}]},{}
+        if 'durable_facts' in payload:
+            assert not payload['durable_facts'] and not payload['portrayal']
+            return ({field:values[0] for field,values in cast_actor.OPTIONS.items()} | {
+                'accent':cast_actor.EDITORIAL_ACCENT,'accent_cue':'editorial',
+                'character_sound':'Keep a quiet chest resonance.',
+                'signature':'Let the last stressed vowel settle firmly.'}),{}
         return original(self,messages,schema,limit)
 
     def interrupt(stage):
@@ -304,8 +310,19 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
             cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
     first = calls[-1]
     assert 'permitted_facets' in first
+    with monkeypatch.context() as controls:
+        def stop_after_actor(stage):
+            if stage=='after_cast_actor':
+                raise InterruptedError
+
+        controls.setattr(cast_analysis,'fault',stop_after_actor)
+        with pytest.raises(InterruptedError):
+            cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
+    cast_calls = [row for row in calls if 'durable_facts' in row]
+    assert len(cast_calls)==1
     config = cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
     assert calls.count(first)==1
+    assert [row for row in calls if 'durable_facts' in row]==cast_calls
     result = plan(doc,config)
     identity = next(row['id'] for row in result['full_cast']['roles'] if row['label']=='Mira')
     diary = result['full_cast']['dossiers'][identity]['biography']
@@ -314,6 +331,10 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
     assert all(claim['scope']=='narrative_phase' for claim in diary['claims'])
     assert any(row.get('reason')=='contradicted' for row in diary['unresolved'])
     assert diary['review']['ambiguous']
+    proposal = result['full_cast']['dossiers'][identity]['actor_proposal']
+    assert proposal['status']=='proposed'
+    assert 'has recovered' not in proposal['reference_direction']
+    assert any(row['statement']=='By summer Mira’s speech had recovered.' for row in proposal['scene_evidence'])
     sources = {block.id:block.source for block in doc.blocks}
     for proof in diary['evidence']:
         anchor = proof['source']
