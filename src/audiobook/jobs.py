@@ -858,9 +858,14 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             automatic_selections=automatic_take_selections(j)
             retained={bid for identity,unit in selected.items() if identity not in automatic_selections for bid in unit['sources']}
             optional={bid for identity,unit in selected.items() if identity in automatic_selections for bid in unit['sources']}
-            optional.update(u['performance_candidate']['source']['block'] for u in pinned_directions.values())
-            optional.update(entry['source']['block'] for entry in j.get('performance_fallbacks',())
-                            if not entry.get('retired_after_reimport'))
+            for unit in pinned_directions.values():
+                optional.update(performance.source_blocks(unit['performance_candidate']['source']))
+            for entry in j.get('performance_fallbacks',()):
+                if not entry.get('retired_after_reimport'):
+                    optional.update(performance.source_blocks(entry['source']))
+            stored_cast = None if cast_policy is not None else j['plan']['policy'].get('full_cast')
+            if isinstance(stored_cast,dict):
+                retained.update(span['block'] for span in stored_cast.get('spans',[]))
             if target:retained.update(target['sources'])
             stored=None if document_policy is not None else j['plan']['policy'].get('document')
             j['repairs'],rebased_policy,mapping=rebase(previous_doc,fresh,j['repairs'],stored,
@@ -881,6 +886,9 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                     record['sources']=[mapping[bid] for bid in record['sources']]
                     record['identity']=take_selection(record)
             if stored is not None:j['plan']['policy']={**j['plan']['policy'],'document':rebased_policy}
+            if isinstance(stored_cast,dict) and 'spans' in stored_cast:
+                j['plan']['policy']={**j['plan']['policy'],'full_cast':{**stored_cast,'spans':[
+                    {**span,'block':mapping[span['block']]} for span in stored_cast['spans']]}}
             doc=fresh; j['repairs'].append({'kind':'reimport','import_revision':IMPORT_REVISION,'source_sha256':doc.source_sha256,'previous_plan_sha256':j['plan']['plan_sha256'],'source_block_map':mapping})
         if alias:
             src,sep,dst=alias.partition('=')

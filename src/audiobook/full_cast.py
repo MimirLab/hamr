@@ -188,12 +188,18 @@ class Analysis:
             owner = next((span for span in reversed(projected) if span['start'] <= start and end <= span['end']), None)
             speaker = owner['speaker'] if owner else NARRATOR
             basis = owner['basis'] if owner else 'narration'
+            delivery = owner.get('delivery') if owner else None
+            if basis=='manual' and delivery is None:
+                # Reassigning the actor does not erase the author's direction
+                # over the same words. Keep delivery independent of ownership.
+                delivery = next((span['delivery'] for span in reversed(projected)
+                                 if span['start']<=start and end<=span['end'] and span.get('delivery')),None)
             kind = ('dialogue' if speaker!=NARRATOR else 'speaker_label' if basis=='tei_speaker'
                     else 'reporting_clause' if basis=='reporting_clause' else block.role if block.role!='body'
                     else 'narration')
             rows.append({'start':start, 'end':end, 'speaker':speaker, 'kind':kind,
                          'evidence':[owner['source']] if owner else [], 'basis':owner['basis'] if owner else 'narration',
-                         'delivery':owner.get('delivery') if owner else None,
+                         'delivery':delivery,
                          'reported_turns':owner.get('reported_turns',[]) if owner else []})
         self.projected[block.id] = rows
 

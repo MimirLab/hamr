@@ -2,6 +2,7 @@
 
 - Full-cast narration recognizes source-linked speaking turns, keeps reporting words with the narrator, and supports an editable `hamr cast export JOB --output cast.json` workflow. Cast-aware pauses account for generated quiet margins and changes of delivery.
 - Natural mastering corrects unusually quiet or loud ordinary cast recordings even for roles with few lines. Explicit whispers, murmurs and quiet scenes are attenuated if they emerge louder than surrounding ordinary speech. Original performances and timing remain recoverable; existing books can be remastered without resynthesis.
+- Reimport full-cast books without losing exact manual speaker spans, saved delivery decisions, direction dependencies or selected retakes. Reassigning a speaker preserves the author's delivery over those words. Conflicting source mappings leave the saved job unchanged.
 - Read a sentence opening like “At 7:43, the keeper opened the gate” as “at seven forty-three.” The rule uses shared text preparation for documents and scans. Existing jobs can adopt it with `hamr repair JOB --upgrade-rules`.
 
 # hamr 0.4.9.dev89

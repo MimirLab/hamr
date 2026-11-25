@@ -1482,7 +1482,12 @@ def annotate(plan, document, *, automatic_prose=True, context_version=None, pass
 
 
 def candidate_id(source_digest, candidate):
-    identity=[source_digest,candidate['source'],candidate['recipe'],candidate['neutral']]
+    source = candidate['source']
+    if 'parts' in source:
+        # Dialogue grouping is editable semantic evidence. The exact source
+        # occurrence, wording and requested delivery identify a saved decision.
+        source = {**source, 'parts':[{k:v for k,v in part.items() if k!='turn'} for part in source['parts']]}
+    identity=[source_digest,source,candidate['recipe'],candidate['neutral']]
     if tuning:=candidate.get('tuning'):identity.append(tuning)
     if 'passage_instruction' in candidate:
         identity.append(('passage_instruction', candidate['passage_instruction']))
@@ -1495,29 +1500,50 @@ def candidate_id(source_digest, candidate):
     return key(identity)
 
 
+def source_blocks(source):
+    return {part['block'] for part in source.get('parts', [source])}
+
+
+def rebase_source(source, mapping):
+    if not source_blocks(source) <= mapping.keys():
+        return None
+    if 'parts' in source:
+        return {**source, 'parts':[{**part, 'block':mapping[part['block']]} for part in source['parts']]}
+    return {**source, 'block':mapping[source['block']]}
+
+
 def rebase(previous, mapping, fallbacks, source_digest):
     rebased = {}
+    redirects = {}
     for unit in previous.values():
         candidate = unit['performance_candidate']
-        source = candidate['source']
-        if source['block'] not in mapping:
+        source = rebase_source(candidate['source'], mapping)
+        if source is None:
             continue
-        new_candidate = {**candidate,'source':{**source,'block':mapping[source['block']]}}
+        new_candidate = {**candidate,'source':source}
         new_id = candidate_id(source_digest,new_candidate)
         new_candidate['id'] = new_id
+        redirects[candidate['id']] = new_id
+        redirects[candidate_id(source_digest,candidate)] = new_id
         new_unit = {**unit,'performance_candidate':new_candidate}
         if 'performance' in unit:
             new_unit['performance'] = {**unit['performance'],'source':new_candidate['source'],'id':new_id}
         rebased[new_id] = new_unit
+    for unit in rebased.values():
+        for field in ('performance_candidate','performance'):
+            if anchor := unit.get(field,{}).get('anchor'):
+                unit[field] = {**unit[field], 'anchor':redirects.get(anchor,anchor)}
     for entry in fallbacks:
         if entry.get('retired_after_reimport'):
             continue
-        source = entry['source']
-        if source['block'] not in mapping:
+        source = rebase_source(entry['source'], mapping)
+        if source is None:
             entry['retired_after_reimport'] = True
             continue
-        entry['source'] = {**source,'block':mapping[source['block']]}
+        entry['source'] = source
         entry['candidate'] = candidate_id(source_digest,entry)
+        if anchor := entry.get('anchor'):
+            entry['anchor'] = redirects.get(anchor,anchor)
     return rebased
 
 
@@ -1561,8 +1587,16 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
     registry = loadjson(RULES_FILE)
     previous = previous or {}
     current_fallbacks = [entry for entry in fallbacks if not entry.get('retired_after_reimport')]
-    fallback_ids = {entry['candidate'] for entry in current_fallbacks if not entry.get('variant')}
-    instructions_only = {entry['candidate'] for entry in current_fallbacks if entry.get('variant')=='instruction_only'}
+    source_digest = plan.get('full_cast',{}).get('source_sha256')
+    if source_digest:
+        # Read old compound IDs without replacing their recorded history.
+        previous = {**previous, **{candidate_id(source_digest, u['performance_candidate']):u
+                                  for u in previous.values()}}
+    def fallback_id(entry):
+        return (candidate_id(source_digest, entry) if source_digest and 'parts' in entry.get('source',{})
+                else entry['candidate'])
+    fallback_ids = {fallback_id(entry) for entry in current_fallbacks if not entry.get('variant')}
+    instructions_only = {fallback_id(entry) for entry in current_fallbacks if entry.get('variant')=='instruction_only'}
     # A queue created before backend setup still needs to bind its saved direction.
     compatible_registry = summary['registry_sha256'] in (key(registry), *registry.get('compatible_registry_sha256', ()))
     platform = backend.get('runtime_platform',sys.platform)
@@ -1608,7 +1642,7 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
             unit['performance_state'] = old.get('performance_state','unqualified')
             if active:
                 unit['text'] = active['speech']
-                unit['performance'] = {**active,**{field:candidate[field] for field in ('anchor','evidence') if field in candidate}}
+                unit['performance'] = {**active,**{field:candidate[field] for field in ('anchor','evidence','source','id') if field in candidate}}
                 if cid in instructions_only:
                     use_instruction_only(unit)
                 active_ids.add(cid)
