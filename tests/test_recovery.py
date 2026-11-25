@@ -64,6 +64,10 @@ def test_render_budget_closes_engine_and_resumes_without_repeating_completed_tak
     monkeypatch.setattr(module,'Engine',Fake)
     first=render(s,j['id'],max_new_takes=1)
     assert first['status']=='paused' and first['error']['code']=='render_batch_complete'
+    import shlex
+    recovery=shlex.split(first['error']['action'])
+    assert '--home' in recovery and recovery[recovery.index('--home')+1]==str(s.root)
+    assert recovery[-4:]==['resume',j['id'],'--max-new-takes','1']
     assert first['progress']['unique_takes_rendered_this_run']==1
     assert events[0]=='enter' and events[-1]=='exit'
     kept={k:valid_clip(s,k)['sha256'] for k in s.get(j['id'])['clips'].values()}

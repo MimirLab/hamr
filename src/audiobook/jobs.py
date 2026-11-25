@@ -516,7 +516,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                         print(f'{j["id"]}: verified {completed}/{len(j["plan"]["utterances"])}; ETA {j['progress']['eta_seconds']/60:.1f} min',file=__import__('sys').stderr,flush=True)
             j['metrics']={'wall_seconds_this_run':time.monotonic()-started,'clips_reused':reused,'clips_rendered':rendered,'retries':retries,'accepted_audio_seconds':sum(valid_clip(store,k)['seconds'] for k in j['clips'].values())}
             if max_new_takes is not None and rendered<len(todo):
-                j['status']='paused';j['error']={'code':'render_batch_complete','message':'The selected speech batch is complete; verified takes are retained.','action':f'hamr resume {jid} --max-new-takes {max_new_takes}'}
+                j['status']='paused';j['error']={'code':'render_batch_complete','message':'The selected speech batch is complete; verified takes are retained.','action':command(store.root,'resume',jid,'--max-new-takes',str(max_new_takes))}
                 store.save(j)
                 if scratch.exists():store.safe_remove(scratch)
                 return summary(store,j)
