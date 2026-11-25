@@ -1,0 +1,65 @@
+from pathlib import Path
+
+import pytest
+
+from audiobook.core import Error
+from audiobook.local_text import LocalTextRecipe, LocalTextRuntime, placement
+
+
+def test_placement_requires_target_draft_and_exact_context():
+    recipe = LocalTextRecipe(Path('server'),Path('target'),8192,device='Vulkan0',
+                             pci_bus='0000:0a:00.0',draft=Path('draft'))
+    target = ('llama_prepare_model_devices: using device Vulkan0 (AMD Radeon) (0000:0a:00.0)\n'
+              'load_tensors: offloaded 33/33 layers to GPU\n')
+    draft = target.replace('33/33','7/7')
+    log = target+draft+'srv load_model: n_ctx_slot = 8192\n'
+    assert placement(recipe,log)['draft_layers']==(7,7)
+    for changed in (log.replace('0a:00','0b:00'),log.replace('7/7','0/7'),
+                    target+'srv load_model: n_ctx_slot = 8192\n'):
+        with pytest.raises(Error) as error:
+            placement(recipe,changed)
+        assert error.value.code=='local_text_placement'
+    with pytest.raises(Error) as error:
+        placement(recipe,log.replace('8192','4096'))
+    assert error.value.code=='local_text_context'
+
+
+def test_context_budget_stops_before_inference(monkeypatch,tmp_path):
+    runtime = LocalTextRuntime(LocalTextRecipe(Path('server'),Path('model'),128),tmp_path)
+    contacts = []
+
+    def post(path,payload):
+        contacts.append(path)
+        return {'prompt':'formatted'} if path=='/apply-template' else {'tokens':list(range(120))}
+
+    monkeypatch.setattr(runtime,'_post',post)
+    with pytest.raises(Error) as error:
+        runtime.decide([],{},12)
+    assert error.value.code=='local_text_context'
+    assert contacts==['/apply-template','/tokenize']
+
+
+@pytest.mark.parametrize(('content','finish'),[
+    ('{"q1":"alice","q1":"ben"}','stop'),
+    ('{"q1":"alice"}','length'),
+])
+def test_incomplete_or_duplicate_answer_is_rejected(monkeypatch,tmp_path,content,finish):
+    runtime = LocalTextRuntime(LocalTextRecipe(Path('server'),Path('model'),256),tmp_path)
+    replies = {'/apply-template':{'prompt':'formatted'},'/tokenize':{'tokens':[1,2]},
+               '/v1/chat/completions':{'choices':[{'finish_reason':finish,'message':{'content':content}}],
+                                       'usage':{'total_tokens':10}}}
+    monkeypatch.setattr(runtime,'_post',lambda path,payload: replies[path])
+    with pytest.raises(Error) as error:
+        runtime.decide([],{},24)
+    assert error.value.code=='local_text_reply'
+
+
+def test_runtime_cannot_silently_omit_prompt_tokens(monkeypatch,tmp_path):
+    runtime = LocalTextRuntime(LocalTextRecipe(Path('server'),Path('model'),256),tmp_path)
+    replies = {'/apply-template':{'prompt':'formatted'},'/tokenize':{'tokens':[1,2]},
+               '/v1/chat/completions':{'choices':[{'finish_reason':'stop','message':{'content':'{}'}}],
+                                       'usage':{'prompt_tokens':1,'total_tokens':9}}}
+    monkeypatch.setattr(runtime,'_post',lambda path,payload: replies[path])
+    with pytest.raises(Error) as error:
+        runtime.decide([],{},24)
+    assert error.value.code=='local_text_context'

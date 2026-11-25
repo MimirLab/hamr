@@ -1,0 +1,196 @@
+"""Own one authenticated local runtime during a text planning stage."""
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+
+import httpx
+
+from .core import Error
+from .deadlines import wall_budget
+from .platform_support import spawn_owned, stop_owned
+
+
+@dataclass(frozen=True)
+class LocalTextRecipe:
+    executable: Path
+    model: Path
+    context: int
+    cache_key: str = 'f16'
+    cache_value: str = 'f16'
+    threads: int = 4
+    device: str | None = None
+    pci_bus: str | None = None
+    draft: Path | None = None
+    draft_cache_key: str = 'f16'
+    draft_cache_value: str = 'f16'
+
+    def argv(self, port):
+        args = [str(self.executable.resolve()),'-m',str(self.model.resolve()),
+                '--host','127.0.0.1','--port',str(port),'-c',str(self.context),'-np','1',
+                '-t',str(self.threads),'-tb',str(self.threads),'--fit','off','--no-webui',
+                '--no-warmup','--no-context-shift','--reasoning','off','--log-verbosity','4',
+                '--cache-type-k',self.cache_key,'--cache-type-v',self.cache_value,
+                '-ngl','999' if self.device else '0']
+        if self.device:
+            args.extend(('--device',self.device))
+        if self.draft is None:
+            args.extend(('--spec-type','none'))
+        else:
+            if self.device is None:
+                raise Error('local_text_draft','The managed draft requires a qualified GPU profile.')
+            args.extend(('-md',str(self.draft.resolve()),'-ngld','999','--spec-draft-device',self.device,
+                         '--spec-type','draft-dflash','--spec-draft-n-max','8','--spec-draft-n-min','1',
+                         '-ctkd',self.draft_cache_key,'-ctvd',self.draft_cache_value))
+        return args
+
+
+def placement(recipe, log):
+    # The pinned native adapter reports one load for each independent model.
+    copies = 2 if recipe.draft else 1
+    layers = [(int(loaded),int(total)) for loaded,total in re.findall(r'offloaded (\d+)/(\d+) layers to GPU',log)]
+    fail = Error('local_text_placement','The local runtime did not verify the selected device and layer placement.',
+                 'Check the native runtime profile and free device memory.')
+    if len(layers)!=copies or any(total<1 for _,total in layers):
+        raise fail
+    lines = re.findall(r'llama_prepare_model_devices: using device (\S+) (.*)',log)
+    if recipe.device is not None:
+        if len(lines)!=copies or any(
+            name!=recipe.device or recipe.pci_bus is not None and f'({recipe.pci_bus})'.lower() not in detail.lower()
+            for name,detail in lines
+        ) or any(loaded!=total for loaded,total in layers):
+            raise fail
+    elif lines or any(loaded!=0 for loaded,_ in layers):
+        raise fail
+    contexts = re.findall(r'\bn_ctx_slot = (\d+)',log)
+    if len(contexts)!=1 or int(contexts[0])!=recipe.context:
+        raise Error('local_text_context','The native runtime loaded a different context size than requested.')
+    return {'device':recipe.device or 'cpu','pci_bus':recipe.pci_bus,'context':recipe.context,
+            'target_layers':layers[0],'draft_layers':layers[1] if recipe.draft else None}
+
+
+def unique_object(items):
+    value = dict(items)
+    if len(value)!=len(items):
+        raise ValueError('Duplicate JSON field.')
+    return value
+
+
+class LocalTextRuntime:
+    START_SECONDS = 120
+    REQUEST_SECONDS = 300
+    RESPONSE_BYTES = 1_048_576
+
+    def __init__(self,recipe,state_runtime):
+        self.recipe = recipe
+        self.state_runtime = Path(state_runtime)
+        self.process = self._windows_job = self._directory = self.client = None
+        self._lock = threading.Lock()
+
+    def __enter__(self):
+        with socket.socket() as port:
+            port.bind(('127.0.0.1',0))
+            address = port.getsockname()[1]
+        token = secrets.token_urlsafe(32)
+        argv = self.recipe.argv(address)
+        env = {k:v for k,v in os.environ.items() if not k.startswith(('LLAMA_','GGML_'))}
+        env['LLAMA_API_KEY'] = token
+        if os.name!='nt':
+            directory = self.recipe.executable.resolve().parent
+            env['LD_LIBRARY_PATH'] = os.pathsep.join((str(directory),str(directory/'lib')))
+        try:
+            self._directory = tempfile.TemporaryDirectory(prefix='local-text-',dir=self.state_runtime)
+            log = Path(self._directory.name)/'native.log'
+            with log.open('wb') as stream:
+                self.process,self._windows_job = spawn_owned(
+                    argv,parent_death=True,stdin=subprocess.DEVNULL,stdout=stream,stderr=stream,env=env,
+                    cwd=self.recipe.executable.resolve().parent)
+            self.client = httpx.Client(base_url=f'http://127.0.0.1:{address}',trust_env=False,
+                                       follow_redirects=False,timeout=httpx.Timeout(self.REQUEST_SECONDS,connect=2),
+                                       headers={'Accept-Encoding':'identity','Authorization':'Bearer '+token})
+            end = time.monotonic()+self.START_SECONDS
+            with wall_budget(self.START_SECONDS,self._stop,'local_text_timeout',
+                             'Local text analysis exceeded its startup time.'):
+                while self.process.poll() is None and time.monotonic()<end:
+                    try:
+                        ready = self.client.get('/health',timeout=1)
+                        if ready.is_success and ready.json().get('status')=='ok':
+                            rejected = self.client.get('/v1/models',headers={'Authorization':''},timeout=2)
+                            authorized = self.client.get('/v1/models',timeout=2)
+                            if rejected.status_code!=401 or not authorized.is_success:
+                                raise Error('local_text_auth','The owned local runtime did not enforce its launch key.')
+                            self.placement = placement(self.recipe,log.read_text(encoding='utf-8',errors='replace'))
+                            return self
+                    except httpx.TransportError:
+                        pass
+                    time.sleep(.15)
+            raise Error('local_text_start','The local text runtime exited or failed to become ready.')
+        except BaseException:
+            self.__exit__(None,None,None)
+            raise
+
+    def _stop(self):
+        with self._lock:
+            job,self._windows_job = self._windows_job,None
+            stop_owned(self.process,job)
+
+    def __exit__(self,*_):
+        try:
+            self._stop()
+        finally:
+            if self.client:
+                self.client.close()
+            if self._directory:
+                self._directory.cleanup()
+
+    def _post(self,path,payload):
+        data = bytearray()
+        with self.client.stream('POST',path,json=payload) as response:
+            response.raise_for_status()
+            if response.headers.get('content-encoding','identity')!='identity':
+                raise ValueError('Unexpected response encoding.')
+            for chunk in response.iter_raw():
+                if len(data)+len(chunk)>self.RESPONSE_BYTES:
+                    raise ValueError('Response exceeded its byte budget.')
+                data.extend(chunk)
+        return json.loads(data,object_pairs_hook=unique_object)
+
+    def decide(self,messages,schema,max_tokens):
+        if type(max_tokens) is not int or not 0<max_tokens<self.recipe.context:
+            raise Error('local_text_context','The requested decision cannot fit in the selected context.')
+        template = {'messages':messages,'chat_template_kwargs':{'enable_thinking':False}}
+        payload = {**template,'stream':False,'temperature':0,'seed':42,
+                   'cache_prompt':False,'max_tokens':max_tokens,
+                   'response_format':{'type':'json_schema','json_schema':{
+                       'name':'source_decision','strict':True,'schema':schema}}}
+        try:
+            with wall_budget(self.REQUEST_SECONDS,self._stop,'local_text_timeout',
+                             'Local text analysis exceeded its request time.'):
+                prompt = self._post('/apply-template',template)['prompt']
+                tokens = self._post('/tokenize',{'content':prompt,'add_special':True})['tokens']
+                if not isinstance(tokens,list) or any(type(token) is not int for token in tokens):
+                    raise ValueError('Invalid local tokenization.')
+                if len(tokens)+max_tokens>=self.recipe.context:
+                    raise Error('local_text_context','The complete prompt and decision exceed the selected context.')
+                reply = self._post('/v1/chat/completions',payload)
+            choices = reply['choices']
+            if len(choices)!=1 or choices[0]['finish_reason']!='stop':
+                raise ValueError('The source decision did not finish.')
+            value = json.loads(choices[0]['message']['content'],object_pairs_hook=unique_object)
+            if not isinstance(value,dict):
+                raise ValueError('A source decision must be an object.')
+            usage = reply['usage']
+            if (type(usage['prompt_tokens']) is not int or usage['prompt_tokens']!=len(tokens)
+                    or type(usage['total_tokens']) is not int
+                    or not len(tokens)<usage['total_tokens']<self.recipe.context):
+                raise Error('local_text_context','The runtime did not verify the complete decision context.')
+            return value,{'usage':usage,'timings':reply.get('timings',{}),'preflight_tokens':len(tokens)}
+        except (httpx.HTTPError,KeyError,IndexError,TypeError,ValueError,RecursionError) as error:
+            raise Error('local_text_reply','Local text analysis did not return a complete structured decision.') from error

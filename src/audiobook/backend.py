@@ -5,7 +5,7 @@ import httpx,numpy as np
 from .core import Error,RATE,atomic,digest,filehash,key,loadjson,run,writejson
 from .deadlines import wall_budget
 from .setup_progress import size_text
-from .platform_support import spawn_owned,close_windows_job
+from .platform_support import spawn_owned,close_windows_job,stop_owned
 from .runtime_catalog import runtime_key,extract_hoppou,hoppou_archives
 
 CATALOG=Path(__file__).with_name('catalog.json')
@@ -366,23 +366,12 @@ class Engine:
         except BaseException:
             self.__exit__(None,None,None); raise
     def _stop_backend(self):
-        import signal
         if not hasattr(self,'_stop_lock'):self._stop_lock=threading.Lock()
         with self._stop_lock:
             process=getattr(self,'process',None)
             job=getattr(self,'_windows_job',None)
-            if job is not None:
-                self._windows_job=None
-                close_windows_job(job)
-                if process: process.wait(5)
-                return
-            if process and process.poll() is None:
-                # This session was created by this Engine, never discovered by name.
-                with contextlib.suppress(ProcessLookupError):os.killpg(process.pid,signal.SIGTERM)
-                try:process.wait(self.TERMINATE_SECONDS)
-                except subprocess.TimeoutExpired:
-                    with contextlib.suppress(ProcessLookupError):os.killpg(process.pid,signal.SIGKILL)
-                    process.wait(5)
+            self._windows_job=None
+            stop_owned(process,job,grace=self.TERMINATE_SECONDS)
     def __exit__(self,*_):
         self._stop_backend()
         if hasattr(self,'client'): self.client.close()
