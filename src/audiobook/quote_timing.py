@@ -528,9 +528,10 @@ def bind(store, job):
 
 
 def active(job, unit):
+    from .full_cast import effective_voice
     target = unit.get('quote_timing')
     backend = job.get('backend') or {}
-    if not (target and job.get('quote_timing_models') and (job.get('voice') or {}).get('reference_sha256')):
+    if not (target and job.get('quote_timing_models') and (effective_voice(job,unit) or {}).get('reference_sha256')):
         return False
     direction = unit.get('performance') or {}
     if target.get('direction')=='softened':

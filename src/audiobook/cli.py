@@ -174,6 +174,8 @@ def choose_backend(store, json_mode, *, automatic=False, advanced=False, include
         print('Please enter a listed number or model ID, or q to cancel.')
 
 def add_source(p):
+    p.add_argument('--full-cast',action='store_true',help='Give speaking characters distinct voices')
+    p.add_argument('--cast-file',type=Path,help='Source-bound character assignments and voice choices as JSON')
     p.add_argument('--entry',help='Publication ID when a directory or archive contains more than one book')
     p.add_argument('--format',dest='source_format',help='Reader to use for an ambiguous file type')
     p.add_argument('--encoding',help='Known encoding of plain text, AsciiDoc, Org, LaTeX, reStructuredText, TextBundle or compiled HTML Help')
@@ -214,6 +216,10 @@ def policy(a):
     if getattr(a,'chapters',None) is not None:
         from .selection import parse
         selected['chapters']=parse(a.chapters)
+    if getattr(a,'cast_file',None):
+        selected['full_cast']=loadjson(a.cast_file)
+    elif getattr(a,'full_cast',False):
+        selected['full_cast']={}
     return selected
 
 def parser():
@@ -270,6 +276,7 @@ def parser():
     q.add_argument('--mastering',choices=mastering_modes,help='Reassemble using the accepted narration with this mastering mode')
     q.add_argument('--chapters',help='Replace source chapter occurrence selection; all restores complete source order.')
     q.add_argument('--expect-revision',type=int,help='Apply only to the specified job revision')
+    q.add_argument('--cast-file',type=Path,help='Replace the source-bound character assignments and cast')
     for state in ['pause','cancel']:
         q=sub(state,'Mark a non-running job '+state+'d'); q.add_argument('job')
     q=sub('cleanup','Report or remove unreferenced owned scratch/cache'); q.add_argument('--apply',action='store_true'); q.add_argument('--purge-job')
@@ -315,6 +322,11 @@ def parser():
             z.add_argument('--reference',type=Path,required=True)
             z.add_argument('--wash',default='auto',help='Use an installed qualified treatment when needed, off, or an explicit profile')
             z.add_argument('--channel',type=int,help='Use one source channel, numbered from 1')
+    q=sub('cast','Inspect book characters and their pinned voices')
+    cast_commands=q.add_subparsers(dest='cast_command',required=True)
+    z=cast_commands.add_parser('inspect',help='Show a saved book cast and voice fingerprints')
+    z.add_argument('job')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     sub('completion','Print shell completion').add_argument('shell',choices=('bash','zsh','fish'))
     from .operator_cli import add_commands
     add_commands(subs)
@@ -605,15 +617,24 @@ def dispatch(argv=None):
             if result['status']=='needs_review':return 3
         elif a.command=='status':
             result=summary(s,s.get(a.job)) if a.job else {'schema_version':1,'jobs':[summary(s,j) for j in s.jobs()]}; emit(result,jm)
+        elif a.command=='cast':
+            j=s.get(a.job)
+            if 'full_cast' not in j['plan']:
+                raise Error('cast_required','This book uses a single narrator.',
+                            'Use --full-cast for a new book or repair --cast-file FILE for this job.')
+            emit({'schema_version':1,'job':j['id'],'revision':j['revision'],'cast':j['plan']['full_cast'],
+                  'voices':{role:{'name':voice['name'],'reference_sha256':voice['reference_sha256']}
+                            for role,voice in j.get('cast_voices',{}).items()}},True)
         elif a.command=='show':
             j=s.get(a.job); emit({'schema_version':1,'job':j['id'],'plan':j['plan']} if a.content else summary(s,j),True)
         elif a.command=='repair':
             if a.block and not a.text_file: raise Error('repair_text','--block requires --text-file containing a verified reading.')
-            if not any([a.pronounce,a.block,a.voice,a.retake,a.repackage,a.reimport,a.upgrade_rules,a.document_policy,a.metadata,a.chapters,a.context,a.context_review,a.context_review_endpoint,a.performance,a.mastering]): raise Error('repair_required','Specify a scoped repair, --document-policy, --context, --metadata, --chapters, --performance or --mastering.')
+            if not any([a.pronounce,a.block,a.voice,a.retake,a.repackage,a.reimport,a.upgrade_rules,a.document_policy,a.metadata,a.chapters,a.context,a.context_review,a.context_review_endpoint,a.performance,a.mastering,a.cast_file]): raise Error('repair_required','Specify a scoped repair, --cast-file, --document-policy, --context, --metadata, --chapters, --performance or --mastering.')
             from .context_config import read as read_context
             emit(repair(s,a.job,a.pronounce,a.block,a.text_file.read_text() if a.text_file else None,a.voice,a.retake,a.reimport,a.upgrade_rules,loadjson(a.document_policy) if a.document_policy else None,loadjson(a.metadata) if a.metadata else None,chapters=a.chapters,expect_revision=a.expect_revision,
                         context=read_context(a.context) if a.context else None,context_review=read_context(a.context_review) if a.context_review else None,
-                        context_reviewer=a.context_review_endpoint,performance_mode=a.performance,mastering_mode=a.mastering),jm)
+                        context_reviewer=a.context_review_endpoint,performance_mode=a.performance,mastering_mode=a.mastering,
+                        cast_policy=loadjson(a.cast_file) if a.cast_file else None),jm)
         elif a.command in ('pause','cancel'):
             with s.lock():
                 j=s.get(a.job); j['status']='paused' if a.command=='pause' else 'cancelled'
@@ -770,7 +791,8 @@ def dispatch(argv=None):
                     from .preview_compare import audition, read_controls
                     comparison = audition(s, j, u, read_controls(a.compare))
                 else:
-                    with Engine(s,j['backend']) as e: data,receipt=speak(e,u,j['voice'])
+                    from .full_cast import effective_voice
+                    with Engine(s,j['backend']) as e: data,receipt=speak(e,u,effective_voice(j,u))
                     dest=s.path(j)/'preview.wav'
                     with wave.open(str(dest),'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE); w.writeframes(data)
                     emit({'schema_version':1,'preview':str(dest),'ready':False,'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],'receipt':receipt},True)

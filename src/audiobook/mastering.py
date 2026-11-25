@@ -190,9 +190,13 @@ def _assess(job, receipts, readings):
                'samples': receipt['samples'], 'seconds': receipt['samples'] / RATE, **reading,
                'protection': protection,
                'scene': next(iter(scene_ids)) if len(scene_ids) == 1 else None}
+        from .full_cast import effective_voice, voice_identity
+        actor = key(voice_identity(effective_voice(job,unit))) if 'full_cast' in job['plan'] else None
+        if actor is not None:
+            row['voice_identity'] = actor
         levels.append(row)
         if protection is None:
-            groups[chapter, next(iter(scene_ids))].append(row)
+            groups[chapter, next(iter(scene_ids)), actor].append(row)
 
     findings = []
     for group in groups.values():

@@ -9,10 +9,15 @@ from .asr_fluid import BOOK_RAM_HEADROOM, Recipe, memory_available
 from .speech_compare import comparison_tokens,quantities,negations,mathematical_markers,notation_observation,unit_sites,shared_residual_sites
 
 
+from .full_cast import effective_voice
+
+
 def binding(job):
+    from .full_cast import voice_identity
     speech=[{k:v for k,v in u.items() if k!='id'} for u in job['plan']['utterances']]
     return key({'document':job['document'],'speech':speech,'policy':job['plan']['policy'],
                 'aliases':job['plan']['aliases'],'voice':job['voice'],'backend':job['backend'],
+                **({'cast_voices':{role:voice_identity(voice) for role,voice in job['cast_voices'].items()}} if 'cast_voices' in job else {}),
                 **({'quote_timing_models':job['quote_timing_models']} if 'quote_timing_models' in job else {})})
 
 
@@ -193,7 +198,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 if (u.get('performance') or clip in listening or (clip,row['pcm_sha256']) in accepted
                         or planned_readings and qa.reading_identity(j,u) in planned_readings):continue
                 first=row['comparison_text']
-                mismatch=critical(u['text'],first,u.get('protected_counts'),(j.get('voice') or {}).get('transcript'))
+                mismatch=critical(u['text'],first,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
                 sites = set()
                 flags = row.get('flags')
                 residual = flags==[qa.RESIDUAL_WORD_REVIEW]
@@ -239,7 +244,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         raise Error('qa_clip_changed','Speech changed between independent observations.',
                                     f'Run hamr resume {jid} to check the current takes.')
                     first,second=row['comparison_text'],spoken_observation(other,u)
-                    shared=corroborated(u['text'],first,second,u.get('protected_counts'),(j.get('voice') or {}).get('transcript'))
+                    shared=corroborated(u['text'],first,second,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
                     if sites & substitution_sites(u['text'],second):
                         shared.add('word_substitution')
                     witness = None

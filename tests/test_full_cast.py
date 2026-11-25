@@ -1,0 +1,233 @@
+"""Cast ownership must survive the real source and narration entry points."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from audiobook.cli import main
+from audiobook.core import Block, Document, Error, Store, digest
+from audiobook.full_cast import effective_voice
+from audiobook.jobs import clip_key, create, generate_takes, repair
+from audiobook.intake import inspect_source
+from audiobook.planner import plan
+from audiobook.source_projection import SpanProjection
+
+
+def authored_document(tmp_path):
+    source = tmp_path / 'harbor.tei'
+    source.write_text('''<TEI xmlns="http://www.tei-c.org/ns/1.0"><teiHeader>
+      <profileDesc><particDesc><listPerson>
+        <person xml:id="mara"><persName>Mara Reed</persName></person>
+        <person xml:id="ada"><persName>Ada Reed</persName></person>
+      </listPerson></particDesc></profileDesc></teiHeader><text><body>
+      <div><head>The pier</head><p>Mara Reed and Ada Reed reached the bell.</p>
+        <sp who="#mara"><speaker>Mara</speaker><p>Yes.</p></sp>
+        <stage>The bell rang.</stage>
+        <sp who="#ada"><speaker>Ada</speaker><p>Yes.</p></sp></div>
+      <div><head>The crossing</head>
+        <p>From the dark came a voice. <said who="#ada">Wait.</said></p>
+        <p>“Keep close,” Mara whispered, “until the bell rings.”</p>
+        <p>Ada <said who="#ada" direct="false" aloud="false">thought that the pier was too far away.</said></p>
+      </div></body></text></TEI>''')
+    return source, inspect_source(source)
+
+
+def test_authored_roles_preserve_words_repeated_turns_and_narrator(tmp_path):
+    _, doc = authored_document(tmp_path)
+    solo = plan(doc)
+    cast = plan(doc, {'full_cast':{}})
+    assert not cast['issues'] and not cast['full_cast']['fallbacks']
+    assert ' '.join(u['text'] for u in solo['utterances']) == ' '.join(u['text'] for u in cast['utterances'])
+    assert [(u['text'],u['cast']['label']) for u in cast['utterances'] if u['text'] == 'Yes.'] == [
+        ('Yes.','Mara Reed'), ('Yes.','Ada Reed')]
+    assert next(u for u in cast['utterances'] if u['text'] == 'Wait.')['cast']['label'] == 'Ada Reed'
+    assert [(u['text'],u['cast']['label']) for u in cast['utterances'] if 'Keep close' in u['text']
+            or 'Mara whispered' in u['text'] or 'until the bell rings' in u['text']] == [
+                ('“Keep close,”','Mara Reed'), ('Mara whispered,','Narrator'),
+                ('“until the bell rings.”','Mara Reed')]
+    assert all(u['cast']['speaker'] == 'narrator' for u in cast['utterances']
+               if u['text'] in ('Mara','Ada','The bell rang.') or 'thought that' in u['text'])
+    assert 'full_cast' not in solo and solo['schema_version'] == 1
+    assert cast['schema_version'] == 2
+
+
+def test_chapter_projection_keeps_the_whole_book_cast(tmp_path):
+    _, doc = authored_document(tmp_path)
+    whole = plan(doc, {'full_cast':{}})
+    chapter = plan(doc, {'full_cast':{}, 'chapters':[2]})
+    assert whole['full_cast']['roles'] == chapter['full_cast']['roles']
+    assert [u['cast'] for u in whole['utterances'] if u['chapter'] == 'The crossing'] == [
+        u['cast'] for u in chapter['utterances']]
+
+
+def test_manual_repeated_spans_and_completed_abbreviation_reading():
+    block = Block('reply','Dr. Ada said yes. Dr. Ada said yes.', {'format':'text'})
+    doc = Document('Repeated replies','text','snapshot', [block])
+    boundary = len('Dr. Ada said yes.')
+    config = {'roles':{'first':'cast:cave-johnson','second':'cast:hal-9000'}, 'spans':[
+        {'block':block.id,'start':0,'end':boundary,'speaker':'first','reason':'Verified first speaker.',
+         'expected_source_sha256':digest(block.source[:boundary].encode())},
+        {'block':block.id,'start':boundary+1,'end':len(block.source),'speaker':'second','reason':'Verified second speaker.',
+         'expected_source_sha256':digest(block.source[boundary+1:].encode())}]}
+    result = plan(doc, {'full_cast':config})
+    assert [(u['text'],u['cast']['speaker']) for u in result['utterances']] == [
+        ('Doctor Ada said yes.','first'), ('Doctor Ada said yes.','second')]
+    assert len({u['cast']['occurrence'] for u in result['utterances']}) == 2
+
+
+def test_manual_source_digest_and_overlaps_are_validated():
+    block = Block('line','Yes. Yes.', {})
+    doc = Document('Replies','text','snapshot',[block])
+    span = {'block':'line','start':0,'end':4,'speaker':'ada','reason':'Source review.',
+            'expected_source_sha256':digest(b'Yes.')}
+    config = {'roles':{'ada':'cast:hal-9000'}, 'spans':[span]}
+    with pytest.raises(Error, match='exact cast text'):
+        plan(doc, {'full_cast':{**config,'spans':[{**span,'expected_source_sha256':'wrong'}]}})
+    with pytest.raises(Error, match='overlap'):
+        plan(doc, {'full_cast':{**config,'spans':[span,span]}})
+    with pytest.raises(Error, match='different source'):
+        plan(doc, {'full_cast':{**config,'source_sha256':'another-edition'}})
+
+
+def test_boundary_inside_replacement_is_unresolved():
+    assert SpanProjection('57','fifty-seven').span(0,2) == (0,11)
+    assert SpanProjection('57','fifty-seven').span(1,2) is None
+    text = 'Yes. Yes.'
+    assert SpanProjection(text,text).span(5,9) == (5,9)
+
+
+def test_cli_dry_plan_works_without_models(tmp_path,capsys):
+    source, _ = authored_document(tmp_path)
+    assert main(['--home',str(tmp_path/'empty-state'),'plan',str(source),'--full-cast']) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['full_cast']['roles'] and result['schema_version'] == 2
+
+
+def test_tei_inline_speech_keeps_nested_notes_and_stage_ownership(tmp_path):
+    path = tmp_path/'notes.tei'
+    path.write_text('''<TEI xmlns="http://www.tei-c.org/ns/1.0"><teiHeader><profileDesc>
+      <particDesc><person xml:id="ada"><persName>Ada</persName></person></particDesc>
+      </profileDesc></teiHeader><text><body>
+      <sp who="#ada"><p>Stay here.</p><stage>A door opens.</stage><p>Wait.</p></sp>
+      <p><said who="#ada">The <emph>old</emph> bell<note>The harbor bell.</note> rang.</said></p>
+      </body></text></TEI>''')
+    doc = inspect_source(path)
+    result = plan(doc, {'full_cast':{}})
+    words = ' '.join(u['text'] for u in result['utterances'])
+    assert 'The harbor bell.' in words
+    assert next(u for u in result['utterances'] if u['text']=='A door opens.')['cast']['speaker']=='narrator'
+    assert next(u for u in result['utterances'] if 'The harbor bell.' in u['text'])['cast']['speaker']=='narrator'
+
+
+def test_hidden_repeated_reply_cannot_supply_a_visible_speaker():
+    raw = 'Yes. Yes.'
+    block = Block('line',raw,{'inline_semantics':[
+        {'kind':'hidden','source_start':0,'source_end':4,'source':'Yes.'},
+        {'kind':'speech_owner','source_start':0,'source_end':4,'source':'Yes.','speaker':'ada'},
+        {'kind':'speech_owner','source_start':5,'source_end':9,'source':'Yes.','speaker':'mara'}]})
+    document = Document('Hidden duplicate','text','snapshot',[block])
+    result = plan(document,{'full_cast':{'roles':{'ada':'cast:hal-9000','mara':'cast:cave-johnson'}}})
+    assert [(u['text'],u['cast']['speaker']) for u in result['utterances']] == [('Yes.','mara')]
+    assert not result['full_cast']['fallbacks']
+
+
+def test_voice_routing_and_cache_use_effective_conditioning():
+    def voice(name, fingerprint):
+        return {'name':name,'reference':name+'.wav','reference_sha256':fingerprint,'transcript':'A reference line.'}
+    narrator, ada, mara = voice('Narrator','nar'),voice('Ada','ada'),voice('Mara','mara')
+    job = {'voice':narrator,'backend':{'fixture':True},'cast_voices':{'ada':ada,'mara':mara}}
+    units = [{'id':f'u{index}','text':'Yes.','language':'en','cast':{'speaker':speaker}}
+             for index,speaker in enumerate(('narrator','ada','mara'))]
+    keys = [clip_key(u,job) for u in units]
+    assert len(set(keys))==3
+    calls = []
+    class Spy:
+        def speech(self,text,voice,**options):
+            calls.append((text,voice['reference_sha256']))
+            return b'pcm',{}
+    takes = list(generate_takes(Spy(),job,list(zip(units,keys)),parallel=2))
+    assert len(takes)==3 and sorted(calls)==[('Yes.','ada'),('Yes.','mara'),('Yes.','nar')]
+    job['cast_voices']['mara']={**ada,'name':'Another saved alias','reference':'another-path.wav'}
+    assert clip_key(units[1],job)==clip_key(units[2],job)
+    with pytest.raises(Error,match='no voice'):
+        effective_voice({**job,'cast_voices':{}},units[1])
+
+
+def test_saved_cast_repairs_only_change_affected_effective_requests(tmp_path):
+    source, _ = authored_document(tmp_path)
+    store = Store(tmp_path/'state')
+    created = create(store,source,voice='cast:james-burke',policy={'full_cast':{}})
+    job = store.get(created['job'])
+    assert job['cast_voices']
+    before = {u['id']:clip_key(u,job) for u in job['plan']['utterances']}
+    mara = next(role for role in job['plan']['full_cast']['roles'] if role['label']=='Mara Reed')
+    repair(store,job['id'],cast_policy={'roles':{mara['id']:{'label':'Mara, relabeled','voice':mara['voice']}}},expect_revision=1)
+    relabeled = store.get(job['id'])
+    assert before=={u['id']:clip_key(u,relabeled) for u in relabeled['plan']['utterances']}
+    repair(store,job['id'],cast_policy={'roles':{mara['id']:'cast:cave-johnson'}},expect_revision=2)
+    recast = store.get(job['id'])
+    changed = {u['id'] for u in recast['plan']['utterances'] if clip_key(u,recast)!=before[u['id']]}
+    expected = {u['id'] for u in job['plan']['utterances'] if u['cast']['speaker']==mara['id']}
+    assert changed==expected and changed
+    with pytest.raises(Error):
+        repair(store,job['id'],cast_policy={},expect_revision=1)
+
+
+def test_cast_render_recovers_checked_takes_and_publishes_actor_timeline(tmp_path,monkeypatch):
+    import numpy as np
+
+    from audiobook import jobs
+    from audiobook.backend import validate_pcm
+    from audiobook.core import RATE, loadjson
+
+    source, _ = authored_document(tmp_path)
+    state = tmp_path/'state'
+    store = Store(state)
+    output = tmp_path/'books'
+    output.mkdir()
+    created = create(store,source,voice='cast:james-burke',output=output,policy={'full_cast':{}})
+    job = store.get(created['job'])
+    job['backend']={'fixture':'transport and packaging only'}
+    job['audio_gate']=False
+    store.save(job)
+    audio=(np.sin(np.arange(RATE)*2*np.pi*220/RATE)*10000).astype('<i2').tobytes()
+    calls=[]
+    class Spy:
+        def __init__(self,*args):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self,*args):
+            pass
+        def speech(self,text,voice,**options):
+            calls.append((text,voice['reference_sha256']))
+            return audio,validate_pcm(audio)[1]
+    monkeypatch.setattr(jobs,'Engine',Spy)
+    expected={(u['text'],effective_voice(job,u)['reference_sha256']) for u in job['plan']['utterances']}
+    for _ in range(len(job['plan']['utterances'])+1):
+        result=jobs.render(store,job['id'],max_new_takes=1)
+        if result['status']=='ready':
+            break
+        assert result['status']=='paused'
+        store.db.close()
+        store=Store(state)
+    assert result['status']=='ready'
+    assert set(calls)==expected and len(calls)==len(expected)
+    companion=loadjson(Path(result['output'])/'companion.json')
+    assert companion['full_cast']['source_sha256']==job['document']['source_sha256']
+    for unit,row in zip(job['plan']['utterances'],companion['segments'],strict=True):
+        assert row['cast']['speaker']==unit['cast']['speaker']
+        assert row['voice']['name']==effective_voice(job,unit)['name']
+
+
+def test_split_quote_keeps_expression_with_its_actor_and_respects_plain_mode(tmp_path):
+    _, document = authored_document(tmp_path)
+    directed = plan(document,{'full_cast':{}})
+    quotes=[u for u in directed['utterances'] if u['cast'].get('delivery')=='whisper']
+    assert len(quotes)==2
+    assert all(u['cast']['label']=='Mara Reed' and u['performance_candidate']['recipe']=='whisper' for u in quotes)
+    narrator=next(u for u in directed['utterances'] if u['text']=='Mara whispered,')
+    assert 'performance_candidate' not in narrator
+    plain=plan(document,{'full_cast':{},'performance':'off'})
+    assert all('performance_candidate' not in u for u in plain['utterances'])

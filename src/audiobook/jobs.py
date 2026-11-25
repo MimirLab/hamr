@@ -12,7 +12,7 @@ from .source_bundle import capture, copy_snapshot, original_name
 from .installation import command
 from .backend import Engine,validate_pcm,validate_request
 from .cast import resolve_voice
-from . import mastering,mastering_continuity,performance,quote_timing
+from . import full_cast,mastering,mastering_continuity,performance,quote_timing
 
 
 def rename_new(src,dst):
@@ -99,8 +99,9 @@ def finalize_intake(store,job,doc,policy,aliases,context_reviewer):
     p = plan(doc,policy,aliases,context_reviewer=context_reviewer)
     if p.get('document_title'):
         doc.title = p['document_title']
-    performance.bind(p,job['backend'],job['voice'])
     job.update(document=doc.json(),plan=p)
+    full_cast.bind(store,job)
+    performance.bind(p,job['backend'],job['voice'],voices=job.get('cast_voices'))
     quote_timing.bind(store,job)
     writejson(store.path(job)/'plan.json',p)
     store.save(job)
@@ -143,14 +144,16 @@ def bind_speech(store,job):
         if not (store.root/'settings.json').is_file():
             raise Error('setup_required','No Breeze backend configured.','Run hamr setup.')
         job['backend']=loadjson(store.root/'settings.json')
+    full_cast.bind(store,job)
     quote_timing.bind(store,job)
     return performance.bind(job['plan'],job['backend'],job['voice'],
-                            fallbacks=job.get('performance_fallbacks',()))
+                            fallbacks=job.get('performance_fallbacks',()),voices=job.get('cast_voices'))
 
 
 def clip_key(u,j):
     text,options=performance.request(u)
-    identity={'text':text,'language':u['language'],'voice':j['voice'],'backend':j['backend'],
+    voice = full_cast.effective_voice(j,u)
+    identity={'text':text,'language':u['language'],'voice':full_cast.voice_identity(voice) if 'cast' in u else voice,'backend':j['backend'],
               'seed':options['seed'],'split_chars':0,'max_new_tokens':1500,
               'cfg_scale':options.get('cfg_scale',1),'codec':'hoppou-s16le-24000',
               'receipt_revision':j.get('speech_contract',1)}
@@ -164,12 +167,13 @@ def speak(engine,unit,voice):
     text,options=performance.request(unit)
     return engine.speech(text,voice,**options)
 
-def valid_clip(store,k):
+def valid_clip(store,k,*,voice_sha256=None):
     p=store.root/'clips'/k
     if p.is_symlink(): return None
     try:
         r=loadjson(p/'receipt.json'); pcm=p/'audio.pcm'
         if not isinstance(r,dict):return None
+        if voice_sha256 is not None and r.get('voice_sha256')!=voice_sha256:return None
         import math
         if type(r.get('samples')) is not int or not 0<r['samples']<=RATE*125 or type(r.get('sample_rate')) is not int or r['sample_rate']!=RATE:return None
         if type(r.get('seconds')) not in (float,int) or not math.isfinite(r['seconds']) or abs(r['seconds']-r['samples']/RATE)>.001:return None
@@ -366,7 +370,7 @@ def generate_takes(engine,j,todo,parallel):
         started=time.monotonic()
         for attempt in range(2):
             try:
-                data,receipt=speak(engine,u,j['voice'])
+                data,receipt=speak(engine,u,full_cast.effective_voice(j,u))
                 receipt['request_wall_seconds']=time.monotonic()-started
                 return data,receipt,attempt
             except Error as exc:
@@ -410,7 +414,7 @@ def generate_with_timing(store, job, selected, parallel, engine_session):
         def synthesize(text,options):
             try:
                 with session.use(job['backend']) as engine:
-                    return engine.speech(text,job['voice'],**options)
+                    return engine.speech(text,full_cast.effective_voice(job,unit),**options)
             finally:
                 # Speech recognition runs after the model releases memory.
                 session.release()
@@ -473,7 +477,9 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
             todo={}; occurrences={}; checked={}
             for u in j['plan']['utterances']:
                 k=clip_key(u,j); occurrences.setdefault(k,[]).append(u['id'])
-                if k not in checked: checked[k]=valid_clip(store,k)
+                if k not in checked:
+                    fingerprint = key(full_cast.voice_identity(full_cast.effective_voice(j,u))) if 'cast' in u else None
+                    checked[k]=valid_clip(store,k,voice_sha256=fingerprint)
                 if checked[k]: j['clips'][u['id']]=k; reused+=1
                 else: j['clips'].pop(u['id'],None); todo.setdefault(k,u)
             parallel=j['backend'].get('settings',{}).get('parallel',1)
@@ -484,7 +490,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                 selected=list(todo.items())[:max_new_takes] if max_new_takes is not None else list(todo.items())
                 for _,take in selected:
                     request_text,options=performance.request(take)
-                    try:validate_request(request_text,j['voice'],options.get('instruction'))
+                    try:validate_request(request_text,full_cast.effective_voice(j,u),options.get('instruction'))
                     except Error:
                         j['failed_take']={'utterance':take['id'],'key':clip_key(take,j),'seed':take.get('seed',42)};raise
                 with closing(generate_with_timing(
@@ -494,7 +500,9 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                         dest=store.root/'clips'/k
                         if dest.exists(): store.safe_remove(dest)
                         temp=scratch/k; temp.mkdir()
-                        receipt.update({'key':k,'utterance_sha256':digest(u['text'].encode()),'backend_sha256':key(j['backend']),'voice_sha256':key(j['voice']),'attempts':attempt+1})
+                        selected_voice = full_cast.effective_voice(j,u)
+                        fingerprint = full_cast.voice_identity(selected_voice) if 'cast' in u else selected_voice
+                        receipt.update({'key':k,'utterance_sha256':digest(u['text'].encode()),'backend_sha256':key(j['backend']),'voice_sha256':key(fingerprint),'attempts':attempt+1})
                         atomic(temp/'audio.pcm',data); writejson(temp/'receipt.json',receipt); syncdir(temp)
                         fault('before_clip_rename'); rename_new(temp,dest); fault('after_clip_rename')
                         if receipt.get('quote_timing'):
@@ -615,6 +623,10 @@ def publish(store,j,*,record_run_metrics=None):
         edits=diagnostics.get('continuity',{}).get('edits',{})
         fault('after_mastering_analysis')
     rows,chapters,total=timeline(units,receipts,edits)
+    if 'full_cast' in j['plan']:
+        for row,unit in zip(rows,units,strict=True):
+            voice = full_cast.effective_voice(j,unit)
+            row['voice'] = {'name':voice['name'],'fingerprint':key(full_cast.voice_identity(voice))}
     if shutil.disk_usage(parent).free<max(50*1024*1024,total*2//3+Path(j['snapshot']).stat().st_size):
         raise Error('disk_space','Insufficient space on output filesystem.','Free space at the selected output destination and resume.')
     chapter_metadata=';FFMETADATA1\ntitle='+escape_meta(j['document']['title']+(' — '+j['publication_label'] if j.get('publication_label') else ''))+'\nartist='+escape_meta(j['voice']['name'])+'\n'
@@ -683,6 +695,7 @@ def publish(store,j,*,record_run_metrics=None):
     aliases = {block_id:location for block_id,location in block_locations.items() if block_id!=location}
     writejson(stage/'companion.json',{'schema_version':1,'original_source':original,'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'sample_rate':RATE,'samples':total,'chapters':chapters,'segments':rows,'decisions':j['plan']['decisions'],'source_inventory':j['document']['inventory'],'source_metadata':j['document'].get('metadata',{}),'source_links':source_links,
         'source_kind':source_kind,'source_locations':source_locations,
+        **({'full_cast':j['plan']['full_cast']} if 'full_cast' in j['plan'] else {}),
         **({'source_block_locations':aliases} if aliases else {})})
     def ts(sec):
         ms=round(sec*1000); return f'{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02}.{ms%1000:03}'
@@ -797,7 +810,7 @@ def automatic_take_selections(job):
                 or 'seed' not in entry and (automatic_only or entry.get('revision')==job['revision']))}
 
 
-def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None):
+def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None):
     with store.lock():
         from .core import check_revision
         j=store.get(jid)
@@ -923,15 +936,20 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         if document_policy is not None:
             selected_policy['document']=document_policy
             j['repairs'].append({'kind':'document_policy','policy_sha256':key(document_policy),'source_sha256':doc.source_sha256})
+        if cast_policy is not None:
+            selected_policy['full_cast'] = cast_policy
+            j['repairs'].append({'kind':'full_cast','policy_sha256':key(cast_policy),'source_sha256':doc.source_sha256})
         replan=(reimport or upgrade_rules or any(value is not None for value in (
-            alias,block_id,voice,retake,document_policy,chapters,context,context_review,context_reviewer,performance_mode)))
+            alias,block_id,voice,retake,document_policy,chapters,context,context_review,context_reviewer,performance_mode,cast_policy)))
         if replan:
             bind_verified_readings(selected_policy,j['repairs'],doc.source_sha256,block_id)
             j['document']=doc.json(); j['plan']=plan(doc,selected_policy,aliases,rule_revision=revision,
                                                    context_reviewer=context_reviewer,automatic_prose=automatic_prose,
                                                    delivery_context=delivery_context)
+            full_cast.bind(store,j)
             performance.bind(j['plan'],j['backend'],j['voice'],fallbacks=j.get('performance_fallbacks',()),
-                             previous=pinned_directions if performance_mode is None and not (upgrade_rules or voice) else None)
+                             previous=pinned_directions if performance_mode is None and not (upgrade_rules or voice or cast_policy is not None) else None,
+                             voices=j.get('cast_voices'))
         if rebased_takes or rebased_automatic:
             from collections import Counter
             from .source_rebase import conflict

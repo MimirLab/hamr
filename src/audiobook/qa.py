@@ -4,6 +4,7 @@ from difflib import SequenceMatcher
 from .core import Error,loadjson,writejson,key,check_revision
 from .jobs import clip_key,valid_clip,summary,final_path,verify_publication,take_signature
 from .installation import command
+from .full_cast import effective_voice
 from .planner import count_words,SMALL,TENS,COUNT_RE
 from .speech_compare import POLICY,comparison_tokens,quantities,negations,mathematical_markers,notation_observation,unit_sites,residual_edits
 
@@ -233,7 +234,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             gaps=content_gaps(u['text'],comparison_text)
             if gaps:flags.append('ASR misses an internal source phrase between recovered anchors; inspect possible missing speech.')
             if missing_measurement_instruction(u['text'],comparison_text):flags.append('ASR loses the opening verb of a measurement instruction; inspect the sentence boundary.')
-            if reference_leakage(u['text'],comparison_text,(j.get('voice') or {}).get('transcript')):flags.append('ASR contains a reference-only phrase; inspect possible conditioning-audio leakage.')
+            if reference_leakage(u['text'],comparison_text,(effective_voice(j,u) or {}).get('transcript')):flags.append('ASR contains a reference-only phrase; inspect possible conditioning-audio leakage.')
             if [t for t in ref if t in ('checked','unchecked')]!=[t for t in hyp if t in ('checked','unchecked')]:flags.append('Checklist status disagreement requires listening.')
             if mathematical_markers(u['text'])!=mathematical_markers(comparison_text):flags.append('Fraction, mathematical operator or physical-unit disagreement requires inspection.')
             if not sound and edits/max(1,len(ref))>.2: flags.append(WORD_ERROR_REVIEW)

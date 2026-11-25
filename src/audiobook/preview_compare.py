@@ -92,7 +92,8 @@ def saved_take(root, record, request_key):
 
 def audition(store, job, unit, controls):
     """Save checked transport receipts and preview WAVs outside the book."""
-    voice, backend = job['voice'], job['backend']
+    from .full_cast import effective_voice
+    voice, backend = effective_voice(job,unit), job['backend']
     cases = list(requests(unit, voice, backend, controls))
     root = store.path(job) / 'auditions'
     if root.is_symlink() or root.is_junction():

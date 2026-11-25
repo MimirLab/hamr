@@ -157,6 +157,10 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                              delivery_context=delivery_context)
     if rule_revision not in KNOWN_RULES:raise Error('newer_rules','This narration rule revision is not supported by this build.','Use the matching or newer application; the saved job and approved plan are retained.')
     selected=policy or {}; mode=selected.get('mode','listen')
+    casting = None
+    if selected.get('full_cast') is not None and selected.get('full_cast') is not False:
+        from .full_cast import Analysis
+        casting = Analysis(doc,selected['full_cast'])
     if selected.get('notes','after_paragraph') not in ('after_paragraph','inline','companion'):raise Error('note_policy','Notes must be after_paragraph, inline or companion.')
     policy={'mode':mode,'tables':'speak','code':'speak' if mode=='procedure' else 'companion','references':'speak' if mode=='study' else 'companion',**selected}
     document_policy=policy.get('document',{})
@@ -279,6 +283,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                     protected=[(a-start,b-start) for a,b in protected if start<=a and b<=end],
                     balance_tail=balance_tail)]
             else:pieces=[{'text':part,'boundary':'legacy','over_budget':False} for part in split(joined,rule_revision=rule_revision)]
+            if casting:
+                pieces = list(casting.split(joined,buffer,source_ids,pieces))
             for piece in pieces:
                 part=piece['text']
                 if hold_tail and piece['boundary']=='incomplete':
@@ -296,6 +302,12 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                         utterances[-1]['sources']=list(dict.fromkeys(utterances[-1]['sources']+source_ids))
                     continue
                 utterance={'text':part,'sources':list(dict.fromkeys(source_ids)),'chapter':chapter,'language':'en','pause_samples':4320 if continuous else 7200}
+                if casting:
+                    utterance['cast'] = piece['cast']
+                    if piece.get('cast_seam'):
+                        utterance['cast_seam'] = True
+                        if not re.search(r'[.!?]["”’\')\]]*$',part):
+                            utterance['pause_samples'] = 960
                 if continuous:
                     utterance['delivery_boundary'] = piece['boundary']
                     if (quote_flow := quote_pairs.get(tuple(source_ids))) and part == ' '.join(joined.split()):
@@ -342,8 +354,10 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         labels = numbered.get(b.id,()) if b.id not in overrides else ()
         label_spans = [label.span(b.source) for label in labels]
         numbered_body = bool(labels) and b.role=='body'
+        reading_projection = {} if casting else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
-                                                      unified=unified_source,projected=projected_source,extra_spans=label_spans)
+                                                      unified=unified_source,projected=projected_source,extra_spans=label_spans,
+                                                      projection_audit=reading_projection)
         if numbered_body and any(label.start for label in labels):
             text = text.replace('\r','\n')
         table_fragments=[]
@@ -474,6 +488,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                          literals=() if projection and projection.slots else literals,typed=b.role!='code' and not explicit_reading)
         if projection:
             spoken,context_spans=projection.finish(spoken,abbreviation_audit,normalization_audit)
+        if casting and action=='speak':
+            casting.prepare(b,spoken,reading=prepared_text,audit=reading_projection)
         decisions.append({'block':b.id,'action':action,'reason':reason,'evidence':b.evidence,'rule':rule_revision,'destination':'source.html#'+b.id,'source':b.source,'spoken':spoken,'connector':connector,'section_policy':effective})
         if rule_revision in SOURCE_STRUCTURE:decisions[-1].update(chapter=block_chapter,chapter_occurrence=block_chapter_id or block_chapter)
         if label_spans and action=='speak':decisions[-1]['source_numbering']=label_spans
@@ -611,6 +627,11 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         from .performance import annotate
         annotate(result,doc,automatic_prose=automatic_prose,context_version=performance_context,
                  passages=source_passages,formula_blocks=formula_blocks)
+    if casting:
+        from .full_cast import annotate_performance
+        annotate_performance(result,doc)
+        result['schema_version'] = 2
+        result['full_cast'] = casting.report()
     if intake:=doc.metadata.get('intake'):
         source_fields = ('page','member','occurrence','frame','label','route','status',
                          'raw_OCR_reused','reason','location_id','sheet','slide','part')

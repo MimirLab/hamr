@@ -1553,7 +1553,7 @@ def supports_prose_direction(backend):
             or (platform,profile,revision,archive) in compatible_runtime_archives())
 
 
-def bind(plan, backend, voice, *, fallbacks=(), previous=None):
+def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
     """Freeze planned requests once a job has a pinned backend and narrator."""
     summary = plan.get('performance')
     if not summary or summary['bound'] or not backend or not voice:
@@ -1584,6 +1584,11 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None):
     candidates.sort(key=lambda item:'anchor' in item[1])
     active_ids=set()
     for unit,candidate in candidates:
+        selected_voice = (voices or {}).get(unit.get('cast',{}).get('speaker'),voice)
+        reference = key({'reference_sha256':selected_voice['reference_sha256'],'transcript':selected_voice['transcript']}) if (
+            selected_voice.get('reference_sha256') and selected_voice.get('transcript')) else None
+        pinned_direction = compatible_registry and reference is not None and supports_prose_direction(backend)
+        prose = pinned_direction and summary.get('automatic_scope') == 'prose'
         cid = candidate['id']
         schedule = candidate.get('frame_guidance')
         scheduled = schedule is not None
@@ -1633,7 +1638,7 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None):
                 if candidate.get('tuning'):
                     raise Error('speech_guidance','Stronger custom guidance requires serial generation.')
                 candidate={**candidate,'cfg_scale':1}
-            suffix=candidate.get('voice_suffixes',{}).get(voice.get('character'))
+            suffix=candidate.get('voice_suffixes',{}).get(selected_voice.get('character'))
             if suffix and (summary['mode']=='experimental' or directed):
                 candidate={**candidate,'instruction':candidate['instruction']+' '+suffix}
             unit['performance'] = candidate

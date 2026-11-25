@@ -163,7 +163,7 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         start=position;first_piece=len(pieces)
         paragraph = note_body and n is not node and n.name in ('p','li','dt','dd','pre','blockquote')
         if paragraph:mark_boundary(start)
-        if projected and (semantic:=projected.get(id(n))):
+        if projected and (semantic:=projected.get(id(n))) and semantic['kind']!='speech_owner':
             raw=semantic['source']
             pieces.append(raw);position+=len(raw)
             spans.append({**semantic,'source_start':start,'source_end':position})
@@ -180,6 +180,8 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         if end<=start:return
         if paragraph:mark_boundary(end)
         data={'source_start':start,'source_end':end}
+        if projected and (semantic:=projected.get(id(n))) and semantic['kind']=='speech_owner':
+            spans.append({**semantic,**data})
         if n.get('id'):spans.append({**data,'kind':'anchor','id':n['id']})
         if hidden(n):spans.append({**data,'kind':'hidden','disposition':'companion','evidence':'Explicit hidden attribute or inline visibility declaration'})
         if (note_body and n.get('role')=='doc-backlink') or (note_markup and id(n) in note_markup.backlinks):
@@ -281,7 +283,7 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
     return source,prepare(source,spans)
 
 
-def reading(block,note_policy='after_paragraph', *, with_spans=False, extra_spans=()):
+def reading(block,note_policy='after_paragraph', *, with_spans=False, extra_spans=(), projection_audit=None):
     """Project bound roles without guessing at ambiguous presentation."""
     source=block.source;edits=[];spans=[*block.locator.get('inline_semantics',()),*extra_spans]
     layout_edits=set()
@@ -333,13 +335,27 @@ def reading(block,note_policy='after_paragraph', *, with_spans=False, extra_span
             before=sum(len(value)-(y-x) for x,y,value in selected if y<=a)
             after=sum(len(value)-(y-x) for x,y,value in selected if y<=b)
             protected.append((a+before,b+after))
+    if projection_audit is not None:
+        narration=[]
+        shift=0
+        for a,b,value in selected:
+            if value and any(span['kind'] in ('note_reference','generated_label','object_label')
+                             and a<=span['source_start'] and span['source_end']<=b for span in spans):
+                narration.append((a+shift,a+shift+len(value)))
+            shift+=len(value)-(b-a)
+        projection_audit.update(edits=list(selected),narration=narration)
     for a,b,value in reversed(selected):source=source[:a]+value+source[b:]
+    before_notes=source
     notes={link['href']:link for link in block.links if link.get('kind')=='note' and any(s['source_start']==link.get('source_start') for s in references)}
     if note_policy=='after_paragraph':
         for note in notes.values():
             if not note.get('reference_only'):
                 source+=' Note. '+note.get('reading',note['text'])+' End note.'
     elif note_policy=='companion' and notes:source+=' A note is available in the companion.'
+    if projection_audit is not None and source!=before_notes:
+        suffix=source[len(before_notes):]
+        projection_audit['edits'].append((len(block.source),len(block.source),suffix))
+        projection_audit['narration'].append((len(before_notes),len(source)))
     return (source,protected) if with_spans else source
 
 

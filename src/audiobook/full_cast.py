@@ -1,0 +1,284 @@
+"""Source-owned characters and request boundaries for a book's cast."""
+
+import re
+
+from .core import Error, digest, key, loadjson
+from .source_projection import SpanProjection
+
+
+REVISION = 'full-cast-1'
+NARRATOR = 'narrator'
+
+
+def effective_voice(job, unit):
+    """Use the immutable job binding at every synthesis and checking entry point."""
+    if 'cast' not in unit:
+        return job.get('voice')
+    speaker = unit['cast']['speaker']
+    if speaker == NARRATOR:
+        return job['voice']
+    try:
+        return job['cast_voices'][speaker]
+    except KeyError as error:
+        raise Error('cast_voice_missing', f'The saved cast has no voice for {speaker} at {unit["id"]}.',
+                    'Restore the pinned reference or apply a cast assignment with hamr repair.') from error
+
+
+def voice_identity(voice):
+    """The conditioning bytes and transcript determine acoustically reusable audio."""
+    if voice is None:
+        return None
+    return {'reference_sha256':voice['reference_sha256'], 'transcript':voice['transcript']}
+
+
+def bind(store, job):
+    """Pin references once while retaining earlier bindings across resume."""
+    from .cast import resolve_voice
+
+    cast = job['plan'].get('full_cast')
+    if not cast:
+        return
+    bindings = job.setdefault('cast_voices', {})
+    selected = job.setdefault('cast_voice_selections', {})
+    for role in cast['roles']:
+        identifier, voice = role['id'], role.get('voice')
+        if identifier == NARRATOR or voice is None:
+            continue
+        if identifier not in bindings or selected.get(identifier) != voice:
+            bindings[identifier] = resolve_voice(store, voice)
+            selected[identifier] = voice
+
+
+class Analysis:
+    def __init__(self, document, config):
+        if config is True:
+            config = {}
+        if not isinstance(config, dict):
+            raise Error('cast_policy', 'Full-cast settings must be a JSON object.')
+        if config.get('source_sha256', document.source_sha256) != document.source_sha256:
+            raise Error('cast_source_changed', 'The cast file belongs to different source bytes.')
+        self.document = document
+        self.config = config
+        self.roles = {NARRATOR:{'id':NARRATOR, 'label':'Narrator', 'voice':None}}
+        self.roles.update({role['id']:dict(role) for role in document.metadata.get('authored_speakers', [])})
+        self.manual = {}
+        self.fallbacks = []
+        self.projected = {}
+        from .performance import CONTEXT_VERSION, RULES_FILE, attribution_rules
+        self.performance_registry = loadjson(RULES_FILE)
+        self.reporting_rules = attribution_rules(self.performance_registry,CONTEXT_VERSION,{})
+        self.blocks = {block.id:block for block in document.blocks}
+        supplied = config.get('roles', {})
+        if not isinstance(supplied, dict):
+            raise Error('cast_roles', 'Cast roles must map role IDs to voice or role settings.')
+        for identifier, settings in supplied.items():
+            if isinstance(settings, str):
+                settings = {'voice':settings}
+            if not isinstance(identifier, str) or not identifier or not isinstance(settings, dict):
+                raise Error('cast_roles', 'Each role needs a nonempty ID and settings object.')
+            if settings.keys() - {'label','voice','brief'}:
+                raise Error('cast_roles', f'Unknown role settings for {identifier}.')
+            role = self.roles.setdefault(identifier, {'id':identifier, 'label':identifier})
+            for field, value in settings.items():
+                if not isinstance(value, str) or not value.strip():
+                    raise Error('cast_roles', f'{identifier} needs nonempty text for {field}.')
+                role[field] = value
+        spans = config.get('spans', [])
+        if not isinstance(spans, list):
+            raise Error('cast_spans', 'Manual cast spans must be a JSON array.')
+        for span in spans:
+            self.add_manual(span)
+        from .cast import characters
+
+        palette = config.get('palette')
+        if palette is None:
+            palette = ['cast:' + row['id'] for row in characters()]
+        if not isinstance(palette, list) or not palette or not all(isinstance(v, str) and v for v in palette):
+            raise Error('cast_palette', 'Supply a nonempty array of saved or built-in voice IDs.')
+        palette = sorted(set(palette))
+        for index, identifier in enumerate(sorted(set(self.roles) - {NARRATOR})):
+            self.roles[identifier].setdefault('voice', palette[index % len(palette)])
+
+    def add_manual(self, span):
+        if not isinstance(span, dict):
+            raise Error('cast_spans', 'Each manual cast span must be an object.')
+        block = self.blocks.get(span.get('block'))
+        if block is None:
+            raise Error('cast_span_source', 'A manual cast span names an unknown source block.')
+        start, end = span.get('start'), span.get('end')
+        if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(block.source):
+            raise Error('cast_span_range', f'A cast span has invalid bounds in {block.id}.')
+        if span.get('expected_source_sha256') != digest(block.source[start:end].encode()):
+            raise Error('cast_span_changed', f'The exact cast text has changed in {block.id}.')
+        speaker = span.get('speaker')
+        if speaker not in self.roles or not isinstance(span.get('reason'), str) or not span['reason'].strip():
+            raise Error('cast_span_role', 'A manual cast span needs a declared speaker and a reason.')
+        existing = self.manual.setdefault(block.id, [])
+        if any(start < other['end'] and other['start'] < end for other in existing):
+            raise Error('cast_span_overlap', f'Manual cast spans overlap in {block.id}.')
+        existing.append({'start':start, 'end':end, 'speaker':speaker, 'basis':'manual', 'reason':span['reason']})
+
+    def prepare(self, block, spoken, *, reading=None, audit=None):
+        """Project ownership after all source and pronunciation changes finish."""
+        spans = self.known_attribution(block)
+        if owner := block.locator.get('speech_owner'):
+            spans.append({'start':0, 'end':len(block.source), **owner})
+        for span in block.locator.get('inline_semantics', []):
+            if span['kind'] == 'speech_owner':
+                spans.append({**span, 'start':span['source_start'], 'end':span['source_end']})
+        spans.extend(self.manual.get(block.id, []))
+        reading = block.source if reading is None else reading
+        semantic = SpanProjection(block.source, reading, edits=audit['edits'] if audit and 'edits' in audit else None)
+        projection = SpanProjection(reading, spoken)
+        boundaries = {0, len(spoken)}
+        projected = []
+        for span in spans:
+            speaker = span.get('speaker', NARRATOR)
+            if speaker not in self.roles:
+                speaker = NARRATOR
+            semantic_target = semantic.span(span['start'], span['end'])
+            target = projection.span(*semantic_target) if semantic_target else None
+            hidden = [item for item in block.locator.get('inline_semantics',[]) if item['kind']=='hidden']
+            if any(item['source_start']<=span['start'] and span['end']<=item['source_end'] for item in hidden):
+                continue
+            if target is None:
+                self.fallbacks.append({'block':block.id, 'reason':'The source speaker boundary cannot be projected through the completed reading.',
+                                       'source_start':span['start'], 'source_end':span['end']})
+                # A partial attribution could steal a neighbor's words.
+                self.projected[block.id] = []
+                return
+            start, end = target
+            boundaries.update((start, end))
+            projected.append({'start':start, 'end':end, 'speaker':speaker, 'basis':span.get('basis', 'authored'),
+                              'delivery':span.get('delivery'),
+                              'source':{'block':block.id, 'start':span['start'], 'end':span['end'],
+                                        'sha256':digest(block.source[span['start']:span['end']].encode())}})
+        for start,end in (audit or {}).get('narration',[]):
+            if target:=projection.span(start,end):
+                first,last=target
+                boundaries.update((first,last))
+                projected.append({'start':first,'end':last,'speaker':NARRATOR,'basis':'source_companion',
+                                  'source':{'block':block.id,'start':0,'end':len(block.source),
+                                            'sha256':digest(block.source.encode())}})
+        rows = []
+        ordered = sorted(boundaries)
+        for start, end in zip(ordered, ordered[1:]):
+            owner = next((span for span in reversed(projected) if span['start'] <= start and end <= span['end']), None)
+            rows.append({'start':start, 'end':end, 'speaker':owner['speaker'] if owner else NARRATOR,
+                         'evidence':[owner['source']] if owner else [], 'basis':owner['basis'] if owner else 'narration',
+                         'delivery':owner.get('delivery') if owner else None})
+        self.projected[block.id] = rows
+
+    def known_attribution(self, block):
+        """Reuse the narration grammar for explicit references to known roles."""
+        from .performance import CONTEXT_VERSION, attribution_actor, dialogue_attribution
+
+        if block.role!='body':
+            return []
+        recipes, cue_pattern, postposed = self.reporting_rules
+        match = dialogue_attribution(block.source,cue_pattern,postposed,actor=attribution_actor(CONTEXT_VERSION),
+                                     allow_colon=True,context_version=CONTEXT_VERSION)
+        if match is None:
+            return []
+        actor = match['actor'].casefold()
+        candidates = [role['id'] for role in self.roles.values() if actor in {
+            name.casefold() for name in [role['label'],*role.get('aliases',[])]}]
+        if len(candidates) != 1:
+            return []
+        return [{'start':match.start(field),'end':match.end(field),'speaker':candidates[0],
+                 'basis':'explicit_reporting_clause','delivery':recipes.get(match['verb'])}
+                for field in ('quote','continuation')
+                if match.groupdict().get(field)]
+
+    def split(self, joined, fragments, source_ids, pieces):
+        """Walk all planned tokens once so repeated dialogue retains its occurrence."""
+        ranges = []
+        offset = 0
+        for fragment, block in zip(fragments, source_ids):
+            for span in self.projected.get(block, []):
+                ranges.append({**span, 'start':span['start'] + offset, 'end':span['end'] + offset})
+            offset += len(fragment) + 1
+        source_words = list(re.finditer(r'\S+', joined))
+        cursor = 0
+        for piece in pieces:
+            text = piece['text']
+            words = list(re.finditer(r'\S+', text))
+            expected = source_words[cursor:cursor + len(words)]
+            cursor += len(words)
+            if [m[0] for m in words] != [m[0] for m in expected]:
+                raise Error('cast_reading_changed', 'A prepared passage changed its word order while projecting the cast.')
+            source = joined[expected[0].start():expected[-1].end()] if expected else ''
+            projection = SpanProjection(source, text)
+            scoped = []
+            boundaries = {0, len(text)}
+            first = expected[0].start() if expected else 0
+            last = expected[-1].end() if expected else 0
+            for span in ranges:
+                start, end = max(first, span['start']), min(last, span['end'])
+                if start >= end:
+                    continue
+                mapped = projection.span(start - first, end - first)
+                if mapped is None:
+                    raise Error('cast_reading_changed', 'A cast boundary no longer matches the prepared passage.')
+                start, end = mapped
+                scoped.append({**span, 'start':start, 'end':end})
+                boundaries.update((start, end))
+            runs = []
+            ordered = sorted(boundaries)
+            for start, end in zip(ordered, ordered[1:]):
+                owner = next((span for span in scoped if span['start'] <= start and end <= span['end']), None)
+                speaker = owner['speaker'] if owner else NARRATOR
+                delivery = owner.get('delivery') if owner else None
+                if runs and (runs[-1]['speaker'],runs[-1]['delivery']) == (speaker,delivery):
+                    runs[-1]['end'] = end
+                    runs[-1]['evidence'].extend(owner['evidence'] if owner else [])
+                else:
+                    runs.append({'start':start, 'end':end, 'speaker':speaker, 'delivery':delivery,
+                                 'evidence':list(owner['evidence']) if owner else []})
+            emitted = []
+            for run in runs:
+                spoken = text[run['start']:run['end']].strip()
+                if not spoken:
+                    continue
+                speaker = run['speaker']
+                cast = {'speaker':speaker, 'label':self.roles[speaker]['label'], 'evidence':run['evidence']}
+                if run['delivery']:
+                    cast['delivery'] = run['delivery']
+                cast['occurrence'] = key([source_ids, first + run['start'], last, speaker])[:24]
+                emitted.append({**piece, 'text':spoken, 'cast':cast, 'cast_seam':len(runs) > 1})
+            if ''.join(''.join(row['text'].split()) for row in emitted) != ''.join(text.split()):
+                raise Error('cast_coverage', 'Cast projection did not preserve every prepared word.')
+            yield from emitted
+
+    def report(self):
+        return {'schema_version':1, 'revision':REVISION,
+                'source_sha256':self.document.source_sha256,
+                'roles':[self.roles[role] for role in sorted(self.roles)], 'fallbacks':self.fallbacks}
+
+
+def annotate_performance(plan, document):
+    """Keep an authored direction with the quote's actor after a cast split."""
+    from .performance import RULES_FILE, candidate_id, performance_preferences
+
+    if plan['policy'].get('performance','auto')=='off':
+        return
+    disabled, preference = performance_preferences(plan['policy'].get('document',{}),{b.id for b in document.blocks})
+    if preference=='off':
+        return
+    registry = loadjson(RULES_FILE)
+    for unit in plan['utterances']:
+        cast = unit['cast']
+        recipe = cast.get('delivery')
+        if (recipe is None or cast['speaker']==NARRATOR or 'performance_candidate' in unit
+                or any(block in disabled for block in unit['sources'])):
+            continue
+        candidate = {'recipe':recipe,'speech':unit['text'],'synthesis':unit['text'],
+                     'instruction':registry['directions'][recipe]['instruction'],'cfg_scale':1,
+                     'source':{'parts':cast['evidence']},
+                     'evidence':[{'kind':'direct_attribution','form':'cast_owned_quote',
+                                  'speaker':cast['speaker'],'source_spans':cast['evidence']}],
+                     'contextual':True,'neutral':unit['text'],'registry_sha256':key(registry),
+                     'revision':registry['schema_version']}
+        candidate['id'] = candidate_id(document.source_sha256,candidate)
+        unit['performance_candidate'] = candidate
+        plan['performance']['candidates'] += 1

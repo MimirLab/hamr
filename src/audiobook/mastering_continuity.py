@@ -57,6 +57,7 @@ def valid_edges(reading, samples):
 
 def _comparable(left, right):
     return (left['protection'] is None and right['protection'] is None
+            and left.get('voice_identity') == right.get('voice_identity')
             and (left['chapter'], left['scene']) == (right['chapter'], right['scene']))
 
 
