@@ -43,7 +43,17 @@ Natural mastering calibrates the actors' ordinary speech to a shared baseline, t
 
 To remaster an existing book without generating new speech, run `hamr repair JOB --mastering natural`, then `hamr resume JOB --no-synthesis`. The previous edition remains available. `--mastering off` bypasses mastering when you want the original levels.
 
-To choose the actors yourself, queue the book and export its cast:
+To choose the actors yourself, queue the book and open its cast editor:
+
+```sh
+hamr queue 'My book.epub' --full-cast \
+  --voice cast:the-stanley-parable-narrator --output ~/Audiobooks
+hamr cast review JOB --serve
+```
+
+Replace `JOB` with the printed job ID and open the local link in a browser. Filter by chapter or speaker, read the evidence, and listen to saved recordings when they are available. Change a role's actor, name or brief, reassign an exact line, or give one occurrence a separate role. **Preview change** lists the affected passages and speech requests. **Apply change** saves a new revision. Run `hamr resume JOB` when you're ready to render. Cast evidence may include plot spoilers.
+
+You can also export the cast and edit it as JSON:
 
 ```sh
 hamr queue 'My book.epub' --full-cast \
@@ -53,7 +63,7 @@ hamr cast dossier JOB
 hamr cast export JOB --output cast.json
 ```
 
-Replace `JOB` with the printed job ID. In `cast.json`, change a role's `voice` to an included ID such as `cast:garak`, a saved custom voice, or `narrator`. You can also edit its display `label` and `brief`. Keep the role IDs and source checksum. Export prints the exact revision-checked repair command to apply the file; run that command after editing, then `hamr resume JOB`.
+In `cast.json`, change a role's `voice` to an included ID such as `cast:garak`, a saved custom voice, or `narrator`. You can also edit its display `label` and `brief`. Keep the role IDs and source checksum. Export prints the exact revision-checked repair command. Run that command after editing, then `hamr resume JOB`.
 
 Use `hamr cast dossier JOB --role 'Mara Reed'` to see which lines and voice descriptions support the casting. Hamr shows a suggested voice brief, adjacent exchanges, and preview commands for passages in the saved selection. The dossier follows planned speaking assignments across the whole book, including chapters outside the current render. It keeps differing descriptions and their sources available so you can direct the change in delivery. Copy or adapt the suggestion into the role’s `brief` in the exported cast file. Use `--json` for the exact wording, source offsets and checksums.
 

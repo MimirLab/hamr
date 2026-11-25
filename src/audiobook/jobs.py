@@ -866,15 +866,21 @@ def automatic_take_selections(job):
                 or 'seed' not in entry and (automatic_only or entry.get('revision')==job['revision']))}
 
 
-def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None):
+def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None,cast_preview=False,expected_cast_preview=None):
     with store.lock():
         from .core import check_revision
         j=store.get(jid)
         check_revision(j,expect_revision)
+        if cast_preview or expected_cast_preview is not None:
+            from copy import deepcopy
+            cast_before=deepcopy(j)
         doc=document(j); aliases=dict(j['plan']['aliases'])
         old_plan=j['plan']['plan_sha256'];old_voice=j['voice'];old_output=final_path(j)
         pinned_directions={u['performance_candidate']['id']:u for u in j['plan']['utterances']
                            if 'performance_state' in u}
+        prior_cast_references = ({cid:full_cast.voice_identity(full_cast.effective_voice(j,u))
+                                  for cid,u in pinned_directions.items()}
+                                 if cast_policy is not None else {})
         takes=j.get('retakes',{});rebased_takes={};rebased_automatic={}
         legacy_units = [u for u in j['plan']['utterances'] if 'cast' in u and 'reading_parts' not in u['cast']]
         legacy_keys = {u['id']:take_selection(u) for u in legacy_units}
@@ -1029,8 +1035,14 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                                    context_reviewer=context_reviewer,automatic_prose=automatic_prose,
                                                    delivery_context=delivery_context)
             full_cast.bind(store,j,preserve_choices=cast_policy is None)
+            if cast_policy is not None and voice is None and not upgrade_rules:
+                candidates = {u['performance_candidate']['id']:u for u in j['plan']['utterances']
+                              if 'performance_candidate' in u}
+                pinned_directions = {cid:u for cid,u in pinned_directions.items()
+                    if cid in candidates and prior_cast_references[cid] ==
+                    full_cast.voice_identity(full_cast.effective_voice(j,candidates[cid]))}
             performance.bind(j['plan'],j['backend'],j['voice'],fallbacks=j.get('performance_fallbacks',()),
-                             previous=pinned_directions if performance_mode is None and not (upgrade_rules or voice or cast_policy is not None) else None,
+                             previous=pinned_directions if performance_mode is None and not (upgrade_rules or voice) else None,
                              voices=j.get('cast_voices'))
             if legacy_units and (takes or legacy_target or j.get('automatic_retakes')):
                 from .source_rebase import conflict
@@ -1078,6 +1090,14 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             raise Error('planned_reading_repair','This passage has a reported planned reading problem.',
                         'Apply a verified reading correction before generating another take.\n'
                         + command(store.root,'show',jid,'--content'))
+        if cast_preview or expected_cast_preview is not None:
+            from .cast_review import changes
+            checked = changes(cast_before,j,cast_policy)
+            if cast_preview:
+                return checked
+            if checked['preview_sha256']!=expected_cast_preview:
+                raise Error('cast_preview_changed','The cast or its speech requests changed after this preview.',
+                            'Reload the saved cast and preview your change again.')
         j['revision']+=1; j['status']='queued'; j['error']=None
         j.pop('metadata_repackage',None)
         if previous and mastering_mode is None and old_plan==j['plan']['plan_sha256'] and old_voice==j['voice']:

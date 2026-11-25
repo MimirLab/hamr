@@ -1,53 +1,14 @@
 """Serve one saved job's review over loopback until the operator closes it."""
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import json
 import re
-import secrets
 
-from . import qa, speech_review
-from .core import Error, Store, dumps
+from . import local_review, qa, speech_review
+from .core import Error
 
 
 def server(store, jid):
     store.get(jid)
-    root = store.root
-    prefix = '/' + secrets.token_urlsafe(24) + '/'
-
-    class ReviewRequest(BaseHTTPRequestHandler):
-        def handle(self):
-            self.connection.settimeout(10)
-            self.store = Store(root)
-            try:
-                super().handle()
-            finally:
-                self.store.db.close()
-
-        def log_message(self, *args):
-            pass
-
-        def reply(self, status, data, media='application/json; charset=utf-8', **headers):
-            self.send_response(status)
-            self.send_header('Content-Type', media)
-            self.send_header('Content-Length', str(len(data)))
-            self.send_header('Cache-Control', 'no-store')
-            self.send_header('X-Content-Type-Options', 'nosniff')
-            self.send_header('Referrer-Policy', 'no-referrer')
-            self.send_header('Content-Security-Policy',
-                             "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-            for name, value in headers.items():
-                self.send_header(name, value)
-            self.end_headers()
-            self.wfile.write(data)
-
-        def json(self, status, value):
-            self.reply(status, dumps(value).encode('utf-8'))
-
-        def route(self):
-            if self.headers.get('Host') != self.server.address or not self.path.startswith(prefix):
-                raise Error('review_address', 'Open the loopback URL printed by Hamr.')
-            return self.path[len(prefix):]
-
+    class ReviewRequest(local_review.Request):
         def do_GET(self):
             try:
                 route = self.route()
@@ -80,14 +41,9 @@ def server(store, jid):
 
         def do_POST(self):
             try:
-                if self.route() != 'decision' or self.headers.get('Origin') != 'http://' + self.server.address:
+                if self.route() != 'decision':
                     raise Error('review_origin', 'Submit decisions from this job’s review page.')
-                n = int(self.headers.get('Content-Length', '0'))
-                if not 0 < n <= 8192 or self.headers.get_content_type() != 'application/json':
-                    raise ValueError
-                data = json.loads(self.rfile.read(n))
-                if not isinstance(data, dict):
-                    raise ValueError
+                data = self.read_json()
                 fields = ('action', 'utterance', 'reason', 'clip_key', 'pcm_sha256')
                 if any(not isinstance(data.get(field), str) for field in fields) or type(data.get('revision')) is not int:
                     raise ValueError
@@ -106,23 +62,8 @@ def server(store, jid):
             except Error as exc:
                 self.json(409, {'error': str(exc), 'action': exc.action})
 
-    class ReviewServer(ThreadingHTTPServer):
-        def handle_error(self, request, address):
-            # Browser cancellation of an audio request is routine.
-            import sys
-            if not isinstance(sys.exception(), (BrokenPipeError, ConnectionResetError)):
-                super().handle_error(request, address)
-
-    httpd = ReviewServer(('127.0.0.1', 0), ReviewRequest)
-    httpd.address = f'127.0.0.1:{httpd.server_port}'
-    return httpd, 'http://' + httpd.address + prefix
+    return local_review.server(store,ReviewRequest)
 
 
 def serve(store, jid):
-    httpd, url = server(store, jid)
-    with httpd:
-        print(f'Open this local review in your browser:\n{url}\nPress Ctrl-C to close it.', flush=True)
-        try:
-            httpd.serve_forever()
-        except KeyboardInterrupt:
-            pass
+    local_review.serve(*server(store,jid))

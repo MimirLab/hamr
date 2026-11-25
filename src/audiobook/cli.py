@@ -338,6 +338,13 @@ def parser():
     z.add_argument('job')
     z.add_argument('--output',type=Path,help='Write a new cast file; omit to print the JSON recipe')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('review',help='Review and edit a saved cast')
+    z.add_argument('job')
+    modes=z.add_mutually_exclusive_group()
+    modes.add_argument('--serve',action='store_true',help='Open a local browser review')
+    modes.add_argument('--edit',type=Path,help='Preview a revision-bound JSON edit')
+    z.add_argument('--apply',action='store_true',help='Apply the previously previewed JSON edit')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     sub('completion','Print shell completion').add_argument('shell',choices=('bash','zsh','fish'))
     from .operator_cli import add_commands
     add_commands(subs)
@@ -633,7 +640,24 @@ def dispatch(argv=None):
             if 'full_cast' not in j['plan']:
                 raise Error('cast_required','This book uses a single narrator.',
                             'Use --full-cast for a new book or repair --cast-file FILE for this job.')
-            if a.cast_command=='dossier':
+            if a.cast_command=='review':
+                from . import cast_review
+                if a.apply and not a.edit:
+                    raise Error('cast_operation','Use --edit FILE with --apply.')
+                if a.serve:
+                    from .cast_review_server import serve
+                    serve(s,j['id'])
+                elif a.edit:
+                    value=loadjson(a.edit)
+                    if not isinstance(value,dict):
+                        raise Error('cast_operation','Supply a JSON object with revision and operation.')
+                    args=s,j['id'],value.get('revision'),value.get('operation')
+                    result=(cast_review.apply(*args,value.get('preview_sha256')) if a.apply
+                            else cast_review.preview(*args))
+                    emit(result,True)
+                else:
+                    emit(cast_review.snapshot(s,j),True)
+            elif a.cast_command=='dossier':
                 from .cast_dossier import inspect as dossier
                 result = dossier(j,a.role,lambda uid:command(s.root,'preview',j['id'],'--utterance',uid,'--play'))
                 if jm:

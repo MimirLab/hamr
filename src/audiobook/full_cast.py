@@ -10,6 +10,14 @@ REVISION = 'full-cast-3'
 NARRATOR = 'narrator'
 
 
+def authored_ownership(source, locator):
+    if owner := locator.get('speech_owner'):
+        yield {'start':0,'end':len(source),**owner}
+    for span in locator.get('inline_semantics',[]):
+        if span['kind']=='speech_owner':
+            yield {**span,'start':span['source_start'],'end':span['source_end']}
+
+
 def effective_voice(job, unit):
     """Use the immutable job binding at every synthesis and checking entry point."""
     if 'cast' not in unit:
@@ -154,13 +162,8 @@ class Analysis:
 
     def prepare(self, block, spoken, *, reading=None, audit=None):
         """Project ownership after all source and pronunciation changes finish."""
-        spans = [*self.discovery['spans'].get(block.id,[]),*self.known_attribution(block)]
-        if owner := block.locator.get('speech_owner'):
-            spans.append({'start':0, 'end':len(block.source), **owner})
-        for span in block.locator.get('inline_semantics', []):
-            if span['kind'] == 'speech_owner':
-                spans.append({**span, 'start':span['source_start'], 'end':span['source_end']})
-        spans.extend(self.manual.get(block.id, []))
+        spans = [*self.discovery['spans'].get(block.id,[]),*self.known_attribution(block),
+                 *authored_ownership(block.source,block.locator),*self.manual.get(block.id,[])]
         reading = block.source if reading is None else reading
         semantic = SpanProjection(block.source, reading, edits=audit['edits'] if audit and 'edits' in audit else None)
         projection = SpanProjection(reading, spoken)
