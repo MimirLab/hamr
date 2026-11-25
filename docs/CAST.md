@@ -35,7 +35,7 @@ hamr open 'My book.epub' --full-cast \
   --voice cast:the-stanley-parable-narrator --output ~/Audiobooks
 ```
 
-Full-cast planning reads the whole source before selecting chapters. It preserves authored speaker ownership and recognizes explicit reporting subjects in prose. Reporting words stay with the narrator, including the tag between two parts of a whispered quotation. Pauses distinguish names, reporting clauses, dialogue, narration and chapter breaks, counting quiet already present in a recording.
+Full-cast planning reads the whole source before selecting chapters. It preserves authored speaker ownership and recognizes reporting subjects in prose. For some untagged replies and pronouns it compares nearby speakers, action beats and names used in direct address. `hamr cast inspect JOB --json` includes the ranked cues for inferred speakers. When the evidence cannot support a speaker, the narrator reads the passage. Reporting words stay with the narrator, including the tag between two parts of a whispered quotation. Pauses distinguish names, reporting clauses, dialogue, narration and chapter breaks, counting quiet already present in a recording.
 
 Natural mastering calibrates the actors' ordinary speech to a shared baseline, then regulates authored quiet or forceful delivery relative to it. It handles roles with only one or two lines and reports when a role's ordinary level must be estimated. Adjustments preserve words, acting and timing; verified mixed dialogue/reporting scopes are controlled separately. The report records voice calibration, delivery gain, constraints and final decoded levels. Original recordings stay available.
 

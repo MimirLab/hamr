@@ -322,6 +322,24 @@ def test_two_speakers_in_one_paragraph_use_separate_reporting_mentions():
     assert ' '.join(u['text'] for u in result['utterances'])==source
 
 
+def test_local_context_routes_reply_and_pronoun_but_resets_at_the_scene_break(tmp_path):
+    source = tmp_path / 'turns.txt'
+    source.write_text('“Which tunnel?” Ada had asked.\n\n“Use the left,” Ben was saying.\n\n'
+                      '“Is it dry?”\n\n“Yes,” Ben answered grimly.\n\n'
+                      'Ada raised the lantern. “Keep close,” she whispered.\n\n'
+                      '* * *\n\n“Is anyone there?”')
+    result = plan(inspect_source(source),{'full_cast':{}})
+    cast = result['full_cast']
+    roles = {r['id']:r['label'] for r in cast['roles']}
+    reply, pronoun, isolated = cast['quotation_fragments'][2],cast['quotation_fragments'][-2],cast['quotation_fragments'][-1]
+    assert roles[reply['speaker']] == roles[pronoun['speaker']] == 'Ada'
+    assert {'before','after'} == {e['side'] for e in reply['candidates'][0]['evidence'] if e['kind']=='alternating_turn'}
+    assert pronoun['surface_label']=='she' and pronoun['delivery']=='whisper'
+    assert isolated['speaker'] is None
+    assert any('she whispered' in u['text'] and u['cast']['speaker']=='narrator' for u in result['utterances'])
+    assert any(u['text']=='“Keep close,”' and u['cast']['delivery']=='whisper' for u in result['utterances'])
+
+
 def test_continuing_dialogue_crosses_real_text_paragraphs_before_chapter_selection(tmp_path):
     path=tmp_path/'conversation.txt'
     path.write_text('Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.')

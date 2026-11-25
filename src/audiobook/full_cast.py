@@ -331,6 +331,7 @@ class Analysis:
 
     def report(self):
         return {'schema_version':2, 'revision':REVISION,
+                'context_revision':self.discovery['context_revision'],
                 'source_sha256':self.document.source_sha256,
                 'roles':[self.roles[role] for role in sorted(self.roles)], 'fallbacks':self.fallbacks,
                 'mentions':self.discovery['mentions'],'unresolved':self.discovery['unresolved'],

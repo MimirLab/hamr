@@ -22,6 +22,13 @@ def test_nested_reenactment_retains_the_outer_turn_and_its_parent_relationship()
     assert parent.depth==0 and child.depth==1 and child.parent_start==parent.start
 
 
+def test_open_quote_inside_a_nested_single_does_not_close_its_parent():
+    source = '''"Mira said 'I heard "go" twice,' then went home," Ben said.'''
+    edges = quotations(source).quotations
+    assert [q.depth for q in edges] == [0,1,2]
+    assert outer(source) == [source.removesuffix(' Ben said.')]
+
+
 def test_continuing_curly_paragraphs_share_one_source_turn():
     source = 'Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.'
     scan = quotations(source)
@@ -34,6 +41,16 @@ def test_continuing_curly_paragraphs_share_one_source_turn():
 def test_apostrophes_in_words_and_measurement_marks_do_not_open_dialogue():
     source = 'She couldn’t move the 12" pipe. O\'Brien said, "Don\'t touch it."'
     assert outer(source)==['"Don\'t touch it."']
+    assert not quotations(source).unresolved
+
+
+def test_dialect_apostrophes_do_not_swallow_later_double_quotes():
+    source = '''"You 're early," Francis said.
+
+"'Twas the rain," Ada replied.
+
+"I got wet too."'''
+    assert outer(source)==['"You \'re early,"', '"\'Twas the rain,"', '"I got wet too."']
     assert not quotations(source).unresolved
 
 

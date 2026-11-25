@@ -87,7 +87,7 @@ e6ff67e457854bb6 · ready · Ravens in Winter
 
 ### A voice for each character
 
-Use `--full-cast` to give recognized speaking roles individual voices while keeping a narrator for the prose. Hamr preserves authored speaker ownership, follows explicit reporting subjects, and keeps a whispered quotation's reporting words with the narrator. Inspect the cast, choose included or saved voices, and repair one role while reusing the other recordings. [Cast a book](docs/CAST.md#a-cast-inside-one-book)
+Use `--full-cast` to give speaking roles individual voices while keeping a narrator for the prose. Hamr follows authored speaker labels, reporting tags, and nearby dialogue cues, and keeps a whispered quotation's reporting words with the narrator. Inspect the cast, choose included or saved voices, and repair one role while reusing the other recordings. [Cast a book](docs/CAST.md#a-cast-inside-one-book)
 
 ### Scans and archives
 

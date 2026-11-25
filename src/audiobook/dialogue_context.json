@@ -1,0 +1,18 @@
+{
+  "revision": 1,
+  "nearby_characters": 360,
+  "turn_window": 4,
+  "minimum_score": 4,
+  "weights": {
+    "speaking_action": 10,
+    "adjacent_action": 5,
+    "local_reporting_subject": 6,
+    "local_reported_turn": 3,
+    "nearby_name": 2,
+    "alternating_turn": 3,
+    "addressed_reply": 7,
+    "continued_after_report": 6
+  },
+  "action_verbs": ["bowed", "closed", "drew", "frowned", "glanced", "grinned", "hesitated", "leaned", "looked", "lowered", "nodded", "opened", "paused", "raised", "rose", "shook", "shrugged", "sighed", "smiled", "stepped", "stopped", "turned", "waited"],
+  "speaking_actions": ["broke in", "went on", "began", "spoke", "took up the conversation"]
+}

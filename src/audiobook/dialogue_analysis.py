@@ -7,11 +7,22 @@ from .core import key
 
 
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
+SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
 
 
 def source_turn_id(source_sha256, parts):
     """An original occurrence keeps its identity when readings are normalized."""
     return key([source_sha256,parts])[:24]
+
+
+def visible_source(block):
+    """Exclude hidden spans from attribution while retaining native offsets."""
+    text = block.source
+    for span in block.locator.get('inline_semantics',[]):
+        if span['kind']=='hidden':
+            start,end = span['source_start'],span['source_end']
+            text = text[:start]+re.sub(r'[^\r\n]',' ',text[start:end])+text[end:]
+    return text
 
 
 @dataclass(frozen=True)
@@ -52,7 +63,19 @@ def quotations(text):
             continue
         before = text[position-1] if position else ''
         after = text[position+1] if position+1 < len(text) else ''
-        if character in ("'", '’') and before.isalnum() and after.isalnum():
+        if character in ("'", '’'):
+            if before.isalnum() and after.isalnum():
+                continue
+            if character == "'" and before.isspace() and SPACED_CONTRACTION.match(text, position+1):
+                continue
+        # A dialect apostrophe may have looked like a nested single quote.
+        # Close its enclosing double quotation at the real printed delimiter.
+        if (len(stack) >= 2 and stack[-1]['opening'] in ("'", '‘') and not after.isalnum()
+                and character in ('"', '”') and character == stack[-2]['closing']):
+            stack.pop()
+        if (stack and at_line_start and character == stack[-1]['opening']
+                and (character not in ('"', "'") or after and not after.isspace())):
+            stack[-1]['continued_at'].append(position)
             continue
         closes = bool(stack and character == stack[-1]['closing'])
         mixed = False
@@ -73,9 +96,6 @@ def quotations(text):
         if character in ('"', "'") and (before.isalnum() or before in ('′', '″')):
             # Word apostrophes and measurement marks do not open speech.
             continue
-        if stack and at_line_start and character == stack[-1]['opening'] and character not in ('"', "'"):
-            stack[-1]['continued_at'].append(position)
-            continue
         stack.append({'opening':character, 'closing':DELIMITERS[character], 'start':position,
                       'continued_at':[]})
     result.quotations.sort(key=lambda quote:(quote.start, -quote.end))
@@ -86,9 +106,19 @@ def quotations(text):
 
 def direct_evidence(text, quotes, cue_pattern, actor_pattern):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
-    before = re.compile(r'(?<!\w)(?P<actor>'+actor_pattern+r')\s+(?P<verb>'+cue_pattern+r')\s*[:,]\s*$')
-    after = re.compile(r'\s*,?\s*(?P<actor>'+actor_pattern+r')\s+(?P<verb>'+cue_pattern+r')(?!\w)')
-    inverted = re.compile(r'\s*,?\s*(?P<verb>'+cue_pattern+r')\s+(?P<actor>'+actor_pattern+r')(?!\w)')
+    cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
+    speaker = r'(?P<actor>'+actor_pattern+r')'
+    aux = r'(?:(?:had|has|have)\s+)?'
+    continuous = r'(?:was|were|is|are)\s+(?:saying|asking|replying|answering|responding)'
+    extra = r'cried|spoke|questioned|mused|responded|broke in'
+    verb = rf'(?P<verb>{continuous}|{cue_pattern}|{extra})(?!\w)'
+    adverb = r'(?:\s+(?:[a-z]+ly|once more))?'
+    forward = rf'{speaker}\s+{aux}{verb}{adverb}'
+    reverse = rf'{verb}\s+{speaker}{adverb}'
+    before = re.compile(rf'(?<!\w){forward}\s*[:,]\s*$')
+    before_inverted = re.compile(rf'(?<!\w){reverse}\s*[:,]\s*$')
+    after = re.compile(rf'\s*,?\s*{forward}')
+    inverted = re.compile(rf'\s*,?\s*{reverse}')
     outer = [quote for quote in quotes if quote.depth==0]
     found = []
     for index,quote in enumerate(outer):
@@ -96,7 +126,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern):
         following = outer[index+1].start if index+1<len(outer) else len(text)
         prefix = text[previous:quote.start].rsplit('\n\n',1)[-1]
         suffix = text[quote.end:following].split('\n\n',1)[0]
-        prefix_match = before.search(prefix)
+        prefix_match = before.search(prefix) or before_inverted.search(prefix)
         suffix_match = after.match(suffix) or inverted.match(suffix)
         # Postposed reporting owns the preceding quote. A new preposed clause
         # immediately before the next quote supplies that next turn's anchor.
@@ -109,7 +139,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern):
         report_last = match.end()
         if suffix_match:
             report_last += len(re.match(r'\s*[,.;:!?—–]*',suffix[report_last:])[0])
-        found.append({'quote':quote, 'actor':match['actor'], 'verb':match['verb'],
+        found.append({'quote':quote, 'actor':match['actor'], 'verb':' '.join(match['verb'].split()),
                       'mention_start':offset+first, 'mention_end':offset+last,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
                       'basis':'explicit_reporting_clause'})
@@ -117,12 +147,14 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern):
 
 
 def discover(document, initial_roles, reporting_rules):
-    """Discover explicit speaking identities over the entire source edition."""
+    """Discover speaking identities and resolve local evidence over a source edition."""
+    from .dialogue_context import policy, resolve_scene
     from .performance import CONTEXT_VERSION, attribution_actor
 
     recipes,cue_pattern,_ = reporting_rules
     roles = {identifier:dict(role) for identifier,role in initial_roles.items()}
     observations = []
+    scenes = []
     turns = {}
     unresolved = []
     groups = []
@@ -145,13 +177,15 @@ def discover(document, initial_roles, reporting_rules):
     if pending:
         groups.append((scene,pending))
     for scene,blocks in groups:
-        text = '\n\n'.join(block.source for block in blocks)
+        visible = {block.id:visible_source(block) for block in blocks}
+        text = '\n\n'.join(visible[block.id] for block in blocks)
         locations = []
         position = 0
         for block in blocks:
             locations.append((block,position,position+len(block.source)))
             position += len(block.source)+2
         scan = quotations(text)
+        context = []
         def parts_for(quote):
             return [{'block':block.id,'start':max(start,quote.start)-start,'end':min(end,quote.end)-start}
                     for block,start,end in locations if start<quote.end and quote.start<end]
@@ -165,6 +199,12 @@ def discover(document, initial_roles, reporting_rules):
             turns[identifier] = {'id':identifier,'scene':scene,'parts':parts,'speaker':None,
                                  'kind':'quotation','continued':bool(quote.continued_at),
                                  'mixed_delimiters':quote.mixed_delimiters}
+            part = parts[0]
+            raw = visible[part['block']]
+            bare = len(parts)==1 and not (raw[:part['start']].strip() or raw[part['end']:].strip())
+            context.append({'start':quote.start,'end':quote.end,'fragment':turns[identifier],'bare':bare})
+        if context:
+            scenes.append((text,context,locations))
         for issue in scan.unresolved:
             for block,start,end in locations:
                 if start<=issue['start']<end:
@@ -218,28 +258,47 @@ def discover(document, initial_roles, reporting_rules):
 
     spans = {}
     mentions = []
-    for observed in observations:
-        folded = observed['actor'].casefold()
-        identifier = bindings.get((folded,None)) or bindings.get((folded,observed['scene']))
-        if identifier is None:
-            for part in observed['parts']:
-                unresolved.append({**part,'reason':'unresolved_reporting_mention','mention':observed['actor']})
-            continue
-        for part in observed['parts']:
+
+    def attribute(fragment, identifier, basis, observed=None):
+        turn = fragment['id']
+        delivery = recipes.get(observed['verb']) if observed else None
+        fragment.update(kind='dialogue',speaker=identifier,basis=basis,delivery=delivery)
+        for part in fragment['parts']:
             spans.setdefault(part['block'],[]).append({
-                'start':part['start'],'end':part['end'],'speaker':identifier,'basis':observed['basis'],
-                'delivery':recipes.get(observed['verb']),
-                'turn':observed['turn'],
-                'mention':{'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']}})
-        turns[observed['turn']].update(kind='dialogue',speaker=identifier,basis=observed['basis'],
-            surface_label=observed['actor'],delivery=recipes.get(observed['verb']),
-            mention={'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']})
+                'start':part['start'],'end':part['end'],'speaker':identifier,'basis':basis,
+                'delivery':delivery,'turn':turn})
+        if not observed:
+            return
+        mention = {'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']}
+        fragment.update(surface_label=observed['actor'],mention=mention)
         for part in observed['reporting_parts']:
             spans.setdefault(part['block'],[]).append({
                 'start':part['start'],'end':part['end'],'speaker':'narrator','basis':'reporting_clause',
-                'reported_turns':[observed['turn']]})
-        mentions.append({'block':observed['block'],'start':observed['mention_start'],
-                         'end':observed['mention_end'],'entity':identifier})
+                'reported_turns':[turn]})
+        mentions.append({**mention,'entity':identifier})
+
+    reports = {row['turn']:row for row in observations}
+    for turn,observed in reports.items():
+        folded = observed['actor'].casefold()
+        identifier = bindings.get((folded,None)) or bindings.get((folded,observed['scene']))
+        if identifier is not None:
+            attribute(turns[turn],identifier,observed['basis'],observed)
+    for text,context,locations in scenes:
+        ranked = resolve_scene(text,context,locations,roles,reports)
+        for turn,candidates in ranked.items():
+            fragment = turns[turn]
+            fragment['candidates'] = candidates
+            best = candidates[0]
+            if best['score'] >= policy()['minimum_score']:
+                observed = reports.get(turn)
+                if observed is None:
+                    continuation = next((e['turn'] for e in best['evidence'] if e['kind']=='continued_after_report'),None)
+                    observed = reports.get(continuation)
+                attribute(fragment,best['speaker'],'contextual_speaker',observed)
+    for turn,observed in reports.items():
+        if turns[turn]['speaker'] is None:
+            unresolved.extend({**part,'reason':'unresolved_reporting_mention','mention':observed['actor']}
+                              for part in observed['parts'])
     mentions = list({(row['block'],row['start'],row['end'],row['entity']):row for row in mentions}.values())
     # A reporting mention between two quotation fragments can own one logical
     # turn. Keep that relationship separate from the narrator's intervening
@@ -249,8 +308,9 @@ def discover(document, initial_roles, reporting_rules):
         fragment['turn'] = None
         if fragment['speaker'] is None:
             continue
-        mention = fragment['mention']
-        anchor = (fragment['scene'],mention['block'],mention['start'],mention['end'],fragment['speaker'])
+        mention = fragment.get('mention')
+        anchor = ((fragment['scene'],mention['block'],mention['start'],mention['end'],fragment['speaker'])
+                  if mention else (fragment['id'],))
         grouped.setdefault(anchor,[]).append(fragment)
     dialogue_turns = []
     for fragments in grouped.values():
@@ -268,4 +328,5 @@ def discover(document, initial_roles, reporting_rules):
             if 'reported_turns' in span:
                 span['reported_turns'] = list(dict.fromkeys(turns[item]['turn'] for item in span['reported_turns']))
     return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved,
+            'context_revision':policy()['revision'],
             'quotation_fragments':list(turns.values()),'dialogue_turns':dialogue_turns}

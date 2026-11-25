@@ -93,7 +93,7 @@ def capabilities(parser):
                           'adjustments': 'mastering.take_levels.continuity.edits'},
             'full_cast': {'flag':'--full-cast','recipe_flag':'--cast-file','formats':formats,
                           'whole_book_roster_before_chapter_selection':True,
-                          'attribution':'Authored speakers and explicit reporting subjects in the source',
+                          'attribution':'Authored owners, reporting subjects and ranked evidence from nearby turns',
                           'inspection':'hamr cast inspect JOB','editable_recipe':'hamr cast export JOB',
                           'repair':'hamr repair JOB --cast-file FILE --expect-revision REVISION',
                           'voice_choices':['built-in cast','saved reference','narrator'],

@@ -1,0 +1,197 @@
+"""Rank source-linked speaker evidence without recycling guessed turns."""
+
+from bisect import bisect_left
+from collections import defaultdict
+from functools import cache
+from pathlib import Path
+import re
+
+from .core import loadjson
+
+
+@cache
+def policy():
+    return loadjson(Path(__file__).with_suffix('.json'))
+
+
+def named_roles(roles, scene):
+    labels = defaultdict(set)
+    for speaker, role in roles.items():
+        if speaker == 'narrator' or role.get('scope_scene') not in (None, scene):
+            continue
+        for label in [role['label'], *role.get('aliases',[])]:
+            labels[' '.join(label.split())].add(speaker)
+    return {label:next(iter(owners)) for label,owners in labels.items() if len(owners)==1}
+
+
+def narration_index(text, quotes, names):
+    """Index known names in visible narration with original offsets."""
+    pattern = re.compile(r'(?<![\w’\'])('+'|'.join(r'\s+'.join(map(re.escape,label.split()))
+        for label in sorted(names,key=lambda label:(-len(label),label)))+r')(?!\w)')
+    cursor = 0
+    for start,end in [*((row['start'],row['end']) for row in quotes),(len(text),len(text))]:
+        for match in pattern.finditer(text,cursor,start):
+            yield match.start(),match.end(),names[' '.join(match[0].split())]
+        cursor = end
+
+
+def compatible(role, pronoun):
+    label = role['label']
+    if pronoun == 'he':
+        return not re.match(r'(?:Mrs|Ms|Miss|Lady|Madame|Mme)\b',label)
+    if pronoun == 'she':
+        return not re.match(r'(?:Mr|Sir|Monsieur)\b',label)
+    return True
+
+
+def vocative(line, names):
+    first, _, tail = line.partition(',')
+    last = line.rpartition(',')[2].strip().rstrip('.?!:;')
+    if tail:
+        for label in (first.strip(),last):
+            if speaker := names.get(label.removeprefix('my dear ').removeprefix('My dear ')):
+                return speaker
+    return None
+
+
+def resolve_scene(text, quotes, locations, roles, reports):
+    """Return scored alternatives for unowned fragments in one source scene."""
+    if not quotes:
+        return {}
+    config = policy()
+    weights = config['weights']
+    names = named_roles(roles,quotes[0]['fragment']['scene'])
+    if not names:
+        return {}
+    mentions = list(narration_index(text,quotes,names))
+    mention_starts = [row[0] for row in mentions]
+    confirmed = [row['fragment']['speaker'] for row in quotes]
+    logical_positions = []
+    prior_anchor = None
+    position = -1
+    for row,speaker in zip(quotes,confirmed,strict=True):
+        report = reports.get(row['fragment']['id'])
+        anchor = (speaker,report['block'],report['mention_start'],report['mention_end']) if report and speaker else None
+        if anchor is None or anchor!=prior_anchor:
+            position += 1
+        logical_positions.append(position)
+        prior_anchor = anchor
+    offsets = [start for _,start,_ in locations]
+    actions = '|'.join(map(re.escape,config['action_verbs']))
+    speaking = '|'.join(map(re.escape,config['speaking_actions']))
+    results = {}
+
+    def source(start,end):
+        i = max(0,bisect_left(offsets,start+1)-1)
+        block,a,b = locations[i]
+        return {'block':block.id,'start':start-a,'end':min(end,b)-a}
+
+    def linked(left, right):
+        a,b = quotes[left],quotes[right]
+        start,end = a['end'],b['start']
+        # Remove only supported adjacent reporting clauses before judging the gap.
+        outer = []
+        for row in (a,b):
+            if report := reports.get(row['fragment']['id']):
+                first,last = report['reporting_start'],report['reporting_end']
+                if start<=first<last<=end:
+                    outer.append((first,last))
+        remaining = []
+        for first,last in sorted(set(outer)):
+            remaining.append(text[start:first])
+            start = last
+        remaining.append(text[start:end])
+        return not re.search(r'\w',''.join(remaining))
+
+    links = [linked(i,i+1) for i in range(len(quotes)-1)]
+    for index,row in enumerate(quotes):
+        if confirmed[index]:
+            continue
+        fragment = row['fragment']
+        first,last = row['start'],row['end']
+        observed = reports.get(fragment['id'])
+        pronoun = observed['actor'].casefold() if observed else None
+        if pronoun and pronoun not in {'he','she','they'}:
+            continue
+        previous = max(0,index-1)
+        next_index = min(index+1,len(quotes)-1)
+        lower = max(quotes[previous]['end'] if index else 0, first-config['nearby_characters'])
+        higher = min(quotes[next_index]['start'] if next_index!=index else len(text),last+config['nearby_characters'])
+        votes = defaultdict(dict)
+
+        def add(speaker, kind, evidence, attenuation=0):
+            if speaker==addressee or not compatible(roles[speaker],pronoun):
+                return
+            weight = max(1,weights[kind]-attenuation)
+            if kind not in votes[speaker] or votes[speaker][kind]['weight']<weight:
+                votes[speaker][kind] = {'kind':kind,'weight':weight,**evidence}
+
+        addressee = vocative(text[first+1:last-1],names)
+        for slot in range(bisect_left(mention_starts,lower),bisect_left(mention_starts,first)):
+            start,end,speaker = mentions[slot]
+            lead = text[lower:start].rstrip()
+            trail = text[end:first]
+            # A name used as an object is weak proximity evidence only.
+            subject = not lead or bool(re.search(r'[.!?;:]\s*$',lead))
+            speaking_beat = re.match(rf'\s+(?:(?:{actions})\b[^.?!;]{{0,84}}?\band\s+)?(?:{speaking})\b[^.!?;]{{0,22}}[.!?:,]\s*$',trail)
+            action = re.match(rf'\s+(?:{actions})\b[^.!?;]{{0,84}}[.!?:,]\s*$',trail)
+            same_block = text[end:first].count('\n\n')==0
+            witness = {'source':source(start,end)}
+            if subject and speaking_beat:
+                add(speaker,'speaking_action',witness)
+            elif subject and action and (same_block or pronoun):
+                add(speaker,'local_reporting_subject' if pronoun else 'adjacent_action',witness)
+            elif pronoun:
+                add(speaker,'nearby_name',witness,int(first-end>120))
+
+        neighbors = []
+        for direction in (-1,1):
+            for steps in range(1,config['turn_window']+1):
+                near = index+steps*direction
+                if not 0<=near<len(quotes) or not links[min(near,near-direction)]:
+                    break
+                if role := confirmed[near]:
+                    distance = abs(logical_positions[near]-logical_positions[index])
+                    neighbors.append((near,role,distance))
+                    if pronoun:
+                        add(role,'local_reported_turn',{'turn':quotes[near]['fragment']['id']},distance-1)
+
+        if not observed and row['bare']:
+            pair = {speaker for _,speaker,_ in neighbors}
+            if len(pair)==2:
+                # A proposal must have support on both sides or corroboration
+                # from two confirmed relatives in the same local exchange.
+                for near,speaker,distance in neighbors:
+                    expected = next(iter(pair-{speaker})) if distance%2 else speaker
+                    edge = 'before' if near<index else 'after'
+                    evidence = {'turn':quotes[near]['fragment']['id'],'side':edge}
+                    if expected==addressee:
+                        continue
+                    by_side = votes[expected].setdefault('alternation',{})
+                    score = max(1,weights['alternating_turn']-int(distance>2))
+                    if edge not in by_side or by_side[edge]['weight']<score:
+                        by_side[edge] = {'kind':'alternating_turn','weight':score,**evidence}
+                for evidence in votes.values():
+                    for side,value in evidence.pop('alternation',{}).items():
+                        evidence['alternation_'+side] = value
+
+        if not observed and index and confirmed[previous] and links[previous]:
+            anchor = quotes[previous]
+            witness = {'turn':anchor['fragment']['id']}
+            line = text[anchor['start']+1:anchor['end']-1]
+            if row['bare']:
+                role = vocative(line,names)
+                if role and role!=confirmed[previous]:
+                    add(role,'addressed_reply',witness)
+            if (previous_report := reports.get(anchor['fragment']['id'])) and (
+                    anchor['end']<=previous_report['reporting_start']<previous_report['reporting_end']<=first
+                    and '\n\n' not in text[anchor['end']:first]
+                    and (text[previous_report['reporting_end']-1:first].strip()=='.'
+                         or text[previous_report['reporting_end']-1:first].strip()==',' and text[first+1:first+2].islower())):
+                add(confirmed[previous],'continued_after_report',witness)
+
+        if votes:
+            ranked = [{'speaker':speaker,'score':sum(v['weight'] for v in evidence.values()),
+                       'evidence':list(evidence.values())} for speaker,evidence in votes.items()]
+            results[fragment['id']] = sorted(ranked,key=lambda r:(-r['score'],r['speaker']))
+    return results
