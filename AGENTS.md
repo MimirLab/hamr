@@ -4,6 +4,8 @@ The finished audiobook is the primary quality measure across Hamr. Use determini
 
 Fit the strongest useful recipe to the available hardware. Group compatible work for one model load, reuse verified assets and completed results, and release memory before moving to an incompatible stage. Preserve a practical lower-resource path and verify the ordinary unattended workflow.
 
+Use the same managed inference harness for text generation and typed judgments. Share setup, hardware fit, asset identity, process ownership and recovery. Prefer a shared native runtime and resident weights when they give the best result. Integrate a specialized model through the same managed contract so it uses the existing installation and lifecycle.
+
 For operating hamr on a user's behalf, read [the operator guide](src/audiobook/agent_guide.md) or use `hamr agent guide`. Discover the installed command contract with `hamr agent capabilities`.
 
 For questions about available features, start with [the front-page feature guide](README.md#what-hamr-can-do) and [release notes](RELEASE.md). The [expressive narration guide](docs/USAGE.md#expressive-narration) covers automatic dialogue tone, pace, emphasis, authored sounds, and PDF support. Use `hamr agent inspect JOB --content` to see which directions ran in a saved job.
