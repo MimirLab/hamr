@@ -105,8 +105,13 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern):
             continue
         offset = quote.end if suffix_match else quote.start-len(prefix)
         first,last = match.span('actor')
+        report_first = min(match.start('actor'),match.start('verb'))
+        report_last = match.end()
+        if suffix_match:
+            report_last += len(re.match(r'\s*[,.;:!?—–]*',suffix[report_last:])[0])
         found.append({'quote':quote, 'actor':match['actor'], 'verb':match['verb'],
                       'mention_start':offset+first, 'mention_end':offset+last,
+                      'reporting_start':offset+report_first,'reporting_end':offset+report_last,
                       'basis':'explicit_reporting_clause'})
     return found
 
@@ -175,6 +180,11 @@ def discover(document, initial_roles, reporting_rules):
             block,start = mention
             observations.append({**observed,'block':block.id,'scene':scene,'parts':parts,
                                  'turn':turn_ids[quote.start,quote.end],
+                                 'reporting_parts':[{'block':item.id,
+                                    'start':max(first,observed['reporting_start'])-first,
+                                    'end':min(last,observed['reporting_end'])-first}
+                                    for item,first,last in locations
+                                    if first<observed['reporting_end'] and observed['reporting_start']<last],
                                  'actor':' '.join(observed['actor'].split()),
                                  'mention_start':observed['mention_start']-start,
                                  'mention_end':observed['mention_end']-start})
@@ -224,8 +234,38 @@ def discover(document, initial_roles, reporting_rules):
         turns[observed['turn']].update(kind='dialogue',speaker=identifier,basis=observed['basis'],
             surface_label=observed['actor'],delivery=recipes.get(observed['verb']),
             mention={'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']})
+        for part in observed['reporting_parts']:
+            spans.setdefault(part['block'],[]).append({
+                'start':part['start'],'end':part['end'],'speaker':'narrator','basis':'reporting_clause',
+                'reported_turns':[observed['turn']]})
         mentions.append({'block':observed['block'],'start':observed['mention_start'],
                          'end':observed['mention_end'],'entity':identifier})
     mentions = list({(row['block'],row['start'],row['end'],row['entity']):row for row in mentions}.values())
+    # A reporting mention between two quotation fragments can own one logical
+    # turn. Keep that relationship separate from the narrator's intervening
+    # words and from each immutable quotation occurrence.
+    grouped = {}
+    for fragment in turns.values():
+        fragment['turn'] = None
+        if fragment['speaker'] is None:
+            continue
+        mention = fragment['mention']
+        anchor = (fragment['scene'],mention['block'],mention['start'],mention['end'],fragment['speaker'])
+        grouped.setdefault(anchor,[]).append(fragment)
+    dialogue_turns = []
+    for fragments in grouped.values():
+        parts = [part for fragment in fragments for part in fragment['parts']]
+        identifier = source_turn_id(document.source_sha256,parts)
+        for fragment in fragments:
+            fragment['turn'] = identifier
+        dialogue_turns.append({'id':identifier,'speaker':fragments[0]['speaker'],'scene':fragments[0]['scene'],
+                               'fragments':[fragment['id'] for fragment in fragments],'parts':parts})
+    for owned in spans.values():
+        for span in owned:
+            if 'turn' in span:
+                span['fragment'] = span['turn']
+                span['turn'] = turns[span['fragment']]['turn']
+            if 'reported_turns' in span:
+                span['reported_turns'] = list(dict.fromkeys(turns[item]['turn'] for item in span['reported_turns']))
     return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved,
-            'quotation_turns':list(turns.values())}
+            'quotation_fragments':list(turns.values()),'dialogue_turns':dialogue_turns}

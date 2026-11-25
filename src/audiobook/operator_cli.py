@@ -86,6 +86,13 @@ def capabilities(parser):
                                     'details':'plan.decisions[].context_events', 'scores':'heuristic'},
             'mastering': {'default_for_new_jobs': DEFAULT, 'modes': list(MODES), 'flag': '--mastering',
                           'report': 'report.json', 'requires_synthesis_for_remaster': False},
+            'full_cast': {'flag':'--full-cast','recipe_flag':'--cast-file','formats':formats,
+                          'whole_book_roster_before_chapter_selection':True,
+                          'attribution':'Authored speakers and explicit reporting subjects in the source',
+                          'inspection':'hamr cast inspect JOB','editable_recipe':'hamr cast export JOB',
+                          'repair':'hamr repair JOB --cast-file FILE --expect-revision REVISION',
+                          'voice_choices':['built-in cast','saved reference','narrator'],
+                          'details':'plan.full_cast; plan.utterances[].cast'},
             'exit_status': {'success': 0, 'error': 2, 'needs_review': 3, 'interrupted': 130}}
 
 

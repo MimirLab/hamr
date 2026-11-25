@@ -30,12 +30,16 @@ def annotate(plan):
     words = Counter()
     for unit in units:
         words[unit.get('chapter_id') or unit['chapter']] += len(unit['text'].split())
-    for left,right in zip(units,units[1:]):
+    for index,(left,right) in enumerate(zip(units,units[1:])):
         first = left.get('chapter_id') or left['chapter']
         second = right.get('chapter_id') or right['chapter']
-        before,after = left['cast']['kind'],right['cast']['kind']
+        left_edge = left['cast'].get('exit',left['cast'])
+        right_edge = right['cast'].get('entry',right['cast'])
+        before,after = left_edge['kind'],right_edge['kind']
         left_delivery = delivery(left) if expressive else None
         right_delivery = delivery(right) if expressive else None
+        parenthetical = (set(left_edge.get('reported_turns',[])).intersection(right['cast'].get('source_turns',[]))
+                         or set(right_edge.get('reported_turns',[])).intersection(left['cast'].get('source_turns',[])))
         target = left['pause_samples']
         if first!=second:
             kind = 'short_chapter' if words[first]<=registry['short_chapter_words'] else 'chapter'
@@ -49,8 +53,16 @@ def annotate(plan):
             kind = 'hesitation'
         elif before=='dialogue' and after=='dialogue' and re.search(r'—[”\"\']?$',left['text']):
             kind = 'interruption'
-        elif 'reporting_clause' in (before,after):
+        elif parenthetical:
             kind = 'directed_reporting_clause' if left_delivery or right_delivery else 'reporting_clause'
+        elif before=='reporting_clause' and after=='dialogue' and index:
+            previous = units[index-1]
+            same_turn = set(left_edge.get('reported_turns',[])).intersection(previous['cast'].get('source_turns',[]))
+            if same_turn:
+                previous_delivery = delivery(previous) if expressive else None
+                kind = 'delivery_change' if previous_delivery!=right_delivery else 'dialogue_exchange'
+            else:
+                kind = 'narration_to_dialogue'
         elif before=='dialogue' and after!='dialogue':
             kind = 'dialogue_to_narration'
         elif before!='dialogue' and after=='dialogue':

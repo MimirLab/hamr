@@ -1,4 +1,4 @@
-.TH HAMR 1 "2026-11-24" "hamr 0.4.9.dev46" "User Commands"
+.TH HAMR 1 "2026-11-25" "hamr 0.4.9.dev90" "User Commands"
 .SH NAME
 hamr \- turn EPUB, PDF, Markdown and plain-text documents into local audiobooks
 .SH SYNOPSIS
@@ -76,11 +76,25 @@ to request an installed treatment. Use
 .BI \-\-channel " NUMBER"
 to choose a source channel numbered from one.
 .TP
+.B "cast inspect, cast export"
+Inspect a saved book's character assignments and pinned references, or export
+an editable source-bound cast recipe. Use
+.B "hamr cast export JOB \-\-output cast.json"
+to write a new file and print its revision-checked repair command.
+Change a role's voice, display label or brief in that file, then apply the
+printed command and resume the job. The voice value
+.B narrator
+uses the narrator's reference while preserving the character identity.
+.TP
 .BI "open " DOCUMENT
 Review the plan, render, check and assemble a book.
 Use
 .BI \-\-voice " cast:CHARACTER"
 to select a voice for this book,
+.B \-\-full-cast
+to give recognized speaking roles individual voices, or
+.BI \-\-cast-file " FILE"
+to supply source-bound assignments,
 .B \-\-yes
 to confirm in advance, and
 .B \-\-play

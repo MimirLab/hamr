@@ -26,6 +26,30 @@ hamr open 'My book.epub' --voice cast:cave-johnson --output ~/Audiobooks
 
 Existing books keep their saved voices when you change the default. Follow the [first-book steps](../README.md#epub-to-audiobook-in-three-commands) to turn a document into an M4B.
 
+## A cast inside one book
+
+Keep one voice for the narrator and give recognized speaking characters their own:
+
+```sh
+hamr open 'My book.epub' --full-cast \
+  --voice cast:the-stanley-parable-narrator --output ~/Audiobooks
+```
+
+Full-cast planning reads the whole source before selecting chapters. It preserves authored speaker ownership and recognizes explicit reporting subjects in prose. Reporting words stay with the narrator, including the tag between two parts of a whispered quotation. Pauses distinguish names, reporting clauses, dialogue, narration and chapter breaks, counting quiet already present in a recording.
+
+To choose the actors yourself, queue the book and export its cast:
+
+```sh
+hamr queue 'My book.epub' --full-cast \
+  --voice cast:the-stanley-parable-narrator --output ~/Audiobooks
+hamr cast inspect JOB
+hamr cast export JOB --output cast.json
+```
+
+Replace `JOB` with the printed job ID. In `cast.json`, change a role's `voice` to an included ID such as `cast:garak`, a saved custom voice, or `narrator`. You can also edit its display `label` and `brief`. Keep the role IDs and source checksum. Export prints the exact revision-checked repair command to apply the file; run that command after editing, then `hamr resume JOB`.
+
+A voice change regenerates that role's affected requests. Other checked recordings remain reusable. A label or brief change keeps the same conditioning audio. `hamr preview JOB --utterance ID --play` auditions a planned passage with its selected actor. The companion records who spoke each segment and which voice reference was used.
+
 ## For the curious
 
 *Nature and science.*

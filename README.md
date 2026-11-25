@@ -85,6 +85,10 @@ e6ff67e457854bb6 · ready · Ravens in Winter
 
 ## What hamr can do
 
+### A voice for each character
+
+Use `--full-cast` to give recognized speaking roles individual voices while keeping a narrator for the prose. Hamr preserves authored speaker ownership, follows explicit reporting subjects, and keeps a whispered quotation's reporting words with the narrator. Inspect the cast, choose included or saved voices, and repair one role while reusing the other recordings. [Cast a book](docs/CAST.md#a-cast-inside-one-book)
+
 ### Scans and archives
 
 Open a folder of JPG, PNG, TIFF, HEIC or AVIF page images directly, or point Hamr at the ZIP the book arrived in. The page preview shows the order. Completed books carry a portable copy of their original pages and the companion points back to each one. [Scan folders, archives and other document formats](docs/INTAKE.md)

@@ -53,6 +53,16 @@ def bind(store, job):
             selected[identifier] = voice
 
 
+def export_assignments(job):
+    """Export an editable recipe rather than the inspection/report envelope."""
+    config = job['plan']['policy'].get('full_cast',{})
+    result = dict(config) if isinstance(config,dict) else {}
+    result.update(schema_version=1,source_sha256=job['document']['source_sha256'],roles={
+        role['id']:{field:role[field] for field in ('label','voice','brief') if field in role}
+        for role in job['plan']['full_cast']['roles'] if role['id']!=NARRATOR})
+    return result
+
+
 class Analysis:
     def __init__(self, document, config):
         if config is True:
@@ -158,9 +168,12 @@ class Analysis:
             boundaries.update((start, end))
             from .dialogue_analysis import source_turn_id
             part = {'block':block.id,'start':span['start'],'end':span['end']}
+            discovered = next((row.get('turn') for row in self.discovery['spans'].get(block.id,[])
+                               if row['start']==span['start'] and row['end']==span['end']),None)
             projected.append({'start':start, 'end':end, 'speaker':speaker, 'basis':span.get('basis', 'authored'),
                               'delivery':span.get('delivery'),
-                              'source':{**part,'turn':span.get('turn') or source_turn_id(self.document.source_sha256,[part]),
+                              'reported_turns':span.get('reported_turns',[]),
+                              'source':{**part,'turn':span.get('turn') or discovered or source_turn_id(self.document.source_sha256,[part]),
                                         'sha256':digest(block.source[span['start']:span['end']].encode())}})
         for start,end in (audit or {}).get('narration',[]):
             if target:=projection.span(start,end):
@@ -180,7 +193,8 @@ class Analysis:
                     else 'narration')
             rows.append({'start':start, 'end':end, 'speaker':speaker, 'kind':kind,
                          'evidence':[owner['source']] if owner else [], 'basis':owner['basis'] if owner else 'narration',
-                         'delivery':owner.get('delivery') if owner else None})
+                         'delivery':owner.get('delivery') if owner else None,
+                         'reported_turns':owner.get('reported_turns',[]) if owner else []})
         self.projected[block.id] = rows
 
     def known_attribution(self, block):
@@ -203,13 +217,20 @@ class Analysis:
                  'basis':'explicit_reporting_clause','delivery':recipes.get(match['verb'])}
                 for field in ('quote','continuation')
                 if match.groupdict().get(field)]
+        from .dialogue_analysis import source_turn_id
+        parent = source_turn_id(self.document.source_sha256,
+            [{'block':block.id,'start':span['start'],'end':span['end']} for span in spans])
+        for span in spans:
+            span['turn'] = parent
         cursor = 0
         for span in list(spans):
             if block.source[cursor:span['start']].strip():
-                spans.append({'start':cursor,'end':span['start'],'speaker':NARRATOR,'basis':'reporting_clause'})
+                spans.append({'start':cursor,'end':span['start'],'speaker':NARRATOR,'basis':'reporting_clause',
+                              'reported_turns':[parent]})
             cursor = span['end']
         if block.source[cursor:].strip():
-            spans.append({'start':cursor,'end':len(block.source),'speaker':NARRATOR,'basis':'reporting_clause'})
+            spans.append({'start':cursor,'end':len(block.source),'speaker':NARRATOR,'basis':'reporting_clause',
+                          'reported_turns':[parent]})
         return spans
 
     def split(self, joined, fragments, source_ids, pieces):
@@ -248,15 +269,24 @@ class Analysis:
             runs = []
             ordered = sorted(boundaries)
             for start, end in zip(ordered, ordered[1:]):
+                if not text[start:end].strip():
+                    continue
                 owner = next((span for span in scoped if span['start'] <= start and end <= span['end']), None)
                 speaker = owner['speaker'] if owner else NARRATOR
                 delivery = owner.get('delivery') if owner else None
                 kind = owner['kind'] if owner else 'narration'
-                if runs and (runs[-1]['speaker'],runs[-1]['delivery'],runs[-1]['kind']) == (speaker,delivery,kind):
+                reported = owner.get('reported_turns',[]) if owner else []
+                edge = {'kind':kind,'reported_turns':reported}
+                if runs and (runs[-1]['speaker'],runs[-1]['delivery']) == (speaker,delivery):
                     runs[-1]['end'] = end
                     runs[-1]['evidence'].extend(owner['evidence'] if owner else [])
+                    runs[-1]['reported_turns'] = list(dict.fromkeys(runs[-1]['reported_turns']+reported))
+                    runs[-1]['exit'] = edge
+                    if runs[-1]['kind']!=kind:
+                        runs[-1]['kind'] = 'narration'
                 else:
                     runs.append({'start':start, 'end':end, 'speaker':speaker, 'delivery':delivery,'kind':kind,
+                                 'reported_turns':reported,'entry':edge,'exit':edge,
                                  'evidence':list(owner['evidence']) if owner else []})
             emitted = []
             for run in runs:
@@ -265,7 +295,10 @@ class Analysis:
                     continue
                 speaker = run['speaker']
                 cast = {'speaker':speaker, 'label':self.roles[speaker]['label'], 'evidence':run['evidence'],'kind':run['kind']}
+                cast['entry'],cast['exit'] = run['entry'],run['exit']
                 cast['source_turns'] = list(dict.fromkeys(row['turn'] for row in run['evidence'] if 'turn' in row))
+                if run['reported_turns']:
+                    cast['reported_turns'] = run['reported_turns']
                 if run['delivery']:
                     cast['delivery'] = run['delivery']
                 cast['occurrence'] = key([source_ids, first + run['start'], last, speaker])[:24]
@@ -275,11 +308,12 @@ class Analysis:
             yield from emitted
 
     def report(self):
-        return {'schema_version':1, 'revision':REVISION,
+        return {'schema_version':2, 'revision':REVISION,
                 'source_sha256':self.document.source_sha256,
                 'roles':[self.roles[role] for role in sorted(self.roles)], 'fallbacks':self.fallbacks,
                 'mentions':self.discovery['mentions'],'unresolved':self.discovery['unresolved'],
-                'quotation_turns':self.discovery['quotation_turns']}
+                'quotation_fragments':self.discovery['quotation_fragments'],
+                'dialogue_turns':self.discovery['dialogue_turns']}
 
 
 def annotate_performance(plan, document):

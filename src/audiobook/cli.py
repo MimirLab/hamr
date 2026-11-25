@@ -322,10 +322,14 @@ def parser():
             z.add_argument('--reference',type=Path,required=True)
             z.add_argument('--wash',default='auto',help='Use an installed qualified treatment when needed, off, or an explicit profile')
             z.add_argument('--channel',type=int,help='Use one source channel, numbered from 1')
-    q=sub('cast','Inspect book characters and their pinned voices')
+    q=sub('cast','Inspect and edit a book’s character assignments')
     cast_commands=q.add_subparsers(dest='cast_command',required=True)
     z=cast_commands.add_parser('inspect',help='Show a saved book cast and voice fingerprints')
     z.add_argument('job')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('export',help='Write an editable, source-bound cast recipe')
+    z.add_argument('job')
+    z.add_argument('--output',type=Path,help='Write a new cast file; omit to print the JSON recipe')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     sub('completion','Print shell completion').add_argument('shell',choices=('bash','zsh','fish'))
     from .operator_cli import add_commands
@@ -622,9 +626,27 @@ def dispatch(argv=None):
             if 'full_cast' not in j['plan']:
                 raise Error('cast_required','This book uses a single narrator.',
                             'Use --full-cast for a new book or repair --cast-file FILE for this job.')
-            emit({'schema_version':1,'job':j['id'],'revision':j['revision'],'cast':j['plan']['full_cast'],
-                  'voices':{role:{'name':voice['name'],'reference_sha256':voice['reference_sha256']}
-                            for role,voice in j.get('cast_voices',{}).items()}},True)
+            if a.cast_command=='export':
+                from .full_cast import export_assignments
+                from .installation import command
+                recipe=export_assignments(j)
+                if a.output is None:
+                    emit(recipe,True)
+                else:
+                    target=a.output.absolute()
+                    if target.exists() or target.is_symlink():
+                        raise Error('cast_export_exists',f'A cast file already exists at {target}.',
+                                    'Choose a new output filename to preserve existing edits.')
+                    writejson(target,recipe)
+                    emit({'schema_version':1,'job':j['id'],'revision':j['revision'],'file':str(target),
+                          'roles':len(recipe['roles']),
+                          'message':'Edit the voice, label or brief for a role, then apply the saved cast.',
+                          'action':command(s.root,'repair',j['id'],'--cast-file',str(target),
+                                           '--expect-revision',str(j['revision']))},True)
+            else:
+                emit({'schema_version':1,'job':j['id'],'revision':j['revision'],'cast':j['plan']['full_cast'],
+                      'voices':{role:{'name':voice['name'],'reference_sha256':voice['reference_sha256']}
+                                for role,voice in j.get('cast_voices',{}).items() if voice is not None}},True)
         elif a.command=='show':
             j=s.get(a.job); emit({'schema_version':1,'job':j['id'],'plan':j['plan']} if a.content else summary(s,j),True)
         elif a.command=='repair':

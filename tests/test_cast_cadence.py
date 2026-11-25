@@ -92,3 +92,22 @@ def test_delivery_change_has_its_own_timing_without_delaying_plain_exchange():
     assert units[0]['cadence']['target_samples']>units[1]['cadence']['target_samples']
     annotate({'policy':{'full_cast':{},'performance':'off'},'utterances':units,'decisions':[]})
     assert units[0]['cadence']['kind']=='dialogue_exchange'
+
+
+def test_reporting_tag_belongs_to_its_own_turn_not_the_next_speaker():
+    source='“Can you hear that?” Ada asked.\n\n“Stay behind me,” Ben whispered, “until the footsteps pass.”'
+    document=Document('At the gate','text','snapshot',[
+        Block('question',source.split('\n\n')[0],{}),Block('reply',source.split('\n\n')[1],{})])
+    result=plan(document,{'full_cast':{}})
+    units={u['text']:u for u in result['utterances']}
+    question=units['“Can you hear that?”']
+    tag=units['Ada asked.']
+    reply=units['“Stay behind me,”']
+    continuation=units['“until the footsteps pass.”']
+    assert tag['cast']['reported_turns']==question['cast']['source_turns']
+    assert tag['cast']['reported_turns']!=reply['cast']['source_turns']
+    assert question['cadence']['kind']=='reporting_clause'
+    assert tag['cadence']['kind']=='delivery_change'
+    assert tag['cadence']['target_samples']==round(RATE*.45)
+    assert reply['cadence']['kind']=='directed_reporting_clause'
+    assert units['Ben whispered,']['cast']['reported_turns']==continuation['cast']['source_turns']

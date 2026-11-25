@@ -316,6 +316,9 @@ def test_two_speakers_in_one_paragraph_use_separate_reporting_mentions():
     result=plan(document,{'full_cast':{}})
     quotes=[u for u in result['utterances'] if u['cast']['speaker']!='narrator']
     assert [(u['text'],u['cast']['label']) for u in quotes]==[('“Stop,”','Mira'),('“Go!”','Jon')]
+    narrator=[u for u in result['utterances'] if u['cast']['speaker']=='narrator']
+    assert len(narrator)==1 and narrator[0]['text']=='said Mira. The signal changed. Jon shouted,'
+    assert narrator[0]['cast']['entry']['kind']==narrator[0]['cast']['exit']['kind']=='reporting_clause'
     assert ' '.join(u['text'] for u in result['utterances'])==source
 
 
@@ -375,7 +378,7 @@ def test_source_turn_identity_survives_normalized_reading_and_request_splitting(
     two=next(u for u in second['utterances'] if u['cast']['speaker']!='narrator')
     assert one['text']!=two['text'] and one['cast']['source_turns']==two['cast']['source_turns']
     assert len(one['cast']['source_turns'])==1
-    raw_turn,=first['full_cast']['quotation_turns']
+    raw_turn,=first['full_cast']['quotation_fragments']
     assert raw_turn['id']==one['cast']['source_turns'][0]
     part,=raw_turn['parts']
     assert text[part['start']:part['end']]=='“There are 57 gates,”'
@@ -424,3 +427,53 @@ def test_discovery_preserves_explicit_voice_label_and_brief_for_automatic_roles(
     revised=store.get(job['id'])
     changed={u['id'] for u in revised['plan']['utterances'] if clip_key(u,revised)!=before[u['id']]}
     assert changed=={u['id'] for u in job['plan']['utterances'] if u['cast']['speaker']==roles['Ada']}
+
+
+def test_interrupted_turn_groups_quotes_without_stealing_the_reporting_words():
+    source='“Stay here,” Ada said, “until it is safe.” “Then leave,” Ada said.'
+    result=plan(Document('The gate','text','snapshot',[Block('line',source,{})]),{'full_cast':{}})
+    fragments=result['full_cast']['quotation_fragments']
+    turns=result['full_cast']['dialogue_turns']
+    assert len(fragments)==3 and len(turns)==2
+    assert fragments[0]['turn']==fragments[1]['turn']!=fragments[2]['turn']
+    assert len({fragment['id'] for fragment in fragments})==3
+    quotes=[u for u in result['utterances'] if u['cast']['speaker']!='narrator']
+    assert len(quotes)==2  # Consecutive speech by the same actor stays together.
+    assert quotes[0]['cast']['source_turns']==[fragments[0]['turn']]
+    assert quotes[1]['cast']['source_turns']==[fragments[1]['turn'],fragments[2]['turn']]
+    assert all(u['cast']['speaker']=='narrator' for u in result['utterances'] if 'Ada said' in u['text'])
+    assert ' '.join(u['text'] for u in result['utterances'])==source
+
+
+def test_cli_exports_an_editable_cast_recipe_and_a_working_guarded_action(tmp_path,capsys):
+    import shlex
+    from audiobook.core import loadjson
+
+    source=tmp_path/'scene.txt'
+    source.write_text('“Stay,” Ada said.\n\n“Why?” Ben asked.')
+    store=Store(tmp_path/'state')
+    job=store.get(create(store,source,voice='cast:james-burke',policy={'full_cast':{}})['job'])
+    argv=['--home',str(store.root),'cast','export',job['id']]
+    assert main(argv)==0
+    recipe=json.loads(capsys.readouterr().out)
+    assert recipe['source_sha256']==job['document']['source_sha256']
+    assert len(recipe['roles'])==2 and 'narrator' not in recipe['roles']
+    target=tmp_path/'cast choices.json'
+    assert main([*argv,'--output',str(target)])==0
+    confirmation=json.loads(capsys.readouterr().out)
+    assert loadjson(target)==recipe
+    action=shlex.split(confirmation['action'])
+    start=action.index('--home')
+    assert action[start:]==['--home',str(store.root),'repair',job['id'],'--cast-file',str(target),
+                             '--expect-revision','1']
+    # Re-import exactly what the user exported through the printed command.
+    assert main(action[start:])==0
+    assert capsys.readouterr().out.startswith(job['id']+' · queued')
+    current=store.get(job['id'])
+    assert current['revision']==2
+    assert [clip_key(u,current) for u in current['plan']['utterances']]==[
+        clip_key(u,job) for u in job['plan']['utterances']]
+    saved=target.read_bytes()
+    assert main([*argv,'--output',str(target),'--json'])==2
+    assert json.loads(capsys.readouterr().out)['error']['code']=='cast_export_exists'
+    assert target.read_bytes()==saved
