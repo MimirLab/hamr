@@ -1,0 +1,124 @@
+"""Source-time anchors for applying delivery state without reordering the book."""
+from dataclasses import dataclass
+from datetime import date
+import re
+
+from .core import digest
+
+
+MONTHS = {name:number for number,name in enumerate(
+    'january february march april may june july august september october november december'.split(),1)}
+MONTH = '|'.join(MONTHS)
+ISO_DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
+MONTH_DAY = re.compile(rf'(?P<month>{MONTH}) (?P<day>\d{{1,2}}),? (?P<year>\d{{4}})',re.I)
+DAY_MONTH = re.compile(rf'(?P<day>\d{{1,2}}) (?P<month>{MONTH}) (?P<year>\d{{4}})',re.I)
+CHAPTER_PREFIX = re.compile(r'^chapter\s+[\w ]{1,30}?\s*[:—–]\s*',re.I)
+NUMBERS = {name:number for number,name in enumerate(
+    'one two three four five six seven eight nine ten eleven twelve'.split(),1)} | {'a':1,'an':1}
+RELATIVE_DAY = re.compile(
+    rf"(?P<count>[0-9]{{1,6}}|{'|'.join(NUMBERS)}) (?P<unit>days?|weeks?) "
+    r'(?P<relation>before|after) (?P<event>.+)',re.I)
+EVENT_DAY = re.compile(
+    r'(?:(?:on|at|during) )?(?:the )?(?:day|night|morning|afternoon|evening|dawn) of (?P<event>.+)',re.I)
+AGO = re.compile(
+    r'(?:(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|several|many|few) )?'
+    r'(?:moments?|hours?|days?|weeks?|months?|years?|decades?) '
+    r'(?:earlier|before(?: .+)?|ago)',re.I)
+FLASHBACK = re.compile(r'flashback(?:\s*[:—–]\s*(?P<caption>.+))?',re.I)
+PRESENT = re.compile(r'(?:back (?:in|to)|return to) (?:the )?(?:present|now)',re.I)
+
+
+@dataclass(frozen=True)
+class Moment:
+    # An undated earlier sequence has no established position against the
+    # surrounding scenes. Its own witnessed changes still have an order.
+    sequence: str = ''
+    day: int = 0
+    marker: str = ''
+
+
+def calendar_day(title):
+    try:
+        if ISO_DAY.fullmatch(title):
+            return date.fromisoformat(title).toordinal()
+        found = MONTH_DAY.fullmatch(title) or DAY_MONTH.fullmatch(title)
+        if found:
+            return date(int(found['year']),MONTHS[found['month'].casefold()],int(found['day'])).toordinal()
+    except ValueError:
+        pass
+    return None
+
+
+def event_name(match):
+    return match['event'].casefold().removeprefix('the ')
+
+
+def source_time(analysis):
+    """Map each source block to a time sequence and record the transition witnesses."""
+    frames = {}
+    transitions = []
+    previous_heading = ''
+    suspended = []
+    dates_by_event = {}
+    active = Moment()
+    for block in analysis.document.blocks:
+        title = CHAPTER_PREFIX.sub('', ' '.join(block.source.split())).rstrip('.')
+        heading = block.role=='heading'
+        label = title.casefold()
+        kind = None
+        reference = None
+        # The supported prose forms are standalone time cards. A sentence
+        # about an earlier event can remain part of the present-day scene.
+        if not block.issue and block.role in ('heading','body'):
+            flash = FLASHBACK.fullmatch(label) if heading else None
+            dated = (flash['caption'] or title) if flash else title
+            if heading and (day:=calendar_day(dated)) is not None:
+                kind = 'calendar_day'
+                if flash:
+                    suspended.append((previous_heading,active))
+                active = Moment(day=day,marker=block.id)
+            elif suspended and PRESENT.fullmatch(label):
+                kind = 'return'
+                _,parent = suspended[0]
+                active = Moment(parent.sequence,parent.day,block.id)
+                suspended.clear()
+            elif heading and suspended and label.startswith('back ') and (
+                match:=next((index for index in range(len(suspended)-1,-1,-1)
+                             if suspended[index][0]==label.removeprefix('back ')),None)
+            ) is not None:
+                kind = 'return'
+                _,parent = suspended[match]
+                active = Moment(parent.sequence,parent.day,block.id)
+                del suspended[match:]
+            elif heading and (named:=EVENT_DAY.fullmatch(label)):
+                kind = 'named_time'
+                base = dates_by_event.setdefault(event_name(named),Moment(active.sequence,active.day,block.id))
+                active = Moment(base.sequence,base.day,block.id)
+                reference = base.marker
+            elif heading and (relative:=RELATIVE_DAY.fullmatch(label)):
+                kind = 'relative_day'
+                name = event_name(relative)
+                base = dates_by_event.setdefault(name,Moment(block.id,marker=block.id))
+                count = relative['count']
+                days = int(count) if count.isdecimal() else NUMBERS[count]
+                if relative['unit'].startswith('week'):
+                    days *= 7
+                day = base.day + (days if relative['relation']=='after' else -days)
+                if base.sequence!=active.sequence or day<active.day:
+                    suspended.append((previous_heading,active))
+                active = Moment(base.sequence,day,block.id)
+                reference = base.marker
+            elif (flash if heading else label=='flashback') or (
+                AGO.fullmatch(label) and (heading or len(label.split())<=4)
+            ):
+                kind = 'earlier_sequence'
+                suspended.append((previous_heading,active))
+                active = Moment(block.id,marker=block.id)
+        frames[block.id] = active
+        if kind:
+            transitions.append({'kind':kind,'block':block.id,'sha256':digest(block.source.encode()),
+                                **({'ordinal':active.day} if kind=='calendar_day' else {}),
+                                **({'reference_block':reference} if reference and reference!=block.id else {})})
+        if heading:
+            previous_heading = label
+    return frames,transitions

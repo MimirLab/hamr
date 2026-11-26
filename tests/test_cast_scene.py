@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 
 from audiobook import cast_scene, full_cast, performance
-from audiobook.core import key
+from audiobook.core import digest, key
 from audiobook.intake import inspect_source
 from audiobook.planner import plan
 
@@ -40,6 +40,87 @@ def simulate(analysis, role, claims, choices):
 
 def change(extent, changes=(), clears=(), action='none'):
     return {'extent':extent,'changes':list(changes),'clears':list(clears),'action':action}
+
+
+def heard_changes(utterances, role):
+    return [row['cast'].get('scene_score',{}).get('changes',{})
+            for row in utterances if row['cast']['speaker']==role]
+
+
+def test_earlier_chapter_and_return_preserve_actor_text_and_prior_receipts(tmp_path):
+    onset='The injury made Mira stumble at the beginning of every sentence.'
+    _,analysis,result,mira=setup_scene(tmp_path,
+        f'# On the night of the accident\n\n{onset}\n\n“Turn the lamp down,” Mira said.\n\n'
+        '# Three days before the accident\n\n“Turn the lamp down,” Mira said.\n\n'
+        '# Back on the night of the accident\n\n“Turn the lamp down,” Mira said.\n')
+    ledger,biographies=simulate(analysis,mira,[claim(analysis,onset,'injury')],{
+        onset:change('continuing',changes=['blocked_start']),
+    })
+    units=result['utterances']
+    old=deepcopy(units)
+    cast_scene.projected(analysis,old,{**ledger,'revision':1},biographies)
+    assert heard_changes(old,mira)==[{'initiation':'blocked_start'}]*3
+    timeline=cast_scene.projected(analysis,units,ledger,biographies)
+    assert heard_changes(units,mira)==[{'initiation':'blocked_start'},{},{'initiation':'blocked_start'}]
+    assert [(u['id'],u['text'],u['cast']['speaker']) for u in units]==[
+        (u['id'],u['text'],u['cast']['speaker']) for u in old]
+    assert [row['kind'] for row in timeline['story_time']]==['named_time','relative_day','return']
+    assert timeline['story_time'][1]['reference_block']==timeline['story_time'][0]['block']
+    for witness in timeline['story_time']:
+        assert witness['sha256']==digest(analysis.blocks[witness['block']].source.encode())
+
+
+def test_a_dated_flashback_can_recover_an_earlier_state_after_the_printed_recovery(tmp_path):
+    onset='Mira’s throat stayed hoarse for the next four days.'
+    recovered='Mira’s voice was back to normal.'
+    _,analysis,result,mira=setup_scene(tmp_path,
+        f'# October 3, 1892\n\n{onset}\n\n“Good morning,” Mira said.\n\n'
+        f'# 8 October 1892\n\n{recovered}\n\n“Good morning,” Mira said.\n\n'
+        '# Flashback: 1892-10-05\n\n“Good morning,” Mira said.\n\n'
+        '# 1 October 1892\n\n“Good morning,” Mira said.\n\n'
+        '# Back in the present\n\n“Good morning,” Mira said.\n')
+    ledger,biographies=simulate(analysis,mira,[
+        claim(analysis,onset,'injury'),claim(analysis,recovered,'recovery'),
+    ],{onset:change('continuing',changes=['hoarse_voice']),
+         recovered:change('continuing',clears=['texture'])})
+    timeline=cast_scene.projected(analysis,result['utterances'],ledger,biographies)
+    assert heard_changes(result['utterances'],mira)==[
+        {'texture':'hoarse_voice'},{},{'texture':'hoarse_voice'},{},{}]
+    assert timeline['scored_passages']==2
+
+
+def test_nested_earlier_scenes_and_quoted_memories_keep_separate_state(tmp_path):
+    current='For the rest of her life Mira’s speech would catch at the first syllable.'
+    earlier='At that time Mira’s throat stayed hoarse.'
+    _,analysis,result,mira=setup_scene(tmp_path,
+        f'# On the night of the accident\n\n{current}\n\n“Keep well,” Mira said.\n\n'
+        f'# Four days earlier\n\n{earlier}\n\n“Keep well,” Mira said.\n\n'
+        '# Years earlier\n\n“Keep well,” Mira said.\n\n'
+        '# Back four days earlier\n\n“Keep well,” Mira said.\n\n'
+        '# Back in the present\n\nMira recalled an earlier visit.\n\n'
+        '“Three days before the accident,” Mira said.\n\n“Keep well,” Mira said.\n')
+    ledger,biographies=simulate(analysis,mira,[
+        claim(analysis,current,'injury'),claim(analysis,earlier,'cold'),
+    ],{current:change('continuing',changes=['blocked_start']),
+         earlier:change('continuing',changes=['hoarse_voice'])})
+    cast_scene.projected(analysis,result['utterances'],ledger,biographies)
+    assert heard_changes(result['utterances'],mira)==[
+        {'initiation':'blocked_start'},{'texture':'hoarse_voice'},{},
+        {'texture':'hoarse_voice'},{'initiation':'blocked_start'},{'initiation':'blocked_start'}]
+
+
+def test_countdown_to_the_same_event_keeps_known_continuing_state(tmp_path):
+    onset='Mira’s throat grew hoarse and stayed that way.'
+    _,analysis,result,mira=setup_scene(tmp_path,
+        f'# Three days before the wedding\n\n{onset}\n\n“Keep well,” Mira said.\n\n'
+        '# Two days before the wedding\n\n“Keep well,” Mira said.\n\n'
+        '# On the day of the wedding\n\n“Keep well,” Mira said.\n\n'
+        '# One week before the wedding\n\n“Keep well,” Mira said.\n')
+    ledger,biographies=simulate(analysis,mira,[claim(analysis,onset,'cold')],{
+        onset:change('continuing',changes=['hoarse_voice']),
+    })
+    cast_scene.projected(analysis,result['utterances'],ledger,biographies)
+    assert heard_changes(result['utterances'],mira)==[{'texture':'hoarse_voice'}]*3+[{}]
 
 
 def test_same_words_same_actor_scoped_direction_and_explicit_recovery(tmp_path,monkeypatch):

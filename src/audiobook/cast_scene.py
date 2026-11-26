@@ -7,7 +7,8 @@ from .cast_claims import enumeration
 from .core import Error, digest, key
 
 
-REVISION = 1
+REVISION = 2
+READABLE_REVISIONS = (1, REVISION)
 FACETS = {'speech_behavior','embodiment','narrative_change','relationships','public_mask','wants_and_costs'}
 SCOPES = {'event','temporary_state','narrative_phase'}
 ACTIONS = {
@@ -192,7 +193,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
 
 def scene_events(analysis, ledger, biographies):
     roles={}
-    if ledger.get('revision')!=REVISION:
+    if ledger.get('revision') not in READABLE_REVISIONS:
         return roles,0
     unresolved=0
     for role,groups in ledger.get('roles',{}).items():
@@ -229,34 +230,61 @@ def scene_events(analysis, ledger, biographies):
 
 
 def projected(analysis, utterances, ledger, biographies):
-    """Map exact ordered source transitions to actor passages before chapter selection."""
+    """Score passages in their story time and retain their original reading order."""
+    from .cast_timeline import Moment, source_time
+
     roles,unresolved=scene_events(analysis,ledger,biographies)
-    counts=defaultdict(int)
-    # A temporary change or a recovery is owned by its actor and cannot alter
-    # another role's standing reference, even in consecutive alternating lines.
-    state=defaultdict(lambda:{'continuing':{},'scene':{},'turn':{}})
-    cursors=defaultdict(int)
-    current_turn={}
-    current_scene={}
+    frames,transitions=source_time(analysis) if roles and ledger['revision']==REVISION else ({},[])
+    ordinary=Moment()
+
+    def time_of(part, edge='start'):
+        frame=frames.get(part['block'],ordinary)
+        return frame.day,*position(analysis,part,edge)
+
+    def scope_of(part):
+        frame=frames.get(part['block'],ordinary)
+        return analysis.discovery['block_scenes'][part['block']],frame.marker
+
+    grouped=defaultdict(list)
     for unit in utterances:
         cast=unit['cast']
         role=cast['speaker']
         if role not in roles or not cast['evidence']:
             continue
         quote=min(cast['evidence'],key=lambda part:position(analysis,part))
-        reading=position(analysis,quote)
-        scene=analysis.discovery['block_scenes'][quote['block']]
+        grouped[role,frames.get(quote['block'],ordinary).sequence].append((quote,cast))
+    transitions_by_role=defaultdict(list)
+    for role,events in roles.items():
+        for event in events:
+            sequence=frames.get(event['anchor']['block'],ordinary).sequence
+            transitions_by_role[role,sequence].append(event)
+    counts=defaultdict(int)
+    for (role,sequence),passages in grouped.items():
+        events=sorted(transitions_by_role[role,sequence],key=lambda row:time_of(row['anchor'],'end'))
+        passages.sort(key=lambda row:time_of(row[0]))
+        counts[role]+=score_sequence(role,passages,events,time_of,scope_of)
+    return {'scored_passages':sum(counts.values()),'roles':{role:count for role,count in counts.items() if count},
+            'unresolved':unresolved,'events':sum(map(len,roles.values())),
+            **({'story_time':transitions} if transitions else {})}
+
+
+def score_sequence(role, passages, events, time_of, scope_of):
+    """Carry each actor's delivery only within an ordered sequence of scenes."""
+    layers={'continuing':{},'scene':{},'turn':{}}
+    cursor=count=0
+    current_turn=current_scene=None
+    for quote,cast in passages:
+        reading=time_of(quote)
+        scene=scope_of(quote)
         turn=tuple(cast['source_turns']) or (cast['occurrence'],)
-        layers=state[role]
-        if current_scene.get(role)!=scene:
+        if current_scene!=scene:
             layers['scene'].clear()
-        if current_turn.get(role)!=turn:
+        if current_scene!=scene or current_turn!=turn:
             layers['turn'].clear()
-        events=roles[role]
-        while cursors[role]<len(events) and position(analysis,events[cursors[role]]['anchor'],'end')<=reading:
-            event=events[cursors[role]]
-            cursors[role]+=1
-            source_scene=analysis.discovery['block_scenes'][event['anchor']['block']]
+        while cursor<len(events) and time_of(events[cursor]['anchor'],'end')<=reading:
+            event=events[cursor]
+            cursor+=1
+            source_scene=scope_of(event['anchor'])
             applies=event['extent']=='continuing' or source_scene==scene
             # Even when the next recorded turn is in a later scene, an explicit
             # recovery must clear its active axes. It never supplies a new effect.
@@ -268,27 +296,26 @@ def projected(analysis, utterances, ledger, biographies):
                 layer.update({axis:event for axis in event['changes']})
                 if event['action']!='none' and source_scene==scene:
                     layers['turn']['action']=event
-        current_scene[role]=scene
-        current_turn[role]=turn
+        current_scene=scene
+        current_turn=turn
         values={axis:event for layer in layers.values() for axis,event in layer.items()}
         if not values:
             continue
         priorities=sorted((event for axis,event in values.items() if axis!='action'),
-                          key=lambda event:position(analysis,event['anchor'],'end'),reverse=True)
+                          key=lambda event:time_of(event['anchor'],'end'),reverse=True)
         changes={}
         for event in priorities:
             changes.update({axis:change for axis,change in event['changes'].items() if values.get(axis) is event})
             if len(changes)>=3:
                 break
         action=values.get('action')
-        score={'role':role,'scene':scene,'turn':list(turn),
+        score={'role':role,'scene':scene[0],'turn':list(turn),
                'action':action['action'] if action else 'none','changes':dict(list(changes.items())[:3]),
                'events':list(dict.fromkeys(event['id'] for event in values.values())),
                'claims':list(dict.fromkeys(event['claim'] for event in values.values()))}
         cast['scene_score']={**score,'id':key(score)[:24]}
-        counts[role]+=1
-    return {'scored_passages':sum(counts.values()),'roles':dict(counts),'unresolved':unresolved,
-            'events':sum(map(len,roles.values()))}
+        count+=1
+    return count
 
 
 # Authored breath, emphasis, and speech forms control their existing axes.
