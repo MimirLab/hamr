@@ -97,7 +97,7 @@ def align_mixes(units, receipts, takes, edits):
     cast_mix.align(units, leading, edits)
 
 
-def cast_boundaries(units, receipts, levels, observations):
+def cast_boundaries(units, receipts, levels, observations, tail_repairs=None):
     """Account for existing quiet margins once at each connected cast handoff."""
     edits = {}
     measured = {}
@@ -112,6 +112,9 @@ def cast_boundaries(units, receipts, levels, observations):
                          or unit.get('quote_timing') or unit.get('cast',{}).get('delivery'))
         prefix = 'strict_' if protected else ''
         leading,trailing = observation[prefix+'leading'],observation[prefix+'trailing']
+        tail_repair = (tail_repairs or {}).get(uid)
+        if tail_repair:
+            trailing = max(trailing, receipt['samples']-tail_repair['trim_at']+CAST_EDGE_GUARD)
         first = max(0,leading-CAST_EDGE_GUARD)
         last = max(0,trailing-CAST_EDGE_GUARD)
         first = first if first>=CAST_MIN_TRIM else 0
@@ -121,6 +124,8 @@ def cast_boundaries(units, receipts, levels, observations):
         if first or last:
             edits[uid]={'trim_leading_samples':first,'trim_trailing_samples':last,
                         'edge_meter':CAST_EDGE_METER}
+            if tail_repair and last:
+                edits[uid]['tail_artifact'] = tail_repair
         measured[uid] = (leading, trailing)
     cast_mix.align(units, leading_edges, edits)
     edges = []
@@ -195,9 +200,9 @@ def _reading_offset(index, levels, units):
             'anchors': [row['utterance'] for row in nearby]}
 
 
-def plan(job, receipts, levels, edges, cast_edges=None, *, calibrated=False):
+def plan(job, receipts, levels, edges, cast_edges=None, *, calibrated=False, tail_repairs=None):
     units = job['plan']['utterances']
-    edits = cast_boundaries(units,receipts,levels,cast_edges) if cast_edges is not None else {}
+    edits = cast_boundaries(units,receipts,levels,cast_edges,tail_repairs) if cast_edges is not None else {}
     from .mastering_cast import plan as cast_levels
     if not calibrated:
         for uid, correction in cast_levels(units, levels).items():

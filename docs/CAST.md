@@ -53,6 +53,8 @@ When the prose gives several characters a line together, each actor speaks the s
 
 Natural mastering calibrates the actors' ordinary speech to a shared baseline, then regulates authored quiet or forceful delivery relative to it. It handles roles with only one or two lines and reports when a role's ordinary level must be estimated. Adjustments preserve words, acting and timing; verified mixed dialogue/reporting scopes are controlled separately. The report records voice calibration, delivery gain, constraints and final decoded levels. Original recordings stay available.
 
+When a short narrator tag ends with an isolated burst after a long quiet gap, Hamr checks the retained speech with two offline speech checkers before adjusting the tail. The mastering report identifies the original take and the cut.
+
 To remaster an existing book without generating new speech, run `hamr repair JOB --mastering natural`, then `hamr resume JOB --no-synthesis`. The previous edition remains available. `--mastering off` bypasses mastering when you want the original levels.
 
 To choose the actors yourself, queue the book and open its cast editor:

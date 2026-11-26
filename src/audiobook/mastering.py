@@ -261,7 +261,13 @@ def analyze(cache_path, job, takes, receipts, *, store=None):
                                    else continuity.observe_cast_edges(path,receipt['samples']))
             updated.update(cast_edge_meter=continuity.CAST_EDGE_METER,cast_edges=cast_edges)
         calibrated = job.get('mastering')=='natural' and job.get('voice') is not None
-        edits = continuity.plan(job, receipts, diagnostics['takes'], margins,cast_edges,calibrated=calibrated)
+        tail_repairs = None
+        if calibrated and cast_edges is not None and store is not None:
+            from .mastering_tails import prepare
+            tail_repairs, updated['reporting_tail_checks'] = prepare(
+                store, job, takes, receipts, cache.get('reporting_tail_checks'))
+        edits = continuity.plan(job, receipts, diagnostics['takes'], margins, cast_edges,
+                                calibrated=calibrated, tail_repairs=tail_repairs)
         if calibrated:
             from .mastering_levels import plan as level_plan
             if store is not None:
