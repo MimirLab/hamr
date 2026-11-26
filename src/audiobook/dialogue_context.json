@@ -9,6 +9,7 @@
     "local_reporting_subject": 6,
     "local_reported_turn": 3,
     "nearby_name": 2,
+    "writing_subject": 7,
     "alternating_turn": 3,
     "addressed_reply": 7,
     "continued_after_report": 6

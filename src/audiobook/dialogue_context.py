@@ -6,6 +6,7 @@ from functools import cache
 from pathlib import Path
 import re
 
+from .cast_spoken_forms import WRITING_ACTION, WRITTEN_REPORT, writing_subject
 from .core import loadjson
 
 
@@ -54,7 +55,7 @@ def vocative(line, names):
     return None
 
 
-def resolve_scene(text, quotes, locations, roles, reports):
+def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -127,8 +128,20 @@ def resolve_scene(text, quotes, locations, roles, reports):
                 votes[speaker][kind] = {'kind':kind,'weight':weight,**evidence}
 
         addressee = vocative(text[first+1:last-1],names)
-        for slot in range(bisect_left(mention_starts,lower),bisect_left(mention_starts,first)):
-            start,end,speaker = mentions[slot]
+        prior_mentions = mentions[bisect_left(mention_starts,lower):bisect_left(mention_starts,first)]
+        written = (WRITTEN_REPORT.search(text,observed['reporting_start'],observed['reporting_end'])
+                   if performer_context and observed and 'spoken_form' in observed else None)
+        writer_report = written and written[1].casefold()==pronoun
+        writers = []
+        if writer_report:
+            paragraph = text.rfind('\n\n',0,first)
+            paragraph = paragraph+2 if paragraph>=0 else 0
+            for start,end,speaker in prior_mentions:
+                lead = text[paragraph:start].rstrip()
+                if (start>=paragraph and (not lead or lead[-1] in '.!?')
+                        and WRITING_ACTION.match(text,end,first)):
+                    writers.append((start,end,speaker))
+        for start,end,speaker in prior_mentions:
             lead = text[lower:start].rstrip()
             trail = text[end:first]
             # A name used as an object is weak proximity evidence only.
@@ -137,7 +150,13 @@ def resolve_scene(text, quotes, locations, roles, reports):
             action = re.match(rf'\s+(?:{actions})\b[^.!?;]{{0,84}}[.!?:,]\s*$',trail)
             same_block = text[end:first].count('\n\n')==0
             witness = {'source':source(start,end)}
-            if subject and speaking_beat:
+            if writer_report:
+                if (writers==[(start,end,speaker)] and writing_subject(trail)
+                        and not any(other!=speaker for a,_,other in prior_mentions if a>end)):
+                    add(speaker,'writing_subject',{'source':source(start,first)})
+                else:
+                    add(speaker,'nearby_name',witness,int(first-end>120))
+            elif subject and speaking_beat:
                 add(speaker,'speaking_action',witness)
             elif subject and action and (same_block or pronoun):
                 add(speaker,'local_reporting_subject' if pronoun else 'adjacent_action',witness)
@@ -153,7 +172,7 @@ def resolve_scene(text, quotes, locations, roles, reports):
                 if role := confirmed[near]:
                     distance = abs(logical_positions[near]-logical_positions[index])
                     neighbors.append((near,role,distance))
-                    if pronoun:
+                    if pronoun and not writer_report:
                         add(role,'local_reported_turn',{'turn':quotes[near]['fragment']['id']},distance-1)
 
         if not observed and row['bare']:

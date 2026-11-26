@@ -21,6 +21,10 @@ VIEWPOINT_GUIDANCE = (
     'Use viewpoint when that person speaks. Keep distinct people separate even when '
     'only one other person has an established character name.'
 )
+PERFORMED_GUIDANCE = (
+    ' The performed targets are audibly read or recited. Assign the actual reader or reciter. '
+    'The author, a person named in the reading, and the person quoted in it may be different people.'
+)
 
 
 def mode(store, policy, requested=None):
@@ -161,12 +165,14 @@ def apply(analysis, receipt=None):
             context_changed.append(identifier)
         original = fragments[identifier]
         turn = original['turn'] or identifier
+        basis = ('performed_text' if analysis.discovery['identity_revision']>=6 and 'spoken_form' in original
+                 else 'enhanced_cast')
         for part in original['parts']:
             resolved_parts.add((part['block'],part['start'],part['end']))
             bucket = analysis.discovery['spans'].setdefault(part['block'],[])
             bucket[:] = [row for row in bucket if row.get('fragment')!=identifier]
             bucket.append({'start':part['start'],'end':part['end'],'speaker':speaker,
-                           'basis':'enhanced_cast','delivery':original.get('delivery'),
+                           'basis':basis,'delivery':original.get('delivery'),
                            'fragment':identifier,'turn':turn})
         for part in original.get('reporting_parts',()):
             spans = analysis.discovery['spans'].setdefault(part['block'],[])
@@ -176,7 +182,7 @@ def apply(analysis, receipt=None):
             for mention in analysis.discovery['mentions']:
                 if all(mention.get(k)==v for k,v in original['mention'].items()) and mention['entity']==original['speaker']:
                     mention['entity'] = speaker
-        original.update(kind='dialogue',speaker=speaker,basis='enhanced_cast',turn=turn)
+        original.update(kind='dialogue',speaker=speaker,basis=basis,turn=turn)
         dialogue[turn] = {'id':turn,'speaker':speaker,'scene':original['scene'],
                           'parts':original['parts'],'fragments':[identifier]}
         applied.append(identifier)
@@ -255,7 +261,12 @@ class Passages:
                                    'aliases':roster[role].get('aliases',[])}
                             for slot,role in roles.items()},
                    'fixed':fixed,'requested':list(requested),'source':''.join(pieces)}
-        messages = [{'role':'system','content':SYSTEM+(VIEWPOINT_GUIDANCE if viewpoint else '')},
+        performed = ([slot for slot,row in requested.items() if 'spoken_form' in row]
+                     if self.analysis.discovery['identity_revision']>=6 else [])
+        if performed:
+            payload['performed'] = performed
+        messages = [{'role':'system','content':SYSTEM+(VIEWPOINT_GUIDANCE if viewpoint else '')
+                     +(PERFORMED_GUIDANCE if performed else '')},
                     {'role':'user','content':json.dumps(payload,ensure_ascii=False)}]
         limits = {slot:{'type':'string','enum':['unknown',*(slots[role] for role in row['roles']),
                   *(['viewpoint'] if row['scene'] in self.viewpoint_scenes else [])]}

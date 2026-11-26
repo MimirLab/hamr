@@ -1096,6 +1096,34 @@ def test_wrapped_and_following_readings_keep_the_original_actor(tmp_path):
     assert previous['cast']['source_turns']!=spoken[1]['cast']['source_turns']
 
 
+@pytest.mark.parametrize(('beat','writer'), [
+    ('Avery was seated at the desk, scribbling into his notebook. His concentration was evident.', 'Avery'),
+    ('Avery wrote a few lines on foolscap.', 'Avery'),
+    ('Avery watched at the desk. Ben wrote a few lines on foolscap.', 'Ben'),
+    ('Avery was seated at the desk, watching Ben. Ben was writing furiously.', 'Ben'),
+    ('Avery wrote a letter. Ben was writing furiously.', None),
+    ('Avery wrote on foolscap while another secretary was writing beside him.', None),
+    ('Avery wrote on foolscap. A secretary joined him.', None),
+])
+def test_reading_back_a_written_line_requires_matching_local_actor(tmp_path,beat,writer):
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'notes.txt'
+    source.write_text(f'{beat} “We arrived at dawn,” he read aloud as he wrote.\n\n'
+                      '“The hour is late,” said Avery.\n\n“Let us go,” said Ben.',encoding='utf-8')
+    doc = inspect_source(source)
+    analysis = Analysis(doc,{})
+    fragment = next(q for q in analysis.discovery['quotation_fragments'] if 'spoken_form' in q)
+    assert analysis.roles.get(fragment['speaker'],{}).get('label')==writer
+    if writer:
+        evidence = next(e for e in fragment['candidates'][0]['evidence'] if e['kind']=='writing_subject')
+        proof = evidence['source']
+        assert analysis.blocks[proof['block']].source[proof['start']:proof['end']].strip().startswith(writer)
+        result = plan(doc,{'full_cast':{}})
+        assert next(u for u in result['utterances'] if 'We arrived' in u['text'])['cast']['label']==writer
+        assert next(u for u in result['utterances'] if 'he read aloud' in u['text'])['cast']['speaker']=='narrator'
+
+
 @pytest.mark.parametrize('lead', [
     'Mara read Ilya’s letter silently:',
     'If Mara read Ilya’s letter aloud:',

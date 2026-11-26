@@ -226,6 +226,35 @@ def test_speaker_resolution_preserves_a_printed_whisper(source,tmp_path,local_mo
     assert 'performance_candidate' not in tag
 
 
+def test_enhanced_reader_keeps_borrowed_words_out_of_own_evidence(source,tmp_path,local_model):
+    from audiobook.cast_evidence import scan
+    from audiobook.full_cast import Analysis
+
+    original = source.read_text(encoding='utf-8')
+    source.write_text(original.replace('“Yes.”','“I trained in York,” she read aloud.',1),encoding='utf-8')
+    doc = inspect_source(source)
+    policy = cast_analysis.enhanced_policy(Store(tmp_path/'store'),doc,{'full_cast':{}})
+    result = plan(doc,policy)
+    performed = next(u for u in result['utterances'] if u['text']=='“I trained in York,”')
+    assert performed['cast']['label']=='Mira'
+    assert performed['cast']['spoken_forms'][0]['kind']=='reading_aloud'
+    tag = next(u for u in result['utterances'] if 'she read aloud.' in u['text'])
+    assert tag['cast']['speaker']=='narrator'
+    request = next(call for call in local_model if isinstance(call,dict) and 'performed' in call)
+    assert request['performed']==['q1']
+    analysis = Analysis(doc,policy['full_cast'])
+    fragment = next(row for row in analysis.discovery['quotation_fragments'] if 'spoken_form' in row)
+    assert fragment['basis']=='performed_text'
+    _, corpus = scan(analysis,whole_edition=True,exact_named_subjects=True)
+    evidence = next(row for row in corpus
+                    if 'trained in York' in row['source']['text'])
+    assert [(span['speaker'],span['basis']) for span in evidence['speech']]==[
+        (performed['cast']['speaker'],'performed_text')]
+    old = Analysis(doc,policy['full_cast'],identity_revision=5)
+    assert next(row for row in old.discovery['quotation_fragments']
+                if 'spoken_form' in row)['basis']=='enhanced_cast'
+
+
 def test_an_unnamed_first_person_speaker_is_distinct_from_named_roles(source,tmp_path,local_model):
     text = source.read_text(encoding='utf-8').replace('“Yes.”','“Yes,” I said.',1)
     source.write_text(text,encoding='utf-8')

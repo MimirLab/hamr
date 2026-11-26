@@ -424,7 +424,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     new_report_roles = {bindings[name] for name in deferred_exclaim_names if name in bindings}-initial_roles.keys()
     context_roles = {role:value for role,value in roles.items() if role not in introduced|new_names|new_report_roles}
     for _,text,context,locations in scenes:
-        ranked = resolve_scene(text,context,locations,context_roles,context_reports)
+        ranked = resolve_scene(text,context,locations,context_roles,context_reports,
+                               performer_context=identity_revision>=6)
         for turn,candidates in ranked.items():
             if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims:
                 continue

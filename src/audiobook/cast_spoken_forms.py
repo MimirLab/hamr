@@ -13,6 +13,24 @@ CONTINUATION = re.compile(rf'^\s*and{SPACE}(?:then{SPACE})?(?P<verb>{READ})\s*[.
 INAUDIBLE = re.compile(r'\b(?:silently|inaudibly|to (?:himself|herself|themselves)|in (?:his|her|their) head)\b', re.I)
 LETTER = re.compile(r'\b(?:letter|note|enclosure|telegram|dispatch|message)\b', re.I)
 VERSE = re.compile(r'\b(?:verse|poem|stanza|rhyme|lines of poetry)\b', re.I)
+WRITTEN_REPORT = re.compile(r'\bas (he|she|they) wrote[,.!?;]*\s*$', re.I)
+WRITING_ACTION = re.compile(
+    r'\s+(?:(?:wrote|scribbled|scrawled|penned|jotted)|(?:was|were)\s+'
+    r'(?:(?:sitting|seated|standing|leaning|bent)\b[^,.!?;]{0,65},\s*)?'
+    r'(?:writing|scribbling|scrawling|penning|jotting))\b[^.!?;\n]*[.!?]\s*')
+WRITER_ASIDE = re.compile(
+    r"(?:The (?:man|woman|person|writer|scribe)['’]s|His|Her|Their) [^.!?;\n]+[.!?]\s*")
+NEW_PARTICIPANT = re.compile(
+    r'\b(?:while|before|after|when|until|but|although|then|someone|somebody|another|anyone)\b', re.I)
+
+
+def writing_subject(text):
+    """Recognize a writing beat that reaches the quote with no new participant."""
+    writing = WRITING_ACTION.match(text)
+    if not writing or NEW_PARTICIPANT.search(writing[0]):
+        return False
+    aside = text[writing.end():]
+    return not aside or bool(WRITER_ASIDE.fullmatch(aside) and not NEW_PARTICIPANT.search(aside))
 
 
 @cache
