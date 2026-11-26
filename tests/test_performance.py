@@ -1406,6 +1406,42 @@ def test_queue_binds_preview_and_render_to_same_directed_request(tmp_path,monkey
     assert reused['cached_recording'] and reused['receipt']['sha256']==clip['sha256']
 
 
+def test_passage_preview_preserves_prior_recordings(tmp_path, monkeypatch, capsys):
+    store, job = queued(tmp_path, SIGH + '\n\n# Later\n\nThe room was quiet.')
+    first, *_, second = (unit['id'] for unit in job['plan']['utterances'])
+    command = ['--home', str(store.root), 'preview', job['id'], '--json', '--utterance']
+    tone = TONE
+
+    class Engine(FakeEngine):
+        def speech(self, text, voice, **options):
+            _, receipt = super().speech(text, voice, **options)
+            return tone, {**receipt, **backend.validate_pcm(tone)[1]}
+
+    monkeypatch.setattr(cli, 'Engine', Engine)
+
+    def audition(unit):
+        assert cli.main([*command, unit]) == 0
+        result = json.loads(capsys.readouterr().out)
+        path = Path(result['preview'])
+        audio = path.read_bytes()
+        assert result['audio_sha256'] == digest(audio)
+        return path, audio
+
+    legacy = store.path(job) / 'preview.wav'
+    legacy.write_bytes(b'previous audition')
+    original, original_audio = audition(first)
+    other, other_audio = audition(second)
+    assert original != other
+    tone = TONE + TONE
+    retake, retake_audio = audition(first)
+    assert retake_audio != original_audio and retake != original
+    assert audition(first) == (retake, retake_audio)
+    assert original.read_bytes() == original_audio
+    assert other.read_bytes() == other_audio
+    assert legacy.read_bytes() == b'previous audition'
+    assert len(list(store.path(job).glob('preview-*.wav'))) == 3
+
+
 def test_preview_comparison_preserves_book_and_records_each_effective_request(tmp_path, monkeypatch, capsys):
     import wave
 

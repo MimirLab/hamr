@@ -1,14 +1,36 @@
 from __future__ import annotations
-import argparse,json,os,signal,subprocess,sys,time,wave
+import argparse,json,os,signal,subprocess,sys,tempfile,time,wave
 from pathlib import Path
 from . import __version__,quote_timing
-from .core import Error,Store,RATE,atomic,dumps,loadjson,writejson,key
+from .core import Error,Store,RATE,atomic,digest,dumps,filehash,loadjson,writejson,key
 from .importers import inspect,cached_inspect
 from .planner import plan
 from .backend import Engine,doctor,save_voice,setup
 from .cast import preference
 from .jobs import bind_speech,clip_key,cleanup,create,render,repair,speak,summary,excerpt,valid_clip
 from .installation import command, shell_command
+
+
+def save_passage_preview(store, job, unit, data, receipt):
+    root = store.path(job)
+    presentation = {'mode': 'off'}
+    with tempfile.TemporaryDirectory(prefix='preview-', dir=root) as staging:
+        wave_path = Path(staging) / 'audio.wav'
+        if job.get('mastering') == 'natural':
+            from .mastering_levels import preview_wav
+            presentation = preview_wav(store, job, unit, data, receipt, wave_path)
+        else:
+            with wave.open(str(wave_path), 'wb') as output:
+                output.setparams((1, 2, RATE, 0, 'NONE', 'not compressed'))
+                output.writeframes(data)
+        audio = wave_path.read_bytes()
+    checksum = digest(audio)
+    destination = root / f'preview-{unit["id"]}-{checksum}.wav'
+    if destination.is_symlink() or destination.exists() and not destination.is_file():
+        raise Error('unsafe_path', 'The passage preview path must be a regular file.')
+    if not destination.exists() or filehash(destination) != checksum:
+        atomic(destination, audio)
+    return destination, checksum, presentation
 
 
 def emit(value,json_mode=False):
@@ -976,15 +998,8 @@ def dispatch(argv=None):
                                     lambda text,options:e.speech(text,selected_voice,**options))
                             else:
                                 data,receipt=speak(e,u,selected_voice)
-                    dest=s.path(j)/'preview.wav'
-                    presentation = {'mode':'off'}
-                    if j.get('mastering')=='natural':
-                        from .mastering_levels import preview_wav
-                        presentation = preview_wav(s,j,u,data,receipt,dest)
-                    else:
-                        with wave.open(str(dest),'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE); w.writeframes(data)
-                    emit({'schema_version':1,'preview':str(dest),'ready':False,'cached_recording':cached,'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],'receipt':receipt,'mastering':presentation},True)
-                    if a.play: subprocess.run(['mpv','--no-video',str(dest)],check=True)
+                    dest,checksum,presentation=save_passage_preview(s,j,u,data,receipt)
+                    emit({'schema_version':1,'preview':str(dest),'audio_sha256':checksum,'ready':False,'cached_recording':cached,'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],'receipt':receipt,'mastering':presentation},True)
             if a.compare:
                 if jm:
                     emit(comparison,True)
@@ -997,6 +1012,9 @@ def dispatch(argv=None):
                 if a.play:
                     sys.stdout.flush()
                     subprocess.run(['mpv','--no-video','--really-quiet',*[take['audio'] for take in comparison['takes']]],check=True)
+            elif a.play:
+                sys.stdout.flush()
+                subprocess.run(['mpv','--no-video',str(dest)],check=True)
         elif a.command=='play':
             j=s.get(a.job); result=summary(s,j)
             if result['status']!='ready': raise Error('not_ready','Only a verified ready output can be played.','Resume or repair the job first.')
