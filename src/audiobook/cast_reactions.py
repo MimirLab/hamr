@@ -16,6 +16,10 @@ LAUGH_DIRECTIONS = {
 }
 LAUGH = 'Give one brief, natural laugh in the same voice. No spoken words.'
 RETROSPECTIVE = re.compile(r'\b(?:yesterday|years? ago|days? before|in (?:her|his|their|a) dream)\b',re.I)
+SILENT = re.compile(
+    r'^[\s,]*(?:but only )?(?:silently|soundlessly|without (?:making )?a sound|'
+    r'(?:only )?in (?:her|his|their) (?:mind|head|thoughts))\b',re.I)
+MANNER = re.compile(r'^\s*(?P<manner>dry|quiet|soft|nervous)(?:ly)\b',re.I)
 VOCALIZATION = re.compile(
     r'(?:\[(?:laugh(?:s|ter|ing)?|chuckles?)\]|mm[- ]hmm|'
     r'(?:heh|hah|ha)(?:[ ,.-]+(?:heh|hah|ha)){0,7})[.!?]*',re.I)
@@ -41,9 +45,9 @@ def collect(analysis, policy, document_policy):
         return {}
     labels = '|'.join(re.escape(name) for name in sorted(subjects,key=len,reverse=True))
     cue = re.compile(
-        rf'^\s*(?P<actor>{labels})\s+(?:(?P<verb>laughed|chuckled)|'
+        rf'^\s*(?P<actor>{labels})\s+(?:laughed|chuckled|'
         r'gave (?:him |her |them |us |me |you )?a (?:(?P<manner>dry|quiet|soft|nervous|brief) )?'
-        r'(?P<sound>laugh|chuckle))\b',re.I)
+        r'(?:laugh|chuckle))\b',re.I)
     quoted = defaultdict(list)
     for turn in analysis.discovery['quotation_fragments']:
         for part in turn['parts']:
@@ -60,12 +64,17 @@ def collect(analysis, policy, document_policy):
                 continue
             if not (found:=cue.match(candidate)):
                 continue
-            start,end = first+found.start('actor'),first+found.end()
+            tail = candidate[found.end():]
+            if SILENT.match(tail):
+                continue
+            adverb = MANNER.match(tail)
+            start = first+found.start('actor')
+            end = first+found.end()+(adverb.end() if adverb else 0)
             if any(start<b and a<end for a,b in quoted.get(block.id,())):
                 continue
             if text[start:end]!=block.source[start:end]:
                 continue
-            manner = (found['manner'] or 'ordinary').casefold()
+            manner = (found['manner'] or (adverb['manner'] if adverb else 'ordinary')).casefold()
             source = {'block':block.id,'start':start,'end':end,
                       'sha256':digest(block.source[start:end].encode())}
             approved.setdefault(block.id,[]).append({

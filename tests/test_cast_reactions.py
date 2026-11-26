@@ -69,6 +69,17 @@ def test_negated_hypothetical_quoted_and_unowned_reactions_leave_words_intact(tm
     assert any('a dry laugh' in u['text'] for u in plan_output['utterances'])
 
 
+def test_manner_applies_to_the_action_that_it_actually_modifies(tmp_path):
+    _,doc=book(tmp_path,'txt',OPENING,
+        'Mira laughed silently. Mira laughed, but only in her mind. '
+        'Mira laughed dryly. Mira laughed and walked away silently.')
+    planned=plan(doc,{'full_cast':{}})
+    assert [(unit['text'].split('.')[-2].strip(),action['manner'])
+            for unit in planned['utterances'] for action in unit.get('reactions_after',())]==[
+        ('Mira laughed dryly','dry'),('Mira laughed and walked away silently','ordinary')]
+    assert 'Mira laughed silently.' in ' '.join(unit['text'] for unit in planned['utterances'])
+
+
 def test_plain_mode_and_unsupported_backend_keep_narration(tmp_path):
     _,doc=book(tmp_path,'txt',OPENING,REACTION)
     flat=plan(doc,{'full_cast':{},'performance':'off'})
