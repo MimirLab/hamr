@@ -95,6 +95,27 @@ def test_previous_actor_ledger_keeps_binding():
     assert cast_actor.inspect(role,biography,ledger)['status']=='proposed'
 
 
+@pytest.mark.parametrize('cue,authority,brief,expected',[
+    ('London','edition_direction','Use a natural London English accent.','London English'),
+    ('Polish','speech_history','','Speak English with Polish influence.'),
+    ('Northern Irish','cultural_default','','Use Northern Irish pronunciation in English.'),
+    ('Glasgow','explicit_voice','','Use Glasgow pronunciation in English.'),
+    ('Fluent English with a light Polish influence','speech_history','','Fluent English with a light Polish influence'),
+])
+def test_short_pronunciation_retains_its_source_and_reaches_breeze(cue,authority,brief,expected):
+    role,biography = character()
+    role['brief'] = brief
+    projection,_ = cast_actor.project(role,biography)
+    selected = 'edition' if brief else 'f1'
+    profile,_ = cast_actor.request(Model([
+        {'source':selected,'accent':cue},{'authority':authority},acoustic_reply(),
+    ]),projection)
+    assert profile['accent']==expected
+    assert profile['accent_authority']==authority
+    assert profile['accent_claims']==([] if brief else ['origin'])
+    assert expected.rstrip('.') in cast_actor.compile_direction(profile)
+
+
 def test_a_stated_accent_keeps_its_authority_in_a_claim_about_upbringing():
     role,biography = character()
     biography['claims'][0]['statement'] = 'Bea grew up in Glasgow and speaks with a Glasgow accent.'

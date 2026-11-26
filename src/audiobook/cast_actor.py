@@ -9,8 +9,8 @@ from .core import Error, key
 from .local_text import ContextLimit
 
 
-REVISION = 2
-READABLE_REVISIONS = (1, REVISION)
+REVISION = 3
+READABLE_REVISIONS = (1, 2, REVISION)
 STABLE = {'identity','recurring_habit'}
 VOICE_FACETS = {'speech_behavior','embodiment','social_formation'}
 CHANGE_FACETS = {'speech_behavior','embodiment','narrative_change'}
@@ -81,6 +81,8 @@ LANGUAGE = re.compile(r'\b(?:accent|dialect|first language|mother tongue|native 
 STATED_ACCENT = re.compile(
     r'\b(?:speak(?:s|ing)?|spoke)\s+(?:English\s+)?with\s+(?:an?\s+)?'
     r'(?P<name>[^,.!?;\n]{1,80}?)\s+(?:accent|dialect)\b',re.I)
+PRONUNCIATION_CONTEXT = re.compile(
+    r'\b(?:accent(?:ed)?|dialect|english|influenc\w*|keep|pronunci\w*|speak\w*|use)\b',re.I)
 GENERAL_ENGLISH = {'general','general english','natural general english','a natural general english accent',
                    EDITORIAL_ACCENT.rstrip('.').casefold()}
 ACCENT_DESCRIPTION = {'a','an','clear','english','fluent','general','light','natural','native','neutral',
@@ -105,6 +107,20 @@ def direction_text(value, form, words):
 
 def contains_phrase(text, phrase):
     return bool(re.search(r'(?<!\w)'+re.escape(phrase)+r'(?!\w)',text))
+
+
+def complete_pronunciation(accent, authority, edition):
+    """Give the renderer a complete English cue when a decision is a bare name."""
+    name = accent.rstrip('. ').strip()
+    if len(name.split())>3 or PRONUNCIATION_CONTEXT.search(name):
+        return accent
+    if authority=='edition_direction':
+        exact = re.search(r'(?<!\w)'+re.escape(name)+r'\s+English\b',edition,re.I)
+        if exact:
+            return exact.group()
+    if authority=='speech_history':
+        return f'Speak English with {name} influence.'
+    return f'Use {name} pronunciation in English.'
 
 
 def repeated_pronunciation(reply, accent):
@@ -225,7 +241,7 @@ def pronunciation(runtime, projection, *, compact=False):
                         for match in STATED_ACCENT.finditer(facts[selected]['statement'])
                     ):
                         authority = 'explicit_voice'
-                    return {'accent':accent,'accent_authority':authority,
+                    return {'accent':complete_pronunciation(accent,authority,edition),'accent_authority':authority,
                             'accent_claims':[slots[selected]] if selected in slots else []},history
         state['rejected_choice'] = reply
         state['retry'] = 'Choose again without the unsupported choice. Preserve any explicit edition accent.'
