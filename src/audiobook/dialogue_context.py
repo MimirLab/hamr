@@ -310,7 +310,10 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                         add(confirmed[previous],'continued_after_report',{**witness,**proof[1]})
                 if links[previous] and '\n\n' not in text[anchor['end']:first]:
                     between = (text[start-1:start]+gap).strip()
-                    if between=='.' or between==',' and text[first+1:first+2].islower():
+                    following = text[first+1:last-1]
+                    reply = (previous_report.get('voice_source') and line.rstrip().endswith('?')
+                             and SHORT_REPLY.fullmatch(following))
+                    if not reply and (between=='.' or between==',' and text[first+1:first+2].islower()):
                         add(confirmed[previous],'continued_after_report',witness)
                 elif (action_context and gap.strip() and not votes
                         and (text[start-1:start]=='.' or addressees)

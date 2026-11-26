@@ -124,6 +124,8 @@ When a reporting clause uses a shared surname, Hamr checks the surrounding passa
 
 A reporting tag can describe the speaker’s condition between two parts of the same turn. When the surrounding text supports that continuation, Hamr gives both parts to the same actor and reads the tag with the narrator. The complete turn can then inform that character’s dossier.
 
+A tag such as “came Mira’s voice from the next room” identifies the owner of the preceding quote. A continuation in the same paragraph can stay with Mira when the text supports it. The narrator reads the tag and the location.
+
 An explicit vocal direction in a reporting tag follows the dialogue it describes. In “Put the lantern out,” Mira said hoarsely, Mira’s line carries the hoarseness and the narrator reads the tag. Other scenes, including an earlier telling of the same line, use their own evidence.
 
 When the speaker is unverified, Hamr sets the reporting tag aside as evidence about named relationships. The dossier can still use the surrounding narration, and the tag stays in the audiobook and cast review.

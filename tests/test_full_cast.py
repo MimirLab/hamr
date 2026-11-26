@@ -227,6 +227,37 @@ def test_named_report_modifier_keeps_only_its_own_continuation(suffix,following,
         assert legacy['full_cast']['quotation_fragments'][1]['speaker'] is None
 
 
+@pytest.mark.parametrize('report,exchange,owners',[
+    ('came Mira’s voice.', '“I am here,” {report} “Can you see the lantern?”', ('Mira','Mira')),
+    ('came the muffled voice of Mira.', '“I am here,” {report}', ('Mira',)),
+    ('came Mira’s quiet voice from the cell to the left.', '“I am here,” {report} “Keep walking.”', ('Mira','Mira')),
+    ('came Mira’s voice.', '“Can you see me?” {report} “No.”', ('Mira',None)),
+    ('came Mira’s voice.', '“I am here,” {report} “Help is coming,” said Jon.', ('Mira','Jon')),
+    ('came Mira’s voice from the cell.', '“I am here,” {report}\n\n“Keep walking.”', ('Mira',None)),
+    ('came Mira’s name from the crowd.', '“The lantern is here,” {report}', (None,)),
+    ('came Mira’s voice recording.', '“The lantern is here,” {report}', (None,)),
+])
+def test_named_source_of_a_voice_owns_the_attached_dialogue(report,exchange,owners):
+    from audiobook.cast_analysis import targets
+    from audiobook.full_cast import Analysis
+
+    text = exchange.format(report=report)
+    doc = Document('The landing','text','edition',[
+        Block(str(index),value,{}) for index,value in enumerate(text.split('\n\n'))])
+    cast = plan(doc,{'full_cast':{}})
+    result = cast['full_cast']
+    labels = {row['id']:row['label'] for row in result['roles']}
+    fragments = result['quotation_fragments']
+    assert tuple(labels.get(row['speaker']) for row in fragments)==owners
+    if owners[0]=='Mira':
+        spoken = [u['cast']['label'] for u in cast['utterances'] if report in u['text']]
+        assert spoken==['Narrator']
+        confirmed = {row['id'] for row,owner in zip(fragments,owners) if owner}
+        assert not confirmed & {row['id'] for row in targets(Analysis(doc,{},shared_speech=True))}
+        legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-57')
+        assert legacy['full_cast']['quotation_fragments'][0]['speaker'] is None
+
+
 def test_dossiers_cite_descriptions_and_exchanges_without_conflating_conflicting_traits():
     sources = [
         '“Stay here,” Ada said in her usual deep, rough voice.',

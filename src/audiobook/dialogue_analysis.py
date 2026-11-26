@@ -11,6 +11,9 @@ SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
 CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
 NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*[,.!?;:—–]|[ \t]*$)')
 VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintly)\s*[,.;:!?…—–]*\s*$')
+VOICE_LOCATION = re.compile(
+    r"[ \t]+(?:from|through|over)\s+(?:(?!(?:and|or|but|while|as|before|after|until|when|who|that|"
+    r"said|asked|replied|called)\b)[a-z]+(?:[ \t]+|(?=\.))){1,12}\.(?=[ \t]*$)")
 VOICE_APPOSITION = re.compile(
     r'[ \t]*,[ \t]*an?[ \t]+[^,.!?;:\r\n]+?\bwith[ \t]+'
     r'(?:an?|the|his|her|their)[ \t]+(?:\w+[ \t]+){0,3}'
@@ -158,7 +161,7 @@ def reporting_actor(match):
 
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
-                    extended_reporting=False, vocal_manners=False):
+                    extended_reporting=False, vocal_manners=False, voice_sources=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     speaker = r'(?P<actor>'+actor_pattern+r')'
@@ -184,6 +187,15 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     after = re.compile(rf'\s*,?\s*{forward}')
     inverted = re.compile(rf'\s*,?\s*{reverse}')
     voice_of = re.compile(rf'\s*,?\s*(?P<verb>came\s+the\s+voice\s+of)\s+{speaker}') if reporting_cues else None
+    if voice_sources:
+        from .performance import ATTRIBUTION
+
+        voice_quality = r'(?:(?:muffled|faint|soft|quiet|loud|familiar|hoarse|distant|low|high)\s+){0,2}'
+        boundary = r'(?=[ \t]*(?:[,.!?;:—–]|(?:from|through|over)\b|$))'
+        possessive_voice = re.compile(rf"\s*,?\s*(?P<verb>came)\s+(?P<actor>{ATTRIBUTION})['’]s\s+"
+                                      rf'{voice_quality}voice\b{boundary}')
+        modified_voice_of = re.compile(rf'\s*,?\s*(?P<verb>came\s+the\s+{voice_quality}voice\s+of)'
+                                       rf'\s+(?P<actor>{ATTRIBUTION}){boundary}')
     indirect = re.compile(
         r'\s+(?:that(?!\s+(?:day|morning|afternoon|evening|night|week|month|year|time|moment)\b)'
         r'|whether|if)\s+',re.IGNORECASE)
@@ -202,6 +214,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         suffix = text[quote.end:following].split('\n\n',1)[0]
         prefix_match = before.search(prefix) or before_inverted.search(prefix) or before_relative.search(prefix)
         suffix_match = after.match(suffix) or inverted.match(suffix)
+        voice_source = False
         if reporting_cues:
             quote_words = text[quote.start+1:quote.end-1].rstrip()
             attached = re.search(r'\w',quote_words) and (
@@ -210,7 +223,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 if not attached or CAPITALIZED_DETERMINER.match(suffix_match['actor']):
                     suffix_match = None
             if suffix_match is None and attached:
-                suffix_match = voice_of.match(suffix)
+                if voice_sources:
+                    suffix_match = possessive_voice.match(suffix) or modified_voice_of.match(suffix)
+                    voice_source = bool(suffix_match)
+                suffix_match = suffix_match or voice_of.match(suffix)
             if extended_reporting:
                 if prefix_match is None:
                     prefix_match = reporting_actor(extra_before.search(prefix))
@@ -258,6 +274,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         report_first = min(match.start('actor'),match.start('verb'))
         report_last = match.end()
         if suffix_match:
+            if voice_source and (location:=VOICE_LOCATION.match(suffix,report_last)):
+                report_last = location.end()
             if reporting_cues and last==report_last and match['actor'].casefold().startswith('the '):
                 if head:=NOMINAL_HEAD.match(suffix,last):
                     # Keep the established actor label and finish the narrator's tag.
@@ -269,10 +287,13 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 report_last += len(apposition[0].rstrip())
             else:
                 report_last += len(re.match(r'\s*[,.;:!?—–]*',suffix[report_last:])[0])
+            if voice_source:
+                report_last = len(suffix[:report_last].rstrip())
         found.append({'quote':quote, 'actor':actor, 'verb':' '.join(match['verb'].split()),
                       'mention_start':offset+first, 'mention_end':offset+last,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
+                      **({'voice_source':True} if voice_source else {}),
                       **({'spoken_form':speaking_form} if speaking_form else {})})
     return found
 
@@ -385,7 +406,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         direct = direct_evidence(text,scan.quotations,cue_pattern,attribution_actor(CONTEXT_VERSION),
                                  quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
-                                 extended_reporting=identity_revision>=9,vocal_manners=identity_revision>=12)
+                                 extended_reporting=identity_revision>=9,vocal_manners=identity_revision>=12,
+                                 voice_sources=identity_revision>=13)
         if identity_revision>=9:
             from .cast_quotation_use import witness
 
