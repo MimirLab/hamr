@@ -3,8 +3,8 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULES='faithful-47'
-CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46',RULES)
+RULES='faithful-48'
+CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47',RULES)
 TASK_LABEL_RULES=('faithful-28','faithful-29','faithful-30','faithful-31','faithful-32',*CONTINUITY_RULES)
 NUMBERING_RULES=('faithful-26','faithful-27',*TASK_LABEL_RULES)
 TABLE_PASSAGE_RULES=('faithful-25',*NUMBERING_RULES)
@@ -162,8 +162,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         from .full_cast import Analysis
         casting = Analysis(doc,selected['full_cast'],
                            identity_revision={'faithful-40':2,'faithful-41':3,'faithful-42':3,
-                                              'faithful-43':4,'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6}.get(rule_revision,1),
-                           source_voice_fit={'faithful-42':1,'faithful-43':1,'faithful-44':2,'faithful-45':2,'faithful-46':2,'faithful-47':2}.get(rule_revision,0))
+                                              'faithful-43':4,'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,'faithful-48':6}.get(rule_revision,1),
+                           source_voice_fit={'faithful-42':1,'faithful-43':1,'faithful-44':2,'faithful-45':2,'faithful-46':2,'faithful-47':2,'faithful-48':2}.get(rule_revision,0))
     if selected.get('notes','after_paragraph') not in ('after_paragraph','inline','companion'):raise Error('note_policy','Notes must be after_paragraph, inline or companion.')
     policy={'mode':mode,'tables':'speak','code':'speak' if mode=='procedure' else 'companion','references':'speak' if mode=='study' else 'companion',**selected}
     document_policy=policy.get('document',{})
@@ -189,7 +189,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         from .pdf_table_readings import apply_glyph_aliases
         doc=apply_glyph_aliases(doc,document_policy['pdf_glyph_aliases'])
     reactions = {}
-    if casting and automatic_prose and rule_revision in ('faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47'):
+    if casting and automatic_prose and rule_revision in ('faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48'):
         from .cast_reactions import collect
         reactions = collect(casting,policy,document_policy,expanded=rule_revision!='faithful-38')
     resolver=None
@@ -199,7 +199,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         resolver=Resolver(doc,policy,document_policy,aliases or {},unified=unified_source,rule_revision=rule_revision)
     section_defaults={k:v for k,v in policy.items() if k not in (
         'document','context','context_implementation','context_review','context_review_receipt','full_cast')}
-    from .source_passages import (SourcePassages, SourceReadings, chapter_at, chapter_layout,
+    from .source_passages import (SourcePassages, SourceReadings, authored_verse_links, chapter_at, chapter_layout,
                                   layout_disputes, prepared_paragraph, split_printed_word)
     projected_source = rule_revision in PROJECTED_SOURCE_RULES
     by_source = rule_revision in SOURCE_STRUCTURE
@@ -238,9 +238,11 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     numbered = source_numbering(doc) if rule_revision in NUMBERING_RULES else {}
     original_by_id={b.id:b.source for b in doc.blocks}
     authored_lines={b.id for b in doc.blocks if b.locator.get('authored_line_breaks')}
+    verse_links = authored_verse_links(doc.blocks) if continuous and rule_revision=='faithful-48' else {}
+    verse_next = None
     table_context=' '.join(b.source for b in doc.blocks) if rule_revision in SOURCE_STRUCTURE else ''
     def flush(hold_tail=False):
-        nonlocal buffer,source_ids
+        nonlocal buffer,source_ids,verse_next
         if buffer:
             joined=' '.join(buffer)
             protected=[];position=0
@@ -265,7 +267,15 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             if rule_revision in BOUNDED and not protected:
                 for m,n in repetitions:
                     ts=m[0].split();repeated_units.update(' '.join(ts[i:i+n]) for i in range(0,len(ts),n))
-            if rule_revision in SOURCE_STRUCTURE and len(source_ids)==1 and source_ids[0] in authored_lines:
+            if len(source_ids)>1 and source_ids[0] in verse_links:
+                from .continuous import authored_line_ranges, AUTHORED_LINE_BYTES, AUTHORED_LINE_WORDS
+
+                pieces = []
+                for first,end in authored_line_ranges(buffer):
+                    text = '\n'.join(buffer[first:end])
+                    pieces.append({'text':text,'boundary':'authored_lines','source_ids':source_ids[first:end],
+                                   'over_budget':len(text.split())>AUTHORED_LINE_WORDS or len(text.encode())>AUTHORED_LINE_BYTES})
+            elif rule_revision in SOURCE_STRUCTURE and len(source_ids)==1 and source_ids[0] in authored_lines:
                 if rule_revision in AUTHORED_LINE_RULES:
                     from .continuous import authored_passages
 
@@ -295,6 +305,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                 pieces = list(casting.split(joined,buffer,source_ids,pieces))
             for piece in pieces:
                 part=piece['text']
+                covered = piece.get('source_ids',source_ids)
+                if 'source_ids' in piece and casting:
+                    covered = [span['block'] for span in piece['cast']['reading_parts']]
                 if hold_tail and piece['boundary']=='incomplete':
                     flow_issues.append({'block':source_ids[-1],'reason':'An unfinished source sentence meets an unresolved region. Keep the fragment out of speech until its continuation is accounted for.','source_blocks':list(source_ids)})
                     continue
@@ -302,7 +315,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                     reason='A source token or protected phrase exceeds the bounded continuous input budget. Supply an explicit source-supported reading.'
                     if whole_sentences:
                         reason='A source sentence exceeds the bounded one-request budget. Review the source and qualify an intact reading.'
-                    flow_issues.append({'block':source_ids[0],'reason':reason,'source_blocks':list(source_ids)})
+                    flow_issues.append({'block':covered[0],'reason':reason,'source_blocks':list(covered)})
                     continue
                 if rule_revision in ASIDES and PAUSE_ONLY.fullmatch(part):
                     if utterances and utterances[-1]['chapter']==chapter and utterances[-1].get('chapter_id')==chapter_id:
@@ -311,7 +324,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                             utterances[-1]['authored_pause_samples']=12000
                         utterances[-1]['sources']=list(dict.fromkeys(utterances[-1]['sources']+source_ids))
                     continue
-                utterance={'text':part,'sources':list(dict.fromkeys(source_ids)),'chapter':chapter,'language':'en','pause_samples':4320 if continuous else 7200}
+                utterance={'text':part,'sources':list(dict.fromkeys(covered)),'chapter':chapter,'language':'en','pause_samples':4320 if continuous else 7200}
                 if casting:
                     utterance['cast'] = piece['cast']
                     if planned := piece.get('reactions_after'):
@@ -333,7 +346,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                     protected=[spellings[m.strip().lower()] for m in re.findall(r',\s*([A-Za-z -]+)(?=[,.;!?])',part) if m.strip().lower() in spellings]
                     if protected:utterance['protected_counts']=protected
                 utterances.append(utterance)
-        buffer=[]; source_ids=[]
+        buffer=[]; source_ids=[]; verse_next=None
     def flush_captions():
         nonlocal captions
         if captions:
@@ -525,6 +538,11 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             flush();flush_captions()
             if continuous and utterances:utterances[-1]['pause_samples']=36000
             chapter=block_chapter;chapter_id=block_chapter_id
+        verse = (preserve_lines and b.role=='body' and action=='speak' and bool(spoken)
+                 and not overrides.get(b.id,{}).get('placement') and not b.locator.get('standalone_passage')
+                 and (b.id in verse_links or b.id==verse_next))
+        if verse_next and (b.id!=verse_next or not verse):
+            flush()
         heading=continuous and (b.role=='heading' or b.id in heading_ids)
         if continuous and action=='unreadable':
             hold = rule_revision in ('faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE)
@@ -556,6 +574,17 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                 if casting:
                     utterances[-1]['authored_pause_samples']=12000
                 utterances[-1]['sources']=list(dict.fromkeys(utterances[-1]['sources']+[b.id]))
+        if verse:
+            if b.id!=verse_next:
+                flush()
+            elif casting and not casting.same_boundary_voice(source_ids[-1],b.id):
+                flush()
+            buffer.append(spoken)
+            source_ids.append(b.id)
+            verse_next = verse_links.get(b.id)
+            if verse_next is None:
+                flush()
+            continue
         if text:
             table_passage=rule_revision in TABLE_PASSAGE_RULES and b.locator.get('table_grid') and action=='speak'
             if preserve_lines or table_passage or numbered_body:flush()

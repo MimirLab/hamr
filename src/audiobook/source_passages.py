@@ -43,6 +43,18 @@ def has_authored_breaks(block):
         span['kind'] == 'line_break' for span in block.locator.get('inline_semantics', ()))
 
 
+def authored_verse_links(blocks):
+    """Follow an explicit running line only to its adjacent imported successor."""
+    links = {}
+    for left,right in zip(blocks,blocks[1:]):
+        first,last = left.locator,right.locator
+        target = first.get('tei_verse_line',{}).get('continues_to')
+        if (target and 'tei_verse_line' in last and last.get('xml_path')==target
+                and first.get('source_file')==last.get('source_file')):
+            links[left.id] = right.id
+    return links
+
+
 def flatten_layout(text):
     return text.replace('\n', ' ').replace('\r', ' ')
 

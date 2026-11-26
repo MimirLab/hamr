@@ -45,6 +45,8 @@ class Edition(XMLProjection):
             if (name(node) and self.local(node) not in ('app','listApp','standOff')
                     and not any(self.local(parent) in ('app','listApp','standOff') for parent in node.iterancestors())):
                 self.base_elements.add(node)
+        verse_lines = [node for node in self.base.iter(self.tag('l')) if node in self.base_elements]
+        self.verse_following = dict(zip(verse_lines,verse_lines[1:]))
         for node in root.iter():
             if name(node) and (ident:=identifier(node)):
                 self.ids[ident].append(node)
@@ -247,6 +249,10 @@ class Edition(XMLProjection):
             tag = HTML.get(kind) or ('div' if kind in BLOCKS else 'span')
         if kind=='l':
             evidence['authored_line_breaks'] = True
+            verse = {'enjambment':node.get('enjamb')}
+            if verse['enjambment'] in ('yes','weak','strong') and (following:=self.verse_following.get(node)) is not None:
+                verse['continues_to'] = self.location(following)['xml_path']
+            evidence['tei_verse_line'] = verse
         if kind=='bibl' and any(self.local(parent)=='listBibl' for parent in node.iterancestors()):
             evidence['source_role'] = 'reference'
         return self.children(node,self.element(node,tag,attributes=attrs,**evidence),depth=depth,literal=literal)

@@ -327,6 +327,11 @@ class Analysis:
                           'reported_turns':[parent]})
         return spans
 
+    def same_boundary_voice(self, left, right):
+        before,after = self.projected.get(left),self.projected.get(right)
+        return bool(before and after and
+                    (before[-1]['speaker'],before[-1]['delivery'])==(after[0]['speaker'],after[0]['delivery']))
+
     def split(self, joined, fragments, source_ids, pieces):
         """Walk all planned tokens once so repeated dialogue retains its occurrence."""
         ranges = []
