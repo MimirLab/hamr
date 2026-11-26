@@ -83,6 +83,8 @@ With local analysis configured, Hamr builds a cited biography to guide casting. 
 
 With local cast analysis set up, Hamr designs a voice for each speaking role with a supported actor profile. Verified scenes show the range that voice needs. Hamr uses them to choose a reusable texture and phrasing gesture, with moments like a gasp or whispered aside handled in their own scenes. A documented lasting speech habit can carry across the actor’s ordinary lines.
 
+An edition can specify a pronunciation. Otherwise Hamr looks for the character's own accent or formative language. When the book establishes a regional or cultural background, Hamr can use it to choose a representative accent. The dossier JSON shows the supporting claim and wording for source-based choices.
+
 Breeze records a short reference, then the offline speech checker verifies its script. When two independent checkers agree on a single determiner substitution in that reference, Hamr preserves the recorded words in the reference transcript. Hamr keeps the verified voice with the job and reuses it for later chapters, previews and retakes. If a reference cannot be verified, the cast report gives the reason for using the voice palette. An explicit voice or palette in a cast recipe takes precedence.
 
 Hamr can carry a temporary delivery change through the supported turn or scene. A source-supported recovery returns the affected parts of the delivery to the actor’s ordinary voice. Use the cast report to see which scenes were scored and the passage plan to see the effective direction. An explicit passage instruction takes priority.

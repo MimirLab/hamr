@@ -61,6 +61,7 @@ def test_durable_pronunciation_survives_recovery_and_cannot_change_in_acoustic_p
     assert proposal['profile']['accent_claims']==['origin']
     assert proposal['profile']['accent_authority']=='speech_history'
     assert 'Light Polish influence in English.' in proposal['reference_direction']
+    assert proposal['pronunciation_evidence']=={'claim':'origin','witness':'Bea spoke Polish at home'}
 
 
 def test_pronunciation_keeps_literal_edition_override_and_rejects_an_invented_blend():
@@ -98,20 +99,28 @@ def test_previous_actor_ledger_keeps_binding():
     assert cast_actor.inspect(role,biography,ledger)['status']=='proposed'
 
 
-@pytest.mark.parametrize('cue,authority,brief,expected',[
+@pytest.mark.parametrize('cue,authority,source,expected',[
     ('London','edition_direction','Use a natural London English accent.','London English'),
-    ('Polish','speech_history','','Speak English with Polish influence.'),
-    ('Northern Irish','cultural_default','','Use Northern Irish pronunciation in English.'),
-    ('Glasgow','explicit_voice','','Use Glasgow pronunciation in English.'),
-    ('Fluent English with a light Polish influence','speech_history','','Fluent English with a light Polish influence'),
+    ('Polish','speech_history','Bea spoke Polish at home before learning English.',
+     'Speak English with Polish influence.'),
+    ('Northern Irish','cultural_default','Bea grew up in Belfast.',
+     'Use Northern Irish pronunciation in English.'),
+    ('Russian','cultural_default','Bea is Russian.','Use Russian pronunciation in English.'),
+    ('Glasgow','explicit_voice','Bea speaks with a Glasgow accent.','Use Glasgow pronunciation in English.'),
+    ('Fluent English with a light Polish influence','speech_history',
+     'Bea spoke Polish at home before learning English.','Fluent English with a light Polish influence'),
 ])
-def test_short_pronunciation_retains_its_source_and_reaches_breeze(cue,authority,brief,expected):
+def test_short_pronunciation_retains_its_source_and_reaches_breeze(cue,authority,source,expected):
     role,biography = character()
+    brief = source if authority=='edition_direction' else ''
     role['brief'] = brief
+    if not brief:
+        biography['claims'][0]['statement'] = source
     projection,_ = cast_actor.project(role,biography)
     selected = 'edition' if brief else 'f1'
     profile,_ = cast_actor.request(Model([
-        {'source':selected,'accent':cue},{'authority':authority},acoustic_reply(),
+        {'source':selected,'accent':cue},{'authority':authority},
+        acoustic_reply(),
     ]),projection)
     assert profile['accent']==expected
     assert profile['accent_authority']==authority
@@ -236,3 +245,65 @@ def test_biography_selects_verified_card_text_without_asking_the_model_to_rewrit
     assert cast_persona.verify(lambda:pytest.fail('Exact claim needed no new model call'),rows,
                                arguments[-1])==(['supported'],{'exact_claim_restatements':[0]})
     assert cast_persona.write(model,*arguments)[0]==[]
+
+
+@pytest.mark.parametrize('authority',('explicit_voice','speech_history','cultural_default'))
+def test_unnamed_english_teachers_do_not_establish_a_regional_accent(authority):
+    role,biography = character()
+    source = 'Bea learned English from sailors during two winters at the northern lighthouse.'
+    biography['claims'][0]['statement'] = source
+    projection,_ = cast_actor.project(role,biography)
+    model = Model([
+        {'source':'f1','accent':'American'},
+        {'authority':authority},
+        {'source':'general','accent':'general'},
+    ])
+    profile,evidence = cast_actor.pronunciation(model,projection)
+    assert profile==cast_actor.editorial_pronunciation()
+    assert evidence[0]['unsupported_witness']
+
+
+def test_prevent_an_invented_pronunciation_blend_and_keep_supported_fallback():
+    role,biography = character()
+    projection,_ = cast_actor.project(role,biography)
+    model = Model([
+        {'source':'f1','accent':'Polish with a Scottish trace'},
+        {'authority':'speech_history'},
+        {'source':'f1','accent':'Polish'},
+        {'authority':'speech_history'},
+    ])
+    profile,evidence = cast_actor.pronunciation(model,projection)
+    assert profile['accent_authority']=='speech_history' and profile['accent_claims']==['origin']
+    assert profile['accent']=='Speak English with Polish influence.'
+    assert evidence[0]['unsupported_witness']
+    assert evidence[1]['source_witness']=='Bea spoke Polish at home'
+
+
+@pytest.mark.parametrize('statement,authority',[
+    ('Bea learned English from American sailors as an adult for a short trip.','speech_history'),
+    ('Bea observed that her brother spoke with a strong American accent.','explicit_voice'),
+    ('Bea was born on Friday.','cultural_default'),
+])
+def test_reject_accent_evidence_for_a_different_person_or_speech_event(statement,authority):
+    role,biography = character()
+    biography['claims'][0]['statement'] = statement
+    projection,_ = cast_actor.project(role,biography)
+    model = Model([
+        {'source':'f1','accent':'American'},{'authority':authority},
+        {'source':'general','accent':'General'},
+    ])
+    profile,evidence = cast_actor.pronunciation(model,projection)
+    assert profile==cast_actor.editorial_pronunciation()
+    assert evidence[0]['unsupported_witness']
+
+
+def test_late_english_study_retains_a_formative_first_language():
+    role,biography = character()
+    biography['claims'][0]['statement'] = 'Bea spoke Polish at home before learning English as an adult.'
+    projection,_ = cast_actor.project(role,biography)
+    profile,evidence = cast_actor.pronunciation(Model([
+        {'source':'f1','accent':'Polish'},{'authority':'speech_history'},
+    ]),projection)
+    assert profile['accent_authority']=='speech_history'
+    assert profile['accent_claims']==['origin']
+    assert evidence[0]['source_witness']=='Bea spoke Polish at home'

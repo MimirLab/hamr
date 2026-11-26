@@ -146,6 +146,29 @@ GENERAL_ENGLISH = {'general','general english','natural general english','a natu
                    EDITORIAL_ACCENT.rstrip('.').casefold()}
 ACCENT_DESCRIPTION = {'a','an','clear','english','fluent','general','light','natural','native','neutral',
                       'pronounce','slight','speak','standard','strong','subtle','use','with'}
+ACCENT_DIRECTION_WORDS = ACCENT_DESCRIPTION | {
+    'accent','accented','dialect','influence','influenced','pronunciation','accentuation',
+    'slightly','soft','gently','audible','hint','trace','lilt','drawl','touch','regional',
+    'in','of','the','on','naturally','flavor','flavour','tinge','speech','speaking',
+}
+CULTURAL_FORMATION = re.compile(
+    r'\b(?:(?:born|raised|grew up|brought up)\s+(?:in|near|among|outside)|'
+    r'(?:native|citizen)\s+of|(?:originally|is|was|came|comes|hails?|immigrated|emigrated)\s+from)'
+    r'\s+(?P<place>[^.!?;,\n]+)',re.I)
+DIRECT_PRONUNCIATION = re.compile(
+    r'\b(?:accent\w*|dialect|pronunci\w*|drawl\w*|lilt\w*|brogue|twang\w*|'
+    r'vowels?|consonants?|sounds?|sounded)\b',re.I)
+LATE_SPEECH_STUDY = re.compile(r'\b(?:as an adult|in adulthood)\b',re.I)
+SPEECH_STUDY = re.compile(r'\b(?:learn\w*|stud(?:ied|ying)|lessons?|classes?)\b',re.I)
+PRONUNCIATION_CLAUSE_BREAK = re.compile(
+    r'(?<=[.!?;])\s+|\s+(?:but|before|although|whereas)\s+|'
+    r'\s+and\s+(?=(?:(?:he|she|they)\s+)?(?:learn\w*|stud(?:ied|ying)|took\s+lessons)\b)',re.I)
+OTHER_SPEAKER = re.compile(
+    r'\b(?:hear[ds]?|heard|observ(?:ed|es)|notic(?:ed|es)|watches|watched|listened to)\s+'
+    r'(?:that\s+)?(?:someone else|another (?:person|speaker)|'
+    r'(?:his|her|their|my|our|your)\s+(?:father|mother|parents?|brother|sister|'
+    r'child|son|daughter|partner|friend|companion|neighbor|neighbour|teacher))\b',re.I)
+ACCENT_WORD = re.compile(r'[^\W\d_]+')
 ACOUSTIC_FALLBACK = {'character_sound':'Keep the tone connected throughout each phrase.',
                      'signature':'Let the ends of phrases settle naturally.'}
 
@@ -180,6 +203,35 @@ def complete_pronunciation(accent, authority, edition):
     if authority=='speech_history':
         return f'Speak English with {name} influence.'
     return f'Use {name} pronunciation in English.'
+
+
+def accent_terms(text):
+    return {word.casefold() for word in ACCENT_WORD.findall(text)}-ACCENT_DIRECTION_WORDS
+
+
+def pronunciation_witness(accent, authority, card, character):
+    if card['stance'] in ('hypothetical','denied'):
+        return None
+    terms = accent_terms(accent)
+    if not terms:
+        return None
+    for clause in PRONUNCIATION_CLAUSE_BREAK.split(card['statement']):
+        if OTHER_SPEAKER.search(clause):
+            continue
+        if authority=='explicit_voice':
+            if terms<=accent_terms(clause) and DIRECT_PRONUNCIATION.search(clause):
+                return clause
+            continue
+        if LATE_SPEECH_STUDY.search(clause) and SPEECH_STUDY.search(clause):
+            continue
+        if terms<=accent_terms(clause):
+            return clause
+        # A cultural portrayal can connect a named place to its accent.
+        if authority=='cultural_default' and (origin:=CULTURAL_FORMATION.search(clause)):
+            names = {word.casefold() for word in ACCENT_WORD.findall(origin['place']) if word[0].isupper()}
+            if names-ACCENT_DIRECTION_WORDS-accent_terms(character):
+                return clause
+    return None
 
 
 def repeated_pronunciation(reply, accent):
@@ -366,16 +418,24 @@ def pronunciation(runtime, projection, *, compact=False):
                 history[-1].update(review=verdict,review_observation=checked)
                 if verdict.keys()==review_schema['properties'].keys() and verdict['authority'] in authorities:
                     authority = verdict['authority']
-                    if selected in slots and any(
-                        contains_phrase(label,match['name'].casefold())
-                        or contains_phrase(match['name'].casefold(),label)
-                        for match in STATED_ACCENT.finditer(facts[selected]['statement'])
-                    ):
-                        authority = 'explicit_voice'
-                    return {'accent':complete_pronunciation(accent,authority,edition),'accent_authority':authority,
-                            'accent_claims':[slots[selected]] if selected in slots else []},history
+                    if selected in slots:
+                        card = facts[selected]
+                        witness = pronunciation_witness(accent,authority,card,projection['character'])
+                        if witness and any(
+                            contains_phrase(label,match['name'].casefold())
+                            or contains_phrase(match['name'].casefold(),label)
+                            for match in STATED_ACCENT.finditer(witness)
+                        ):
+                            authority = 'explicit_voice'
+                        if witness:
+                            history[-1]['source_witness'] = witness
+                        else:
+                            history[-1]['unsupported_witness'] = True
+                    if not history[-1].get('unsupported_witness'):
+                        return {'accent':complete_pronunciation(accent,authority,edition),'accent_authority':authority,
+                                'accent_claims':[slots[selected]] if selected in slots else []},history
         state['rejected_choice'] = reply
-        state['retry'] = 'Choose again without the unsupported choice. Preserve any explicit edition accent.'
+        state['retry'] = 'Choose again. Cite the character’s named language or local community, or use general.'
     return editorial_pronunciation(),history
 
 
@@ -562,8 +622,12 @@ def inspect(role, biography, ledger):
     contrast = ledger.get('contrasts',{}).get(role['id'],{})
     profile = validate(contrast.get('design',row['design']),projection)
     fixed = fixed_properties(projection) if projection['revision']>=4 else {}
+    history = row.get('pronunciation_observation')
+    witness = history[-1].get('source_witness') if isinstance(history,list) and history else None
     return {'status':'proposed','input_sha256':row['input_sha256'],'profile':profile,
             'reference_direction':compile_direction(profile),'scene_evidence':scene,
             **({'explicit_voice_properties':fixed} if fixed else {}),
+            **({'pronunciation_evidence':{'claim':profile['accent_claims'][0],'witness':witness}}
+               if witness and profile['accent_claims'] else {}),
             **({'scene_contrast':{name:value for name,value in contrast.items()
                                  if name not in ('design','observation')}} if contrast else {})}
