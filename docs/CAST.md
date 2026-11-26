@@ -118,6 +118,8 @@ When a reporting clause uses a shared surname, Hamr checks the surrounding passa
 
 When the speaker is unverified, Hamr sets the reporting tag aside as evidence about named relationships. The dossier can still use the surrounding narration, and the tag stays in the audiobook and cast review.
 
+Dossier claims keep the source lines that link a pronoun to its character. A spoken promise supplies evidence for the promise, and a separate account of what happened can support the event itself. The dossier links each claim to the relevant passages.
+
 First-person lines keep their actor, with the listener-facing name shown from its source reveal. Authored and manual assignments take precedence. The job saves completed indexing and analysis batches for `hamr resume JOB` and releases the text model before rendering. If you set up cast analysis before retrieval was added, run setup again to enable it for new books.
 
 After you correct a speaker, `hamr resume JOB` refreshes any affected character dossiers before rendering. Hamr reuses evidence whose source and ownership still match, keeps pinned voices and reuses matching speech takes. The cast editor shows when a change needs this refresh.

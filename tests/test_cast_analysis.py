@@ -225,7 +225,10 @@ def test_shared_surname_checks_the_review_without_turning_a_guess_into_a_fact(
     assert explicit and all(not row.get('unresolved_reports') for row in explicit)
 
 
-def test_unfinished_dossiers_upgrade_without_repeating_speaker_reviews(tmp_path,local_model,monkeypatch):
+@pytest.mark.parametrize('previous_revision',[5,6])
+def test_unfinished_dossiers_upgrade_without_repeating_speaker_reviews(
+    tmp_path,local_model,monkeypatch,previous_revision,
+):
     from audiobook import cast_evidence
     from audiobook.full_cast import Analysis
 
@@ -238,12 +241,12 @@ def test_unfinished_dossiers_upgrade_without_repeating_speaker_reviews(tmp_path,
     store = Store(tmp_path/'state')
     checkpoint = tmp_path/'checkpoint.json'
     with monkeypatch.context() as previous:
-        previous.setattr(cast_evidence,'ROLE_EVIDENCE_REVISION',5)
+        previous.setattr(cast_evidence,'ROLE_EVIDENCE_REVISION',previous_revision)
         cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
     saved = loadjson(checkpoint)
     legacy = saved['receipt']
     assert legacy['decisions'] and legacy['dossier']['packets']
-    assert legacy['role_evidence_revision']==5
+    assert legacy['role_evidence_revision']==previous_revision
     assert cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)['full_cast']['analysis']['sha256']==saved['sha256']
     writejson(checkpoint,{**saved,'complete':False})
     local_model.clear()
@@ -258,7 +261,8 @@ def test_unfinished_dossiers_upgrade_without_repeating_speaker_reviews(tmp_path,
     identifier = unchanged['id']
     assert receipt['dossier']['packets'][identifier]==legacy['dossier']['packets'][identifier]
     calls = [row for row in local_model if isinstance(row,dict)]
-    assert calls and all('requested' not in row for row in calls)
+    assert all('requested' not in row for row in calls)
+    assert bool(calls)==(previous_revision==5)
 
 
 def test_surname_scope_declines_an_invalid_candidate_name(tmp_path):

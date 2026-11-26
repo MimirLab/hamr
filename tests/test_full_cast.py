@@ -391,6 +391,83 @@ def test_stable_narrator_claim_must_cite_narration_in_its_exact_witness():
     assert witness_supports_actor(claim,[plain],evidence)
 
 
+def test_character_claim_scope_checks_antecedents_and_spoken_intentions():
+    from audiobook.cast_claims import complete, proof_scope, review
+    from audiobook.core import key
+
+    labels = {'mira':'Mira','mr':'Mr. Vale','mrs':'Mrs. Vale','bell':'Mrs. Bell'}
+
+    def evidence(text, *, speaker=None, reporting=None):
+        mentions = [{'role':role,'start':text.index(name),'end':text.index(name)+len(name)}
+                    for role,name in labels.items() if name in text]
+        spoken = [{'start':text.index('“'),'end':text.index('”')+1,'speaker':speaker,
+                   'basis':'explicit_reporting_clause' if speaker else 'unverified_dialogue'}] if '“' in text else []
+        row = {'id':'e','source':{'text':text},'mentions':mentions,
+               'speech':spoken,'chapter':'Opening','scene':1}
+        if reporting:
+            start = text.index(reporting)
+            row['reporting' if speaker else 'unresolved_reports'] = [{'start':start,'end':start+len(reporting)}]
+        return row
+
+    def claim(role, statement):
+        return {'id':'c','role':role,'facet':'relationships','basis':'narrator_assertion','stance':'asserted',
+                'statement':statement,'scope':'event','support':['e'],'related_role':None}
+
+    def scope(row, outcome, target, start=0):
+        witness = [{'evidence':'e','start':start,'end':len(row['source']['text'])}]
+        result,proof = proof_scope(target,witness,{'e':row},labels)
+        assert result is outcome
+        return proof
+
+    prose = 'Mrs. Vale looked up as Mira set the bowl down. “All right,” said Vale. She moved it.'
+    ambiguous = evidence(prose,reporting='said Vale.')
+    query = claim('mrs','Mrs. Vale moved the bowl.')
+    scope(ambiguous,False,query,prose.index('She moved'))
+
+    class Review:
+        def decide(self,messages,schema,budget):
+            data = json.loads(messages[1]['content'])
+            assert list(data['evidence']['e1']['lines'].values())==['Mrs. Vale looked up as Mira set the bowl down.']
+            return {'c1':{'verdict':'unsupported','scope':'event','witnesses':[]}},{}
+
+    packet = {'role':'mrs','labels':labels,'source_role_witnesses':True,'claim_scope':True}
+    verdicts,*_ = review(Review,packet,[ambiguous],[query])
+    assert verdicts=={'c':'unsupported'}
+
+    prose = 'Mira stayed at the lighthouse. She replaced the wick.'
+    grounded = evidence(prose)
+    proof = scope(grounded,True,claim('mira','Mira replaced the wick.'),prose.index('She replaced'))
+    assert len(proof)==2
+    assert prose[proof[-1]['start']:proof[-1]['end']].strip()=='Mira stayed at the lighthouse.'
+
+    prose = '“Wait,” Mrs. Vale said to Mrs. Bell. She went to the door.'
+    scope(evidence(prose,speaker='mrs'),False,claim('mrs','Mrs. Vale went to the door.'),prose.index('She went'))
+
+    future = evidence('Mrs. Vale answered, “I will stay to look after the cat.”',speaker='mrs',
+                      reporting='Mrs. Vale answered, ')
+    scope(future,False,claim('mrs','Mrs. Vale stayed to look after the cat.'))
+    scope(future,True,claim('mrs','Mrs. Vale said she would stay to look after the cat.'))
+    scope(future,False,claim('mr','Mrs. Vale said she would stay to look after the cat.'))
+    scope(evidence('Mira asked Mr. Vale, “Will you stay?”',speaker='mira',reporting='Mira asked Mr. Vale, '),
+          True,claim('mr','Mira asked Mr. Vale to stay.'))
+
+    class EarlierVerdict:
+        def decide(self,messages,schema,budget):
+            data = json.loads(messages[1]['content'])
+            assert data['claims']['c1']['statement']=='Mrs. Vale stayed to look after the cat.'
+            return {'c1':{'verdict':'supported','scope':'event','witnesses':['l1']}},{}
+
+    window = key(['e'])[:24]
+    prior = {'evidence':['e'],'claims':[claim('mrs','Mrs. Vale stayed to look after the cat.')],
+             'extraction':{'measured':True},'verdicts':{'c':'supported'}}
+    ledger = {'packets':{'prior':{'role':'mrs','completed':True,'windows':{window:prior}}}}
+    packet = {**packet,'id':'scoped','extraction_packet':'prior','evidence':[future]}
+    complete(EarlierVerdict,packet,ledger,lambda stage=None:None)
+    scoped = ledger['packets']['scoped']['windows'][window]
+    assert scoped['extraction']==prior['extraction'] and scoped['claims']==prior['claims']
+    assert scoped['verdicts']=={'c':'ambiguous'} and prior['verdicts']=={'c':'supported'}
+
+
 def test_compared_character_keeps_her_own_biography():
     from audiobook.cast_claims import witness_spans, witness_supports_actor
 

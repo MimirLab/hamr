@@ -417,7 +417,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         ledger = partial.get('dossier',{})
         if ledger.get('revision')!=cast_claims.REVISION:
             ledger = {'revision':cast_claims.REVISION,'packets':{},'personas':{}}
-        if not saved.get('complete') and evidence_revision==5:
+        if not saved.get('complete') and 5<=evidence_revision<cast_evidence.ROLE_EVIDENCE_REVISION:
             # Upgrade unfinished analyses without discarding speaker reviews or matching packets.
             evidence_revision = cast_evidence.ROLE_EVIDENCE_REVISION
             ledger = {**ledger,'complete':False}

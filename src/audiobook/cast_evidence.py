@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 6
+ROLE_EVIDENCE_REVISION = 7
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -358,6 +358,8 @@ def named_windows(analysis, role, group):
 
 
 def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
+    from .cast_claims import claim_scope_needed
+
     facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
     labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
     # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
@@ -426,6 +428,11 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     mark['basis'] in NON_FACTUAL_SPEECH or mark['basis']==EXCHANGE_SPEECH
                     for mark in row['speech']) for row in evidence):
                     boundary['source_role_witnesses'] = True
-                yield {'id':key([role,group,wanted,prompt,evidence,labels,*([boundary] if boundary else [])])[:24],'role':role,
+                packet_binding = [role,group,wanted,prompt,evidence,labels]
+                previous = {}
+                if role_evidence_revision>=7 and any(claim_scope_needed(row,role) for row in evidence):
+                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    boundary = {**boundary,'claim_scope':True}
+                yield {'id':key([*packet_binding,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
-                       'labels':labels,**boundary}
+                       'labels':labels,**boundary,**previous}

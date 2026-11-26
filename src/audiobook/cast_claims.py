@@ -38,6 +38,14 @@ COMPARISON_CLAIM = re.compile(
     r'\b(?:remind(?:s|ed)?|resembl(?:e|es|ed)|compar(?:e|es|ed)|'
     r'(?:looks?|looked|sounds?|sounded)\s+like|similar to)\b',re.I)
 CONTINUING_SUBJECT = re.compile(r'^\W*(?:she|he|they|the (?:woman|man|lady|boy|girl))\b',re.I)
+PRONOUN_SUBJECT = re.compile(r'^\W*(?:then\s+)?(?P<pronoun>he|she|they|his|her|their)\b',re.I)
+SPOKEN_INTENTION = re.compile(
+    r"^\W*(?:i|we|you|he|she|they)\s+(?:will|shall|intend(?:s)?\s+to|plan(?:s)?\s+to|"
+    r"(?:am|is|are)\s+going\s+to)\b|^\W*(?:i|we|you|he|she|they)['’]ll\b",re.I)
+FRAMED_SPEECH = re.compile(
+    r"\b(?:said|says|states?|stated|told|reported|reports?|claimed|claims?|asked|asks?|"
+    r"answered|answers?|promised|promises?|warned|warnings?|offered|offers?|"
+    r"(?:intended|intends?|planned|plans?|wanted|wants?|hoped|hopes?)\s+to|would|might|could)\b",re.I)
 BASIS = ('narrator_assertion','self_report','third_party_report','observed_behavior','inference')
 STANCE = ('asserted','claimed','denied','hypothetical','inferred')
 VALIDITY = {
@@ -359,9 +367,96 @@ def witness_supports_actor(claim, proof, evidence, *, source_roles=False):
     return not foreign or owned
 
 
+def pronoun_anchor(row, start, pronoun, labels):
+    from .cast_attribution import REPORTING_WITNESS
+    from .dialogue_context import compatible
+
+    source = row['source']['text']
+    previous = list(sentence_spans(source[:start]))
+    if not previous:
+        return None
+    first,last = previous[-1]['start'],previous[-1]['end']
+    if crosses_unverified_evidence(row,first,last):
+        return None
+    people = {mark['role'] for mark in row['mentions']
+              if first<=mark['start']<mark['end']<=last and mark['role'] in labels
+              and compatible({'label':labels[mark['role']]},pronoun)}
+    speakers = {mark['speaker'] for mark in row['speech']
+                if first<=mark['start']<last and mark['basis'] in DIRECT and mark['speaker']}
+    # An explicit reporting subject can carry into the next narrated action.
+    # Approaching the quote by name alone is insufficient to pick its owner.
+    opposite = {'he':'she','she':'he'}.get(pronoun)
+    if (opposite and len(speakers)==1 and speakers<=people
+            and all(compatible({'label':labels[speaker]},opposite) for speaker in people-speakers)
+            and REPORTING_WITNESS.search(witness_narration(row,first,last,row['speech']))):
+        people = speakers
+    if len(people)==1:
+        return next(iter(people)),{'evidence':row['id'],'start':first,'end':last}
+    return None
+
+
+def leading_pronoun(text):
+    if match:=PRONOUN_SUBJECT.match(text):
+        pronoun = match['pronoun'].lower()
+        return {'his':'he','her':'she','their':'they'}.get(pronoun,pronoun)
+    return None
+
+
+def claim_scope_needed(row, role):
+    source = row['source']['text']
+    return (bool(row.get('unresolved_reports'))
+            or any(leading_pronoun(sentence['text']) for sentence in sentence_spans(source))
+            or any(mark['basis'] in DIRECT and (mark['speaker']!=role or any(
+                SPOKEN_INTENTION.match(sentence['text'])
+                for sentence in sentence_spans(source[mark['start']:mark['end']])
+            )) for mark in row['speech']))
+
+
+def proof_scope(claim, proof, evidence, labels):
+    """Retain the exact support for a pronoun, and check what a speech act proves."""
+    anchors = []
+    participant = False
+    narrative = False
+    pronoun_witness = False
+    spoken = []
+    role = claim['role']
+    for part in proof:
+        row = evidence[part['evidence']]
+        source = row['source']['text']
+        start,end = part['start'],part['end']
+        names = {mark['role'] for mark in row['mentions'] if start<=mark['start']<mark['end']<=end}
+        voices = [mark for mark in row['speech'] if mark['start']<end and start<mark['end']]
+        active = {mark['speaker'] for mark in voices if mark['basis'] in DIRECT and mark['speaker']}
+        text = witness_narration(row,start,end,[*voices,*row.get('reporting',())])
+        narrator = row.get('viewpoint',{}).get('speaker')
+        participant |= role in names|active or narrator==role and bool(FIRST_PERSON.search(text))
+        narrative |= bool(re.search(r'\w',text)) and not REPORT_TAIL.fullmatch(text)
+        spoken.extend(source[max(start,mark['start']):min(end,mark['end'])] for mark in voices
+                      if mark['speaker'] in active and mark['basis'] in DIRECT)
+        if not (pronoun:=leading_pronoun(text)) or active:
+            continue
+        pronoun_witness = True
+        if not (linked:=pronoun_anchor(row,start,pronoun,labels)):
+            return False,proof
+        who,anchor = linked
+        anchors.append(anchor)
+        participant |= who==role
+    if pronoun_witness and not participant:
+        return False,proof
+    if spoken and not narrative:
+        if not participant:
+            return False,proof
+        lines = [sentence['text'] for text in spoken for sentence in sentence_spans(text)]
+        if (lines and all(SPOKEN_INTENTION.match(line) for line in lines)
+                and claim['stance']=='asserted' and not FRAMED_SPEECH.search(claim['statement'])):
+            return False,proof
+    return True,[*proof,*(part for part in anchors if part not in proof)]
+
+
 def review(acquire, packet, evidence, claims):
     state,slots,_ = evidence_state(packet,evidence)
     source_roles = packet.get('source_role_witnesses',False)
+    scoped = packet.get('claim_scope',False)
     to_slot = {row['id']:slot for slot,row in slots.items()}
     labels = packet['labels']
     eligible = {f'c{idx+1}':row for idx,row in enumerate(claims) if 'rejection' not in row}
@@ -380,6 +475,11 @@ def review(acquire, packet, evidence, claims):
             for start,end in witness_spans(row,source_roles=source_roles):
                 if source_roles and crosses_unverified_evidence(row,start,end):
                     continue
+                if scoped and (pronoun:=leading_pronoun(witness_narration(row,start,end,row['speech']))) and not any(
+                    mark['basis'] in DIRECT and mark['speaker'] and mark['start']<end and start<mark['end']
+                    for mark in row['speech']
+                ) and pronoun_anchor(row,start,pronoun,labels) is None:
+                    continue
                 label = f'l{len(lines)+1}'
                 lines[label] = {'evidence':row['id'],'start':start,'end':end}
                 line_text[label] = source_lines[label] = row['source']['text'][start:end]
@@ -391,7 +491,7 @@ def review(acquire, packet, evidence, claims):
                 source['performed_text'] = 'The quoted work is excluded from the review of the performer.'
         choices = {slot:[label for item in row['support'] for label in by_evidence[item]]
                    for slot,row in eligible.items()}
-        for slot in [slot for slot in eligible if source_roles and not choices[slot]]:
+        for slot in [slot for slot in eligible if (source_roles or scoped) and not choices[slot]]:
             verdicts[eligible.pop(slot)['id']] = 'unsupported'
         if not eligible:
             return verdicts,validity,witnesses,observed
@@ -432,6 +532,10 @@ def review(acquire, packet, evidence, claims):
                     and not witness_supports_actor({**row,'scope':scope},witnesses[row['id']],by_id,
                                                    source_roles=source_roles)):
                 verdict = 'ambiguous'
+            if verdict=='supported' and scoped:
+                grounded,witnesses[row['id']] = proof_scope(row,witnesses[row['id']],by_id,labels)
+                if not grounded:
+                    verdict = 'ambiguous'
             verdicts[row['id']] = verdict
     return verdicts,validity,witnesses,observed
 
@@ -439,7 +543,13 @@ def review(acquire, packet, evidence, claims):
 def complete(acquire, packet, ledger, checkpoint):
     """Save extraction and judgment separately, retrying with smaller complete windows."""
     packets = ledger['packets']
-    entry = packets.setdefault(packet['id'],{'role':packet['role'],'completed':False,'windows':{}})
+    if packet['id'] not in packets:
+        prior = packets.get(packet.get('extraction_packet'),{})
+        extracted = {identifier:{field:value for field,value in row.items()
+                                 if field in ('evidence','claims','extraction','split')}
+                     for identifier,row in prior.get('windows',{}).items() if 'claims' in row or 'split' in row}
+        packets[packet['id']] = {'role':packet['role'],'completed':False,'windows':extracted}
+    entry = packets[packet['id']]
     if entry['completed']:
         return
 
@@ -572,6 +682,10 @@ def accepted(packets, ledger):
                         and not witness_supports_actor({**claim,'scope':scope},proof,evidence,
                                                        source_roles=packet.get('source_role_witnesses',False))):
                     verdict = 'ambiguous'
+                if verdict=='supported' and packet.get('claim_scope'):
+                    grounded,proof = proof_scope(claim,proof,evidence,packet['labels'])
+                    if not grounded:
+                        verdict = 'ambiguous'
                 if verdict in ('supported','ambiguous','contradicted'):
                     dossier['evidence'].update((item,evidence[item]) for item in claim['support'])
                 if verdict=='supported':
