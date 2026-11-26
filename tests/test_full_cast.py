@@ -745,6 +745,49 @@ def test_source_voice_fit_improves_cast_without_costing_dialogue_separation():
     assert fit['source_voice_fit']['first']['palette_voice']=='c'
 
 
+@pytest.mark.parametrize('constraint',['none','intervening_dialogue','pin','source_pitch'])
+def test_exact_fit_can_reuse_a_preset_without_disturbing_other_roles(constraint):
+    from audiobook.cast_allocator import assign
+
+    cards = {'fit':{'presentation':'feminine','register':'high'},
+             'plain':{'register':'low'}}
+    roles = {'first':{'label':'The matron'},'second':{'label':'Mara'}}
+    dossiers = {'first':{'spoken_words':40,'voice_fit_evidence':[
+                    {'dimension':'presentation','value':'feminine','scope':'named_narration'}]},
+                'second':{'spoken_words':20}}
+    if constraint=='intervening_dialogue':
+        dossiers['second']['voice_proximity'] = ['first']
+    if constraint=='pin':
+        roles['first']['voice'] = 'fit'
+    if constraint=='source_pitch':
+        dossiers['second']['voice_fit_evidence'] = [
+            {'dimension':'register','value':'low','scope':'named_narration'}]
+    pre = {role:row.copy() for role,row in roles.items()}
+    old = assign(pre,dossiers,list(cards),'narrator',profiles=cards,use_name_usage=True)
+    assert pre['second']['voice']=='plain' and 'fit_reuse' not in old
+    new = assign(roles,dossiers,list(cards),'narrator',profiles=cards,use_name_usage=True,reuse_fitting=True)
+    assert roles['first']['voice']=='fit'
+    assert roles['second']['voice']==('fit' if constraint=='none' else 'plain')
+    assert not new['shared_neighbor_voices']
+    assert ('fit_reuse' in new)==(constraint=='none')
+
+
+def test_palette_proximity_preserves_intervening_speakers_and_skips_title_names(tmp_path):
+    source = tmp_path/'round table.txt'
+    source.write_text('“There,” Ada said.\n\n“Good,” said Ben.\n\n“Stay,” said Lady Mellanby.')
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-60')['full_cast']
+    new = plan(doc,{'full_cast':{}})['full_cast']
+    ids = {row['label']:row['id'] for row in new['roles']}
+    lady = ids['Lady Mellanby']
+    assert lady in old['voice_allocation']['name_voice_fit']
+    assert lady not in new['voice_allocation']['name_voice_fit']
+    ada = ids['Ada']
+    assert new['dossiers'][ada]['nearby_roles']==old['dossiers'][ada]['nearby_roles']
+    assert [row['role'] for row in new['dossiers'][ada]['nearby_roles']]==[ids['Ben']]
+    assert new['dossiers'][ada]['voice_proximity']==[lady]
+
+
 def test_sparse_name_hint_changes_the_voice_and_preserves_saved_plans(tmp_path):
     source = tmp_path/'station.txt'
     source.write_text('“Keep your head down,” Mara said.\n\n“Wait here,” Mara said.')

@@ -4,7 +4,7 @@ from functools import cache
 from pathlib import Path
 
 from .core import loadjson
-from .dialogue_identity import person_name
+from .dialogue_identity import TITLES, person_name
 
 
 BASELINE = {'recurring_voice_description','named_narration'}
@@ -15,16 +15,21 @@ def name_usage():
     return loadjson(Path(__file__).with_name('cast_name_usage.json'))['names']
 
 
-def name_preference(role, dossier):
+def name_preference(role, dossier, *, skip_titles=False):
     """Use the printed name as a weak performance choice for a sparse role."""
     if (role.get('voice') is not None or role.get('brief') or not dossier.get('spoken_words')
             or any(row['dimension']=='presentation' for row in dossier.get('voice_fit_evidence',()))):
         return None
     name = person_name(role['label'])
-    if name and (hint := name_usage().get(name.split()[0].casefold())):
+    if not name:
+        return None
+    first = name.split()[0]
+    printed = first.casefold()
+    if skip_titles and printed.rstrip('.') in TITLES:
+        return None
+    if hint := name_usage().get(printed):
         value,older,recent = hint
-        return {'value':value,'scope':'name_usage','name':name.split()[0],
-                'observed_counts':[older,recent]}
+        return {'value':value,'scope':'name_usage','name':first,'observed_counts':[older,recent]}
     return None
 
 
@@ -50,7 +55,7 @@ def source_preferences(dossier):
     return preferences
 
 
-def improve_fit(voices, palette, pins, preferences, profiles, neighbors, *, unique):
+def improve_fit(voices, palette, pins, preferences, profiles, neighbors, *, unique, reuse, words):
     """Improve audible fit without increasing weighted speaker collisions."""
     def cost(role, voice):
         profile = profiles.get(voice,{})
@@ -89,8 +94,31 @@ def improve_fit(voices, palette, pins, preferences, profiles, neighbors, *, uniq
         if best:
             voices.update(best[1])
 
+    if not unique or reuse is None:
+        return {}
+    # Keep the distinct assignments where the fit pass found a match. When
+    # the suitable voices are occupied, test an exact match away from roles
+    # already using it. A short exchange is still protected if it has a
+    # third speaker between the two roles.
+    adjusted = {}
+    usage = Counter(voices.values())
+    for role in sorted(preferences.keys()-pins.keys(),key=lambda r:(-cost(r,voices[r]),-words[r],r)):
+        if cost(role,voices[role])==0:
+            continue
+        blocked = set(reuse[role]) | neighbors[role].keys() | pins.keys()
+        forbidden = {voices[other] for other in blocked if other in voices}
+        available = [choice for choice in palette if choice not in forbidden and cost(role,choice)==0]
+        if available:
+            old = voices[role]
+            voices[role] = choice = min(available,key=lambda voice:(usage[voice],voice))
+            if usage[choice]:
+                adjusted[role] = {'before':old,'voice':choice}
+            usage[old] -= 1
+            usage[choice] += 1
+    return adjusted
 
-def assign(roles, dossiers, palette, narrator, *, profiles=None, use_name_usage=False):
+
+def assign(roles, dossiers, palette, narrator, *, profiles=None, use_name_usage=False, reuse_fitting=False):
     speakers = sorted(identifier for identifier in roles if identifier!=narrator)
     pins = {role:roles[role]['voice'] for role in speakers if roles[role].get('voice') is not None}
     pending = set(speakers)-pins.keys()
@@ -135,12 +163,15 @@ def assign(roles, dossiers, palette, narrator, *, profiles=None, use_name_usage=
 
     preferences = ({role:values for role in speakers if (values:=source_preferences(dossiers.get(role,{})))}
                    if profiles else {})
-    named = ({role:hint for role in speakers if (hint:=name_preference(roles[role],dossiers.get(role,{})))}
+    named = ({role:hint for role in speakers
+              if (hint:=name_preference(roles[role],dossiers.get(role,{}),skip_titles=reuse_fitting))}
              if profiles and use_name_usage else {})
     combined = {**preferences,**{role:{**preferences.get(role,{}),'presentation':hint}
                                 for role,hint in named.items()}}
-    if combined:
-        improve_fit(voices,palette,pins,combined,profiles,neighbors,unique=unique)
+    reuse = ({role:dossiers.get(role,{}).get('voice_proximity',()) for role in speakers}
+             if reuse_fitting else None)
+    adjusted = (improve_fit(voices,palette,pins,combined,profiles,neighbors,unique=unique,reuse=reuse,words=words)
+                if combined else {})
 
     for role,voice in voices.items():
         roles[role]['voice'] = voice
@@ -155,4 +186,6 @@ def assign(roles, dossiers, palette, narrator, *, profiles=None, use_name_usage=
         result['name_voice_fit'] = {role:{'preferred':hint,'palette_voice':voices[role],
                                          'profile':profiles.get(voices[role],{})}
                                     for role,hint in named.items()}
+    if adjusted:
+        result['fit_reuse'] = adjusted
     return result

@@ -1,6 +1,5 @@
 """Summarize actual dialogue ownership and source-linked evidence for casting."""
 from collections import Counter, defaultdict
-from itertools import pairwise
 import re
 from statistics import median
 
@@ -146,6 +145,7 @@ def build(blocks, units, block_scenes, fragments, *, fit_sources=False):
     turns = defaultdict(set)
     owners = defaultdict(set)
     relations = defaultdict(Counter)
+    voice_proximity = defaultdict(set)
     exchanges = {}
     scenes = {}
     for index,unit in enumerate(units):
@@ -166,18 +166,24 @@ def build(blocks, units, block_scenes, fragments, *, fit_sources=False):
         for turn in cast.get('source_turns') or [cast['occurrence']]:
             turns[role].add(turn)
             owners[turn].add(role)
-    for left,right in pairwise(dialogue_positions):
-        first,second = units[left],units[right]
-        a,b = first['cast']['speaker'],second['cast']['speaker']
-        if (a==b or len(scenes[left])!=1 or scenes[left]!=scenes[right]
-                or right-left>6
-                or sum(len(unit['text'].split()) for unit in units[left+1:right])>48):
-            continue
-        relations[a][b] += 1
-        relations[b][a] += 1
-        pair = (min(a,b),max(a,b))
-        if pair not in exchanges:
-            exchanges[pair] = (left,right)
+    for offset,left in enumerate(dialogue_positions[:-1]):
+        a = units[left]['cast']['speaker']
+        next_positions = dialogue_positions[offset+1:offset+(7 if fit_sources>=5 else 2)]
+        for step,right in enumerate(next_positions):
+            if right-left>6 or sum(len(unit['text'].split()) for unit in units[left+1:right])>48:
+                break
+            b = units[right]['cast']['speaker']
+            if a==b or len(scenes[left])!=1 or scenes[left]!=scenes[right]:
+                continue
+            if step:
+                voice_proximity[a].add(b)
+                voice_proximity[b].add(a)
+                continue
+            relations[a][b] += 1
+            relations[b][a] += 1
+            pair = (min(a,b),max(a,b))
+            if pair not in exchanges:
+                exchanges[pair] = (left,right)
     traits = recurring_traits(blocks,fragments,owners)
     fit_evidence = voice_fit_evidence(blocks,fragments,owners,traits) if fit_sources else {}
     results = {}
@@ -215,6 +221,8 @@ def build(blocks, units, block_scenes, fragments, *, fit_sources=False):
                          'voice_descriptions':traits[role],'contrasting_descriptions':conflicts}
         if clues := fit_evidence.get(role):
             results[role]['voice_fit_evidence'] = clues
+        if heard_together := voice_proximity.get(role):
+            results[role]['voice_proximity'] = sorted(heard_together)
     return results
 
 

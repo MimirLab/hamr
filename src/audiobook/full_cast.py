@@ -546,7 +546,8 @@ class Analysis:
         use_names = self.source_voice_fit>=4
         profiles = (palette_profiles(self.palette)
                     if use_names or any('voice_fit_evidence' in row for row in dossiers.values()) else None)
-        allocation = assign(self.roles,dossiers,self.palette,NARRATOR,profiles=profiles,use_name_usage=use_names)
+        allocation = assign(self.roles,dossiers,self.palette,NARRATOR,profiles=profiles,
+                            use_name_usage=use_names,reuse_fitting=self.source_voice_fit>=5)
         return {'schema_version':2, 'revision':REVISION,
                 **({'analysis':self.enhanced} if self.enhanced is not None else {}),
                 **({'evidence_retrieval':{field:retrieval[field] for field in ('profile','chapters')}}

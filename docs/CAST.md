@@ -99,6 +99,8 @@ A voice change regenerates that role's affected requests. Other checked recordin
 
 Set `palette` in the cast recipe to limit automatic choices for unassigned roles. If the palette is small, Hamr prioritizes distinct voices for characters whose dialogue occurs near each other. An empty palette lets remaining roles use the narrator’s voice. Hamr keeps explicit choices and reports nearby dialogue that shares a conditioning reference under `voice_allocation` in `hamr cast inspect JOB --json`.
 
+When the remaining voices lack a close fit, Hamr can reuse a matching preset for characters whose turns are far apart. Brief exchanges with an intervening speaker are still kept distinct. A voice explicitly assigned to another role stays reserved in this pass. Look for `voice_allocation.fit_reuse` in the cast report.
+
 When Full Cast uses the built-in palette, direct descriptions of a speaker can help it find a closer match. A phrase such as “in her usual deep voice” carries more weight than a pitch change described for one line. Hamr shows the matching source passages in the dossier and the selected palette voice under `voice_allocation.source_voice_fit`.
 
 When a role has little description, a strongly patterned first name can give the palette a weak voice preference. Hamr uses historical U.S. name counts and skips names with mixed or changing usage. The report shows these hints under `voice_allocation.name_voice_fit`. The book’s descriptions and explicit casting choices take precedence, and the hints stay out of the character biography. [Name-count dataset](https://cran.r-project.org/package=babynames)

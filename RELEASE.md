@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- When a cast has more roles of a given delivery than matching presets, Full Cast can reuse a suitable voice in separate passages. It keeps nearby speakers distinct and respects assigned voices. [Voice allocation](docs/CAST.md)
 - Full Cast keeps the words and speaker of a repeated quotation attached to their source, including lines that begin with a quote or end in a spaced ellipsis.
 - Full Cast uses the text’s speaker descriptions first. For sparse roles, a well-supported first-name hint can improve the built-in voice choice. Explicit cast choices retain priority. [Voice allocation](docs/CAST.md)
 - Full Cast checks quoted reading and first-person narration separately when both appear in the same passage. This helps it keep a letter’s reader distinct from the character who wrote it and from the story’s narrator.
