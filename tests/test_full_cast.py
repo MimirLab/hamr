@@ -367,7 +367,7 @@ def test_named_narration_feeds_both_palette_and_small_context_dossiers():
     assert [(row['dimension'],row['value']) for row in evidence]==[('presentation','feminine'),('register','low')]
     assert [row['source']['text'] for row in evidence]==[
         'Captain Vale was an enormous, matronly woman','Captain Vale usually spoke in a low-pitched, husky voice']
-    cast = plan(doc,{'full_cast':{}})['full_cast']
+    cast = plan(doc,{'full_cast':{}},rule_revision='faithful-62')['full_cast']
     fit = cast['voice_allocation']['source_voice_fit'][role]
     assert fit['profile']['presentation']=='feminine'
     assert fit['preferred']['register']=={'value':'low','scope':'named_narration'}
@@ -702,7 +702,7 @@ def test_reported_register_uses_the_speaker_and_documented_scope():
         {'kind':'hidden','source_start':hidden,'source_end':len(value),'source':value[hidden:]}]})
               for i,value in enumerate(text)]
     doc = Document('The gate','text','snapshot',blocks)
-    result = plan(doc,{'full_cast':{}})
+    result = plan(doc,{'full_cast':{}},rule_revision='faithful-62')
     cast = result['full_cast']
     ids = {role['label']:role['id'] for role in cast['roles']}
     fits = cast['voice_allocation']['source_voice_fit']
@@ -777,7 +777,7 @@ def test_palette_proximity_preserves_intervening_speakers_and_skips_title_names(
     source.write_text('“There,” Ada said.\n\n“Good,” said Ben.\n\n“Stay,” said Lady Mellanby.')
     doc = inspect_source(source)
     old = plan(doc,{'full_cast':{}},rule_revision='faithful-60')['full_cast']
-    new = plan(doc,{'full_cast':{}})['full_cast']
+    new = plan(doc,{'full_cast':{}},rule_revision='faithful-62')['full_cast']
     ids = {row['label']:row['id'] for row in new['roles']}
     lady = ids['Lady Mellanby']
     assert lady in old['voice_allocation']['name_voice_fit']
@@ -840,7 +840,7 @@ def test_sparse_name_hint_changes_the_voice_and_preserves_saved_plans(tmp_path):
     source.write_text('“Keep your head down,” Mara said.\n\n“Wait here,” Mara said.')
     doc = inspect_source(source)
     old = plan(doc,{'full_cast':{}},rule_revision='faithful-58')
-    fresh = plan(doc,{'full_cast':{}})
+    fresh = plan(doc,{'full_cast':{}},rule_revision='faithful-62')
     mara = next(role for role in fresh['full_cast']['roles'] if role['label']=='Mara')
     assert old['full_cast']['roles'][0]['voice']=='cast:andrew-ryan'
     assert 'name_voice_fit' not in old['full_cast']['voice_allocation']
@@ -854,6 +854,22 @@ def test_sparse_name_hint_changes_the_voice_and_preserves_saved_plans(tmp_path):
     pinned = plan(doc,{'full_cast':recipe})['full_cast']
     assert pinned['roles'][0]['voice']=='cast:andrew-ryan'
     assert 'name_voice_fit' not in pinned['voice_allocation']
+
+
+def test_new_cast_uses_original_proposals_and_requires_named_role_pins(tmp_path):
+    source = tmp_path/'station.txt'
+    source.write_text('Mara was a tall woman.\n\n“Keep your head down,” Mara said.\n\n“Now,” Jon said.')
+    doc = inspect_source(source)
+    config = {'palette':['cast:peggy-hill']}
+    cast = plan(doc,{'full_cast':config})['full_cast']
+    roles = {role['label']:role for role in cast['roles']}
+    assert {roles[name]['voice'] for name in ('Mara','Jon')}=={'narrator'}
+    mara=roles['Mara']['id']
+    assert cast['dossiers'][mara]['actor_proposal']['profile']['placement']=='feminine'
+    assert cast['voice_allocation']['palette']==['narrator']
+    config['roles']={mara:'cast:peggy-hill'}
+    pinned = plan(doc,{'full_cast':config})['full_cast']
+    assert next(role['voice'] for role in pinned['roles'] if role['id']==mara)=='cast:peggy-hill'
 
 
 @pytest.mark.parametrize('quote',[
@@ -893,7 +909,7 @@ def test_ambiguous_names_and_locally_owned_pronouns(speaker,description,expected
     lines = [description,f'“Keep your head down,” {speaker} said.',f'“Wait here,” {speaker} said.']
     doc = Document('Station','text','edition',[
         Block(str(i),line,{}) for i,line in enumerate(lines) if line])
-    result = plan(doc,{'full_cast':{}})['full_cast']
+    result = plan(doc,{'full_cast':{}},rule_revision='faithful-62')['full_cast']
     role = next(role['id'] for role in result['roles'] if role['label']==speaker)
     allocation = result['voice_allocation']
     assert role not in allocation.get('name_voice_fit',{})
@@ -967,13 +983,13 @@ def test_small_palette_keeps_adjacent_roles_distinct_and_honors_pins():
 
 
 def test_cast_binding_reports_distinct_saved_names_with_same_conditioning(tmp_path):
-    from audiobook.cast import resolve_voice
     from audiobook.core import writejson
 
     source = tmp_path/'scene.txt'
     source.write_text('“Stay,” Ada said.\n\n“Why?” Ben asked.')
     store = Store(tmp_path/'state')
-    shared = resolve_voice(store,'cast:hal-9000')
+    shared = {'origin':'clone','transcript':'Same local reference.',
+              'reference_sha256':digest(b'shared test reference')}
     for name in ('first','second'):
         directory = store.root/'voices'/name
         directory.mkdir()

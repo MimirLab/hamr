@@ -23,13 +23,16 @@ SIGNAL_REJECTIONS = {'invalid_pcm', 'take_duration', 'silent_take', 'clipped_tak
 
 def automatic(job, role):
     """Deferrals and repairs must honor every explicit casting constraint."""
+    from .full_cast import requires_direct_selection, saved_voice_palette, selected_role_voice
+
     policy = job['plan']['policy'].get('full_cast', {})
     authored = job['document'].get('metadata', {}).get('authored_speakers', [])
-    supplied = policy.get('roles', {}).get(role) if isinstance(policy, dict) else None
+    palette = saved_voice_palette(policy.get('palette')) if isinstance(policy,dict) else None
     return (role != 'narrator'
-            and not (isinstance(policy, dict) and 'palette' in policy)
-            and not (isinstance(supplied, str) or isinstance(supplied, dict) and supplied.get('voice'))
-            and not any(entry['id']==role and entry.get('voice') for entry in authored))
+            and palette is None
+            and not selected_role_voice(policy,role)
+            and not any(entry['id']==role and entry.get('voice')
+                        and not requires_direct_selection(policy,role,entry['voice']) for entry in authored))
 
 
 def proposed(job, role):
@@ -38,11 +41,17 @@ def proposed(job, role):
 
 
 def pending(job, only=None):
+    from .full_cast import requires_direct_selection
+
     existing = {role for role,row in job.get('actor_references', {}).items()
                 if row['status']=='verified' or row.get('transcript_review')==TRANSCRIPT_REVIEW}
+    roles = {unit['cast']['speaker'] for unit in job['plan']['utterances'] if 'cast' in unit}
     recorded = {unit['cast']['speaker'] for unit in job['plan']['utterances']
                 if 'cast' in unit and unit['id'] in job.get('clips', {})}
-    roles = {unit['cast']['speaker'] for unit in job['plan']['utterances'] if 'cast' in unit}
+    if job.get('status')!='ready':
+        policy = job['plan']['policy'].get('full_cast',{})
+        recorded = {role for role in recorded if not requires_direct_selection(
+            policy,role,job.get('cast_voice_selections',{}).get(role),job.get('cast_voices',{}).get(role))}
     return {role:proposal for role in sorted(roles-recorded-existing)
             if (only is None or role in only) and automatic(job,role)
             and (proposal:=proposed(job, role))}

@@ -91,23 +91,15 @@ An edition can specify a pronunciation. Otherwise Hamr looks for the character's
 
 A book can establish a character's physical form in a single line of narration. For supported fantasy forms, Hamr uses that evidence to give the actor a distinct vocal body. An orc can keep vocal weight and roughness at a high pitch, and a siren can carry melody through ordinary dialogue. The dossier shows the source evidence and the acoustic properties chosen for the portrayal. A stated voice property or edition direction takes priority for that property. Hamr uses stronger guidance when creating a high, rough actor reference and records the setting alongside the saved voice.
 
-Breeze records a short reference, then the offline speech checker verifies its script. When two independent checkers agree on a single determiner substitution in that reference, Hamr preserves the recorded words in the reference transcript. Hamr keeps the verified voice with the job and reuses it for later chapters, previews and retakes. If a reference cannot be verified, the cast report gives the reason for using the voice palette. An explicit voice or palette in a cast recipe takes precedence.
+Breeze records a short reference, then the offline speech checker verifies its script. When two independent checkers agree on a single determiner substitution in that reference, Hamr preserves the recorded words in the reference transcript. Hamr keeps the verified voice with the job and reuses it for later chapters, previews and retakes. When an original voice is unavailable, the narrator can read the dialogue. The cast report records which roles are narrated and any failed voice verification.
 
 Hamr can carry a temporary delivery change through the supported turn or scene. A source-supported recovery returns the affected parts of the delivery to the actor’s ordinary voice. Use the cast report to see which scenes were scored and the passage plan to see the effective direction. An explicit passage instruction takes priority.
 
 A voice change regenerates that role's affected requests. Other checked recordings remain reusable. A label or brief change keeps the same conditioning audio. `hamr preview JOB --utterance ID --play` auditions a planned passage with its selected actor. The companion records who spoke each segment and which voice reference was used.
 
-Set `palette` in the cast recipe to limit automatic choices for unassigned roles. If the palette is small, Hamr prioritizes distinct voices for characters whose dialogue occurs near each other. An empty palette lets remaining roles use the narrator’s voice. Hamr keeps explicit choices and reports nearby dialogue that shares a conditioning reference under `voice_allocation` in `hamr cast inspect JOB --json`.
+Choose a built-in clone directly with `--voice cast:NAME` for the narrator or in `roles` in a cast recipe for a specific character. A `palette` can contain your own saved voice IDs. An empty palette lets remaining roles use the narrator’s voice. Hamr reports shared conditioning and narrated roles under `voice_allocation` in `hamr cast inspect JOB --json`.
 
-When the remaining voices lack a close fit, Hamr can reuse a matching preset for characters whose turns are far apart. Brief exchanges with an intervening speaker are still kept distinct. A voice explicitly assigned to another role stays reserved in this pass. Look for `voice_allocation.fit_reuse` in the cast report.
-
-When Full Cast uses the built-in palette, direct descriptions of a speaker can help it find a closer match. A phrase such as “in her usual deep voice” carries more weight than a pitch change described for one line. Hamr shows the matching source passages in the dossier and the selected palette voice under `voice_allocation.source_voice_fit`.
-
-When a role has little description, a strongly patterned first name can give the palette a weak voice preference. Hamr uses historical U.S. name counts and skips names with mixed or changing usage. The report shows these hints under `voice_allocation.name_voice_fit`. The book’s descriptions and explicit casting choices take precedence, and the hints stay out of the character biography. [Name-count dataset](https://cran.r-project.org/package=babynames)
-
-Without text analysis, a clear description of the character's voice or physical form can still guide a book-specific Breeze voice. The dossier shows the exact narration that informed it and any conflicting descriptions. A chosen voice or palette takes precedence.
-
-An explicit description in the narration can guide both built-in casting and the local voice design stage. The dossier retains the exact passage and its speaker. The description stays in the narrator’s reading.
+Without text analysis, a clear description of the character's voice, presentation or physical form can still guide a book-specific Breeze voice. A phrase such as “in her usual deep voice” carries more weight than a pitch change described for one line. The dossier shows the exact source and any conflicting descriptions.
 
 A character can keep one actor when the text switches between a name and a title. Hamr keeps a title like “the captain” tied to the scene that identifies its speaker. The plan retains the printed labels, and `hamr cast inspect JOB --json` includes the source evidence for each link.
 

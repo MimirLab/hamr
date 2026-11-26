@@ -75,6 +75,8 @@ def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeyp
         voice=resumed['cast_voices'][role]
         assert voice['origin']=='book_actor' and Path(voice['reference']).is_file()
         assert resumed['plan']['full_cast']['actor_bindings'][role]['name']==label
+        unit=next(unit for unit in resumed['plan']['utterances'] if unit['cast']['speaker']==role)
+        assert full_cast.effective_voice(resumed,unit)==voice
     assert not cast_reference.pending(resumed)
 
 
@@ -90,8 +92,7 @@ def test_other_cast_edits_retain_reference_and_explicit_voice_overrides_it(tmp_p
     jobs.repair(store,job['id'],cast_policy=recipe)
     unchanged=store.get(job['id'])
     assert all(unchanged['cast_voices'][role]['reference_sha256']==value for role,value in before.items())
-    also_automatic=edited_recipe(unchanged,{'action':'role','role':roles['Mira'],
-                                            'voice':job['cast_voice_selections'][roles['Mira']]})
+    also_automatic=edited_recipe(unchanged,{'action':'role','role':roles['Mira'],'voice':'cast:peggy-hill'})
     jobs.repair(store,job['id'],cast_policy=also_automatic)
     changed=store.get(job['id'])
     assert changed['cast_voices'][roles['Mira']]['origin']=='clone'
@@ -115,11 +116,41 @@ def test_failed_reference_retakes_report_palette_fallback(tmp_path,monkeypatch):
 def test_explicit_palette_and_committed_role_are_preserved(tmp_path):
     _,job,roles=prepared(tmp_path)
     job['plan']['policy']['full_cast']['palette']=['cast:nigel-thornberry']
+    assert set(cast_reference.pending(job))==set(roles.values())
+    job['plan']['policy']['full_cast']['palette']=['my-local-voice']
     assert not cast_reference.pending(job)
     job['plan']['policy']['full_cast'].pop('palette')
     unit=next(u for u in job['plan']['utterances'] if u['cast']['speaker']==roles['Mira'])
     job['clips'][unit['id']]='existing'
     assert set(cast_reference.pending(job))=={roles['Jon']}
+
+
+def test_legacy_automatic_clone_binding_requires_a_direct_choice(tmp_path):
+    from audiobook.cast import resolve_voice
+
+    store,job,roles=prepared(tmp_path)
+    miras_voice='cast:peggy-hill'
+    mira=roles['Mira']
+    jon=roles['Jon']
+    job['plan']['rule_revision']='faithful-62'
+    selected={mira:miras_voice,jon:'cast:hal-9000'}
+    policy=job['plan']['policy']['full_cast']
+    policy['roles']={jon:selected[jon]}
+    for role in job['plan']['full_cast']['roles']:
+        if role['id'] in selected:
+            role['voice']=selected[role['id']]
+    job['cast_voice_selections']=selected.copy()
+    job['cast_voices']={role:resolve_voice(store,voice) for role,voice in selected.items()}
+    unit=next(unit for unit in job['plan']['utterances'] if unit['cast']['speaker']==mira)
+    prior=jobs.clip_key(unit,job)
+    job['clips'][unit['id']]=prior
+    assert set(cast_reference.pending(job))=={mira}
+    assert 'voice' not in full_cast.export_assignments(job)['roles'][mira]
+    full_cast.bind(store,job,preserve_choices=True)
+    assert jobs.clip_key(unit,job)!=prior
+    assert job['cast_voice_selections']=={mira:'narrator',jon:'cast:hal-9000'}
+    assert full_cast.effective_voice(job,unit)==job['voice']
+    assert job['plan']['full_cast']['voice_allocation']['narrated_roles']==[mira]
 
 
 def test_consensus_repairs_a_reference_determiner_only(tmp_path,monkeypatch):

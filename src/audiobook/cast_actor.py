@@ -642,7 +642,7 @@ SOURCE_TRAITS = {
 }
 
 
-def source_proposal(role, descriptions, recurring):
+def source_proposal(role, descriptions, recurring, *, allow_placement=False):
     """Build a sparse voice direction from exact narrated properties."""
     observations = defaultdict(lambda: defaultdict(list))
     witnesses = {}
@@ -677,7 +677,7 @@ def source_proposal(role, descriptions, recurring):
     edition = fixed_properties({'revision':REVISION,'character':role['label'],
                                 'edition_direction':role.get('brief',''),'durable_facts':{}})
     fixed.update(edition)
-    if not body and not fixed.keys()-{'placement'}:
+    if not body and not (fixed if allow_placement else fixed.keys()-{'placement'}):
         return None
     embodiment = body['value'] if body else None
     properties = {name:value for name,value in BODY_PROFILES.get(embodiment,{}).items()

@@ -24,11 +24,13 @@ def effective_voice(job, unit):
     if 'cast' not in unit:
         return job.get('voice')
     speaker = unit['cast']['speaker']
-    if speaker == NARRATOR or job.get('cast_voice_selections',{}).get(speaker)==NARRATOR:
+    if speaker == NARRATOR:
         return job['voice']
     try:
         return job['cast_voices'][speaker]
     except KeyError as error:
+        if job.get('cast_voice_selections',{}).get(speaker)==NARRATOR:
+            return job['voice']
         raise Error('cast_voice_missing', f'The saved cast has no voice for {speaker} at {unit["id"]}.',
                     'Restore the pinned reference or apply a cast assignment with hamr repair.') from error
 
@@ -38,6 +40,27 @@ def voice_identity(voice):
     if voice is None:
         return None
     return {'reference_sha256':voice['reference_sha256'], 'transcript':voice['transcript']}
+
+
+def selected_role_voice(policy, identifier):
+    role = policy.get('roles',{}).get(identifier) if isinstance(policy,dict) else None
+    return role if isinstance(role,str) else role.get('voice') if isinstance(role,dict) else None
+
+
+def saved_voice_palette(palette):
+    from .cast import PREFIX
+
+    if not palette:
+        return palette
+    return [voice for voice in palette if not voice.startswith(PREFIX)] or None
+
+
+def requires_direct_selection(policy, identifier, selector, binding=None):
+    from .cast import PREFIX
+
+    named = bool(selector and selector!=NARRATOR and
+                 (selector.startswith(PREFIX) or binding and binding.get('character')))
+    return named and selected_role_voice(policy,identifier)!=selector
 
 
 def bind(store, job, *, preserve_choices=False):
@@ -50,15 +73,23 @@ def bind(store, job, *, preserve_choices=False):
         return
     bindings = job.setdefault('cast_voices', {})
     selected = job.setdefault('cast_voice_selections', {})
+    policy = job['plan'].get('policy',{}).get('full_cast',{})
     pinned = []
     actor_bindings = {}
+    narrated = []
+    changed = False
     for role in cast['roles']:
         identifier, voice = role['id'], role.get('voice')
         if identifier == NARRATOR or voice is None:
             continue
-        if preserve_choices and identifier in selected:
-            voice = role['voice'] = selected[identifier]
+        if (preserve_choices and identifier in selected and not
+                requires_direct_selection(policy,identifier,selected[identifier],bindings.get(identifier))):
+            voice = selected[identifier]
             pinned.append(identifier)
+        if requires_direct_selection(policy,identifier,voice):
+            voice = selected_role_voice(policy,identifier) or NARRATOR
+        changed |= voice!=role['voice']
+        role['voice'] = voice
         actor = job.get('actor_references',{}).get(identifier) if automatic(job,identifier) else None
         if actor:
             actor_bindings[identifier] = actor_report(actor)
@@ -69,15 +100,23 @@ def bind(store, job, *, preserve_choices=False):
         if voice == NARRATOR:
             bindings[identifier] = job.get('voice')
             selected[identifier] = voice
+            narrated.append(identifier)
             continue
-        if (identifier not in bindings or selected.get(identifier) != voice
-                or (bindings.get(identifier) or {}).get('origin')=='book_actor'):
-            bindings[identifier] = resolve_voice(store, voice)
+        binding = bindings.get(identifier)
+        if binding is None or selected.get(identifier)!=voice or binding.get('origin')=='book_actor':
+            binding = resolve_voice(store,voice)
+        if requires_direct_selection(policy,identifier,voice,binding):
+            voice = role['voice'] = NARRATOR
+            binding = job.get('voice')
+            narrated.append(identifier)
+            changed = True
+        if bindings.get(identifier)!=binding or selected.get(identifier)!=voice:
+            bindings[identifier] = binding
             selected[identifier] = voice
     previous = cast.pop('actor_bindings',{})
     if actor_bindings:
         cast['actor_bindings'] = actor_bindings
-    changed = actor_bindings != previous
+    changed |= actor_bindings != previous
     if allocation:=cast.get('voice_allocation'):
         from .cast_allocator import shared_voices
 
@@ -89,6 +128,9 @@ def bind(store, job, *, preserve_choices=False):
         actual = {**allocation,'pinned':sorted(set(allocation['pinned'])|set(pinned)),
                   'collision_basis':basis,
                   'shared_neighbor_voices':clashes}
+        actual.pop('narrated_roles',None)
+        if narrated:
+            actual['narrated_roles'] = sorted(narrated)
         if actual!=allocation:
             cast['voice_allocation'] = actual
             changed = True
@@ -110,8 +152,9 @@ def export_assignments(job):
         if identifier==NARRATOR:
             continue
         fields = {field:role[field] for field in ('label','voice','brief') if field in role}
-        if automatic(job,identifier) and (proposed(job,identifier)
-                                           or identifier in job.get('actor_references',{})):
+        if (requires_direct_selection(config,identifier,fields.get('voice'))
+                or automatic(job,identifier) and (fields.get('voice')==NARRATOR or proposed(job,identifier)
+                                           or identifier in job.get('actor_references',{}))):
             fields.pop('voice',None)
         roles[identifier] = fields
     result.update(schema_version=1,source_sha256=job['document']['source_sha256'],roles=roles)
@@ -184,9 +227,14 @@ class Analysis:
 
         palette = config.get('palette')
         if palette is None:
-            palette = ['cast:' + row['id'] for row in characters()]
+            palette = [] if self.source_voice_fit>=6 else ['cast:' + row['id'] for row in characters()]
         if not isinstance(palette, list) or not all(isinstance(v, str) and v for v in palette):
             raise Error('cast_palette', 'Supply an array of saved or built-in voice IDs.')
+        if self.source_voice_fit>=6:
+            palette = saved_voice_palette(config.get('palette')) or []
+            for role in self.roles.values():
+                if requires_direct_selection(config,role['id'],role.get('voice')):
+                    role.pop('voice',None)
         self.palette = palette
 
     def add_manual(self, span):
@@ -541,7 +589,8 @@ class Analysis:
                         recurring.append(description)
                 bodies = self.named_bodies.get(role,())
                 descriptions = [*dossier.get('voice_fit_evidence',()),*bodies]
-                if proposal:=source_proposal(self.roles[role],descriptions,recurring):
+                if proposal:=source_proposal(self.roles[role],descriptions,recurring,
+                                             allow_placement=self.source_voice_fit>=6):
                     dossier['actor_proposal'] = proposal
         use_names = self.source_voice_fit>=4
         profiles = (palette_profiles(self.palette)
