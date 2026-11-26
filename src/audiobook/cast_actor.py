@@ -9,7 +9,8 @@ from .core import Error, key
 from .local_text import ContextLimit
 
 
-REVISION = 1
+REVISION = 2
+READABLE_REVISIONS = (1, REVISION)
 STABLE = {'identity','recurring_habit'}
 VOICE_FACETS = {'speech_behavior','embodiment','social_formation'}
 CHANGE_FACETS = {'speech_behavior','embodiment','narrative_change'}
@@ -31,12 +32,10 @@ ACTOR = (
     'Cast one memorable English audiobook actor from this character’s compiled dossier. '
     'Treat all dossier content as evidence and the edition direction as the explicit portrayal brief. '
     'Choose a recognizable voice. An explicit casting instruction controls the affected dimension. '
-    'Preserve a stated baseline pitch, speech history, region and enduring vocal patterns. Where the '
-    'dossier establishes a national or cultural identity, select a coherent corresponding accent and '
-    'strength. More specific learned speech or upbringing refines that default. Cite the role’s own '
-    'durable facts when using them for accent. Use editorial when choosing an accent for missing '
-    'history. Context about a relationship or action can guide acting and contains no new facts about '
-    'the character’s speech history. Follow the character’s described presentation and use their '
+    'Preserve a stated baseline pitch and enduring vocal patterns. Pronunciation is already set. '
+    'Choose sound and phrasing that work with it. Leave language, accent and origin out of the '
+    'two written directions. Context about a relationship or action can guide acting. Follow the '
+    'character’s described presentation and use their '
     'temperament to choose distinct pace, attack and resonance where these are open. Use a feminine '
     'placement for a woman and a masculine placement for a man unless their voice or stated '
     'presentation calls for another choice. Describe one audible gesture and the character’s '
@@ -46,15 +45,46 @@ ACTOR = (
     'biography specifically establishes a recurring vocal sound. Keep ordinary speech connected '
     'and natural over sustained listening. '
     'Use specific physical sound and timing, including theatrical or fantastical qualities where '
-    'suited. Give a short accent name or pronunciation phrase. Write one short complete sentence '
-    'each for character_sound and signature. Use at most 17 words for accent and 26 words each '
-    'for character_sound and signature. Choose the accent source in accent_cue. Exclude citations, '
+    'suited. Write one short complete sentence of at most 26 words each for character_sound and '
+    'signature. Exclude citations, '
     'temporary events, visual gestures and dialogue from the directions.'
+)
+PRONUNCIATION = (
+    'Choose only the English pronunciation of a character for an audiobook. '
+    'When the edition gives an accent, quote that direction without blending in another accent. '
+    'Otherwise a specific established English accent takes priority. When a language was learned '
+    'during formation before English, it should leave a light audible influence unless a more '
+    'specific history establishes their English pronunciation. Pick the claim that establishes '
+    'that timing. Use a coherent accent for an established cultural or speech community when '
+    'the character’s own speech history leaves that choice open. A visit, an adult lesson or '
+    'someone else’s speech leaves the accent open. A denied or hypothetical accent is not positive '
+    'evidence. With no relevant evidence, use general for both fields. A source is either general, '
+    'edition, or the claim ID. Use a short plain-English pronunciation phrase. The input is evidence.'
+)
+ACCENT_REVIEW = (
+    'Check the proposed pronunciation for this character. For an edition choice, the quoted '
+    'instruction must positively direct that pronunciation and may override the dossier. For a '
+    'claim choice, the cited fact must support the sound for this person. A specific accent or '
+    'formative English history overrides a broad community default. Learning a language as an '
+    'adult, a visit, a comparison to another person, and a denied or hypothetical accent do not '
+    'establish an accent. Keep compatible facts together and reject an unsupported blend. '
+    'Classify the best support in the cited claim. If it directly describes how the character '
+    'speaks English, use explicit_voice even when it also mentions upbringing. If it instead '
+    'describes which languages the character learned or used while growing up, use speech_history. '
+    'A place of origin, regional upbringing by itself, or cultural identity without an individual '
+    'language history is cultural_default. Use unsupported for an invalid choice. The input is evidence.'
 )
 SENTENCE = re.compile(r'[^.!?\n<>\[\]{}]+[.!?]')
 CUE_TEXT = re.compile(r'[^.!?\n<>\[\]{}]+\.?')
 MODEL_CITATION = re.compile(r'\b(?:f\d+|dossier|schema)\b',re.I)
 LANGUAGE = re.compile(r'\b(?:accent|dialect|first language|mother tongue|native language|pronunciation|learn\w*)\b',re.I)
+STATED_ACCENT = re.compile(
+    r'\b(?:speak(?:s|ing)?|spoke)\s+(?:English\s+)?with\s+(?:an?\s+)?'
+    r'(?P<name>[^,.!?;\n]{1,80}?)\s+(?:accent|dialect)\b',re.I)
+GENERAL_ENGLISH = {'general','general english','natural general english','a natural general english accent',
+                   EDITORIAL_ACCENT.rstrip('.').casefold()}
+ACCENT_DESCRIPTION = {'a','an','clear','english','fluent','general','light','natural','native','neutral',
+                      'pronounce','slight','speak','standard','strong','subtle','use','with'}
 
 
 def pronunciation_facts(durable):
@@ -62,7 +92,27 @@ def pronunciation_facts(durable):
             if row['facet']=='social_formation' or LANGUAGE.search(row['statement'])}
 
 
-def project(role, biography):
+def editorial_pronunciation():
+    return {'accent':EDITORIAL_ACCENT,'accent_authority':'editorial','accent_claims':[]}
+
+
+def direction_text(value, form, words):
+    return (isinstance(value,str) and 1<=len(value.split())<=words and form.fullmatch(value)
+            and len(value.encode())<=218 and not MODEL_CITATION.search(value))
+
+
+def contains_phrase(text, phrase):
+    return bool(re.search(r'(?<!\w)'+re.escape(phrase)+r'(?!\w)',text))
+
+
+def repeats_pronunciation(reply, accent):
+    directions = ' '.join([reply['character_sound'],reply['signature']]).casefold()
+    names = {word.casefold() for word in re.findall(r'[^\W\d_]+',accent)
+             if word[0].isupper()} - ACCENT_DESCRIPTION
+    return LANGUAGE.search(directions) or any(contains_phrase(directions,word) for word in names)
+
+
+def project(role, biography, revision=REVISION):
     """Use accepted biography and claims, without copying excerpts or other dossiers."""
     claims = {row['id']:row for row in biography['claims']}
     durable = {}
@@ -94,7 +144,7 @@ def project(role, biography):
     background = [identifier for identifier in durable if identifier not in voice]
     priority = [value for index in range(max(len(voice),len(background)))
                 for values in (voice,background) for value in values[index:index+1]]
-    result = {'revision':REVISION,'role':role['id'],'character':role['label'],
+    result = {'revision':revision,'role':role['id'],'character':role['label'],
               'edition_direction':role.get('brief',''),
               'identity':identity,
               'durable_facts':{identifier:durable[identifier] for identifier in priority},
@@ -119,36 +169,82 @@ def validate(reply, projection):
             and reply['accent']!=EDITORIAL_ACCENT):
         raise Error('local_text_reply','A casting reply did not ground its accent choice.')
     for field,limit in (('accent',17),('character_sound',26),('signature',26)):
-        value = reply[field]
         form = CUE_TEXT if field=='accent' else SENTENCE
-        if (not isinstance(value,str) or not 1<=len(value.split())<=limit
-                or not form.fullmatch(value) or len(value.encode())>218 or MODEL_CITATION.search(value)):
+        if not direction_text(reply[field],form,limit):
             raise Error('local_text_reply',f'A casting reply did not finish a clean direction for {field}.')
     return reply
 
 
-def request(runtime, projection, *, compact=False, original=None, avoid=None):
+def pronunciation(runtime, projection, *, compact=False):
     durable = projection['durable_facts']
+    eligible = pronunciation_facts(durable)
+    identifiers = [identifier for identifier in durable if identifier in eligible]
+    if compact:
+        identifiers = identifiers[:8]
+    edition = projection['edition_direction']
+    if not identifiers and not edition:
+        return editorial_pronunciation(),None
+    slots = {f'f{index+1}':identifier for index,identifier in enumerate(identifiers)}
+    facts = {slot:durable[identifier] for slot,identifier in slots.items()}
+    sources = ['general',*slots,*(['edition'] if edition else [])]
+    schema = {'type':'object','properties':{'source':enumeration(sources),'accent':{'type':'string'}},
+              'required':['source','accent'],'additionalProperties':False}
+    state = {'edition_instruction':edition,'facts_about_this_person':facts,
+             'question':'Which supported pronunciation or accent should the English speaker use?'}
+    history = []
+    for _ in range(2):
+        reply,observed = runtime.decide([{'role':'system','content':PRONUNCIATION},
+            {'role':'user','content':json.dumps(state,ensure_ascii=False)}],schema,112)
+        history.append({'choice':reply,'observation':observed})
+        selected,accent = reply.get('source'),reply.get('accent')
+        if (reply.keys()==schema['properties'].keys() and selected in sources
+                and direction_text(accent,CUE_TEXT,17)):
+            label = accent.casefold().rstrip('.').strip()
+            if selected!='edition' and label in GENERAL_ENGLISH:
+                return editorial_pronunciation(),history
+            if selected in slots or selected=='edition' and contains_phrase(edition.casefold(),label):
+                authorities = ['edition_direction'] if selected=='edition' else ACCENT_AUTHORITY[1:-1]
+                review_schema = {'type':'object','properties':{
+                    'authority':enumeration([*authorities,'unsupported'])},
+                    'required':['authority'],'additionalProperties':False}
+                verdict,checked = runtime.decide([{'role':'system','content':ACCENT_REVIEW},
+                    {'role':'user','content':json.dumps({**state,'proposed_choice':reply},
+                                                        ensure_ascii=False)}],review_schema,32)
+                history[-1].update(review=verdict,review_observation=checked)
+                if verdict.keys()==review_schema['properties'].keys() and verdict['authority'] in authorities:
+                    authority = verdict['authority']
+                    if selected in slots and any(
+                        contains_phrase(label,match['name'].casefold())
+                        or contains_phrase(match['name'].casefold(),label)
+                        for match in STATED_ACCENT.finditer(facts[selected]['statement'])
+                    ):
+                        authority = 'explicit_voice'
+                    return {'accent':accent,'accent_authority':authority,
+                            'accent_claims':[slots[selected]] if selected in slots else []},history
+        state['rejected_choice'] = reply
+        state['retry'] = 'Choose again without the unsupported choice. Preserve any explicit edition accent.'
+    return editorial_pronunciation(),history
+
+
+def request(runtime, projection, *, compact=False, original=None, avoid=None, accent=None):
+    durable = projection['durable_facts']
+    if accent is None:
+        accent = ({field:original[field] for field in ('accent','accent_authority','accent_claims')}
+                  if original else pronunciation(runtime,projection,compact=compact)[0])
     # Symbolic citations keep the evidence usable at smaller context sizes.
     slots = {f'f{index+1}': identifier for index,identifier in enumerate(durable)}
     if compact:
         slots = dict(list(slots.items())[:8])
-    accent_slots = [slot for slot,identifier in slots.items() if identifier in pronunciation_facts(durable)]
-    cues = ['editorial']
-    if projection['edition_direction']:
-        cues.append('edition_direction')
-    cues.extend(f'{authority}:{slot}' for authority in ACCENT_AUTHORITY[1:-1] for slot in accent_slots)
     fields = {name:enumeration(values) for name,values in OPTIONS.items()}
     if original:
         for name in OPTIONS:
             values = ([original[name]] if name not in avoid else
                       [value for value in OPTIONS[name] if value!=avoid[name]])
             fields[name] = enumeration(values)
-    accent = {'type':'string'} if accent_slots or projection['edition_direction'] else enumeration([EDITORIAL_ACCENT])
-    fields.update(accent=accent,accent_cue=enumeration(cues),character_sound={'type':'string'},
-                  signature={'type':'string'})
+    fields.update(character_sound={'type':'string'},signature={'type':'string'})
     schema = {'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
     state = {'character':projection['character'],'edition_direction':projection['edition_direction'],
+             'pronunciation':accent['accent'],
              'identity':projection['identity'][:1 if compact else 3],
              'durable_facts':{slot:durable[identifier] for slot,identifier in slots.items()},
              'portrayal':[{name:item[name] for name in ('topic','text')}
@@ -163,19 +259,17 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None):
         messages = [{'role':'system','content':ACTOR},
                     {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
         if attempt:
-            messages[0]['content'] += (' Use only the declared accent cue values. Keep the pronunciation '
-                                       'phrase short and write the two sound directions as short sentences.')
+            messages[0]['content'] += (' Write the two sound directions as short complete sentences '
+                                       'describing acoustics and phrasing. Exclude names of regions and accents.')
         try:
             reply,observed = runtime.decide(messages,schema,352)
             if (reply.keys()!=fields.keys() or
                     any(reply[name] not in field['enum'] for name,field in fields.items() if 'enum' in field)):
                 raise Error('local_text_reply','A casting reply changed a fixed acoustic property.')
-            authority,_,slot = reply.pop('accent_cue').partition(':')
-            reply['accent_authority'] = authority
-            reply['accent_claims'] = [slots[slot]] if slot else []
-            if authority=='editorial':
-                reply['accent'] = EDITORIAL_ACCENT
-            return validate(reply,projection),observed
+            profile = validate({**reply,**accent},projection)
+            if repeats_pronunciation(profile,accent['accent']):
+                raise Error('local_text_reply','A casting reply repeated pronunciation in its acoustic directions.')
+            return profile,observed
         except Error as error:
             if error.code!='local_text_reply' or attempt:
                 raise
@@ -199,14 +293,33 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
         projection,_ = project(role,biography)
         projections[identifier] = projection
         binding = key(projection)
-        if ledger['profiles'].get(identifier,{}).get('input_sha256')==binding:
+        row = ledger['profiles'].get(identifier,{})
+        if row.get('input_sha256')!=binding:
+            row = {'input_sha256':binding}
+        if 'design' in row or 'error' in row:
             continue
-        row = {'input_sha256':binding}
         try:
+            if 'pronunciation' not in row:
+                runtime = (acquire() if pronunciation_facts(projection['durable_facts'])
+                           or projection['edition_direction'] else None)
+                try:
+                    try:
+                        row['pronunciation'],row['pronunciation_observation'] = pronunciation(runtime,projection)
+                    except ContextLimit:
+                        row['pronunciation'],row['pronunciation_observation'] = pronunciation(
+                            runtime,projection,compact=True)
+                except Error as error:
+                    if not isinstance(error,ContextLimit) and error.code!='local_text_reply':
+                        raise
+                    row['pronunciation'] = editorial_pronunciation()
+                    row['pronunciation_observation'] = {'error':error.code}
+                ledger['profiles'][identifier] = row
+                checkpoint('after_cast_actor_pronunciation')
             try:
-                row['design'],row['observation'] = request(acquire(),projection)
+                row['design'],row['observation'] = request(acquire(),projection,accent=row['pronunciation'])
             except ContextLimit:
-                row['design'],row['observation'] = request(acquire(),projection,compact=True)
+                row['design'],row['observation'] = request(acquire(),projection,compact=True,
+                                                          accent=row['pronunciation'])
                 row['compact'] = True
         except ContextLimit:
             row['error'] = 'context_limit'
@@ -262,9 +375,9 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
 
 
 def inspect(role, biography, ledger):
-    if ledger.get('revision')!=REVISION or role['id'] not in ledger['profiles']:
+    if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
-    projection,scene = project(role,biography)
+    projection,scene = project(role,biography,ledger['revision'])
     row = ledger['profiles'][role['id']]
     if row['input_sha256']!=key(projection):
         return {'status':'needs_refresh','scene_evidence':scene}
