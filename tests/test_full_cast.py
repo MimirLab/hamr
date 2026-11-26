@@ -820,6 +820,21 @@ def test_plain_text_italics_preserve_literal_context_and_technical_words(tmp_pat
     assert [u['text'] for u in technical]==[u['text'] for u in old_technical]
 
 
+def test_plain_text_emphasis_keeps_contextual_reading_across_soft_wrap(tmp_path):
+    source = tmp_path/'the train.txt'
+    quoted = ('“I must leave by the 9:30\ntrain. I have not yet squandered _everything_. '
+              'I can still go home,” said Martha.')
+    source.write_text(quoted)
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-61')
+    cast = plan(doc,{'full_cast':{}})
+    assert 'nine thirty train' in old['decisions'][0]['spoken']
+    assert cast['decisions'][0]['spoken']==old['decisions'][0]['spoken'].replace('_everything_','everything')
+    assert cast['decisions'][0]['source']==quoted
+    assert cast['decisions'][0]['context_events']==old['decisions'][0]['context_events']
+    assert 'source_numbering' not in cast['decisions'][0]
+
+
 def test_sparse_name_hint_changes_the_voice_and_preserves_saved_plans(tmp_path):
     source = tmp_path/'station.txt'
     source.write_text('“Keep your head down,” Mara said.\n\n“Wait here,” Mara said.')

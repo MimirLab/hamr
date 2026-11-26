@@ -395,10 +395,6 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         note_policy = effective.get('notes','after_paragraph')
         labels = numbered.get(b.id,()) if b.id not in overrides else ()
         label_spans = [label.span(b.source) for label in labels]
-        if rule_revision in PLAIN_EMPHASIS_RULES and effective['mode']!='procedure' and b.id not in overrides:
-            from .source_passages import plain_emphasis_spans
-
-            label_spans.extend(plain_emphasis_spans(b))
         numbered_body = bool(labels) and b.role=='body'
         reading_projection = {} if casting else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
@@ -527,8 +523,13 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         literals=tuple((s['source_start'],s['source_end']) for s in b.locator.get('inline_semantics',[]) if s['kind']=='literal')
         projection=None;context_events=[];context_spans=[]
         if resolver and action=='speak' and b.id not in overrides:
+            from .source_passages import plain_emphasis_delimiters
+
+            emphasis = (plain_emphasis_delimiters(b,text)
+                        if rule_revision in PLAIN_EMPHASIS_RULES and effective['mode']!='procedure' else ())
             projection,context_events=resolver.prepare(b,text,chapter=block_chapter,chapter_id=block_chapter_id,cells=cells,
-                                                       prepared_spans=prepared_spans if text==prepared_text else None)
+                                                       prepared_spans=prepared_spans if text==prepared_text else None,
+                                                       omit_delimiters=emphasis)
         spoken=normalize(projection.text if projection else text,{} if explicit_reading else aliases,rule_revision,abbreviation_audit,
                          preserve_lines=preserve_lines or numbered_body,normalization_audit=normalization_audit,source=b.source,
                          literals=() if projection and projection.slots else literals,typed=b.role!='code' and not explicit_reading)

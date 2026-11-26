@@ -462,7 +462,7 @@ class Resolver:
         if related:row['related_event_ids']=related
         return row,winner['spoken']
 
-    def prepare(self, block, text, *, chapter, chapter_id, cells=(), prepared_spans=None):
+    def prepare(self, block, text, *, chapter, chapter_id, cells=(), prepared_spans=None, omit_delimiters=()):
         records=[];slots=[]
         if not text or block.role=='code':return Projection(text,slots,block.id),records
         literal_spans=[(s['source_start'],s['source_end']) for s in block.locator.get('inline_semantics',[]) if s['kind']=='literal']
@@ -553,6 +553,10 @@ class Resolver:
                     slots.append((a,b,spoken,result))
         if guard_slots and records:
             records.sort(key=lambda row:(row['view'].get('row',0),row['view'].get('column',0),row['expression_span']))
+        # Interpret contextual expressions on the original reading first.
+        # Delete style delimiters in the same offset-aware restore pass.
+        slots.extend((a,b,'',None) for a,b in omit_delimiters
+                     if not any(a<end and start<b for start,end,_,_ in slots))
         return Projection(text,slots,block.id),records
 
     def report(self, events):

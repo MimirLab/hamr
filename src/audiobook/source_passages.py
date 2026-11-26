@@ -92,7 +92,7 @@ IDENTIFIER_CONTEXT = re.compile(
     r"(?:\s+(?:named|called))?\s+$",re.I)
 
 
-def plain_emphasis_spans(block):
+def plain_emphasis_delimiters(block, reading):
     """Read paired prose italics without sending its delimiters to the voice."""
     if block.role!='body' or block.locator.get('format')!='text':
         return []
@@ -101,11 +101,16 @@ def plain_emphasis_spans(block):
     literals.extend((span['source_start'],span['source_end'])
                     for span in block.locator.get('inline_semantics',())
                     if span['kind'] in ('literal','hidden'))
-    return [{'kind':'layout_reading','source_start':match.start(),'source_end':match.end(),
-             'source':match[0],'reading':match['words']}
-            for match in PLAIN_EMPHASIS.finditer(text)
-            if not any(match.start()<last and first<match.end() for first,last in literals)
-            and not IDENTIFIER_CONTEXT.search(text[max(0,match.start()-64):match.start()])]
+    spans = [(a,b) for match in PLAIN_EMPHASIS.finditer(text)
+             if not any(match.start()<last and first<match.end() for first,last in literals)
+             and not IDENTIFIER_CONTEXT.search(text[max(0,match.start()-64):match.start()])
+             for a,b in ((match.start(),match.start()+1),(match.end()-1,match.end()))]
+    if not spans or reading==text:
+        return spans
+    from .source_projection import SpanProjection
+
+    projection = SpanProjection(text,reading)
+    return [pair for first,last in spans if (pair:=projection.span(first,last)) and reading[slice(*pair)]=='_']
 
 
 class SourceReadings:
