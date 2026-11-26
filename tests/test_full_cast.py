@@ -408,6 +408,48 @@ def test_conflicting_portrayal_does_not_change_a_named_role():
     assert 'actor_proposal' not in dossier
 
 
+@pytest.mark.parametrize(('reply','linked'), [
+    ('“Why, of course I do!” he wheezed. “It s Mr. Arthur Finch, the cartographer. Remember you!”', True),
+    ('“Why, of course I do!” he said. “You are Arthur Finch.”', True),
+    ('“Why, of course I do!” he said. “It is Arthur Finch I hope to see.”', False),
+    ('“Why, of course I do!” he said. Jones looked away. “You are Arthur Finch.”', False),
+])
+def test_recognition_reply_links_source_names_before_actor_design(reply, linked):
+    lines = [
+        'Finch shook his head.',
+        '“I think you must recollect me, Mr. Paul Jones,” said Finch,\nquietly.',
+        reply,
+        '“I will take you there,” said Arthur Finch.',
+    ]
+    doc = Document('A meeting','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-65')
+    after = plan(doc,{'full_cast':True})
+    old,cast = (reading['full_cast'] for reading in (before,after))
+    names = [role for role in cast['roles'] if role['label'].endswith('Finch')]
+    assert len(names)==(1 if linked else 2)
+    assert [q['parts'] for q in old['quotation_fragments']]==[q['parts'] for q in cast['quotation_fragments']]
+    assert ' '.join(unit['text'] for unit in before['utterances'])==' '.join(unit['text'] for unit in after['utterances'])
+    if linked:
+        link, = cast['identity_links']
+        assert link['basis']=='recognition_reply' and set(link['forms'])=={'Finch','Arthur Finch'}
+        assert names[0]['aliases']==['Finch','Arthur Finch']
+        assert cast['quotation_fragments'][0]['speaker']==cast['quotation_fragments'][-1]['speaker']==link['role']
+        assert cast['dossiers'][link['role']]['actor_proposal']['method']=='source_portrayal'
+
+
+def test_explicit_self_name_retains_individually_pinned_roles():
+    lines = ['“My name is Arthur Finch,” said Finch.','“Take a seat,” said Arthur Finch.']
+    doc = Document('A meeting','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-65')['full_cast']
+    roles = {role['label']:role['id'] for role in old['roles']}
+    merged = plan(doc,{'full_cast':True})['full_cast']
+    assert [link['basis'] for link in merged['identity_links']]==['spoken_self_name']
+    pinned = plan(doc,{'full_cast':{'roles':{roles[name]:{'label':name,'voice':'narrator'}
+                   for name in ('Finch','Arthur Finch')}}})['full_cast']
+    assert not pinned.get('identity_links')
+    assert {row['speaker'] for row in pinned['quotation_fragments']}=={roles['Finch'],roles['Arthur Finch']}
+
+
 def test_named_narration_feeds_both_palette_and_small_context_dossiers():
     from audiobook.cast_actor import fixed_properties, project
     from audiobook.cast_claims import accepted

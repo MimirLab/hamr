@@ -4,9 +4,10 @@ from bisect import bisect_left
 from collections import defaultdict
 from itertools import pairwise
 import json
+import re
 
 from .core import digest, key
-from .dialogue_identity import address, normalize_name, source_at
+from .dialogue_identity import address, normalize_name, person_name, source_at
 
 
 SYSTEM = (
@@ -16,6 +17,21 @@ SYSTEM = (
     'Matching surnames alone do not support a link. In first-person narration identify '
     'the addressee of the marked words from the surrounding exchange.'
 )
+RECOGNITION_QUESTION = re.compile(
+    r'(?:I (?:think|hope) )?(?:you (?:must|may|might)|(?:do|don[’\x27]t) you) '
+    r'(?:recognize|recognise|remember|recollect) me'
+    r'(?:, (?:(?:Mr|Mrs|Ms|Dr)\. )?[^.!?,;:]{1,75})?[,.!?]*',re.I)
+RECOGNITION_ANSWER = re.compile(
+    r'(?:why,? )?(?:yes[,.!]?|of course I do[.!]?|I (?:remember|recognize|recognise) you[.!]?)',re.I)
+RECOGNITION_TAG = re.compile(
+    r'\s*,?\s*(?:he|she|they)\s+(?:said|asked|answered|replied|cried|exclaimed|wheezed|'
+    r'whispered|murmured)(?:\s+[a-z]+ly)?[.,!]\s*',re.I)
+RECOGNITION_MANNER = re.compile(r'\s+[a-z]+ly\.\s*')
+RECOGNITION_NAME = re.compile(
+    r'(?:(?P<identification>it(?:[’\x27]s| s| is))|you(?:[’\x27]re| re| are))\s+'
+    r'(?:(?:Mr|Ms|Dr|Sir)\.?\s+)?(?P<name>[^,.!?;:\r\n]+?)(?=\s*[,!.?;:]|$)',re.I)
+RECOGNITION_FOLLOW_THROUGH = re.compile(r'\s*(?:,[^.!?;:]{1,100})?[.!]\s+Remember you\b',re.I)
+SELF_IDENTIFICATION = re.compile(r'My name is\s+(?P<name>[^,.!?;:\r\n]+?)(?=\s*[,!.?;:]|$)',re.I)
 
 
 def question(kind, pair, evidence, passages, **details):
@@ -26,6 +42,77 @@ def question(kind, pair, evidence, passages, **details):
 def witness(locations, offsets, text, start, end):
     source = source_at(locations,offsets,start,end)
     return {**source,'sha256':digest(text[start:end].encode())} if source else None
+
+
+def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, redirected=None):
+    a,b = bindings[short,None],bindings[long,None]
+    if b in fixed:
+        a,b = b,a
+    if a==b or b in fixed:
+        return None
+    forms = [roles[a]['label'],roles[b]['label']]
+    roles[a]['aliases'] = list(dict.fromkeys([*roles[a].get('aliases',[]),*roles[b].get('aliases',[])]))
+    for form in bindings:
+        if bindings[form]==b:
+            bindings[form] = a
+    if redirected is not None:
+        redirected.update((role,(a,label)) for role,(target,label) in redirected.items() if target==b)
+        redirected[b] = a,roles[b]['label']
+    del roles[b]
+    return {'kind':'alias','role':a,'forms':forms,'evidence':evidence,**({'basis':basis} if basis else {})}
+
+
+def witnessed_aliases(scenes, reports, bindings):
+    """Find a printed self-name or an answer to a direct call for recognition."""
+    found_pairs = {}
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        sources = {block.id:block.source for block,_,_ in locations}
+        for index,row in enumerate(quotes):
+            report = reports.get(row['fragment']['id'])
+            if not report or report['basis']!='explicit_reporting_clause':
+                continue
+            actor = report['actor']
+            short = actor.casefold()
+            if ' ' in actor or not person_name(actor) or (short,None) not in bindings:
+                continue
+            first,last = row['start']+1,row['end']-1
+            printed = text[first:last]
+            found = SELF_IDENTIFICATION.match(text,first,last)
+            basis = 'spoken_self_name'
+            if not found and RECOGNITION_QUESTION.fullmatch(' '.join(printed.split())):
+                if index+2>=len(quotes):
+                    continue
+                reply,named = quotes[index+1:index+3]
+                end_of_report = report['reporting_end']
+                gap = text[end_of_report:reply['start']]
+                manner = text[end_of_report-1]==',' and RECOGNITION_MANNER.fullmatch(gap)
+                if (report['quote'].end>report['reporting_start'] or
+                        (gap.strip() and not manner) or
+                        not RECOGNITION_ANSWER.fullmatch(' '.join(text[reply['start']+1:reply['end']-1].split())) or
+                        not RECOGNITION_TAG.fullmatch(text[reply['end']:named['start']]) or
+                        '\n\n' in text[reply['end']:named['start']]):
+                    continue
+                found = RECOGNITION_NAME.match(text,named['start']+1,named['end']-1)
+                if (found and found['identification'] and
+                        not RECOGNITION_FOLLOW_THROUGH.match(text,found.end(),named['end']-1)):
+                    continue
+                basis = 'recognition_reply'
+            if not found or not (name:=person_name(found['name'])):
+                continue
+            if len(name.split())<2 or name.split()[-1].casefold()!=short:
+                continue
+            long = name.casefold()
+            if (long,None) not in bindings:
+                continue
+            evidence = [witness(locations,offsets,text,*report['scene_mention']),
+                        witness(locations,offsets,text,first,last),
+                        witness(locations,offsets,text,*found.span())]
+            exact = all(part and digest(sources[part['block']][part['start']:part['end']].encode())==part['sha256']
+                        for part in evidence)
+            if exact:
+                found_pairs.setdefault((short,long),(evidence,basis))
+    return found_pairs
 
 
 def name_questions(names, reports, scenes, bindings, fixed):
@@ -154,18 +241,8 @@ def resolve(questions, decisions, bindings, roles, fixed, viewpoints):
         if row['kind']=='viewpoint':
             proposed_viewpoints[row['frame']].append(row)
             continue
-        short,full = [(name,None) for name in row['names']]
-        a,b = bindings[short],bindings[full]
-        if b in fixed:
-            a,b = b,a
-        if a==b or b in fixed:
-            continue
-        roles[a]['aliases'] = list(dict.fromkeys([*roles[a].get('aliases',[]),*roles[b].get('aliases',[])]))
-        for form in list(bindings):
-            if bindings[form]==b:
-                bindings[form] = a
-        del roles[b]
-        approved.append({'kind':'alias','role':a,'forms':row['pair'],'evidence':row['evidence']})
+        if link:=merge_alias(bindings,roles,fixed,*row['names'],row['evidence']):
+            approved.append({**link,'forms':row['pair']})
     for frame,rows in proposed_viewpoints.items():
         if len(rows)!=1 or frame in viewpoints:
             continue

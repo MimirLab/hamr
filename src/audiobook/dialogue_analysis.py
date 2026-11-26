@@ -602,12 +602,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256)
     identity_questions = []
     approved = []
+    source_aliases = {}
+    if identity_revision>=16:
+        from .character_review import witnessed_aliases
+
+        source_aliases = witnessed_aliases(scenes,identity_reports,bindings)
     if identity is not None:
         from .character_review import name_questions, resolve, viewpoint_questions
 
         identity_questions = name_questions(names,reports,scenes,bindings,initial_roles)
+        identity_questions = [row for row in identity_questions if tuple(row['names']) not in source_aliases]
         identity_questions.extend(viewpoint_questions(scenes,reports,viewpoint_evidence,names))
-        approved = resolve(identity_questions,identity,bindings,roles,initial_roles,viewpoint_evidence)
+        approved.extend(resolve(identity_questions,identity,bindings,roles,initial_roles,viewpoint_evidence))
         for rows in viewpoint_evidence.values():
             label = rows[0]['label']
             binding = (label.casefold(),None)
@@ -725,10 +731,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity_revision>=4:
         from .dialogue_titles import reconcile_titles
 
-        titled,redirected = reconcile_titles(scenes,reports,bindings,roles,
-            set(initial_roles)|replaced_roles|{row['speaker'] for row in viewpoint_roles.values()}
-            |{row['role'] for row in approved if 'role' in row})
+        fixed = (set(initial_roles)|replaced_roles|{row['speaker'] for row in viewpoint_roles.values()}
+                 |{row['role'] for row in approved if 'role' in row})
+        titled,redirected = reconcile_titles(scenes,reports,bindings,roles,fixed)
         approved.extend(titled)
+        if source_aliases:
+            from .character_review import merge_alias
+
+            for (short,long),(evidence,basis) in source_aliases.items():
+                if link:=merge_alias(bindings,roles,fixed,short,long,evidence,basis=basis,redirected=redirected):
+                    approved.append(link)
         for fragment in turns.values():
             if replacement:=redirected.get(fragment['speaker']):
                 fragment['speaker'] = replacement[0]

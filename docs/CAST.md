@@ -105,6 +105,8 @@ A directly attributed designation such as “the young woman”, a printed honor
 
 A character can keep one actor when the text switches between a name and a title. Hamr keeps a title like “the captain” tied to the scene that identifies its speaker. The plan retains the printed labels, and `hamr cast inspect JOB --json` includes the source evidence for each link.
 
+A character can also identify themselves by name or be named in reply when they ask another character to recognize them. Hamr can use that exchange to keep one actor for the short and full names, including on the source-only path.
+
 ### Review uncertain speakers locally
 
 ```sh

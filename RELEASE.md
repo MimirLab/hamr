@@ -2,6 +2,7 @@
 
 - Full Cast designs original character voices. Built-in clones are selected directly for a narrator or a specific role. The cast report identifies any dialogue delivered by the narrator.
 - Full Cast can use directly reported designations and titles to design original voices when the text gives few vocal details. The cast report records the source clue and the chosen acoustics. Reporting adverbs stay with the narrator.
+- Full Cast uses a printed self-introduction or direct answer to a request for recognition to keep one character’s voice across name variants.
 - A complete quote can retain its speaker after a reporting sentence in the same paragraph. Full Cast keeps the narrator’s report and includes the continuation in the character’s evidence.
 - Plain-text books can use paired underscores for italics. Hamr reads the enclosed prose and preserves the printed source, including literal identifiers and paths.
 - Full Cast keeps the words and speaker of a repeated quotation attached to their source, including lines that begin with a quote or end in a spaced ellipsis.
