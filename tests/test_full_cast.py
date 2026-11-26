@@ -788,6 +788,38 @@ def test_palette_proximity_preserves_intervening_speakers_and_skips_title_names(
     assert new['dossiers'][ada]['voice_proximity']==[lady]
 
 
+def test_plain_text_italics_keep_words_and_attribution_together(tmp_path):
+    source = tmp_path/'roulette.txt'
+    quoted = '“How _did_ you do it, Madame?” Martha exclaimed ecstatically.'
+    source.write_text(quoted+'\n\n“Look _here,_ on the left,” warned Ruth.')
+    doc = inspect_source(source)
+    legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-61')
+    cast = plan(doc,{'full_cast':{}})
+    solo = plan(doc)
+    assert legacy['utterances'][0]['text']=='“How _did_ you do it, Madame?”'
+    assert [(u['text'],u['cast']['label']) for u in cast['utterances']]==[
+        ('“How did you do it, Madame?”','Martha'),('Martha exclaimed ecstatically.','Narrator'),
+        ('“Look here, on the left,”','Ruth'),('warned Ruth.','Narrator')]
+    assert ' '.join(u['text'] for u in cast['utterances'])==' '.join(u['text'] for u in solo['utterances'])
+    assert [doc.blocks[0].source,cast['decisions'][0]['source']]==[quoted,quoted]
+    assert cast['full_cast']['quotation_fragments'][0]['parts']==legacy['full_cast']['quotation_fragments'][0]['parts']
+
+
+def test_plain_text_italics_preserve_literal_context_and_technical_words(tmp_path):
+    source = tmp_path/'manual.txt'
+    source.write_text('Read the variable _current_ and run `print(_mode_)` next.\n\n'
+                      'Send files to /tmp/_part_ or read _main_.txt.\n\n'
+                      '“Try _the window_,” said Ada.')
+    doc = inspect_source(source)
+    expected = plan(doc,rule_revision='faithful-61')['utterances']
+    default = plan(doc)['utterances']
+    assert [u['text'] for u in default[:-1]]==[u['text'] for u in expected[:-1]]
+    assert 'the window' in default[-1]['text'] and '_the window_' not in default[-1]['text']
+    technical = plan(doc,{'mode':'procedure'})['utterances']
+    old_technical = plan(doc,{'mode':'procedure'},rule_revision='faithful-61')['utterances']
+    assert [u['text'] for u in technical]==[u['text'] for u in old_technical]
+
+
 def test_sparse_name_hint_changes_the_voice_and_preserves_saved_plans(tmp_path):
     source = tmp_path/'station.txt'
     source.write_text('“Keep your head down,” Mara said.\n\n“Wait here,” Mara said.')

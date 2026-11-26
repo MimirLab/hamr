@@ -83,6 +83,31 @@ def prepared_paragraph(block, *, unified):
     return spoken_paragraph(block, layout=paginated(block) if unified else None)
 
 
+PROSE_WORD = r"[^\W\d_]+(?:[-’'][^\W\d_]+)*[.,;:!?]?"
+PLAIN_EMPHASIS = re.compile(
+    rf"(?<![\w\\/@=<`])_(?P<words>{PROSE_WORD}(?:[ \t\n]+{PROSE_WORD})*)_(?![\w\\/@=>`]|\.[^\W_])")
+CODE_SPAN = re.compile(r"`+[^`\n]*`+")
+IDENTIFIER_CONTEXT = re.compile(
+    r"\b(?:identifier|field|function|method|variable|parameter|option|filename|module|directory|attribute)"
+    r"(?:\s+(?:named|called))?\s+$",re.I)
+
+
+def plain_emphasis_spans(block):
+    """Read paired prose italics without sending its delimiters to the voice."""
+    if block.role!='body' or block.locator.get('format')!='text':
+        return []
+    text = block.source
+    literals = [(match.start(),match.end()) for match in CODE_SPAN.finditer(text)]
+    literals.extend((span['source_start'],span['source_end'])
+                    for span in block.locator.get('inline_semantics',())
+                    if span['kind'] in ('literal','hidden'))
+    return [{'kind':'layout_reading','source_start':match.start(),'source_end':match.end(),
+             'source':match[0],'reading':match['words']}
+            for match in PLAIN_EMPHASIS.finditer(text)
+            if not any(match.start()<last and first<match.end() for first,last in literals)
+            and not IDENTIFIER_CONTEXT.search(text[max(0,match.start()-64):match.start()])]
+
+
 class SourceReadings:
     def __init__(self, block):
         from . import pdf_reading_spans
