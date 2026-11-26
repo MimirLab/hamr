@@ -7,7 +7,7 @@ import re
 from .core import key
 
 
-REVISION = 4
+REVISION = 5
 TITLES = frozenset(('mr','mrs','ms','miss','dr','prof','rev','capt','sgt','col','sir','lady'))
 NON_NAMES = frozenset(('a','an','the','my','his','her','we','i','you','he','she','they',
                        'no','yes','oh','then','now','what','when','why','how'))
@@ -158,6 +158,8 @@ def name_answer(text, quotes, own, index):
     if not index:
         return None
     question,reply = quotes[index-1:index+1]
+    if 'spoken_form' in question['fragment']:
+        return None
     if not NAME_QUESTION.fullmatch(text[question['start']+1:question['end']-1].strip()):
         return None
     start,stop = question['end'],reply['start']
@@ -191,7 +193,7 @@ def self_introductions(text, quotes, locations, reports):
     linked = {}
     for index,row in enumerate(quotes):
         fragment = row['fragment']
-        if len(fragment['parts'])!=1:
+        if len(fragment['parts'])!=1 or 'spoken_form' in fragment:
             continue
         first,last = row['start']+1,row['end']-1
         line = text[first:last]
@@ -272,6 +274,8 @@ def viewpoints(scenes, reports, frames, *, revision=REVISION):
                     add(exact,label,*found.span('name'),'narrator_self_name')
             cursor = end
         for i,row in enumerate(quotes):
+            if 'spoken_form' in row['fragment']:
+                continue
             first,last = row['start'],row['end']
             line = text[first+1:last-1]
             if is_i[i]:

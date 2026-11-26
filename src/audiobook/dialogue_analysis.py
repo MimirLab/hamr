@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 import re
 
-from .core import key
+from .core import digest, key
 
 
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
@@ -104,7 +104,7 @@ def quotations(text):
     return result
 
 
-def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=False, exclaimed=False):
+def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=False, exclaimed=False, spoken_forms=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     speaker = r'(?P<actor>'+actor_pattern+r')'
@@ -130,12 +130,16 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=Fa
     indirect = re.compile(
         r'\s+(?:that(?!\s+(?:day|morning|afternoon|evening|night|week|month|year|time|moment)\b)'
         r'|whether|if)\s+',re.IGNORECASE)
+    if spoken_forms:
+        from .cast_spoken_forms import CONTINUATION, form, reporting_patterns
+        reading_before,reading_after = reporting_patterns(actor_pattern)
     outer = [quote for quote in quotes if quote.depth==0]
     found = []
     for index,quote in enumerate(outer):
         previous = outer[index-1].end if index else 0
         following = outer[index+1].start if index+1<len(outer) else len(text)
-        prefix = text[previous:quote.start].rsplit('\n\n',1)[-1]
+        intervening = text[previous:quote.start]
+        prefix = intervening.rsplit('\n\n',1)[-1]
         suffix = text[quote.end:following].split('\n\n',1)[0]
         prefix_match = before.search(prefix) or before_inverted.search(prefix) or before_relative.search(prefix)
         suffix_match = after.match(suffix) or inverted.match(suffix)
@@ -146,6 +150,26 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=Fa
         # Postposed reporting owns the preceding quote. A new preposed clause
         # immediately before the next quote supplies that next turn's anchor.
         match = suffix_match or prefix_match
+        speaking_form = None
+        if spoken_forms and match is None and re.search(r'\w',text[quote.start+1:quote.end-1]):
+            if not prefix.strip() and '\n\n' in intervening:
+                prefix = '\n\n'.join(intervening.rsplit('\n\n',2)[-2:])
+            for candidate,postposed in ((reading_after.match(suffix),True),(reading_before.search(prefix),False)):
+                if (candidate is not None and '\n\n' not in candidate[0].strip()
+                        and (speaking_form:=form(candidate))):
+                    match = candidate
+                    suffix_match = candidate if postposed else None
+                    break
+            if match is None and found:
+                preceding = found[-1]
+                start = preceding['reporting_end']
+                if (preceding['quote'].end==previous and previous<=start<quote.start
+                        and 'spoken_form' not in preceding
+                        and (continuation:=CONTINUATION.fullmatch(text[start:quote.start]))
+                        and (speaking_form:=form(continuation))):
+                    found.append({**preceding,'quote':quote,'verb':' '.join(continuation['verb'].split()),
+                                  'basis':'performed_text','spoken_form':speaking_form,
+                                  'reporting_end':start+len(continuation[0].rstrip())})
         if match is None:
             continue
         offset = quote.end if suffix_match else quote.start-len(prefix)
@@ -157,7 +181,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=Fa
         found.append({'quote':quote, 'actor':match['actor'], 'verb':' '.join(match['verb'].split()),
                       'mention_start':offset+first, 'mention_end':offset+last,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
-                      'basis':'explicit_reporting_clause'})
+                      'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
+                      **({'spoken_form':speaking_form} if speaking_form else {})})
     return found
 
 
@@ -220,14 +245,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             position += len(block.source)+2
         scan = quotations(text)
         context = []
-        def parts_for(quote):
-            return [{'block':block.id,'start':max(start,quote.start)-start,'end':min(end,quote.end)-start}
-                    for block,start,end in locations if start<quote.end and quote.start<end]
+        def source_parts(first,last):
+            return [{'block':block.id,'start':max(start,first)-start,'end':min(end,last)-start}
+                    for block,start,end in locations if start<last and first<end]
         turn_ids = {}
         for quote in scan.quotations:
             if quote.depth:
                 continue
-            parts = parts_for(quote)
+            parts = source_parts(quote.start,quote.end)
             identifier = source_turn_id(document.source_sha256,parts)
             turn_ids[quote.start,quote.end] = identifier
             turns[identifier] = {'id':identifier,'scene':scene,'parts':parts,'speaker':None,
@@ -245,21 +270,24 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     unresolved.append({'block':block.id,'start':issue['start']-start,'end':len(block.source),
                                        'reason':issue['reason']})
         for observed in direct_evidence(text,scan.quotations,cue_pattern,attribution_actor(CONTEXT_VERSION),
-                                        quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3):
+                                        quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
+                                        spoken_forms=identity_revision>=5):
             quote = observed['quote']
-            parts = parts_for(quote)
+            parts = source_parts(quote.start,quote.end)
             mention = next(((block,start) for block,start,end in locations
                             if start<=observed['mention_start'] and observed['mention_end']<=end),None)
             if not parts or mention is None:
                 continue
             block,start = mention
+            turn = turn_ids[quote.start,quote.end]
+            report = source_parts(observed['reporting_start'],observed['reporting_end'])
+            if form:=observed.get('spoken_form'):
+                sources = {item.id:item.source for item,_,_ in locations if any(p['block']==item.id for p in report)}
+                witness = [{**part,'sha256':digest(sources[part['block']][part['start']:part['end']].encode())}
+                           for part in report]
+                turns[turn]['spoken_form'] = {'kind':form,'source':witness}
             observations.append({**observed,'block':block.id,'scene':scene,'parts':parts,
-                                 'turn':turn_ids[quote.start,quote.end],
-                                 'reporting_parts':[{'block':item.id,
-                                    'start':max(first,observed['reporting_start'])-first,
-                                    'end':min(last,observed['reporting_end'])-first}
-                                    for item,first,last in locations
-                                    if first<observed['reporting_end'] and observed['reporting_start']<last],
+                                 'turn':turn,'reporting_parts':report,
                                  'actor':' '.join(observed['actor'].split()),
                                  'scene_mention':(observed['mention_start'],observed['mention_end']),
                                  'mention_start':observed['mention_start']-start,
@@ -280,6 +308,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             deferred_exclaim_names.add((folded,scope))
 
     reports = {row['turn']:row for row in observations}
+    identity_reports = {turn:row for turn,row in reports.items() if 'spoken_form' not in row}
     context_reports = {turn:row for turn,row in reports.items() if row['verb'] not in ('began','exclaimed')} if identity_revision>=2 else reports
     for row in context_reports.values():
         name = row['actor'].casefold()
@@ -288,8 +317,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         return {frame:evidence for group in work_frames for frame,evidence in viewpoints(
             [row for row in scenes if row[0] in group],source_reports,group,revision=revision).items()}
 
-    viewpoint_evidence = find_viewpoints(identity_revision,reports)
-    prior_viewpoints = find_viewpoints(1,context_reports) if identity_revision>=2 and viewpoint_evidence else viewpoint_evidence
+    viewpoint_evidence = find_viewpoints(identity_revision,identity_reports)
+    independent_reports = {turn:row for turn,row in context_reports.items() if turn in identity_reports}
+    prior_viewpoints = (find_viewpoints(1,independent_reports)
+                        if identity_revision>=2 and viewpoint_evidence else viewpoint_evidence)
     prior_names = {rows[0]['label'].casefold() for rows in prior_viewpoints.values()}
     for evidence in viewpoint_evidence.values():
         label = evidence[0]['label']
@@ -298,7 +329,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     introductions = {}
     if identity_revision>=3:
         for _,text,context,locations in scenes:
-            introductions.update(self_introductions(text,context,locations,reports))
+            introductions.update(self_introductions(text,context,locations,identity_reports))
         for label,_,_ in introductions.values():
             names.setdefault((label.casefold(),None),label)
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256)
@@ -338,6 +369,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     def attribute(fragment, identifier, basis, observed=None):
         turn = fragment['id']
         delivery = recipes.get(observed['verb']) if observed else None
+        if 'spoken_form' in fragment:
+            basis = 'performed_text'
         fragment.update(kind='dialogue',speaker=identifier,basis=basis,delivery=delivery)
         for part in fragment['parts']:
             spans.setdefault(part['block'],[]).append({
@@ -471,7 +504,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             continue
         mention = fragment.get('mention')
         anchor = ((fragment['scene'],mention['block'],mention['start'],mention['end'],fragment['speaker'])
-                  if mention else (fragment['id'],))
+                  if mention and 'spoken_form' not in fragment else (fragment['id'],))
         grouped.setdefault(anchor,[]).append(fragment)
     dialogue_turns = []
     for fragments in grouped.values():

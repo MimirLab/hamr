@@ -58,6 +58,7 @@ def occurrence(unit, blocks):
             parts.append(anchor)
             seen.add(identity)
     return {'occurrence':cast['occurrence'],'speaker':cast['speaker'],'chapter':unit['chapter'],
+            **({'spoken_forms':cast['spoken_forms']} if 'spoken_forms' in cast else {}),
             'spoken':unit['text'],'parts':parts,'delivery':cast.get('delivery')}
 
 
@@ -188,6 +189,7 @@ def build(blocks, units, block_scenes, fragments, *, fit_sources=False):
         examples = []
         if role!=NARRATOR:
             ordinary = [unit for unit in samples if not unit['cast'].get('delivery')] or samples
+            ordinary = [unit for unit in ordinary if 'spoken_forms' not in unit['cast']] or ordinary
             typical = min(ordinary,key=lambda unit:abs(len(unit['text'].split())-midpoint))
             examples.append({'reason':'representative',**occurrence(typical,blocks)})
             for delivery,_ in sorted(directions.items(),key=lambda item:(-item[1],item[0]))[:4]:

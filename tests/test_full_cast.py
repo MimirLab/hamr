@@ -963,6 +963,81 @@ def test_continuing_dialogue_crosses_real_text_paragraphs_before_chapter_selecti
     assert any('Ben shut the window.' in text and actor=='Narrator' for text,actor in spoken)
 
 
+def test_performed_words_keep_reader_and_borrowed_identity_separate(tmp_path):
+    from audiobook.cast_claims import witness_supports_actor
+    from audiobook.cast_evidence import packets
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'letter.md'
+    source.write_text(
+        '“I will wait,” Ilya said.\n\n'
+        'Mara read Ilya’s letter aloud:\n\n'
+        '“My name is Ilya. I will return before winter.\n\n'
+        '“Leave the lamp lit for me.”\n\n'
+        'Mara recited the old sailor’s verse: “The gulls go home when the light goes out.”\n\n'
+        '“I have finished,” Mara said.', encoding='utf-8')
+    document = inspect_source(source)
+    cast = plan(document,{'full_cast':{}})
+    single = plan(document)
+    assert ' '.join(u['text'] for u in cast['utterances']) == ' '.join(u['text'] for u in single['utterances'])
+    by_block = {b.id:b.source for b in document.blocks}
+    spoken = [u for u in cast['utterances'] if u['cast'].get('spoken_forms')]
+    assert len(spoken)>=3 and all(u['cast']['label']=='Mara' for u in spoken)
+    assert {f['kind'] for u in spoken for f in u['cast']['spoken_forms']} == {'spoken_letter','recited_verse'}
+    assert all(digest(by_block[w['block']][w['start']:w['end']].encode())==w['sha256']
+               for u in spoken for f in u['cast']['spoken_forms'] for w in f['source'])
+    assert next(u for u in cast['utterances'] if 'read Ilya’s letter' in u['text'])['cast']['label']=='Narrator'
+    assert next(u for u in cast['utterances'] if 'I have finished' in u['text'])['cast']['label']=='Mara'
+    assert not cast['full_cast'].get('identity_links')
+    analysis = Analysis(document,{})
+    role = spoken[0]['cast']['speaker']
+    evidence = next(p['evidence'] for p in packets(analysis,8192,role_evidence_revision=3) if p['role']==role)
+    for row in evidence:
+        text = row['source']['text']
+        claims = [mark for mark in row['speech'] if 'My name is Ilya' in text[mark['start']:mark['end']]]
+        if claims:
+            mark, = claims
+            assert mark['basis']=='performed_text'
+            proof = [{'evidence':row['id'],'start':mark['start'],'end':mark['end']}]
+            for basis in ('self_report','third_party_report','inference'):
+                assert not witness_supports_actor({'role':role,'basis':basis},proof,{row['id']:row})
+            break
+    else:
+        pytest.fail('Expected the borrowed statement in the evidence packet.')
+
+
+def test_wrapped_and_following_readings_keep_the_original_actor(tmp_path):
+    path = tmp_path/'printed.txt'
+    path.write_text(
+        'Charles, to steady them\nfurther, read the enclosure out\nloud: “All is safe.”\n\n'
+        '“It came from Ilya,” said Jane, and then read it aloud.\n\n'
+        '“Leave the lamp lit.”\n\n“Good,” said Charles.',encoding='utf-8')
+    cast = plan(inspect_source(path),{'full_cast':{}})
+    spoken = [u for u in cast['utterances'] if u['cast'].get('spoken_forms')]
+    assert [(u['text'],u['cast']['label']) for u in spoken] == [
+        ('“All is safe.”','Charles'),('“Leave the lamp lit.”','Jane')]
+    assert all(u['cast']['label']=='Narrator' for u in cast['utterances']
+               if 'out loud' in u['text'] or 'and then read it aloud' in u['text'])
+    previous = next(u for u in cast['utterances'] if 'It came from Ilya' in u['text'])
+    assert previous['cast']['label']=='Jane' and 'spoken_forms' not in previous['cast']
+    assert previous['cast']['source_turns']!=spoken[1]['cast']['source_turns']
+
+
+@pytest.mark.parametrize('lead', [
+    'Mara read Ilya’s letter silently:',
+    'If Mara read Ilya’s letter aloud:',
+    'Mara did not recite the poem:',
+    'Mara imagined that Ilya read the letter aloud:',
+    '“You ought to read the letter aloud,” Mara said.',
+])
+def test_imagined_silent_or_instructed_reading_has_no_performed_speaker(tmp_path, lead):
+    path = tmp_path/'passage.txt'
+    path.write_text(lead+' “The bells are silent.”',encoding='utf-8')
+    cast = plan(inspect_source(path),{'full_cast':{}})
+    assert not any(u['cast'].get('spoken_forms') for u in cast['utterances'])
+    assert not any('spoken_form' in q for q in cast['full_cast']['quotation_fragments'])
+
+
 @pytest.mark.parametrize('extension',['txt','md','html','pdf'])
 def test_cast_directions_bind_without_a_heading_through_normal_queue(tmp_path,extension):
     from audiobook import performance

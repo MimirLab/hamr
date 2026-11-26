@@ -103,9 +103,10 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
 
     quotes = defaultdict(list)
     for fragment in discovery['quotation_fragments']:
+        basis = 'performed_text' if 'spoken_form' in fragment else 'unassigned_quotation'
         for part in fragment['parts']:
             quotes[part['block']].append({'start':part['start'],'end':part['end'],
-                'speaker':None,'basis':'unassigned_quotation'})
+                'speaker':None,'basis':basis})
     index = defaultdict(dict)
     corpus = []
     previous = None
@@ -122,6 +123,7 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
                     for span in authored_ownership(original,block.locator)]
         spans = [*quotes.get(block.id,()),*discovery['spans'].get(block.id,()),
                  *analysis.known_attribution(block),*authored,*analysis.manual.get(block.id,())]
+        performed = [row for row in quotes.get(block.id,()) if row['basis']=='performed_text']
         reporting = [row for row in spans if row['basis']=='reporting_clause'] if exact_named_subjects else []
         # Use the same precedence as the spoken projection. Narrator reporting
         # clauses may overlap unknown quotation ranges but cannot turn them into facts.
@@ -132,7 +134,8 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
                           and (row.get('speaker')!=NARRATOR or row.get('basis')=='manual')),None)
             if owner is not None:
                 speaker = owner.get('speaker')
-                basis = owner.get('basis','authored')
+                basis = ('performed_text' if any(row['start']<=left<right<=row['end'] for row in performed)
+                         else owner.get('basis','authored'))
                 if speech and speech[-1]['end']==left and (speech[-1]['speaker'],speech[-1]['basis'])==(speaker,basis):
                     speech[-1]['end'] = right
                 else:

@@ -170,6 +170,8 @@ class Analysis:
         if config.get('analysis') is not None:
             from .cast_analysis import apply
             self.enhanced = apply(self)
+        self.spoken_forms = {row['turn'] or row['id']:row['spoken_form']
+                             for row in self.discovery['quotation_fragments'] if 'spoken_form' in row}
         from .cast import characters
 
         palette = config.get('palette')
@@ -414,6 +416,9 @@ class Analysis:
                 ]
                 cast['entry'],cast['exit'] = run['entry'],run['exit']
                 cast['source_turns'] = list(dict.fromkeys(row['turn'] for row in run['evidence'] if 'turn' in row))
+                if forms := [{'turn':turn,**self.spoken_forms[turn]} for turn in cast['source_turns']
+                             if turn in self.spoken_forms]:
+                    cast['spoken_forms'] = forms
                 if run['reported_turns']:
                     cast['reported_turns'] = run['reported_turns']
                 if run['delivery']:

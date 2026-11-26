@@ -97,8 +97,12 @@ def evidence_state(packet, evidence):
         excerpts[slot] = {'chapter':row['chapter'],'scene':row['scene'],'text':source,
                          'mentions':list(dict.fromkeys(labels[mark['role']] for mark in row['mentions'])),
                          'speech':[{'speaker':labels.get(mark['speaker'],'unknown'),
-                                    'ownership':'direct' if mark['basis'] in DIRECT else 'inferred',
+                                    'ownership':('performed_text' if mark['basis']=='performed_text'
+                                                 else 'direct' if mark['basis'] in DIRECT else 'inferred'),
                                     'words':source[mark['start']:mark['end']]} for mark in row['speech']]}
+        if any(mark['basis']=='performed_text' for mark in row['speech']):
+            excerpts[slot]['performed_text'] = ('The named speaker performs these words. '
+                                                  'The words alone are not claims about the performer.')
         if viewpoint := row.get('viewpoint'):
             excerpts[slot]['narrative_viewpoint'] = {
                 'character':labels[viewpoint['speaker']],
@@ -248,6 +252,10 @@ def borrowed_comparison(row, start, text, named, statement):
 
 def witness_supports_actor(claim, proof, evidence):
     """Check the owner and basis of the exact lines selected by the reviewer."""
+    if proof and all(any(mark['basis']=='performed_text' and
+        mark['start']<=part['start']<part['end']<=mark['end']
+        for mark in evidence[part['evidence']]['speech']) for part in proof):
+        return False
     basis = claim['basis']
     if basis=='inference':
         return True
