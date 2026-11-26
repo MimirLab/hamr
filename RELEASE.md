@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Full Cast can keep a caller’s voice through an intervening physical description when a named call and a following instruction tie the lines together. The narrator reads the description and the cast report cites it.
 - Full Cast resolves uncertain speakers before it builds character dossiers. Exact reporting clauses can recover misassigned lines, and source-supported exchanges can inform delivery in the scene. The cast report records unresolved assignments with the original source positions.
 
 - Full Cast can let named actors perform their source-authored laughs in sequence after the narrator finishes the sentence describing them. The narrator keeps every word, including imagined or uncertain reactions. Each performance has its own playable clip, speaker, and repair target.

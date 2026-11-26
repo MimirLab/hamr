@@ -154,6 +154,36 @@ def test_cast_action_uses_native_pdf_line_geometry(tmp_path,wrap):
         assert action==['She turned to the gate,','leading a gray horse.']
 
 
+@pytest.mark.parametrize('intervening,reply,expected',[
+    ('my instructor. Sweat fell from the brim of his hat.', 'Stand by the gate.', 'Mr. Ward'),
+    ('my instructor. Sweat fell\nfrom the brim of his hat.', 'Stand by the gate.', 'Mr. Ward'),
+    ('my instructor. His eyes widened.', 'Stay here.', 'Mr. Ward'),
+    ('my instructor. Ben wiped his eyes.', 'Stay here.', None),
+    ('my instructor. His face reddened when I spoke.', 'Stay here.', None),
+    ('my instructor. His eyes widened.', 'What do you mean?', None),
+    ('my instructor. His eyes widened.\n\n', 'Stay here.', None),
+])
+def test_called_name_and_possessive_description_keep_the_instruction_with_the_caller(intervening,reply,expected):
+    source = f'“Jon!” called Mr. Ward, {intervening} “{reply}”'
+    doc = Document('At the gate','text','edition',[
+        Block('name','“I see the gate,” Jon said.',{}),*(
+            Block(str(index),text,{}) for index,text in enumerate(source.split('\n\n')))])
+    planned = plan(doc,{'full_cast':{}})
+    cast = planned['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    last = cast['quotation_fragments'][-1]
+    assert roles.get(last['speaker'])==expected
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-53')
+    assert old['full_cast']['quotation_fragments'][-1]['speaker'] is None
+    if expected:
+        assert last['basis']=='cast_exchange'
+        evidence, = last['candidates'][0]['evidence']
+        assert evidence['kind']=='continued_after_description'
+        assert source[evidence['source']['start']:evidence['source']['end']]==intervening
+        assert [u['cast']['label'] for u in planned['utterances']
+                if ' '.join(intervening.split()) in ' '.join(u['text'].split())]==['Narrator']
+
+
 def test_dossiers_cite_descriptions_and_exchanges_without_conflating_conflicting_traits():
     sources = [
         '“Stay here,” Ada said in her usual deep, rough voice.',

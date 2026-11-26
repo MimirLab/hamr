@@ -13,7 +13,8 @@
     "alternating_turn": 3,
     "addressed_reply": 7,
     "continued_after_report": 6,
-    "continued_after_action": 5
+    "continued_after_action": 5,
+    "continued_after_description": 5
   },
   "action_verbs": ["bowed", "closed", "drew", "frowned", "glanced", "grinned", "hesitated", "leaned", "looked", "lowered", "nodded", "opened", "paused", "raised", "rose", "shook", "shrugged", "sighed", "smiled", "stepped", "stopped", "turned", "waited"],
   "speaking_actions": ["broke in", "went on", "began", "spoke", "took up the conversation"]

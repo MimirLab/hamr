@@ -17,6 +17,17 @@ NARRATED_ACTION = re.compile(
 HANDOFF = re.compile(r'\b(?:listened|listening|waited|waiting|fell silent|said no more)\b',re.I)
 OTHER_SUBJECT = re.compile(r"\b(?:as|while|but|and)\s+(?P<subject>[A-Z][\w’'-]*|he|she|they)\s+")
 SHORT_REPLY = re.compile(r'\s*(?:yes|no|thanks|thank you|of course|certainly)[.!?…]*\s*',re.I)
+PERSONAL_APPOSITION = re.compile(r'\s*(?:my|our)\s+[a-z-]+(?:\s+[a-z-]+){0,3}\.\s+')
+POSSESSIVE_DESCRIPTION = re.compile(
+    r'\s*(?:(?:Sweat|Tears|Blood)\s+[a-z\s-]+?\s+)?'
+    r'(?P<owner>His|Her|Their|his|her|their)\s+'
+    r'(?:[a-z-]+\s+){0,2}(?:eyes?|brows?|face|cheeks?|lips?|chin|jaw|forehead|'
+    r'hands?|fingers?|arms?|shoulders?|head|hat|collar|hair)\b[a-z\s,-]*\.\s*')
+ANOTHER_PERSON = re.compile(r'\b(?:I|me|we|us|she|he|they|him|her|them|hers|his|their|theirs|'
+                            r'someone|anyone|another)\b',re.I)
+COMMAND = re.compile(
+    r'(?:please\s+)?(?:line up|stay|wait|stand|come|sit|keep|follow|listen|take|tell|bring|go|'
+    r'get|hold|put|look|open|close|move|run|turn)(?:\s|[.!…]|$)',re.I)
 
 
 @cache
@@ -76,6 +87,27 @@ def action_continuation(gap, prior_quote, following_quote):
     return subject
 
 
+def description_continuation(gap, prior_quote, following_quote, punctuation, actor, verb, names):
+    """Resolve a call followed by an instruction after the caller's description."""
+    addressee = prior_quote.strip()
+    if (verb not in ('called','called out','cried','shouted') or not addressee.endswith('!')
+            or not (listener:=names.get(addressee[:-1])) or listener==actor
+            or '\n\n' in gap or HANDOFF.search(gap)
+            or following_quote.rstrip().endswith('?') or not COMMAND.match(following_quote.strip())):
+        return None
+    if punctuation==',':
+        if not (apposition:=PERSONAL_APPOSITION.match(gap)):
+            return None
+        gap = gap[apposition.end():]
+    elif punctuation!='.':
+        return None
+    match = POSSESSIVE_DESCRIPTION.fullmatch(gap)
+    if match and len(gap)<=175 and not ANOTHER_PERSON.search(
+            gap[:match.start('owner')]+gap[match.end('owner'):]):
+        return {'his':'he','her':'she','their':'they'}[match['owner'].casefold()]
+    return None
+
+
 def continues_native_paragraph(left, right):
     if not adjacent_native_lines(left,right):
         return False
@@ -87,7 +119,7 @@ def continues_native_paragraph(left, right):
 
 
 def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=False,
-                  action_context=False):
+                  action_context=False, description_roles=None):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -96,6 +128,9 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
     names = named_roles(roles,quotes[0]['fragment']['scene'])
     if not names:
         return {}
+    # A printed name can identify the person being called even when the
+    # viewpoint is too uncertain to offer that person as a speaker.
+    addressees = named_roles(description_roles,quotes[0]['fragment']['scene']) if description_roles else {}
     mentions = list(narration_index(text,quotes,names))
     mention_starts = [row[0] for row in mentions]
     confirmed = [row['fragment']['speaker'] for row in quotes]
@@ -256,14 +291,23 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                     between = (text[start-1:start]+gap).strip()
                     if between=='.' or between==',' and text[first+1:first+2].islower():
                         add(confirmed[previous],'continued_after_report',witness)
-                elif (action_context and gap.strip() and not votes and text[start-1:start]=='.'
+                elif (action_context and gap.strip() and not votes
+                        and (text[start-1:start]=='.' or addressees)
                         and anchor['fragment'].get('basis')=='explicit_reporting_clause'):
                     action_start = first-len(gap.lstrip())
                     action_end = start+len(gap.rstrip())
                     action = action_source(anchor['end'],first,action_start,action_end)
-                    if (action and (subject:=action_continuation(action[0],line,text[first+1:last-1]))
-                            and compatible(roles[confirmed[previous]],subject)):
-                        add(confirmed[previous],'continued_after_action',{**witness,**action[1]})
+                    if action:
+                        actor = confirmed[previous]
+                        following = text[first+1:last-1]
+                        end = text[previous_report['reporting_start']:start].rstrip()[-1:]
+                        if text[start-1:start]=='.' and (subject:=action_continuation(action[0],line,following)):
+                            if compatible(roles[actor],subject):
+                                add(actor,'continued_after_action',{**witness,**action[1]})
+                        elif addressees and (subject:=description_continuation(
+                                action[0],line,following,end,actor,previous_report['verb'],addressees)):
+                            if compatible(roles[actor],subject):
+                                add(actor,'continued_after_description',{**witness,**action[1]})
 
         if votes:
             ranked = [{'speaker':speaker,'score':sum(v['weight'] for v in evidence.values()),
