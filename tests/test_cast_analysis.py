@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from audiobook import cast_actor, cast_analysis, cast_setup, cli, jobs, local_text
-from audiobook.core import Store
+from audiobook.core import Store, key, loadjson, writejson
 from audiobook.intake import inspect_source
 from audiobook.planner import plan
 
@@ -350,6 +350,12 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
     assert ' '.join(row['text'] for row in code['utterances'])==' '.join(row['text'] for row in result['utterances'])
     assert len([row for row in calls if 'scene_actor' in row])==1
     assert config==cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
+    saved = loadjson(checkpoint)
+    saved['receipt']['scenes']['revision'] = 4
+    saved['sha256'] = key(saved['receipt'])
+    writejson(checkpoint,saved)
+    assert config==cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
+    assert loadjson(checkpoint)['sha256']==config['full_cast']['analysis']['sha256']
     assert local_model.count('started')==local_model.count('closed')==3
 
 

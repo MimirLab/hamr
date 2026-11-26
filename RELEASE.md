@@ -1,7 +1,7 @@
 # hamr 0.4.9.dev90
 
 - Full Cast can follow source-supported changes in a character’s delivery across a scene and return to their ordinary voice after a recovery.
-- Full Cast can follow dated chapters, countdowns to the same named event, and explicit flashback and return headings when applying changes in a character’s delivery. A stated multi-day condition can carry across chapters and clear at recovery or at its known end. Chapters play in the written order.
+- Full Cast can follow datelines, countdowns to the same named event, and explicit flashback and return cues, including paired cues printed as plain paragraphs. A stated multi-day condition can carry across chapters and clear at recovery or at its known end. Chapters play in the written order.
 - Full Cast can design and verify a character’s voice from a source-cited dossier. The assigned reference stays with the book across renders, previews and repairs. Explicit cast choices take precedence.
 - Full-cast narration recognizes source-linked speaking turns, keeps reporting words with the narrator, and supports an editable `hamr cast export JOB --output cast.json` workflow. Cast-aware pauses account for generated quiet margins and changes of delivery.
 - Use `hamr cast dossier JOB` to inspect whole-book dialogue, source descriptions, and suggested voice briefs. Focus on a role to see nearby exchanges and listen to representative passages from the saved chapter selection.

@@ -297,6 +297,13 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
     prior_dossier = saved.get('receipt',{}).get('dossier',{})
     prior_actors = saved.get('receipt',{}).get('actors',{})
     prior_scenes = saved.get('receipt',{}).get('scenes',{})
+    if prior_scenes.get('revision')==4:
+        # The revision 5 change is in projection. The verified source
+        # witnesses and model interpretations are already reusable.
+        prior_scenes = {**prior_scenes,'revision':5}
+        upgraded = {**saved['receipt'],'scenes':prior_scenes}
+        saved = {**saved,'receipt':upgraded,'sha256':key(upgraded)}
+        writejson(checkpoint,saved)
     finished = (saved.get('complete') and prior_dossier.get('revision')==cast_claims.REVISION
                 and prior_actors.get('revision')==cast_actor.REVISION and prior_actors.get('complete')
                 and prior_scenes.get('revision')==cast_scene.REVISION and prior_scenes.get('complete'))

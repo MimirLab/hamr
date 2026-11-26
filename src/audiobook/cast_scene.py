@@ -7,8 +7,8 @@ from .cast_claims import enumeration
 from .core import Error, digest, key
 
 
-REVISION = 4
-READABLE_REVISIONS = (1, 2, 3, REVISION)
+REVISION = 5
+READABLE_REVISIONS = (1, 2, 3, 4, REVISION)
 FACETS = {'speech_behavior','embodiment','narrative_change','relationships','public_mask','wants_and_costs'}
 SCOPES = {'event','temporary_state','narrative_phase'}
 ACTIONS = {
@@ -259,7 +259,8 @@ def projected(analysis, utterances, ledger, biographies):
     from .cast_timeline import Moment, source_time
 
     roles,unresolved=scene_events(analysis,ledger,biographies)
-    frames,transitions=source_time(analysis) if roles and ledger['revision']>=2 else ({},[])
+    frames,transitions=(source_time(analysis,unstyled=ledger['revision']>=5)
+                        if roles and ledger['revision']>=2 else ({},[]))
     ordinary=Moment()
 
     def time_of(part, edge='start'):

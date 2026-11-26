@@ -1,16 +1,21 @@
 """Source-linked scene direction is distinct from speaker identity and the spoken reading."""
 from copy import deepcopy
 import json
+import pytest
 
 from audiobook import cast_scene, cast_timeline, full_cast, performance
 from audiobook.core import digest, key
 from audiobook.intake import inspect_source
 from audiobook.planner import plan
+from test_pdf_quote_flow import quote_pdf
 
 
-def setup_scene(tmp_path, story):
-    path=tmp_path/'scene.md'
-    path.write_text(story,encoding='utf-8')
+def setup_scene(tmp_path, story, extension='md'):
+    path=tmp_path/f'scene.{extension}'
+    if extension=='pdf':
+        path.write_bytes(quote_pdf(*story.strip().split('\n\n'),leading=34))
+    else:
+        path.write_text(story,encoding='utf-8')
     doc=inspect_source(path)
     analysis=full_cast.Analysis(doc,{})
     result=plan(doc,{'full_cast':{}})
@@ -121,6 +126,47 @@ def test_countdown_to_the_same_event_keeps_known_continuing_state(tmp_path):
     })
     cast_scene.projected(analysis,result['utterances'],ledger,biographies)
     assert heard_changes(result['utterances'],mira)==[{'texture':'hoarse_voice'}]*3+[{}]
+
+
+@pytest.mark.parametrize('extension',['txt','pdf'])
+def test_standalone_time_cards_follow_the_same_actor_from_ordinary_intake(tmp_path,extension):
+    onset='Mira stuttered for the next four days.'
+    recovered='By summer her speech was steady again.'
+    _,analysis,result,mira=setup_scene(tmp_path,
+        f'On the night of the accident\n\n{onset}\n\n"Turn the lamp down," Mira said.\n\n'
+        'Three days before the accident\n\n"Turn the lamp down," Mira said.\n\n'
+        'Back on the night of the accident\n\n"Turn the lamp down," Mira said.\n\n'
+        f'The next summer\n\n{recovered}\n\n"Turn the lamp down," Mira said.\n',extension)
+    ledger,biographies=simulate(analysis,mira,[
+        claim(analysis,onset,'injury'),claim(analysis,recovered,'recovery'),
+    ],{onset:change('scene',changes=['blocked_start']),recovered:change('none')})
+    utterances=result['utterances']
+    previous=deepcopy(utterances)
+    assert 'story_time' not in cast_scene.projected(analysis,previous,{**ledger,'revision':4},biographies)
+    report=cast_scene.projected(analysis,utterances,ledger,biographies)
+    assert heard_changes(utterances,mira)==[{'initiation':'blocked_start'},{},{'initiation':'blocked_start'},{}]
+    assert [(u['text'],u['cast']['speaker']) for u in utterances]==[
+        (u['text'],u['cast']['speaker']) for u in previous]
+    assert [row['kind'] for row in report['story_time']]==['named_time','relative_day','return']
+    for witness in report['story_time']:
+        block=analysis.blocks[witness['block']]
+        assert block.role=='body' and witness['sha256']==digest(block.source.encode())
+    assert report['story_time'][1]['reference_block']==report['story_time'][0]['block']
+
+
+def test_standalone_cues_inside_quotations_and_adverbials_stay_in_the_scene(tmp_path):
+    doc,analysis,_,_=setup_scene(tmp_path,
+        '1909-02-15\n\nMira said, “The poll was taken at the harbor.\n\n'
+        'On the night of the accident\n\nThree days before the accident\n\nBack in the present\n\n'
+        'and none of the lamps went out.”\n\n'
+        'Three days before the accident, Mira bought a lamp.\n\n'
+        'On the night of the accident, Mira took it out again.\n\n'
+        'Three days before the wedding\n\n"Keep well," Mira said.\n', 'txt')
+    quoted={part['block'] for row in analysis.discovery['quotation_fragments'] for part in row['parts']}
+    assert all(b.id in quoted for b in doc.blocks if b.source in (
+        'On the night of the accident','Three days before the accident','Back in the present'))
+    _,transitions=cast_timeline.source_time(analysis)
+    assert [row['kind'] for row in transitions]==['calendar_day']
 
 
 def test_source_duration_corrects_a_scene_local_model_reading(tmp_path):
