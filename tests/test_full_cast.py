@@ -805,6 +805,45 @@ def test_plain_text_italics_keep_words_and_attribution_together(tmp_path):
     assert cast['full_cast']['quotation_fragments'][0]['parts']==legacy['full_cast']['quotation_fragments'][0]['parts']
 
 
+@pytest.mark.parametrize('extension',['txt','md'])
+def test_postposed_report_recovers_the_rest_of_the_same_speakers_turn(tmp_path,extension):
+    from audiobook.cast_evidence import scan
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/f'the prize.{extension}'
+    source.write_text('“How did you do it, Madame?” Martha exclaimed ecstatically. “Eight thousand roubles!”')
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-63')['full_cast']
+    assert old['quotation_fragments'][1]['speaker'] is None
+    result = plan(doc,{'full_cast':{}})
+    first,second = result['full_cast']['quotation_fragments']
+    assert first['speaker']==second['speaker'] and first['speaker'] is not None
+    assert first['turn']==second['turn'] and first['id']!=second['id']
+    assert first['parts']==old['quotation_fragments'][0]['parts']
+    assert second['parts']==old['quotation_fragments'][1]['parts']
+    assert [unit['cast']['label'] for unit in result['utterances']]==['Martha','Narrator','Martha']
+    analysis=Analysis(doc,{},identity_revision=14)
+    index,_=scan(analysis,verify_ownership=True,verify_reporting=True)
+    assert any(mark['speaker']==second['speaker']
+               and row['source']['text'][mark['start']:mark['end']]=='“Eight thousand roubles!”'
+               for row,_ in index[second['speaker']].values() for mark in row['speech'])
+
+
+@pytest.mark.parametrize('ending',[
+    '\n\n“Eight thousand roubles!”',
+    ' “Eight thousand roubles!” replied Jon.',
+    ' “Eight thousand roubles!” Someone outside knocked on the door.',
+    ' ‘Eight thousand roubles!’',
+])
+def test_report_continuation_preserves_existing_and_independent_quotes(tmp_path,ending):
+    source = tmp_path/'the prize.txt'
+    source.write_text('“How did you do it, Madame?” Martha exclaimed ecstatically.'+ending)
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-63')['full_cast']['quotation_fragments']
+    new = plan(doc,{'full_cast':{}})['full_cast']['quotation_fragments']
+    assert [(q['parts'],q['speaker']) for q in new]==[(q['parts'],q['speaker']) for q in old]
+
+
 def test_plain_text_italics_preserve_literal_context_and_technical_words(tmp_path):
     source = tmp_path/'manual.txt'
     source.write_text('Read the variable _current_ and run `print(_mode_)` next.\n\n'

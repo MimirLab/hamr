@@ -1,6 +1,7 @@
 # hamr 0.4.9.dev90
 
 - Full Cast designs original character voices. Built-in clones are selected directly for a narrator or a specific role. The cast report identifies any dialogue delivered by the narrator.
+- A complete quote can retain its speaker after a reporting sentence in the same paragraph. Full Cast keeps the narrator’s report and includes the continuation in the character’s evidence.
 - Plain-text books can use paired underscores for italics. Hamr reads the enclosed prose and preserves the printed source, including literal identifiers and paths.
 - Full Cast keeps the words and speaker of a repeated quotation attached to their source, including lines that begin with a quote or end in a spaced ellipsis.
 - Full Cast checks quoted reading and first-person narration separately when both appear in the same passage. This helps it keep a letter’s reader distinct from the character who wrote it and from the story’s narrator.

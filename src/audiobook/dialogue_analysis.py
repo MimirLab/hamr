@@ -1,6 +1,7 @@
 """Source-preserving observations for whole-book speaker attribution."""
 
 from dataclasses import dataclass, field
+from itertools import pairwise
 import re
 
 from .core import digest, key
@@ -296,6 +297,39 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       **({'voice_source':True} if voice_source else {}),
                       **({'spoken_form':speaking_form} if speaking_form else {})})
     return found
+
+
+def reported_continuations(scenes, reports, blocks):
+    """Fill an unowned final quote after a same-paragraph postposed report."""
+    for _,text,context,_ in scenes:
+        for index,(left,right) in enumerate(pairwise(context)):
+            first,second = left['fragment'],right['fragment']
+            if (first.get('basis')!='explicit_reporting_clause' or second['speaker'] is not None
+                    or second['id'] in reports or second.get('narrative_use') or 'spoken_form' in second
+                    or any(f['continued'] or f['mixed_delimiters'] or len(f['parts'])!=1 for f in (first,second))
+                    or first['parts'][0]['block']!=second['parts'][0]['block']):
+                continue
+            report = reports.get(first['id'])
+            if not report or report.get('voice_source'):
+                continue
+            stop = report['reporting_end']
+            bridge = text[left['end']:right['start']]
+            words = text[right['start']+1:right['end']-1].strip()
+            later = context[index+2]['start'] if index+2<len(context) else len(text)
+            tail = text[right['end']:later].split('\n\n',1)[0].strip()
+            if (not left['end']<=report['reporting_start']<stop<=right['start']
+                    or '\n\n' in bridge or text[stop-1]!='.' or text[stop:right['start']].strip()
+                    or text[left['start']]!=text[right['start']]
+                    or not words or not words[0].isupper() or words[-1] not in '.!?'
+                    or tail not in ('','.','!','?')):
+                continue
+            part = second['parts'][0]
+            locator = blocks[part['block']].locator
+            if locator.get('speech_owner') or any(
+                    row['kind'] in ('hidden','speech_owner') and row['source_start']<part['end']
+                    and part['start']<row['source_end'] for row in locator.get('inline_semantics',())):
+                continue
+            yield second,first['speaker'],report
 
 
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None, shared_speech=False):
@@ -683,6 +717,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             owned.append({'start':report_start,'end':report_end,'speaker':'narrator',
                           'basis':'reporting_clause','reported_turns':[turn]})
             mentions.extend(owned_names)
+    if identity_revision>=14:
+        blocks = {block.id:block for block in document.blocks}
+        for fragment,speaker,report in reported_continuations(scenes,reports,blocks):
+            attribute(fragment,speaker,'explicit_reporting_clause',report)
     if replaced_roles:
         used_roles = {fragment['speaker'] for fragment in turns.values()}
         for role in replaced_roles-used_roles-initial_roles.keys():
