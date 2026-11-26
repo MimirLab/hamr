@@ -58,7 +58,7 @@ def literal_ranges(block):
         start = max(start,last)
 
 
-def evidence_index(analysis):
+def scan(analysis, whole_edition=False):
     from .full_cast import NARRATOR, authored_ownership
 
     roles = analysis.roles
@@ -70,8 +70,8 @@ def evidence_index(analysis):
                 by_name[name.casefold()].add(role)
     names = sorted(by_name,key=lambda name:(-len(name),name))
     pattern = re.compile(r'(?<!\w)(?:'+'|'.join(map(re.escape,names))+r')(?!\w)',re.I) if names else None
-    if not pattern and not analysis.manual and not analysis.document.metadata.get('authored_speakers'):
-        return {}
+    if not whole_edition and not pattern and not analysis.manual and not analysis.document.metadata.get('authored_speakers'):
+        return {}, []
 
     quotes = defaultdict(list)
     for fragment in discovery['quotation_fragments']:
@@ -79,6 +79,7 @@ def evidence_index(analysis):
             quotes[part['block']].append({'start':part['start'],'end':part['end'],
                 'speaker':None,'basis':'unassigned_quotation'})
     index = defaultdict(dict)
+    corpus = []
     previous = None
     previous_targets = set()
     for block in analysis.document.blocks:
@@ -109,7 +110,7 @@ def evidence_index(analysis):
         targets = set()
         for start,end in literal_ranges(block):
             part = source_part(analysis.blocks,{'block':block.id,'start':start,'end':end})
-            if not part:
+            if not part or not part['text'].strip():
                 continue
             markings = [{**mark,'start':max(mark['start'],start)-start,'end':min(mark['end'],end)-start}
                         for mark in speech if mark['start']<end and start<mark['end']]
@@ -123,6 +124,8 @@ def evidence_index(analysis):
                    'scene':scene,'mentions':mentions,'speech':markings}
             row['id'] = key(row)[:24]
             windows.append(row)
+            if whole_edition:
+                corpus.append(row)
             named = {mark['role'] for mark in mentions}
             owned = {mark['speaker'] for mark in markings if mark['speaker'] in roles}-{NARRATOR}
             direct = {mark['speaker'] for mark in markings if mark['basis'] in DIRECT}&owned
@@ -139,7 +142,16 @@ def evidence_index(analysis):
                 row = windows[0]
                 index[role].setdefault(row['id'],(row,0))
         previous,previous_targets = windows,targets
-    return index
+    return index,corpus
+
+
+def evidence_index(analysis):
+    return scan(analysis)[0]
+
+
+def occurrence_id(row):
+    source = row['source']
+    return key([source[field] for field in ('block','start','end','sha256')])
 
 
 def retrieve(rows, cue_pattern, count):
@@ -164,19 +176,43 @@ def retrieve(rows, cue_pattern, count):
     return [rows[index][0] for index in sorted(chosen)]
 
 
-def packets(analysis, context):
+def packets(analysis, context, semantic=None):
     facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
     labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
-    for role,entries in sorted(evidence_index(analysis).items()):
+    attached,corpus = scan(analysis, bool(semantic))
+    catalog = {occurrence_id(row):row for row in corpus}
+    if semantic:
+        from .cast_embeddings import match_ranks
+        ranked = match_ranks(analysis,semantic)
+    else:
+        ranked = {}
+    role_ids = attached.keys() | ranked.keys()
+    for role in sorted(role_ids):
+        entries = attached.get(role,{})
         rows = sorted(entries.values(),key=lambda entry:(analysis.block_order[entry[0]['source']['block']],
                                                        entry[0]['source']['start']))
         # Large roles get separate topical passes. Smaller ones can share a
         # single pass while whole-book retrieval still looks beyond their first line.
         count = min(8,max(4,context//960))
-        groups = QUESTIONS if len(rows)>min(5,count) else {'character':(facets,None,
+        groups = QUESTIONS if role in ranked or len(rows)>min(5,count) else {'character':(facets,None,
             'What does the evidence establish about this person, their voice or their behavior with others?')}
         for group,(wanted,cue,prompt) in groups.items():
             evidence = retrieve(rows,cue,count)
+            existing = {row['id'] for row in evidence}
+            for hit in ranked.get(role,{}).get(group,()):
+                row = catalog.get(hit['id'])
+                if row is None or row['id'] in existing:
+                    continue
+                named = {mark['role'] for mark in row['mentions']}
+                spoken = {mark['speaker'] for mark in row['speech'] if mark['speaker'] in labels_by_role}
+                scope = analysis.roles[role].get('scope_scene')
+                if scope not in (None,row['scene']) or role not in (named|spoken) and (named|spoken)-{'narrator'}:
+                    continue
+                existing.add(row['id'])
+                evidence.append({**row,'retrieval':{
+                    'channel':'semantic','rank':hit['rank'],
+                    'character_link':'attached' if row['id'] in entries else 'candidate'}})
+            evidence.sort(key=lambda row:(analysis.block_order[row['source']['block']],row['source']['start']))
             if evidence:
                 seen = {mark['role'] for row in evidence for mark in row['mentions']}
                 seen.update(mark['speaker'] for row in evidence for mark in row['speech'])

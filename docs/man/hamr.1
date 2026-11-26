@@ -55,7 +55,7 @@ sets up local voice preparation. Use
 .BI \-\-wash-profile " PROFILE"
 to choose an exact preparation profile.
 .B \-\-cast-analysis
-checks a local text analysis runtime on this hardware and saves its recipe.
+checks local character retrieval and text analysis models on this hardware and saves their recipes.
 Use
 .BI \-\-cast-profile " PROFILE"
 to select an exact candidate shown by
@@ -63,6 +63,9 @@ to select an exact candidate shown by
 or
 .BI \-\-cast-context " TOKENS"
 to request a larger complete context.
+Use
+.BI \-\-embedding-profile " PROFILE"
+to choose the encoder explicitly.
 .TP
 .B "doctor, profiles"
 Describe this installation and hardware, or list speech profiles.
@@ -98,8 +101,9 @@ Use
 to require local analysis or
 .B code
 to skip new model calls. The model reviews uncertain identities and speakers.
-Authored and manual assignments take precedence. Completed analysis batches
-are reused on resume.
+Hamr retrieves evidence for each character and releases the encoder before
+writing dossiers with the text model. Authored and manual assignments take
+precedence. Completed indexing and analysis batches are reused on resume.
 .TP
 .B "cast inspect, cast export"
 Inspect a saved book's character assignments and pinned references, or export

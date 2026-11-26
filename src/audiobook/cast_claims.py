@@ -86,6 +86,9 @@ def evidence_state(packet, evidence):
                          'speech':[{'speaker':labels.get(mark['speaker'],'unknown'),
                                     'ownership':'direct' if mark['basis'] in DIRECT else 'inferred',
                                     'words':source[mark['start']:mark['end']]} for mark in row['speech']]}
+        if row.get('retrieval',{}).get('character_link')=='candidate':
+            excerpts[slot]['character_link'] = ('Unverified semantic match. Cite this only if the text '
+                'and linked continuity establish this person as the actual subject. Similarity alone proves nothing.')
     relationships = {f'r{index+1}':role for index,role in enumerate(labels) if role!=packet['role']}
     state = {'character':labels[packet['role']], 'evidence':excerpts,
              'related_people':{slot:labels[role] for slot,role in relationships.items()}}

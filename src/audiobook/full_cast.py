@@ -383,7 +383,7 @@ class Analysis:
             if ledger.get('revision') not in cast_claims.READABLE_REVISIONS:
                 raise Error('cast_analysis_receipt','This character dossier has an unsupported revision.')
             context = (receipt['profile'] or {}).get('context',2048)
-            evidence = cast_claims.accepted(cast_evidence.packets(self,context),ledger)
+            evidence = cast_claims.accepted(cast_evidence.packets(self,context,receipt.get('retrieval')),ledger)
             for role,biography in cast_persona.biographies(evidence,ledger):
                 dossiers.setdefault(role,{})['biography'] = biography
                 if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{})):
@@ -391,6 +391,8 @@ class Analysis:
         allocation = assign(self.roles,dossiers,self.palette,NARRATOR)
         return {'schema_version':2, 'revision':REVISION,
                 **({'analysis':self.enhanced} if self.enhanced is not None else {}),
+                **({'evidence_retrieval':{field:retrieval[field] for field in ('profile','chapters')}}
+                   if (retrieval:=receipt.get('retrieval')) else {}),
                 'context_revision':self.discovery['context_revision'],
                 'identity_revision':self.discovery['identity_revision'],
                 **({'identity_links':self.discovery['identity_links']} if self.discovery['identity_links'] else {}),

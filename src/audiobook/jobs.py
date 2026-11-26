@@ -115,11 +115,12 @@ def finish_intake(store,jid):
 
     cast_mode = store.get(jid).get('intake',{}).get('cast_analysis')
     pipeline = store.lock('pipeline') if cast_mode else nullcontext()
-    with store.lock('intake-'+jid), pipeline, store.lock():
+    with store.lock('intake-'+jid), pipeline:
         job = store.get(jid)
         intake = job.get('intake',{})
         if intake.get('state')!='pending' or job['status']=='cancelled':
             return summary(store,job)
+        stamp = job['updated']
         snapshot = Path(job['snapshot'])
         try:
             if filehash(snapshot)!=job['document']['source_sha256']:
@@ -136,14 +137,23 @@ def finish_intake(store,jid):
             if cast_mode:
                 from .cast_analysis import prepare
                 policy = prepare(store,doc,policy,cast_mode,store.path(job)/'cast-analysis.json')
-            job['intake'] = {'state':'complete','route':job['source_selection']['route']}
-            job.update(status='queued',error=None)
-            finalize_intake(store,job,doc,policy,intake['aliases'],intake['context_reviewer'])
+            with store.lock(wait=True):
+                latest = store.get(jid)
+                if latest['updated']!=stamp:
+                    return summary(store,latest)
+                job = latest
+                job['intake'] = {'state':'complete','route':job['source_selection']['route']}
+                job.update(status='queued',error=None)
+                finalize_intake(store,job,doc,policy,intake['aliases'],intake['context_reviewer'])
         except Error as exc:
-            job.update(intake=intake,status='needs_review',error={
-                'code':exc.code,'message':exc.message,
-                'action':' '.join(filter(None,(exc.action,command(store.root,'resume',jid))))})
-            store.save(job)
+            with store.lock(wait=True):
+                job = store.get(jid)
+                if job['updated']!=stamp:
+                    return summary(store,job)
+                job.update(intake=intake,status='needs_review',error={
+                    'code':exc.code,'message':exc.message,
+                    'action':' '.join(filter(None,(exc.action,command(store.root,'resume',jid))))})
+                store.save(job)
         return summary(store,job)
 
 
@@ -458,7 +468,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
         raise Error('render_budget','Choose one to4096 new takes per render batch.')
     if store.get(jid).get('intake',{}).get('state')=='pending':
         result = finish_intake(store,jid)
-        if result['status']=='needs_review':
+        if result['status']!='queued':
             return result
     with store.lock():
         j=store.get(jid)
@@ -506,7 +516,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                 selected=list(todo.items())[:max_new_takes] if max_new_takes is not None else list(todo.items())
                 for _,take in selected:
                     request_text,options=performance.request(take)
-                    try:validate_request(request_text,full_cast.effective_voice(j,u),options.get('instruction'))
+                    try:validate_request(request_text,full_cast.effective_voice(j,take),options.get('instruction'))
                     except Error:
                         j['failed_take']={'utterance':take['id'],'key':clip_key(take,j),'seed':take.get('seed',42)};raise
                 with closing(generate_with_timing(
@@ -725,7 +735,7 @@ def publish(store,j,*,record_run_metrics=None):
     aliases = {block_id:location for block_id,location in block_locations.items() if block_id!=location}
     writejson(stage/'companion.json',{'schema_version':1,'original_source':original,'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'sample_rate':RATE,'samples':total,'chapters':chapters,'segments':rows,'decisions':j['plan']['decisions'],'source_inventory':j['document']['inventory'],'source_metadata':j['document'].get('metadata',{}),'source_links':source_links,
         'source_kind':source_kind,'source_locations':source_locations,
-        **({'full_cast':{field:value for field,value in j['plan']['full_cast'].items() if field!='dossiers'}}
+        **({'full_cast':{field:value for field,value in j['plan']['full_cast'].items() if field not in ('dossiers','evidence_retrieval')}}
            if 'full_cast' in j['plan'] else {}),
         **({'source_block_locations':aliases} if aliases else {})})
     def ts(sec):

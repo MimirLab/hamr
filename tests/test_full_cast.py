@@ -289,6 +289,7 @@ def test_cast_render_recovers_checked_takes_and_publishes_actor_timeline(tmp_pat
     job = store.get(created['job'])
     job['backend']={'fixture':'transport and packaging only'}
     job['audio_gate']=False
+    job['plan']['full_cast']['evidence_retrieval']={'chapters':{'private-scope':{}}}
     store.save(job)
     audio=(np.sin(np.arange(RATE)*2*np.pi*220/RATE)*10000).astype('<i2').tobytes()
     calls=[]
@@ -316,6 +317,7 @@ def test_cast_render_recovers_checked_takes_and_publishes_actor_timeline(tmp_pat
     companion=loadjson(Path(result['output'])/'companion.json')
     assert companion['full_cast']['source_sha256']==job['document']['source_sha256']
     assert 'dossiers' in job['plan']['full_cast'] and 'dossiers' not in companion['full_cast']
+    assert 'evidence_retrieval' not in companion['full_cast']
     for unit,row in zip(job['plan']['utterances'],companion['segments'],strict=True):
         assert row['cast']['speaker']==unit['cast']['speaker']
         assert row['voice']['name']==effective_voice(job,unit)['name']

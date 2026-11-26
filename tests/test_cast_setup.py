@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from audiobook import cast_profiles, cast_setup, cli, hardware
+from audiobook import cast_profiles, cast_setup, cli, embedding_setup, hardware
 from audiobook.core import Error, Store, digest, key, writejson
 from audiobook.local_text import LocalTextRuntime, buffer_report
 
@@ -183,10 +183,15 @@ def test_setup_main_keeps_cast_options_separate_from_synthesis(tmp_path,monkeypa
         seen.append((profile,context))
         return {'qualification':{'identity':{'profile':profile}}}
     monkeypatch.setattr(cast_setup,'provision',add_runtime)
+    def add_embeddings(store,progress,cache,profile):
+        return {'identity':{'profile':profile or 'harrier270_q8'}}
+    monkeypatch.setattr(embedding_setup,'provision',add_embeddings)
     assert cli.main(['--home',str(home),'setup','--cast-analysis','--cast-profile','bonsai-4b-cpu',
                      '--cast-context','3000','--json'])==0
     assert seen==[('bonsai-4b-cpu',3000)]
-    assert 'cast_analysis' in json.loads(capsys.readouterr().out)
+    result = json.loads(capsys.readouterr().out)
+    assert result['cast_embedding']['identity']['profile']=='harrier270_q8'
+    assert 'cast_analysis' in result
     assert cli.main(['--home',str(home),'setup','--cast-analysis','--json'])==0
     assert seen[-1]==(None,None)
     capsys.readouterr()

@@ -82,13 +82,13 @@ hamr plan "My book.epub" --full-cast --json
 hamr open "My book.epub" --full-cast --voice cast:nigel-thornberry
 ```
 
-Setup considers the pinned Ternary Bonsai 2 profiles that fit the current host. It checks the selected device, complete context and attribution of two identical lines before saving the runtime recipe. This check qualifies installation and execution. Broader editorial accuracy is measured separately.
+Setup selects and checks a compatible embedding model, then considers the pinned Ternary Bonsai 2 profiles that fit the current host. It checks the selected device, complete context and attribution of two identical lines before saving the runtime recipe. This check qualifies installation and execution. Broader editorial accuracy is measured separately.
 
 Linux can use an eligible AMD ROCm device, Vulkan or CPU. When a matched casting comparison covers the detected hardware and context, `doctor` explains which backend it favors and why.
 
-Use `hamr doctor --json` to see each fitting profile, its cache format, memory estimate and download size. Setup accepts `--cast-profile PROFILE` for an exact choice and `--cast-context TOKENS` for a required context. Ordinary decoding is the automatic choice while DFlash2 quality and speed are being qualified across workloads. Explicit DFlash2 profiles use their trained matching head and check that the runtime actually verified draft tokens.
+Use `hamr doctor --json` to see each fitting profile, its cache format, memory estimate and download size. Setup accepts `--embedding-profile PROFILE` and `--cast-profile PROFILE` for exact choices, and `--cast-context TOKENS` for a required biography and analysis context. Ordinary decoding is the automatic choice while DFlash2 quality and speed are being qualified across workloads. Explicit DFlash2 profiles use their trained matching head and check that the runtime actually verified draft tokens.
 
-Full Cast uses the configured local model for uncertain identities, dialogue and character dossiers. Hamr asks about name forms found in the book and records exact evidence for accepted links. First-person lines keep their actor, with the listener-facing name shown from its source reveal. Authored and manual assignments take precedence. The job saves completed analysis batches for `hamr resume JOB` and releases the text model before rendering.
+Hamr indexes the whole edition and retrieves passages for each character. The embedding model exits before Bonsai checks uncertain identities and speech, then combines the retrieved passages with Hamr’s dialogue and scene analysis to build cited dossiers. Retrieving a passage makes it a candidate. The dossier must confirm that it describes the character. First-person lines keep their actor, with the listener-facing name shown from its source reveal. Authored and manual assignments take precedence. The job saves completed indexing and analysis batches for `hamr resume JOB` and releases the text model before rendering. If you set up cast analysis before retrieval was added, run setup again to enable it for new books.
 
 Without a usable local model, Full Cast uses source rules. Use `--cast-analysis enhanced` to require the model or `--cast-analysis code` to skip new model calls. Use `hamr cast inspect JOB --json` to inspect applied choices, unresolved results and any model fallback.
 

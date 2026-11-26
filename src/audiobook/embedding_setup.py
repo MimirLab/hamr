@@ -1,0 +1,210 @@
+"""Provision the character retrieval model through the managed cast runtime."""
+from pathlib import Path
+import shutil
+import unicodedata
+
+import numpy as np
+
+from .backend import remaining_bytes, runtime_tree, verified_runtime
+from .cast_profiles import CATALOG, MIB, architecture, asset_path, fit
+from .cast_setup import check_archive, get_asset, owned_asset_directory, process_peak_rss
+from .core import Error, filehash, key, loadjson, writejson
+from .hardware import inspect_host
+from .installation import command
+from .local_text import LocalTextRecipe, LocalTextRuntime
+
+
+SETTINGS = 'cast-embedding.json'
+REGISTRY = CATALOG.with_name('embedding_assets.json')
+# Start with a compact general encoder. Downshift to verified lower-memory
+# transports when the machine cannot fit it. Literary quality is measured separately.
+AUTO = ('harrier270_q8', 'f2llm80_q8', 'gist_small_q8', 'leaf_ir_q8_with_head')
+CONTROL_DOCUMENTS = [
+    'Mara whispered so quietly that the guard on the other side of the door could not hear her.',
+    'Professor Elias Rowan is called Professor Rowan by students and Elias by his sister.',
+    'The bank charged interest on an unpaid loan.',
+    'The damaged water pump stopped the cooling system.',
+]
+CONTROL_QUERIES = [
+    'A character speaks in a hushed voice to avoid being overheard.',
+    'What links a teacher’s formal title to his given name?',
+]
+
+
+def profiles(store, host):
+    tag = f'{host["system"].lower()}-{architecture(host)}-cpu'
+    runtime = loadjson(CATALOG)['runtimes'].get(tag)
+    result = {}
+    for name, details in loadjson(REGISTRY)['profiles'].items():
+        pins = [details['target'], *([details['head']] if 'head' in details else [])]
+        assets = [runtime, *pins] if runtime else pins
+        needed = sum(item['bytes'] for item in assets if not asset_path(store,item).exists())
+        memory = max(details['observed_peak_mib']*MIB, details['target']['bytes'])+128*MIB
+        reason = fit(host,None,{'estimated_host_bytes':memory,'estimated_device_bytes':0})
+        if runtime is None:
+            reason = 'This platform has no pinned CPU embedding runtime.'
+        run_reason = reason
+        if runtime and reason is None and shutil.disk_usage(store.root).free < needed+runtime['expanded_budget_bytes']+128*MIB:
+            reason = 'The asset download and runtime staging need more free disk space.'
+        result[name] = {**details,'profile':name,'runtime':runtime,'backend':'cpu','fits':reason is None,
+                        'reason':reason,'run_reason':run_reason,'estimated_working_bytes':memory,
+                        'pending_download_bytes':needed}
+    return result
+
+
+def active(store):
+    try:
+        path = store.root/SETTINGS
+        if path.is_symlink() or path.is_junction():
+            return None
+        payload = loadjson(path)
+        record = payload['qualification']
+        if payload['schema_version']==1 and payload['fingerprint']==key(record):
+            return record
+    except (KeyError, OSError, ValueError, TypeError):
+        pass
+    return None
+
+
+def advise(store,host):
+    rows = profiles(store,host)
+    selected = next((name for name in AUTO if rows[name]['fits']),None)
+    installed = active(store)
+    return {'active':installed,'recommended':selected,'profiles':rows,
+            'reason':('The recommendation uses the pinned encoder, available system memory and disk. '
+                      'Setup checks native passage ranking before activation.'),
+            'setup_command':command(store.root,'setup','--cast-analysis') if selected else None}
+
+
+def identity(row):
+    fields = ('profile','architecture','pooling','dimensions','context','raw_dimensions',
+              'query_prefix','document_prefix','document_template','unicode_normalization')
+    return {field:row[field] for field in fields if field in row} | {
+        'assets':{field:row[field]['sha256'] for field in ('runtime','target','head') if field in row}}
+
+
+def format_input(row, text, query=False, title=None):
+    if not query and 'document_template' in row:
+        text = row['document_template'].format(text=text,title_or_none=title or 'none')
+    prepared = row['query_prefix' if query else 'document_prefix']+text
+    if form:=row.get('unicode_normalization'):
+        prepared = unicodedata.normalize(form,prepared)
+    return prepared
+
+
+def projection(path, source, target):
+    """Read the pinned LEAF dense layer without loading a second ML framework."""
+    data = path.read_bytes()
+    import json
+    size = int.from_bytes(data[:8],'little')
+    fields = json.loads(data[8:8+size])
+    views = []
+    for name,shape in (('linear.weight',[target,source]),('linear.bias',[target])):
+        field = fields[name]
+        start,end = field['data_offsets']
+        if (field['dtype']!='F32' or field['shape']!=shape or not 0<=start<end<=len(data)-8-size
+                or end-start!=4*int(np.prod(shape))):
+            raise ValueError('Invalid projection tensor.')
+        values = np.frombuffer(data,dtype='<f4',count=(end-start)//4,offset=8+size+start).reshape(shape)
+        if not np.isfinite(values).all():
+            raise ValueError('Invalid projection value.')
+        views.append(values)
+    return tuple(views)
+
+
+def embed(runtime,row,texts,*,query=False,title=None,head=None):
+    vectors,observed = runtime.embed([format_input(row,text,query,title) for text in texts])
+    matrix = np.asarray(vectors,dtype='<f4')
+    if head is not None:
+        weights,bias = head
+        matrix = matrix @ weights.T + bias
+        lengths = np.linalg.norm(matrix,axis=1,keepdims=True)
+        if (not np.isfinite(lengths).all()) or (lengths<=0).any():
+            raise Error('embedding_projection','The local embedding projection returned invalid vectors.')
+        matrix /= lengths
+    return matrix,observed
+
+
+def recipe(row, executable, target, host):
+    return LocalTextRecipe(executable,target,row['context'],threads=min(4,host.get('cpu_count') or 1),
+                           microbatch=256 if row['pooling']=='last' else row['context'],
+                           pooling=row['pooling'],embedding_dimensions=row.get('raw_dimensions',row['dimensions']),
+                           embedding_normalize=-1 if 'head' in row else 2)
+
+
+def checked_head(path,row):
+    if path is None:
+        return None
+    if path.is_symlink() or path.parent.is_symlink() or path.parent.is_junction() or filehash(path)!=row['head']['sha256']:
+        raise ValueError('projection asset')
+    return projection(path,row['raw_dimensions'],row['dimensions'])
+
+
+def verified_recipe(store,record):
+    host = inspect_host()
+    action = command(store.root,'setup','--cast-analysis')
+    try:
+        row = profiles(store,host)[record['identity']['profile']]
+        if row['run_reason'] or record['identity']!=identity(row):
+            raise Error('embedding_fit',row['run_reason'] or 'The selected embedding recipe has changed.',action)
+        parent = asset_path(store,row['runtime']).parent
+        executable = Path(record['executable'])
+        tree = parent / executable.relative_to(parent).parts[0]
+        if (not executable.is_file() or any(path.is_symlink() or path.is_junction()
+                                           for path in (executable,tree,parent,parent.parent))
+                or not executable.resolve().is_relative_to(tree)
+                or key(runtime_tree(tree))!=record['runtime_tree_sha256']):
+            raise ValueError('runtime')
+        target = asset_path(store,row['target'])
+        if target.is_symlink() or target.parent.is_symlink() or target.parent.is_junction() or filehash(target)!=row['target']['sha256']:
+            raise ValueError('model asset')
+        head = checked_head(asset_path(store,row['head']) if 'head' in row else None,row)
+    except (OSError, KeyError, IndexError, ValueError, TypeError) as error:
+        raise Error('embedding_integrity','The character embedding runtime or weights failed verification.',action) from error
+    return recipe(row,executable,target,host),row,head
+
+
+def provision(store,progress,cache=None,selected=None):
+    host = inspect_host()
+    rows = profiles(store,host)
+    if selected and selected not in rows:
+        raise Error('embedding_profile',f'Unknown embedding profile {selected!r}.',command(store.root,'doctor','--json'))
+    failures = []
+    for name in (selected,) if selected else AUTO:
+        row = rows[name]
+        if not row['fits']:
+            failures.append(row['reason'])
+            continue
+        pins = [row[field] for field in ('runtime','target','head') if field in row]
+        pending = [(pin,owned_asset_directory(store,pin)) for pin in pins]
+        additional = sum(remaining_bytes(pin['url'],path,pin['sha256'],pin['bytes']) for pin,path in pending)
+        if shutil.disk_usage(store.root).free < additional+pins[0]['expanded_budget_bytes']+128*MIB:
+            raise Error('disk_space','There is insufficient space for the selected embedding model.')
+        archive,target,*heads = [get_asset(store,pin,cache,progress) for pin in pins]
+        bundle = row['runtime']
+        check_archive(archive,bundle['expanded_budget_bytes'])
+        variant = 'windows_x86_64' if archive.suffix=='.zip' else 'linux_x86_64'
+        tree,executable = verified_runtime(archive.parent,archive,bundle['sha256'],variant,progress,program='llama-server')
+        head = checked_head(heads[0] if heads else None,row)
+        try:
+            if progress:
+                progress.stage(f'Checking character evidence retrieval with {name}')
+            with LocalTextRuntime(recipe(row,executable,target,host),store.root/'runtime') as runtime:
+                documents,_ = embed(runtime,row,CONTROL_DOCUMENTS,head=head)
+                queries,observed = embed(runtime,row,CONTROL_QUERIES,query=True,head=head)
+                ranks = np.argmax(queries @ documents.T,axis=1).tolist()
+                if ranks!=[0,1]:
+                    raise Error('embedding_control',f'{name} failed the passage-ranking control.')
+                measurement = {'placement':runtime.placement,'allocation':runtime.allocation,'ranks':ranks,
+                               'observation':observed,'peak_process_rss_bytes':process_peak_rss(runtime.process.pid)}
+        except Error as error:
+            if selected or not error.code.startswith(('local_text_','embedding_')):
+                raise
+            failures.append(error.message)
+            continue
+        outcome = {'identity':identity(row),'executable':str(executable),
+                   'runtime_tree_sha256':key(runtime_tree(tree)),'measurement':measurement}
+        writejson(store.root/SETTINGS,{'schema_version':1,'fingerprint':key(outcome),'qualification':outcome})
+        return outcome
+    raise Error('embedding_fit','No selected character embedding profile passed setup. '+' '.join(dict.fromkeys(failures)),
+                command(store.root,'doctor','--json'))

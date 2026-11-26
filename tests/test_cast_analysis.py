@@ -346,3 +346,22 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
     code = plan(doc,{'full_cast':{}})
     assert ' '.join(row['text'] for row in code['utterances'])==' '.join(row['text'] for row in result['utterances'])
     assert local_model.count('started')==local_model.count('closed')==2
+
+
+def test_pause_during_analysis_keeps_saved_intake(source,tmp_path,monkeypatch):
+    store = Store(tmp_path/'state')
+
+    def analyze(*args):
+        with store.lock():
+            job, = store.jobs()
+            job.update(status='paused',error={'code':'user_paused','message':'Paused by request.'})
+            store.save(job)
+        return args[2]
+
+    monkeypatch.setattr(cast_analysis,'prepare',analyze)
+    result = jobs.create(store,source,'cast:nigel-thornberry',{'full_cast':{}},cast_analysis=True)
+    assert result['status']=='paused'
+    job = store.get(result['job'])
+    assert job['intake']['state']=='pending' and job['plan']['utterances']==[]
+    monkeypatch.setattr(cast_analysis,'prepare',lambda *args:args[2])
+    assert jobs.finish_intake(store,job['id'])['status']=='queued'

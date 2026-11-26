@@ -1,6 +1,7 @@
 """Own one authenticated local runtime during a text planning stage."""
 from dataclasses import dataclass
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -37,6 +38,9 @@ class LocalTextRecipe:
     draft_cache_key: str = 'f16'
     draft_cache_value: str = 'f16'
     microbatch: int | None = None
+    pooling: str | None = None
+    embedding_dimensions: int | None = None
+    embedding_normalize: int = 2
 
     def argv(self, port):
         args = [str(self.executable.resolve()),'-m',str(self.model.resolve()),
@@ -49,6 +53,12 @@ class LocalTextRecipe:
             args.extend(('--device',self.device))
         if self.microbatch is not None:
             args.extend(('--ubatch-size',str(self.microbatch)))
+        if self.pooling is not None:
+            batch = min(512,self.context) if self.pooling=='last' else self.context
+            args.extend(('--embedding','--pooling',self.pooling,'--embd-normalize',str(self.embedding_normalize),
+                         '--batch-size',str(batch),'--flash-attn','off'))
+            if self.device is None:
+                args.extend(('--device','none','--no-op-offload'))
         if self.draft is None:
             args.extend(('--spec-type','none'))
         else:
@@ -200,6 +210,8 @@ class LocalTextRuntime:
             # token array. Ordinary response limits still apply to decisions.
             bytes_per_token = 32 if path=='/apply-template' else 12
             limit = max(limit,self.recipe.context*bytes_per_token+4096)
+        elif path=='/v1/embeddings':
+            limit = max(limit,len(payload['input'])*self.recipe.embedding_dimensions*32+4096)
         data = bytearray()
         with self.client.stream('POST',path,json=payload) as response:
             response.raise_for_status()
@@ -210,6 +222,47 @@ class LocalTextRuntime:
                     raise ValueError('Response exceeded its byte budget.')
                 data.extend(chunk)
         return json.loads(data,object_pairs_hook=unique_object)
+
+    def embed(self, texts):
+        """Return vectors in input order, checking the complete native tokenization."""
+        dimensions = self.recipe.embedding_dimensions
+        if not self.recipe.pooling or not dimensions:
+            raise Error('local_text_mode','The owned local model is configured for text decisions.')
+        if not 1<=len(texts)<=16 or any(not isinstance(text,str) or not text.strip() for text in texts):
+            raise Error('embedding_input','Supply one to sixteen nonempty embedding inputs.')
+        try:
+            with wall_budget(self.REQUEST_SECONDS,self._stop,'local_text_timeout',
+                             'Local embedding inference exceeded its request time.'):
+                tokenized = [self._post('/tokenize',{'content':text,'add_special':True})['tokens']
+                             for text in texts]
+                if any(not isinstance(tokens,list) or not tokens
+                       or any(type(token) is not int for token in tokens) for tokens in tokenized):
+                    raise ValueError('Invalid embedding tokenization.')
+                limit = self.recipe.context if self.recipe.pooling=='last' else min(
+                    self.recipe.context,self.recipe.microbatch or self.recipe.context)
+                required = max(map(len,tokenized))+1
+                if required>limit:
+                    raise ContextLimit(f'Embedding needs {required:,} context tokens and this profile provides {limit:,}.')
+                reply = self._post('/v1/embeddings',{'input':tokenized,'encoding_format':'float'})
+            tokens_used = sum(map(len,tokenized))
+            if reply['usage']!={'prompt_tokens':tokens_used,'total_tokens':tokens_used}:
+                raise ValueError('The embedding runtime did not evaluate the complete tokenized inputs.')
+            rows = reply['data']
+            if (not isinstance(rows,list) or len(rows)!=len(texts)
+                    or any(type(row['index']) is not int for row in rows)):
+                raise ValueError('Invalid embedding rows.')
+            rows.sort(key=lambda row:row['index'])
+            if [row['index'] for row in rows]!=list(range(len(texts))):
+                raise ValueError('Invalid embedding indices.')
+            vectors = [row['embedding'] for row in rows]
+            for vector in vectors:
+                if (not isinstance(vector,list) or len(vector)!=dimensions
+                        or any(type(value) not in (int,float) or not math.isfinite(value) for value in vector)
+                        or self.recipe.embedding_normalize==2 and abs(math.sqrt(sum(v*v for v in vector))-1)>1e-4):
+                    raise ValueError('Invalid embedding vector.')
+            return vectors,{'input_tokens':list(map(len,tokenized)),'dimensions':dimensions}
+        except (httpx.HTTPError,KeyError,IndexError,TypeError,ValueError,RecursionError) as error:
+            raise Error('embedding_reply','The local runtime did not return complete compatible embeddings.') from error
 
     def decide(self,messages,schema,max_tokens):
         if type(max_tokens) is not int or not 0<max_tokens<self.recipe.context:

@@ -41,7 +41,7 @@ def finish_book(store, jid, *, output=None, announce=False):
         raise Error('cancelled', 'This job was cancelled.', 'Repair the job or create a new one.')
     if job.get('intake',{}).get('state')=='pending':
         result = jobs.finish_intake(store,jid)
-        if result['status']=='needs_review':
+        if result['status']!='queued':
             return result
         job = store.get(jid)
     if not job.get('voice'):

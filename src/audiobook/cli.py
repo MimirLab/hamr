@@ -96,6 +96,12 @@ def print_doctor(result):
                   f'{choice["cache_key"]}/{choice["cache_value"]} cache · {choice["decoding"]} decoding.')
         if analysis['setup_command'] and not analysis['ready']:
             print(f'  {analysis["setup_command"]}')
+    if retrieval:=result.get('cast_embedding'):
+        installed = retrieval['active']
+        label = installed['identity']['profile'] if installed else 'setup available' if retrieval['recommended'] else 'unavailable'
+        print(f'Full Cast character retrieval: {label}.')
+        if not installed and retrieval['setup_command']:
+            print('  '+retrieval['setup_command'])
     for gpu in host['gpus']:
         memory=gpu.get('available_vram_bytes')
         detail=f'{memory/1024**3:.1f} GiB available budget/free memory' if memory is not None else 'shared or unknown memory'
@@ -262,8 +268,9 @@ def parser():
     scope.add_argument('--diagnostic-asr',choices=('auto','fluid-int8'),help='Install only the optional local speech diagnostic')
     scope.add_argument('--ocr-only',action='store_true',help='Set up offline OCR for scanned PDFs')
     scope.add_argument('--wash-only',action='store_true',help='Set up local preparation of custom voice references')
-    scope.add_argument('--cast-analysis',action='store_true',help='Set up the optional local Full Cast analysis runtime')
+    scope.add_argument('--cast-analysis',action='store_true',help='Set up local Full Cast character retrieval and analysis')
     q.add_argument('--cast-profile',help='Select an exact local analysis profile from hamr doctor --json')
+    q.add_argument('--embedding-profile',help='Select an exact Full Cast embedding profile from hamr doctor --json')
     q.add_argument('--cast-context',type=int,help='Analysis context tokens. By default, setup chooses a window that fits.')
     q.add_argument('--wash-profile',help='Voice preparation profile from hamr doctor (default: auto)')
     from .checks_setup import PROFILES as asr_profiles
@@ -503,8 +510,8 @@ def dispatch(argv=None):
             from .setup_progress import SetupProgress
             progress=SetupProgress()
             asr_options={'asr_profile':a.asr_profile} if a.asr_profile else {}
-            if not a.cast_analysis and (a.cast_profile is not None or a.cast_context is not None):
-                raise Error('setup_scope','--cast-profile and --cast-context require --cast-analysis.')
+            if not a.cast_analysis and (a.cast_profile is not None or a.cast_context is not None or a.embedding_profile is not None):
+                raise Error('setup_scope','--cast-profile, --cast-context, and --embedding-profile require --cast-analysis.')
             if a.wash_profile and not a.wash_only:
                 raise Error('setup_scope','--wash-profile requires --wash-only.')
             if a.wash_only and (a.asr_profile or a.ocr_profile or a.backend_profile or a.auto or a.choose):
@@ -515,10 +522,13 @@ def dispatch(argv=None):
                 raise Error('setup_scope','--ocr-profile needs ordinary setup or --ocr-only.')
             if a.cast_analysis:
                 if a.asr_profile or a.ocr_profile or a.backend_profile or a.auto or a.choose:
-                    raise Error('setup_scope','--cast-analysis installs the text runtime independently.')
+                    raise Error('setup_scope','--cast-analysis installs character retrieval and analysis independently.')
                 from .cast_setup import provision as provision_cast
-                with s.lock('pipeline'), s.lock():
-                    result={'schema_version':1,'cast_analysis':provision_cast(s,progress,a.cache,a.cast_profile,a.cast_context)}
+                from .embedding_setup import provision as provision_embeddings
+                with s.lock('pipeline'):
+                    embedding = provision_embeddings(s,progress,a.cache,a.embedding_profile)
+                    analysis = provision_cast(s,progress,a.cache,a.cast_profile,a.cast_context)
+                result={'schema_version':1,'cast_analysis':analysis,'cast_embedding':embedding}
             elif a.wash_only:
                 from .wash_setup import provision as provision_wash
                 with s.lock():
@@ -584,6 +594,7 @@ def dispatch(argv=None):
                 if analysis:=result.get('cast_analysis'):
                     installed=analysis['qualification']['identity']
                     print(f'Local cast analysis runtime verified: {installed["profile"]} · {installed["context"]} tokens.')
+                    print(f'Local character evidence retrieval verified: {result["cast_embedding"]["identity"]["profile"]}.')
                 if result.get('speech_diagnostic'):
                     print('Fluid diagnostic ready. Use hamr transcribe CLIP.wav to compare local recognizers.')
                 elif result.get('speech_diagnostic_advice'):
@@ -606,7 +617,7 @@ def dispatch(argv=None):
             doc=inspect_source(a.source,s.root/'extractions',entry=a.entry,format=a.source_format,offline=a.offline,
                                encoding=a.encoding)
             if cast_mode:
-                with s.lock('pipeline'), s.lock():
+                with s.lock('pipeline'):
                     selected = prepare(s,doc,selected,cast_mode)
             result = plan(doc,selected,a.aliases,context_reviewer=a.context_review_endpoint)
             emit(result,True)
@@ -651,7 +662,7 @@ def dispatch(argv=None):
                           context_reviewer=a.context_review_endpoint,mastering_mode=a.mastering,
                           source_options=source_options,announce=not jm,preview_sha=preview_sha,
                           cast_analysis=cast_mode)
-            if a.command=='open' and result['status']!='needs_review': result=finish_book(s,result['job'],announce=not jm)
+            if a.command=='open' and result['status']=='queued': result=finish_book(s,result['job'],announce=not jm)
             if not jm: emit(result)
             if a.command=='open' and a.play and result['status']=='ready': play_output(result,quiet=jm)
             if jm: emit(result,True)

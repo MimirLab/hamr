@@ -90,7 +90,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
     job = store.get(jid)
     if job.get('intake',{}).get('state')=='pending':
         result = jobs.finish_intake(store,jid)
-        if result['status']=='needs_review':
+        if result['status']!='queued':
             return result
     path=store.path(job)/'pipeline.json'
     started = time.monotonic()

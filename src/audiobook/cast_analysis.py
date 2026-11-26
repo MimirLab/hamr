@@ -270,7 +270,7 @@ class Passages:
 
 def enhanced_policy(store,doc,policy,checkpoint=None):
     """Acquire a stage-scoped runtime, checkpoint replies, then release it before synthesis."""
-    from . import cast_actor, cast_claims, cast_evidence, cast_persona
+    from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_persona, embedding_setup
     from .cast_setup import active, verified_recipe, verify_cache
     from .character_review import read_question
     from .full_cast import Analysis
@@ -282,7 +282,9 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
     config = {} if specified is True else dict(specified)
     config.pop('analysis',None)
     config.pop('analysis_fallback',None)
-    binding = key([REVISION,doc.json(),config])
+    embedding = embedding_setup.active(store)
+    binding = key([REVISION,doc.json(),config,*(
+        [cast_embeddings.REVISION,embedding['identity']] if embedding else [])])
     saved = {}
     if checkpoint and checkpoint.is_file():
         try:
@@ -325,6 +327,15 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
             if stage:
                 fault(stage)
 
+        if embedding and current:
+            if 'retrieval' in partial:
+                receipt['retrieval'] = partial['retrieval']
+            else:
+                # Query the code-discovered roles for the complete edition in
+                # one stage. The text model can later merge proven aliases.
+                seed = Analysis(doc,config) if identity else analysis
+                receipt['retrieval'] = cast_embeddings.collect(store,seed,embedding,checkpoint)
+                save('after_cast_embedding')
         done = set(receipt['decisions'])|set(receipt['oversized'])
         with ExitStack() as session:
             runtime = None
@@ -411,7 +422,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
             if not actors.get('complete'):
                 apply(analysis,{**receipt,'sha256':key(receipt)})
                 context = (receipt['profile'] or {}).get('context',2048)
-                packets = list(cast_evidence.packets(analysis,context))
+                packets = list(cast_evidence.packets(analysis,context,receipt.get('retrieval')))
                 for packet in packets:
                     if not ledger['packets'].get(packet['id'],{}).get('completed'):
                         cast_claims.complete(acquire,packet,ledger,save)
