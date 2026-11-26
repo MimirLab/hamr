@@ -122,6 +122,8 @@ Hamr indexes the whole edition and retrieves passages for each character. The em
 
 When a reporting clause uses a shared surname, Hamr checks the surrounding passage against the possible speakers with that name. The cast editor shows the shared tag and the possible speakers. A contextual choice can guide the reading while the dossier continues to require source-confirmed evidence for facts.
 
+A reporting tag can describe the speaker’s condition between two parts of the same turn. When the surrounding text supports that continuation, Hamr gives both parts to the same actor and reads the tag with the narrator. The complete turn can then inform that character’s dossier.
+
 When the speaker is unverified, Hamr sets the reporting tag aside as evidence about named relationships. The dossier can still use the surrounding narration, and the tag stays in the audiobook and cast review.
 
 Dossier claims keep the source lines that link a pronoun to its character. A spoken promise supplies evidence for the promise, and a separate account of what happened can support the event itself. The dossier links each claim to the relevant passages.

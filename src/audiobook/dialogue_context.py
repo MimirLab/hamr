@@ -17,6 +17,14 @@ NARRATED_ACTION = re.compile(
 HANDOFF = re.compile(r'\b(?:listened|listening|waited|waiting|fell silent|said no more)\b',re.I)
 OTHER_SUBJECT = re.compile(r"\b(?:as|while|but|and)\s+(?P<subject>[A-Z][\w’'-]*|he|she|they)\s+")
 SHORT_REPLY = re.compile(r'\s*(?:yes|no|thanks|thank you|of course|certainly)[.!?…]*\s*',re.I)
+REPORT_MODIFIER = re.compile(
+    r"(?:['’]s\s+(?:ghost|spirit|apparition))?\s*,\s*"
+    r"(?:(?:still|clearly|visibly|rather|a little|plainly)\s+)?"
+    r"(?:afraid|alarmed|amazed|amused|angry|apologetic|ashamed|baffled|concerned|confused|"
+    r"curious|embarrassed|exasperated|frightened|impatient|indignant|nervous|puzzled|"
+    r"relieved|startled|surprised|thoughtful|worried|frowning|smiling|shivering|trembling|"
+    r"(?:leaning|settling|sitting|standing)\s+(?:near|beside|by|against)\s+(?:a|the)\s+"
+    r"[a-z-]+(?:\s+[a-z-]+){0,2})\.\s*")
 PERSONAL_APPOSITION = re.compile(r'\s*(?:my|our)\s+[a-z-]+(?:\s+[a-z-]+){0,3}\.\s+')
 POSSESSIVE_DESCRIPTION = re.compile(
     r'\s*(?:(?:Sweat|Tears|Blood)\s+[a-z\s-]+?\s+)?'
@@ -119,7 +127,7 @@ def continues_native_paragraph(left, right):
 
 
 def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=False,
-                  action_context=False, description_roles=None):
+                  action_context=False, description_roles=None, report_modifiers=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -287,6 +295,19 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                     anchor['end']<=previous_report['reporting_start']<previous_report['reporting_end']<=first):
                 start = previous_report['reporting_end']
                 gap = text[start:first]
+                if (report_modifiers and not links[previous] and not votes
+                        and anchor['fragment'].get('basis')=='explicit_reporting_clause'):
+                    # A comma followed by the reported speaker's condition can
+                    # finish the tag without introducing another speaker.
+                    modifier_start = start-int(text[start-1:start]==',')
+                    modifier = text[modifier_start:first]
+                    following = text[first+1:last-1]
+                    if ('\n\n' not in modifier and REPORT_MODIFIER.fullmatch(modifier)
+                            and not SELF_NAME.search(following)
+                            and not (line.rstrip().endswith('?') and SHORT_REPLY.fullmatch(following))
+                            and (proof:=action_source(anchor['end'],first,modifier_start,
+                                                      modifier_start+len(modifier.rstrip())))):
+                        add(confirmed[previous],'continued_after_report',{**witness,**proof[1]})
                 if links[previous] and '\n\n' not in text[anchor['end']:first]:
                     between = (text[start-1:start]+gap).strip()
                     if between=='.' or between==',' and text[first+1:first+2].islower():

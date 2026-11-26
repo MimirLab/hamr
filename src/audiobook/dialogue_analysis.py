@@ -555,7 +555,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     for _,text,context,locations in scenes:
         ranked = resolve_scene(text,context,locations,context_roles,context_reports,
                                performer_context=identity_revision>=6,action_context=identity_revision>=8,
-                               description_roles=roles if identity_revision>=10 else None)
+                               description_roles=roles if identity_revision>=10 else None,
+                               report_modifiers=identity_revision>=11)
         for turn,candidates in ranked.items():
             if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims:
                 continue
@@ -567,8 +568,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if observed is None:
                     continuation = next((e['turn'] for e in best['evidence'] if e['kind']=='continued_after_report'),None)
                     observed = reports.get(continuation)
-                description = any(e['kind']=='continued_after_description' for e in best['evidence'])
-                attribute(fragment,best['speaker'],'cast_exchange' if description else 'contextual_speaker',observed)
+                exchange = any(e['kind']=='continued_after_description'
+                               or e['kind']=='continued_after_report' and 'source' in e
+                               for e in best['evidence'])
+                attribute(fragment,best['speaker'],'cast_exchange' if exchange else 'contextual_speaker',observed)
     for turn,identifier in deferred_viewpoints.items():
         observed = reports[turn]
         attribute(turns[turn],identifier,'first_person_viewpoint',observed)

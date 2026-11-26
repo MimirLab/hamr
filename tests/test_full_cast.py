@@ -184,6 +184,49 @@ def test_called_name_and_possessive_description_keep_the_instruction_with_the_ca
                 if ' '.join(intervening.split()) in ' '.join(u['text'].split())]==['Narrator']
 
 
+@pytest.mark.parametrize('suffix,following,owner',[
+    (', alarmed.', '“What happened to the tide?”', 'Mira'),
+    ('’s ghost, concerned.', '“What happened to the tide?”', 'Mira'),
+    ('’s ghost, settling near the window.', '“I can stay until dawn.”', 'Mira'),
+    (', alarmed.', '“The tide is turning,” said Ana.', 'Ana'),
+    (', alarmed. Ana shut the latch.', '“The tide is turning.”', None),
+    (', alarmed.', '“No.”', None),
+    ('’s sister, alarmed.', '“What happened to the tide?”', None),
+    (', alarmed.\n\n', '“What happened to the tide?”', None),
+])
+def test_named_report_modifier_keeps_only_its_own_continuation(suffix,following,owner):
+    from audiobook.cast_analysis import targets
+    from audiobook.cast_evidence import ROLE_EVIDENCE_REVISION, packets
+    from audiobook.full_cast import Analysis
+
+    source = '“Ana?” said Mira'+suffix+' '+following
+    doc = Document('The foreshore','text','edition',[
+        Block(str(index),text,{}) for index,text in enumerate(source.split('\n\n'))])
+    planned = plan(doc,{'full_cast':True})
+    cast = planned['full_cast']
+    roles = {row['label']:row['id'] for row in cast['roles']}
+    first,second = cast['quotation_fragments']
+    assert second['speaker']==roles.get(owner)
+    if owner=='Mira':
+        assert first['turn']==second['turn']
+        analysis = Analysis(doc,{},identity_revision=11,shared_speech=True)
+        assert not list(targets(analysis))
+        evidence, = second['candidates'][0]['evidence']
+        assert evidence['kind']=='continued_after_report'
+        assert source[evidence['source']['start']:evidence['source']['end']]==suffix
+        dossier = cast['dossiers'][roles['Mira']]
+        assert dossier['owned_source_turns']==1
+        packet, = packets(analysis,4096,role_evidence_revision=ROLE_EVIDENCE_REVISION)
+        assert packet['role']==roles['Mira']
+        row, = packet['evidence']
+        assert [(source[m['start']:m['end']],m['speaker'],m['basis']) for m in row['speech']]==[
+            ('“Ana?”',roles['Mira'],'explicit_reporting_clause'),(following,roles['Mira'],'cast_exchange')]
+        narrator = ' '.join(u['text'] for u in planned['utterances'] if u['cast']['speaker']=='narrator')
+        assert narrator=='said Mira'+suffix
+        legacy = plan(doc,{'full_cast':True},rule_revision='faithful-55')
+        assert legacy['full_cast']['quotation_fragments'][1]['speaker'] is None
+
+
 def test_dossiers_cite_descriptions_and_exchanges_without_conflating_conflicting_traits():
     sources = [
         '“Stay here,” Ada said in her usual deep, rough voice.',
