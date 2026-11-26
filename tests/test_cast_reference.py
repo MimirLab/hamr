@@ -120,3 +120,28 @@ def test_explicit_palette_and_committed_role_are_preserved(tmp_path):
     unit=next(u for u in job['plan']['utterances'] if u['cast']['speaker']==roles['Mira'])
     job['clips'][unit['id']]='existing'
     assert set(cast_reference.pending(job))=={roles['Jon']}
+
+
+def test_consensus_repairs_a_reference_determiner_only(tmp_path,monkeypatch):
+    store,job,roles=prepared(tmp_path)
+    text=cast_reference.SCRIPT.replace('Bring the small','Bring this small')
+    events,factory=fake_transport(monkeypatch,heard=text)
+    assert cast_reference.prepare(store,job,'python','primary','secondary',factory)
+    full_cast.bind(store,job)
+    assert events.count('start')==1
+    for role in roles.values():
+        voice=job['cast_voices'][role]
+        assert voice['origin']=='book_actor' and voice['transcript']==text
+        assert job['actor_references'][role]['transcript_verification']=='consensus_determiner'
+    assert cast_reference.verified_transcript([
+        {'text':text,'observer_sha256':'same'},{'text':text,'observer_sha256':'same'}]) is None
+    for altered in (text.replace('window','door'),cast_reference.SCRIPT.removeprefix('The ')):
+        assert cast_reference.verified_transcript([
+            {'text':altered,'observer_sha256':'first'},{'text':altered,'observer_sha256':'second'}]) is None
+
+    # A cold process verifies the saved receipt with the actual transcript
+    # and does not start another synthesis worker.
+    reused=store.get(job['id'])
+    assert cast_reference.prepare(store,reused,'python','primary','secondary',factory)
+    assert events.count('start')==1
+    assert all(reused['actor_references'][role]['voice']['transcript']==text for role in roles.values())

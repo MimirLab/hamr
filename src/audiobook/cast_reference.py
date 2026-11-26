@@ -8,10 +8,12 @@ import wave
 from . import qa_cache
 from .backend import validate_pcm
 from .core import Error, RATE, atomic, digest, fault, key, loadjson, writejson
-from .speech_compare import comparison_tokens
+from .speech_compare import comparison_tokens, residual_edits
 
 
 REVISION = 1
+TRANSCRIPT_REVIEW = 2
+DETERMINERS = {'a','an','the','this','that'}
 SCRIPT = ('The window is open. We can talk when the others arrive. Bring the small wooden chair '
           'over here and close the door behind you.')
 SEEDS = (42, 43)
@@ -36,19 +38,22 @@ def proposed(job, role):
 
 
 def pending(job, only=None):
-    existing = job.get('actor_references', {})
+    existing = {role for role,row in job.get('actor_references', {}).items()
+                if row['status']=='verified' or row.get('transcript_review')==TRANSCRIPT_REVIEW}
     recorded = {unit['cast']['speaker'] for unit in job['plan']['utterances']
                 if 'cast' in unit and unit['id'] in job.get('clips', {})}
     roles = {unit['cast']['speaker'] for unit in job['plan']['utterances'] if 'cast' in unit}
-    return {role:proposal for role in sorted(roles-recorded-existing.keys())
+    return {role:proposal for role in sorted(roles-recorded-existing)
             if (only is None or role in only) and automatic(job,role)
             and (proposal:=proposed(job, role))}
 
 
 def actor_report(record):
     if record['status']=='verified':
+        verification=record.get('transcript_verification')
         return {'status':'verified','name':record['voice']['name'],
-                'reference_sha256':record['voice']['reference_sha256']}
+                'reference_sha256':record['voice']['reference_sha256'],
+                **({'transcript_verification':verification} if verification=='consensus_determiner' else {})}
     return {'status':'palette_fallback','reason':record['reason']}
 
 
@@ -142,6 +147,25 @@ def verify(python, model, roles, takes, scratch):
     return checked
 
 
+def verified_transcript(evidence):
+    """Keep the audio's words if two independent checkers agree on one neutral substitution."""
+    reference=comparison_tokens(SCRIPT)
+    hearings=[comparison_tokens(check['text']) for check in evidence]
+    if reference in hearings:
+        return SCRIPT,'script'
+    if (len(hearings)!=2 or hearings[0]!=hearings[1]
+            or evidence[0]['observer_sha256']==evidence[1]['observer_sha256']):
+        return None
+    edits=residual_edits(reference,hearings[0])
+    if len(edits)!=1:
+        return None
+    edit,=edits
+    if (edit['operation']!='replace' or len(edit['expected'])!=1 or len(edit['observed'])!=1
+            or not set(edit['expected']+edit['observed'])<=DETERMINERS):
+        return None
+    return ' '.join(evidence[0]['text'].split()),'consensus_determiner'
+
+
 def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard=None):
     """Commit exact takes to job scratch while the caller owns the model lane."""
     designs = pending(job,only)
@@ -164,13 +188,14 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
             if row['status']=='verified':
                 voice = row['voice']
                 take = cache[role]/f'{row["take"]["seed"]}.wav'
+                verified=verified_transcript(row['observations'])
                 if (row['take']['wav_sha256']!=voice['reference_sha256'] or str(take)!=voice['reference']
-                        or voice['transcript']!=SCRIPT or not any(c['matched'] for c in row['observations'])):
+                        or verified!=(voice['transcript'],row.get('transcript_verification','script'))):
                     raise ValueError('Incomplete voice provenance')
                 read_take(take,row['take'])
                 used.add(voice['reference_sha256'])
-            elif row['status']!='palette_fallback':
-                raise ValueError('Unknown casting result')
+            elif row['status']!='palette_fallback' or row.get('transcript_review')!=TRANSCRIPT_REVIEW:
+                raise ValueError('Unknown or outdated casting result')
         except (FileNotFoundError, ValueError, TypeError, KeyError, wave.Error, EOFError):
             continue
         records[role]=row
@@ -207,13 +232,16 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
         for role,(receipt,path) in takes.items():
             evidence=observations.get(role,[])
             history[role].append({**receipt,'observations':evidence})
-            if not any(check['matched'] for check in evidence) or receipt['wav_sha256'] in used:
+            verified=verified_transcript(evidence)
+            if verified is None or receipt['wav_sha256'] in used:
                 continue
+            transcript,method=verified
             used.add(receipt['wav_sha256'])
             row={'role':role,'status':'verified','recipe_sha256':recipes[role],'take':receipt,
-                 'observations':evidence,'voice':{'origin':'book_actor','name':labels[role],
+                 'observations':evidence,'transcript_review':TRANSCRIPT_REVIEW,
+                 'transcript_verification':method,'voice':{'origin':'book_actor','name':labels[role],
                     'reference':str(path),'reference_sha256':receipt['wav_sha256'],
-                    'transcript':SCRIPT,'seconds':receipt['seconds']}}
+                    'transcript':transcript,'seconds':receipt['seconds']}}
             writejson(cache[role]/'verified.json',row)
             records[role]=row
             del designs[role]
@@ -221,6 +249,7 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
 
     for role in designs:
         row={'role':role,'status':'palette_fallback','recipe_sha256':recipes[role],
+             'transcript_review':TRANSCRIPT_REVIEW,
              'reason':'The designed reference could not be verified as distinct, complete speech.',
              'attempts':history[role]}
         writejson(cache[role]/'verified.json',row)
