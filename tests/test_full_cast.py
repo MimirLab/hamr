@@ -84,6 +84,78 @@ def test_dossiers_cite_descriptions_and_exchanges_without_conflating_conflicting
     assert ben['delivery']=={'whisper':1}
     assert {example['delivery'] for example in ben['examples']}=={None,'whisper'}
     assert ben['owned_source_turns']==2
+    assert ids['Ada'] not in cast['voice_allocation'].get('source_voice_fit',{})
+
+
+def test_reported_register_uses_the_speaker_and_documented_scope():
+    text = [
+        '“Call the guard!” exclaimed the girl, her voice loud and high-pitched enough to wake them.',
+        '“Stay,” said the President in a deep voice.',
+        '“Come back,” Ada said in her usual low-pitched voice.',
+        '“Wait,” Ada said in a high-pitched voice.',
+        '“I will,” Ben said, but Ada answered in a deep voice.',
+        '“Never,” Ben said, his voice was neither deep nor high-pitched.',
+        '“Perhaps in a deep voice,” Ben said.',
+        '“Not I,” Ben said in a deep voice.',
+    ]
+    hidden = text[-1].index(' in a deep voice')
+    blocks = [Block(str(i),value,{} if i!=7 else {'inline_semantics':[
+        {'kind':'hidden','source_start':hidden,'source_end':len(value),'source':value[hidden:]}]})
+              for i,value in enumerate(text)]
+    doc = Document('The gate','text','snapshot',blocks)
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    ids = {role['label']:role['id'] for role in cast['roles']}
+    fits = cast['voice_allocation']['source_voice_fit']
+    girl,president,ada,ben = (ids[name] for name in ('the girl','the President','Ada','Ben'))
+    assert fits[girl]['profile']=={'register':'high','presentation':'feminine'}
+    assert fits[president]['preferred']['register']=={'value':'low','scope':'reporting_clause'}
+    assert fits[ada]['preferred']['register']=={'value':'low','scope':'recurring_voice_description'}
+    assert fits[president]['profile']['register']==fits[ada]['profile']['register']=='low'
+    assert 'voice_fit_evidence' not in cast['dossiers'][ben]
+    for role in (girl,president,ada):
+        for row in cast['dossiers'][role]['voice_fit_evidence']:
+            anchor = row['source']
+            assert text[int(anchor['block'])][anchor['start']:anchor['end']]==anchor['text']
+    legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-41')
+    assert 'source_voice_fit' not in legacy['full_cast']['voice_allocation']
+    assert result['utterances']==legacy['utterances']
+
+
+def test_source_voice_fit_improves_cast_without_costing_dialogue_separation():
+    from audiobook.cast_allocator import assign
+
+    def dossier(neighbors, pitch=None):
+        return {'nearby_roles':[{'role':role,'nearby_dialogue_count':count} for role,count in neighbors.items()],
+                'voice_fit_evidence':[{'dimension':'register','value':pitch,'scope':'reporting_clause'}]
+                if pitch else []}
+
+    cards = {'a':{'register':'low'},'b':{'register':'high'},'c':{'register':'middle'}}
+    stats = {'first':dossier({'second':10},'high'), 'second':dossier({'first':10})}
+    roles = {role:{} for role in stats}
+    fit = assign(roles,stats,['a','b'],'narrator',profiles=cards)
+    assert roles=={'first':{'voice':'b'},'second':{'voice':'a'}}
+    assert not fit['shared_neighbor_voices']
+    roles = {'first':{},'second':{'voice':'b'},'third':{'voice':'a'}}
+    stats = {**stats,'third':dossier({})}
+    fit = assign(roles,stats,['a','b'],'narrator',profiles=cards)
+    assert roles['first']['voice']=='a' and roles['second']['voice']=='b'
+    assert not fit['shared_neighbor_voices']
+    assert fit['pinned']==['second','third']
+    fit = assign({'first':{},'second':{}},stats,['c'],'narrator',profiles=cards)
+    assert fit['source_voice_fit']['first']['palette_voice']=='c'
+
+
+def test_automatic_voice_profile_tracks_the_exact_packaged_reference(tmp_path,monkeypatch):
+    from audiobook import cast
+
+    actor = 'peggy-hill'
+    directory = tmp_path/actor
+    directory.mkdir()
+    (directory/'reference.wav').touch()
+    (directory/'voice.json').write_text(json.dumps({'reference_sha256':'replaced'}))
+    monkeypatch.setattr(cast,'ASSETS',tmp_path)
+    assert cast.palette_profiles(['cast:'+actor,'private-voice'])=={}
 
 
 def test_dossier_cli_uses_saved_complete_cast_and_links_only_selected_audio(tmp_path,capsys):

@@ -11,7 +11,60 @@ def shared_voices(voices, dossiers, fingerprints=None):
             and identities[role]==identities.get(row['role'])]
 
 
-def assign(roles, dossiers, palette, narrator):
+def source_preferences(dossier):
+    evidence = dossier.get('voice_fit_evidence',())
+    preferences = {}
+    for dimension in ('presentation','register'):
+        relevant = [row for row in evidence if row['dimension']==dimension]
+        stable = [row for row in relevant if row['scope']=='recurring_voice_description']
+        selected = stable or relevant
+        values = {row['value'] for row in selected}
+        if len(values)==1:
+            preferences[dimension] = {'value':next(iter(values)),'scope':selected[0]['scope']}
+    return preferences
+
+
+def improve_fit(voices, palette, pins, preferences, profiles, neighbors, *, unique):
+    """Improve audible fit without increasing weighted speaker collisions."""
+    def cost(role, voice):
+        profile = profiles.get(voice,{})
+        total = 0
+        for dimension, target in preferences.get(role,{}).items():
+            measured = profile.get(dimension)
+            distance = 0 if measured==target['value'] else 1 if measured in (None,'middle') else 2
+            importance = (6 if dimension=='presentation'
+                          else 2 if target['scope']=='recurring_voice_description' else 1)
+            total += importance*distance
+        return total
+
+    def collision_change(changes):
+        return sum(count*((choice==changes.get(other,voices[other]))-(voices[role]==voices[other]))
+                   for role,choice in changes.items() for other,count in neighbors[role].items()
+                   if other in voices and (other not in changes or role<other))
+
+    automatic = sorted(voices.keys()-pins.keys())
+    for role in sorted(preferences.keys()-pins.keys(),key=lambda item:(-len(preferences[item]),item)):
+        current = voices[role]
+        best = None
+        for voice in palette:
+            if cost(role,voice)>=cost(role,current):
+                continue
+            holders = [other for other,value in voices.items() if value==voice]
+            options = [{role:voice}] if not unique or not holders else []
+            if current in palette:
+                options.extend({role:voice,other:current} for other in automatic if other in holders)
+            for changes in options:
+                delta = sum(cost(other,value)-cost(other,voices[other]) for other,value in changes.items())
+                collision = collision_change(changes)
+                if delta<0 and collision<=0:
+                    score = (collision,delta,len(changes),voice,tuple(sorted(changes)))
+                    if best is None or score<best[0]:
+                        best = score,changes
+        if best:
+            voices.update(best[1])
+
+
+def assign(roles, dossiers, palette, narrator, *, profiles=None):
     speakers = sorted(identifier for identifier in roles if identifier!=narrator)
     pins = {role:roles[role]['voice'] for role in speakers if roles[role].get('voice') is not None}
     pending = set(speakers)-pins.keys()
@@ -24,7 +77,8 @@ def assign(roles, dossiers, palette, narrator):
     weight = {role:sum(edges.values()) for role,edges in neighbors.items()}
     usage = Counter(voices.values())
     unused = [voice for voice in palette if not usage[voice]]
-    if len(unused)>=len(pending):
+    unique = len(unused)>=len(pending)
+    if unique:
         voices.update(zip(sorted(pending),unused))
     else:
         while pending:
@@ -53,7 +107,18 @@ def assign(roles, dossiers, palette, narrator):
                 usage[best] += 1
                 voices[role] = best
 
+    preferences = ({role:values for role in speakers if (values:=source_preferences(dossiers.get(role,{})))}
+                   if profiles else {})
+    if preferences:
+        improve_fit(voices,palette,pins,preferences,profiles,neighbors,unique=unique)
+
     for role,voice in voices.items():
         roles[role]['voice'] = voice
-    return {'method':'dialogue_neighbors','pinned':sorted(pins),'palette':palette,
-            'shared_neighbor_voices':shared_voices(voices,dossiers)}
+    result = {'method':'dialogue_neighbors','pinned':sorted(pins),'palette':palette,
+              'shared_neighbor_voices':shared_voices(voices,dossiers)}
+    if preferences:
+        result['source_voice_fit'] = {
+            role:{'preferred':preferred,'palette_voice':voices[role],
+                  'profile':profiles.get(voices[role],{}),'pinned':role in pins}
+            for role,preferred in preferences.items()}
+    return result

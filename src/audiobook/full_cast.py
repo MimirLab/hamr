@@ -118,7 +118,7 @@ def export_assignments(job):
 
 
 class Analysis:
-    def __init__(self, document, config, *, identity=None, identity_revision=None):
+    def __init__(self, document, config, *, identity=None, identity_revision=None, source_voice_fit=False):
         if config is True:
             config = {}
         if not isinstance(config, dict):
@@ -127,6 +127,7 @@ class Analysis:
             raise Error('cast_source_changed', 'The cast file belongs to different source bytes.')
         self.document = document
         self.config = config
+        self.source_voice_fit = source_voice_fit
         self.roles = {NARRATOR:{'id':NARRATOR, 'label':'Narrator', 'voice':None}}
         self.roles.update({role['id']:dict(role) for role in document.metadata.get('authored_speakers', [])})
         self.manual = {}
@@ -420,11 +421,12 @@ class Analysis:
             yield from emitted
 
     def report(self, utterances):
+        from .cast import palette_profiles
         from .cast_allocator import assign
         from .cast_dossier import build
 
         dossiers = build(self.blocks, utterances, self.discovery['block_scenes'],
-                         self.discovery['quotation_fragments'])
+                         self.discovery['quotation_fragments'],fit_sources=self.source_voice_fit)
         receipt = self.config.get('analysis',{})
         scene_direction = None
         if ledger := receipt.get('dossier'):
@@ -443,7 +445,8 @@ class Analysis:
                     dossiers[role]['actor_proposal'] = proposal
             if scenes:=receipt.get('scenes'):
                 scene_direction = cast_scene.projected(self,utterances,scenes,biographies)
-        allocation = assign(self.roles,dossiers,self.palette,NARRATOR)
+        profiles = palette_profiles(self.palette) if any('voice_fit_evidence' in row for row in dossiers.values()) else None
+        allocation = assign(self.roles,dossiers,self.palette,NARRATOR,profiles=profiles)
         return {'schema_version':2, 'revision':REVISION,
                 **({'analysis':self.enhanced} if self.enhanced is not None else {}),
                 **({'evidence_retrieval':{field:retrieval[field] for field in ('profile','chapters')}}

@@ -85,6 +85,8 @@ A voice change regenerates that role's affected requests. Other checked recordin
 
 Set `palette` in the cast recipe to limit automatic choices for unassigned roles. If the palette is small, Hamr prioritizes distinct voices for characters whose dialogue occurs near each other. An empty palette lets remaining roles use the narrator’s voice. Hamr keeps explicit choices and reports nearby dialogue that shares a conditioning reference under `voice_allocation` in `hamr cast inspect JOB --json`.
 
+When Full Cast uses the built-in palette, direct descriptions of a speaker can help it find a closer match. A phrase such as “in her usual deep voice” carries more weight than a pitch change described for one line. Hamr shows the matching source passages in the dossier and the selected palette voice under `voice_allocation.source_voice_fit`.
+
 ### Review uncertain speakers locally
 
 ```sh

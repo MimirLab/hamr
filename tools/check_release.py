@@ -171,6 +171,14 @@ def audit(path, version):
                 or not isinstance(info.get('transcript'), str) or not info['transcript'].strip()
                 or hashlib.sha256(recording).hexdigest() != info.get('reference_sha256')):
             raise ReleaseError('Reference metadata is invalid or contains extra fields.')
+        if card := cast_document.get('palette_profiles',{}).get(entry['id']):
+            if (card.keys()-{'reference_sha256','register','presentation'}
+                    or card.get('reference_sha256')!=info['reference_sha256']
+                    or card.get('register') not in ('low','middle','high')
+                    or card.get('presentation') not in (None,'feminine','masculine')):
+                raise ReleaseError('Automatic cast profile has invalid evidence or references different audio.')
+    if set(cast_document.get('palette_profiles',{}))-{entry['id'] for entry in cast}:
+        raise ReleaseError('Automatic cast profile names an unknown character.')
     actual = {name for name in files if '/cast_assets/' in name}
     if actual != expected:
         raise ReleaseError('Character files differ from final references and metadata.')

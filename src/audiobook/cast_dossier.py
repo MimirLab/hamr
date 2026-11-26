@@ -18,6 +18,20 @@ TRAIT_GROUPS = {
     'register':{'low-pitched','deep','high-pitched'},
     'pace':{'measured','rapid'},
 }
+REPORT_OWNERS = ('explicit_reporting_clause','direct_attribution','first_person_viewpoint','self_introduction')
+PITCH = {'deep':'low','low-pitched':'low','high-pitched':'high'}
+PITCH_WORD = r'(?P<pitch>low-pitched|high-pitched|deep)'
+REPORT_TONE = re.compile(
+    rf'\s+(?:(?:said|asked|replied|continued|answered|exclaimed)\s+)?'
+    rf'(?:in|with)\s+an?\s+(?:very\s+)?{PITCH_WORD}\s+voice\b', re.I)
+POSSESSIVE_TONE = re.compile(
+    rf'\s*(?:(?:said|asked|replied|answered|exclaimed)\s*)?,\s*'
+    rf'(?:his|her|their)\s+voice\s+(?:was\s+)?'
+    rf'(?:(?:loud|soft|quiet|clear|firm|thin)\s+and\s+)?(?:very\s+)?{PITCH_WORD}\b'
+    rf'(?!\s+(?:and|but|or)\s+(?:low-pitched|high-pitched|deep)\b)', re.I)
+DESCRIBED_SUBJECT = re.compile(
+    r'(?:the|this|that)\s+(?:(?:young|old|little|elderly)\s+)?'
+    r'(?P<noun>girl|woman|lady|boy|man|gentleman)', re.I)
 
 
 def source_part(blocks, part):
@@ -56,7 +70,7 @@ def recurring_traits(blocks, fragments, effective_turns):
         turn = fragment.get('turn')
         if not part or speaker is None or effective_turns.get(turn)!= {speaker}:
             continue
-        if fragment.get('basis') not in ('explicit_reporting_clause','direct_attribution','first_person_viewpoint','self_introduction'):
+        if fragment.get('basis') not in REPORT_OWNERS:
             continue
         block = blocks.get(part['block'])
         if block is None:
@@ -72,7 +86,58 @@ def recurring_traits(blocks, fragments, effective_turns):
     return evidence
 
 
-def build(blocks, units, block_scenes, fragments):
+def voice_fit_evidence(blocks, fragments, owners, recurring):
+    from .dialogue_analysis import visible_source
+
+    evidence = defaultdict(list)
+    seen = set()
+    visible = {}
+
+    def add(role, dimension, value, scope, part):
+        identity = role,dimension,value,scope,part['block'],part['start'],part['end']
+        if identity not in seen and (source:=source_part(blocks,part)):
+            seen.add(identity)
+            evidence[role].append({'dimension':dimension,'value':value,'scope':scope,'source':source})
+
+    for fragment in fragments:
+        part = fragment.get('mention')
+        role = fragment.get('speaker')
+        if (not part or owners.get(fragment.get('turn'))!={role}
+                or fragment.get('basis') not in REPORT_OWNERS):
+            continue
+        block = blocks.get(part['block'])
+        if block is None:
+            continue
+        if block.id not in visible:
+            visible[block.id] = visible_source(block)
+        text = visible[block.id]
+        start,end = part['start'],part['end']
+        # A projected or hidden label cannot supply an authored voice clue.
+        label = text[start:end]
+        if label != block.source[start:end]:
+            continue
+        if subject := DESCRIBED_SUBJECT.fullmatch(label):
+            noun = subject['noun'].casefold()
+            value = 'feminine' if noun in ('girl','woman','lady') else 'masculine'
+            add(role,'presentation',value,'reported_subject',part)
+        match = REPORT_TONE.match(text,end,end+100) or POSSESSIVE_TONE.match(text,end,end+100)
+        if match and text[start:match.end()]==block.source[start:match.end()]:
+            add(role,'register',PITCH[match['pitch'].casefold()],'reporting_clause',{**part,'end':match.end()})
+
+    for role,rows in recurring.items():
+        for row in rows:
+            part = row['source']
+            block = blocks[part['block']]
+            text = visible.get(block.id)
+            if text is None or text[part['start']:part['end']]!=part['text']:
+                continue
+            for trait in row['traits']:
+                if trait in PITCH:
+                    add(role,'register',PITCH[trait],row['scope'],part)
+    return evidence
+
+
+def build(blocks, units, block_scenes, fragments, *, fit_sources=False):
     """Collect bounded examples alongside whole-book counts of planned speech."""
     positions = defaultdict(list)
     dialogue_positions = []
@@ -113,6 +178,7 @@ def build(blocks, units, block_scenes, fragments):
         if pair not in exchanges:
             exchanges[pair] = (left,right)
     traits = recurring_traits(blocks,fragments,owners)
+    fit_evidence = voice_fit_evidence(blocks,fragments,owners,traits) if fit_sources else {}
     results = {}
     for role,indices in positions.items():
         samples = [units[index] for index in indices]
@@ -145,6 +211,8 @@ def build(blocks, units, block_scenes, fragments):
                          'delivery':dict(directions),'chapters':list(by_chapter[role].values()),
                          'nearby_roles':neighbors,'examples':examples,
                          'voice_descriptions':traits[role],'contrasting_descriptions':conflicts}
+        if clues := fit_evidence.get(role):
+            results[role]['voice_fit_evidence'] = clues
     return results
 
 
