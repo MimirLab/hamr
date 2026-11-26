@@ -25,6 +25,18 @@ EVIDENCE_COMMENT = re.compile(
     r"\b(?:in|within) the (?:provided|given|supplied|selected) "
     r"(?:evidence|source text|passages?|excerpts?)\b",
     re.I)
+VIEWPOINT_TRAIT = re.compile(
+    r'^\s*I\s+(?:am|was|have|had|looked|sounded|spoke|speak)\b|'
+    r'\bmy\s+(?:(?:[a-z]+[- ]+){0,2})(?:hands?|skin|flesh|bones?|torso|'
+    r'face|body|arms?|legs?|voice|throat|accent|lisp|stammer|hair|teeth|eyes|chest|feet)\b',re.I)
+REPORT_TAIL = re.compile(r'^\W*(?:(?:on|to|at)\s+(?:the|my|his|her)\s+(?:left|right)|\w+ly)?\W*$',re.I)
+COMPARISON_RELATIVE = re.compile(
+    r'\b(?:remind(?:s|ed)?(?:\s+\w+){1,8}\s+of|resembl(?:e|es|ed)|'
+    r'(?:looks?|looked|sounds?|sounded)\s+like)\s+[^.!?;]{1,160}?,\s+(?:who|whose|which)\b',re.I)
+COMPARISON_CLAIM = re.compile(
+    r'\b(?:remind(?:s|ed)?|resembl(?:e|es|ed)|compar(?:e|es|ed)|'
+    r'(?:looks?|looked|sounds?|sounded)\s+like|similar to)\b',re.I)
+CONTINUING_SUBJECT = re.compile(r'^\W*(?:she|he|they|the (?:woman|man|lady|boy|girl))\b',re.I)
 BASIS = ('narrator_assertion','self_report','third_party_report','observed_behavior','inference')
 STANCE = ('asserted','claimed','denied','hypothetical','inferred')
 VALIDITY = {
@@ -98,6 +110,9 @@ def evidence_state(packet, evidence):
             excerpts[slot]['narrated_subject'] = {'character':labels[link['role']],
                 'words':source[link['start']:link['end']],
                 'scope':'The directly attributed self-introduction in the next paragraph identifies this subject.'}
+        elif 'named_description' in row:
+            excerpts[slot]['narrated_subject'] = {'character':labels[packet['role']],
+                'words':source,'scope':'The narrator expressly describes this named character.'}
         elif row.get('unresolved_narrated_subject'):
             excerpts[slot]['character_link'] = ('Adjacent narration. Its subject is unresolved. A nearby '
                 'self-introduction alone gives no evidence that this describes that speaker.')
@@ -206,6 +221,68 @@ def knowledge_supported(claim, proof):
     return any(affirmative(line,KNOWS) or affirmative(line,ACCESS) for line in proof)
 
 
+def witness_narration(row, start, end, spans):
+    pieces = []
+    cursor = start
+    source = row['source']['text']
+    for span in sorted(spans,key=lambda item:item['start']):
+        if span['start']>=end or span['end']<=start:
+            continue
+        if span['start']>cursor:
+            pieces.append(source[cursor:span['start']])
+        cursor = max(cursor,span['end'])
+    pieces.append(source[cursor:end])
+    return ' '.join(pieces)
+
+
+def borrowed_comparison(row, start, text, named, statement):
+    if COMPARISON_CLAIM.search(statement):
+        return False
+    if COMPARISON_RELATIVE.search(text):
+        return True
+    if not named and CONTINUING_SUBJECT.match(text):
+        previous = list(sentence_spans(row['source']['text'][:start]))
+        return bool(previous and COMPARISON_RELATIVE.search(previous[-1]['text']))
+    return False
+
+
+def witness_supports_actor(claim, proof, evidence):
+    """Check the owner and basis of the exact lines selected by the reviewer."""
+    basis = claim['basis']
+    if basis=='inference':
+        return True
+    foreign, owned, narrative = False, False, False
+    first_person, third_party = False, False
+    role = claim['role']
+    for part in proof:
+        row = evidence[part['evidence']]
+        start,end = part['start'],part['end']
+        speech = [mark for mark in row['speech'] if mark['start']<end and start<mark['end']]
+        viewpoint = row.get('viewpoint',{}).get('speaker')
+        text = witness_narration(row,start,end,[*speech,*row.get('reporting',())])
+        direct = {mark['speaker'] for mark in speech if mark['basis'] in DIRECT and mark['speaker']}
+        first_person |= role in direct or (viewpoint==role and bool(FIRST_PERSON.search(text)))
+        third_party |= bool(direct-{role,'narrator'})
+        narrative |= bool(text.strip()) and not REPORT_TAIL.fullmatch(text)
+        named = any(mark['role']==role and start<=mark['start']<mark['end']<=end for mark in row['mentions'])
+        if (basis in ('narrator_assertion','observed_behavior')
+                and borrowed_comparison(row,start,text,named,claim.get('statement',''))):
+            foreign = True
+            continue
+        if (claim['facet'] in ('embodiment','speech_behavior','social_formation')
+                and not named and viewpoint is not None and viewpoint!=role and VIEWPOINT_TRAIT.search(text)):
+            foreign = True
+            continue
+        owned |= named or role in direct
+    if basis=='self_report':
+        return first_person
+    if basis=='third_party_report':
+        return third_party
+    if basis=='narrator_assertion' and claim['scope'] in ('identity','recurring_habit') and not narrative:
+        return False
+    return not foreign or owned
+
+
 def review(acquire, packet, evidence, claims):
     state,slots,_ = evidence_state(packet,evidence)
     to_slot = {row['id']:slot for slot,row in slots.items()}
@@ -216,6 +293,7 @@ def review(acquire, packet, evidence, claims):
     witnesses = {}
     observed = None
     if eligible:
+        by_id = {row['id']:row for row in evidence}
         lines = {}
         line_text = {}
         by_evidence = defaultdict(list)
@@ -263,6 +341,9 @@ def review(acquire, packet, evidence, claims):
             if verdict=='supported' and not knowledge_supported(
                 row,(line_text[line] for line in value['witnesses'])
             ):
+                verdict = 'ambiguous'
+            if (verdict=='supported' and packet.get('named_subject_witnesses')
+                    and not witness_supports_actor({**row,'scope':scope},witnesses[row['id']],by_id)):
                 verdict = 'ambiguous'
             verdicts[row['id']] = verdict
     return verdicts,validity,witnesses,observed
@@ -347,12 +428,33 @@ def linked_portrayals(packet,dossier):
             dossier['evidence'].update(support)
 
 
+def named_portrayals(packet,dossier):
+    for row in packet['evidence']:
+        if not (fact:=row.get('named_description')):
+            continue
+        name = packet['labels'][packet['role']]
+        voice = fact['dimension']=='register'
+        words = ' '.join(fact['description'].split())
+        portrait = f'having {words}' if voice else words
+        claim = {'role':packet['role'],'facet':'speech_behavior' if voice else 'embodiment',
+                 'scope':'recurring_habit' if voice else 'identity',
+                 'basis':'narrator_assertion','stance':'asserted',
+                 'statement':f'The narrator describes {name} as {portrait}.',
+                 'support':[row['id']],'related_role':None,
+                 'source_observation':{fact['dimension']:fact['value']}}
+        identifier = key(claim)[:24]
+        dossier['claims'][identifier] = {**claim,'id':identifier,
+            'witnesses':[{'evidence':row['id'],'start':0,'end':len(row['source']['text'])}]}
+        dossier['evidence'][row['id']] = row
+
+
 def accepted(packets, ledger):
     """Replay only judgments whose exact packet, stance and proof still match the source."""
     results = defaultdict(lambda:{'claims':{},'evidence':{},'review':{},'unresolved':[]})
     for packet in packets:
         dossier = results[packet['role']]
         linked_portrayals(packet,dossier)
+        named_portrayals(packet,dossier)
         entry = ledger['packets'].get(packet['id'])
         if not entry:
             dossier['unresolved'].append({'packet':packet['id'],'reason':'evidence_changed'})
@@ -379,6 +481,9 @@ def accepted(packets, ledger):
                         or ledger['revision']==REVISION and verdict=='supported' and not proof
                         or any(not valid_witness(part,claim['support'],evidence) for part in proof)):
                     raise Error('cast_analysis_receipt','A saved character judgment lacks its exact source lines.')
+                if (verdict=='supported' and packet.get('named_subject_witnesses')
+                        and not witness_supports_actor({**claim,'scope':scope},proof,evidence)):
+                    verdict = 'ambiguous'
                 if verdict in ('supported','ambiguous','contradicted'):
                     dossier['evidence'].update((item,evidence[item]) for item in claim['support'])
                 if verdict=='supported':

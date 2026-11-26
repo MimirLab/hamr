@@ -148,6 +148,145 @@ def test_title_only_witness_stays_in_its_scene_and_respects_pinned_roles():
     assert any(r['id']==dawn_captain and r['voice']=='cast:hal-9000' for r in pinned['full_cast']['roles'])
 
 
+def test_named_narration_feeds_both_palette_and_small_context_dossiers():
+    from audiobook.cast_actor import fixed_properties, project
+    from audiobook.cast_claims import accepted
+    from audiobook.cast_evidence import packets
+    from audiobook.cast_persona import biographies
+    from audiobook.full_cast import Analysis
+
+    lines = [
+        'Captain Vale was an enormous, matronly woman, whose dress appeared to be stitched by hand.',
+        'Captain Vale usually spoke in a low-pitched, husky voice.',
+        '“Carry on,” said Captain Vale.',
+        '“Wait,” said Vale.',
+        '“Back to the pier,” said Captain Vale.',
+        '“Look at the charts,” said Vale.',
+        '“There we are,” said Captain Vale.',
+    ]
+    doc = Document('Sea trial','text','edition',[Block(str(i),value,{}) for i,value in enumerate(lines)])
+    analysis = Analysis(doc,{})
+    role = next(row['id'] for row in analysis.roles.values() if row['label']=='Captain Vale')
+    evidence = analysis.named_descriptions[role]
+    assert [(row['dimension'],row['value']) for row in evidence]==[('presentation','feminine'),('register','low')]
+    assert [row['source']['text'] for row in evidence]==[
+        'Captain Vale was an enormous, matronly woman','Captain Vale usually spoke in a low-pitched, husky voice']
+    cast = plan(doc,{'full_cast':{}})['full_cast']
+    fit = cast['voice_allocation']['source_voice_fit'][role]
+    assert fit['profile']['presentation']=='feminine'
+    assert fit['preferred']['register']=={'value':'low','scope':'named_narration'}
+    assert 'source_voice_fit' not in plan(doc,{'full_cast':{}},rule_revision='faithful-43')['full_cast']['voice_allocation']
+    old = list(packets(analysis,2048,role_evidence_revision=2))
+    new = list(packets(analysis,2048,role_evidence_revision=3))
+    assert not any('named_description' in row for packet in old for row in packet['evidence'])
+    ledger = {'packets':{},'personas':{}}
+    results = accepted(new,ledger)
+    claims = results[role]['claims']
+    expected = {'The narrator describes Captain Vale as an enormous, matronly woman.',
+                'The narrator describes Captain Vale as having a low-pitched, husky voice.'}
+    assert {row['statement'] for row in claims.values()}==expected
+    assert all(row['basis']=='narrator_assertion' and row['witnesses'][0]['start']==0 for row in claims.values())
+    bio = dict(biographies(results,ledger))[role]
+    facts,_ = project(analysis.roles[role],bio)
+    pitch = fixed_properties(facts)['pitch']
+    assert pitch['value']=='low' and len(pitch['sources'])==1
+
+
+def test_descriptions_exclude_quotes_hidden_text_temporary_voices_and_ambiguous_subjects():
+    from audiobook.full_cast import Analysis
+
+    cases = [
+        '“Rhea was a large woman,” said Ben.',
+        'Rhea was a woman in the play.',
+        'Rhea had a deep voice that morning.',
+        'Rhea had a deep voice for a moment.',
+        'Rhea appeared to be a young girl.',
+        'Rhea was an enormous woman, or so we thought.',
+        'Rhea was a tall woman.',
+    ]
+    blocks = [Block(str(i),text,{} if i<len(cases)-1 else {'inline_semantics':[
+        {'kind':'hidden','source_start':0,'source_end':len(text),'source':text}]}) for i,text in enumerate(cases)]
+    blocks.append(Block('report','“Stay,” said Rhea.',{}))
+    doc = Document('Sea trial','text','edition',blocks)
+    assert not Analysis(doc,{}).named_descriptions
+    doc.blocks.append(Block('true','Rhea was a tall woman.',{}))
+    assert Analysis(doc,{}).named_descriptions
+    config = {'roles':{'one':{'label':'Rhea'},'two':{'label':'Rhea'}}}
+    assert not Analysis(doc,config).named_descriptions
+
+
+def test_named_portrayals_keep_narrator_anatomy_out_of_other_roles():
+    from audiobook.cast_claims import accepted, witness_supports_actor
+    from audiobook.cast_evidence import scan
+    from audiobook.core import key
+    from audiobook.full_cast import Analysis
+
+    blocks = [
+        Block('body','My hands were skin and bone. A deep scar ran across my torso.',{}),
+        Block('named','Captain Scar watched the sea.',{}),
+        Block('line1','“Up the gangplank,” said Captain Scar.',{}),
+        Block('line2','“Carry on,” said Scar.',{}),
+    ]
+    a = Analysis(Document('Sea trial','text','edition',blocks),{})
+    role = next(r['id'] for r in a.roles.values() if r['label']=='Captain Scar')
+    old,_ = scan(a)
+    new,_ = scan(a,exact_named_subjects=True)
+    before = next(row for row,_ in old[role].values() if row['source']['block']=='body')
+    newer = next(row for row,_ in new[role].values() if row['source']['block']=='body')
+    assert before['mentions'] and not newer['mentions']  # It remains nearby context.
+    witness = {**newer,'viewpoint':{'speaker':'jim'}}
+    part = {'evidence':witness['id'],'start':0,'end':len(witness['source']['text'])}
+    claim = {'role':role,'basis':'narrator_assertion','facet':'embodiment','stance':'asserted',
+             'scope':'identity','statement':'Captain Scar has a scar across her torso.',
+             'support':[witness['id']],'related_role':None}
+    identifier = key(claim)[:24]
+    full = {**claim,'id':identifier}
+    ledger = {'revision':3,'packets':{'packet':{'windows':{'one':{
+        'evidence':[witness['id']], 'claims':[full], 'verdicts':{identifier:'supported'},
+        'witnesses':{identifier:[part]}}}}}}
+    packet = {'id':'packet','role':role,'evidence':[witness],'named_subject_witnesses':True}
+    dossier = accepted([packet],ledger)[role]
+    assert not dossier['claims'] and dossier['unresolved'][0]['reason']=='ambiguous'
+    assert witness_supports_actor({**claim,'role':'jim'},[part],{witness['id']:witness})
+
+
+def test_stable_narrator_claim_must_cite_narration_in_its_exact_witness():
+    from audiobook.cast_claims import witness_supports_actor
+
+    text = 'Captain Scar was a woman. “Captain Scar is a ghost,” said the one on the left.'
+    quote_start,quote_end = text.index('“'),text.index('”')+1
+    tag = text.index('said')
+    row = {'source':{'text':text},'mentions':[],
+           'speech':[{'start':quote_start,'end':quote_end,'basis':'explicit_reporting_clause','speaker':'ben'}],
+           'reporting':[{'start':tag,'end':tag+len('said the one')}]}
+    evidence = {'line':row}
+    claim = {'role':'captain','basis':'narrator_assertion','facet':'social_formation','scope':'identity'}
+    quoted = {'evidence':'line','start':quote_start,'end':len(text)}
+    assert not witness_supports_actor(claim,[quoted],evidence)
+    assert witness_supports_actor({**claim,'basis':'third_party_report'},[quoted],evidence)
+    assert not witness_supports_actor({**claim,'basis':'self_report'},[quoted],evidence)
+    plain = {'evidence':'line','start':0,'end':quote_start}
+    assert witness_supports_actor(claim,[plain],evidence)
+
+
+def test_compared_character_keeps_her_own_biography():
+    from audiobook.cast_claims import witness_spans, witness_supports_actor
+
+    text = ('Captain Vale reminded me very much of an old teacher, who had captained the cricket team. '
+            'She had never won the title. Captain Vale had trained at sea.')
+    named = [{'role':'captain','start':0,'end':len('Captain Vale')},
+             {'role':'captain','start':text.rindex('Captain Vale'),'end':text.rindex('Captain Vale')+len('Captain Vale')}]
+    row = {'source':{'text':text},'speech':[],'mentions':named}
+    evidence = {'narration':row}
+    relation,continuation,stated = [{'evidence':'narration','start':start,'end':end}
+                                     for start,end in witness_spans(row)]
+    claim = {'role':'captain','basis':'narrator_assertion','facet':'social_formation','scope':'identity'}
+    assert not witness_supports_actor({**claim,'statement':'She captained the cricket team.'},[relation],evidence)
+    assert not witness_supports_actor({**claim,'statement':'She had never won the title.'},[continuation],evidence)
+    assert witness_supports_actor({**claim,'statement':'She reminded the narrator of his old teacher.'},[relation],evidence)
+    assert witness_supports_actor({**claim,'statement':'She had trained at sea.'},[stated],evidence)
+
+
 def test_reported_register_uses_the_speaker_and_documented_scope():
     text = [
         '“Call the guard!” exclaimed the girl, her voice loud and high-pitched enough to wake them.',

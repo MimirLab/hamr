@@ -2,6 +2,9 @@
 from collections import Counter
 
 
+BASELINE = {'recurring_voice_description','named_narration'}
+
+
 def shared_voices(voices, dossiers, fingerprints=None):
     identities = voices if fingerprints is None else fingerprints
     return [{'roles':[role,row['role']], 'voices':[voices[role],voices[row['role']]],
@@ -16,7 +19,7 @@ def source_preferences(dossier):
     preferences = {}
     for dimension in ('presentation','register'):
         relevant = [row for row in evidence if row['dimension']==dimension]
-        stable = [row for row in relevant if row['scope']=='recurring_voice_description']
+        stable = [row for row in relevant if row['scope'] in BASELINE]
         selected = stable or relevant
         values = {row['value'] for row in selected}
         if len(values)==1:
@@ -33,7 +36,7 @@ def improve_fit(voices, palette, pins, preferences, profiles, neighbors, *, uniq
             measured = profile.get(dimension)
             distance = 0 if measured==target['value'] else 1 if measured in (None,'middle') else 2
             importance = (6 if dimension=='presentation'
-                          else 2 if target['scope']=='recurring_voice_description' else 1)
+                          else 2 if target['scope'] in BASELINE else 1)
             total += importance*distance
         return total
 

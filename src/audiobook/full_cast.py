@@ -1,6 +1,7 @@
 """Source-owned characters and request boundaries for a book's cast."""
 
 import re
+from functools import cached_property
 
 from .core import Error, digest, key, loadjson
 from .source_projection import SpanProjection
@@ -118,7 +119,7 @@ def export_assignments(job):
 
 
 class Analysis:
-    def __init__(self, document, config, *, identity=None, identity_revision=None, source_voice_fit=False):
+    def __init__(self, document, config, *, identity=None, identity_revision=None, source_voice_fit=0):
         if config is True:
             config = {}
         if not isinstance(config, dict):
@@ -424,6 +425,12 @@ class Analysis:
                 raise Error('cast_coverage', 'Cast projection did not preserve every prepared word.')
             yield from emitted
 
+    @cached_property
+    def named_descriptions(self):
+        from .cast_descriptions import named_descriptions
+
+        return named_descriptions(self)
+
     def report(self, utterances):
         from .cast import palette_profiles
         from .cast_allocator import assign
@@ -431,6 +438,10 @@ class Analysis:
 
         dossiers = build(self.blocks, utterances, self.discovery['block_scenes'],
                          self.discovery['quotation_fragments'],fit_sources=self.source_voice_fit)
+        if self.source_voice_fit>=2:
+            for role,descriptions in self.named_descriptions.items():
+                if role in dossiers:
+                    dossiers[role].setdefault('voice_fit_evidence',[]).extend(descriptions)
         receipt = self.config.get('analysis',{})
         scene_direction = None
         if ledger := receipt.get('dossier'):

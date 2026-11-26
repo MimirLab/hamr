@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 2
+ROLE_EVIDENCE_REVISION = 3
 FORMATION_CONTEXT = re.compile(
     r'\b(?:born|grew up|years? old|older than|younger than|learning English|'
     r'learned to (?:speak|read)|came from|brought up|raised)\b', re.I)
@@ -80,7 +80,7 @@ def literal_ranges(block):
         start = max(start,last)
 
 
-def scan(analysis, whole_edition=False, *, viewpoint_evidence=False):
+def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False):
     from .full_cast import NARRATOR, authored_ownership
 
     roles = analysis.roles
@@ -92,6 +92,12 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False):
                 by_name[name.casefold()].add(role)
     names = sorted(by_name,key=lambda name:(-len(name),name))
     pattern = re.compile(r'(?<!\w)(?:'+'|'.join(map(re.escape,names))+r')(?!\w)',re.I) if names else None
+    proper = set()
+    if exact_named_subjects:
+        from .dialogue_identity import person_name
+
+        proper = {name.casefold() for row in roles.values() for name in (row['label'],*row.get('aliases',()))
+                  if person_name(name) and len(name.split())==1}
     if not whole_edition and not pattern and not analysis.manual and not analysis.document.metadata.get('authored_speakers'):
         return {}, []
 
@@ -116,6 +122,7 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False):
                     for span in authored_ownership(original,block.locator)]
         spans = [*quotes.get(block.id,()),*discovery['spans'].get(block.id,()),
                  *analysis.known_attribution(block),*authored,*analysis.manual.get(block.id,())]
+        reporting = [row for row in spans if row['basis']=='reporting_clause'] if exact_named_subjects else []
         # Use the same precedence as the spoken projection. Narrator reporting
         # clauses may overlap unknown quotation ranges but cannot turn them into facts.
         edges = sorted({value for row in spans for value in (row['start'],row['end'])})
@@ -140,12 +147,17 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False):
                         for mark in speech if mark['start']<end and start<mark['end']]
             mentions = []
             for match in pattern.finditer(part['text']) if pattern else ():
+                if match[0].islower() and match[0].casefold() in proper:
+                    continue
                 eligible = [role for role in by_name.get(match[0].casefold(),())
                             if roles[role].get('scope_scene') in (None,scene)]
                 if len(eligible)==1:
                     mentions.append({'role':eligible[0],'start':match.start(),'end':match.end()})
             row = {'source':part,'chapter':block.locator.get('chapter_id') or block.chapter,
                    'scene':scene,'mentions':mentions,'speech':markings}
+            if reporting:
+                row['reporting'] = [{'start':max(mark['start'],start)-start,'end':min(mark['end'],end)-start}
+                                    for mark in reporting if mark['start']<end and start<mark['end']]
             if viewpoint:
                 row['viewpoint'] = {'speaker':viewpoint['speaker'],'source':viewpoint['evidence'][0]['source']}
             row['id'] = key(row)[:24]
@@ -153,10 +165,13 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False):
             if whole_edition:
                 corpus.append(row)
             named = {mark['role'] for mark in mentions}
+            narrated_names = {mark['role'] for mark in mentions if not any(
+                span['start']<mark['end'] and mark['start']<span['end'] for span in markings)
+            } if exact_named_subjects else named
             owned = {mark['speaker'] for mark in markings if mark['speaker'] in roles}-{NARRATOR}
             direct = {mark['speaker'] for mark in markings if mark['basis'] in DIRECT}&owned
             for role in named|owned:
-                index[role][row['id']] = (row,3 if role in direct else 2 if role in named else 1)
+                index[role][row['id']] = (row,3 if role in direct else 2 if role in narrated_names else 1)
             targets.update(named|direct)
         if previous and windows and previous[-1]['scene']==scene:
             # Keep neighboring narration available as context when the author
@@ -252,9 +267,11 @@ def narrated_introduction(analysis,role,prior,anchor):
     return link
 
 
-def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False):
+def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False, prefer_owned=False):
     """Mix early, late, relevant and nearby evidence across the actual edition."""
     anchors = [index for index,(_,weight) in enumerate(rows) if weight]
+    if prefer_owned:
+        anchors = [index for index in anchors if rows[index][1]>=2] or anchors
     seen = set()
     if not anchors:
         return []
@@ -278,19 +295,41 @@ def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False)
     return [rows[index][0] for index in sorted(chosen)]
 
 
+def named_windows(analysis, role, group):
+    """Retain compact exact descriptions even in a crowded retrieval window."""
+    dimensions = {'formation':{'presentation'},'voice_and_phases':{'register'},
+                  'character':{'presentation','register'}}
+    chosen = set()
+    for clue in analysis.named_descriptions.get(role,()):
+        dimension,value = clue['dimension'],clue['value']
+        if dimension not in dimensions.get(group,()) or (dimension,value) in chosen:
+            continue
+        chosen.add((dimension,value))
+        source = clue['source']
+        block = analysis.blocks[source['block']]
+        row = {'source':source,'chapter':block.locator.get('chapter_id') or block.chapter,
+               'scene':analysis.discovery['block_scenes'][block.id],'speech':[],
+               'mentions':[{'role':role,'start':0,'end':len(source['text'])}],
+               'named_description':{field:clue[field] for field in ('dimension','value','description')}}
+        yield {**row,'id':key(row)[:24]}
+
+
 def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
     labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
     # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
+    named_subjects = role_evidence_revision>=3
     attached,corpus = scan(analysis, bool(semantic),
-                           viewpoint_evidence=bool(semantic and semantic.get('revision',0)>=3))
+                           viewpoint_evidence=named_subjects or bool(semantic and semantic.get('revision',0)>=3),
+                           exact_named_subjects=named_subjects)
     catalog = {occurrence_id(row):row for row in corpus}
     if semantic:
         from .cast_embeddings import match_ranks
         ranked = match_ranks(analysis,semantic)
     else:
         ranked = {}
-    role_ids = attached.keys() | ranked.keys()
+    descriptions = analysis.named_descriptions if role_evidence_revision>=3 else {}
+    role_ids = attached.keys() | ranked.keys() | descriptions.keys()
     for role in sorted(role_ids):
         entries = attached.get(role,{})
         rows = sorted(entries.values(),key=lambda entry:(analysis.block_order[entry[0]['source']['block']],
@@ -308,7 +347,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             introduction = None
         for group,(wanted,cue,prompt) in groups.items():
             context_index = introduction if group in ('formation','character') else None
-            evidence = retrieve(rows,cue,count,context_index=context_index,link_anchor=bool(link))
+            evidence = retrieve(rows,cue,count,context_index=context_index,link_anchor=bool(link),
+                                prefer_owned=named_subjects and group in ('formation','voice_and_phases'))
             existing = {row['id'] for row in evidence}
             for hit in ranked.get(role,{}).get(group,()):
                 row = catalog.get(hit['id'])
@@ -329,10 +369,15 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 note = {'narrated_introduction':link} if link else {'unresolved_narrated_subject':True}
                 marked = {**rows[context_index][0],**note,'id':key([selected,link or note])[:24]}
                 evidence = [marked if row['id']==selected else row for row in evidence]
+            if role in descriptions:
+                evidence.extend(named_windows(analysis,role,group))
+                evidence.sort(key=lambda row:(analysis.block_order[row['source']['block']],row['source']['start']))
             if evidence:
                 seen = {mark['role'] for row in evidence for mark in row['mentions']}
                 seen.update(mark['speaker'] for row in evidence for mark in row['speech'])
                 seen.update(row['viewpoint']['speaker'] for row in evidence if 'viewpoint' in row)
                 labels = {item:labels_by_role[item] for item in sorted((seen|{role})&labels_by_role.keys())}
-                yield {'id':key([role,group,wanted,prompt,evidence,labels])[:24],'role':role,
-                       'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,'labels':labels}
+                boundary = {'named_subject_witnesses':True} if named_subjects else {}
+                yield {'id':key([role,group,wanted,prompt,evidence,labels,*([boundary] if boundary else [])])[:24],'role':role,
+                       'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
+                       'labels':labels,**boundary}

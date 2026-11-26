@@ -233,6 +233,13 @@ def project(role, biography, revision=REVISION):
     scene = [{'claim':identifier,**{name:row[name] for name in ('statement','scope','observed_at')}}
              for identifier,row in changes.items()]
     if revision>=4:
+        narrated_register = {identifier:claims[identifier]['source_observation']['register']
+            for identifier,row in durable.items()
+            if row['facet']=='speech_behavior' and row['stance']=='asserted'
+            and row['basis']=='narrator_assertion'
+            and claims[identifier].get('source_observation',{}).get('register') in ('low','high')}
+        if narrated_register:
+            result['narrated_register'] = narrated_register
         result['vocal_range'] = [
             {'claim':identifier,'scope':row['scope'],'statement':row['statement']}
             for identifier,row in changes.items() if row['facet']=='speech_behavior'
@@ -274,11 +281,15 @@ def fixed_properties(projection):
     fixed = {}
     for property_name,choices in DESCRIBED.items():
         matches = defaultdict(list)
+        if property_name=='pitch' and not edition:
+            for identifier,value in projection.get('narrated_register',{}).items():
+                matches[value].append(identifier)
         for value,pattern in choices.items():
             for identifier,text in sources.items():
                 if (match := re.search(pattern,text,re.I)) and not NEGATED.search(
                         text[max(0,match.start()-28):match.start()]):
-                    matches[value].append(identifier)
+                    if identifier not in matches[value]:
+                        matches[value].append(identifier)
         if len(matches)==1:
             value,claims = next(iter(matches.items()))
             fixed[property_name] = {'value':value,'sources':claims}
