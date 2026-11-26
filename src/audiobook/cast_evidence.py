@@ -8,6 +8,10 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
+ROLE_EVIDENCE_REVISION = 1
+FORMATION_CONTEXT = re.compile(
+    r'\b(?:born|grew up|years? old|older than|younger than|learning English|'
+    r'learned to (?:speak|read)|came from|brought up|raised)\b', re.I)
 DIRECT = {'explicit_reporting_clause', 'direct_attribution', 'first_person_viewpoint', 'self_introduction', 'manual',
           'authored', 'tei_speech', 'epub_speech', 'docx_speech', 'html_speech'}
 QUESTIONS = {
@@ -158,7 +162,22 @@ def occurrence_id(row):
     return key([source[field] for field in ('block','start','end','sha256')])
 
 
-def retrieve(rows, cue_pattern, count):
+def introductory_context(rows,role,block_order):
+    """Keep identity evidence next to the first strongly owned introduction."""
+    for index,(row,_) in enumerate(rows):
+        if not any(mark['speaker']==role and mark['basis']=='self_introduction' for mark in row['speech']):
+            continue
+        if index:
+            prior,weight = rows[index-1]
+            if (not weight and row['scene']==prior['scene']
+                    and block_order[row['source']['block']]-block_order[prior['source']['block']]==1
+                    and FORMATION_CONTEXT.search(prior['source']['text'])):
+                return index-1
+        break
+    return None
+
+
+def retrieve(rows, cue_pattern, count, *, context_index=None):
     """Mix early, late, relevant and nearby evidence across the actual edition."""
     anchors = [index for index,(_,weight) in enumerate(rows) if weight]
     seen = set()
@@ -167,6 +186,8 @@ def retrieve(rows, cue_pattern, count):
     chosen = [anchors[0]]
     if anchors[-1]!=anchors[0]:
         chosen.append(anchors[-1])
+    if context_index is not None:
+        chosen.append(context_index)
     for index in chosen:
         seen.add((rows[index][0]['chapter'],rows[index][0]['scene']))
     cue = re.compile(cue_pattern,re.I) if cue_pattern else None
@@ -180,7 +201,7 @@ def retrieve(rows, cue_pattern, count):
     return [rows[index][0] for index in sorted(chosen)]
 
 
-def packets(analysis, context, semantic=None):
+def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
     labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
     # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
@@ -202,8 +223,10 @@ def packets(analysis, context, semantic=None):
         count = min(8,max(4,context//960))
         groups = QUESTIONS if role in ranked or len(rows)>min(5,count) else {'character':(facets,None,
             'What does the evidence establish about this person, their voice or their behavior with others?')}
+        introduction = (introductory_context(rows,role,analysis.block_order)
+                        if role_evidence_revision>=1 else None)
         for group,(wanted,cue,prompt) in groups.items():
-            evidence = retrieve(rows,cue,count)
+            evidence = retrieve(rows,cue,count,context_index=introduction if group in ('formation','character') else None)
             existing = {row['id'] for row in evidence}
             for hit in ranked.get(role,{}).get(group,()):
                 row = catalog.get(hit['id'])

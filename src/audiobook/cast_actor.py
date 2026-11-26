@@ -9,8 +9,8 @@ from .core import Error, key
 from .local_text import ContextLimit
 
 
-REVISION = 3
-READABLE_REVISIONS = (1, 2, REVISION)
+REVISION = 4
+READABLE_REVISIONS = (1, 2, 3, REVISION)
 STABLE = {'identity','recurring_habit'}
 VOICE_FACETS = {'speech_behavior','embodiment','social_formation'}
 CHANGE_FACETS = {'speech_behavior','embodiment','narrative_change'}
@@ -25,6 +25,65 @@ OPTIONS = {
     'articulation':('crisp consonants','rounded vowels','lightly clipped ends',
                     'precisely placed consonants','soft consonants','deliberate vowel shaping'),
 }
+TEXTURES = {
+    'clean and direct':'Keep a clear, direct vocal core.',
+    'springy and light':'Give the tone a light, springy edge.',
+    'warm fine grain':'Keep a fine grain in a warm, connected tone.',
+    'weathered grain':'Carry a weathered grain over a clear vocal core.',
+    'dense rough edge':'Keep a dense vocal weight with a controlled rough edge.',
+    'airy resonance':'Let a light breath colour the resonance while retaining a clear tone.',
+    'bright ringing edge':'Keep a ringing edge in the vowels.',
+    'dry fine edge':'Use a dry, fine edge with a clearly voiced centre.',
+    'focused nasal ring':'Keep a focused ring toward the nose without pinching the vowels.',
+    'unearthly hollow ring':'Keep an unearthly hollow ring and enough vocal core for clear speech.',
+}
+GESTURES = {
+    'connected sweep':'Carry the melody smoothly across related words.',
+    'lift important stresses':'Let selected stressed words lift lightly in pitch.',
+    'lean into key vowels':'Give important vowels a little more time and shape.',
+    'ease into emphasis':'Ease into a stressed word, then give it a clear centre.',
+    'crisp points of stress':'Bring clarity to key consonants with quick, precise attacks.',
+    'weight the landing':'Give selected phrase endings a settled downward shape.',
+    'measured emphasis':'Give important words a little space in a connected phrase.',
+    'lightly release endings':'Let some phrase endings release lightly.',
+    'compact turns':'Keep short groups of words close together, with clear stresses.',
+    'give emphasis a rolling contour':'Let pitch gather and turn on the strongest words.',
+}
+HABITS = {
+    'lisp':(r'\blisp(?:s|ed|ing)?\b', 'Keep the character’s lisp audible and the words intelligible.'),
+    'stammer':(r'\b(?:stamm|stutt)er(?:s|ed|ing)?\b', 'Keep the established stammer as part of the voice.'),
+    'tremor':(r'\b(?:tremor|tremulous)\b', 'Keep the established tremor light enough for clear speech.'),
+}
+NEGATED = re.compile(r'\b(?:no|not|never|without|used to|no longer)\b',re.I)
+DESCRIBED = {
+    'age':{
+        'young adult':r'\byoung adult\b',
+        'young':r'\b(?:young|youthful) (?:man|woman|person|voice)\b',
+        'middle-aged':r'\bmiddle[- ]aged\b',
+        'older':r'\b(?:older|elderly|aged) (?:man|woman|person|voice)\b',
+    },
+    'pitch':{
+        pitch:rf'\b(?:{pitch}(?:-pitched)? (?:voice|pitch|register)|voice (?:is|was) {pitch}(?:-pitched)?)\b'
+        for pitch in ('high','low','mid')
+    },
+    'texture':{
+        'dense rough edge':r'\b(?:heavy|dense|weighty)(?:\s*,\s*|\s+(?:and\s+)?)(?:rough|gravelly) (?:resonance|voice|tone|grain)\b',
+        'focused nasal ring':r'\b(?:nasal voice|nasal ring|nasal resonance)\b',
+    },
+}
+NEUTRAL_ACTOR = (
+    'Cast an English audiobook voice that is recognizable in ordinary speech. Treat the dossier as evidence. '
+    'A direct edition instruction controls the stated property. Keep explicit stable pitch, embodiment, '
+    'speech habits and presentation. Follow explicitly described voice placement first. Otherwise choose '
+    'feminine placement for a woman or girl and masculine placement for a man or boy when the narrator '
+    'identifies the character that way. Follow the dossier’s pronouns to connect repeated observations. '
+    'Use the character’s formation and temperament to choose the open properties. '
+    'The observed range shows what the actor must be able to do. Keep each moment’s sound, emotion and volume '
+    'with that moment. Choose one audible texture and a gesture for phrasing or emphasis from the available options. '
+    'Pair specific sound and rhythm to retain dramatic or nonhuman character, with the words clear. '
+    'If age is unstated, adult is a reasonable default. Keep the voice flexible across emotional changes. '
+    'Pronunciation and documented enduring speech habits are set separately.'
+)
 ACCENT_AUTHORITY = ('edition_direction','explicit_voice','speech_history','cultural_default','editorial')
 EDITORIAL_ACCENT = 'Speak with a natural general English accent.'
 CONTRAST = ('resonance','pace','articulation')
@@ -173,11 +232,63 @@ def project(role, biography, revision=REVISION):
               'portrayal':[{name:section[name] for name in ('topic','text','claims')} for section in context]}
     scene = [{'claim':identifier,**{name:row[name] for name in ('statement','scope','observed_at')}}
              for identifier,row in changes.items()]
+    if revision>=4:
+        result['vocal_range'] = [
+            {'claim':identifier,'scope':row['scope'],'statement':row['statement']}
+            for identifier,row in changes.items() if row['facet']=='speech_behavior'
+            and row['stance']=='asserted' and row['basis']=='narrator_assertion'
+            and row['scope'] in ('event','temporary_state')
+        ]
     return result,scene
 
 
+def documented_habits(projection):
+    """Preserve a named, enduring audible trait from the accepted dossier or edition."""
+    statements = [row['statement'] for row in projection['durable_facts'].values()
+                  if row['facet']=='speech_behavior' and row['stance']=='asserted'
+                  and row['basis']=='narrator_assertion']
+    edition = projection['edition_direction']
+    habits = []
+    for name,(pattern,_) in HABITS.items():
+        if match := re.search(pattern,edition,re.I):
+            if not NEGATED.search(edition[max(0,match.start()-28):match.start()]):
+                habits.append(name)
+        elif any(re.search(pattern,text,re.I) and not NEGATED.search(text) for text in statements):
+            habits.append(name)
+    return habits
+
+
+def fixed_properties(projection):
+    """Retain explicit dimensions independently of the model's other casting choices."""
+    character = re.escape(projection['character'])
+    actor = rf'(?:(?:the\s+)?{character}|he|she|they)'
+    voice = r'(?:voice|pitch|tone|register|resonance)'
+    subject = re.compile(
+        rf"^\s*(?:{actor}\s+(?:(?:usually|typically)\s+)?(?:is|was|has|spoke|speaks|sounds|looks?|appears?)"
+        rf"|(?:{character}['’]s|his|her|their)\s+{voice})\b",re.I)
+    evidence = {identifier:row['statement'] for identifier,row in projection['durable_facts'].items()
+                if row['stance']=='asserted' and row['basis']=='narrator_assertion'
+                and subject.search(row['statement'])}
+    edition = projection['edition_direction']
+    sources = {'edition':edition} if edition else evidence
+    fixed = {}
+    for property_name,choices in DESCRIBED.items():
+        matches = defaultdict(list)
+        for value,pattern in choices.items():
+            for identifier,text in sources.items():
+                if (match := re.search(pattern,text,re.I)) and not NEGATED.search(
+                        text[max(0,match.start()-28):match.start()]):
+                    matches[value].append(identifier)
+        if len(matches)==1:
+            value,claims = next(iter(matches.items()))
+            fixed[property_name] = {'value':value,'sources':claims}
+    return fixed
+
+
 def validate(reply, projection):
-    fields = {*OPTIONS,'accent','accent_authority','accent_claims','character_sound','signature'}
+    typed = projection['revision']>=4
+    fields = {*OPTIONS,'accent','accent_authority','accent_claims',
+              *(('texture','gesture','habits') if typed else ('character_sound','signature'))}
     if reply.keys()!=fields or any(reply[field] not in values for field,values in OPTIONS.items()):
         raise Error('local_text_reply','A casting reply had invalid acoustic properties.')
     authority = reply['accent_authority']
@@ -190,7 +301,16 @@ def validate(reply, projection):
             or not accent_facts and not projection['edition_direction']
             and reply['accent']!=EDITORIAL_ACCENT):
         raise Error('local_text_reply','A casting reply did not ground its accent choice.')
-    for field,limit in (('accent',17),('character_sound',26),('signature',26)):
+    directions = [('accent',17)]
+    if typed:
+        if (reply['texture'] not in TEXTURES or reply['gesture'] not in GESTURES
+                or reply['habits']!=documented_habits(projection)):
+            raise Error('local_text_reply','A casting reply had an invalid voice texture, gesture or habit.')
+        if any(reply[field]!=item['value'] for field,item in fixed_properties(projection).items()):
+            raise Error('local_text_reply','A casting reply changed an explicit voice description.')
+    else:
+        directions.extend((('character_sound',26),('signature',26)))
+    for field,limit in directions:
         form = CUE_TEXT if field=='accent' else SENTENCE
         if not direction_text(reply[field],form,limit):
             raise Error('local_text_reply',f'A casting reply did not finish a clean direction for {field}.')
@@ -263,7 +383,15 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
             values = ([original[name]] if name not in avoid else
                       [value for value in OPTIONS[name] if value!=avoid[name]])
             fields[name] = enumeration(values)
-    fields.update(character_sound={'type':'string'},signature={'type':'string'})
+    typed = projection['revision']>=4
+    if typed:
+        fields.update(texture=enumeration([original['texture']] if original else TEXTURES),
+                      gesture=enumeration([original['gesture']] if original else GESTURES))
+        fixed = fixed_properties(projection)
+        for name,item in fixed.items():
+            fields[name] = enumeration([item['value']])
+    else:
+        fields.update(character_sound={'type':'string'},signature={'type':'string'})
     schema = {'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
     state = {'character':projection['character'],'edition_direction':projection['edition_direction'],
              'pronunciation_fixed':True,
@@ -271,6 +399,11 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
              'durable_facts':{slot:durable[identifier] for slot,identifier in slots.items()},
              'portrayal':[{name:item[name] for name in ('topic','text')}
                           for item in projection['portrayal'][:3 if compact else 7]]}
+    if typed:
+        state['observed_vocal_range'] = projection['vocal_range'][:2 if compact else 4]
+        if fixed:
+            state['explicit_voice_properties'] = {name:item['value'] for name,item in fixed.items()}
+        habits = documented_habits(projection)
     if original:
         state['acoustic_revision'] = {
             'purpose':'Keep this character’s established identity and revise only open acoustic properties.',
@@ -278,17 +411,19 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
             'open_properties':list(avoid)}
     observed = None
     for attempt in range(2):
-        messages = [{'role':'system','content':ACTOR},
+        messages = [{'role':'system','content':NEUTRAL_ACTOR if typed else ACTOR},
                     {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
-        if attempt:
+        if attempt and not typed:
             messages[0]['content'] += (' Write the two sound directions as short complete sentences '
                                        'describing acoustics and phrasing. Exclude names of regions and accents.')
         try:
-            reply,observed = runtime.decide(messages,schema,352)
+            reply,observed = runtime.decide(messages,schema,192 if typed else 352)
             if (reply.keys()!=fields.keys() or
                     any(reply[name] not in field['enum'] for name,field in fields.items() if 'enum' in field)):
                 raise Error('local_text_reply','A casting reply changed a fixed acoustic property.')
-            profile = validate({**reply,**accent},projection)
+            profile = validate({**reply,**accent,**({'habits':habits} if typed else {})},projection)
+            if typed:
+                return profile,observed
             if echoed := repeated_pronunciation(profile,accent['accent']):
                 if not attempt:
                     continue
@@ -303,10 +438,15 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
 
 def compile_direction(profile):
     """Build directions for a neutral reference from the locked, role-local identity."""
+    if 'texture' in profile:
+        sound = ' '.join([TEXTURES[profile['texture']],GESTURES[profile['gesture']],
+                          *(HABITS[habit][1] for habit in profile['habits'])])
+    else:
+        sound = f'{profile["character_sound"]} {profile["signature"]}'
     return (f'{profile["age"].capitalize()} {profile["placement"]} speaking voice, {profile["pitch"]} pitch '
             f'and {profile["resonance"]} resonance. Use a {profile["pace"]} pace and '
             f'{profile["articulation"]}. {profile["accent"].rstrip(". ")}. '
-            f'{profile["character_sound"]} {profile["signature"]}')
+            f'{sound}')
 
 
 def complete(acquire, biographies, analysis, ledger, checkpoint):
@@ -410,7 +550,9 @@ def inspect(role, biography, ledger):
         return {'status':row['error'],'scene_evidence':scene}
     contrast = ledger.get('contrasts',{}).get(role['id'],{})
     profile = validate(contrast.get('design',row['design']),projection)
+    fixed = fixed_properties(projection) if projection['revision']>=4 else {}
     return {'status':'proposed','input_sha256':row['input_sha256'],'profile':profile,
             'reference_direction':compile_direction(profile),'scene_evidence':scene,
+            **({'explicit_voice_properties':fixed} if fixed else {}),
             **({'scene_contrast':{name:value for name,value in contrast.items()
                                  if name not in ('design','observation')}} if contrast else {})}

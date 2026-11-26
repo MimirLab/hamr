@@ -332,6 +332,9 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
                    'identity':identity,'decisions':partial.get('decisions',{}),
                    'runs':partial.get('runs',[]),'oversized':partial.get('oversized',[]),
                    'execution':partial.get('execution'),'dossier':ledger,'actors':actors,'scenes':scenes}
+        evidence_revision = partial.get('role_evidence_revision',0) if partial else cast_evidence.ROLE_EVIDENCE_REVISION
+        if evidence_revision:
+            receipt['role_evidence_revision'] = evidence_revision
 
         def save(stage=None, complete=False):
             if checkpoint:
@@ -435,7 +438,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
             if not actors.get('complete') or not scenes.get('complete'):
                 apply(analysis,{**receipt,'sha256':key(receipt)})
                 context = (receipt['profile'] or {}).get('context',2048)
-                packets = list(cast_evidence.packets(analysis,context,receipt.get('retrieval')))
+                packets = list(cast_evidence.packets(analysis,context,receipt.get('retrieval'),
+                                                    role_evidence_revision=evidence_revision))
                 for packet in packets:
                     if not ledger['packets'].get(packet['id'],{}).get('completed'):
                         cast_claims.complete(acquire,packet,ledger,save)

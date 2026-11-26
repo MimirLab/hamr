@@ -591,6 +591,28 @@ def test_a_source_introduction_names_the_locally_reported_speaker(tmp_path,exten
     assert not cast['dossiers'][quotes[1]['speaker']]['voice_descriptions']
 
 
+def test_introduction_context_stays_evidence_for_the_role_without_claiming_narration(tmp_path):
+    from audiobook.cast_evidence import evidence_index, introductory_context, packets, ROLE_EVIDENCE_REVISION
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'arrival.txt'
+    source.write_text('The girl had never known her birthplace and could not have been older than twenty.\n\n'
+                      '“Stop!” exclaimed the girl, her voice loud and high-pitched. '
+                      '“My name is Rhea, and I keep the keys.”\n\n'
+                      '“The door is open,” said Rhea.',encoding='utf-8')
+    doc = inspect_source(source)
+    result = Analysis(doc,{})
+    role = next(i for i,r in result.roles.items() if r['label']=='Rhea')
+    rows = sorted(evidence_index(result)[role].values(),
+                  key=lambda entry:result.block_order[entry[0]['source']['block']])
+    index = introductory_context(rows,role,result.block_order)
+    assert index==0
+    adjacent,weight = rows[index]
+    assert weight==0 and not adjacent['speech'] and not adjacent['mentions']
+    packet, = [p for p in packets(result,2048,role_evidence_revision=ROLE_EVIDENCE_REVISION) if p['role']==role]
+    assert packet['evidence'][0]['source']['text']==adjacent['source']['text']
+
+
 def test_continuing_dialogue_crosses_real_text_paragraphs_before_chapter_selection(tmp_path):
     path=tmp_path/'conversation.txt'
     path.write_text('Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.')

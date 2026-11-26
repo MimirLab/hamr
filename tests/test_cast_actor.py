@@ -16,8 +16,11 @@ def character():
     return role,biography
 
 
-def acoustic_reply():
-    return {field:values[0] for field,values in cast_actor.OPTIONS.items()} | {
+def acoustic_reply(revision=cast_actor.REVISION):
+    fields = {field:values[0] for field,values in cast_actor.OPTIONS.items()}
+    if revision>=4:
+        return fields | {'texture':'clean and direct','gesture':'connected sweep'}
+    return fields | {
         'character_sound':'Keep a settled vocal tone.',
         'signature':'Release the final consonant gently.',
     }
@@ -90,7 +93,7 @@ def test_previous_actor_ledger_keeps_binding():
     role,biography = character()
     projection,_ = cast_actor.project(role,biography,revision=1)
     ledger = {'revision':1,'profiles':{'bea':{
-        'input_sha256':key(projection),'design':acoustic_reply() | cast_actor.editorial_pronunciation(),
+        'input_sha256':key(projection),'design':acoustic_reply(1) | cast_actor.editorial_pronunciation(),
     }}}
     assert cast_actor.inspect(role,biography,ledger)['status']=='proposed'
 
@@ -130,10 +133,10 @@ def test_a_stated_accent_keeps_its_authority_in_a_claim_about_upbringing():
 
 def test_acoustic_writer_retries_if_it_repeats_the_accent():
     role,biography = character()
-    projection,_ = cast_actor.project(role,biography)
+    projection,_ = cast_actor.project(role,biography,revision=3)
     accent = {'accent':'Polish-influenced English','accent_authority':'speech_history',
               'accent_claims':['origin']}
-    model = Model([acoustic_reply() | {'character_sound':'Use a gentle Polish lilt.'},acoustic_reply()])
+    model = Model([acoustic_reply(3) | {'character_sound':'Use a gentle Polish lilt.'},acoustic_reply(3)])
     profile,_ = cast_actor.request(model,projection,accent=accent)
     assert len(model.calls)==2
     assert profile['accent']==accent['accent']
@@ -142,10 +145,55 @@ def test_acoustic_writer_retries_if_it_repeats_the_accent():
 
 def test_repeated_accent_echo_replaces_only_the_contradictory_field():
     role,biography = character()
-    projection,_ = cast_actor.project(role,biography)
+    projection,_ = cast_actor.project(role,biography,revision=3)
     accent = {'accent':'Polish-influenced English','accent_authority':'speech_history',
               'accent_claims':['origin']}
-    raw = acoustic_reply() | {'character_sound':'Use a gentle Polish lilt.'}
+    raw = acoustic_reply(3) | {'character_sound':'Use a gentle Polish lilt.'}
     profile,observation = cast_actor.request(Model([raw,raw]),projection,accent=accent)
     assert profile['accent']==accent['accent'] and profile['signature']==raw['signature']
     assert observation['acoustic_fallback_fields']==['character_sound']
+
+
+def test_verified_range_reaches_actor_while_scene_events_cannot_enter_the_reference():
+    role,biography = character()
+    observation = {'facet':'speech_behavior','basis':'narrator_assertion','stance':'asserted',
+                   'scope':'event','observed_at':[]}
+    biography['claims'].extend([
+        {**observation,'id':'excited','statement':'Her voice rose brightly when she greeted the visitors.'},
+        {**observation,'id':'gasp','statement':'She gasped after hearing the news.'},
+        {**observation,'id':'durable','scope':'recurring_habit','statement':'Bea usually speaks with a lisp.'},
+        {**observation,'id':'quoted','basis':'inference','statement':'Another character says she never speaks above a whisper.'},
+    ])
+    projection,scene = cast_actor.project(role,biography)
+    positive = acoustic_reply() | {'pitch':'high','texture':'bright ringing edge','gesture':'lift important stresses'}
+    model = Model([positive | {'gesture':'A sudden breathy gasp at the end of every sentence.'},positive])
+    profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
+    assert len(model.calls)==2
+    assert [row['claim'] for row in model.calls[-1]['observed_vocal_range']]==['excited','gasp']
+    assert {row['claim'] for row in scene}=={'excited','gasp','quoted'}
+    style = cast_actor.compile_direction(profile)
+    assert 'high pitch' in style and 'Let selected stressed words lift' in style
+    assert 'lisp' in style and 'gasp' not in style and 'whisper' not in style
+    assert cast_actor.documented_habits({**projection,'edition_direction':'Use no lisp for this edition.'})==[]
+
+
+def test_explicit_age_high_pitch_and_rough_voice_remain_independent():
+    role = {'id':'command','label':'Orc commander'}
+    base = {'scope':'identity','facet':'embodiment','basis':'narrator_assertion','stance':'asserted'}
+    biography = {'sections':[],'claims':[
+        {**base,'id':'embodiment','statement':'The orc commander is an older man with a high voice and heavy, rough resonance.'},
+        {**base,'id':'neighbor','statement':'His father has a low voice.'},
+        {**base,'id':'disguise','scope':'temporary_state','observed_at':[],
+         'statement':'The orc commander speaks in a low voice while disguised.'},
+    ]}
+    projection,_ = cast_actor.project(role,biography)
+    expected = {'age':'older','pitch':'high','texture':'dense rough edge'}
+    assert {field:item['value'] for field,item in cast_actor.fixed_properties(projection).items()}==expected
+    valid = acoustic_reply() | expected
+    model = Model([valid | {'age':'adult'},valid])
+    profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
+    assert len(model.calls)==2 and model.calls[-1]['explicit_voice_properties']==expected
+    assert 'Older' in cast_actor.compile_direction(profile)
+    assert 'controlled rough edge' in cast_actor.compile_direction(profile)
+    tailored,_ = cast_actor.project({**role,'brief':'Use a low voice for this edition.'},biography)
+    assert cast_actor.fixed_properties(tailored)=={'pitch':{'value':'low','sources':['edition']}}

@@ -297,8 +297,7 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
             assert not payload['durable_facts'] and not payload['portrayal']
             assert payload['pronunciation_fixed']
             return ({field:values[0] for field,values in cast_actor.OPTIONS.items()} | {
-                'character_sound':'Keep a quiet chest resonance.',
-                'signature':'Let the last stressed vowel settle firmly.'}),{}
+                'texture':'clean and direct','gesture':'weight the landing'}),{}
         return original(self,messages,schema,limit)
 
     def interrupt(stage):
