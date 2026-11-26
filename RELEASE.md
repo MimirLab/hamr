@@ -21,6 +21,7 @@
 - Full Cast keeps borrowed words out of character fact checks while retaining their exact source. Source-linked TEI quotations preserve both the speaking actor and the original citation.
 - Full Cast can follow a writer who reads a line back aloud. It checks the nearby writing action and retains the original performer cue when local cast analysis supplies the actor.
 - Full Cast follows quoted speech reported by tags such as “hissed the dockhand” and “came the voice of Mira.” A supported continuation keeps the character’s voice across an intervening description, which the narrator reads in full.
+- Speech QA accepts standard spellings such as “traveling” and “travelling,” and spoken compounds such as “stonemason” and “stone mason.”
 - TEI verse follows marked running lines in one speech request, preserving the original line breaks and each line’s source location. Full Cast keeps separate actors at a change of speaker.
 - Speech QA can retry a short line when two independent recognizers agree on the same substituted word inside a longer mismatch. The repair history retains the original take and the exact word position.
 - Speech QA accounts for known alternate name spellings and source-supported phonetic spellings in dialogue. Reports keep the raw transcript and flag remaining differences.

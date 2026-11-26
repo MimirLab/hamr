@@ -14,7 +14,7 @@ from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 
-POLICY='bounded-english-composed-scale-typed-v56'
+POLICY='bounded-english-composed-scale-typed-v57'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -31,6 +31,7 @@ SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored
                    'odour':'odor','odours':'odors',
                    'maximise':'maximize','recognise':'recognize',
                    'traveller':'traveler','travellers':'travelers',
+                   'travelled':'traveled','travelling':'traveling',
                    # CMUdict gives both surname spellings the phones R IY1 D.
                    'reid':'reed'}
 COMPOUND_SPELLINGS={'dustbowl':('dust','bowl'),'mathml':('math','ml'),'dtbook':('dt','book'),
@@ -38,7 +39,9 @@ COMPOUND_SPELLINGS={'dustbowl':('dust','bowl'),'mathml':('math','ml'),'dtbook':(
                     'shortname':('short','name'),'shortnames':('short','names'),
                     'reflog':('ref','log'),'reflogs':('ref','logs'),
                     'wordstar':('word','star'),'touchtypable':('touch','typable'),
-                    'filename':('file','name')}
+                    'filename':('file','name'),'dockhand':('dock','hand'),
+                    'dockhands':('dock','hands'),'stonemason':('stone','mason'),
+                    'stonemasons':('stone','masons')}
 ORDINALS={word:i for i,word in enumerate(['zeroth','first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth','thirteenth','fourteenth','fifteenth','sixteenth','seventeenth','eighteenth','nineteenth','twentieth'])}
 ORDINALS.update(thirtieth=30,fortieth=40,fiftieth=50,sixtieth=60,seventieth=70,eightieth=80,ninetieth=90)
 SCALES={'thousand':1000,'million':10**6,'billion':10**9}
