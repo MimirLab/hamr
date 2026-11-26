@@ -97,7 +97,8 @@ def collect(analysis, policy, document_policy, *, expanded):
     if not subjects:
         return {}
     labels = '|'.join(re.escape(name) for name in sorted(subjects,key=len,reverse=True))
-    subject = rf'\s*(?P<actor>{labels})\s+'
+    first_person = expanded and analysis.discovery['identity_revision']>=2
+    subject = rf'\s*(?P<actor>{labels}{"|I" if first_person else ""})\s+'
     cue = re.compile(subject+LAUGH_VERB,re.I)
     actor = re.compile(subject,re.I)
     vocal = re.compile(LAUGH_VERB,re.I)
@@ -113,6 +114,7 @@ def collect(analysis, policy, document_policy, *, expanded):
         if block.role!='body' or block.issue or block.id in disabled or block.id in document_policy.get('blocks',{}):
             continue
         text = visible_source(block)
+        viewpoint = analysis.viewpoint_at(block.id) if first_person else None
         for sentence in sentence_spans(text):
             first, stop = sentence['start'], sentence['end']
             candidate = text[first:stop].rstrip()
@@ -120,6 +122,9 @@ def collect(analysis, policy, document_policy, *, expanded):
                 continue
             matches = named_laughs(candidate,actor,beat,vocal) if expanded else original_laugh(candidate,cue)
             for label,relative_start,relative_end,manner in matches:
+                owner = (viewpoint['speaker'] if viewpoint else None) if label.casefold()=='i' else subjects.get(label.casefold())
+                if owner is None:
+                    continue
                 start,end = first+relative_start,first+relative_end
                 if any(start<b and a<end for a,b in quoted.get(block.id,())):
                     continue
@@ -128,10 +133,12 @@ def collect(analysis, policy, document_policy, *, expanded):
                 manner = manner.casefold()
                 source = {'block':block.id,'start':start,'end':end,
                           'sha256':digest(block.source[start:end].encode())}
+                presentation = analysis.presentation_label(viewpoint,block.id,start,owner)
                 approved.setdefault(block.id,[]).append({
-                    'kind':'laugh','manner':manner,'speaker':subjects[label.casefold()],
+                    'kind':'laugh','manner':manner,'speaker':owner,
                     'source':source,'sentence_end':first+len(candidate),
                     'instruction':LAUGH_DIRECTIONS.get(manner,LAUGH),'revision':REVISION,
+                    **({'presentation_label':presentation} if presentation else {}),
                 })
     return approved
 
@@ -156,7 +163,8 @@ def bind(plan, backend, voices):
                 continue
             reaction = {**planned,'after':unit['id']}
             anchor = planned['source']
-            actor_cast = {'speaker':actor,'label':labels[actor],'kind':'vocal_reaction','evidence':[anchor],
+            actor_cast = {'speaker':actor,'label':planned.get('presentation_label',labels[actor]),
+                          'kind':'vocal_reaction','evidence':[anchor],
                           'reading_parts':planned['reading_parts'],'source_turns':[],
                           'occurrence':key([plan['source_sha256'],planned['source'],actor])[:24]}
             take = {**{field:expanded[-1][field] for field in ('chapter','chapter_id','language','cadence',

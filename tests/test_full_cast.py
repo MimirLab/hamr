@@ -497,6 +497,62 @@ def test_answering_a_printed_name_call_supplies_exact_viewpoint_aliases(tmp_path
     assert len(evidence['aliases'])==2
 
 
+@pytest.mark.parametrize('extension',['txt','md'])
+def test_name_question_grounds_a_viewpoint_without_recasting_other_work_or_neighboring_quotes(tmp_path,extension):
+    source = tmp_path / f'lantern.{extension}'
+    original = (
+        '# Chapter One\n\nI took the stairs. “Is the lamp lit?” I asked. I laughed softly.\n\n'
+        '# Chapter Two\n\nI approached the desk.\n\n“Name?” said the man at the desk, who had a blue scarf.\n\n'
+        '“Ari . . . ” I began, but I could not remember the rest.\n\n'
+        '“Sam Bell,” said the clerk.\n\n'
+        '# Chapter Three\n\nI set down my keys and rubbed my eyes. “Hey, Ari!” said Neri. “Coming,” I said.\n\n'
+        '“Neri does all the work around here.”\n\n'
+        '# Chapter Four\n\nI heard steps behind me and turned my head. “At last, Ari. The lamp is lit,” said Neri. “Good,” I said.\n\n'
+        '# About the Author\n\nNotes about this book.\n\n'
+        '# Preview\n\nI crossed the harbor. “Who left the boat here?” I asked. I laughed.\n')
+    source.write_text(original if extension=='md' else original.replace('# ',''),encoding='utf-8')
+    document = inspect_source(source)
+    compiled = plan(document,{'full_cast':{}})
+    before = plan(document,{'full_cast':{}},rule_revision='faithful-39')
+    cast = compiled['full_cast']
+    narrator = next(role for role in cast['roles'] if role['label']=='Ari')
+    first,second,*middle,last = cast['quotation_fragments']
+    assert [q['speaker'] for q in cast['quotation_fragments'] if q.get('surface_label')=='I']==[narrator['id']]*4
+    assert last['speaker'] is None and last['first_person_report']
+    old_by_id = {q['id']:q for q in before['full_cast']['quotation_fragments']}
+    assert all(q['speaker']==old_by_id[q['id']]['speaker'] for q in [second,*middle]
+               if q.get('surface_label')!='I')
+    assert all(row['label']!='Ari' for row in before['full_cast']['roles'])
+    earliest = next(unit for unit in compiled['utterances'] if unit['cast']['speaker']==first['speaker'])
+    assert earliest['cast']['label']=='Viewpoint speaker'
+    assert any(unit['cast']['label']=='Ari' for unit in compiled['utterances'])
+    assert all(unit['cast']['speaker']=='narrator' for unit in compiled['utterances'] if 'I approached the desk.' in unit['text'])
+    blocks = {block.id:block.source for block in document.blocks}
+    evidence = next(iter(cast['viewpoints'].values()))['evidence'][0]
+    assert evidence['kind']=='narrator_answers_name_question'
+    for field,expected in (('source','Ari'),('question','“Name?”')):
+        span = evidence[field]
+        assert blocks[span['block']][span['start']:span['end']]==expected
+    reactions = [(unit['cast']['speaker'],reaction) for unit in compiled['utterances']
+                 for reaction in unit.get('reactions_after',())]
+    assert [(voice,action['speaker'],action['presentation_label']) for voice,action in reactions]==[
+        ('narrator',narrator['id'],'Viewpoint speaker')]
+
+
+def test_conflicting_first_person_name_answers_stay_in_their_printed_sections(tmp_path):
+    source = tmp_path/'narrators.txt'
+    source.write_text('Chapter One\n\nI listened. “What’s your name?” asked Ben. “I’m Rhea,” I said.\n\n'
+                      'Chapter Two\n\nI looked up. “I will leave,” I said.\n\n'
+                      'Chapter Three\n\nI stood up. “Your name?” asked Ben. “Oren,” I said.\n\n'
+                      'Chapter Four\n\nI stopped. “What’s his name?” asked Ben. “Sal!” I said.\n\n'
+                      '“Move!” I began to run.',encoding='utf-8')
+    cast=plan(inspect_source(source),{'full_cast':{}})['full_cast']
+    roles={role['id']:role['label'] for role in cast['roles']}
+    spoken=[roles.get(q['speaker']) for q in cast['quotation_fragments']]
+    assert spoken==['Ben','Rhea',None,'Ben','Oren','Ben',None,None]
+    assert 'Sal' not in roles.values()
+
+
 def test_continuing_dialogue_crosses_real_text_paragraphs_before_chapter_selection(tmp_path):
     path=tmp_path/'conversation.txt'
     path.write_text('Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.')

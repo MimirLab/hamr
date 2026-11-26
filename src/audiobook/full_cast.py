@@ -118,7 +118,7 @@ def export_assignments(job):
 
 
 class Analysis:
-    def __init__(self, document, config, *, identity=None):
+    def __init__(self, document, config, *, identity=None, identity_revision=None):
         if config is True:
             config = {}
         if not isinstance(config, dict):
@@ -162,7 +162,7 @@ class Analysis:
         from .cast_analysis import identity_results
         if identity is None:
             identity = identity_results(self.config.get('analysis'),document.source_sha256)
-        self.discovery = discover(document,self.roles,self.reporting_rules,identity)
+        self.discovery = discover(document,self.roles,self.reporting_rules,identity,identity_revision=identity_revision)
         self.roles = self.discovery['roles']
         self.enhanced = None
         if config.get('analysis') is not None:
@@ -196,6 +196,19 @@ class Analysis:
             raise Error('cast_span_overlap', f'Manual cast spans overlap in {block.id}.')
         existing.append({'start':start, 'end':end, 'speaker':speaker, 'basis':'manual', 'reason':span['reason']})
 
+    def viewpoint_at(self, block_id):
+        scene = self.discovery['block_scenes'][block_id]
+        return self.discovery['viewpoints'].get(self.discovery['frames_by_scene'][scene])
+
+    def presentation_label(self, viewpoint, block_id, offset, speaker):
+        if not viewpoint or speaker!=viewpoint['speaker']:
+            return None
+        evidence = viewpoint['evidence'][0]
+        reveal = viewpoint.get('reveal') or (evidence['source'] if evidence['kind']=='local_viewpoint_address' else None)
+        if reveal and (self.block_order[block_id],offset)<(self.block_order[reveal['block']],reveal['end']):
+            return 'Viewpoint speaker'
+        return None
+
     def prepare(self, block, spoken, *, reading=None, audit=None, reactions=()):
         """Project ownership after all source and pronunciation changes finish."""
         spans = [*self.discovery['spans'].get(block.id,[]),*self.known_attribution(block),
@@ -205,13 +218,7 @@ class Analysis:
         projection = SpanProjection(reading, spoken)
         boundaries = {0, len(spoken)}
         projected = []
-        scene = self.discovery['block_scenes'][block.id]
-        frame = self.discovery['frames_by_scene'][scene]
-        viewpoint = self.discovery['viewpoints'].get(frame)
-        reveal = None
-        if viewpoint and viewpoint['evidence'][0]['kind']=='local_viewpoint_address':
-            source = viewpoint['evidence'][0]['source']
-            reveal = (self.block_order[source['block']],source['end'])
+        viewpoint = self.viewpoint_at(block.id)
         for span in spans:
             speaker = span.get('speaker', NARRATOR)
             if speaker not in self.roles:
@@ -233,11 +240,9 @@ class Analysis:
             part = {'block':block.id,'start':span['start'],'end':span['end']}
             discovered = next((row.get('turn') for row in self.discovery['spans'].get(block.id,[])
                                if row['start']==span['start'] and row['end']==span['end']),None)
-            unnamed = (reveal is not None and speaker==viewpoint['speaker']
-                       and (self.block_order[block.id],span['start'])<reveal)
             projected.append({'start':start, 'end':end, 'speaker':speaker, 'basis':span.get('basis', 'authored'),
                               'delivery':span.get('delivery'),
-                              'presentation_label':'Viewpoint speaker' if unnamed else None,
+                              'presentation_label':self.presentation_label(viewpoint,block.id,span['start'],speaker),
                               'reported_turns':span.get('reported_turns',[]),
                               'source':{**part,'turn':span.get('turn') or discovered or source_turn_id(self.document.source_sha256,[part]),
                                         'sha256':digest(block.source[span['start']:span['end']].encode())}})

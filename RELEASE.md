@@ -2,6 +2,7 @@
 
 - Full Cast can let named actors perform their source-authored laughs in sequence after the narrator finishes the sentence describing them. The narrator keeps every word, including imagined or uncertain reactions. Each performance has its own playable clip, speaker, and repair target.
 - If independent speech checks find added words in a wordless reaction, Hamr retries the sound. When those attempts are exhausted, it publishes the complete narration and records the omitted sound in the companion. A targeted retake can restore that sound later.
+- Full Cast can identify a first-person speaker from their answer to a name question and corroborating forms of address. It keeps the character’s voice through their dialogue and supported reactions, with a neutral label until the source reveals their name.
 - Full Cast can follow source-supported changes in a character’s delivery across a scene and return to their ordinary voice after a recovery.
 - Full Cast can follow datelines, countdowns to the same named event, and explicit flashback and return cues, including paired cues printed as plain paragraphs. A stated multi-day condition can carry across chapters and clear at recovery or at its known end. Chapters play in the written order.
 - OCR can recover a first-person “I” misread as a vertical bar inside a quotation when the printed glyph matches the capital-letter height and the surrounding words support the pronoun.

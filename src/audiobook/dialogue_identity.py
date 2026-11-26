@@ -7,7 +7,7 @@ import re
 from .core import key
 
 
-REVISION = 1
+REVISION = 2
 TITLES = frozenset(('mr','mrs','ms','miss','dr','prof','rev','capt','sgt','col','sir','lady'))
 NON_NAMES = frozenset(('a','an','the','my','his','her','we','i','you','he','she','they',
                        'no','yes','oh','then','now','what','when','why','how'))
@@ -20,6 +20,13 @@ SELF_NAME = re.compile(r'(?<!\w)[Mm]y name (?:is|was)\s+(?P<name>[^.!?;:\n]+?)(?
 FIRST_PERSON = re.compile(r"\b(?:I|me|my|myself)\b")
 TO_ME = re.compile(r"\b(?:turned|looked|spoke|said|cried|replied|added|whispered|called)\s+to me"
                    r"(?:\s+[a-z]+ly)?\s*[.!?:,]\s*$")
+CONTACT = re.compile(r"(?:^|(?<=[.!?\n]))\s*(?:[Hh]e|[Ss]he|[Tt]hey)\s+(?:patted|tapped|touched)\s+me"
+                     r"\s+on the (?:shoulder|arm)\s*[.!?:,]\s*$")
+NAME_QUESTION = re.compile(r"(?:what(?: is|['’]s) your (?:full )?name|(?:your )?name(?:,? please)?)\s*\?",re.I)
+NAME_PREFIX = re.compile(r"^(?:I am|I['’]m)\s+",re.I)
+GREETING = re.compile(r"^\s*(?:hey|hello|hi|oh|ah|er|well|look|listen)\s*,\s*",re.I)
+SUPPLEMENT = re.compile(r'(?:about (?:the )?author|acknowledg[e]?ments|'
+                        r'(?:a )?(?:preview|excerpt) (?:of|from) [^.!?]+)',re.I)
 
 
 def normalize_name(label):
@@ -140,7 +147,52 @@ def summons(line):
     return sorted(names,key=lambda row:(-len(row[0].split()),row[1]))
 
 
-def viewpoints(scenes, reports, frames):
+def name_answer(text, quotes, own, index):
+    """Use the first-person answer to an immediately preceding name question."""
+    if not index:
+        return None
+    question,reply = quotes[index-1:index+1]
+    if not NAME_QUESTION.fullmatch(text[question['start']+1:question['end']-1].strip()):
+        return None
+    start,stop = question['end'],reply['start']
+    if text[start:stop].strip():
+        report = own[index-1]
+        if not report or not start<=report['reporting_start']<report['reporting_end']<=stop:
+            return None
+        if text[start:report['reporting_start']].strip(' \t\n,'):
+            return None
+        suffix = text[report['reporting_end']:stop].strip()
+        ended = text[report['reporting_start']:report['reporting_end']].rstrip().endswith(('.', '!', '?'))
+        if suffix and (ended or re.search(r'[.!?…]',suffix.rstrip('.!?…'))):
+            return None
+    raw = text[reply['start']+1:reply['end']-1]
+    offset = len(raw)-len(raw.lstrip())
+    if prefix:=NAME_PREFIX.match(raw[offset:]):
+        offset += prefix.end()
+    answer = raw[offset:].rstrip(' ,.…!?')
+    label = person_name(answer)
+    if label is None:
+        return None
+    start = reply['start']+1+offset
+    return label,start,start+len(answer),question['start'],question['end']
+
+
+def clause_address(line):
+    """Find an address in a greeting or at a clause boundary inside a quote."""
+    candidates = []
+    if greeting:=GREETING.match(line):
+        candidates.append((greeting.end(), re.split(r'[,!?;:.…]',line[greeting.end():],maxsplit=1)[0]))
+    candidates.extend((m.start(1),m[1]) for m in re.finditer(r',\s*([^,;:!?\n]+?)[.!?…](?=\s|$)',line))
+    if line.strip().endswith(('!','?')):
+        candidates.append((len(line)-len(line.lstrip()),line.strip()[:-1]))
+    names = [(label,start+len(raw)-len(raw.lstrip())) for start,raw in candidates
+             if (label:=person_name(raw)) and label==raw.strip()]
+    if len({normalize_name(label) for label,_ in names})==1:
+        return names[0]
+    return None
+
+
+def viewpoints(scenes, reports, frames, *, revision=REVISION):
     """Find a narrator per printed section or coherent, unnamed viewpoint."""
     narration = defaultdict(int)
     report_counts = defaultdict(int)
@@ -176,6 +228,11 @@ def viewpoints(scenes, reports, frames):
                     if label := person_name(match['name']):
                         start,end = match.span('name')
                         add(exact,label,first+1+start,first+1+end,'spoken_self_name')
+                if revision>=2 and (answer:=name_answer(text,quotes,own,i)):
+                    label,start,end,qstart,qend = answer
+                    row = add(exact,label,start,end,'narrator_answers_name_question')
+                    if row and (source:=source_at(locations,offsets,qstart,qend)):
+                        row['question'] = source
                 continue
             if i+1<len(quotes) and is_i[i+1]:
                 reply = quotes[i+1]
@@ -192,13 +249,14 @@ def viewpoints(scenes, reports, frames):
                                 aliases.append({'label':other,'source':witness})
                         if call:
                             call['aliases'] = aliases
-            named = address(line)
+            named = address(line) or (clause_address(line) if revision>=2 else None)
             if not named:
                 continue
             label,relative = named
             start = first+1+relative
+            nearby_narration = text[quotes[i-1]['end'] if i else 0:first]
             if (not re.search(r'[!?]|\.(?=\s)',line[:relative]) and
-                    TO_ME.search(text[quotes[i-1]['end'] if i else 0:first])):
+                    (TO_ME.search(nearby_narration) or revision>=2 and CONTACT.search(nearby_narration))):
                 add(directed,label,start,start+len(label),'narrator_addressed_directly')
             # An immediately adjacent reply with an explicit “I” tag offers
             # weaker evidence. Multiple independent occurrences are required.
@@ -263,7 +321,8 @@ def viewpoints(scenes, reports, frames):
             if len(facts)==1:
                 fact = next(iter(facts))
                 known = [row for rows in exact.values() for row in rows if normalize_name(row['label'])==fact]
-                if any(row['kind'] in ('narrator_self_name','spoken_self_name','narrator_answers_name_call') for row in known):
+                if any(row['kind'] in ('narrator_self_name','spoken_self_name','narrator_answers_name_call',
+                                       'narrator_answers_name_question') for row in known):
                     aliases = {fact,*(normalize_name(a['label']) for row in known for a in row.get('aliases',[]))}
                     titled = {form for form in by_name if form.split()[0] in TITLES and
                               form.partition(' ')[2] in aliases}
