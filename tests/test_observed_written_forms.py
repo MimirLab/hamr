@@ -62,6 +62,10 @@ def test_corroboration_requires_the_same_quantity_or_marker_dispute():
     ('The traveling stonemasons waited for the dockhands.',
      'The travelling stone masons waited for the dock hands.'),
     ('Loren read the closing line.','Lauren read the closing line.'),
+    ('Mister Everett thanked Missus Jones.','Mr Everett thanked Mrs Jones.'),
+    ('Mister Everett left.','Mr. Everett left.'),
+    ('I asked Doctor Álvarez.','I asked dr álvarez.'),
+    ("Doctor O’Brien agreed.","Dr O'Brien agreed."),
     ('“Dey alvays haff a plan,” said the traveler.','They always have a plan, said the traveler.'),
     ('“Dey haff to leave,” said the traveler.','They have to leave, said the traveler.'),
     ('“Dey can stop tinking about it,” said the traveler.','They can stop thinking about it, said the traveler.'),
@@ -80,6 +84,13 @@ def test_observed_punctuation_and_spelling_keep_the_same_words(expected,observed
     ('The dock was empty.','The dark was empty.'),
     ('Loren asked Lauren.','Lauren asked Loren.'),
     ('Some tailor measured the coat.','Some Taylor measured the coat.'),
+    ('Mister Everett stayed.','Everett stayed.'),
+    ('Doctor Alvarez stayed.','Dr Anders stayed.'),
+    ('Doctor Alvarez stayed.','Drive Alvarez stayed.'),
+    ('Doctor Alvarez stayed.','Mrs Alvarez stayed.'),
+    ('Doctor Alvarez stayed.','Dr Alvarez left.'),
+    ('Doctor Alvarez stayed.','D R Alvarez stayed.'),
+    ('Mister, Everett left.','Mr Everett left.'),
     ('The author wrote “noos” in the margin.','The author wrote news in the margin.'),
     ('Dey alvays haff a plan.','They always have a plan.'),
     ('“Dat’s not troo,” she said.',"That's true, she said."),
@@ -89,6 +100,19 @@ def test_observed_punctuation_and_spelling_keep_the_same_words(expected,observed
 ])
 def test_equivalent_written_forms_preserve_disputed_words_and_am_pm(expected,observed):
     assert c(expected)!=c(notation_observation(expected,observed))
+
+
+def test_periodless_title_does_not_hide_a_missing_word_or_ambiguous_position():
+    from audiobook.speech_compare import honorific_observation
+
+    prefix = 'Doctor Reed opened the gate and crossed the bridge before the storm.'
+    expected = prefix+' He called out for help and headed back to the house.'
+    observed = prefix.replace('Doctor','Dr')
+    assert honorific_observation(expected,observed) == prefix
+    assert 'tail' in critical(expected,observed)
+    observed = '“Mister, Mr Everett, Mr left.”'
+    expected = '“Mr, Mister Everett, Mister left.”'
+    assert honorific_observation(expected,observed) == observed
 
 
 def test_compact_filenames_match_only_the_planned_stem_extension_and_site():

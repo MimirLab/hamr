@@ -7,14 +7,14 @@ Counts and negation retain their distinct comparison tokens.
 from calendar import monthrange
 from difflib import SequenceMatcher
 import re,unicodedata
-from .abbreviations import EMAIL_HEAD
+from .abbreviations import EMAIL_HEAD, TITLES
 from .context_forms import MONTHS, duration_pair, money_words
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 
-POLICY='bounded-english-composed-scale-typed-v57'
+POLICY='bounded-english-composed-scale-typed-v58'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -94,6 +94,8 @@ DIALECT_CONTEXT_FORMS = {'de': ('the',), 'ja': ('yeah', 'yah', 'ya'), 'ya': ('ye
 LEGACY_POSSESSIVE = re.compile(r"(?<=[A-Za-z])\u0313(?=[sS](?!\w))")
 APOSTROPHE_S = re.compile(r"(?P<stem>[a-z]{2,})(?P<mark>['’]?)s", re.I)
 DOTTED_US = re.compile(r'(?<![\w.])U\.S\.(?!\w)')
+HONORIFIC_SPELLINGS = {short:TITLES[short].casefold() for short in ('mr','mrs','dr')}
+PERIODLESS_HONORIFIC = re.compile(r'(?<![\w.@/\-])(?:mr|mrs|dr)(?=\s)',re.I)
 SECONDS_MERIDIEM = re.compile(r'(\bseconds?[ \t]+)([AP])[. \t]+M\.?(?!\w)',re.I)
 SHA_LABEL = re.compile(r'(?<!\w)sha[-‐‑– \t]?(1|2|3(?:-(?:224|256|384|512))?|224|256|384|512(?:/(?:224|256))?)'
                        r'(s?)(?!\w|[-/][0-9])',re.I)
@@ -254,6 +256,33 @@ def name_observation(expected, observed):
     return source_spelling_observation(expected, observed)
 
 
+def honorific_observation(expected, observed):
+    """Match a recognizer's abbreviated title before the same printed name."""
+    if not PERIODLESS_HONORIFIC.search(observed):
+        return observed
+
+    written = list(LEX.finditer(expected))
+    spoken = list(LEX.finditer(observed))
+    reference = [match[0].casefold().replace('’',"'") for match in written]
+    heard = [match[0].casefold().replace('’',"'") for match in spoken]
+    candidates = set()
+    for index,(title,other) in enumerate(zip(written[:-1],spoken[:-1])):
+        if (HONORIFIC_SPELLINGS.get(heard[index]) != reference[index]
+                or reference[index+1] != heard[index+1]
+                or not PERIODLESS_HONORIFIC.match(observed,other.start())):
+            continue
+        name = written[index+1]
+        if (len(name[0])>1 and name[0][0].isupper()
+                and expected[title.end():name.start()].isspace()
+                and observed[other.end():spoken[index+1].start()].isspace()):
+            candidates.add(index)
+    if candidates:
+        for index in sorted(stable_replacement_sites(reference,heard,candidates),reverse=True):
+            start,end = spoken[index].span()
+            observed = observed[:start]+written[index][0]+observed[end:]
+    return observed
+
+
 def apostrophe_s_observation(expected, observed):
     """Match a written apostrophe at the same spoken stem and s suffix."""
     expected = LEGACY_POSSESSIVE.sub("'", expected)
@@ -356,6 +385,7 @@ def notation_observation(expected, observed):
     observed=email_notation(expected,observed)
     observed=filename_notation(expected,observed)
     observed=name_observation(expected,observed)
+    observed=honorific_observation(expected,observed)
     observed=apostrophe_s_observation(expected,observed)
     observed=keyboard_observation(expected,observed,word_context)
     observed=code_pair_observation(expected,observed)
