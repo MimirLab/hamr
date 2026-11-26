@@ -622,7 +622,10 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
             j['progress']={'completed_utterances':reused,'total_utterances':len(j['plan']['utterances']),'unique_takes_rendered_this_run':0,'reused_utterances':reused,'elapsed_seconds':time.monotonic()-started,'eta_seconds':None if todo else 0,'parallel':parallel}
             store.save(j)
             if todo:
-                if not allow_synthesis:raise Error('synthesis_required','CPU-only resume found missing or invalid speech takes.','Use the selected GPU launcher for missing speech, then repeat resume --no-synthesis. Verified clips are retained.')
+                if not allow_synthesis:
+                    retry = command(store.root, 'resume', jid)
+                    raise Error('synthesis_required', 'This resume skipped speech synthesis and some passages still need recordings.',
+                                f"Run {retry} to render using the job's saved speech profile. Verified recordings are kept.")
                 selected=list(todo.items())[:max_new_takes] if max_new_takes is not None else list(todo.items())
                 for _,take in selected:
                     request_text,options=performance.request(take)

@@ -27,8 +27,13 @@ def test_cpu_only_resume_refuses_missing_take_before_engine(job,monkeypatch):
     s,j,_=job;k=clip_key(j['plan']['utterances'][0],j);s.safe_remove(s.root/'clips'/k)
     def forbidden(*args):raise AssertionError('CPU-only path must never initialize the speech backend')
     monkeypatch.setattr(module,'Engine',forbidden)
-    with pytest.raises(Error,match='CPU-only resume'):render(s,j['id'],allow_synthesis=False)
-    assert s.get(j['id'])['error']['code']=='synthesis_required'
+    with pytest.raises(Error,match='skipped speech synthesis'):
+        render(s,j['id'],allow_synthesis=False)
+    error = s.get(j['id'])['error']
+    assert error['code']=='synthesis_required'
+    from audiobook.installation import command
+    assert command(s.root,'resume',j['id']) in error['action']
+    assert 'saved speech profile' in error['action']
 
 def test_cpu_only_resume_assembles_cached_speech_without_engine(job,monkeypatch):
     import audiobook.jobs as module
