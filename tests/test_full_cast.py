@@ -93,6 +93,12 @@ def test_reporting_forms_keep_the_actor_and_the_complete_narrator_clause():
     ('“Stay low,” hissed Mira, a woman with a deep voice. “I disagree,” said Ben.', ['Mira','Ben']),
     ('“Stay low,” hissed Mira, a woman with a deep voice, while Ben replied. “I disagree.”', ['Mira',None]),
     ('“Stay low,” hissed Mira, a woman with a deep voice.\n\n“I disagree.”', ['Mira',None]),
+    ('“Stay low,” said Mira. She turned to the gate.\n\n“I disagree.”', ['Mira',None]),
+    ('“Stay low,” said Mira. She listened as Ben took over. “I disagree.”', ['Mira',None]),
+    ('“Stay low,” said Mira. She smiled as Ben spoke. “I disagree.”', ['Mira',None]),
+    ('“Did you see it?” asked Mira. She stopped at the window. “Yes.”', ['Mira',None]),
+    ('“Stay low,” said Mira. She turned to the gate. “I disagree,” said Ben.', ['Mira','Ben']),
+    ('“Stay low,” said Mr. Arden. She turned to the gate. “I disagree.”', ['Mr. Arden',None]),
 ])
 def test_reporting_cues_respect_new_actions_and_turns(tmp_path,source,owners):
     path = tmp_path/'scene.md'
@@ -101,6 +107,51 @@ def test_reporting_cues_respect_new_actions_and_turns(tmp_path,source,owners):
     rows = p['full_cast']['quotation_fragments']
     roles = {row['id']:row['label'] for row in p['full_cast']['roles']}
     assert [roles.get(row['speaker']) for row in rows]==owners
+
+
+@pytest.mark.parametrize('line_break',[' ','\n'])
+def test_pronoun_action_keeps_the_confirmed_actor_and_narration(line_break):
+    action = f'He appeared near Mira’s window,{line_break}leading a small horse.'
+    source = f'“Wait here,” came the voice of the guard. {action} “The clerk gave me the keys.”'
+    doc = Document('At the gate','text','edition',[Block('a',source,{})])
+    current = plan(doc,{'full_cast':{}})
+    previous = plan(doc,{'full_cast':{}},rule_revision='faithful-49')
+    first,follow = current['full_cast']['quotation_fragments']
+    assert first['speaker']==follow['speaker'] and first['speaker'] is not None
+    assert previous['full_cast']['quotation_fragments'][1]['speaker'] is None
+    candidate, = follow['candidates']
+    evidence, = candidate['evidence']
+    assert evidence['kind']=='continued_after_action' and evidence['turn']==first['id']
+    assert evidence['source']['block']=='a'
+    assert source[evidence['source']['start']:evidence['source']['end']]==action
+    units = [u for u in current['utterances'] if u['text']]
+    assert [(u['text'],u['cast']['label']) for u in units if u['cast']['speaker']!='narrator']==[
+        ('“Wait here,”','the guard'),('“The clerk gave me the keys.”','the guard')]
+    narration = ' '.join(u['text'] for u in units if u['cast']['speaker']=='narrator')
+    assert narration=='came the voice of the guard. '+' '.join(action.split())
+    assert ' '.join(u['text'] for u in units)==' '.join(source.split())
+
+
+@pytest.mark.parametrize('wrap',[True,False])
+def test_cast_action_uses_native_pdf_line_geometry(tmp_path,wrap):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'crossing.pdf'
+    pdf = Canvas(str(path),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(40,720,'“Stay low,” said Mira. She turned to the gate'+(',' if wrap else '.'))
+    pdf.drawString(40,701,('leading a gray horse. ' if wrap else '')+'“The clerk gave me the key.”')
+    pdf.save()
+    doc = inspect_source(path)
+    cast = plan(doc,{'full_cast':{}})['full_cast']
+    first,second = cast['quotation_fragments']
+    assert second['speaker']==(first['speaker'] if wrap else None)
+    if wrap:
+        evidence, = second['candidates'][0]['evidence']
+        blocks = {b.id:b.source for b in doc.blocks}
+        action = [blocks[p['block']][p['start']:p['end']] for p in evidence['parts']]
+        assert evidence['kind']=='continued_after_action'
+        assert action==['She turned to the gate,','leading a gray horse.']
 
 
 def test_dossiers_cite_descriptions_and_exchanges_without_conflating_conflicting_traits():

@@ -8,6 +8,15 @@ import re
 
 from .cast_spoken_forms import WRITING_ACTION, WRITTEN_REPORT, writing_subject
 from .core import loadjson
+from .dialogue_identity import SELF_NAME
+from .pdf_layout import adjacent_native_lines
+
+
+NARRATED_ACTION = re.compile(
+    r'''\s*(?P<subject>He|She|They)\s+[a-z]+\b(?:[^.!?;:"“”‘’]|(?<=\w)’(?=\w)){0,175}\.\s*''')
+HANDOFF = re.compile(r'\b(?:listened|listening|waited|waiting|fell silent|said no more)\b',re.I)
+OTHER_SUBJECT = re.compile(r"\b(?:as|while|but|and)\s+(?P<subject>[A-Z][\w’'-]*|he|she|they)\s+")
+SHORT_REPLY = re.compile(r'\s*(?:yes|no|thanks|thank you|of course|certainly)[.!?…]*\s*',re.I)
 
 
 @cache
@@ -55,7 +64,30 @@ def vocative(line, names):
     return None
 
 
-def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=False):
+def action_continuation(gap, prior_quote, following_quote):
+    if '\n\n' in gap or HANDOFF.search(gap) or SELF_NAME.search(following_quote):
+        return None
+    match = NARRATED_ACTION.fullmatch(gap)
+    if match is None or (prior_quote.rstrip().endswith('?') and SHORT_REPLY.fullmatch(following_quote)):
+        return None
+    subject = match['subject'].casefold()
+    if any(cue['subject'].casefold()!=subject for cue in OTHER_SUBJECT.finditer(gap)):
+        return None
+    return subject
+
+
+def continues_native_paragraph(left, right):
+    if not adjacent_native_lines(left,right):
+        return False
+    if left.locator.get('tagged_paragraph') is not None:
+        return True
+    # An untagged line must wrap within the action's sentence. A new quoted
+    # line after a completed sentence may instead be the next speaker.
+    return left.source.rstrip()[-1:] not in '.?!…' and right.source.lstrip()[:1].islower()
+
+
+def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=False,
+                  action_context=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -86,6 +118,20 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         i = max(0,bisect_left(offsets,start+1)-1)
         block,a,b = locations[i]
         return {'block':block.id,'start':start-a,'end':min(end,b)-a}
+
+    def action_source(quote_end, quote_start, start, end):
+        left = bisect_left(offsets,quote_end)-1
+        right = bisect_left(offsets,quote_start+1)-1
+        lines = locations[left:right+1]
+        if any(not continues_native_paragraph(a[0],b[0]) for a,b in zip(lines,lines[1:])):
+            return None
+        parts = [source(max(start,a),min(end,b)) for _,a,b in lines if a<end and start<b]
+        if not parts:
+            return None
+        # Retain exact per-block ranges while the action matcher sees a
+        # physical line wrap as a newline within the same paragraph.
+        reading = '\n'.join(text[max(start,a):min(end,b)] for _,a,b in lines if a<end and start<b)
+        return reading, {'source':parts[0],**({'parts':parts} if len(parts)>1 else {})}
 
     def linked(left, right):
         a,b = quotes[left],quotes[right]
@@ -194,20 +240,30 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                     for side,value in evidence.pop('alternation',{}).items():
                         evidence['alternation_'+side] = value
 
-        if not observed and index and confirmed[previous] and links[previous]:
+        if not observed and index and confirmed[previous]:
             anchor = quotes[previous]
             witness = {'turn':anchor['fragment']['id']}
             line = text[anchor['start']+1:anchor['end']-1]
-            if row['bare']:
+            if links[previous] and row['bare']:
                 role = vocative(line,names)
                 if role and role!=confirmed[previous]:
                     add(role,'addressed_reply',witness)
             if (previous_report := reports.get(anchor['fragment']['id'])) and (
-                    anchor['end']<=previous_report['reporting_start']<previous_report['reporting_end']<=first
-                    and '\n\n' not in text[anchor['end']:first]
-                    and (text[previous_report['reporting_end']-1:first].strip()=='.'
-                         or text[previous_report['reporting_end']-1:first].strip()==',' and text[first+1:first+2].islower())):
-                add(confirmed[previous],'continued_after_report',witness)
+                    anchor['end']<=previous_report['reporting_start']<previous_report['reporting_end']<=first):
+                start = previous_report['reporting_end']
+                gap = text[start:first]
+                if links[previous] and '\n\n' not in text[anchor['end']:first]:
+                    between = (text[start-1:start]+gap).strip()
+                    if between=='.' or between==',' and text[first+1:first+2].islower():
+                        add(confirmed[previous],'continued_after_report',witness)
+                elif (action_context and gap.strip() and not votes and text[start-1:start]=='.'
+                        and anchor['fragment'].get('basis')=='explicit_reporting_clause'):
+                    action_start = first-len(gap.lstrip())
+                    action_end = start+len(gap.rstrip())
+                    action = action_source(anchor['end'],first,action_start,action_end)
+                    if (action and (subject:=action_continuation(action[0],line,text[first+1:last-1]))
+                            and compatible(roles[confirmed[previous]],subject)):
+                        add(confirmed[previous],'continued_after_action',{**witness,**action[1]})
 
         if votes:
             ranked = [{'speaker':speaker,'score':sum(v['weight'] for v in evidence.values()),

@@ -3,8 +3,8 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULES='faithful-49'
-CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48',RULES)
+RULES='faithful-50'
+CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49',RULES)
 TASK_LABEL_RULES=('faithful-28','faithful-29','faithful-30','faithful-31','faithful-32',*CONTINUITY_RULES)
 NUMBERING_RULES=('faithful-26','faithful-27',*TASK_LABEL_RULES)
 TABLE_PASSAGE_RULES=('faithful-25',*NUMBERING_RULES)
@@ -163,9 +163,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         casting = Analysis(doc,selected['full_cast'],
                            identity_revision={'faithful-40':2,'faithful-41':3,'faithful-42':3,
                                               'faithful-43':4,'faithful-44':4,'faithful-45':5,'faithful-46':5,
-                                              'faithful-47':6,'faithful-48':6,'faithful-49':7}.get(rule_revision,1),
+                                              'faithful-47':6,'faithful-48':6,'faithful-49':7,'faithful-50':8}.get(rule_revision,1),
                            source_voice_fit={'faithful-42':1,'faithful-43':1,'faithful-44':2,'faithful-45':2,
-                                             'faithful-46':2,'faithful-47':2,'faithful-48':2,'faithful-49':2}.get(rule_revision,0))
+                                             'faithful-46':2,'faithful-47':2,'faithful-48':2,'faithful-49':2,'faithful-50':2}.get(rule_revision,0))
     if selected.get('notes','after_paragraph') not in ('after_paragraph','inline','companion'):raise Error('note_policy','Notes must be after_paragraph, inline or companion.')
     policy={'mode':mode,'tables':'speak','code':'speak' if mode=='procedure' else 'companion','references':'speak' if mode=='study' else 'companion',**selected}
     document_policy=policy.get('document',{})
@@ -191,7 +191,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         from .pdf_table_readings import apply_glyph_aliases
         doc=apply_glyph_aliases(doc,document_policy['pdf_glyph_aliases'])
     reactions = {}
-    if casting and automatic_prose and rule_revision in ('faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49'):
+    if casting and automatic_prose and rule_revision in ('faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49','faithful-50'):
         from .cast_reactions import collect
         reactions = collect(casting,policy,document_policy,expanded=rule_revision!='faithful-38')
     resolver=None
@@ -240,7 +240,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     numbered = source_numbering(doc) if rule_revision in NUMBERING_RULES else {}
     original_by_id={b.id:b.source for b in doc.blocks}
     authored_lines={b.id for b in doc.blocks if b.locator.get('authored_line_breaks')}
-    verse_links = authored_verse_links(doc.blocks) if continuous and rule_revision in ('faithful-48','faithful-49') else {}
+    verse_links = authored_verse_links(doc.blocks) if continuous and rule_revision in ('faithful-48','faithful-49','faithful-50') else {}
     verse_next = None
     table_context=' '.join(b.source for b in doc.blocks) if rule_revision in SOURCE_STRUCTURE else ''
     def flush(hold_tail=False):
