@@ -239,13 +239,17 @@ class Analysis:
             boundaries.update((start, end))
             from .dialogue_analysis import source_turn_id
             part = {'block':block.id,'start':span['start'],'end':span['end']}
-            discovered = next((row.get('turn') for row in self.discovery['spans'].get(block.id,[])
-                               if row['start']==span['start'] and row['end']==span['end']),None)
+            discovered = next((row for row in self.discovery['spans'].get(block.id,[])
+                               if row['start']==span['start'] and row['end']==span['end']),{})
+            label = span.get('presentation_label')
+            if (not label and span.get('basis')=='explicit_reporting_clause'
+                    and speaker==discovered.get('speaker')):
+                label = discovered.get('presentation_label')
             projected.append({'start':start, 'end':end, 'speaker':speaker, 'basis':span.get('basis', 'authored'),
                               'delivery':span.get('delivery'),
-                              'presentation_label':self.presentation_label(viewpoint,block.id,span['start'],speaker),
+                              'presentation_label':self.presentation_label(viewpoint,block.id,span['start'],speaker) or label,
                               'reported_turns':span.get('reported_turns',[]),
-                              'source':{**part,'turn':span.get('turn') or discovered or source_turn_id(self.document.source_sha256,[part]),
+                              'source':{**part,'turn':span.get('turn') or discovered.get('turn') or source_turn_id(self.document.source_sha256,[part]),
                                         'sha256':digest(block.source[span['start']:span['end']].encode())}})
         for start,end in (audit or {}).get('narration',[]):
             if target:=projection.span(start,end):

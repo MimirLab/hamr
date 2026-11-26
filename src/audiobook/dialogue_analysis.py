@@ -415,6 +415,30 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         attribute(turns[turn],identifier,'self_introduction',observed)
         turns[turn]['identity_evidence'] = evidence
         mentions.append({**evidence['source'],'entity':identifier})
+    if identity_revision>=4:
+        from .dialogue_titles import reconcile_titles
+
+        titled,redirected = reconcile_titles(scenes,reports,bindings,roles,
+            set(initial_roles)|replaced_roles|{row['speaker'] for row in viewpoint_roles.values()}
+            |{row['role'] for row in approved if 'role' in row})
+        approved.extend(titled)
+        for fragment in turns.values():
+            if replacement:=redirected.get(fragment['speaker']):
+                fragment['speaker'] = replacement[0]
+            if redirected and (candidates:=fragment.get('candidates')):
+                ranked = {}
+                for candidate in candidates:
+                    speaker,_ = redirected.get(candidate['speaker'],(candidate['speaker'],None))
+                    ranked.setdefault(speaker,{**candidate,'speaker':speaker})
+                fragment['candidates'] = list(ranked.values())
+        for owned in spans.values():
+            for span in owned:
+                if replacement:=redirected.get(span['speaker']):
+                    span['speaker'],label = replacement
+                    span['presentation_label'] = turns.get(span.get('turn'),{}).get('surface_label',label)
+        for mention in mentions:
+            if replacement:=redirected.get(mention['entity']):
+                mention['entity'] = replacement[0]
     if replaced_roles:
         used_roles = {fragment['speaker'] for fragment in turns.values()}
         for role in replaced_roles-used_roles-initial_roles.keys():

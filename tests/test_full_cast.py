@@ -87,6 +87,67 @@ def test_dossiers_cite_descriptions_and_exchanges_without_conflating_conflicting
     assert ids['Ada'] not in cast['voice_allocation'].get('source_voice_fit',{})
 
 
+def test_title_and_name_keep_one_actor_and_the_printed_labels():
+    lines = [
+        '“Carry on,” said the captain.',
+        'The bell sounded. Captain Vale leaned across the rail.',
+        '“Lower the sails,” said Captain Vale.',
+        '“We have time,” said Vale.',
+        '“Almost there,” said Captain Vale.',
+    ]
+    doc = Document('Sea trial','text','edition',[Block(str(i),value,{}) for i,value in enumerate(lines)])
+    legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-42')
+    current = plan(doc,{'full_cast':{}})
+    frames = current['full_cast']
+    assert {row['kind'] for row in frames['identity_links']}=={'titled_alias','scoped_title'}
+    dialogue = [u for u in current['utterances'] if u['cast']['speaker']!='narrator']
+    assert len(dialogue)==4 and len({unit['cast']['speaker'] for unit in dialogue})==1
+    assert [u['cast']['label'] for u in dialogue]==['the captain','Captain Vale','Vale','Captain Vale']
+    assert [u['text'] for u in current['utterances']]==[u['text'] for u in legacy['utterances']]
+    for link in frames['identity_links']:
+        for part in link['evidence']:
+            assert digest(lines[int(part['block'])][part['start']:part['end']].encode())==part['sha256']
+
+
+@pytest.mark.parametrize('lines',[
+    ['Captain Vale stood beside Captain Drew.',
+     '“I will stay,” said the captain.', '“Go,” said Captain Vale.', '“Come,” said Captain Drew.'],
+    ['Captain Vale left the ship.', '“Go,” said the captain of the other ship.', '“Come,” said Captain Vale.'],
+    ['Captain Vale appeared.', '“Go,” said Captain Vale.', '“No,” replied Vale.'],
+    ['Captain Vale greeted Vale.', '“Go,” said Captain Vale.', '“No,” said Vale.'],
+    ['“That man is Captain Vale,” said Ada.', '“Go,” said the captain.'],
+    ['Captain Vale stopped.', '“Go,” said Captain Vale.', '“No,” said Vale.', '“We agree,” said Doctor Vale.'],
+    ['The captain. Vale stood up.', '“Go,” said the captain.', '“Wait,” said Vale.'],
+    ['Mrs. Vale sat on the left of the table. Vale sat on the right.',
+     '“Go,” said Mrs. Vale.', '“Wait,” said Vale.'],
+    ['Captain Vale looked across the table.', '“Go,” said Captain Vale.', '“I shall stay,” said Vale.',
+     '* * *', 'Captain Vale introduced Vale to our host. “Take a seat,” said Captain Vale.'],
+])
+def test_title_links_preserve_ambiguous_names_and_distinct_officeholders(lines):
+    doc = Document('Sea trial','text','edition',[Block(str(i),value,{}) for i,value in enumerate(lines)])
+    assert 'identity_links' not in plan(doc,{'full_cast':{}})['full_cast']
+
+
+def test_title_only_witness_stays_in_its_scene_and_respects_pinned_roles():
+    lines = [
+        'Captain Vale’s boat was ready.', '“Go,” said Captain Vale.', '“Make haste,” said the captain.',
+        'Captain Drew arrived at the dock.', '“Stop,” said Captain Drew.', '“Tie up,” said the captain.',
+        '“Who goes there?” said the captain.',
+    ]
+    doc = Document('Sea trial','text','edition',[
+        Block(str(i),value,{},chapter=f'Part {i//3+1}') for i,value in enumerate(lines)])
+    legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-42')['full_cast']
+    dawn_captain = next(r['id'] for r in legacy['roles'] if r['label']=='the captain' and r['scope_scene']==1)
+    fresh = plan(doc,{'full_cast':{}})['full_cast']
+    quotes = fresh['quotation_fragments']
+    assert quotes[0]['speaker']==quotes[1]['speaker']
+    assert quotes[2]['speaker']==quotes[3]['speaker']
+    assert len({quotes[i]['speaker'] for i in (1,3,4)})==3
+    pinned = plan(doc,{'full_cast':{'roles':{dawn_captain:{'label':'the captain','voice':'cast:hal-9000'}}}})
+    assert pinned['full_cast']['quotation_fragments'][1]['speaker']==dawn_captain
+    assert any(r['id']==dawn_captain and r['voice']=='cast:hal-9000' for r in pinned['full_cast']['roles'])
+
+
 def test_reported_register_uses_the_speaker_and_documented_scope():
     text = [
         '“Call the guard!” exclaimed the girl, her voice loud and high-pitched enough to wake them.',

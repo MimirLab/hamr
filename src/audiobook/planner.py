@@ -3,8 +3,8 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULES='faithful-42'
-CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41',RULES)
+RULES='faithful-43'
+CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42',RULES)
 TASK_LABEL_RULES=('faithful-28','faithful-29','faithful-30','faithful-31','faithful-32',*CONTINUITY_RULES)
 NUMBERING_RULES=('faithful-26','faithful-27',*TASK_LABEL_RULES)
 TABLE_PASSAGE_RULES=('faithful-25',*NUMBERING_RULES)
@@ -161,8 +161,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if selected.get('full_cast') is not None and selected.get('full_cast') is not False:
         from .full_cast import Analysis
         casting = Analysis(doc,selected['full_cast'],
-                           identity_revision={'faithful-40':2,'faithful-41':3,'faithful-42':3}.get(rule_revision,1),
-                           source_voice_fit=rule_revision in ('faithful-42',))
+                           identity_revision={'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4}.get(rule_revision,1),
+                           source_voice_fit=rule_revision in ('faithful-42','faithful-43'))
     if selected.get('notes','after_paragraph') not in ('after_paragraph','inline','companion'):raise Error('note_policy','Notes must be after_paragraph, inline or companion.')
     policy={'mode':mode,'tables':'speak','code':'speak' if mode=='procedure' else 'companion','references':'speak' if mode=='study' else 'companion',**selected}
     document_policy=policy.get('document',{})
@@ -188,7 +188,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         from .pdf_table_readings import apply_glyph_aliases
         doc=apply_glyph_aliases(doc,document_policy['pdf_glyph_aliases'])
     reactions = {}
-    if casting and automatic_prose and rule_revision in ('faithful-38','faithful-39','faithful-40','faithful-41','faithful-42'):
+    if casting and automatic_prose and rule_revision in ('faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43'):
         from .cast_reactions import collect
         reactions = collect(casting,policy,document_policy,expanded=rule_revision!='faithful-38')
     resolver=None
