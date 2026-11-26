@@ -127,6 +127,28 @@ def asset_destination(root,record):
     return destination,False
 
 
+def installed_weights(root, catalog, record, profile):
+    """Find already verified weights with the same pin in another engine profile."""
+    for installed in catalog['profiles']:
+        if installed['id']==profile or installed['runtime']!='hoppou':
+            continue
+        other = catalog['packages'][installed['packages'][0]]['files'][0]
+        if (other['sha256'],other['bytes'])!=(record['sha256'],record['bytes']):
+            continue
+        directory = root/installed['id']
+        pinned = directory/'pinned'/other['sha256']
+        if directory.is_symlink() or directory.is_junction():
+            continue
+        candidates = [directory/other['path']]
+        if not any(path.is_symlink() or path.is_junction() for path in (pinned.parent,pinned)):
+            candidates.append(pinned/other['path'])
+        for candidate in candidates:
+            if (not candidate.is_symlink() and candidate.is_file()
+                    and candidate.stat().st_size==record['bytes'] and filehash(candidate)==record['sha256']):
+                return candidate
+    return None
+
+
 def runtime_tree(directory):
     files={}
     for path in directory.rglob('*'):
@@ -189,6 +211,18 @@ def setup(store,profile,cache=None,*,progress=None,before_activate=None,before_o
         license_file=next(f for f in c['packages']['official']['files'] if f['path']=='LICENSE')
         files=[dict(r,path=r['filename']),*package['files'],dict(license_file,path='MODEL-LICENSE')]
         destinations=[asset_destination(root,f) for f in files]
+        model,checked=destinations[1]
+        if not checked and (existing:=installed_weights(root.parent,c,files[1],profile)):
+            # Keep the requested profile path whenever the filesystem supports
+            # hard links. Both paths use the same validated immutable artifact.
+            if not model.exists():
+                try:
+                    os.link(existing,model,follow_symlinks=False)
+                    existing=model
+                except OSError:
+                    pass
+            destinations[1]=(existing,True)
+            if progress: progress.stage(f'Reusing installed {files[1]["path"]} ({size_text(files[1]["bytes"])})')
         cache_paths=[Path(cache)/f['path'] if cache else None for f in files[:-1]]+[None]
         required=sum(f['bytes'] if src and src.exists() else remaining_bytes(f['url'],dst,f['sha256'],f['bytes'])
                      for f,(dst,validated),src in zip(files,destinations,cache_paths) if not validated and not dst.exists())

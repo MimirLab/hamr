@@ -226,6 +226,46 @@ def test_setup_counts_only_missing_bytes_for_a_bound_partial(tmp_path,monkeypatc
     assert not part.exists() and not receipt.exists()
 
 
+@pytest.mark.parametrize('hardlinks',[True,False])
+def test_setup_reuses_exact_weights_across_cpu_and_vulkan(tmp_path,monkeypatch,assets,hardlinks):
+    catalog,payloads,transfers=assets
+    store=Store(tmp_path/'state')
+    monkeypatch.setattr(backend,'Engine',lambda *_:Healthy())
+    cpu=backend.setup(store,'cpu-q8')['identity']
+    original=Path(cpu['model'])
+    model=catalog['packages']['hoppou-q8']['files'][0]
+    assert transfers.count(model['url'])==1
+    if not hardlinks:
+        def unavailable(*args,**kwargs):
+            raise OSError('No hard links on this filesystem')
+        monkeypatch.setattr(backend.os,'link',unavailable)
+    runtime=catalog['runtimes']['hoppou']['linux_x86_64']
+    license_file=next(f for f in catalog['packages']['official']['files'] if f['path']=='LICENSE')
+    free=1024**3+runtime['bytes']+license_file['bytes']
+    monkeypatch.setattr(backend.shutil,'disk_usage',lambda _:SimpleNamespace(free=free))
+    vulkan=backend.setup(store,'vulkan-q8')['identity']
+    assert transfers.count(model['url'])==1
+    assert vulkan['settings']!=cpu['settings']
+    assert Path(vulkan['model']).samefile(original)
+    assert Path(vulkan['model']).read_bytes()==payloads[model['url']]
+    assert (Path(vulkan['model'])!=original)==hardlinks
+
+
+def test_setup_never_shares_same_size_corrupt_weights(tmp_path,monkeypatch,assets):
+    catalog,payloads,transfers=assets
+    store=Store(tmp_path/'state')
+    monkeypatch.setattr(backend,'Engine',lambda *_:Healthy())
+    original=Path(backend.setup(store,'cpu-q8')['identity']['model'])
+    damaged=b'?'*original.stat().st_size
+    original.write_bytes(damaged)
+    model=catalog['packages']['hoppou-q8']['files'][0]
+    target=Path(backend.setup(store,'vulkan-q8')['identity']['model'])
+    assert not target.samefile(original)
+    assert target.read_bytes()==payloads[model['url']]
+    assert original.read_bytes()==damaged
+    assert transfers.count(model['url'])==2
+
+
 def test_combined_setup_activates_only_after_all_requested_stages(tmp_path,monkeypatch,capsys,assets):
     from audiobook import checks_setup,ocr_setup
     _,_,transfers=assets

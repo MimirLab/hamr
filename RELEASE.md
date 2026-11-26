@@ -6,6 +6,7 @@
 - Use `hamr cast dossier JOB` to inspect whole-book dialogue, source descriptions, and suggested voice briefs. Focus on a role to see nearby exchanges and listen to representative passages from the saved chapter selection.
 - When local cast analysis is configured, Hamr indexes the whole book and retrieves passages for each character before writing the dossiers. A narrator identified later in the story can draw on earlier passages when the printed evidence supports the link.
 - Full Cast resolves pronunciation from each character’s own checked dossier before designing the rest of the voice. A specific edition choice takes precedence, and the cast report identifies the facts behind source-derived accents.
+- Switching between speech profiles that use identical pinned model weights reuses the installed file and its disk space.
 - Use `hamr cast review JOB --serve` to edit a saved cast in a local browser. Filter dialogue, listen to the saved takes, and preview affected recordings before saving a revised actor assignment, brief, or speaker for a specific line.
 - With a limited voice palette, automatic casting prioritizes distinct voices for nearby dialogue. Cast inspection reports neighboring roles that share the same conditioning audio.
 - Full Cast ranks likely speakers for some untagged replies and pronouns using nearby dialogue and action. The cast report shows the evidence. Spaced apostrophes and dialect contractions inside double quotes no longer hide later dialogue.
