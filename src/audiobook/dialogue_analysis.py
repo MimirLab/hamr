@@ -8,6 +8,14 @@ from .core import digest, key
 
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
 SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
+CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
+NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*[,.!?;:—–]|[ \t]*$)')
+VOICE_APPOSITION = re.compile(
+    r'[ \t]*,[ \t]*an?[ \t]+[^,.!?;:\r\n]+?\bwith[ \t]+'
+    r'(?:an?|the|his|her|their)[ \t]+(?:\w+[ \t]+){0,3}'
+    r'(?:accent|brogue|drawl|tone|voice)\b'
+    r'(?![^.]*\b(?:and|but|while|said|asked|answered|replied|added|whispered|shouted)\b)'
+    r'[^,.!?;:\r\n]*\.[ \t]*$')
 
 
 def source_turn_id(source_sha256, parts):
@@ -104,7 +112,8 @@ def quotations(text):
     return result
 
 
-def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=False, exclaimed=False, spoken_forms=False):
+def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
+                    quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     speaker = r'(?P<actor>'+actor_pattern+r')'
@@ -113,6 +122,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=Fa
     extra = r'cried|spoke|questioned|mused|responded|explained|broke in'
     if exclaimed:
         extra += '|exclaimed'
+    if reporting_cues:
+        extra += '|hissed'
     first_person_onset = re.compile(r'\s*,?\s*(?P<actor>I)\s+(?P<verb>began)(?=\s*(?:[,;.!?—–]|$))')
     verb = rf'(?P<verb>{continuous}|{cue_pattern}|{extra})(?!\w)'
     adverb = r'(?:\s+(?:[a-z]+ly|once more))?'
@@ -127,6 +138,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=Fa
     before_relative = re.compile(rf'(?<!\w){speaker}{relative}{aux}{verb}{adverb}{manner}\s*[:,]\s*$')
     after = re.compile(rf'\s*,?\s*{forward}')
     inverted = re.compile(rf'\s*,?\s*{reverse}')
+    voice_of = re.compile(rf'\s*,?\s*(?P<verb>came\s+the\s+voice\s+of)\s+{speaker}') if reporting_cues else None
     indirect = re.compile(
         r'\s+(?:that(?!\s+(?:day|morning|afternoon|evening|night|week|month|year|time|moment)\b)'
         r'|whether|if)\s+',re.IGNORECASE)
@@ -143,6 +155,15 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=Fa
         suffix = text[quote.end:following].split('\n\n',1)[0]
         prefix_match = before.search(prefix) or before_inverted.search(prefix) or before_relative.search(prefix)
         suffix_match = after.match(suffix) or inverted.match(suffix)
+        if reporting_cues:
+            quote_words = text[quote.start+1:quote.end-1].rstrip()
+            attached = re.search(r'\w',quote_words) and (
+                quote_words.endswith((',', '?', '!', '…')) or suffix.lstrip().startswith(','))
+            if suffix_match and suffix_match['verb']=='hissed':
+                if not attached or CAPITALIZED_DETERMINER.match(suffix_match['actor']):
+                    suffix_match = None
+            if suffix_match is None and attached:
+                suffix_match = voice_of.match(suffix)
         if suffix_match is None and quoted_onset:
             suffix_match = first_person_onset.match(suffix)
         if suffix_match and indirect.match(suffix,suffix_match.end()):
@@ -177,7 +198,17 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=Fa
         report_first = min(match.start('actor'),match.start('verb'))
         report_last = match.end()
         if suffix_match:
-            report_last += len(re.match(r'\s*[,.;:!?—–]*',suffix[report_last:])[0])
+            if reporting_cues and last==report_last and match['actor'].casefold().startswith('the '):
+                if head:=NOMINAL_HEAD.match(suffix,last):
+                    # Keep the established actor label and finish the narrator's tag.
+                    report_last = head.end()
+            apposition = None
+            if reporting_cues and index+1<len(outer) and '\n\n' not in text[quote.end:following]:
+                apposition = VOICE_APPOSITION.fullmatch(suffix,report_last)
+            if apposition:
+                report_last += len(apposition[0].rstrip())
+            else:
+                report_last += len(re.match(r'\s*[,.;:!?—–]*',suffix[report_last:])[0])
         found.append({'quote':quote, 'actor':match['actor'], 'verb':' '.join(match['verb'].split()),
                       'mention_start':offset+first, 'mention_end':offset+last,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
@@ -271,7 +302,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                        'reason':issue['reason']})
         for observed in direct_evidence(text,scan.quotations,cue_pattern,attribution_actor(CONTEXT_VERSION),
                                         quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
-                                        spoken_forms=identity_revision>=5):
+                                        spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7):
             quote = observed['quote']
             parts = source_parts(quote.start,quote.end)
             mention = next(((block,start) for block,start,end in locations

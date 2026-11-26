@@ -62,6 +62,47 @@ def test_chapter_projection_keeps_the_whole_book_cast(tmp_path):
         u['cast'] for u in chapter['utterances']]
 
 
+def test_reporting_forms_keep_the_actor_and_the_complete_narrator_clause():
+    lines = [
+        '“Stay low,” hissed the dockhand, a small man with a rasping voice. “The fog hides the harbor.”',
+        '“I saw the light!” came the voice of the older traveling stone mason fellow. “It was faint.”',
+    ]
+    doc = Document('Fog at the harbor','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    current = plan(doc,{'full_cast':{}})
+    previous = plan(doc,{'full_cast':{}},rule_revision='faithful-48')
+    assert [u['cast']['speaker'] for u in previous['utterances']]==['narrator','narrator']
+    units = [u for u in current['utterances'] if u['text']]
+    assert [(u['text'],u['cast']['label']) for u in units]==[
+        ('“Stay low,”','the dockhand'),
+        ('hissed the dockhand, a small man with a rasping voice.','Narrator'),
+        ('“The fog hides the harbor.”','the dockhand'),
+        ('“I saw the light!”','the older traveling stone mason'),
+        ('came the voice of the older traveling stone mason fellow.','Narrator'),
+        ('“It was faint.”','the older traveling stone mason'),
+    ]
+    turns = current['full_cast']['dialogue_turns']
+    assert [len(row['fragments']) for row in turns]==[2,2]
+    assert [u['cast']['reported_turns'] for u in units if u['cast']['kind']=='reporting_clause']==[
+        [turn['id']] for turn in turns]
+    assert ' '.join(u['text'] for u in units)==' '.join(lines)
+
+
+@pytest.mark.parametrize('source,owners',[
+    ('“What a racket!” The kettle hissed. “It is ready,” Mira said.', [None,'Mira']),
+    ('“The window.” Mira hissed, “Stay low.”', [None,'Mira']),
+    ('“Stay low,” hissed Mira, a woman with a deep voice. “I disagree,” said Ben.', ['Mira','Ben']),
+    ('“Stay low,” hissed Mira, a woman with a deep voice, while Ben replied. “I disagree.”', ['Mira',None]),
+    ('“Stay low,” hissed Mira, a woman with a deep voice.\n\n“I disagree.”', ['Mira',None]),
+])
+def test_reporting_cues_respect_new_actions_and_turns(tmp_path,source,owners):
+    path = tmp_path/'scene.md'
+    path.write_text(source)
+    p = plan(inspect_source(path),{'full_cast':{}})
+    rows = p['full_cast']['quotation_fragments']
+    roles = {row['id']:row['label'] for row in p['full_cast']['roles']}
+    assert [roles.get(row['speaker']) for row in rows]==owners
+
+
 def test_dossiers_cite_descriptions_and_exchanges_without_conflating_conflicting_traits():
     sources = [
         '“Stay here,” Ada said in her usual deep, rough voice.',

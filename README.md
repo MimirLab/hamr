@@ -87,7 +87,7 @@ e6ff67e457854bb6 · ready · Ravens in Winter
 
 ### A voice for each character
 
-Use `--full-cast` to give speaking roles individual voices while keeping a narrator for the prose. Hamr follows authored speaker labels, reporting tags, and nearby dialogue cues. Character dossiers show representative lines and voice descriptions. Open `hamr cast review JOB --serve` to listen to saved takes, change an actor or reassign an exact line, and see which recordings the edit will affect. [Cast a book](docs/CAST.md#a-cast-inside-one-book)
+Use `--full-cast` to give speaking roles individual voices while keeping a narrator for the prose. Hamr follows authored speaker labels, reporting tags such as “came the voice of Mira,” and nearby dialogue cues. Character dossiers show representative lines and voice descriptions. Open `hamr cast review JOB --serve` to listen to saved takes, change an actor or reassign an exact line, and see which recordings the edit will affect. [Cast a book](docs/CAST.md#a-cast-inside-one-book)
 
 ### Scans and archives
 

@@ -26,6 +26,19 @@ def reading(text, **config):
     return plan(markdown(text.encode()),{'context':config})
 
 
+def test_both_saved_faithful_48_contexts_replay_the_same_reading():
+    doc = markdown(b'The clock read 7:43. There are 222 books.')
+    current = plan(doc, rule_revision='faithful-48')
+    for fingerprint in ('55083207f18db804c6511425305af649a2649d31ddac8e2ebe677c38f142d3b3',
+                        'f3f7c083534b2e8ca6b0e24d56f79860df32ba191da192908cbe37feb1454221'):
+        policy = {**current['policy'], 'context_implementation':fingerprint}
+        approved = plan(doc, policy, rule_revision='faithful-48')
+        assert approved['policy']['context_implementation']==fingerprint
+        assert speech(approved)==speech(current)
+    with pytest.raises(Error, match='different contextual reader'):
+        plan(doc, {**current['policy'], 'context_implementation':'0'*64}, rule_revision='faithful-48')
+
+
 def test_owned_occurrences_keep_distinct_numeric_roles_and_literal_scope():
     source='Room 222 opens. There are 222 books. The price is $222. Type `$222` exactly.'
     result=reading(source)

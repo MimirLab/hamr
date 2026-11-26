@@ -294,8 +294,8 @@ class Resolver:
 
         self.doc=doc
         self.policy=policy
-        self.opening_clocks=rule_revision in ('faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48')
-        character_inventories=rule_revision in ('faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48')
+        self.opening_clocks=rule_revision in ('faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49')
+        character_inventories=rule_revision in ('faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49')
         self.narrative_clocks=character_inventories or rule_revision in ('faithful-32','faithful-33')
         keyboard=self.narrative_clocks or rule_revision=='faithful-31'
         self.config=context_config.effective(policy.get('context'),keyboard=keyboard,narrative_clocks=self.narrative_clocks,
@@ -304,6 +304,9 @@ class Resolver:
         self.readings={block.id:reading_evidence(block,unified=unified) for block in doc.blocks}
         saved = policy.get('context_implementation',self.implementation)
         if rule_revision=='faithful-27' and saved=='9eb1ab7e5840c74f079d2607510b89f92a03d0ca7434e005f310bbf0d5c4672d':
+            self.implementation = saved
+        if rule_revision=='faithful-48' and saved=='f3f7c083534b2e8ca6b0e24d56f79860df32ba191da192908cbe37feb1454221':
+            # The earlier build used the same source reader before QA moved shared name handling.
             self.implementation = saved
         if saved!=self.implementation:
             raise Error('context_rules_changed','The saved plan uses a different contextual reader.',
@@ -318,7 +321,7 @@ class Resolver:
                                              self.config['cues']['price_noun'],self.config['native_names'],
                                              precise_codes=keyboard or rule_revision in ('faithful-27','faithful-28','faithful-29','faithful-30'),
                                              keyboard=keyboard,character_inventories=character_inventories,
-                                             grouped_units=rule_revision in ('faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48'))
+                                             grouped_units=rule_revision in ('faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49'))
         self.definitions=defaultdict(list)
         self.chronologies=defaultdict(lambda:defaultdict(list))
         self.number_anchors=defaultdict(lambda:defaultdict(dict))
