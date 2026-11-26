@@ -372,6 +372,85 @@ def test_named_portrayals_keep_narrator_anatomy_out_of_other_roles():
     assert witness_supports_actor({**claim,'role':'jim'},[part],{witness['id']:witness})
 
 
+def test_code_cast_keeps_stable_body_and_voice_properties_without_rewriting_text():
+    from audiobook import cast_reference
+
+    blocks = [
+        Block('claimed','“Bram is a siren,” said Rhea.',{}),
+        Block('staged','Bram was a siren in the play.',{}),
+        Block('body','Bram was an orc.',{}),
+        Block('voice','Bram usually spoke in a high-pitched voice.',{}),
+        Block('line','“Stay by the door,” Bram said in his usual measured voice.',{}),
+    ]
+    source = Document('Sea trial','text','edition',blocks)
+    old = plan(source,{'full_cast':True},rule_revision='faithful-54')
+    new = plan(source,{'full_cast':True})
+    role = next(row['id'] for row in new['full_cast']['roles'] if row['label']=='Bram')
+    assert 'actor_proposal' not in old['full_cast']['dossiers'][role]
+    assert [(u['text'],u['cast']['speaker']) for u in new['utterances']] == [
+        (u['text'],u['cast']['speaker']) for u in old['utterances']]
+    actor = new['full_cast']['dossiers'][role]['actor_proposal']
+    assert actor['method']=='source_descriptions'
+    assert actor['profile']=={'resonance':'chest-centered','texture':'dense rough edge',
+                              'pitch':'high','pace':'measured'}
+    assert actor['embodiment']['name']=='orc'
+    assert {w['block'] for w in actor['source_evidence'].values()}=={'body','voice','line'}
+    assert cast_reference.pending({'plan':new,'document':{'metadata':{}}})=={role:actor}
+    pinned = plan(source,{'full_cast':{'roles':{role:{'voice':'narrator'}}}})
+    assert not cast_reference.pending({'plan':pinned,'document':{'metadata':{}}})
+
+
+def test_code_cast_uses_edition_per_property_and_keeps_conflicting_body_visible():
+    blocks = [
+        Block('body','Bram was an orc.',{}),
+        Block('other','Bram was a dragon.',{}),
+        Block('voice','Bram usually spoke in a high-pitched, breathy voice.',{}),
+        Block('line','“Stay by the door,” Bram said.',{}),
+    ]
+    source = Document('Sea trial','text','edition',blocks)
+    known = plan(source,{'full_cast':True})
+    role = next(row['id'] for row in known['full_cast']['roles'] if row['label']=='Bram')
+    cast = plan(source,{'full_cast':{'roles':{role:{'brief':'A low-pitched voice.'}}}})
+    actor = cast['full_cast']['dossiers'][role]['actor_proposal']
+    assert 'embodiment' not in actor
+    assert set(actor['conflicting_voice_properties']['body'])=={'orc','dragon'}
+    assert actor['explicit_voice_properties']['pitch']=={'value':'low','sources':['edition']}
+    assert actor['profile']=={'pitch':'low','texture':'airy resonance'}
+
+
+def test_code_cast_does_not_use_hidden_recurring_voice_description():
+    text = '“Stay by the door,” Mira said in her usual high-pitched voice.'
+    start = text.index(' in her')
+    span = {'kind':'hidden','source_start':start,'source_end':len(text),'source':text[start:]}
+    block = Block('line',text,{'inline_semantics':[span]})
+    source = Document('Sea trial','epub','edition',[block])
+    cast = plan(source,{'full_cast':True})['full_cast']
+    role = next(row['id'] for row in cast['roles'] if row['label']=='Mira')
+    assert 'actor_proposal' not in cast['dossiers'][role]
+
+
+def test_siren_uses_reviewed_direction_and_retains_an_independent_voice_trait():
+    source = Document('Sea trial','text','edition',[
+        Block('form','Lena was a siren.',{}),
+        Block('dialogue','“Follow the tide,” Lena said.',{}),
+    ])
+    cast = plan(source,{'full_cast':True})['full_cast']
+    role = next(row['id'] for row in cast['roles'] if row['label']=='Lena')
+    original = cast['dossiers'][role]['actor_proposal']
+    assert original['reference_guidance']==3
+    assert original['reference_direction']==(
+        'An enchanting siren speaking softly at close range. A clear, warm vowel tone flows from word '
+        'to word with liquid legato, a gently curling rise and fall, and light airy releases. Let the '
+        'vowels linger like a quiet musical invitation. Speak the complete English words.'
+    )
+    edit = {'full_cast':{'roles':{role:{'brief':'A low-pitched and airy voice. Use a breathy voice.'}}}}
+    actor = plan(source,edit)['full_cast']['dossiers'][role]['actor_proposal']
+    assert 'Use low pitch.' in actor['reference_direction']
+    assert 'Let a light breath colour the resonance' in actor['reference_direction']
+    assert 'liquid legato' in actor['reference_direction']
+    assert 'A clear, warm vowel tone' not in actor['reference_direction']
+
+
 def test_stable_narrator_claim_must_cite_narration_in_its_exact_witness():
     from audiobook.cast_claims import witness_supports_actor
 

@@ -97,6 +97,8 @@ Set `palette` in the cast recipe to limit automatic choices for unassigned roles
 
 When Full Cast uses the built-in palette, direct descriptions of a speaker can help it find a closer match. A phrase such as “in her usual deep voice” carries more weight than a pitch change described for one line. Hamr shows the matching source passages in the dossier and the selected palette voice under `voice_allocation.source_voice_fit`.
 
+Without text analysis, a clear description of the character's voice or physical form can still guide a book-specific Breeze voice. The dossier shows the exact narration that informed it and any conflicting descriptions. A chosen voice or palette takes precedence.
+
 An explicit description in the narration can guide both built-in casting and the local voice design stage. The dossier retains the exact passage and its speaker. The description stays in the narrator’s reading.
 
 A character can keep one actor when the text switches between a name and a title. Hamr keeps a title like “the captain” tied to the scene that identifies its speaker. The plan retains the printed labels, and `hamr cast inspect JOB --json` includes the source evidence for each link.

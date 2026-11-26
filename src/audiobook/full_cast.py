@@ -480,6 +480,12 @@ class Analysis:
 
         return named_descriptions(self)
 
+    @cached_property
+    def named_bodies(self):
+        from .cast_descriptions import named_descriptions
+
+        return named_descriptions(self,bodies=True)
+
     def report(self, utterances):
         from .cast import palette_profiles
         from .cast_allocator import assign
@@ -505,10 +511,30 @@ class Analysis:
             biographies = dict(cast_persona.biographies(evidence,ledger))
             for role,biography in biographies.items():
                 dossiers.setdefault(role,{})['biography'] = biography
-                if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{})):
+                if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{}),
+                                               source_portrayal=self.source_voice_fit>=3):
                     dossiers[role]['actor_proposal'] = proposal
             if scenes:=receipt.get('scenes'):
                 scene_direction = cast_scene.projected(self,utterances,scenes,biographies)
+        if self.source_voice_fit>=3:
+            from .cast_actor import source_proposal
+            from .dialogue_analysis import visible_source
+
+            visible = {}
+            for role,dossier in dossiers.items():
+                if role==NARRATOR or 'actor_proposal' in dossier:
+                    continue
+                recurring = []
+                for description in dossier.get('voice_descriptions',()):
+                    source = description['source']
+                    if source['block'] not in visible:
+                        visible[source['block']] = visible_source(self.blocks[source['block']])
+                    if visible[source['block']][source['start']:source['end']]==source['text']:
+                        recurring.append(description)
+                bodies = self.named_bodies.get(role,())
+                descriptions = [*dossier.get('voice_fit_evidence',()),*bodies]
+                if proposal:=source_proposal(self.roles[role],descriptions,recurring):
+                    dossier['actor_proposal'] = proposal
         profiles = palette_profiles(self.palette) if any('voice_fit_evidence' in row for row in dossiers.values()) else None
         allocation = assign(self.roles,dossiers,self.palette,NARRATOR,profiles=profiles)
         return {'schema_version':2, 'revision':REVISION,

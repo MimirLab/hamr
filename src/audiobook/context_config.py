@@ -186,6 +186,8 @@ def implementation(*, unified=True, rule_revision=None):
         return '16eea8c77ab2144dbb975e28294fe8699b5598368c71324ad68433b976c02780'
     if rule_revision=='faithful-53':
         return '5393bb59cbac07f72d03877190b1e68421cf56c5035636b05a4b8eca27a07cee'
+    if rule_revision=='faithful-54':
+        return 'a041031ce7132b4b84cddfb71dc3b72f3cf4b2e86ea8afb644a9879246ad9bab'
     return key({name: filehash(Path(__file__).with_name(name))
                 for name in ('context_config.py','contextual.py','context_grammar.py','context_candidate.py','context_forms.py','context_lexical.py','context_numbers.py',
                              'context_structure.py','context_reviewer.py','context_rules.json','abbreviations.py','boundaries.py','epub_semantics.py','epub_styles.py','linguistic.py','pronunciation.py',

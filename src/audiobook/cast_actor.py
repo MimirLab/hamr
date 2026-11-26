@@ -74,6 +74,12 @@ DESCRIBED = {
 }
 DESCRIBED_VOICE = {
     **DESCRIBED,
+    'pitch': {
+        pitch: (rf'\b(?:{pitch}(?:[- ]pitched)?'
+                r'(?:,?\s+(?:and\s+)?(?:breathy|airy|rough|husky|clear|soft|firm|nasal)){0,2}'
+                rf'\s+(?:voice|pitch|register)|voice (?:is|was) {pitch}(?:[- ]pitched)?)\b')
+        for pitch in ('high','low','mid')
+    },
     'texture':{
         **DESCRIBED['texture'],
         'airy resonance':r'\b(?:breathy|airy) (?:voice|vocal texture|tone)\b',
@@ -596,6 +602,109 @@ def compile_direction(profile):
             f'{sound}')
 
 
+def reference_direction(profile, body, neutral, *, guided=False):
+    """Keep the reviewed embodiment and the actor's other acoustic choices."""
+    if body!='siren':
+        return {'reference_direction':neutral,**({'reference_guidance':3} if guided else {})}
+    texture = profile.get('texture','bright ringing edge')
+    gesture = profile.get('gesture','connected sweep')
+    directions = ['An enchanting siren speaking softly at close range.']
+    sweep = 'with liquid legato, a gently curling rise and fall, and light airy releases.'
+    if texture=='bright ringing edge':
+        vowels = 'A clear, warm vowel tone flows from word to word'
+        directions.append(f'{vowels} {sweep}' if gesture=='connected sweep' else vowels+'.')
+    else:
+        directions.append(TEXTURES[texture])
+        if gesture=='connected sweep':
+            directions.append('Connect the vowels '+sweep)
+    directions.append('Let the vowels linger like a quiet musical invitation.'
+                      if gesture=='connected sweep' else GESTURES[gesture])
+    if voice := ' '.join(profile[name] for name in ('age','placement') if name in profile):
+        directions.append(f'Use a {voice} voice.')
+    for name,noun in (('pitch','pitch'),('resonance','resonance'),('pace','pace')):
+        if name in profile:
+            directions.append(f'Use {profile[name]} {noun}.')
+    if 'articulation' in profile:
+        directions.append(f'Use {profile["articulation"]}.')
+    if profile.get('accent_authority') not in (None,'editorial'):
+        directions.append(profile['accent'].rstrip('. ')+'.')
+    directions.extend(HABITS[habit][1] for habit in profile.get('habits',()))
+    directions.append('Speak the complete English words.')
+    return {'reference_direction':' '.join(directions),'reference_guidance':3}
+
+
+SOURCE_TRAITS = {
+    'register': {'low-pitched':'low','deep':'low','high-pitched':'high'},
+    'pace': {'measured':'measured','rapid':'quick and alert'},
+    'texture': {'rough':'dense rough edge','gravelly':'dense rough edge',
+                'husky':'warm fine grain','breathy':'airy resonance',
+                'nasal':'focused nasal ring','clear':'clean and direct'},
+}
+
+
+def source_proposal(role, descriptions, recurring):
+    """Build a sparse voice direction from exact narrated properties."""
+    observations = defaultdict(lambda: defaultdict(list))
+    witnesses = {}
+
+    def add(property_name, value, row):
+        source = row['source']
+        identifier = key(source)[:24]
+        witnesses[identifier] = source
+        if identifier not in observations[property_name][value]:
+            observations[property_name][value].append(identifier)
+
+    for row in descriptions:
+        dimension = row['dimension']
+        if row['scope']!='named_narration':
+            continue
+        if dimension=='register':
+            add('pitch', row['value'], row)
+            for trait,value in SOURCE_TRAITS['texture'].items():
+                if contains_phrase(row['description'].casefold(),trait):
+                    add('texture', value, row)
+        elif dimension in ('body','presentation'):
+            add('placement' if dimension=='presentation' else dimension,row['value'],row)
+    for row in recurring:
+        for trait in row['traits']:
+            for dimension,mapping in SOURCE_TRAITS.items():
+                if trait in mapping:
+                    add('pitch' if dimension=='register' else dimension,mapping[trait],row)
+
+    fixed = {name:{'value':value,'sources':sources} for name,options in observations.items()
+             if len(options)==1 for value,sources in options.items()}
+    body = fixed.pop('body',None)
+    edition = fixed_properties({'revision':REVISION,'character':role['label'],
+                                'edition_direction':role.get('brief',''),'durable_facts':{}})
+    fixed.update(edition)
+    if not body and not fixed.keys()-{'placement'}:
+        return None
+    embodiment = body['value'] if body else None
+    properties = {name:value for name,value in BODY_PROFILES.get(embodiment,{}).items()
+                  if name not in observations and name not in fixed}
+    profile = {**properties,**{name:item['value'] for name,item in fixed.items()}}
+    placement = ' '.join(profile[name] for name in ('age','placement') if name in profile)
+    voice = ' '.join(part for part in (placement,embodiment,'speaking voice') if part)
+    directions = [voice[0].upper()+voice[1:]+'.']
+    for name,noun in (('pitch','pitch'),('resonance','resonance'),('pace','pace')):
+        if name in profile:
+            directions.append(f'Use {profile[name]} {noun}.')
+    if 'articulation' in profile:
+        directions.append(f'Use {profile["articulation"]}.')
+    for name,options in (('texture',TEXTURES),('gesture',GESTURES)):
+        if name in profile:
+            directions.append(options[profile[name]])
+    conflicts = {name:options for name,options in observations.items()
+                 if len(options)>1 and name not in fixed}
+    return {'status':'proposed','method':'source_descriptions',
+            'input_sha256':key([role['id'],profile,body,fixed,witnesses]),
+            'profile':profile,**reference_direction(profile,embodiment,' '.join(directions)),
+            'explicit_voice_properties':fixed,'source_evidence':witnesses,
+            **({'conflicting_voice_properties':conflicts} if conflicts else {}),
+            **({'embodiment':{'name':embodiment,'sources':body['sources'],
+                              'portrayal_properties':properties}} if body else {})}
+
+
 def complete(acquire, biographies, analysis, ledger, checkpoint):
     projections = {}
     for identifier,biography in biographies:
@@ -686,7 +795,7 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
         checkpoint('after_cast_actor_contrast')
 
 
-def inspect(role, biography, ledger):
+def inspect(role, biography, ledger, *, source_portrayal=False):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
     projection,scene = project(role,biography,ledger['revision'])
@@ -701,11 +810,12 @@ def inspect(role, biography, ledger):
     body = body_properties(projection,fixed)
     guided = ('body' in projection and profile['pitch']=='high'
               and profile.get('texture')=='dense rough edge')
+    shape = projection.get('body',{}).get('name') if source_portrayal else None
     history = row.get('pronunciation_observation')
     witness = history[-1].get('source_witness') if isinstance(history,list) and history else None
     return {'status':'proposed','input_sha256':row['input_sha256'],'profile':profile,
-            'reference_direction':compile_direction(profile),'scene_evidence':scene,
-            **({'reference_guidance':3} if guided else {}),
+            **reference_direction(profile,shape,compile_direction(profile),guided=guided),
+            'scene_evidence':scene,
             **({'explicit_voice_properties':fixed} if fixed else {}),
             **({'embodiment':{**projection['body'],'portrayal_properties':body}}
                if 'body' in projection else {}),

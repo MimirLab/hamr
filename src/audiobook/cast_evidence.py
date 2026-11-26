@@ -376,9 +376,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
         ranked = {}
     descriptions = dict(analysis.named_descriptions) if role_evidence_revision>=3 else {}
     if role_evidence_revision>=8:
-        from .cast_descriptions import named_descriptions
-
-        for role,rows in named_descriptions(analysis,bodies=True).items():
+        for role,rows in analysis.named_bodies.items():
             descriptions[role] = [*descriptions.get(role,()),*rows]
     role_ids = attached.keys() | ranked.keys() | descriptions.keys()
     for role in sorted(role_ids):
