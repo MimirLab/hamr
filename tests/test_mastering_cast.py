@@ -115,8 +115,10 @@ def test_no_narration_baseline_gives_actors_equal_weight():
 def test_default_natural_export_and_remaster_keep_raw_audio_and_exact_timing(tmp_path,monkeypatch,capsys,saved_contract):
     from audiobook.backend import validate_pcm
     from audiobook.core import Store
+    from audiobook.intake import inspect_source
     from audiobook.jobs import bind_speech, clip_key, create, render, repair
     from audiobook.full_cast import effective_voice, voice_identity
+    from audiobook.planner import plan
 
     source = tmp_path / 'cast.txt'
     source.write_text('The friends stopped.\n\n“Can you hear that?” Ada asked.\n\n'
@@ -124,8 +126,12 @@ def test_default_natural_export_and_remaster_keep_raw_audio_and_exact_timing(tmp
                       'The footsteps faded.\n\n“Yes,” Ada said.\n\n“Now we can cross,” Ada said.')
     store = Store(tmp_path / 'state')
     (tmp_path / 'books').mkdir()
+    voices={'Ada':'cast:peggy-hill','Ben':'cast:hal-9000'}
+    roles={role['id']:voices[role['label']]
+           for role in plan(inspect_source(source),{'full_cast':{}})['full_cast']['roles']
+           if role['label'] in voices}
     job = store.get(create(store, source, voice='cast:james-burke', output=tmp_path / 'books',
-                           policy={'full_cast': {}})['job'])
+                           policy={'full_cast': {'roles':roles}})['job'])
     assert job['mastering'] == 'natural'
     job['mastering_contract'] = saved_contract  # Older unfinished natural jobs get the same output policy on resume.
     job['backend'] = {'test': 'mastering signal control'}

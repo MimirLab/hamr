@@ -10,7 +10,9 @@ import pytest
 from audiobook import cast_review
 from audiobook.cli import main
 from audiobook.core import Error, Store, writejson
+from audiobook.intake import inspect_source
 from audiobook.jobs import clip_key, create
+from audiobook.planner import plan
 
 
 @pytest.fixture
@@ -19,8 +21,12 @@ def saved_cast(tmp_path):
     source.write_text('“Yes,” Ada said.\n\n“Yes,” Ben replied.\n\n“Wait,” Ada whispered.\n\n'
                       '* * *\n\n“Can anyone hear me?”',encoding='utf-8')
     store = Store(tmp_path/'state')
+    voices={'Ada':'cast:peggy-hill','Ben':'cast:hal-9000'}
+    roles={role['id']:voices[role['label']]
+           for role in plan(inspect_source(source),{'full_cast':{}})['full_cast']['roles']
+           if role['label'] in voices}
     with closing(store.db):
-        queued = create(store,source,voice='cast:james-burke',policy={'full_cast':{}})
+        queued = create(store,source,voice='cast:james-burke',policy={'full_cast':{'roles':roles}})
         yield store,store.get(queued['job'])
 
 

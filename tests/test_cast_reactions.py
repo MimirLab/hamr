@@ -153,12 +153,15 @@ def test_simultaneous_export_aligns_voices_and_keeps_longer_tail(tmp_path,monkey
     from audiobook.cast_mix import GROUP
     from audiobook.core import RATE
 
-    source,_=book(tmp_path,'md','# Arrival',OPENING,'Mira laughed and Jon chuckled.',
+    source,doc=book(tmp_path,'md','# Arrival',OPENING,'Mira laughed and Jon chuckled.',
                    '# Departure','The lamp was still burning.')
     store=Store(tmp_path/'state')
     writejson(store.root/'settings.json',backend())
+    voices={'Mira':'cast:peggy-hill','Jon':'cast:hal-9000'}
+    roles={role['id']:voices[role['label']] for role in plan(doc,{'full_cast':{}})['full_cast']['roles']
+           if role['label'] in voices}
     job=store.get(jobs.create(store,source,voice='cast:james-burke',output=tmp_path,
-                             policy={'full_cast':{}},mastering_mode=mode)['job'])
+                             policy={'full_cast':{'roles':roles}},mastering_mode=mode)['job'])
     job['audio_gate']=False
     store.save(job)
     mira,jon=[unit for unit in job['plan']['utterances'] if unit.get('reaction')]
