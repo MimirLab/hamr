@@ -61,6 +61,8 @@ def test_corroboration_requires_the_same_quantity_or_marker_dispute():
     ('The blonde caretaker saw a gray fox.','The blond caretaker saw a grey fox.'),
     ('Loren read the closing line.','Lauren read the closing line.'),
     ('“Dey alvays haff a plan,” said the traveler.','They always have a plan, said the traveler.'),
+    ('“Dey haff to leave,” said the traveler.','They have to leave, said the traveler.'),
+    ('“Dey can stop tinking about it,” said the traveler.','They can stop thinking about it, said the traveler.'),
     ('“Dat’s not troo,” she said.',"That's not true, she said."),
 ])
 def test_observed_punctuation_and_spelling_keep_the_same_words(expected,observed):
@@ -78,6 +80,8 @@ def test_observed_punctuation_and_spelling_keep_the_same_words(expected,observed
     ('Dey alvays haff a plan.','They always have a plan.'),
     ('“Dat’s not troo,” she said.',"That's true, she said."),
     ('“Dey alvays haff a plan,” said the traveler.','They always have a map, said the traveler.'),
+    ('“Dey need haff the onions.”','They need have the onions.'),
+    ('“Dey hear a tinking bell.”','They hear a thinking bell.'),
 ])
 def test_equivalent_written_forms_preserve_disputed_words_and_am_pm(expected,observed):
     assert c(expected)!=c(notation_observation(expected,observed))

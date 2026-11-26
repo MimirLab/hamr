@@ -191,6 +191,23 @@ def filename_notation(expected, observed):
     return WRITTEN_FILENAME.sub(exact_spelling, observed)
 
 
+def dialect_spelling_matches(reference, index, observed):
+    printed = reference[index]
+    if printed in DIALECT_CONTEXT_FORMS:
+        return observed in DIALECT_CONTEXT_FORMS[printed]
+    if DIALECT_FORMS.get(printed) != observed:
+        return False
+    before = reference[index-1] if index else ''
+    after = reference[index+1] if index+1<len(reference) else ''
+    # These spellings can also represent the word half or a ringing sound.
+    if printed == 'haff':
+        return before in ('alvays', 'always', 'better') or (
+            after == 'to' and before in ('dey', 'he', 'i', 'she', 'they', 've', 'we', 'yoo', 'you'))
+    if printed == 'tinking':
+        return before == 'stop' and after == 'about'
+    return True
+
+
 def source_spelling_observation(expected, observed):
     """Resolve known phonetic renderings only at their printed word sites."""
     from .dialogue_analysis import quotations
@@ -215,8 +232,7 @@ def source_spelling_observation(expected, observed):
             if len(DIALECT_FORMS.keys() & {reference[i] for i in sites}) < 2:
                 continue
             candidates.update(i for i in sites if i < len(heard)
-                              and (DIALECT_FORMS.get(reference[i]) == heard[i]
-                                   or heard[i] in DIALECT_CONTEXT_FORMS.get(reference[i], ())))
+                              and dialect_spelling_matches(reference, i, heard[i]))
     if not candidates or not any(a == b for a, b in zip(reference, heard)):
         return observed
     sites = stable_replacement_sites(reference, heard, candidates)
