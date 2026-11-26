@@ -109,11 +109,42 @@ def finalize_intake(store,job,doc,policy,aliases,context_reviewer,rule_revision=
     store.save(job)
 
 
+def needs_preparation(job):
+    return job.get('intake',{}).get('state')=='pending' or bool(job.get('cast_dossier_refresh'))
+
+
+def finish_dossier_repair(store,jid):
+    from .cast_dossier_repair import refresh
+
+    with store.lock('pipeline'):
+        job = store.get(jid)
+        if not job.get('cast_dossier_refresh') or job['status']=='cancelled':
+            return summary(store,job)
+        stamp = job['updated']
+        try:
+            plan = job['plan']
+            cast = refresh(store,document(job),plan['policy']['full_cast'],plan['rule_revision'],
+                           store.path(job)/'cast-dossier-repair.json')
+            return repair(store,jid,cast_policy=cast,_dossier_refresh_from=stamp)
+        except Error as exc:
+            with store.lock(wait=True):
+                if store.get(jid)['updated']!=stamp:
+                    raise Error('pipeline_plan_changed','The saved cast changed during dossier repair.',
+                                command(store.root,'resume',jid)) from exc
+                job.update(status='needs_review',error={'code':exc.code,'message':exc.message,
+                    'action':'\n'.join(filter(None,(exc.action,command(store.root,'resume',jid))))})
+                store.save(job)
+            return summary(store,job)
+
+
 def finish_intake(store,jid):
     from .intake import inspect_saved
     from .installation import command
 
-    cast_mode = store.get(jid).get('intake',{}).get('cast_analysis')
+    current = store.get(jid)
+    if current.get('cast_dossier_refresh'):
+        return finish_dossier_repair(store,jid)
+    cast_mode = current.get('intake',{}).get('cast_analysis')
     pipeline = store.lock('pipeline') if cast_mode else nullcontext()
     with store.lock('intake-'+jid), pipeline:
         job = store.get(jid)
@@ -341,7 +372,7 @@ def speech_check_status(job):
 
 def review_error(store,j):
     error=j['error']
-    if j.get('intake',{}).get('state')=='pending' and error:
+    if needs_preparation(j) and error:
         return error
     code=(error or {}).get('code')
     jid=j['id']
@@ -456,6 +487,8 @@ def summary(store,j):
                 result['mastering_checks']['preview']=command(store.root,'preview',j['id'],'--utterance',unresolved[0]['utterance'])
     if intake:=j.get('intake'):
         result['intake'] = {'state':intake['state'],'route':j['source_selection']['route']}
+    if refresh:=j.get('cast_dossier_refresh'):
+        result['cast_dossier_refresh'] = {**refresh,'resume':resume_command}
     if delivery:=performance.status(j):
         def selection(utterance):
             receipt = checked.get(j['clips'].get(utterance)) or {}
@@ -543,7 +576,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
            *, record_run_metrics=None):
     if max_new_takes is not None and (type(max_new_takes) is not int or not 1<=max_new_takes<=4096):
         raise Error('render_budget','Choose one to4096 new takes per render batch.')
-    if store.get(jid).get('intake',{}).get('state')=='pending':
+    if needs_preparation(store.get(jid)):
         result = finish_intake(store,jid)
         if result['status']!='queued':
             return result
@@ -988,11 +1021,13 @@ def automatic_take_selections(job):
                 or 'seed' not in entry and (automatic_only or entry.get('revision')==job['revision']))}
 
 
-def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None,cast_preview=False,expected_cast_preview=None):
+def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None,cast_preview=False,expected_cast_preview=None,_dossier_refresh_from=None):
     with store.lock():
         from .core import check_revision
         j=store.get(jid)
         check_revision(j,expect_revision)
+        if _dossier_refresh_from is not None and j['updated']!=_dossier_refresh_from:
+            raise Error('pipeline_plan_changed','The saved cast changed during dossier repair.')
         if cast_preview or expected_cast_preview is not None:
             from copy import deepcopy
             cast_before=deepcopy(j)
@@ -1161,7 +1196,8 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             j['repairs'].append({'kind':'document_policy','policy_sha256':key(document_policy),'source_sha256':doc.source_sha256})
         if cast_policy is not None:
             selected_policy['full_cast'] = cast_policy
-            j['repairs'].append({'kind':'full_cast','policy_sha256':key(cast_policy),'source_sha256':doc.source_sha256})
+            if _dossier_refresh_from is None:
+                j['repairs'].append({'kind':'full_cast','policy_sha256':key(cast_policy),'source_sha256':doc.source_sha256})
         replan=(reimport or upgrade_rules or any(value is not None for value in (
             alias,block_id,voice,retake,document_policy,chapters,context,context_review,context_reviewer,performance_mode,cast_policy)))
         if replan:
@@ -1169,7 +1205,16 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             j['document']=doc.json(); j['plan']=plan(doc,selected_policy,aliases,rule_revision=revision,
                                                    context_reviewer=context_reviewer,automatic_prose=automatic_prose,
                                                    delivery_context=delivery_context)
-            full_cast.bind(store,j,preserve_choices=cast_policy is None)
+            full_cast.bind(store,j,preserve_choices=cast_policy is None or _dossier_refresh_from is not None)
+            if cast_policy is not None or j.get('cast_dossier_refresh'):
+                from .cast_dossier_repair import pending_roles
+
+                if roles:=pending_roles(j['plan']):
+                    j['cast_dossier_refresh'] = {'state':'pending','roles':roles}
+                else:
+                    j.pop('cast_dossier_refresh',None)
+                if roles and _dossier_refresh_from is not None:
+                    raise Error('cast_dossier_changed','The repaired character evidence differs from the planned source.')
             if cast_policy is not None and voice is None and not upgrade_rules:
                 candidates = {u['performance_candidate']['id']:u for u in j['plan']['utterances']
                               if 'performance_candidate' in u}
@@ -1241,7 +1286,9 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             if checked['preview_sha256']!=expected_cast_preview:
                 raise Error('cast_preview_changed','The cast or its speech requests changed after this preview.',
                             'Reload the saved cast and preview your change again.')
-        j['revision']+=1; j['status']='queued'; j['error']=None
+        if _dossier_refresh_from is None:
+            j['revision']+=1
+        j['status']='queued'; j['error']=None
         j.pop('metadata_repackage',None)
         if previous and mastering_mode is None and old_plan==j['plan']['plan_sha256'] and old_voice==j['voice']:
             if j.get('mastering')=='natural':

@@ -325,9 +325,38 @@ class Passages:
         return messages,schema,requested,roles,source
 
 
+def dossier_packets(analysis, receipt):
+    from .cast_evidence import packets
+
+    context = (receipt['profile'] or {}).get('context',2048)
+    return packets(analysis,context,receipt.get('retrieval'),
+                   role_evidence_revision=receipt.get('role_evidence_revision',0))
+
+
+def complete_dossiers(acquire, analysis, packets, receipt, save):
+    from . import cast_actor, cast_claims, cast_persona, cast_scene
+
+    ledger,actors,scenes = (receipt[name] for name in ('dossier','actors','scenes'))
+    for packet in packets:
+        if not ledger['packets'].get(packet['id'],{}).get('completed'):
+            cast_claims.complete(acquire,packet,ledger,save)
+    evidence = cast_claims.accepted(packets,ledger)
+    if not ledger.get('complete') and any(row['claims'] for row in evidence.values()):
+        labels = {role:row['label'] for role,row in analysis.roles.items()}
+        cast_persona.complete(acquire,evidence,labels,ledger,save)
+    ledger['complete'] = True
+    biographies = list(cast_persona.biographies(evidence,ledger))
+    if actors.get('revision')==cast_actor.REVISION and not actors.get('complete'):
+        cast_actor.complete(acquire,biographies,analysis,actors,save)
+        actors['complete'] = True
+    if scenes.get('revision')==cast_scene.REVISION and not scenes.get('complete'):
+        cast_scene.complete(acquire,biographies,analysis,scenes,save)
+        scenes['complete'] = True
+
+
 def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,identity_revision=None):
     """Acquire a stage-scoped runtime, checkpoint replies, then release it before synthesis."""
-    from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_persona, cast_scene, embedding_setup
+    from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_scene, embedding_setup
     from .cast_setup import active, verified_recipe, verify_cache
     from .character_review import read_question
     from .dialogue_identity import REVISION as IDENTITY_REVISION
@@ -559,24 +588,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
 
             if not actors.get('complete') or not scenes.get('complete'):
                 apply(analysis,{**receipt,'sha256':key(receipt)})
-                context = (receipt['profile'] or {}).get('context',2048)
-                packets = list(cast_evidence.packets(analysis,context,receipt.get('retrieval'),
-                                                    role_evidence_revision=evidence_revision))
-                for packet in packets:
-                    if not ledger['packets'].get(packet['id'],{}).get('completed'):
-                        cast_claims.complete(acquire,packet,ledger,save)
-                evidence = cast_claims.accepted(packets,ledger)
-                if not ledger.get('complete') and any(row['claims'] for row in evidence.values()):
-                    labels = {role:row['label'] for role,row in analysis.roles.items()}
-                    cast_persona.complete(acquire,evidence,labels,ledger,save)
-                ledger['complete'] = True
-                biographies=list(cast_persona.biographies(evidence,ledger))
-                if not actors.get('complete'):
-                    cast_actor.complete(acquire,biographies,analysis,actors,save)
-                    actors['complete'] = True
-                if not scenes.get('complete'):
-                    cast_scene.complete(acquire,biographies,analysis,scenes,save)
-                    scenes['complete'] = True
+                complete_dossiers(acquire,analysis,list(dossier_packets(analysis,receipt)),receipt,save)
         save(complete=True)
         fault('after_cast_analysis')
     return {**policy,'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}}

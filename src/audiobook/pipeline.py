@@ -82,7 +82,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
     if type(overlap_batch_rest) is not bool or (overlap_batch_rest and not (resident and batch_rest_seconds)):
         raise Error('pipeline_budget','Overlapping CPU review with rest requires resident mode and a positive batch rest.')
     job = store.get(jid)
-    if job.get('intake',{}).get('state')=='pending':
+    if jobs.needs_preparation(job):
         result = jobs.finish_intake(store,jid)
         if result['status']!='queued':
             return result

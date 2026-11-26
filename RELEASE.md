@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Correcting a speaker can change what Hamr knows about a character. On resume, Full Cast refreshes the affected dossiers from their revised evidence and reuses checked work for unchanged evidence.
 - Speech QA can match recognizer spellings like “Mr Everwind” to “Mister Everwind” at the same name in the planned reading. Reports retain both the raw transcript and any remaining speech differences.
 - Full Cast restarts a timed-out local text worker and keeps completed decisions. It saves a split for a large speaker batch before retrying the smaller groups. After repeated timeouts the job stays resumable with an explicit error.
 - Full Cast can keep a caller’s voice through an intervening physical description when a named call and a following instruction tie the lines together. The narrator reads the description and the cast report cites it.

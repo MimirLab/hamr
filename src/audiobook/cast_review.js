@@ -191,6 +191,9 @@ element('edit').addEventListener('submit', async event => {
     }
     notice.textContent = result.affected.length + ' changed passages in this selection. ' +
       result.same_requests + ' of ' + result.total_requests + ' requests retain the same speech settings.';
+    if (result.cast_dossier_refresh) {
+      notice.textContent += ' Hamr will refresh the affected character dossiers when you resume.';
+    }
     element('apply').disabled = false;
   } catch (error) {
     notice.textContent = error.message;
@@ -205,6 +208,9 @@ element('apply').addEventListener('click', async () => {
     editor.close();
     await refresh();
     element('notice').textContent = 'Saved revision ' + result.revision + '.';
+    if (result.cast_dossier_refresh) {
+      element('notice').textContent += ' Resume to refresh character evidence and finish the book.';
+    }
     add(element('notice'), 'code', ' ' + data.resume);
   } catch (error) {
     element('edit-status').textContent = error.message;

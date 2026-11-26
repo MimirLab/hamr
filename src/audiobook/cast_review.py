@@ -226,6 +226,7 @@ def changes(before, after, recipe):
             'preview_sha256':key([before['revision'],before['plan']['plan_sha256'],recipe,
                                   after['plan']['plan_sha256'],affected]),
             'affected':affected,'same_requests':reused,
+            **({'cast_dossier_refresh':refresh} if (refresh:=after.get('cast_dossier_refresh')) else {}),
             'total_requests':len(after['plan']['utterances']),'cast_file':recipe}
 
 

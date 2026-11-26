@@ -457,6 +457,69 @@ def test_enhanced_reader_keeps_borrowed_words_out_of_own_evidence(source,tmp_pat
                 if 'spoken_form' in row)['basis']=='enhanced_cast'
 
 
+def test_speaker_repair_refreshes_changed_dossiers_without_rerunning_attribution(
+    tmp_path,local_model,monkeypatch,
+):
+    from audiobook import cast_dossier_repair, cast_review
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'analyzed.txt'
+    source.write_text('Mira said, “Wait here.”\n\nJon said, “I have the rope.”\n\n'
+                      'A clock rang at the gate.\n\n“Keep talking.”\n\n'
+                      'The wind stirred the vines.\n\n“Leave the lantern on.”',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    result = jobs.create(store,source,'cast:james-burke',{'full_cast':{}},cast_analysis='auto')
+    jid = result['job']
+    before = store.get(jid)
+    roles = {row['label']:row['id'] for row in before['plan']['full_cast']['roles']}
+    target = next(row for row in cast_review.targets(before) if 'lantern on' in row['parts'][0]['text'])
+    operation = {'action':'reassign','role':roles['Mira'],'occurrence':target['id'],
+                 'reason':'Corrected after checking the passage.'}
+    draft = cast_review.preview(store,jid,1,operation)
+    assert store.get(jid)==before
+    assert draft['cast_dossier_refresh']['roles']==[roles['Mira']]
+    assert cast_review.apply(store,jid,1,operation,draft['preview_sha256'])['revision']==2
+    edited = store.get(jid)
+    assert 'cast_dossier_refresh' in edited
+    assert actor_rows(edited['plan'],'“Leave the lantern on.”')==['Mira']
+    local_model.clear()
+
+    def interrupt(point):
+        if point=='after_cast_claims':
+            raise InterruptedError
+
+    with monkeypatch.context() as controls:
+        controls.setattr(cast_dossier_repair,'fault',interrupt)
+        with pytest.raises(InterruptedError):
+            jobs.finish_intake(store,jid)
+    assert store.get(jid)==edited
+    assert not loadjson(store.path(edited)/'cast-dossier-repair.json')['complete']
+    first_extraction, = [row for row in local_model if isinstance(row,dict)]
+    completed = jobs.finish_intake(store,jid)
+    after = store.get(jid)
+    assert completed['revision']==2 and not jobs.needs_preparation(after)
+    assert not any('requested' in row for row in local_model if isinstance(row,dict))
+    assert local_model.count(first_extraction)==1
+    assert after['plan']['utterances']==edited['plan']['utterances']
+    assert after['cast_voices']==edited['cast_voices']
+    prior = before['plan']['policy']['full_cast']['analysis']
+    result = after['plan']['policy']['full_cast']['analysis']
+    assert prior['proposals']==result['proposals'] and prior['decisions']==result['decisions']
+    unchanged = {identifier:row for identifier,row in prior['dossier']['packets'].items()
+                 if row['role']==roles['Jon']}
+    assert unchanged and all(result['dossier']['packets'][identifier]==row
+                             for identifier,row in unchanged.items())
+    assert after['plan']['full_cast']['dossiers'][roles['Jon']]==(
+        edited['plan']['full_cast']['dossiers'][roles['Jon']])
+    config = after['plan']['policy']['full_cast']
+    analysis = Analysis(jobs.document(after),config)
+    rows = [row for packet in cast_analysis.dossier_packets(analysis,result)
+            for row in packet['evidence'] if 'lantern on' in row['source']['text']]
+    assert rows and all(row['speech']==[{'speaker':roles['Mira'],'basis':'manual',
+                                        'start':0,'end':len(row['source']['text'])}]
+                        for row in rows)
+
+
 def test_an_unnamed_first_person_speaker_is_distinct_from_named_roles(source,tmp_path,local_model):
     text = source.read_text(encoding='utf-8').replace('“Yes.”','“Yes,” I said.',1)
     source.write_text(text,encoding='utf-8')

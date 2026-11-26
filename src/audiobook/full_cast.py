@@ -496,14 +496,12 @@ class Analysis:
         receipt = self.config.get('analysis',{})
         scene_direction = None
         if ledger := receipt.get('dossier'):
-            from . import cast_actor, cast_claims, cast_evidence, cast_persona, cast_scene
+            from . import cast_actor, cast_claims, cast_persona, cast_scene
+            from .cast_analysis import dossier_packets
 
             if ledger.get('revision') not in cast_claims.READABLE_REVISIONS:
                 raise Error('cast_analysis_receipt','This character dossier has an unsupported revision.')
-            context = (receipt['profile'] or {}).get('context',2048)
-            packets = cast_evidence.packets(self,context,receipt.get('retrieval'),
-                                            role_evidence_revision=receipt.get('role_evidence_revision',0))
-            evidence = cast_claims.accepted(packets,ledger)
+            evidence = cast_claims.accepted(dossier_packets(self,receipt),ledger)
             biographies = dict(cast_persona.biographies(evidence,ledger))
             for role,biography in biographies.items():
                 dossiers.setdefault(role,{})['biography'] = biography

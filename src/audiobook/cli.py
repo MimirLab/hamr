@@ -55,6 +55,9 @@ def emit(value,json_mode=False):
         if value['status']=='needs_review' and value.get('planned_output'):
             print(f'Current audiobook publication is on hold. Planned file: {value["planned_output"]}')
         if error.get('action'): print(error['action'])
+        if (refresh:=value.get('cast_dossier_refresh')) and not error.get('action'):
+            print('Resume to refresh character evidence and finish the book.')
+            print(refresh['resume'])
         if detail:=value.get('speech_review'):
             names=', '.join(detail['first_passages'])
             if names:
@@ -699,7 +702,7 @@ def dispatch(argv=None):
             else:
                 from . import cast_reference, jobs
                 current=s.get(a.job)
-                if current.get('intake',{}).get('state')=='pending':
+                if jobs.needs_preparation(current):
                     result=jobs.finish_intake(s,a.job)
                     if result['status']!='queued':
                         emit(result,jm)
