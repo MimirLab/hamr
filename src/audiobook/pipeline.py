@@ -6,7 +6,9 @@ import math,time
 from .core import Error,key,writejson,loadjson,filehash,fault
 from . import jobs,performance,qa,qa_cache
 from .asr_fluid import BOOK_RAM_HEADROOM, Recipe, memory_available
-from .speech_compare import comparison_tokens,quantities,negations,mathematical_markers,notation_observation,unit_sites,shared_residual_sites
+from .speech_compare import (aligned_substitutions, comparison_tokens, isolated_substitutions,
+                             mathematical_markers, negations, notation_observation, quantities,
+                             shared_adjacent_substitutions, shared_residual_sites, unit_sites)
 
 
 from .full_cast import effective_voice
@@ -68,15 +70,7 @@ def corroborated(expected,first,second,protected=None,reference=None):
 
 def substitution_sites(expected, observed):
     """Find replacement words whose source positions have matching neighbors."""
-    reference = comparison_tokens(expected)
-    heard = comparison_tokens(notation_observation(expected,observed))
-    if len(reference)!=len(heard):
-        return set()
-    edits = SequenceMatcher(None,reference,heard,autojunk=False).get_opcodes()
-    if any(action not in ('equal','replace') or i!=k or j!=l for action,i,j,k,l in edits):
-        return set()
-    return {i for action,i,j,_,_ in edits if action=='replace' and j==i+1
-            and ((i and reference[i-1]==heard[i-1]) or (j<len(reference) and reference[j]==heard[j]))}
+    return isolated_substitutions(aligned_substitutions(expected,observed))
 
 
 def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,prepare_clear=False,max_new_takes=None,resident=False,batch_rest_seconds=0,overlap_batch_rest=False,report_progress=False):
@@ -223,12 +217,12 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     # Check optional sounds after complete speech QA so they
                     # never take retake budget from source-word faults.
                     if final and comparison_tokens(first):
-                        candidates.append((row,set(),False))
+                        candidates.append((row,None,False))
                     continue
                 if len(state['retakes'])>=max_retakes or sum(t['identity']==identity for t in state['retakes'])>=2:
                     continue
                 mismatch=critical(u['text'],first,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
-                sites = set()
+                alignment = None
                 flags = row.get('flags')
                 residual = flags==[qa.RESIDUAL_WORD_REVIEW]
                 if residual or flags==[qa.WORD_ERROR_REVIEW]:
@@ -236,10 +230,10 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     timed = (receipt or {}).get('quote_timing',{})
                     if timed.get('selected')=='directed':
                         residual = False
-                    elif not residual:
-                        sites = substitution_sites(u['text'],first)
-                if mismatch or sites or residual:
-                    candidates.append((row,sites,residual))
+                    else:
+                        alignment = aligned_substitutions(u['text'],first)
+                if mismatch or alignment or residual:
+                    candidates.append((row,alignment,residual))
             confirmed=[]
             if second_model and candidates:
                 if confirming_observer is None:
@@ -267,7 +261,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     confirming_observer=False
                     state['second_observer_status']='changed_model'
                     return confirmed
-                for (row,sites,residual),other in zip(candidates,others):
+                for (row,alignment,residual),other in zip(candidates,others):
                     u=byid[row['utterance']]
                     if other['utterance']!=row['utterance'] or other['pcm_sha256']!=row['pcm_sha256']:
                         raise Error('qa_clip_changed','Speech changed between independent observations.',
@@ -280,14 +274,20 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                                                'matched_words':words}))
                         continue
                     shared=corroborated(u['text'],first,second,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
-                    if sites & substitution_sites(u['text'],second):
-                        shared.add('word_substitution')
-                    witness = None
-                    if residual and (aligned:=shared_residual_sites(u['text'],first,second)):
+                    sites = shared_residual_sites(u['text'],first,second) if residual else set()
+                    if sites:
                         shared.add('residual_word_disagreement')
+                    if alignment and not sites and (confirmation:=aligned_substitutions(u['text'],second)):
+                        if not residual and isolated_substitutions(alignment) & isolated_substitutions(confirmation):
+                            shared.add('word_substitution')
+                        if adjacent:=shared_adjacent_substitutions(alignment,confirmation):
+                            shared.add('adjacent_word_substitution')
+                            sites.update(adjacent)
+                    witness = None
+                    if sites:
                         witness = {'pcm_sha256':row['pcm_sha256'],
                                    'observer_sha256':[key(observer),key(confirming_observer)],
-                                   'sites':[[start,end,list(words)] for start,end,words in sorted(aligned)]}
+                                   'sites':[[start,end,list(words)] for start,end,words in sorted(sites)]}
                     if shared:confirmed.append((u,shared,witness))
             return confirmed
         def recover(confirmed):

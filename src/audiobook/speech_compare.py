@@ -644,6 +644,66 @@ def shared_residual_sites(expected, first, second):
     return sites(first)&sites(second)
 
 
+def aligned_substitutions(expected, observed):
+    """Find equal-length replacement runs bounded by matching source words."""
+    reference = comparison_tokens(expected)
+    heard = comparison_tokens(notation_observation(expected,observed))
+    if len(reference)!=len(heard):
+        return None
+    edits = SequenceMatcher(None,reference,heard,autojunk=False).get_opcodes()
+    if any(action not in ('equal','replace') or i!=k or j!=l for action,i,j,k,l in edits):
+        return None
+    spans = [(i,j) for action,i,j,_,_ in edits if action=='replace'
+             and ((i and reference[i-1]==heard[i-1]) or (j<len(reference) and reference[j]==heard[j]))]
+    return (reference,heard,spans) if spans else None
+
+
+def isolated_substitutions(alignment):
+    return {start for start,end in alignment[2] if end==start+1} if alignment else set()
+
+
+def stable_replacement_sites(reference, heard, candidates):
+    """Keep a positional replacement only if every shortest edit path uses it."""
+    wanted = sum(1<<index for index in candidates)
+    costs = list(range(len(heard)+1))
+    witnesses = [0]*len(costs)
+    for i,word in enumerate(reference,1):
+        next_costs,next_witnesses = [i],[0]
+        for j,other in enumerate(heard,1):
+            diagonal = costs[j-1]+(word!=other)
+            deletion = costs[j]+1
+            insertion = next_costs[-1]+1
+            best = min(diagonal,deletion,insertion)
+            # Intersect the witnesses from all equally good predecessor paths.
+            shared = wanted
+            if diagonal==best:
+                positional = wanted & (1<<(i-1)) if i==j and word!=other else 0
+                shared &= witnesses[j-1]|positional
+            if deletion==best:
+                shared &= witnesses[j]
+            if insertion==best:
+                shared &= next_witnesses[-1]
+            next_costs.append(best)
+            next_witnesses.append(shared)
+        costs,witnesses = next_costs,next_witnesses
+    return {index for index in candidates if witnesses[-1] & (1<<index)}
+
+
+def shared_adjacent_substitutions(first, second):
+    """Require both recognizers to agree on a word within a replacement run."""
+    reference,heard,left = first
+    _,other,right = second
+    first_sites = {i for start,end in left for i in range(start,end)}
+    second_sites = {i for start,end in right for i in range(start,end)}
+    adjacent = {i for start,end in (*left,*right) if end>start+1 for i in range(start,end)}
+    candidates = {i for i in first_sites & second_sites & adjacent if heard[i]==other[i]}
+    if candidates:
+        candidates = stable_replacement_sites(reference,heard,candidates)
+    if candidates:
+        candidates = stable_replacement_sites(reference,other,candidates)
+    return {(i,i+1,(heard[i],)) for i in candidates}
+
+
 UNITS=r'(?:centi|milli|kilo)?met(?:er|re)s?|milligrams?|kilograms?|grams?|pounds?|yards?|seconds?|degrees?|inch(?:es)?|feet|foot|cm|mm|mg|kg|lbs?|(?:milli|micro)?volts?|kilopascals?|megabytes?|megabits?|kilobytes?|kilobits?|cups?|teaspoons?|tablespoons?|lit(?:er|re)s?|millilit(?:er|re)s?|celsius|fahrenheit|kelvin|ounces?|hours?|minutes?'
 UNIT_WORD=re.compile(UNITS)
 

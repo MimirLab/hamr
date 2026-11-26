@@ -14,6 +14,8 @@ from audiobook.backend import validate_pcm
 
 PREFIX='During the summer the young animals wait at the den for their parents to return with food. Then the adult frequently takes one or'
 ENDING='several of the young on exploratory trips away from the site.'
+STORM_PASSAGE = ('After the family returned from the storm, the caretaker explained '
+                 'that the door was locked and the windows were secure.')
 
 
 def caption_document(folio='59)',rect=None):
@@ -153,6 +155,23 @@ def test_word_substitution_needs_the_same_anchored_source_word():
     assert pipeline.substitution_sites(expected,'Jane cried loudly.') == set()
 
 
+def test_adjacent_substitutions_keep_only_corroborated_source_positions():
+    from audiobook.speech_compare import aligned_substitutions,shared_adjacent_substitutions,stable_replacement_sites
+
+    original = 'We leave at dawn.'
+    first = aligned_substitutions(original,'We leave it, Don.')
+    second = aligned_substitutions(original,'We leave it done.')
+    assert shared_adjacent_substitutions(first,second)=={(2,3,('it',))}
+    assert shared_adjacent_substitutions(second,second)=={(2,3,('it',)),(3,4,('done',))}
+    assert shared_adjacent_substitutions(first,aligned_substitutions(original,'We leave it dawn.'))=={(2,3,('it',))}
+    assert not shared_adjacent_substitutions(first,aligned_substitutions(original,'We leave in daylight.'))
+    assert aligned_substitutions(original,original) is None
+    assert aligned_substitutions('We will leave at dawn.',"We'll leave at dawn.") is None
+    assert aligned_substitutions('Go left then right.','Go right then left.') is None
+    # Replacing both middle words ties with aligning a shifted copy of red.
+    assert stable_replacement_sites('go red blue now'.split(),'go green red now'.split(),{1,2})==set()
+
+
 @pytest.mark.parametrize('observed,operation,expected_site,observed_site',[
     ('unlocked','replace',['locked'],['unlocked']),
     ('','delete',['locked'],[]),
@@ -186,13 +205,19 @@ def test_low_wer_residual_cannot_approve_a_take(tmp_path,monkeypatch,observed,op
     assert not store.get(job['id']).get('audio_gate_approved_takes')
 
 
-@pytest.mark.parametrize('second,retake',[
-    ('unlocked', True), ('locked', False), ('blocked', False),
+@pytest.mark.parametrize('expected,site,first,second,reason,witness_sites',[
+    (STORM_PASSAGE,'locked','unlocked','unlocked','residual_word_disagreement',[(14,15,['unlocked'])]),
+    (STORM_PASSAGE,'locked','unlocked','locked',None,[]),
+    (STORM_PASSAGE,'locked','unlocked','blocked',None,[]),
+    (STORM_PASSAGE,'locked and','unlocked but','unlocked while','adjacent_word_substitution',[(14,15,['unlocked'])]),
+    ('We leave at dawn.','at dawn','it Don','it done','adjacent_word_substitution',[(2,3,['it'])]),
+    ('We leave at dawn.','at dawn','it Don','at dawn',None,[]),
+    ('We leave at dawn.','at dawn','it Don','in daylight',None,[]),
 ])
-def test_residual_retake_corroboration_requires_separate_observers_and_the_same_edit(
-        tmp_path,monkeypatch,second,retake):
+def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit(
+        tmp_path,monkeypatch,expected,site,first,second,reason,witness_sites):
     source = tmp_path/'book.md'
-    source.write_text('After the family returned from the storm, the caretaker explained that the door was locked and the windows were secure.')
+    source.write_text(expected)
     store,job = prepared(tmp_path,source)
     old = jobs.clip_key(job['plan']['utterances'][0],job)
     primary = Path('/primary')
@@ -208,7 +233,7 @@ def test_residual_retake_corroboration_requires_separate_observers_and_the_same_
         pcm = jobs.valid_clip(store,clip)
         heard = unit['text']
         if clip==old:
-            heard = heard.replace('locked','unlocked' if model==primary else second)
+            heard = heard.replace(site,first if model==primary else second)
         seen.append((clip,model,heard))
         row = {'utterance':unit['id'],'text':heard,'audio_seconds':pcm['seconds'],
                'pcm_sha256':pcm['sha256'],'audio_samples':pcm['samples'],
@@ -226,7 +251,7 @@ def test_residual_retake_corroboration_requires_separate_observers_and_the_same_
     monkeypatch.setattr(pipeline.qa_cache,'observer_identity',identity)
     monkeypatch.setattr(pipeline.qa_cache,'observe',observe)
     monkeypatch.setattr(jobs,'Engine',Engine)
-    if retake:
+    if reason:
         def interrupt(point):
             if point=='after_automatic_retake_commit':
                 raise KeyboardInterrupt
@@ -241,14 +266,15 @@ def test_residual_retake_corroboration_requires_separate_observers_and_the_same_
     result = pipeline.run(store,job['id'],Path('/unused'),primary,second_model=secondary)
     state = store.get(job['id'])
     assert any(clip==old and model==secondary for clip,model,_ in seen)
-    assert bool(state['automatic_retakes'])==retake
-    assert result['status']==('ready' if retake else 'needs_review')
-    if retake:
+    assert bool(state['automatic_retakes'])==bool(reason)
+    assert result['status']==('ready' if reason else 'needs_review')
+    if reason:
         record, = state['automatic_retakes']
-        assert record['reasons']==['residual_word_disagreement'] and record['previous_clip']==old
+        assert record['reasons']==[reason] and record['previous_clip']==old
         witness = record['word_disagreement']
         assert witness['pcm_sha256']==jobs.valid_clip(store,old)['sha256']
-        assert len(set(witness['observer_sha256']))==2 and witness['sites'][0][2]==['unlocked']
+        assert len(set(witness['observer_sha256']))==2
+        assert witness['sites']==[list(row) for row in witness_sites]
         assert state['audio_gate_approved_takes']==jobs.take_signature(store,state)
     else:
         assert not state.get('audio_gate_approved_takes')
