@@ -128,14 +128,16 @@ def recheck_dialogue_initials(image, words, read_line):
 
 
 def recheck_pipe_pronouns(image, words):
-    """Resolve a standalone OCR pipe when its grammar and printed glyph agree."""
-    if not any(row[11]=='|' for row in words):
+    """Resolve an OCR pipe when its grammar and printed glyph agree."""
+    opening_pipe = re.compile(r"""["'“‘]\|""")
+    if not any(row[11]=='|' or opening_pipe.fullmatch(row[11]) for row in words):
         return []
     from .dialogue_analysis import quotations
 
     subordinate = {'after','before','if','once','since','until','when','while'}
     first_person = {'am','can','could','will','would','shall','should','must','have','had','was',
-                    'know','think','come','go','get','return','leave','say','hear','see','reach','arrive'}
+                    'know','think','come','go','get','return','leave','say','hear','see','reach','arrive',
+                    'saw','heard','thought','knew','went','came','said','felt'}
     gray = image.convert('L')
 
     def vertical_stroke(row):
@@ -162,7 +164,8 @@ def recheck_pipe_pronouns(image, words):
     corrections = []
     for indices in lines.values():
         text = [words[i][11] for i in indices]
-        if '|' not in text:
+        opening = bool(opening_pipe.fullmatch(text[0]))
+        if '|' not in text and not opening:
             continue
         anchors = [indices[i] for i,token in enumerate(text[:-1])
                    if token.lstrip('“"‘\'')=='I' and text[i+1].casefold().rstrip(',.;!?') in first_person]
@@ -171,19 +174,29 @@ def recheck_pipe_pronouns(image, words):
         for i,token in enumerate(text):
             # A capital followed by letters without descenders provides
             # a visible cap line and baseline in the same printed line.
+            if opening:
+                token = token.strip("""“”‘’"'.,;:!?""")
             if re.fullmatch(r'[A-Z][a-z]+',token) and not set(token[1:]).intersection('gjpqy'):
                 _,y,_,h = map(int,words[indices[i]][6:10])
                 capitals.append((indices[i],(y,y+h)))
-        for position in range(1,len(text)-1):
-            if text[position]!='|' or text[position+1].casefold().rstrip(',.;!?') not in first_person:
+        for position,token in enumerate(text[:-1]):
+            starts_quote = position==0 and opening
+            if not (starts_quote or position>0 and token=='|'):
+                continue
+            if text[position+1].casefold().rstrip(',.;!?') not in first_person:
                 continue
             index = indices[position]
             stroke = vertical_stroke(words[index])
             if not stroke:
                 continue
             reason = 'matching_pronoun_on_line'
-            previous = text[position-1]
-            if previous.casefold() in subordinate:
+            previous = text[position-1] if position else ''
+            if starts_quote:
+                if not any(quote.start==0 for quote in quotes):
+                    continue
+                reason = 'opening_quoted_pronoun_matches_cap_height'
+                comparisons = iter(capitals)
+            elif previous.casefold() in subordinate:
                 comparisons = ((anchor,vertical_stroke(words[anchor])) for anchor in anchors)
             elif re.search(r'[A-Za-z][.!?]$',previous):
                 offset = sum(len(word)+1 for word in text[:position])
@@ -199,11 +212,12 @@ def recheck_pipe_pronouns(image, words):
                 if not exemplar or not all(abs(a-b)<=1 for a,b in zip(stroke,exemplar)):
                     continue
                 row = words[index]
-                corrections.append({'original':'|','text':'I','reason':reason,
+                reading = token[:-1]+'I'
+                corrections.append({'original':token,'text':reading,'reason':reason,
                                     'rect_pixels':list(map(int,row[6:10])),'confidence':float(row[10]),
                                     'exemplar_rect_pixels':list(map(int,words[anchor][6:10])),
                                     'stroke':list(stroke),'exemplar_stroke':list(exemplar)})
-                words[index] = [*row[:11],'I']
+                words[index] = [*row[:11],reading]
                 break
     return corrections
 
