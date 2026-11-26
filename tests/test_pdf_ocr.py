@@ -143,6 +143,28 @@ def test_ocr_pipe_needs_prose_and_a_matching_glyph(connector,stem,bar_bottom,exp
         assert correction[0]['original']=='|' and correction[0]['reason']=='matching_pronoun_on_line'
 
 
+@pytest.mark.parametrize(('quoted','height','next_word','expected'),[
+    (True,24,'can','I'),(True,30,'can','|'),
+    (False,24,'can','|'),(True,24,'sum','|'),
+])
+def test_ocr_recovers_a_pronoun_after_a_sentence_inside_quoted_prose(quoted,height,next_word,expected):
+    from audiobook.pdf_visual import recheck_pipe_pronouns
+
+    page = Image.new('L',(420,80),255)
+    ImageDraw.Draw(page).rectangle((130,20,132,20+height-1),fill=0)
+    tokens = ['"Keep' if quoted else 'Keep','steady.','|',next_word,'see','the',
+              'shore,"' if quoted else 'shore,','Mira','said.']
+    words = [
+        ['5','1','1','1','1',str(i),str(x),'20',str(3 if token=='|' else width),
+         str(height if token=='|' else 24),'94',token]
+        for i,(token,x,width) in enumerate(zip(tokens,(8,68,130,145,183,214,245,310,365),
+                                               (50,52,3,30,24,25,55,45,39)),1)
+    ]
+    correction = recheck_pipe_pronouns(page,words)
+    assert words[2][11]==expected
+    assert bool(correction)==(expected=='I')
+
+
 def test_native_cache_does_not_probe_ocr(tmp_path,monkeypatch):
     from audiobook import intake
     from audiobook.importers import ADAPTERS, cached_inspect

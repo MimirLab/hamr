@@ -131,6 +131,8 @@ def recheck_pipe_pronouns(image, words):
     """Resolve a standalone OCR pipe when its grammar and printed glyph agree."""
     if not any(row[11]=='|' for row in words):
         return []
+    from .dialogue_analysis import quotations
+
     subordinate = {'after','before','if','once','since','until','when','while'}
     first_person = {'am','can','could','will','would','shall','should','must','have','had','was',
                     'know','think','come','go','get','return','leave','say','hear','see','reach','arrive'}
@@ -160,28 +162,49 @@ def recheck_pipe_pronouns(image, words):
     corrections = []
     for indices in lines.values():
         text = [words[i][11] for i in indices]
+        if '|' not in text:
+            continue
         anchors = [indices[i] for i,token in enumerate(text[:-1])
                    if token.lstrip('“"‘\'')=='I' and text[i+1].casefold().rstrip(',.;!?') in first_person]
-        if not anchors:
-            continue
+        quotes = quotations(' '.join(text)).quotations
+        capitals = []
+        for i,token in enumerate(text):
+            # A capital followed by letters without descenders provides
+            # a visible cap line and baseline in the same printed line.
+            if re.fullmatch(r'[A-Z][a-z]+',token) and not set(token[1:]).intersection('gjpqy'):
+                _,y,_,h = map(int,words[indices[i]][6:10])
+                capitals.append((indices[i],(y,y+h)))
         for position in range(1,len(text)-1):
-            if (text[position]!='|' or text[position-1].casefold() not in subordinate
-                    or text[position+1].casefold().rstrip(',.;!?') not in first_person):
+            if text[position]!='|' or text[position+1].casefold().rstrip(',.;!?') not in first_person:
                 continue
             index = indices[position]
             stroke = vertical_stroke(words[index])
             if not stroke:
                 continue
-            for anchor in anchors:
-                exemplar = vertical_stroke(words[anchor])
-                if exemplar and all(abs(a-b)<=1 for a,b in zip(stroke,exemplar,strict=True)):
-                    row = words[index]
-                    corrections.append({'original':'|','text':'I','reason':'matching_pronoun_on_line',
-                                        'rect_pixels':list(map(int,row[6:10])),'confidence':float(row[10]),
-                                        'exemplar_rect_pixels':list(map(int,words[anchor][6:10])),
-                                        'stroke':list(stroke),'exemplar_stroke':list(exemplar)})
-                    words[index] = [*row[:11],'I']
-                    break
+            reason = 'matching_pronoun_on_line'
+            previous = text[position-1]
+            if previous.casefold() in subordinate:
+                comparisons = ((anchor,vertical_stroke(words[anchor])) for anchor in anchors)
+            elif re.search(r'[A-Za-z][.!?]$',previous):
+                offset = sum(len(word)+1 for word in text[:position])
+                if not any(quote.start<offset<quote.end for quote in quotes):
+                    continue
+                # A pipe that extends below the baseline or above the cap
+                # line is visually different from the pronoun here.
+                reason = 'quoted_sentence_initial_matches_cap_height'
+                comparisons = iter(capitals)
+            else:
+                continue
+            for anchor,exemplar in comparisons:
+                if not exemplar or not all(abs(a-b)<=1 for a,b in zip(stroke,exemplar)):
+                    continue
+                row = words[index]
+                corrections.append({'original':'|','text':'I','reason':reason,
+                                    'rect_pixels':list(map(int,row[6:10])),'confidence':float(row[10]),
+                                    'exemplar_rect_pixels':list(map(int,words[anchor][6:10])),
+                                    'stroke':list(stroke),'exemplar_stroke':list(exemplar)})
+                words[index] = [*row[:11],'I']
+                break
     return corrections
 
 
