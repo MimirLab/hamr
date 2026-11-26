@@ -3,8 +3,8 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULES='faithful-37'
-CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36',RULES)
+RULES='faithful-38'
+CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37',RULES)
 TASK_LABEL_RULES=('faithful-28','faithful-29','faithful-30','faithful-31','faithful-32',*CONTINUITY_RULES)
 NUMBERING_RULES=('faithful-26','faithful-27',*TASK_LABEL_RULES)
 TABLE_PASSAGE_RULES=('faithful-25',*NUMBERING_RULES)
@@ -185,6 +185,10 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if 'pdf_glyph_aliases' in document_policy:
         from .pdf_table_readings import apply_glyph_aliases
         doc=apply_glyph_aliases(doc,document_policy['pdf_glyph_aliases'])
+    reactions = {}
+    if casting and automatic_prose and rule_revision=='faithful-38':
+        from .cast_reactions import collect
+        reactions = collect(casting,policy,document_policy)
     resolver=None
     unified_source = rule_revision in PROSE_SOURCE_RULES
     if rule_revision in CONTEXTUAL_RULES:
@@ -307,6 +311,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                 utterance={'text':part,'sources':list(dict.fromkeys(source_ids)),'chapter':chapter,'language':'en','pause_samples':4320 if continuous else 7200}
                 if casting:
                     utterance['cast'] = piece['cast']
+                    if planned := piece.get('reactions_after'):
+                        utterance['reactions_after'] = planned
                     if piece.get('cast_seam'):
                         utterance['cast_seam'] = True
                         if not re.search(r'[.!?]["”’\')\]]*$',part):
@@ -492,7 +498,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if projection:
             spoken,context_spans=projection.finish(spoken,abbreviation_audit,normalization_audit)
         if casting and action=='speak':
-            casting.prepare(b,spoken,reading=prepared_text,audit=reading_projection)
+            casting.prepare(b,spoken,reading=prepared_text,audit=reading_projection,reactions=reactions.get(b.id,()))
         decisions.append({'block':b.id,'action':action,'reason':reason,'evidence':b.evidence,'rule':rule_revision,'destination':'source.html#'+b.id,'source':b.source,'spoken':spoken,'connector':connector,'section_policy':effective})
         if rule_revision in SOURCE_STRUCTURE:decisions[-1].update(chapter=block_chapter,chapter_occurrence=block_chapter_id or block_chapter)
         if label_spans and action=='speak':decisions[-1]['source_numbering']=label_spans
@@ -640,6 +646,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         annotate_cadence(result)
         result['schema_version'] = 2
         result['full_cast'] = cast_report
+        if any(unit.get('reactions_after') for unit in utterances):
+            result['performance']['bound'] = False
     if intake:=doc.metadata.get('intake'):
         source_fields = ('page','member','occurrence','frame','label','route','status',
                          'raw_OCR_reused','reason','location_id','sheet','slide','part')

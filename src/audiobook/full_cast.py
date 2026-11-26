@@ -132,6 +132,7 @@ class Analysis:
         self.manual = {}
         self.fallbacks = []
         self.projected = {}
+        self.reaction_stops = {}
         from .performance import CONTEXT_VERSION, RULES_FILE, attribution_rules
         self.performance_registry = loadjson(RULES_FILE)
         self.reporting_rules = attribution_rules(self.performance_registry,CONTEXT_VERSION,{})
@@ -195,7 +196,7 @@ class Analysis:
             raise Error('cast_span_overlap', f'Manual cast spans overlap in {block.id}.')
         existing.append({'start':start, 'end':end, 'speaker':speaker, 'basis':'manual', 'reason':span['reason']})
 
-    def prepare(self, block, spoken, *, reading=None, audit=None):
+    def prepare(self, block, spoken, *, reading=None, audit=None, reactions=()):
         """Project ownership after all source and pronunciation changes finish."""
         spans = [*self.discovery['spans'].get(block.id,[]),*self.known_attribution(block),
                  *authored_ownership(block.source,block.locator),*self.manual.get(block.id,[])]
@@ -268,6 +269,14 @@ class Analysis:
                          'presentation_label':owner.get('presentation_label') if owner else None,
                          'reported_turns':owner.get('reported_turns',[]) if owner else []})
         self.projected[block.id] = rows
+        for reaction in reactions:
+            source = reaction['source']
+            original = semantic.span(source['start'],reaction['sentence_end'])
+            if original and (target:=projection.span(*original)):
+                first,last = target
+                stop = first+len(spoken[first:last].rstrip())
+                projected = {**reaction,'reading_parts':[{'block':block.id,'start':first,'end':stop}]}
+                self.reaction_stops.setdefault(block.id,{}).setdefault(stop,[]).append(projected)
 
     def known_attribution(self, block):
         """Reuse the narration grammar for explicit references to known roles."""
@@ -309,9 +318,11 @@ class Analysis:
         """Walk all planned tokens once so repeated dialogue retains its occurrence."""
         ranges = []
         block_ranges = []
+        reaction_stops = {}
         offset = 0
         for fragment, block in zip(fragments, source_ids):
             block_ranges.append((block, offset, offset + len(fragment)))
+            reaction_stops.update({offset+position:actions for position,actions in self.reaction_stops.get(block,{}).items()})
             for span in self.projected.get(block, []):
                 ranges.append({**span, 'start':span['start'] + offset, 'end':span['end'] + offset})
             offset += len(fragment) + 1
@@ -331,6 +342,9 @@ class Analysis:
             boundaries = {0, len(text)}
             first = expected[0].start() if expected else 0
             last = expected[-1].end() if expected else 0
+            stops = {position:actions for stop,actions in reaction_stops.items()
+                     if first<stop<=last and (position:=projection.boundary(stop-first)) is not None}
+            boundaries.update(stops)
             for span in ranges:
                 start, end = max(first, span['start']), min(last, span['end'])
                 if start >= end:
@@ -352,7 +366,8 @@ class Analysis:
                 kind = owner['kind'] if owner else 'narration'
                 reported = owner.get('reported_turns',[]) if owner else []
                 edge = {'kind':kind,'reported_turns':reported}
-                if runs and (runs[-1]['speaker'],runs[-1]['delivery']) == (speaker,delivery):
+                if (runs and runs[-1]['end'] not in stops
+                        and (runs[-1]['speaker'],runs[-1]['delivery']) == (speaker,delivery)):
                     runs[-1]['end'] = end
                     runs[-1]['evidence'].extend(owner['evidence'] if owner else [])
                     runs[-1]['reported_turns'] = list(dict.fromkeys(runs[-1]['reported_turns']+reported))
@@ -375,6 +390,7 @@ class Analysis:
                         'evidence':run['evidence'],'kind':run['kind']}
                 a = run['start'] + len(raw) - len(raw.lstrip())
                 b = run['start'] + len(raw.rstrip())
+                actions = stops.get(b) if speaker==NARRATOR else None
                 reading = to_reading.span(a, b) if to_reading else (a, b)
                 if reading is None:
                     raise Error('cast_reading_changed', 'A passage no longer maps to its prepared reading.')
@@ -392,7 +408,8 @@ class Analysis:
                 if run['delivery']:
                     cast['delivery'] = run['delivery']
                 cast['occurrence'] = key([source_ids, first + run['start'], last, speaker])[:24]
-                emitted.append({**piece, 'text':spoken, 'cast':cast, 'cast_seam':len(runs) > 1})
+                emitted.append({**piece, 'text':spoken, 'cast':cast, 'cast_seam':len(runs) > 1,
+                                **({'reactions_after':actions} if actions else {})})
             if ''.join(''.join(row['text'].split()) for row in emitted) != ''.join(text.split()):
                 raise Error('cast_coverage', 'Cast projection did not preserve every prepared word.')
             yield from emitted

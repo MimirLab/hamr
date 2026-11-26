@@ -91,7 +91,7 @@ def cast_boundaries(units, receipts, levels, observations):
     effective_edges = []
     for unit,receipt in zip(units,receipts,strict=True):
         observation = observations[receipt['sha256']]
-        protected = bool(unit.get('performance_candidate') or unit.get('performance')
+        protected = bool(unit.get('performance_candidate') or unit.get('performance') or unit.get('reaction')
                          or unit.get('quote_timing') or unit.get('cast',{}).get('delivery'))
         prefix = 'strict_' if protected else ''
         leading,trailing = observation[prefix+'leading'],observation[prefix+'trailing']

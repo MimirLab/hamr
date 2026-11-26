@@ -741,7 +741,9 @@ def publish(store,j,*,record_run_metrics=None):
         **({'source_block_locations':aliases} if aliases else {})})
     def ts(sec):
         ms=round(sec*1000); return f'{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02}.{ms%1000:03}'
-    vtt='WEBVTT\n\n'+'\n\n'.join(f'{r["id"]}\n{ts(r["start"])} --> {ts(r["end"])}\n{html.escape(r["text"],quote=False)}\n{r["destination"]}' for r in rows)+'\n'
+    def caption(row):
+        return f'[{row["cast"]["label"]} laughs]' if row.get('reaction') else row['text']
+    vtt='WEBVTT\n\n'+'\n\n'.join(f'{r["id"]}\n{ts(r["start"])} --> {ts(r["end"])}\n{html.escape(caption(r),quote=False)}\n{r["destination"]}' for r in rows)+'\n'
     atomic(stage/'companion.vtt',vtt.encode())
     pointers={};context_time=0
     for b in j['document']['blocks']:

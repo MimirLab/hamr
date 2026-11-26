@@ -228,7 +228,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         residual = False
                     elif not residual:
                         sites = substitution_sites(u['text'],first)
-                if (mismatch or sites or residual) and sum(t['identity']==identity for t in state['retakes'])<2:
+                reaction_words = u.get('reaction') and comparison_tokens(first)
+                if (mismatch or sites or residual or reaction_words) and sum(t['identity']==identity for t in state['retakes'])<2:
                     candidates.append((row,sites,residual))
             confirmed=[]
             if second_model and candidates and len(state['retakes'])<max_retakes:
@@ -264,6 +265,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                                     f'Run hamr resume {jid} to check the current takes.')
                     first,second=row['comparison_text'],spoken_observation(other,u)
                     shared=corroborated(u['text'],first,second,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
+                    if u.get('reaction') and (spoken:=comparison_tokens(first)) and spoken==comparison_tokens(second):
+                        shared.add('reaction_spoken_words')
                     if sites & substitution_sites(u['text'],second):
                         shared.add('word_substitution')
                     witness = None

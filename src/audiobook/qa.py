@@ -176,7 +176,10 @@ def previous_report(store,j):
 
 
 def reading_identity(job, utterance):
-    return key([job['document']['source_sha256'],utterance['sources'],utterance['text']])
+    values = [job['document']['source_sha256'],utterance['sources'],utterance['text']]
+    if reaction:=utterance.get('reaction'):
+        values.append(reaction['source'])
+    return key(values)
 
 
 def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=False):
@@ -237,7 +240,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             if reference_leakage(u['text'],comparison_text,(effective_voice(j,u) or {}).get('transcript')):flags.append('ASR contains a reference-only phrase; inspect possible conditioning-audio leakage.')
             if [t for t in ref if t in ('checked','unchecked')]!=[t for t in hyp if t in ('checked','unchecked')]:flags.append('Checklist status disagreement requires listening.')
             if mathematical_markers(u['text'])!=mathematical_markers(comparison_text):flags.append('Fraction, mathematical operator or physical-unit disagreement requires inspection.')
-            if not sound and edits/max(1,len(ref))>.2: flags.append(WORD_ERROR_REVIEW)
+            if u.get('reaction') and hyp:
+                flags.append('ASR reports extra words in a planned wordless reaction.')
+            elif not sound and edits/max(1,len(ref))>.2: flags.append(WORD_ERROR_REVIEW)
             if missing_final_clause(u['text'],comparison_text):flags.append('ASR stops near an earlier clause boundary; inspect a possibly missing final clause.')
             if missing_final_words(u['text'],comparison_text):flags.append('ASR recovers a source prefix but misses its ending; inspect possible mid-sentence truncation.')
             missing_counts=missing_parenthetical_counts(u['text'],comparison_text,u.get('protected_counts'))
@@ -261,6 +266,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 rows[-1]['residual_word_edits'] = residual
             if event:=(u.get('performance') or {}).get('event'):
                 rows[-1]['expected_intentional_event']={k:event[k] for k in ('kind','position')}
+            if reaction:=u.get('reaction'):
+                rows[-1]['expected_intentional_event']={'kind':reaction['kind'],'position':'after',
+                                                       'utterance':reaction['after'],'speaker':reaction['speaker']}
             if sound:
                 rows[-1]['authored_sound_observation']=sound
         report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'ASR disagreements are uncertain evidence. Recorded listening findings remain independent holds until the exact audio is accepted or replaced; a matching transcript cannot clear them.','rows':rows}

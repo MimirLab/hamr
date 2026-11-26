@@ -106,7 +106,7 @@ def _ordinary_delivery(unit, receipt):
     # technical readings still need audible ordinary speech; a neutral retake
     # has no active acting even if its rejected candidate remains in the plan.
     recipe = unit.get('performance',{}).get('recipe')
-    return (recipe in (None,'heading','technical')
+    return (recipe in (None,'heading','technical') and not unit.get('reaction')
             and receipt.get('quote_timing',{}).get('selected')!='directed')
 
 

@@ -1694,6 +1694,9 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
                 unit['performance_state']='qualified' if qualified else 'automatic'
         else:
             unit['performance_state'] = 'unqualified'
+    from .cast_reactions import bind as bind_reactions
+
+    bind_reactions(plan,backend,voices or {})
     summary['active'] = sum('performance' in unit for unit in plan['utterances'])
     if summary.get('instruction_state') == 'planned':
         count = sum('passage_instruction' in unit.get('performance', {}) for unit in plan['utterances'])
@@ -1708,6 +1711,8 @@ def request(unit):
     performance = unit.get('performance')
     text = unit['text']
     options = {'seed':unit.get('seed',42)}
+    if reaction:=unit.get('reaction'):
+        return '(laugh)', {**options,'instruction':reaction['instruction'],'cfg_scale':1}
     if performance:
         text = performance['synthesis']
         options.update(instruction=performance.get('instruction'), cfg_scale=performance['cfg_scale'])
@@ -1731,6 +1736,8 @@ def use_instruction_only(unit):
 
 
 def request_identity(unit):
+    if reaction:=unit.get('reaction'):
+        return {'reaction':reaction['kind'],'instruction':reaction['instruction'],'revision':reaction['revision']}
     active = unit.get('performance')
     if active:
         identity={field:active.get(field) for field in ('recipe','synthesis','instruction','cfg_scale','revision')}
@@ -1750,6 +1757,10 @@ def status(job):
 
 
 def lexical_observation(unit, observed):
+    if unit.get('reaction'):
+        from .cast_reactions import lexical_observation as reaction_observation
+
+        return reaction_observation(observed)
     if unit.get('fragment_echo'):
         from .fragments import lexical_observation as fragment_observation
         observed = fragment_observation(unit,observed)
