@@ -1,9 +1,12 @@
 from pathlib import Path
+from threading import Event
 
 import pytest
 
 from audiobook.core import Error
-from audiobook.local_text import LocalTextRecipe, LocalTextRuntime, buffer_report, placement, verify_model_buffers
+from audiobook.local_text import (
+    DecisionTimeout, LocalTextRecipe, LocalTextRuntime, buffer_report, placement, verify_model_buffers,
+)
 
 
 def test_placement_requires_target_draft_and_exact_context():
@@ -75,3 +78,24 @@ def test_runtime_cannot_silently_omit_prompt_tokens(monkeypatch,tmp_path):
     with pytest.raises(Error) as error:
         runtime.decide([],{},24)
     assert error.value.code=='local_text_context'
+
+
+def test_request_deadline_aborts_the_worker_and_reports_the_tokenized_input(monkeypatch,tmp_path):
+    runtime = LocalTextRuntime(LocalTextRecipe(Path('server'),Path('model'),256),tmp_path)
+    stopped = Event()
+
+    def post(path,payload):
+        if path=='/apply-template':
+            return {'prompt':'formatted'}
+        if path=='/tokenize':
+            return {'tokens':[1,2]}
+        assert stopped.wait(2)
+        raise ValueError('The owned worker closed.')
+
+    monkeypatch.setattr(runtime,'REQUEST_SECONDS',.05)
+    monkeypatch.setattr(runtime,'_post',post)
+    monkeypatch.setattr(runtime,'_stop',stopped.set)
+    with pytest.raises(DecisionTimeout) as error:
+        runtime.decide([],{},24)
+    assert error.value.code=='local_text_timeout'
+    assert error.value.prompt_tokens==2 and stopped.is_set()

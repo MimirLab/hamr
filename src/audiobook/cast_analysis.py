@@ -1,6 +1,6 @@
 """Resolve uncertain dialogue against exact source occurrences in a local model."""
 from bisect import bisect_right
-from contextlib import ExitStack
+from contextlib import contextmanager, ExitStack
 import json
 
 from .cast_attribution import ATTRIBUTION_GUIDANCE, identify
@@ -51,6 +51,7 @@ def mode(store, policy, requested=None):
 
 def prepare(store, doc, policy, mode, checkpoint=None, rule_revision=None):
     from .dialogue_identity import for_rules
+    from .local_text import DecisionTimeout
     from .planner import RULES, SHARED_SPEECH_RULES
 
     rules = rule_revision or RULES
@@ -58,7 +59,8 @@ def prepare(store, doc, policy, mode, checkpoint=None, rule_revision=None):
         return enhanced_policy(store,doc,policy,checkpoint,
                                shared_speech=rules in SHARED_SPEECH_RULES,identity_revision=for_rules(rules))
     except Error as error:
-        if mode!='auto' or not error.code.startswith(('cast_analysis_','cast_cache_','local_text_')):
+        if (mode!='auto' or checkpoint is not None and isinstance(error,DecisionTimeout)
+                or not error.code.startswith(('cast_analysis_','cast_cache_','local_text_'))):
             raise
         cast = policy['full_cast']
         config = dict(cast) if isinstance(cast,dict) else {}
@@ -330,7 +332,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
     from .character_review import read_question
     from .dialogue_identity import REVISION as IDENTITY_REVISION
     from .full_cast import Analysis
-    from .local_text import ContextLimit, LocalTextRuntime
+    from .local_text import ContextLimit, DecisionSession, DecisionTimeout, LocalTextRuntime
 
     specified = (policy or {}).get('full_cast')
     if specified is not True and not isinstance(specified,dict):
@@ -389,6 +391,9 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                    'identity':identity,'decisions':partial.get('decisions',{}),
                    'runs':partial.get('runs',[]),'oversized':partial.get('oversized',[]),
                    'execution':partial.get('execution'),'dossier':ledger,'actors':actors,'scenes':scenes}
+        timeout_splits = partial.get('timeout_splits',{})
+        if timeout_splits:
+            receipt['timeout_splits'] = timeout_splits
         source_identification = identity_revision>=9
         if source_identification:
             receipt['proposals'] = partial.get('proposals',{})
@@ -417,17 +422,25 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                 save('after_cast_embedding')
         first_pass = 'proposals' if source_identification else 'decisions'
         done = set(receipt[first_pass])|set(receipt['oversized'])
-        with ExitStack() as session:
-            runtime = None
-            recipe = None
+        recipe = None
 
+        @contextmanager
+        def open_runtime():
+            nonlocal recipe
+            configured,selected = verified_recipe(store)
+            if recipe is not None and selected!=receipt['profile']:
+                raise Error('cast_analysis_profile_changed','The analysis profile changed during a retry.',
+                            'Restore the original cast analysis profile and resume the job.')
+            recipe,receipt['profile'] = configured,selected
+            with LocalTextRuntime(recipe,store.root/'runtime') as runtime:
+                verify_cache(runtime,recipe)
+                receipt['execution'] = {'placement':runtime.placement,'allocation':runtime.allocation}
+                yield runtime
+
+        with ExitStack() as stack:
+            runtime = DecisionSession(stack,open_runtime)
             def acquire():
-                nonlocal runtime,recipe
-                if runtime is None:
-                    recipe,receipt['profile'] = verified_recipe(store)
-                    runtime = session.enter_context(LocalTextRuntime(recipe,store.root/'runtime'))
-                    verify_cache(runtime,recipe)
-                    receipt['execution'] = {'placement':runtime.placement,'allocation':runtime.allocation}
+                runtime.start()
                 return runtime
 
             if questions or any(row['id'] not in done for row in pending):
@@ -436,6 +449,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                     # An incomplete checkpoint from before identity review
                     # may contain answers against a different role roster.
                     receipt.update(decisions={},runs=[],oversized=[])
+                    timeout_splits.clear()
+                    receipt.pop('timeout_splits',None)
                     if source_identification:
                         receipt.update(proposals={},attribution_runs=[])
                     done.clear()
@@ -457,34 +472,48 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                     completed = sum(row['id'] in done for row in batch)
                     if completed==len(batch):
                         return
-                    if completed:
-                        # A partial batch was split before the fault. Recover
-                        # its original grouping independently of saved answers.
+                    identifiers = [target['id'] for target in batch]
+                    batch_key = key([identifiers,padding])
+
+                    def split():
                         middle = len(batch)//2
                         propose(batch[:middle],padding)
                         propose(batch[middle:],padding)
+
+                    if completed or batch_key in timeout_splits:
+                        # Keep the original split when restarting midway.
+                        split()
                         return
                     # Split by the native tokenizer's actual budget, keeping
                     # each target quote intact and context on both sides.
                     try:
                         messages,schema,requested,roles,source = passages.request(batch,padding,recipe.context)
-                        reply,observed = runtime.decide(messages,schema,16*len(batch)+16)
+                        budget = 16*len(batch)+16
+                        reply,observed = runtime.decide(messages,schema,budget,retry_timeout=len(batch)==1)
                     except ContextLimit:
                         if len(batch)>1:
-                            middle = len(batch)//2
-                            propose(batch[:middle],padding)
-                            propose(batch[middle:],padding)
+                            split()
                         elif padding:
                             propose(batch,0)
                         else:
                             receipt['oversized'].append(batch[0]['id'])
                             save()
                         return
+                    except DecisionTimeout as error:
+                        if len(batch)==1:
+                            raise
+                        timeout_splits[batch_key] = {'targets':identifiers,'padding':padding,
+                                                     'prompt_tokens':error.prompt_tokens,'completion_budget':budget}
+                        receipt['timeout_splits'] = timeout_splits
+                        save('after_cast_timeout_split')
+                        if runtime.exhausted:
+                            raise
+                        split()
+                        return
                     if reply.keys()!=requested.keys() or any(
                         reply[slot] not in schema['properties'][slot]['enum'] for slot in requested
                     ):
                         raise Error('cast_analysis_reply','Local cast analysis returned an invalid speaker or quotation ID.')
-                    identifiers = [target['id'] for target in batch]
                     provenance = {'request_sha256':key([doc.source_sha256,identifiers,messages,schema,source]),
                                   'reply_sha256':key(reply),'source':source,'observed':observed,
                                   'targets':identifiers}

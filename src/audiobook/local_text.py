@@ -24,6 +24,49 @@ class ContextLimit(Error):
         super().__init__('local_text_context',message)
 
 
+class DecisionTimeout(Error):
+    def __init__(self, prompt_tokens):
+        self.prompt_tokens = prompt_tokens
+        super().__init__('local_text_timeout','Local text analysis exceeded its request time.',
+                         'Resume the saved job to continue from its completed decisions.')
+
+
+class DecisionSession:
+    """Keep one worker resident and release a timed-out worker before retrying."""
+    def __init__(self, stack, open_runtime):
+        self.stack = stack
+        self.open_runtime = open_runtime
+        self.runtime = None
+        self.consecutive_timeouts = 0
+
+    def start(self):
+        if self.runtime is None:
+            self.runtime = self.stack.enter_context(self.open_runtime())
+
+    @property
+    def exhausted(self):
+        return self.consecutive_timeouts >= 3
+
+    def decide(self, messages, schema, max_tokens, *, retry_timeout=True):
+        previous = None
+        while True:
+            self.start()
+            try:
+                value, observed = self.runtime.decide(messages,schema,max_tokens)
+            except DecisionTimeout as error:
+                self.stack.close()
+                self.runtime = None
+                self.consecutive_timeouts += 1
+                if self.exhausted or previous is not None or not retry_timeout:
+                    raise
+                previous = {'prompt_tokens':error.prompt_tokens,'completion_budget':max_tokens}
+            else:
+                self.consecutive_timeouts = 0
+                if previous is not None:
+                    observed = {**observed,'retried_after_timeout':previous}
+                return value, observed
+
+
 @dataclass(frozen=True)
 class LocalTextRecipe:
     executable: Path
@@ -272,6 +315,7 @@ class LocalTextRuntime:
                    'cache_prompt':False,'max_tokens':max_tokens,
                    'response_format':{'type':'json_schema','json_schema':{
                        'name':'source_decision','strict':True,'schema':schema}}}
+        prompt_tokens = None
         try:
             with wall_budget(self.REQUEST_SECONDS,self._stop,'local_text_timeout',
                              'Local text analysis exceeded its request time.'):
@@ -279,7 +323,8 @@ class LocalTextRuntime:
                 tokens = self._post('/tokenize',{'content':prompt,'add_special':True})['tokens']
                 if not isinstance(tokens,list) or any(type(token) is not int for token in tokens):
                     raise ValueError('Invalid local tokenization.')
-                required_context = len(tokens)+max_tokens+1
+                prompt_tokens = len(tokens)
+                required_context = prompt_tokens+max_tokens+1
                 if required_context>self.recipe.context:
                     raise ContextLimit(f'This decision needs {required_context:,} context tokens '
                                        f'and the selected window provides {self.recipe.context:,}.')
@@ -297,5 +342,12 @@ class LocalTextRuntime:
                 raise Error('local_text_context','The runtime did not verify the complete decision context.')
             return value,{'usage':usage,'timings':reply.get('timings',{}),'preflight_tokens':len(tokens),
                           'completion_budget':max_tokens,'required_context':required_context}
+        except Error as error:
+            if error.code!='local_text_timeout':
+                raise
+            raise DecisionTimeout(prompt_tokens) from error
+        except httpx.ReadTimeout as error:
+            self._stop()
+            raise DecisionTimeout(prompt_tokens) from error
         except (httpx.HTTPError,KeyError,IndexError,TypeError,ValueError,RecursionError) as error:
             raise Error('local_text_reply','Local text analysis did not return a complete structured decision.') from error

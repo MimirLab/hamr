@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Full Cast restarts a timed-out local text worker and keeps completed decisions. It saves a split for a large speaker batch before retrying the smaller groups. After repeated timeouts the job stays resumable with an explicit error.
 - Full Cast can keep a caller’s voice through an intervening physical description when a named call and a following instruction tie the lines together. The narrator reads the description and the cast report cites it.
 - Full Cast resolves uncertain speakers before it builds character dossiers. Exact reporting clauses can recover misassigned lines, and source-supported exchanges can inform delivery in the scene. The cast report records unresolved assignments with the original source positions.
 

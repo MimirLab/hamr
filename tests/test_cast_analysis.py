@@ -315,6 +315,73 @@ def test_resume_keeps_context_windows_when_a_batch_was_split(source,tmp_path,loc
     assert cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},identification)==ordinary
 
 
+def test_recovery_remembers_a_timed_out_group_and_retries_identification(source,tmp_path,local_model,monkeypatch):
+    doc = inspect_source(source)
+    store = Store(tmp_path/'store')
+    checkpoint = tmp_path/'analysis.json'
+    original = local_text.LocalTextRuntime.decide
+    proposal_sizes = []
+    identification = []
+
+    def decide(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        if payload.get('task')=='identify_with_source':
+            identification.append((self,messages,schema,limit))
+            if len(identification)==1:
+                raise local_text.DecisionTimeout(350)
+        elif 'requested' in payload:
+            count = len(payload['requested'])
+            proposal_sizes.append(count)
+            if count==2:
+                raise local_text.DecisionTimeout(470)
+        return original(self,messages,schema,limit)
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',decide)
+
+    def interrupt(point):
+        if point=='after_cast_timeout_split':
+            raise InterruptedError
+
+    with monkeypatch.context() as controls:
+        controls.setattr(cast_analysis,'fault',interrupt)
+        with pytest.raises(InterruptedError):
+            cast_analysis.prepare(store,doc,{'full_cast':{}},'auto',checkpoint)
+    saved = loadjson(checkpoint)['receipt']
+    assert list(saved['timeout_splits'].values())[0]['prompt_tokens']==470
+    assert not saved['proposals'] and local_model[-1]=='closed'
+
+    policy = cast_analysis.prepare(store,doc,{'full_cast':{}},'auto',checkpoint)
+    receipt = policy['full_cast']['analysis']
+    assert proposal_sizes==[2,1,1]
+    assert len(receipt['proposals'])==len(receipt['decisions'])==2
+    assert not receipt['oversized']
+    assert identification[0][0] is not identification[1][0]
+    assert identification[0][1:]==identification[1][1:]
+    assert receipt['attribution_runs'][0]['observed']['retried_after_timeout']['prompt_tokens']==350
+    assert [event for event in local_model if isinstance(event,str)]==['started','closed']*3
+
+
+def test_persistent_decision_timeout_leaves_automatic_intake_at_its_checkpoint(
+    source,tmp_path,local_model,monkeypatch
+):
+    attempts = []
+
+    def hung(self,messages,schema,limit):
+        attempts.append(json.loads(messages[1]['content'])['source'])
+        raise local_text.DecisionTimeout(430)
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',hung)
+    store = Store(tmp_path/'store')
+    checkpoint = tmp_path/'analysis.json'
+    with pytest.raises(local_text.DecisionTimeout):
+        cast_analysis.prepare(store,inspect_source(source),{'full_cast':{}},'auto',checkpoint)
+    assert local_model==['started','closed']*3
+    assert len(attempts)==3 and attempts[0]!=attempts[1]==attempts[2]
+    saved = loadjson(checkpoint)
+    assert not saved['complete']
+    assert not saved['receipt']['proposals'] and not saved['receipt']['dossier']['packets']
+
+
 def test_repairs_preserve_exact_anchors_and_manual_ownership_wins(source,tmp_path,local_model):
     doc = inspect_source(source)
     policy = cast_analysis.enhanced_policy(Store(tmp_path/'store'),doc,{'full_cast':{}})
