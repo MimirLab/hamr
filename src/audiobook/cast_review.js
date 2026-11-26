@@ -93,6 +93,13 @@ function render() {
     const card = add(content, 'article', undefined, 'card');
     add(card, 'h3', (row.mixed ? 'Multiple speakers' : byId(row.speaker)) + ' · ' + row.parts[0].chapter);
     add(card, 'blockquote', row.parts.map(part => part.text).join(' '));
+    if (row.shared_surname) {
+      add(card, 'p', 'Shared surname in “' + row.shared_surname.words.trim() + '”. Possible speakers include ' +
+        row.shared_surname.roles.map(byId).join(' or ') + '.', 'small');
+      if (row.shared_surname.preceding_subject) {
+        add(card, 'p', 'The preceding action names ' + byId(row.shared_surname.preceding_subject.speaker) + '.', 'small');
+      }
+    }
     if (row.candidates.length) {
       const candidates = add(card, 'details');
       add(candidates, 'summary', 'Speaker evidence');

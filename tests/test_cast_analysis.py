@@ -143,6 +143,76 @@ def test_exchange_evidence_supports_delivery_without_claiming_the_speakers_histo
         assert not witness_supports_actor({**claim,**change},witness,{'line':row},source_roles=True)
 
 
+def test_shared_surname_checks_the_review_without_turning_a_guess_into_a_fact(
+    tmp_path,local_model,monkeypatch,
+):
+    from audiobook.cast_attribution import family_report
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'surnames.txt'
+    source.write_text(
+        'Mr. Bell said, “I have the key.”\n\nMrs. Bell answered, “Then open it.”\n\n'
+        'Mira said, “Take your time.”\n\n'
+        '“The lock is stiff,” said Bell, rubbing his hands.\n\n'
+        '“We can wait,” said Bell.\n\n'
+        'Mrs. Bell looked up. “The windows are open,” said Bell.\n\n'
+        '“It opened!” said Bell and Mira in unison.',encoding='utf-8')
+    original = local_text.LocalTextRuntime.decide
+
+    def deliberate(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        if 'requested' not in payload:
+            return original(self,messages,schema,limit)
+        names = {row['name']:slot for slot,row in payload['roles'].items()}
+        if payload.get('task')!='identify_with_source':
+            return dict.fromkeys(payload['requested'],names['Mira']),{}
+        choices = {}
+        for slot in payload['requested']:
+            quote = payload['source'].split(f'<{slot}>',1)[1].split(f'</{slot}>',1)[0]
+            if 'lock is stiff' in quote or 'windows are open' in quote:
+                speaker = names['Mr. Bell']
+            else:
+                speaker = names['Mira'] if 'We can wait' in quote else 'unclear'
+            choices[slot] = {'speaker':speaker,'witness':'none'}
+        return choices,{}
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',deliberate)
+    doc = inspect_source(source)
+    policy = cast_analysis.enhanced_policy(Store(tmp_path/'store'),doc,{'full_cast':{}},shared_speech=True)
+    result = plan(doc,policy)
+    assert actor_rows(result,'“The lock is stiff,”')==['Mr. Bell']
+    assert any(unit['cast']['speaker']=='narrator' and 'We can wait' in unit['text']
+               for unit in result['utterances'])
+    assert any(unit['cast']['speaker']=='narrator' and 'windows are open' in unit['text']
+               for unit in result['utterances'])
+    fresh = Analysis(doc,{})
+    targets = list(cast_analysis.targets(fresh))
+    joint = next(row for row in targets if any('It opened' in fresh.blocks[p['block']].source
+                                             for p in row['parts']))
+    assert family_report(fresh,joint) is None
+    repaired = Analysis(doc,policy['full_cast'],shared_speech=True)
+    receipt = policy['full_cast']['analysis']
+    reviewed = next(row for row in receipt['decisions'].values()
+                    if row['attribution_review']['verdict']=='family_context')
+    proof = reviewed['attribution_review']['family_report']
+    assert 'said Bell' in proof['words'] and len(proof['roles'])==2
+    rows = [row for packet in cast_analysis.dossier_packets(repaired,receipt)
+            for row in packet['evidence'] if 'lock is stiff' in row['source']['text']]
+    assert rows and all(row['speech'][0]['basis']=='unverified_dialogue' for row in rows)
+
+
+def test_surname_scope_declines_an_invalid_candidate_name(tmp_path):
+    from audiobook.cast_attribution import family_report
+    from audiobook.full_cast import Analysis
+
+    path = tmp_path/'speaker.txt'
+    path.write_text('Then Vale said, “I know.”\n\nMrs. Vale replied, “Very well.”\n\n'
+                    '“Stay,” said Vale.',encoding='utf-8')
+    analysis = Analysis(inspect_source(path),{})
+    target = next(row for row in cast_analysis.targets(analysis) if row.get('ambiguous_name'))
+    assert family_report(analysis,target) is None
+
+
 def test_both_wrong_model_guesses_yield_to_a_named_clarification_exchange(tmp_path,local_model,monkeypatch):
     source = tmp_path/'exchange.txt'
     source.write_text(

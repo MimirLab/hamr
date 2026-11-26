@@ -37,6 +37,10 @@ def targets(job):
     cast = book(job)
     blocks = block_map(job)
     discovered = []
+    attribution = cast.get('analysis',{}).get('attribution_flags',())
+    changed = {flag['fragment'] for flag in attribution if flag['verdict']=='witness_changed'}
+    shared_names = {span_id(flag['parts']):flag['family_report'] for flag in attribution
+                    if 'family_report' in flag and flag['fragment'] not in changed}
     for fragment in cast.get('quotation_fragments',[]):
         parts = list(source_parts(fragment['parts'],blocks))
         discovered.append((span_id(parts),parts,fragment.get('speaker'),fragment.get('basis'),
@@ -104,6 +108,7 @@ def targets(job):
                     hits.update(uid for first,last,uid in reading_ranges[block]
                                 if first<span[1] and span[0]<last)
         yield {'id':identity,'parts':parts,'speaker':speaker,'basis':basis,'candidates':candidates,
+               **({'shared_surname':family} if (family:=shared_names.get(identity)) else {}),
                'mixed':len(actual)>1,'utterances':sorted(hits)}
 
 

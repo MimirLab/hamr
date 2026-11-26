@@ -114,6 +114,8 @@ Use `hamr doctor --json` to see each fitting profile, its cache format, memory e
 
 Hamr indexes the whole edition and retrieves passages for each character. The embedding model exits before Bonsai starts. Hamr uses source rules first, then asks the text model to propose speakers and check uncertain lines against the printed evidence. This finishes before dossier extraction. A verified reporting clause can recover a misassigned line and supply evidence for the correct character. An exchange with a named listener and a supported clarification can inform the scene’s delivery. Unresolved dialogue stays in the recording and is marked in the cast report. Independently supported narration can still supply character facts.
 
+When a reporting clause uses a shared surname, Hamr checks the surrounding passage against the possible speakers with that name. The cast editor shows the shared tag and the possible speakers. A contextual choice can guide the reading while the dossier continues to require source-confirmed evidence for facts.
+
 First-person lines keep their actor, with the listener-facing name shown from its source reveal. Authored and manual assignments take precedence. The job saves completed indexing and analysis batches for `hamr resume JOB` and releases the text model before rendering. If you set up cast analysis before retrieval was added, run setup again to enable it for new books.
 
 After you correct a speaker, `hamr resume JOB` refreshes any affected character dossiers before rendering. Hamr reuses evidence whose source and ownership still match, keeps pinned voices and reuses matching speech takes. The cast editor shows when a change needs this refresh.

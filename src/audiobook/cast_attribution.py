@@ -32,6 +32,9 @@ LISTENER = re.compile(
     r'(?:met|caught|held|returned)\s+(?:his|her|their)\s+(?:gaze|eye)\b')
 
 
+TURN_BEAT = r'(?:looked\s+up|turned\s+(?:back|around)|nodded|opened\s+(?:his|her|their)\s+mouth)\b'
+
+
 def ambiguity(passages,target,speaker):
     if target['speaker'] and target['speaker']!=speaker:
         return 'disagrees_with_source_candidate'
@@ -77,6 +80,81 @@ def reporting_witnesses(passages,target):
             wording = text[left:right]
             yield next(iter(speakers)),wording,{'block':block,'start':left-origin,'end':right-origin,
                                                'visible_sha256':digest(wording.encode())}
+
+
+def preceding_family_subject(analysis,target,actors):
+    """Find a named turn-taking action directly before the quote in the same paragraph."""
+    from .boundaries import sentence_spans
+    from .dialogue_analysis import visible_source
+
+    part=target['parts'][0]
+    text=visible_source(analysis.blocks[part['block']])
+    preceding=text[:part['start']]
+    if not preceding.rstrip().endswith(('.', '?', '!')) or not (sentences:=list(sentence_spans(preceding))):
+        return None
+    sentence=sentences[-1]
+    source=text[sentence['start']:sentence['end']]
+    named=set()
+    acting=set()
+    for actor in actors:
+        row=analysis.roles[actor]
+        for label in {row['label'],*row.get('aliases',())}:
+            spelling=r'(?<!\w)'+re.escape(label)+r'(?!\w)'
+            if re.search(spelling,source,re.I):
+                named.add(actor)
+                if re.match(r'\s*'+spelling+r'\s+'+TURN_BEAT,source,re.I):
+                    acting.add(actor)
+    if len(acting)==1 and named==acting:
+        return {'speaker':next(iter(acting)),'source':{'block':part['block'],'start':sentence['start'],
+                 'end':sentence['end'],'visible_sha256':digest(source.encode())}}
+    return None
+
+
+def family_report(analysis,target):
+    """Bind a literal shared-surname tag to its possible speakers."""
+    from .dialogue_analysis import visible_source
+    from .dialogue_identity import normalize_name, person_name
+
+    forms = set(target.get('ambiguous_name',()))
+    if len(forms)<2:
+        return None
+    surnames = {name.split()[-1] for name in forms}
+    if len(surnames)!=1:
+        return None
+    surname = surnames.pop()
+    matches = {form:set() for form in forms}
+    for speaker in target['roles']:
+        row = analysis.roles[speaker]
+        labels = {normalize_name(name) for name in (row['label'],*row.get('aliases',())) if person_name(name)}
+        for form in forms & labels:
+            matches[form].add(speaker)
+    if any(len(roles)!=1 for roles in matches.values()):
+        return None
+    actors = set().union(*matches.values())
+    if len(actors)<2:
+        return None
+    name = re.escape(surname)
+    verb = REPORTING_WITNESS.pattern
+    manner = r'(?:[ \t]+(?:[a-z]+ly|once more))?'
+    report = re.compile(rf'[ \t,]*(?:{name}[ \t]+{verb}{manner}'
+                        rf'|{verb}[ \t]+{name}{manner})[ \t,.;:!?—–]*',re.I)
+    for part in target.get('reporting_parts',()):
+        block = analysis.blocks[part['block']]
+        visible = visible_source(block)
+        start,end = part['start'],part['end']
+        wording = visible[start:end]
+        if (report.fullmatch(wording) is None
+                or not any(word.casefold()==surname and word[0].isupper()
+                           for word in re.findall(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*",wording))
+                or re.search(r'\b(?:and|or|both)\s*$',visible[:start],re.I)
+                or re.match(r'\s*(?:and|or|both)\b',visible[end:],re.I)):
+            continue
+        result={'surname':surname,'roles':sorted(actors),'words':wording,
+                'source':{**part,'visible_sha256':digest(wording.encode())}}
+        if nearby:=preceding_family_subject(analysis,target,actors):
+            result['preceding_subject'] = nearby
+        return result
+    return None
 
 
 def clarification_witness(passages,target):
@@ -134,6 +212,8 @@ def identify(runtime, passages, candidates, context):
     direct = {slot:list(reporting_witnesses(passages,target)) for slot,target in requested.items()}
     payload['proposals'] = {slot:slots.get(speaker,'unknown')
                            for slot,(_,speaker) in zip(requested,candidates,strict=True) if direct[slot]}
+    families = {slot:report for slot,target in requested.items()
+                if not direct[slot] and (report:=family_report(passages.analysis,target))}
     witnesses = {slot:{f'w{index}':entry for index,entry in enumerate(direct[slot],1)} for slot in requested}
     payload['witnesses'] = {slot:{identifier:{'speaker':slots[speaker],'words':words}
                              for identifier,(speaker,words,_) in options.items()}
@@ -169,6 +249,18 @@ def identify(runtime, passages, candidates, context):
         speaker = roles.get(value['speaker'])
         evidence = witnesses[slot].get(value['witness'])
         witness = evidence[2] if evidence and speaker==evidence[0] else None
+        if family:=families.get(slot):
+            # Restricting the model's decoding choices can itself shift which
+            # relative it picks. Check its independent reading against the tag.
+            allowed = family['roles']
+            conflict = speaker in allowed and proposal in allowed and speaker!=proposal
+            if nearby:=family.get('preceding_subject'):
+                conflict |= speaker in allowed and speaker!=nearby['speaker']
+            verdict = 'conflict' if conflict else 'family_context' if speaker in allowed else 'unclear'
+            results[target['id']] = {'proposed_speaker':proposal,'reviewed_speaker':speaker,
+                'verdict':verdict,'reason':'shared_surname',
+                'family_report':family}
+            continue
         if not direct[slot] and (exchange:=clarification_witness(passages,target)):
             speaker,witness = exchange
         if witness:

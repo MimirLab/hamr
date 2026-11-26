@@ -3,7 +3,7 @@ from bisect import bisect_right
 from contextlib import contextmanager, ExitStack
 import json
 
-from .cast_attribution import ATTRIBUTION_GUIDANCE, identify
+from .cast_attribution import ATTRIBUTION_GUIDANCE, family_report, identify
 from .core import Error, digest, fault, key, loadjson, writejson
 from .dialogue_analysis import visible_source
 
@@ -172,6 +172,11 @@ def apply(analysis, receipt=None):
         if analysis.discovery['identity_revision']>=9 and (review:=choice.get('attribution_review')):
             if review['verdict'] not in ('supported','recovered'):
                 flagged.append({'fragment':identifier,'parts':target['proof'],**review})
+            if (reported:=review.get('family_report')) and (
+                reported!=family_report(analysis,target) or speaker is not None and speaker not in reported['roles']
+            ):
+                flagged.append({'fragment':identifier,'parts':target['proof'],'verdict':'witness_changed'})
+                speaker = None
             witness = review.get('witness')
             if witness:
                 proof = witness['parts'] if witness.get('kind')=='exchange' else [witness]
@@ -578,7 +583,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                             choice = proposals[identifier]
                             verdict = verification['verdict']
                             speaker = choice['speaker']
-                            if verdict in ('supported','recovered'):
+                            if verdict in ('supported','recovered','family_context'):
                                 speaker = verification['reviewed_speaker']
                             elif verdict in ('prose','conflict') or verification.get('reason'):
                                 speaker = None
