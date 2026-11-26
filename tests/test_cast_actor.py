@@ -197,3 +197,42 @@ def test_explicit_age_high_pitch_and_rough_voice_remain_independent():
     assert 'controlled rough edge' in cast_actor.compile_direction(profile)
     tailored,_ = cast_actor.project({**role,'brief':'Use a low voice for this edition.'},biography)
     assert cast_actor.fixed_properties(tailored)=={'pitch':{'value':'low','sources':['edition']}}
+
+
+def test_casting_biography_keeps_exact_verified_cards_and_reviews_new_interpretation():
+    from audiobook import cast_persona
+
+    role,biography = character()
+    description = biography['claims'][0]
+    noted = {**description,'id':'rumor','stance':'claimed','basis':'third_party_report',
+             'statement':'Everyone feared Bea.'}
+    claims = {row['id']:row for row in (description,noted)}
+    as_written = {'topic':'identity_and_formation','text':description['statement'],'claims':['origin']}
+    rumor = {'topic':'relationships','text':noted['statement'],'claims':['rumor']}
+    extrapolated = {**as_written,'text':'Bea has a strong Polish accent and cannot speak English fluently.'}
+    model = Model([{'s2':'unsettled','s3':'unsettled'}])
+    sections = [as_written,rumor,extrapolated]
+    verdicts,observation = cast_persona.verify(lambda:model,sections,claims)
+    assert verdicts==['supported','unsettled','unsettled']
+    assert observation['exact_claim_restatements']==[0]
+    assert set(model.calls[0]['state'])=={'s2','s3'}
+    biography['sections'] = [section for section,verdict in zip(sections,verdicts,strict=True)
+                             if verdict=='supported']
+    projection,_ = cast_actor.project(role,biography)
+    assert projection['identity']==[description['statement']]
+    assert not projection['portrayal']
+
+
+def test_biography_selects_verified_card_text_without_asking_the_model_to_rewrite_it():
+    from audiobook import cast_persona
+
+    role,biography = character()
+    origin = biography['claims'][0]
+    reply = {'sections':[{'topic':'identity_and_formation','text':'','claims':['c1']}]}
+    model = Model([reply,{'sections':[]}])
+    arguments = ({role['id']:role['label']},role['id'],{'origin':origin})
+    rows,_ = cast_persona.write(model,*arguments)
+    assert rows==[{'topic':'identity_and_formation','text':origin['statement'],'claims':['origin']}]
+    assert cast_persona.verify(lambda:pytest.fail('Exact claim needed no new model call'),rows,
+                               arguments[-1])==(['supported'],{'exact_claim_restatements':[0]})
+    assert cast_persona.write(model,*arguments)[0]==[]
