@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Natural mastering can shorten the silence before an immediate action following an attributed speech tag. It cites the exact timing cue and preserves authored breaks. [Full Cast pacing](docs/CAST.md)
 - For two characters speaking the same line, Full Cast checks timing with either actor leading when the prose leaves the order open. It keeps explicit unison aligned, verifies the words in the exported audiobook, and gives the line one caption covering both takes. [Shared dialogue](docs/CAST.md)
 - `hamr status JOB` shows which Full Cast preparation stage has saved progress, including speaker proposals, source checks, and dossier counts when available. [Full Cast preparation](docs/CAST.md)
 - When a printed dialogue tag uses a shared surname, Full Cast checks the surrounding scene for the speaker among the characters with that name and shows those candidates in cast review.
