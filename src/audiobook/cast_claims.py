@@ -94,6 +94,13 @@ def evidence_state(packet, evidence):
         if row.get('retrieval',{}).get('character_link')=='candidate':
             excerpts[slot]['character_link'] = ('Unverified semantic match. Cite this only if the text '
                 'and linked continuity establish this person as the actual subject. Similarity alone proves nothing.')
+        if link := row.get('narrated_introduction'):
+            excerpts[slot]['narrated_subject'] = {'character':labels[link['role']],
+                'words':source[link['start']:link['end']],
+                'scope':'The directly attributed self-introduction in the next paragraph identifies this subject.'}
+        elif row.get('unresolved_narrated_subject'):
+            excerpts[slot]['character_link'] = ('Adjacent narration. Its subject is unresolved. A nearby '
+                'self-introduction alone gives no evidence that this describes that speaker.')
     relationships = {f'r{index+1}':role for index,role in enumerate(labels) if role!=packet['role']}
     state = {'character':labels[packet['role']], 'evidence':excerpts,
              'related_people':{slot:labels[role] for slot,role in relationships.items()}}
@@ -305,11 +312,47 @@ def complete(acquire, packet, ledger, checkpoint):
     checkpoint()
 
 
+def linked_portrayals(packet,dossier):
+    """Retain a literal age bound through its reported subject and printed name."""
+    rows = packet['evidence']
+    for row in rows:
+        if not (link := row.get('narrated_introduction')) or not (age := link.get('age')):
+            continue
+        witnesses = [{'evidence':row['id'],'start':link['start'],'end':link['end']}]
+        support = {row['id']:row}
+        for span in (link['report'],link['name']):
+            anchor = next((other for other in rows if other['source']['block']==span['block']
+                           and other['source']['start']<=span['start']<span['end']<=other['source']['end']),None)
+            if anchor is None:
+                break
+            offset = anchor['source']['start']
+            witnesses.append({'evidence':anchor['id'],'start':span['start']-offset,'end':span['end']-offset})
+            support[anchor['id']] = anchor
+        else:
+            name = packet['labels'][packet['role']]
+            occasion = 'at death' if age['at']=='death' else 'at the introduction'
+            if 'upper_bound' in age:
+                age_words = f"no older than {age['upper_bound']}"
+                statement = (f'{name} looks {age_words} when first introduced.' if age['basis']=='appearance'
+                             else f'The narrator estimates that {name} was {age_words} {occasion}.')
+            elif age['basis']=='stated':
+                statement = f"{name} was {age['years']} years old {occasion}."
+            else:
+                statement = f"{name} looks about {age['years']} years old {occasion}."
+            claim = {'role':packet['role'],'facet':'embodiment','scope':'identity','basis':'narrator_assertion',
+                     'stance':'asserted','statement':statement,'support':list(support),'related_role':None,
+                     'source_observation':age}
+            identifier = key(claim)[:24]
+            dossier['claims'][identifier] = {**claim,'id':identifier,'witnesses':witnesses}
+            dossier['evidence'].update(support)
+
+
 def accepted(packets, ledger):
     """Replay only judgments whose exact packet, stance and proof still match the source."""
     results = defaultdict(lambda:{'claims':{},'evidence':{},'review':{},'unresolved':[]})
     for packet in packets:
         dossier = results[packet['role']]
+        linked_portrayals(packet,dossier)
         entry = ledger['packets'].get(packet['id'])
         if not entry:
             dossier['unresolved'].append({'packet':packet['id'],'reason':'evidence_changed'})

@@ -8,10 +8,28 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 1
+ROLE_EVIDENCE_REVISION = 2
 FORMATION_CONTEXT = re.compile(
     r'\b(?:born|grew up|years? old|older than|younger than|learning English|'
     r'learned to (?:speak|read)|came from|brought up|raised)\b', re.I)
+REPORTING_NOUN = re.compile(r'the (?P<head>[^\W\d_]+)',re.I)
+PLURALS = {'man':'men','woman':'women','person':'people','child':'children'}
+SUBJECT_LEAVES = re.compile(
+    r"\b(?:she|he|they)\s+(?:(?:then|finally)\s+)?(?:left|departed|disappeared|"
+    r"(?:walked|went|turned|stepped|moved)\s+(?:away|out|aside|off))\b",re.I)
+PARTICIPANT_CHANGE = re.compile(
+    r'\b(?:someone else|another (?:\w+ )?|a different \w+)\s*(?:then\s+)?'
+    r'(?:entered|arrived|came in|stepped forward|took (?:his|her|their) place)\b',re.I)
+APPOSITIVE_SUBJECT = re.compile(r'\s*(?:a|an|the|his|her|their)\s+(?:[^\W\d_]+\s*){1,4},\s*',re.I)
+AGE_BOUND = re.compile(
+    r"\s+who\s+(?:(?P<estimate>(?:couldn['’]t|could not) have been older than)|"
+    r"(?P<looks>looked|seemed|appeared)(?: to be)? no older than)\s+(?P<years>\d{1,3})"
+    r"(?: years old)?(?:(?P<death>,? when (?:she|he|they) (?:had )?died\b)"
+    r"|(?=\s*(?:[,.;!?]|$|\b(?:stood|sat|waited|smiled)\b)))",re.I)
+AGE_STATED = re.compile(
+    r"\s+who\s+(?:(?P<stated>was)|(?:looked|seemed|appeared)(?: to be)?(?: about)?)"
+    r"\s+(?P<years>\d{1,3}) years old(?:(?P<death>,? when (?:she|he|they) (?:had )?died\b)"
+    r"|(?=\s*(?:[,.;!?]|$|\b(?:stood|sat|waited|smiled)\b)))",re.I)
 DIRECT = {'explicit_reporting_clause', 'direct_attribution', 'first_person_viewpoint', 'self_introduction', 'manual',
           'authored', 'tei_speech', 'epub_speech', 'docx_speech', 'html_speech'}
 QUESTIONS = {
@@ -162,7 +180,7 @@ def occurrence_id(row):
     return key([source[field] for field in ('block','start','end','sha256')])
 
 
-def introductory_context(rows,role,block_order):
+def introductory_context(rows,role,block_order, *, require_formation=True):
     """Keep identity evidence next to the first strongly owned introduction."""
     for index,(row,_) in enumerate(rows):
         if not any(mark['speaker']==role and mark['basis']=='self_introduction' for mark in row['speech']):
@@ -171,13 +189,70 @@ def introductory_context(rows,role,block_order):
             prior,weight = rows[index-1]
             if (not weight and row['scene']==prior['scene']
                     and block_order[row['source']['block']]-block_order[prior['source']['block']]==1
-                    and FORMATION_CONTEXT.search(prior['source']['text'])):
+                    and (not require_formation or FORMATION_CONTEXT.search(prior['source']['text']))):
                 return index-1
         break
     return None
 
 
-def retrieve(rows, cue_pattern, count, *, context_index=None):
+def narrated_introduction(analysis,role,prior,anchor):
+    """Resolve one adjacent narrated subject through the source-owned name reveal."""
+    from .dialogue_analysis import quotations, visible_source
+
+    previous = prior['source']
+    current = anchor['source']
+    initial = anchor['speech'][0]
+    if (current['start'] or initial['speaker']!=role or initial['basis']!='self_introduction'
+            or current['text'][:initial['start']].strip()):
+        return None
+    fragment = next((row for row in analysis.discovery['quotation_fragments']
+                     if row['speaker']==role and row.get('basis')=='self_introduction'
+                     and row['parts'][0]['block']==current['block']
+                     and row['parts'][0]['start']==initial['start']),None)
+    if not fragment or not (nominal := REPORTING_NOUN.fullmatch(fragment['surface_label'])):
+        return None
+    report = fragment['mention']
+    identity = fragment['identity_evidence']['source']
+    if any(part['block']!=current['block'] or not current['start']<=part['start']<part['end']<=current['end']
+           for part in (report,identity)):
+        return None
+    text = visible_source(analysis.blocks[previous['block']])
+    quoted = quotations(text)
+    if quoted.quotations or quoted.unresolved or prior['speech']:
+        return None
+    noun = nominal['head'].casefold()
+    head = re.escape(noun)
+    plural = re.escape(PLURALS.get(noun,noun+'s'))
+    mentions = list(re.finditer(rf'\b(?:{head}|{plural})\b',text,re.I))
+    if len(mentions)!=1:
+        return None
+    modifier = r"(?!and\b|or\b|the\b|a\b|an\b|his\b|her\b|their\b|its\b|my\b|our\b|your\b)[^\W\d_]+(?:[-’'][^\W\d_]+)*"
+    description = re.compile(rf'\ban? (?:{modifier} ){{0,3}}{head}\b',re.I)
+    if not (named := description.search(text)):
+        return None
+    sentence = next((row for row in sentence_spans(text) if row['start']<=named.start()<row['end']),None)
+    if sentence is None:
+        return None
+    prefix = text[sentence['start']:named.start()]
+    if (prefix.strip() and not APPOSITIVE_SUBJECT.fullmatch(prefix)
+            or SUBJECT_LEAVES.search(text,named.end()) or PARTICIPANT_CHANGE.search(text,named.end())):
+        return None
+    if not previous['start']<=named.start()<named.end()<=previous['end']:
+        return None
+    relative = previous['start']
+    link = {'role':role,'report':report,'name':identity,'start':named.start()-relative,'end':named.end()-relative}
+    if (age := AGE_BOUND.match(text,named.end())) and age.end()<=previous['end'] and not (age['looks'] and age['death']):
+        link.update(end=age.end()-relative,
+                    age={'upper_bound':int(age['years']),'at':'death' if age['death'] else 'introduction',
+                         'basis':'appearance' if age['looks'] else 'estimate'})
+    elif (age := AGE_STATED.match(text,named.end())) and age.end()<=previous['end'] and (age['stated'] or not age['death']):
+        link.update(end=age.end()-relative,
+                    age={'years':int(age['years']),'at':'death' if age['death'] else 'introduction',
+                         'basis':'stated' if age['stated'] else 'appearance_estimate'})
+    return link
+
+
+def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False):
     """Mix early, late, relevant and nearby evidence across the actual edition."""
     anchors = [index for index,(_,weight) in enumerate(rows) if weight]
     seen = set()
@@ -188,6 +263,8 @@ def retrieve(rows, cue_pattern, count, *, context_index=None):
         chosen.append(anchors[-1])
     if context_index is not None:
         chosen.append(context_index)
+        if link_anchor and context_index+1 not in chosen:
+            chosen.append(context_index+1)
     for index in chosen:
         seen.add((rows[index][0]['chapter'],rows[index][0]['scene']))
     cue = re.compile(cue_pattern,re.I) if cue_pattern else None
@@ -223,10 +300,15 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
         count = min(8,max(4,context//960))
         groups = QUESTIONS if role in ranked or len(rows)>min(5,count) else {'character':(facets,None,
             'What does the evidence establish about this person, their voice or their behavior with others?')}
-        introduction = (introductory_context(rows,role,analysis.block_order)
+        introduction = (introductory_context(rows,role,analysis.block_order,require_formation=role_evidence_revision<2)
                         if role_evidence_revision>=1 else None)
+        link = (narrated_introduction(analysis,role,rows[introduction][0],rows[introduction+1][0])
+                if role_evidence_revision>=2 and introduction is not None else None)
+        if introduction is not None and not link and not FORMATION_CONTEXT.search(rows[introduction][0]['source']['text']):
+            introduction = None
         for group,(wanted,cue,prompt) in groups.items():
-            evidence = retrieve(rows,cue,count,context_index=introduction if group in ('formation','character') else None)
+            context_index = introduction if group in ('formation','character') else None
+            evidence = retrieve(rows,cue,count,context_index=context_index,link_anchor=bool(link))
             existing = {row['id'] for row in evidence}
             for hit in ranked.get(role,{}).get(group,()):
                 row = catalog.get(hit['id'])
@@ -242,6 +324,11 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     'channel':'semantic','rank':hit['rank'],
                     'character_link':'attached' if row['id'] in entries else 'candidate'}})
             evidence.sort(key=lambda row:(analysis.block_order[row['source']['block']],row['source']['start']))
+            if context_index is not None and role_evidence_revision>=2:
+                selected = rows[context_index][0]['id']
+                note = {'narrated_introduction':link} if link else {'unresolved_narrated_subject':True}
+                marked = {**rows[context_index][0],**note,'id':key([selected,link or note])[:24]}
+                evidence = [marked if row['id']==selected else row for row in evidence]
             if evidence:
                 seen = {mark['role'] for row in evidence for mark in row['mentions']}
                 seen.update(mark['speaker'] for row in evidence for mark in row['speech'])

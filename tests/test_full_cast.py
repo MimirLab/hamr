@@ -613,6 +613,73 @@ def test_introduction_context_stays_evidence_for_the_role_without_claiming_narra
     assert packet['evidence'][0]['source']['text']==adjacent['source']['text']
 
 
+@pytest.mark.parametrize('prior,gap,expected',[
+    ("An undead girl who couldn't have been older than 20 when she had died stood there.",'','death'),
+    ("A girl who looked no older than 19 stood beside the window.",'','introduction'),
+    ("A girl who looked no older than 19, stood beside the window. Another girl entered.",'',None),
+    ("A girl who looked no older than 19, stood beside the window. She walked away.",'',None),
+    ("A girl who looked no older than 19 stood beside the window. Someone else stepped forward.",'',None),
+    ("The portrait showed a girl who looked no older than 19.",'',None),
+    ("A girl who looked no older than 19, stood beside the window. “Wait,” someone said.",'',None),
+    ("A girl who looked no older than 19, stood beside the window.",'***\n\n',None),
+    ("A girl who looked no older than 19, stood beside the window.",'Someone else took the keys. ',None),
+])
+def test_adjacent_narrated_age_is_bound_only_to_the_proven_introduction(tmp_path,prior,gap,expected):
+    from audiobook import cast_claims, cast_evidence, cast_persona
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'named.md'
+    source.write_text(prior+'\n\n'+gap+'“Wait!” exclaimed the girl, her voice bright. '
+                      '“My name is Rhea, and I keep the keys.”',encoding='utf-8')
+    doc = inspect_source(source)
+    analysis = Analysis(doc,{})
+    role = next(role for role,row in analysis.roles.items() if row['label']=='Rhea')
+    ledger = {'revision':cast_claims.REVISION,'packets':{},'personas':{}}
+    legacy = list(cast_evidence.packets(analysis,2048,role_evidence_revision=1))
+    assert all(not row['claims'] for row in cast_claims.accepted(legacy,ledger).values())
+    packets = list(cast_evidence.packets(analysis,2048,
+                                         role_evidence_revision=cast_evidence.ROLE_EVIDENCE_REVISION))
+    claims = cast_claims.accepted(packets,ledger)[role]['claims']
+    if expected is None:
+        assert not claims
+        assert not any('narrated_introduction' in row for packet in packets for row in packet['evidence'])
+        return
+    observed, = claims.values()
+    assert observed['source_observation']['at']==expected
+    assert observed['source_observation']['upper_bound']==(20 if expected=='death' else 19)
+    if expected=='death':
+        assert observed['statement']=='The narrator estimates that Rhea was no older than 20 at death.'
+    biography = dict(cast_persona.biographies(cast_claims.accepted(packets,ledger),ledger))[role]
+    assert [w['text'] for w in biography['claims'][0]['witnesses']][1:]==['the girl','Rhea']
+    plan_result = plan(doc,{'full_cast':{}})
+    assert any(unit['cast']['speaker']=='narrator' and 'older than' in unit['text']
+               for unit in plan_result['utterances'])
+
+
+@pytest.mark.parametrize('description,expected',[
+    ('A scarred guide held the keys.',None),
+    ('A guide who was 24 years old when she died held the keys.','Rhea was 24 years old at death.'),
+    ('A guide who looked about 24 years old stood at the door.','Rhea looks about 24 years old at the introduction.'),
+    ('A guide who was 24 years old when the king died held the keys.',None),
+])
+def test_narrated_subject_link_is_independent_of_a_supported_age_claim(tmp_path,description,expected):
+    from audiobook import cast_claims, cast_evidence
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'named.md'
+    source.write_text(description+'\n\n“Wait!” exclaimed the guide. '
+                      '“My name is Rhea, and I keep the keys.”',encoding='utf-8')
+    analysis = Analysis(inspect_source(source),{})
+    role = next(role for role,row in analysis.roles.items() if row['label']=='Rhea')
+    packet, = [p for p in cast_evidence.packets(analysis,2048,role_evidence_revision=2) if p['role']==role]
+    row, = [row for row in packet['evidence'] if 'narrated_introduction' in row]
+    linked = row['narrated_introduction']
+    source_phrase = row['source']['text'][linked['start']:linked['end']]
+    assert 'guide' in source_phrase
+    accepted = cast_claims.accepted([packet],{'revision':cast_claims.REVISION,'packets':{}})
+    assert [r['statement'] for r in accepted[role]['claims'].values()]==([expected] if expected else [])
+
+
 def test_continuing_dialogue_crosses_real_text_paragraphs_before_chapter_selection(tmp_path):
     path=tmp_path/'conversation.txt'
     path.write_text('Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.')
