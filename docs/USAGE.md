@@ -415,6 +415,8 @@ The first command shows grouped counts and retrieves the playback and export com
 
 If the plan is right and the audio is faulty, use the displayed retake command. If the intended reading is wrong, report a planned reading problem and check the source block with `hamr show JOB --content`. Apply a verified reading with `hamr repair JOB --block BLOCK --text-file corrected.txt` or use a scoped pronunciation correction with `hamr repair JOB --pronounce 'SOURCE=SPOKEN'`. The changed passage gets new audio when you resume. Check the replacement recording before clearing it.
 
+The speech check can match a known pronunciation to the name printed at that position, or match a standard spelling to supported phonetic spellings inside a line of dialogue. The narrator reads the original planned text, and the report keeps the verifier’s raw wording alongside the comparison.
+
 After a comparison-rule fix, run `hamr qa JOB --recheck` to compare the full set of saved transcripts again without synthesis or recognition. If some transcripts are missing, `hamr qa JOB --all --require-review` fills them from the recordings using the installed checker. Existing listening decisions stay bound to the audio you reviewed. Once the flags are resolved, `hamr resume JOB` publishes the book.
 
 ```sh

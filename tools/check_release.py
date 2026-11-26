@@ -148,7 +148,8 @@ def audit(path, version):
         raise ReleaseError('Missing the cast analysis asset registry.')
     if package + 'audiobook/mastering_levels.py' in files and package + 'audiobook/mastering_levels.json' not in files:
         raise ReleaseError('Missing the voice and delivery level policy.')
-    if b'timing_name_spellings.json' in files.get(package + 'audiobook/quote_timing.py',b''):
+    if any(b'timing_name_spellings.json' in files.get(package + 'audiobook/' + module,b'')
+           for module in ('pronunciation.py', 'quote_timing.py')):
         if not {package+name for name in TIMING_NAME_ASSETS} <= files.keys():
             raise ReleaseError('Missing timing name spellings or their attribution and license.')
     try:

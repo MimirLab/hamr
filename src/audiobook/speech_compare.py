@@ -11,9 +11,10 @@ from .abbreviations import EMAIL_HEAD
 from .context_forms import MONTHS, duration_pair, money_words
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
+from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 
-POLICY='bounded-english-composed-scale-typed-v55'
+POLICY='bounded-english-composed-scale-typed-v56'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -25,6 +26,7 @@ SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored
                    'behaviour':'behavior','behaviours':'behaviors',
                    'defence':'defense','defences':'defenses',
                    'favour':'favor','favours':'favors','favourable':'favorable',
+                   'grey':'gray','blonde':'blond',
                    'gonorrhoea':'gonorrhea','mould':'mold','moulds':'molds',
                    'odour':'odor','odours':'odors',
                    'maximise':'maximize','recognise':'recognize',
@@ -77,12 +79,15 @@ SPOKEN_CODE_PAIR=re.compile(
     rf'\b({SPOKEN_DIGIT}(?: {SPOKEN_DIGIT}){{0,3}}) ([A-Z](?: [A-Z]){{1,5}}), '
     rf'({SPOKEN_DIGIT}(?: {SPOKEN_DIGIT}){{1,7}}), (and|or) '
     rf'({SPOKEN_DIGIT}(?: {SPOKEN_DIGIT}){{1,7}})\b')
-NAME_OBSERVATIONS = (
-    (re.compile(r'\bSymPy\b'),re.compile(r'\bsimpy\b',re.I)),
-    # Both English first names have the same CMUdict phone sequence.
-    (re.compile(r'\bJon\b'),re.compile(r'\bjohn\b',re.I)),
-    (re.compile(r'\bJohn\b'),re.compile(r'\bjon\b',re.I)),
-)
+SYSTEM_NAME = re.compile(r'\bSymPy\b')
+DIALECT_FORMS = {
+    'alvays': 'always', 'bloo': 'blew', 'bordy': 'body', 'chust': 'just',
+    'coom': 'come', "dat's": "that's", 'dey': 'they', "dere's": "there's",
+    'haff': 'have', 'joo': 'you', 'noos': 'news', 'orl': 'all',
+    'tinking': 'thinking', 'troo': 'true', 've': 'we', 'vorks': 'works',
+    'vy': 'why', "yoo'd": "you'd",
+}
+DIALECT_CONTEXT_FORMS = {'de': ('the',), 'ja': ('yeah', 'yah', 'ya'), 'ya': ('yeah', 'yah')}
 LEGACY_POSSESSIVE = re.compile(r"(?<=[A-Za-z])\u0313(?=[sS](?!\w))")
 APOSTROPHE_S = re.compile(r"(?P<stem>[a-z]{2,})(?P<mark>['’]?)s", re.I)
 DOTTED_US = re.compile(r'(?<![\w.])U\.S\.(?!\w)')
@@ -186,13 +191,48 @@ def filename_notation(expected, observed):
     return WRITTEN_FILENAME.sub(exact_spelling, observed)
 
 
-def name_observation(expected,observed):
-    for source,alternate in NAME_OBSERVATIONS:
-        spellings = {context:match[0] for match in source.finditer(expected)
-                     if any(context:=word_context(expected,*match.span()))}
-        if spellings:
-            observed = alternate.sub(lambda match:spellings.get(word_context(observed,*match.span()),match[0]),observed)
+def source_spelling_observation(expected, observed):
+    """Resolve known phonetic renderings only at their printed word sites."""
+    from .dialogue_analysis import quotations
+
+    def surface(match):
+        return match[0].lower().replace('’', "'")
+
+    expected_words = list(SOURCE_WORD.finditer(expected))
+    heard_words = list(SOURCE_WORD.finditer(observed))
+    reference = list(map(surface, expected_words))
+    heard = list(map(surface, heard_words))
+    if reference == heard:
+        return observed
+    candidates = {i for i, other, _ in name_observation_spellings(expected)
+                  if i < len(heard) and heard[i] == other}
+    if DIALECT_FORMS.keys() & set(reference):
+        for quote in quotations(expected).quotations:
+            sites = [i for i, match in enumerate(expected_words)
+                     if quote.start < match.start() and match.end() < quote.end]
+            # Accept written dialect evidence inside one printed quotation.
+            # A lone spelling also occurs in names, headings and other languages.
+            if len(DIALECT_FORMS.keys() & {reference[i] for i in sites}) < 2:
+                continue
+            candidates.update(i for i in sites if i < len(heard)
+                              and (DIALECT_FORMS.get(reference[i]) == heard[i]
+                                   or heard[i] in DIALECT_CONTEXT_FORMS.get(reference[i], ())))
+    if not candidates or not any(a == b for a, b in zip(reference, heard)):
+        return observed
+    sites = stable_replacement_sites(reference, heard, candidates)
+    for i in sorted(sites, reverse=True):
+        start, end = heard_words[i].span()
+        observed = observed[:start] + expected_words[i][0] + observed[end:]
     return observed
+
+
+def name_observation(expected, observed):
+    contexts = {context for match in SYSTEM_NAME.finditer(expected)
+                if any(context := word_context(expected, *match.span()))}
+    if contexts:
+        observed = re.sub(r'\bsimpy\b', lambda match: 'SymPy' if
+                          word_context(observed, *match.span()) in contexts else match[0], observed, flags=re.I)
+    return source_spelling_observation(expected, observed)
 
 
 def apostrophe_s_observation(expected, observed):

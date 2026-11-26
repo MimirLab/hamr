@@ -10,6 +10,7 @@ import subprocess
 from . import asr_fluid, performance
 from .boundaries import sentence_spans
 from .core import Error, RATE, atomic, digest, fault, filehash, key, loadjson, writejson
+from .pronunciation import SOURCE_WORD, WORD, name_observation_spellings, words
 
 
 VERSION = 1
@@ -25,9 +26,6 @@ FRAME = performance.FRAME_GUIDANCE_CAPABILITY['frame_samples']
 ANCHOR = {'start_frame': 0, 'end_frame': 1, 'scale': 0, 'base_scale': 0}
 WORKER = Path(__file__).with_name('timing_worker.py')
 MODEL_FILES = ('model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt')
-WORD = re.compile(r"[a-z]+(?:'[a-z]+)?|\d+")
-SOURCE_WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)?|\d+")
-NAME_SPELLINGS = Path(__file__).with_name('timing_name_spellings.json')
 OBSERVER_WORD_BREAKS = {'alright': ('all','right'), 'maybe': ('may','be')}
 OBSERVER_PHRASES = '|'.join(r'[ \t]+'.join(parts) for parts in OBSERVER_WORD_BREAKS.values())
 OBSERVER_ALTERNATIVES = {
@@ -89,40 +87,6 @@ def owned_whisper_turn(text, context_version):
                         found.append(((offsets,),reporting))
                     break
     return found[0] if len(found) == 1 else None
-
-
-def words(text):
-    return WORD.findall(text.lower().replace('’', "'"))
-
-
-@lru_cache(maxsize=1)
-def name_spelling_groups():
-    return {name:group for group in loadjson(NAME_SPELLINGS)['groups'] for name in group}
-
-
-def name_observation_spellings(text):
-    """Match verified name spellings at their original word positions."""
-    tokens = list(SOURCE_WORD.finditer(text))
-    observed_words = [match[0].lower().replace('’',"'") for match in tokens]
-    if observed_words!=words(text):
-        return []
-    names = {}
-    groups = name_spelling_groups()
-    for index,match in enumerate(tokens):
-        start,end = match.span()
-        if ((start and (text[start-1].isalnum() or text[start-1]=='_'))
-                or (end<len(text) and (text[end].isalnum() or text[end]=='_'))):
-            continue
-        surface = match[0].replace('’',"'")
-        stem = surface.removesuffix("'s")
-        name = stem.lower()
-        if stem.istitle() and name in groups:
-            names[index] = name,surface[len(stem):]
-    # Keep explicitly distinct written forms distinct within the same take.
-    written = {name for name,_ in names.values()}
-    return [[index,other+suffix,name+suffix] for index,(name,suffix) in names.items()
-            if written.intersection(groups[name])=={name}
-            for other in groups[name] if other!=name]
 
 
 def source_spellings(decisions, *, include_names=False):

@@ -1,10 +1,49 @@
-"""Source-scoped PLS aliases and explicit unsupported-phoneme dispositions."""
+"""Source-scoped pronunciation hints and observed name spellings."""
+from functools import lru_cache
+from pathlib import Path
 import re
 from lxml import etree
-from .core import digest
+from .core import digest, loadjson
 from .source_math import MATH_SPANS
 
 PROTECTED_SPANS = MATH_SPANS | {'note_reference','ruby','hidden'}
+SOURCE_WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)?|\d+")
+WORD = re.compile(r"[a-z]+(?:'[a-z]+)?|\d+")
+NAME_SPELLINGS = Path(__file__).with_name('timing_name_spellings.json')
+
+
+def words(text):
+    return WORD.findall(text.lower().replace('’', "'"))
+
+
+@lru_cache(maxsize=1)
+def name_spelling_groups():
+    return {name:group for group in loadjson(NAME_SPELLINGS)['groups'] for name in group}
+
+
+def name_observation_spellings(text):
+    """Match verified name spellings at their original word positions."""
+    tokens = list(SOURCE_WORD.finditer(text))
+    observed_words = [match[0].lower().replace('’',"'") for match in tokens]
+    if observed_words!=words(text):
+        return []
+    names = {}
+    groups = name_spelling_groups()
+    for index,match in enumerate(tokens):
+        start,end = match.span()
+        if ((start and (text[start-1].isalnum() or text[start-1]=='_'))
+                or (end<len(text) and (text[end].isalnum() or text[end]=='_'))):
+            continue
+        surface = match[0].replace('’',"'")
+        stem = surface.removesuffix("'s")
+        name = stem.lower()
+        if stem.istitle() and name in groups:
+            names[index] = name,surface[len(stem):]
+    # Distinct source names stay distinct even when a pronunciation is shared.
+    written = {name for name,_ in names.values()}
+    return [[index,other+suffix,name+suffix] for index,(name,suffix) in names.items()
+            if written.intersection(groups[name])=={name}
+            for other in groups[name] if other!=name]
 
 
 def attribute(node,name,inherit=False):

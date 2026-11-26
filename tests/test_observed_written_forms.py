@@ -58,6 +58,10 @@ def test_corroboration_requires_the_same_quantity_or_marker_dispute():
      'It landed at 813 and 15 seconds AM EDT.'),
     ('A U.S. astronaut opened the gate.','A US astronaut opened the gate.'),
     ('The café opened for order fulfilment.','The cafe opened for order fulfillment.'),
+    ('The blonde caretaker saw a gray fox.','The blond caretaker saw a grey fox.'),
+    ('Loren read the closing line.','Lauren read the closing line.'),
+    ('“Dey alvays haff a plan,” said the traveler.','They always have a plan, said the traveler.'),
+    ('“Dat’s not troo,” she said.',"That's not true, she said."),
 ])
 def test_observed_punctuation_and_spelling_keep_the_same_words(expected,observed):
     assert c(expected)==c(notation_observation(expected,observed))
@@ -68,6 +72,12 @@ def test_observed_punctuation_and_spelling_keep_the_same_words(expected,observed
     ('The President\u0313s phone rang.','The Presidents phoned.'),
     ('The clock reads thirteen seconds A M EDT.','The clock reads thirteen seconds PM EDT.'),
     ('The caretaker said the door was locked.','The caretaker said the door was unlocked.'),
+    ('Loren asked Lauren.','Lauren asked Loren.'),
+    ('Some tailor measured the coat.','Some Taylor measured the coat.'),
+    ('The author wrote “noos” in the margin.','The author wrote news in the margin.'),
+    ('Dey alvays haff a plan.','They always have a plan.'),
+    ('“Dat’s not troo,” she said.',"That's true, she said."),
+    ('“Dey alvays haff a plan,” said the traveler.','They always have a map, said the traveler.'),
 ])
 def test_equivalent_written_forms_preserve_disputed_words_and_am_pm(expected,observed):
     assert c(expected)!=c(notation_observation(expected,observed))
