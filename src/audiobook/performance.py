@@ -1670,7 +1670,8 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
                             (recipe in automatic['direct_attribution'] and direct_attribution))
         policy_direction = any('policy_cue' in e for e in candidate.get('evidence', ()))
         directed = (prose and (full_delivery or legacy_direction or policy_direction)
-                    or pinned_direction and 'passage_instruction' in candidate or scheduled)
+                    or pinned_direction and ('passage_instruction' in candidate or 'scene_score' in candidate)
+                    or scheduled)
         enabled = backend.get('runtime_revision') and (summary['mode']=='experimental' or qualified or directed)
         if enabled:
             unit['text'] = candidate['speech']

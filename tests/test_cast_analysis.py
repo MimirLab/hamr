@@ -287,6 +287,9 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
             return judgments,{}
         if 'state' in payload:
             return dict.fromkeys(payload['questions'],'supported'),{}
+        if 'scene_actor' in payload:
+            return {slot:{'witness':'w1','extent':'scene','action':'none','changes':[],
+                          'clears':['initiation']} for slot in payload['observations']},{}
         if 'accepted_claims' in payload:
             return {'sections':[{'topic':'contradictions_and_change','text':'By summer her speech has recovered.',
                                  'claims':[next(iter(payload['accepted_claims']))]}]},{}
@@ -345,7 +348,9 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
         assert sources[span['block']][span['start']:span['end']]==span['text']
     code = plan(doc,{'full_cast':{}})
     assert ' '.join(row['text'] for row in code['utterances'])==' '.join(row['text'] for row in result['utterances'])
-    assert local_model.count('started')==local_model.count('closed')==2
+    assert len([row for row in calls if 'scene_actor' in row])==1
+    assert config==cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
+    assert local_model.count('started')==local_model.count('closed')==3
 
 
 def test_pause_during_analysis_keeps_saved_intake(source,tmp_path,monkeypatch):

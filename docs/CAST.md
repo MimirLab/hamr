@@ -71,6 +71,8 @@ With local analysis configured, Hamr also shows a cited character biography. It 
 
 With local cast analysis set up, Hamr designs a voice for each speaking role with a supported actor profile. Breeze records a short reference, then the offline speech checker verifies its script. Hamr keeps the verified voice with the job and reuses it for later chapters, previews and retakes. If a reference cannot be verified, the cast report gives the reason for using the voice palette. An explicit voice or palette in a cast recipe takes precedence.
 
+Hamr can carry a temporary delivery change through the supported turn or scene. A source-supported recovery returns the affected parts of the delivery to the actor’s ordinary voice. Use the cast report to see which scenes were scored and the passage plan to see the effective direction. An explicit passage instruction takes priority.
+
 A voice change regenerates that role's affected requests. Other checked recordings remain reusable. A label or brief change keeps the same conditioning audio. `hamr preview JOB --utterance ID --play` auditions a planned passage with its selected actor. The companion records who spoke each segment and which voice reference was used.
 
 Set `palette` in the cast recipe to limit automatic choices for unassigned roles. If the palette is small, Hamr prioritizes distinct voices for characters whose dialogue occurs near each other. An empty palette lets remaining roles use the narrator’s voice. Hamr keeps explicit choices and reports nearby dialogue that shares a conditioning reference under `voice_allocation` in `hamr cast inspect JOB --json`.

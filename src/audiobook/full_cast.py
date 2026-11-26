@@ -404,22 +404,27 @@ class Analysis:
         dossiers = build(self.blocks, utterances, self.discovery['block_scenes'],
                          self.discovery['quotation_fragments'])
         receipt = self.config.get('analysis',{})
+        scene_direction = None
         if ledger := receipt.get('dossier'):
-            from . import cast_actor, cast_claims, cast_evidence, cast_persona
+            from . import cast_actor, cast_claims, cast_evidence, cast_persona, cast_scene
 
             if ledger.get('revision') not in cast_claims.READABLE_REVISIONS:
                 raise Error('cast_analysis_receipt','This character dossier has an unsupported revision.')
             context = (receipt['profile'] or {}).get('context',2048)
             evidence = cast_claims.accepted(cast_evidence.packets(self,context,receipt.get('retrieval')),ledger)
-            for role,biography in cast_persona.biographies(evidence,ledger):
+            biographies = dict(cast_persona.biographies(evidence,ledger))
+            for role,biography in biographies.items():
                 dossiers.setdefault(role,{})['biography'] = biography
                 if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{})):
                     dossiers[role]['actor_proposal'] = proposal
+            if scenes:=receipt.get('scenes'):
+                scene_direction = cast_scene.projected(self,utterances,scenes,biographies)
         allocation = assign(self.roles,dossiers,self.palette,NARRATOR)
         return {'schema_version':2, 'revision':REVISION,
                 **({'analysis':self.enhanced} if self.enhanced is not None else {}),
                 **({'evidence_retrieval':{field:retrieval[field] for field in ('profile','chapters')}}
                    if (retrieval:=receipt.get('retrieval')) else {}),
+                **({'scene_direction':scene_direction} if scene_direction else {}),
                 'context_revision':self.discovery['context_revision'],
                 'identity_revision':self.discovery['identity_revision'],
                 **({'identity_links':self.discovery['identity_links']} if self.discovery['identity_links'] else {}),
@@ -464,3 +469,8 @@ def annotate_performance(plan, document):
         # The ordinary analyzer can finish an empty plan before cast-owned
         # directions exist. These new requests still need the backend binding.
         plan['performance']['bound'] = False
+
+    if plan.get('performance'):
+        from .cast_scene import compose
+
+        compose(plan,document,registry,disabled)

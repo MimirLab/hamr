@@ -270,7 +270,7 @@ class Passages:
 
 def enhanced_policy(store,doc,policy,checkpoint=None):
     """Acquire a stage-scoped runtime, checkpoint replies, then release it before synthesis."""
-    from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_persona, embedding_setup
+    from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_persona, cast_scene, embedding_setup
     from .cast_setup import active, verified_recipe, verify_cache
     from .character_review import read_question
     from .full_cast import Analysis
@@ -296,8 +296,10 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
         saved = {}
     prior_dossier = saved.get('receipt',{}).get('dossier',{})
     prior_actors = saved.get('receipt',{}).get('actors',{})
+    prior_scenes = saved.get('receipt',{}).get('scenes',{})
     finished = (saved.get('complete') and prior_dossier.get('revision')==cast_claims.REVISION
-                and prior_actors.get('revision')==cast_actor.REVISION and prior_actors.get('complete'))
+                and prior_actors.get('revision')==cast_actor.REVISION and prior_actors.get('complete')
+                and prior_scenes.get('revision')==cast_scene.REVISION and prior_scenes.get('complete'))
     receipt = saved.get('receipt') if finished else None
     if receipt is None:
         current = active(store)
@@ -315,10 +317,13 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
         actors = partial.get('actors',{})
         if actors.get('revision')!=cast_actor.REVISION or not ledger.get('complete'):
             actors = {'revision':cast_actor.REVISION,'profiles':{}}
+        scenes = partial.get('scenes',{})
+        if scenes.get('revision')!=cast_scene.REVISION or not ledger.get('complete'):
+            scenes = {'revision':cast_scene.REVISION,'roles':{}}
         receipt = {'revision':REVISION,'source_sha256':doc.source_sha256,'profile':profile,
                    'identity':identity,'decisions':partial.get('decisions',{}),
                    'runs':partial.get('runs',[]),'oversized':partial.get('oversized',[]),
-                   'execution':partial.get('execution'),'dossier':ledger,'actors':actors}
+                   'execution':partial.get('execution'),'dossier':ledger,'actors':actors,'scenes':scenes}
 
         def save(stage=None, complete=False):
             if checkpoint:
@@ -419,7 +424,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
                 for start in range(0,len(pending),width):
                     review(pending[start:start+width],1800)
 
-            if not actors.get('complete'):
+            if not actors.get('complete') or not scenes.get('complete'):
                 apply(analysis,{**receipt,'sha256':key(receipt)})
                 context = (receipt['profile'] or {}).get('context',2048)
                 packets = list(cast_evidence.packets(analysis,context,receipt.get('retrieval')))
@@ -431,8 +436,13 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
                     labels = {role:row['label'] for role,row in analysis.roles.items()}
                     cast_persona.complete(acquire,evidence,labels,ledger,save)
                 ledger['complete'] = True
-                cast_actor.complete(acquire,cast_persona.biographies(evidence,ledger),analysis,actors,save)
-                actors['complete'] = True
+                biographies=list(cast_persona.biographies(evidence,ledger))
+                if not actors.get('complete'):
+                    cast_actor.complete(acquire,biographies,analysis,actors,save)
+                    actors['complete'] = True
+                if not scenes.get('complete'):
+                    cast_scene.complete(acquire,biographies,analysis,scenes,save)
+                    scenes['complete'] = True
         save(complete=True)
         fault('after_cast_analysis')
     return {**policy,'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}}
