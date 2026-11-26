@@ -671,7 +671,19 @@ def dispatch(argv=None):
             if not a.no_synthesis and a.max_new_takes is None:
                 from .book_flow import finish_book
                 result=finish_book(s,a.job,output=a.output,announce=not jm)
-            else: result=render(s,a.job,a.output,allow_synthesis=not a.no_synthesis,max_new_takes=a.max_new_takes)
+            else:
+                from . import cast_reference, jobs
+                current=s.get(a.job)
+                if current.get('intake',{}).get('state')=='pending':
+                    result=jobs.finish_intake(s,a.job)
+                    if result['status']!='queued':
+                        emit(result,jm)
+                        return 3 if result['status']=='needs_review' else 0
+                    current=s.get(a.job)
+                if not a.no_synthesis and not current['plan']['issues']:
+                    cast_reference.prepare_request(s,current)
+                with s.lock('pipeline'):
+                    result=render(s,a.job,a.output,allow_synthesis=not a.no_synthesis,max_new_takes=a.max_new_takes)
             emit(result,jm)
             if result['status']=='needs_review': return 3
         elif a.command=='run':
@@ -718,8 +730,13 @@ def dispatch(argv=None):
                         print(f'{role["label"]} · {words:,} planned words · {role["id"]}')
                         if a.role is None:
                             continue
-                        if voice:=role.get('voice'):
+                        actor = role.get('actor_binding',{})
+                        if actor.get('status')=='verified':
+                            print(f'  Voice  {actor["name"]} · designed for this book')
+                        elif voice:=role.get('voice'):
                             print(f'  Voice  {voice}')
+                            if actor.get('status')=='palette_fallback':
+                                print(f'  {actor["reason"]}')
                         if brief:=role.get('brief'):
                             print(f'  Saved brief\n  {brief}')
                         if suggested:=role['suggested_brief']:
@@ -926,12 +943,17 @@ def dispatch(argv=None):
                 print(result['assessment'])
         elif a.command=='excerpt': emit(excerpt(s,a.job,a.start,a.count,a.output),True)
         elif a.command=='preview':
-            with s.lock():
+            from .cast_reference import prepare_request
+
+            current=s.get(a.job)
+            unit=next((row for row in current['plan']['utterances'] if row['id']==a.utterance),None)
+            if current.get('voice') and unit and 'cast' in unit:
+                prepare_request(s,current,only={unit['cast']['speaker']})
+            with s.lock('pipeline'), s.lock():
                 j=s.get(a.job); u=next((u for u in j['plan']['utterances'] if u['id']==a.utterance),None)
                 if not u: raise Error('unknown_utterance','Unknown utterance ID.')
                 if not j['voice']: raise Error('voice_required','Preview needs a saved narrator.')
                 # Audition the same request that would be bound by render.
-                # Preview leaves a queued job unbound until actual rendering.
                 bind_speech(s,j)
                 if a.compare:
                     from .preview_compare import audition, read_controls

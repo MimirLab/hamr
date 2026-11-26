@@ -1,0 +1,256 @@
+"""Synthesize and verify the conditioning recording for a book's automatic actors."""
+from contextlib import ExitStack
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import wave
+
+from . import qa_cache
+from .backend import validate_pcm
+from .core import Error, RATE, atomic, digest, fault, key, loadjson, writejson
+from .speech_compare import comparison_tokens
+
+
+REVISION = 1
+SCRIPT = ('The window is open. We can talk when the others arrive. Bring the small wooden chair '
+          'over here and close the door behind you.')
+SEEDS = (42, 43)
+SIGNAL_REJECTIONS = {'invalid_pcm', 'take_duration', 'silent_take', 'clipped_take', 'take_pacing',
+                     'cast_reference_duration'}
+
+
+def automatic(job, role):
+    """Deferrals and repairs must honor every explicit casting constraint."""
+    policy = job['plan']['policy'].get('full_cast', {})
+    authored = job['document'].get('metadata', {}).get('authored_speakers', [])
+    supplied = policy.get('roles', {}).get(role) if isinstance(policy, dict) else None
+    return (role != 'narrator'
+            and not (isinstance(policy, dict) and 'palette' in policy)
+            and not (isinstance(supplied, str) or isinstance(supplied, dict) and supplied.get('voice'))
+            and not any(entry['id']==role and entry.get('voice') for entry in authored))
+
+
+def proposed(job, role):
+    proposal = job['plan'].get('full_cast', {}).get('dossiers', {}).get(role, {}).get('actor_proposal', {})
+    return proposal if proposal.get('status')=='proposed' else None
+
+
+def pending(job, only=None):
+    existing = job.get('actor_references', {})
+    recorded = {unit['cast']['speaker'] for unit in job['plan']['utterances']
+                if 'cast' in unit and unit['id'] in job.get('clips', {})}
+    roles = {unit['cast']['speaker'] for unit in job['plan']['utterances'] if 'cast' in unit}
+    return {role:proposal for role in sorted(roles-recorded-existing.keys())
+            if (only is None or role in only) and automatic(job,role)
+            and (proposal:=proposed(job, role))}
+
+
+def actor_report(record):
+    if record['status']=='verified':
+        return {'status':'verified','name':record['voice']['name'],
+                'reference_sha256':record['voice']['reference_sha256']}
+    return {'status':'palette_fallback','reason':record['reason']}
+
+
+def owned_dir(path):
+    if path.is_symlink() or path.is_junction() or path.exists() and not path.is_dir():
+        raise Error('unsafe_path','An actor reference must have an owned job directory.')
+    path.mkdir(exist_ok=True, mode=0o700)
+    return path
+
+
+def owned_file(path):
+    if path.is_symlink() or path.is_junction() or path.exists() and not path.is_file():
+        raise Error('unsafe_path','An actor reference must use an owned regular file.')
+    return path
+
+
+def wav_bytes(pcm):
+    file = BytesIO()
+    with wave.open(file,'wb') as output:
+        output.setparams((1,2,RATE,0,'NONE','not compressed'))
+        output.writeframes(pcm)
+    return file.getvalue()
+
+
+def read_take(path, receipt):
+    owned_file(path)
+    if path.stat().st_size>60*RATE+256:
+        raise ValueError('Oversized reference WAV')
+    content = path.read_bytes()
+    if digest(content)!=receipt['wav_sha256']:
+        raise ValueError('Actor reference digest mismatch')
+    with wave.open(BytesIO(content),'rb') as audio:
+        if (audio.getnchannels(),audio.getsampwidth(),audio.getframerate()) != (1,2,RATE):
+            raise ValueError('Actor reference WAV format')
+        data=audio.readframes(audio.getnframes())
+    if len(data)!=receipt['samples']*2 or digest(data)!=receipt['pcm_sha256']:
+        raise ValueError('Actor reference PCM digest mismatch')
+    return data
+
+
+def candidate(directory, seed, synthesize):
+    path = owned_file(directory/f'{seed}.wav')
+    stamp = owned_file(directory/f'{seed}.json')
+    try:
+        receipt=loadjson(stamp)
+        if receipt.get('error'):
+            return receipt,None
+        read_take(path,receipt)
+        return receipt,path
+    except (FileNotFoundError, ValueError, TypeError, KeyError, wave.Error, EOFError):
+        pass
+
+    try:
+        data,_ = synthesize()
+        data,check = validate_pcm(data,SCRIPT)
+        if not 2 <= check['seconds'] <= 30:
+            raise Error('cast_reference_duration','Designed conditioning audio must be 2 to 30 seconds long.')
+    except Error as error:
+        if error.code not in SIGNAL_REJECTIONS:
+            raise
+        receipt = {'seed':seed,'error':error.code}
+        writejson(stamp,receipt)
+        return receipt,None
+    wav = wav_bytes(data)
+    receipt = {'seed':seed,'seconds':check['seconds'],'samples':check['samples'],
+               'wav_sha256':digest(wav),'pcm_sha256':check['sha256']}
+    atomic(path,wav)
+    writejson(stamp,receipt)
+    fault('after_cast_reference_take')
+    return receipt,path
+
+
+def verify(python, model, roles, takes, scratch):
+    if not roles:
+        return {}
+    from .qa_cache import observer_identity
+    identity = key(observer_identity(python,model,Path(__file__).with_name('qa_worker.py')))
+    checked = {}
+    for start in range(0,len(roles),16):
+        batch = roles[start:start+16]
+        inputs = []
+        for role in batch:
+            receipt,path = takes[role]
+            pcm = scratch/(key(role)+'.pcm')
+            atomic(pcm,read_take(path,receipt))
+            inputs.append({'utterance':role,'path':str(pcm)})
+        for role,row in zip(batch,qa_cache.recognize(python,model,inputs),strict=True):
+            heard = qa_cache.audible_text(row,takes[role][0]['seconds'])
+            checked[role] = {'observer_sha256':identity,'text':heard,
+                             'matched':comparison_tokens(heard)==comparison_tokens(SCRIPT)}
+    return checked
+
+
+def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard=None):
+    """Commit exact takes to job scratch while the caller owns the model lane."""
+    designs = pending(job,only)
+    if not designs:
+        return False
+    guard = guard or (lambda: None)
+    root = owned_dir(store.path(job)/'actor-references')
+    labels = {role['id']:role['label'] for role in job['plan']['full_cast']['roles']}
+    records = job.setdefault('actor_references',{})
+    recipes = {role:key([REVISION,role,job['backend'],proposal['input_sha256'],
+                         proposal['reference_direction'],SCRIPT]) for role,proposal in designs.items()}
+    cache = {role:owned_dir(root/recipe) for role,recipe in recipes.items()}
+    used = {row['voice']['reference_sha256'] for row in records.values() if row['status']=='verified'}
+    for role in tuple(designs):
+        saved = owned_file(cache[role]/'verified.json')
+        try:
+            row=loadjson(saved)
+            if row['recipe_sha256']!=recipes[role] or row['role']!=role:
+                raise ValueError('Wrong casting recipe')
+            if row['status']=='verified':
+                voice = row['voice']
+                take = cache[role]/f'{row["take"]["seed"]}.wav'
+                if (row['take']['wav_sha256']!=voice['reference_sha256'] or str(take)!=voice['reference']
+                        or voice['transcript']!=SCRIPT or not any(c['matched'] for c in row['observations'])):
+                    raise ValueError('Incomplete voice provenance')
+                read_take(take,row['take'])
+                used.add(voice['reference_sha256'])
+            elif row['status']!='palette_fallback':
+                raise ValueError('Unknown casting result')
+        except (FileNotFoundError, ValueError, TypeError, KeyError, wave.Error, EOFError):
+            continue
+        records[role]=row
+        del designs[role]
+
+    history={role:[] for role in designs}
+    for seed in SEEDS:
+        if not designs:
+            break
+        takes={}
+        # Open Breeze once for the roles that actually need this attempt.
+        with ExitStack() as stack:
+            engine=None
+            def synthesize(role):
+                nonlocal engine
+                if engine is None:
+                    engine=stack.enter_context(engine_factory(store,job['backend']))
+                style=designs[role]['reference_direction']
+                return engine.speech(SCRIPT,instruction=style,seed=seed)
+            for role in designs:
+                guard()
+                takes[role]=candidate(cache[role],seed,lambda: synthesize(role))
+        guard()
+        observations={}
+        roles=[role for role,(receipt,path) in takes.items() if path is not None]
+        if roles:
+            # The engine is closed while the independent speech workers hold memory.
+            with TemporaryDirectory(dir=store.root/'runtime',prefix='cast-reference-check-') as folder:
+                primary=verify(python,model,roles,takes,Path(folder))
+                disputed=[role for role in roles if not primary[role]['matched']]
+                secondary=verify(python,second_model,disputed,takes,Path(folder)) if second_model is not None else {}
+            observations={role:[primary[role]]+([secondary[role]] if role in secondary else []) for role in roles}
+        guard()
+        for role,(receipt,path) in takes.items():
+            evidence=observations.get(role,[])
+            history[role].append({**receipt,'observations':evidence})
+            if not any(check['matched'] for check in evidence) or receipt['wav_sha256'] in used:
+                continue
+            used.add(receipt['wav_sha256'])
+            row={'role':role,'status':'verified','recipe_sha256':recipes[role],'take':receipt,
+                 'observations':evidence,'voice':{'origin':'book_actor','name':labels[role],
+                    'reference':str(path),'reference_sha256':receipt['wav_sha256'],
+                    'transcript':SCRIPT,'seconds':receipt['seconds']}}
+            writejson(cache[role]/'verified.json',row)
+            records[role]=row
+            del designs[role]
+            fault('after_cast_reference_verified')
+
+    for role in designs:
+        row={'role':role,'status':'palette_fallback','recipe_sha256':recipes[role],
+             'reason':'The designed reference could not be verified as distinct, complete speech.',
+             'attempts':history[role]}
+        writejson(cache[role]/'verified.json',row)
+        records[role]=row
+    return True
+
+
+def prepare_request(store,job,*,only=None):
+    """Prepare an actor for a direct CLI audition or bounded render."""
+    from . import jobs
+    from .checks_setup import observer
+
+    if job['status']=='cancelled' or not pending(job,only):
+        return
+    with store.lock('pipeline'):
+        job=store.get(job['id'])
+        if job['status']=='cancelled' or not pending(job,only):
+            return
+        stamp=job['updated']
+
+        def guard():
+            if store.get(job['id'])['updated']!=stamp:
+                raise Error('pipeline_plan_changed','The saved job changed during actor preparation.',
+                            'The completed voice references are retained for the next resume.')
+
+        jobs.bind_speech(store,job)
+        python,model,second=observer(store)
+        prepare(store,job,python,model,second,jobs.Engine,only=only,guard=guard)
+        jobs.bind_speech(store,job)
+        with store.lock(wait=True):
+            guard()
+            writejson(store.path(job)/'plan.json',job['plan'])
+            store.save(job)

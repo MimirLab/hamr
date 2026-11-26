@@ -208,7 +208,9 @@ def inspect(job, name, preview):
         role = roles[identifier]
         stats = dossiers.get(identifier,{})
         voice = job['voice']['name'] if identifier==NARRATOR and job.get('voice') else role.get('voice')
-        row = {**role,**stats,'voice':voice,'suggested_brief':suggested_brief(identifier,stats,names)}
+        actor = cast.get('actor_bindings',{}).get(identifier)
+        row = {**role,**stats,'voice':voice,'suggested_brief':suggested_brief(identifier,stats,names),
+               **({'actor_binding':actor} if actor else {})}
         if stats:
             row['examples'] = [current_example(example) for example in stats.get('examples',())]
             row['nearby_roles'] = [{**relation,'label':names[relation['role']],

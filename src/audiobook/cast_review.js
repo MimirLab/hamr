@@ -57,7 +57,12 @@ function castList() {
     const card = add(panel, 'article', undefined, 'card');
     add(card, 'h3', role.label);
     add(card, 'p', String(role.spoken_words || 0) + ' planned words', 'small');
-    if (role.voice) add(card, 'p', role.voice, 'small');
+    if (role.actor_binding?.status === 'verified') {
+      add(card, 'p', role.actor_binding.name + ' · designed for this book', 'small');
+    } else if (role.voice) {
+      add(card, 'p', role.voice, 'small');
+      if (role.actor_binding?.reason) add(card, 'p', role.actor_binding.reason, 'small');
+    }
     if (role.suggested_brief || role.brief) {
       const details = add(card, 'details');
       add(details, 'summary', 'Voice brief');
@@ -151,7 +156,9 @@ function startEdit(selection) {
   element('reason').value = '';
   element('edit-status').textContent = '';
   options(element('target'), data.roles.map(role => ({id: role.id, label: role.label})), selection.line?.speaker);
-  options(element('voice'), data.inventory, selection.role?.voice || actor?.voice || 'narrator');
+  const automatic = selection.role?.actor_binding;
+  const voices = automatic ? [{id: '', label: 'Keep automatic casting'}, ...data.inventory] : data.inventory;
+  options(element('voice'), voices, automatic ? '' : (selection.role?.voice || actor?.voice || 'narrator'));
   changesToFields();
   editor.showModal();
 }
@@ -160,7 +167,7 @@ function operation() {
   const voice = element('voice').value;
   const label = element('name').value.trim();
   const brief = element('brief').value.trim();
-  if (selected.role) return {action: 'role', role: selected.role.id, voice, label, brief};
+  if (selected.role) return {action: 'role', role: selected.role.id, ...(voice ? {voice} : {}), label, brief};
   const common = {occurrence: selected.line.id, reason: element('reason').value.trim()};
   if (element('operation').value === 'split') return {...common, action: 'split', label, voice, ...(brief ? {brief} : {})};
   return {...common, action: 'reassign', role: element('target').value};

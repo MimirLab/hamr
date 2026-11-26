@@ -1,0 +1,122 @@
+"""Book-relative actor references stay fixed across the ordinary job lifecycle."""
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from audiobook import cast_reference, full_cast, jobs
+from audiobook.core import Store, key
+from audiobook.cast_review import edited_recipe
+
+
+def prepared(tmp_path):
+    source=tmp_path/'scenes.txt'
+    source.write_text('“Bring the lantern,” Mira said.\n\n“Keep it high,” Jon replied to Mira.\n')
+    store=Store(tmp_path/'state')
+    queued=jobs.create(store,source,'cast:nigel-thornberry',{'full_cast':{}})
+    job=store.get(queued['job'])
+    roles={row['label']:row['id'] for row in job['plan']['full_cast']['roles'] if row['id']!='narrator'}
+    assert {'Mira','Jon'} <= roles.keys()
+    for name,role in roles.items():
+        job['plan']['full_cast']['dossiers'][role]['actor_proposal']={
+            'status':'proposed','input_sha256':key(name),
+            'reference_direction':f'An expressive, natural delivery for {name}.'}
+    job['backend']={'test':'Breeze'}
+    store.save(job)
+    return store,job,roles
+
+
+def fake_transport(monkeypatch, heard=None):
+    events=[]
+    class Engine:
+        def __init__(self,*_):
+            pass
+        def __enter__(self):
+            events.append('start')
+            return self
+        def __exit__(self,*_):
+            events.append('stop')
+        def speech(self,text,voice=None,instruction=None,seed=42):
+            events.append(('take',instruction,seed))
+            hz=220 if 'Mira' in instruction else 240
+            frames=np.arange(5*cast_reference.RATE)
+            data=(np.sin(frames*(hz+seed)*2*np.pi/cast_reference.RATE)*12000).astype('<i2').tobytes()
+            return data,{}
+
+    def recognize(python,model,clips):
+        assert events[-1]!='start'
+        assert events.count('start')==events.count('stop')
+        events.append(('check',model,len(clips)))
+        return [{'text':heard if heard is not None else cast_reference.SCRIPT,'timing_kind':'unavailable'}
+                for _ in clips]
+    monkeypatch.setattr(cast_reference.qa_cache,'recognize',recognize)
+    monkeypatch.setattr(cast_reference.qa_cache,'observer_identity',lambda *args:{'test':args[1]})
+    return events,Engine
+
+
+def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeypatch):
+    store,job,roles=prepared(tmp_path)
+    events,factory=fake_transport(monkeypatch)
+    def fail(point):
+        if point=='after_cast_reference_verified':
+            raise InterruptedError(point)
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(cast_reference,'fault',fail)
+        with pytest.raises(InterruptedError):
+            cast_reference.prepare(store,job,'python','asr',None,factory)
+    assert events.count('start')==1
+    assert len([e for e in events if isinstance(e,tuple) and e[0]=='take'])==2
+    assert 'actor_references' not in store.get(job['id'])
+    resumed=store.get(job['id'])
+    assert cast_reference.prepare(store,resumed,'python','asr',None,factory)
+    assert events.count('start')==1
+    full_cast.bind(store,resumed)
+    for label,role in roles.items():
+        voice=resumed['cast_voices'][role]
+        assert voice['origin']=='book_actor' and Path(voice['reference']).is_file()
+        assert resumed['plan']['full_cast']['actor_bindings'][role]['name']==label
+    assert not cast_reference.pending(resumed)
+
+
+def test_other_cast_edits_retain_reference_and_explicit_voice_overrides_it(tmp_path,monkeypatch):
+    store,job,roles=prepared(tmp_path)
+    _,factory=fake_transport(monkeypatch)
+    assert cast_reference.prepare(store,job,'python','asr',None,factory)
+    full_cast.bind(store,job)
+    store.save(job)
+    before={role:job['cast_voices'][role]['reference_sha256'] for role in roles.values()}
+    recipe=edited_recipe(job,{'action':'role','role':roles['Mira'],'label':'Mira Reed'})
+    assert not any('voice' in record for record in recipe['roles'].values())
+    jobs.repair(store,job['id'],cast_policy=recipe)
+    unchanged=store.get(job['id'])
+    assert all(unchanged['cast_voices'][role]['reference_sha256']==value for role,value in before.items())
+    also_automatic=edited_recipe(unchanged,{'action':'role','role':roles['Mira'],
+                                            'voice':job['cast_voice_selections'][roles['Mira']]})
+    jobs.repair(store,job['id'],cast_policy=also_automatic)
+    changed=store.get(job['id'])
+    assert changed['cast_voices'][roles['Mira']]['origin']=='clone'
+    assert changed['cast_voices'][roles['Jon']]['reference_sha256']==before[roles['Jon']]
+    assert not cast_reference.pending(changed)
+
+
+def test_failed_reference_retakes_report_palette_fallback(tmp_path,monkeypatch):
+    store,job,roles=prepared(tmp_path)
+    events,factory=fake_transport(monkeypatch,heard='The window is open.')
+    before={role:job['cast_voices'][role]['reference_sha256'] for role in roles.values()}
+    assert cast_reference.prepare(store,job,'python','primary','secondary',factory)
+    full_cast.bind(store,job)
+    assert events.count('start')==2
+    for role in roles.values():
+        assert job['cast_voices'][role]['reference_sha256']==before[role]
+        assert job['plan']['full_cast']['actor_bindings'][role]['status']=='palette_fallback'
+    assert not cast_reference.pending(job)
+
+
+def test_explicit_palette_and_committed_role_are_preserved(tmp_path):
+    _,job,roles=prepared(tmp_path)
+    job['plan']['policy']['full_cast']['palette']=['cast:nigel-thornberry']
+    assert not cast_reference.pending(job)
+    job['plan']['policy']['full_cast'].pop('palette')
+    unit=next(u for u in job['plan']['utterances'] if u['cast']['speaker']==roles['Mira'])
+    job['clips'][unit['id']]='existing'
+    assert set(cast_reference.pending(job))=={roles['Jon']}

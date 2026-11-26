@@ -103,7 +103,9 @@ to require local analysis or
 to skip new model calls. The model reviews uncertain identities and speakers.
 Hamr retrieves evidence for each character and releases the encoder before
 writing dossiers with the text model. Authored and manual assignments take
-precedence. Completed indexing and analysis batches are reused on resume.
+precedence. Before rendering, Breeze records a reference for each automatically
+cast actor with a supported profile. The local speech checker verifies its
+script. Resume reuses the committed references and analysis.
 .TP
 .B "cast inspect, cast export"
 Inspect a saved book's character assignments and pinned references, or export

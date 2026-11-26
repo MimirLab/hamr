@@ -42,6 +42,7 @@ def voice_identity(voice):
 def bind(store, job, *, preserve_choices=False):
     """Pin references once while retaining earlier bindings across resume."""
     from .cast import resolve_voice
+    from .cast_reference import actor_report, automatic
 
     cast = job['plan'].get('full_cast')
     if not cast:
@@ -49,6 +50,7 @@ def bind(store, job, *, preserve_choices=False):
     bindings = job.setdefault('cast_voices', {})
     selected = job.setdefault('cast_voice_selections', {})
     pinned = []
+    actor_bindings = {}
     for role in cast['roles']:
         identifier, voice = role['id'], role.get('voice')
         if identifier == NARRATOR or voice is None:
@@ -56,13 +58,25 @@ def bind(store, job, *, preserve_choices=False):
         if preserve_choices and identifier in selected:
             voice = role['voice'] = selected[identifier]
             pinned.append(identifier)
+        actor = job.get('actor_references',{}).get(identifier) if automatic(job,identifier) else None
+        if actor:
+            actor_bindings[identifier] = actor_report(actor)
+            if actor['status']=='verified':
+                bindings[identifier] = actor['voice']
+                selected[identifier] = voice
+                continue
         if voice == NARRATOR:
             bindings[identifier] = job.get('voice')
             selected[identifier] = voice
             continue
-        if identifier not in bindings or selected.get(identifier) != voice:
+        if (identifier not in bindings or selected.get(identifier) != voice
+                or (bindings.get(identifier) or {}).get('origin')=='book_actor'):
             bindings[identifier] = resolve_voice(store, voice)
             selected[identifier] = voice
+    previous = cast.pop('actor_bindings',{})
+    if actor_bindings:
+        cast['actor_bindings'] = actor_bindings
+    changed = actor_bindings != previous
     if allocation:=cast.get('voice_allocation'):
         from .cast_allocator import shared_voices
 
@@ -76,17 +90,30 @@ def bind(store, job, *, preserve_choices=False):
                   'shared_neighbor_voices':clashes}
         if actual!=allocation:
             cast['voice_allocation'] = actual
-            job['plan']['plan_sha256'] = key({name:value for name,value in job['plan'].items()
-                                             if name!='plan_sha256'})
+            changed = True
+    if changed:
+        job['plan']['plan_sha256'] = key({name:value for name,value in job['plan'].items()
+                                         if name!='plan_sha256'})
+    return changed
 
 
 def export_assignments(job):
     """Export an editable recipe rather than the inspection/report envelope."""
+    from .cast_reference import automatic, proposed
+
     config = job['plan']['policy'].get('full_cast',{})
     result = dict(config) if isinstance(config,dict) else {}
-    result.update(schema_version=1,source_sha256=job['document']['source_sha256'],roles={
-        role['id']:{field:role[field] for field in ('label','voice','brief') if field in role}
-        for role in job['plan']['full_cast']['roles'] if role['id']!=NARRATOR})
+    roles = {}
+    for role in job['plan']['full_cast']['roles']:
+        identifier = role['id']
+        if identifier==NARRATOR:
+            continue
+        fields = {field:role[field] for field in ('label','voice','brief') if field in role}
+        if automatic(job,identifier) and (proposed(job,identifier)
+                                           or identifier in job.get('actor_references',{})):
+            fields.pop('voice',None)
+        roles[identifier] = fields
+    result.update(schema_version=1,source_sha256=job['document']['source_sha256'],roles=roles)
     return result
 
 

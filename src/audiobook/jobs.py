@@ -162,10 +162,11 @@ def bind_speech(store,job):
         if not (store.root/'settings.json').is_file():
             raise Error('setup_required','No Breeze backend configured.','Run hamr setup.')
         job['backend']=loadjson(store.root/'settings.json')
-    full_cast.bind(store,job)
+    cast_bound=full_cast.bind(store,job)
     quote_timing.bind(store,job)
-    return performance.bind(job['plan'],job['backend'],job['voice'],
-                            fallbacks=job.get('performance_fallbacks',()),voices=job.get('cast_voices'))
+    performance_bound=performance.bind(job['plan'],job['backend'],job['voice'],
+                                      fallbacks=job.get('performance_fallbacks',()),voices=job.get('cast_voices'))
+    return performance_bound or cast_bound
 
 
 def clip_key(u,j):
@@ -735,7 +736,7 @@ def publish(store,j,*,record_run_metrics=None):
     aliases = {block_id:location for block_id,location in block_locations.items() if block_id!=location}
     writejson(stage/'companion.json',{'schema_version':1,'original_source':original,'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'sample_rate':RATE,'samples':total,'chapters':chapters,'segments':rows,'decisions':j['plan']['decisions'],'source_inventory':j['document']['inventory'],'source_metadata':j['document'].get('metadata',{}),'source_links':source_links,
         'source_kind':source_kind,'source_locations':source_locations,
-        **({'full_cast':{field:value for field,value in j['plan']['full_cast'].items() if field not in ('dossiers','evidence_retrieval')}}
+        **({'full_cast':{field:value for field,value in j['plan']['full_cast'].items() if field not in ('dossiers','evidence_retrieval','actor_bindings')}}
            if 'full_cast' in j['plan'] else {}),
         **({'source_block_locations':aliases} if aliases else {})})
     def ts(sec):

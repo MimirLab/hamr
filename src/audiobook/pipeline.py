@@ -103,7 +103,26 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
         engine_session=resources.enter_context(ResidentEngineSession(store,factory=jobs.Engine)) if resident else None
         job=store.get(jid)
         starting_binding=binding(job)
+        starting_update=job['updated']
         performance_bound=jobs.bind_speech(store,job)
+        actors_prepared=False
+        if (not job['plan']['issues'] or prepare_clear) and job['status']!='cancelled':
+            from . import cast_reference
+
+            def reference_progress():
+                latest=store.get(jid)
+                if latest['updated']!=starting_update:
+                    raise Error('pipeline_plan_changed','The saved job changed during actor preparation.',
+                                'The completed voice references are retained for the next resume.')
+
+            if cast_reference.pending(job):
+                if report_progress:
+                    import sys
+                    print(f'{jid}: preparing voices for the book’s characters',file=sys.stderr,flush=True)
+                actors_prepared=cast_reference.prepare(
+                    store,job,python,model,second_model,jobs.Engine,guard=reference_progress)
+                if actors_prepared:
+                    jobs.bind_speech(store,job)
         owner=binding(job)
         try:state=loadjson(path)
         except FileNotFoundError:state={'retakes':[],'observed_pcm':{},'runs':[]}
@@ -276,10 +295,14 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             latest=store.get(jid)
             if latest['revision']!=job['revision'] or binding(latest)!=starting_binding:
                 raise Error('pipeline_plan_changed','The saved job changed before this pipeline started.')
+            if actors_prepared:
+                reference_progress()
+                for field in ('actor_references','cast_voices','cast_voice_selections'):
+                    latest[field]=job[field]
             latest['backend']=job['backend']
             if 'quote_timing_models' in job:
                 latest['quote_timing_models']=job['quote_timing_models']
-            if performance_bound:
+            if performance_bound or actors_prepared:
                 latest['plan']=job['plan']
                 writejson(store.path(latest)/'plan.json',latest['plan'])
             job=latest
