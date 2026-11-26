@@ -110,8 +110,10 @@ def test_authored_tei_group_and_unresolved_pointer(tmp_path):
 
 @pytest.mark.parametrize(('mode','spoken','delay','confirmed'),[
     ('off','Mira and Jon shouted at once, “Get down!”',0,True),
-    ('natural','Mira and Jon shouted at once, “Get down!”',720,True),
-    ('natural','Mira and Jon shouted at once, “Get down!”',360,False),
+    ('natural','Mira and Jon shouted at once, “Get down!”',1680,True),
+    ('natural','Mira and Jon shouted at once, “Get down!”',360,'smaller'),
+    ('natural','Mira and Jon shouted at once, “Get down!”',-1680,'reverse'),
+    ('natural','Mira and Jon shouted at once, “Get down!”',-1680,'decoded_retry'),
     ('natural','Mira and Jon shouted at once, “Get down!”',0,'decoded_disagreement'),
     ('natural','Mira and Jon shouted at once, “Get down!”',0,None),
     ('natural','Mira and Jon shouted in unison, “Get down!”',0,True),
@@ -150,14 +152,21 @@ def test_grouped_speech_publishes_once_and_retakes_only_one_actor(tmp_path,monke
     pair = ('python', ('one','two'), ['one','two']) if confirmed is not None else None
     monkeypatch.setattr(qa_cache,'independent_pair',lambda _:pair)
     checks = []
+    decoded_rounds = 0
 
     def observe(_python,model,requests):
+        nonlocal decoded_rounds
         checks.append(model)
         if len(requests)==1:
-            return [{'text':'Get out!' if confirmed=='decoded_disagreement' and model=='two' else 'Get down!'}]
-        assert len(requests)==2
-        larger = 'Get down!' if confirmed or model=='two' else 'Get out!'
-        return [{'text':larger},{'text':'Get down!'}]
+            disagree = confirmed=='decoded_disagreement' or confirmed=='decoded_retry' and not decoded_rounds
+            if model=='two':
+                decoded_rounds += 1
+            return [{'text':'Get out!' if disagree and model=='two' else 'Get down!'}]
+        decoded_rounds = 0
+        assert len(requests)==8
+        passing = {'smaller':{6},'reverse':{1}}.get(confirmed,set(range(8)))
+        return [{'text':'Get down!' if index in passing or model=='two' else 'Get out!'}
+                for index in range(len(requests))]
 
     monkeypatch.setattr(qa_cache,'recognize',observe)
     ready=jobs.render(store,job['id'])
@@ -166,13 +175,25 @@ def test_grouped_speech_publishes_once_and_retakes_only_one_actor(tmp_path,monke
     tracks=[row for row in companion['segments'] if GROUP in row]
     assert tracks[1]['audible_onset_sample']-tracks[0]['audible_onset_sample']==delay
     assert tracks[1]['start_sample']-tracks[0]['start_sample']==delay
-    assert checks==(['one','two','one','two'] if delay or confirmed=='decoded_disagreement' else [])
-    if confirmed=='decoded_disagreement':
+    expected_batches = 3 if confirmed in ('decoded_retry','decoded_disagreement') else 2 if delay else 0
+    assert checks==['one','two']*expected_batches
+    if confirmed in ('decoded_retry','decoded_disagreement'):
         evidence=loadjson(folder/'report.json')['mastering']['take_levels']['shared_reply_timing']
-        assert next(iter(evidence.values()))['aligned_after_decode']['reason']=='decoded_word_disagreement'
+        proof=next(iter(evidence.values()))
+        assert proof['selected_candidate']==delay
+        assert all(row['reason']=='decoded_word_disagreement' for row in proof['rejected_after_decode'])
+        assert [row['candidate'] for row in proof['rejected_after_decode']]==(
+            [1680] if delay else [1680,-1680])
     following = companion['segments'][companion['segments'].index(tracks[-1])+1]
     assert following['start_sample']==max(row['end_sample'] for row in tracks)+tracks[-1]['pause_samples']
-    assert (folder/'companion.vtt').read_text().count('“Get down!”')==1
+    captions=(folder/'companion.vtt').read_text()
+    def timestamp(samples):
+        milliseconds=round(1000*samples/RATE)
+        return f'00:00:{milliseconds//1000:02}.{milliseconds%1000:03}'
+    first=timestamp(min(row['start_sample'] for row in tracks))
+    last=timestamp(max(row['end_sample'] for row in tracks))
+    assert f'{first} --> {last}\n“Get down!”' in captions
+    assert captions.count('“Get down!”')==1
     assert verify_audio_decode(folder/'book.m4b',companion['samples'])['difference_from_timeline']==0
     before=store.get(job['id'])['clips']
     jobs.repair(store,job['id'],retake=secondary['id'])

@@ -12,10 +12,22 @@ from .mastering_continuity import render_take
 from .speech_compare import comparison_tokens
 
 
-RECIPE = 'checked-shared-replies-1'
+RECIPE = 'checked-shared-replies-2'
 
 
-def delays(group, spread):
+def candidates(group, spread):
+    if len(group) != 2:
+        return tuple(size for size in (spread, spread//2) if size)
+    sizes = (spread, min(spread,RATE*60//1000), min(spread,RATE*30//1000),
+             min(spread//2,RATE*15//1000))
+    return tuple(offset for size in dict.fromkeys(sizes) if size for offset in (size,-size))
+
+
+def delays(group, offset):
+    """A negative candidate lets the second actor lead without moving source rows."""
+    if offset < 0:
+        return {group[0]['id']:-offset}
+    spread = offset
     return {unit['id']: spread * i // (len(group)-1) for i, unit in enumerate(group[1:], 1)}
 
 
@@ -31,12 +43,16 @@ def write_mix(path, group, paths, edits, offsets):
             stream.write(np.rint(frames*32768).astype('<i2').tobytes())
 
 
-def prepare(store, job, takes, receipts, edits, edges, cache):
+def prepare(store, job, takes, receipts, edits, edges, cache, *, rejected=None, force_alignment=False):
     units = job['plan']['utterances']
     groups = [group for group in cast_mix.groups(units)
               if len(group)>1 and group[0].get('cast',{}).get('shared_dialogue')]
     if not groups:
         return {}, {}, {}
+    pair = qa_cache.independent_pair(store)
+    if not pair:
+        return {}, {}, {}
+    python, models, fingerprints = pair
 
     source = {block['id']:block['source'] for block in job['document']['blocks']}
     paths = {unit['id']:path for unit,(path,_) in zip(units,takes,strict=True)}
@@ -49,50 +65,62 @@ def prepare(store, job, takes, receipts, edits, edges, cache):
         expected = comparison_tokens(group[0]['text'])
         if not spread or not expected:
             continue
-        options = tuple(dict.fromkeys(size for size in (spread, spread//2) if size))
+        options = candidates(group,spread)
         track_keys = [(row['sha256'], edits[unit['id']]) for unit,row in zip(group,rows,strict=True)]
-        identity = key([RECIPE, track_keys, expected, options])
+        identity = key([RECIPE, track_keys, expected, options, fingerprints])
         known = cache.get(identity) if isinstance(cache,dict) else None
         group_id = group[0][cast_mix.GROUP]
-        if isinstance(known,dict) and known.get('selected_spread') in (0,*options):
+        if isinstance(known,dict) and isinstance(verified := known.get('verified_candidates'),list) \
+                and all(type(option) is int and option in options for option in verified):
             checks[group_id] = used[identity] = known
         else:
             pending.append((group, identity, expected, options))
 
-    if pending and (pair := qa_cache.independent_pair(store)):
-        python, models, fingerprints = pair
+    if pending:
         # Each comparison uses the same gain, trims and mixer as the export.
         scratch = store.path(job)/'scratch'
-        width = qa_cache.BATCH_SIZE//2
+        width = max(1,qa_cache.BATCH_SIZE//max(len(pending_group[-1]) for pending_group in pending))
         for first in range(0,len(pending),width):
             batch = pending[first:first+width]
             with TemporaryDirectory(dir=scratch if scratch.is_dir() else None) as folder:
-                requests, candidates = [], []
+                requests, subjects = [], []
                 for group,identity,expected,options in batch:
-                    for spread in options:
+                    for offset in options:
                         path = Path(folder)/f'{len(requests)}.pcm'
-                        write_mix(path, group, paths, edits, delays(group,spread))
+                        write_mix(path, group, paths, edits, delays(group,offset))
                         requests.append({'utterance':path.stem,'path':str(path)})
-                        candidates.append((identity,spread,expected))
+                        subjects.append((identity,offset,expected))
                 try:
                     results = [qa_cache.recognize(python,model,requests) for model in models]
                 except (Error,OSError,ValueError,subprocess.SubprocessError):
                     break
             verified = {identity:[] for _,identity,_,_ in batch}
-            for (identity,spread,expected),a,b in zip(candidates,*results,strict=True):
+            for (identity,offset,expected),a,b in zip(subjects,*results,strict=True):
                 if comparison_tokens(a['text'])==comparison_tokens(b['text'])==expected:
-                    verified[identity].append(spread)
+                    verified[identity].append(offset)
             for group,identity,_,options in batch:
                 checks[group[0][cast_mix.GROUP]] = used[identity] = {
-                    'recipe':RECIPE,'tried_spreads':list(options),'verified_spreads':verified[identity],
-                    'selected_spread':max(verified[identity],default=0),'observers':fingerprints}
+                    'recipe':RECIPE,'tried_candidates':list(options),'verified_candidates':verified[identity],
+                    'observers':fingerprints}
 
     offsets = {}
+    selections = {}
     for group in groups:
-        proof = checks.get(group[0][cast_mix.GROUP],{})
-        if spread := proof.get('selected_spread'):
-            offsets.update(delays(group,spread))
-    return offsets, checks, used
+        group_id = group[0][cast_mix.GROUP]
+        proof = checks.get(group_id)
+        if proof is None:
+            continue
+        failures = (rejected or {}).get(group_id,())
+        excluded = {failure['candidate'] for failure in failures}
+        chosen = (0 if force_alignment else
+                  next((option for option in proof['verified_candidates'] if option not in excluded),0))
+        edit = delays(group,chosen) if chosen else {}
+        offsets.update(edit)
+        selections[group_id] = {**proof,'selected_candidate':chosen,'selected_spread':abs(chosen),
+            'delays_by_utterance':edit}
+        if failures:
+            selections[group_id]['rejected_after_decode'] = failures
+    return offsets, selections, used
 
 
 def capture_decoded(book, ranges):
@@ -126,13 +154,14 @@ def verify_decoded(store, job, book, rows, checks):
         return {}
     pair = qa_cache.independent_pair(store)
     if not pair:
-        return dict.fromkeys(selected, {'reason':'speech_check_unavailable'})
+        return {uid:{'reason':'speech_check_unavailable','candidate':proof['selected_candidate']}
+                for uid,proof in selected.items()}
     python, models, fingerprints = pair
     groups = [group for group in cast_mix.groups(rows) if group[0].get(cast_mix.GROUP) in selected]
     scratch = store.path(job)/'scratch'
     rejected = {}
     with TemporaryDirectory(dir=scratch if scratch.is_dir() else None) as folder:
-        ranges = [(group[0]['start_sample'], max(unit['end_sample'] for unit in group),
+        ranges = [(min(unit['start_sample'] for unit in group), max(unit['end_sample'] for unit in group),
                    Path(folder)/f'{index}.pcm') for index,group in enumerate(groups)]
         try:
             capture_decoded(book,ranges)
@@ -146,8 +175,10 @@ def verify_decoded(store, job, book, rows, checks):
                     if comparison_tokens(a['text'])==comparison_tokens(b['text'])==comparison_tokens(group[0]['text']):
                         checks[uid]['decoded_observers'] = fingerprints
                     else:
-                        rejected[uid] = {'reason':'decoded_word_disagreement','observers':fingerprints,
+                        rejected[uid] = {'reason':'decoded_word_disagreement',
+                                         'candidate':selected[uid]['selected_candidate'],'observers':fingerprints,
                                          'observed':[a['text'],b['text']]}
         except (Error,OSError,ValueError,subprocess.SubprocessError):
-            return dict.fromkeys(selected,{'reason':'speech_check_unavailable'})
+            return {uid:{'reason':'speech_check_unavailable','candidate':proof['selected_candidate']}
+                    for uid,proof in selected.items()}
     return rejected

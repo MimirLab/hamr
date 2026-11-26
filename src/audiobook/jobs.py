@@ -736,17 +736,18 @@ def escape_meta(s):
     return re.sub(r'([\\=;#\n])',lambda m:'\\'+m[1],s)
 
 def publish(store,j,*,record_run_metrics=None):
-    aligned_replies = {}
+    rejected_replies = {}
     for attempt in range(3):
         rejected = _publish(store,j,record_run_metrics=record_run_metrics,
-                            aligned_replies=aligned_replies,all_replies_aligned=attempt==2)
+                            rejected_replies=rejected_replies,force_reply_alignment=attempt==2)
         if not rejected:
             return
-        aligned_replies.update(rejected)
+        for group,failure in rejected.items():
+            rejected_replies.setdefault(group,[]).append(failure)
     raise Error('shared_reply_publication','Could not finish the audiobook with checked shared replies.')
 
 
-def _publish(store,j,*,record_run_metrics,aligned_replies,all_replies_aligned):
+def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment):
     parent=Path(j['output_parent'])
     # Do not recreate a vanished destination mount/directory: require explicit existing parent.
     if not parent.is_dir(): raise Error('output_unavailable',f'Output directory is unavailable: {parent}','Create or reconnect that directory, then resume.')
@@ -793,7 +794,7 @@ def _publish(store,j,*,record_run_metrics,aligned_replies,all_replies_aligned):
         try:
             input_reading,diagnostics,reused=mastering.analyze(
                 store.path(j)/'mastering-analysis.json',j,takes,receipts,store=store,
-                aligned_replies=aligned_replies,all_replies_aligned=all_replies_aligned)
+                rejected_replies=rejected_replies,force_reply_alignment=force_reply_alignment)
         except Error as exc:
             raise Error(exc.code,exc.message+' Checked narration is retained.',recover) from exc
         edits=diagnostics.get('continuity',{}).get('edits',{})
@@ -894,19 +895,26 @@ def _publish(store,j,*,record_run_metrics,aligned_replies,all_replies_aligned):
         ms=round(sec*1000); return f'{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02}.{ms%1000:03}'
     def caption(row):
         return f'[{row["cast"]["label"]} laughs]' if row.get('reaction') else row['text']
-    shared_ends = {}
+    shared_bounds = {}
     for row in rows:
         if (group := row.get(cast_mix.GROUP)) and row['cast'].get('shared_dialogue'):
-            shared_ends[group] = max(shared_ends.get(group,0),row['end'])
+            first,last = shared_bounds.get(group,(row['start'],row['end']))
+            shared_bounds[group] = (min(first,row['start']),max(last,row['end']))
+    def timestamps(row):
+        start,end = shared_bounds.get(row.get(cast_mix.GROUP),(row['start'],row['end']))
+        return f'{ts(start)} --> {ts(end)}'
     vtt='WEBVTT\n\n'+'\n\n'.join(
-        f'{r["id"]}\n{ts(r["start"])} --> {ts(shared_ends.get(r.get(cast_mix.GROUP),r["end"]))}\n'
+        f'{r["id"]}\n{timestamps(r)}\n'
         f'{html.escape(caption(r),quote=False)}\n{r["destination"]}'
         for r in rows if not ('shared_take_of' in r and cast_mix.GROUP in r))+'\n'
     atomic(stage/'companion.vtt',vtt.encode())
+    first_by_source = {}
+    for row in rows:
+        for block in row['sources']:
+            first_by_source[block] = min(first_by_source.get(block,row['start']),row['start'])
     pointers={};context_time=0
     for b in j['document']['blocks']:
-        direct=next((r['start'] for r in rows if b['id'] in r['sources']),None)
-        if direct is not None:context_time=direct
+        context_time=first_by_source.get(b['id'],context_time)
         pointers[b['id']]=context_time
     decisions_by_id={d['block']:d for d in j['plan']['decisions']}
     inline_event_readings={}

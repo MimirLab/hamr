@@ -11,7 +11,7 @@ from .core import Error, RATE, digest
 GROUP = 'simultaneous_group'
 PREROLL = RATE // 50
 PEAK = 10 ** (-3 / 20)
-SHARED_REPLY_SPREAD = RATE * 30 // 1000
+SHARED_REPLY_SPREAD = RATE * 70 // 1000
 UNISON = re.compile(r'\bin\s+(?:perfect\s+)?unison\b', re.I)
 AFTER_QUOTE_UNISON = re.compile(r'\s*,?\s*in\s+(?:perfect\s+)?unison\b', re.I)
 
@@ -52,8 +52,9 @@ def shared_reply_spread(group, active_samples, source_blocks):
     part = group[0]['cast']['reading_parts'][-1]
     if AFTER_QUOTE_UNISON.match(source_blocks.get(part['block'], ''), part['end']):
         return 0
-    # Distribute a small relative delay without consuming much of a short reply.
-    return min(SHARED_REPLY_SPREAD, max(0, min(active_samples)) // 8)
+    if len(group) == 2:
+        return min(SHARED_REPLY_SPREAD, max(0, min(active_samples)) // 6)
+    return min(RATE * 30 // 1000, max(0, min(active_samples)) // 8)
 
 
 def delayed(track, samples):

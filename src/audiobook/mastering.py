@@ -10,7 +10,7 @@ import tempfile
 import numpy as np
 
 from .core import RATE, Error, key, loadjson, run, writejson
-from . import cast_mix, mastering_continuity as continuity
+from . import mastering_continuity as continuity
 
 
 MODES = ('natural', 'off')
@@ -216,7 +216,7 @@ def _assess(job, receipts, readings):
     return {'meter': TAKE_METER, 'offset_threshold_db': OFFSET_DB, 'takes': levels, 'findings': findings}
 
 
-def analyze(cache_path, job, takes, receipts, *, store=None, aligned_replies=None, all_replies_aligned=False):
+def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=None, force_reply_alignment=False):
     try:
         cache = loadjson(cache_path)
     except (OSError, ValueError):
@@ -282,16 +282,8 @@ def analyze(cache_path, job, takes, receipts, *, store=None, aligned_replies=Non
             if cast_edges is not None and store is not None:
                 from .mastering_shared import prepare
                 mix_delays, checks, updated['shared_reply_checks'] = prepare(
-                    store, job, takes, receipts, edits, cast_edges, cache.get('shared_reply_checks'))
-                if aligned_replies:
-                    for unit in units:
-                        group = unit.get(cast_mix.GROUP)
-                        if all_replies_aligned or group in aligned_replies:
-                            mix_delays.pop(unit['id'],None)
-                    checks = {group:{**proof,'selected_spread':0,'aligned_after_decode':
-                                    aligned_replies.get(group,{'reason':'repeated_decoded_disagreement'})}
-                              if proof['selected_spread'] and (all_replies_aligned or group in aligned_replies)
-                              else proof for group,proof in checks.items()}
+                    store, job, takes, receipts, edits, cast_edges, cache.get('shared_reply_checks'),
+                    rejected=rejected_replies,force_alignment=force_reply_alignment)
                 if mix_delays:
                     edits = continuity.plan(job, receipts, diagnostics['takes'], margins, cast_edges,
                                             calibrated=True, tail_repairs=tail_repairs, mix_delays=mix_delays)
