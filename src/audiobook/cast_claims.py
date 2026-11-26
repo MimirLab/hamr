@@ -30,6 +30,7 @@ VIEWPOINT_TRAIT = re.compile(
     r'\bmy\s+(?:(?:[a-z]+[- ]+){0,2})(?:hands?|skin|flesh|bones?|torso|'
     r'face|body|arms?|legs?|voice|throat|accent|lisp|stammer|hair|teeth|eyes|chest|feet)\b',re.I)
 REPORT_TAIL = re.compile(r'^\W*(?:(?:on|to|at)\s+(?:the|my|his|her)\s+(?:left|right)|\w+ly)?\W*$',re.I)
+REPORT_CONTINUATION = re.compile(r'(?:,\s+(?:and|but|while|whereas)\s+|;\s+(?:(?:and|but)\s+)?)',re.I)
 COMPARISON_RELATIVE = re.compile(
     r'\b(?:remind(?:s|ed)?(?:\s+\w+){1,8}\s+of|resembl(?:e|es|ed)|'
     r'(?:looks?|looked|sounds?|sounded)\s+like)\s+[^.!?;]{1,160}?,\s+(?:who|whose|which)\b',re.I)
@@ -100,10 +101,17 @@ def evidence_state(packet, evidence):
     for slot,row in slots.items():
         source = row['source']['text']
         uncertain = [mark for mark in row['speech'] if mark['basis']=='unverified_dialogue']
-        visible = source
-        for mark in reversed(uncertain):
-            visible = visible[:mark['start']]+' [speaker unverified] '+visible[mark['end']:]
-        excerpts[slot] = {'chapter':row['chapter'],'scene':row['scene'],'text':visible,
+        reports = row.get('unresolved_reports',())
+        redactions = [(mark['start'],mark['end'],'speaker unverified') for mark in uncertain]
+        redactions.extend((mark['start'],mark['end'],'reporting speaker unverified') for mark in reports)
+        cursor = 0
+        visible = []
+        for start,end,label in sorted(redactions):
+            if start>=cursor:
+                visible.extend((source[cursor:start],f' [{label}] '))
+            cursor = max(cursor,end)
+        visible.append(source[cursor:])
+        excerpts[slot] = {'chapter':row['chapter'],'scene':row['scene'],'text':''.join(visible),
                          'mentions':list(dict.fromkeys(labels[mark['role']] for mark in row['mentions'])),
                          'speech':[{'speaker':labels.get(mark['speaker'],'unknown'),
                                     'ownership':('performed_text' if mark['basis']=='performed_text'
@@ -112,6 +120,10 @@ def evidence_state(packet, evidence):
                                    if mark['basis']!='unverified_dialogue']}
         if uncertain:
             excerpts[slot]['unverified_dialogue'] = 'Omitted words have no source-confirmed owner and cannot support a claim.'
+        if reports:
+            excerpts[slot]['unresolved_reports'] = (
+                'An omitted reporting clause has an unidentified speaker. A named listener does not establish '
+                'who spoke or a relationship between specific people.')
         if any(mark['basis']==EXCHANGE_SPEECH for mark in row['speech']):
             excerpts[slot]['exchange_dialogue'] = ('Surrounding turns suggest this speaker. These words support only '
                                                    'speech behavior in this exchange.')
@@ -214,21 +226,36 @@ def narration(evidence):
 
 def witness_spans(row, *, source_roles=False):
     source = row['source']['text']
-    boundaries = sorted({mark[edge] for mark in row['speech']
-                         if mark['basis'] in NON_FACTUAL_SPEECH or mark['basis']==EXCHANGE_SPEECH
-                         for edge in ('start','end')}) if source_roles else []
+    boundaries = set()
+    reports = row.get('unresolved_reports',()) if source_roles else ()
+    named = {mention['start'] for mention in row.get('mentions',()) if not any(
+        mark['start']<=mention['start']<mark['end'] for mark in row['speech'])} if reports else set()
+    if source_roles:
+        boundaries = {mark[edge] for mark in row['speech']
+                      if mark['basis'] in NON_FACTUAL_SPEECH or mark['basis']==EXCHANGE_SPEECH
+                      for edge in ('start','end')}
+        # Keep a report's trailing phrase with the tag it qualifies.
+        boundaries.update(mark['start'] for mark in reports)
     for sentence in sentence_spans(source):
         start,end = sentence['start'],sentence['end']
-        edges = [start,*(cut for cut in boundaries if start<cut<end),end]
+        interior = {cut for cut in boundaries if start<cut<end}
+        for match in REPORT_CONTINUATION.finditer(source,start,end) if named else ():
+            if match.end() in named and any(start<=mark['start'] and mark['end']<=match.end() for mark in reports):
+                # A separate clause with its own named subject remains usable.
+                interior.add(match.end())
+        edges = [start,*sorted(interior),end]
         for first,last in zip(edges,edges[1:]):
             exact = source[first:last]
             if exact.strip():
                 yield first+len(exact)-len(exact.lstrip()),first+len(exact.rstrip())
 
 
-def crosses_non_factual_speech(row, start, end):
-    return any(mark['basis'] in NON_FACTUAL_SPEECH and mark['start']<end and start<mark['end']
-               for mark in row['speech'])
+def crosses_unverified_evidence(row, start, end):
+    def overlaps(mark):
+        return mark['start']<end and start<mark['end']
+
+    return (any(overlaps(mark) for mark in row.get('unresolved_reports',()))
+            or any(mark['basis'] in NON_FACTUAL_SPEECH and overlaps(mark) for mark in row['speech']))
 
 
 def valid_witness(part, support, evidence):
@@ -279,7 +306,7 @@ def borrowed_comparison(row, start, text, named, statement):
 
 def witness_supports_actor(claim, proof, evidence, *, source_roles=False):
     """Check the owner and basis of the exact lines selected by the reviewer."""
-    if source_roles and any(crosses_non_factual_speech(evidence[part['evidence']],part['start'],part['end'])
+    if source_roles and any(crosses_unverified_evidence(evidence[part['evidence']],part['start'],part['end'])
                             for part in proof):
         return False
     exchanges = {mark['speaker'] for part in proof for mark in evidence[part['evidence']]['speech']
@@ -351,7 +378,7 @@ def review(acquire, packet, evidence, claims):
             source = state['evidence'][slot]
             source_lines = {}
             for start,end in witness_spans(row,source_roles=source_roles):
-                if source_roles and crosses_non_factual_speech(row,start,end):
+                if source_roles and crosses_unverified_evidence(row,start,end):
                     continue
                 label = f'l{len(lines)+1}'
                 lines[label] = {'evidence':row['id'],'start':start,'end':end}

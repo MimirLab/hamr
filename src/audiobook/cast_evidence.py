@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 5
+ROLE_EVIDENCE_REVISION = 6
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -84,7 +84,7 @@ def literal_ranges(block):
 
 
 def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False,
-         authored_quotations=False, verify_ownership=False):
+         authored_quotations=False, verify_ownership=False, verify_reporting=False):
     from .cast_analysis import weak_context
     from .full_cast import NARRATOR
 
@@ -109,6 +109,7 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
         return {}, []
 
     quotes = defaultdict(list)
+    unresolved_reports = defaultdict(set)
     for fragment in discovery['quotation_fragments']:
         if fragment.get('narrative_use'):
             continue
@@ -117,6 +118,10 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
         for part in fragment['parts']:
             quotes[part['block']].append({'start':part['start'],'end':part['end'],
                 'speaker':None,'basis':basis})
+        if verify_reporting and (fragment['speaker'] is None or fragment.get('basis')=='enhanced_cast'
+                                 or fragment['id'] in uncertain):
+            for part in fragment.get('reporting_parts',()):
+                unresolved_reports[part['block']].add((part['start'],part['end']))
     index = defaultdict(dict)
     corpus = []
     previous = None
@@ -186,6 +191,11 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
                     mentions.append({'role':eligible[0],'start':match.start(),'end':match.end()})
             row = {'source':part,'chapter':block.locator.get('chapter_id') or block.chapter,
                    'scene':scene,'mentions':mentions,'speech':markings}
+            reports = [{'start':max(first,start)-start,'end':min(last,end)-start}
+                       for first,last in sorted(unresolved_reports.get(block.id,()))
+                       if first<end and start<last]
+            if reports:
+                row['unresolved_reports'] = reports
             if sources := [item['source'] for item in citations if item['start']<end and start<item['end']]:
                 row['quotation_sources'] = sources
             if reporting:
@@ -355,7 +365,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     attached,corpus = scan(analysis, bool(semantic),
                            viewpoint_evidence=named_subjects or bool(semantic and semantic.get('revision',0)>=3),
                            exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4,
-                           verify_ownership=role_evidence_revision>=5)
+                           verify_ownership=role_evidence_revision>=5,verify_reporting=role_evidence_revision>=6)
     catalog = {occurrence_id(row):row for row in corpus}
     if semantic:
         from .cast_embeddings import match_ranks
@@ -412,10 +422,9 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 seen.update(row['viewpoint']['speaker'] for row in evidence if 'viewpoint' in row)
                 labels = {item:labels_by_role[item] for item in sorted((seen|{role})&labels_by_role.keys())}
                 boundary = {'named_subject_witnesses':True} if named_subjects else {}
-                if role_evidence_revision>=4 and any(
+                if role_evidence_revision>=4 and any(row.get('unresolved_reports') or any(
                     mark['basis'] in NON_FACTUAL_SPEECH or mark['basis']==EXCHANGE_SPEECH
-                    for row in evidence for mark in row['speech']
-                ):
+                    for mark in row['speech']) for row in evidence):
                     boundary['source_role_witnesses'] = True
                 yield {'id':key([role,group,wanted,prompt,evidence,labels,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,

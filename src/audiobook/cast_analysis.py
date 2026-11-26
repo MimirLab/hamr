@@ -412,9 +412,15 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech,identity_revision=identity_revision)
         questions = [row for row in analysis.discovery['identity_questions'] if row['id'] not in identity]
         pending = list(targets(analysis))
+        evidence_revision = partial.get('role_evidence_revision',0) if partial else (
+            cast_evidence.ROLE_EVIDENCE_REVISION if identity_revision>=9 else 4)
         ledger = partial.get('dossier',{})
         if ledger.get('revision')!=cast_claims.REVISION:
             ledger = {'revision':cast_claims.REVISION,'packets':{},'personas':{}}
+        if not saved.get('complete') and evidence_revision==5:
+            # Upgrade unfinished analyses without discarding speaker reviews or matching packets.
+            evidence_revision = cast_evidence.ROLE_EVIDENCE_REVISION
+            ledger = {**ledger,'complete':False}
         actors = partial.get('actors',{})
         if actors.get('revision')!=cast_actor.REVISION or not ledger.get('complete'):
             actors = {'revision':cast_actor.REVISION,'profiles':{}}
@@ -432,8 +438,6 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         if source_identification:
             receipt['proposals'] = partial.get('proposals',{})
             receipt['attribution_runs'] = partial.get('attribution_runs',[])
-        evidence_revision = partial.get('role_evidence_revision',0) if partial else (
-            cast_evidence.ROLE_EVIDENCE_REVISION if identity_revision>=9 else 4)
         if evidence_revision:
             receipt['role_evidence_revision'] = evidence_revision
 

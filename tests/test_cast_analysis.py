@@ -146,6 +146,7 @@ def test_exchange_evidence_supports_delivery_without_claiming_the_speakers_histo
 def test_shared_surname_checks_the_review_without_turning_a_guess_into_a_fact(
     tmp_path,local_model,monkeypatch,
 ):
+    from audiobook import cast_claims, cast_evidence
     from audiobook.cast_attribution import family_report
     from audiobook.full_cast import Analysis
 
@@ -155,7 +156,7 @@ def test_shared_surname_checks_the_review_without_turning_a_guess_into_a_fact(
         'Mira said, “Take your time.”\n\n'
         '“The lock is stiff,” said Bell, rubbing his hands.\n\n'
         '“We can wait,” said Bell.\n\n'
-        'Mrs. Bell looked up. “The windows are open,” said Bell.\n\n'
+        'Mrs. Bell looked up. “The windows are open,” said Bell to Mira, and Mira shut the front door.\n\n'
         '“It opened!” said Bell and Mira in unison.',encoding='utf-8')
     original = local_text.LocalTextRuntime.decide
 
@@ -196,9 +197,68 @@ def test_shared_surname_checks_the_review_without_turning_a_guess_into_a_fact(
                     if row['attribution_review']['verdict']=='family_context')
     proof = reviewed['attribution_review']['family_report']
     assert 'said Bell' in proof['words'] and len(proof['roles'])==2
-    rows = [row for packet in cast_analysis.dossier_packets(repaired,receipt)
-            for row in packet['evidence'] if 'lock is stiff' in row['source']['text']]
+    _,records = cast_evidence.scan(repaired,whole_edition=True,verify_ownership=True,verify_reporting=True)
+    rows = [row for row in records if 'lock is stiff' in row['source']['text']]
     assert rows and all(row['speech'][0]['basis']=='unverified_dialogue' for row in rows)
+    assert all(row['unresolved_reports'] for row in rows)
+    packets = list(cast_analysis.dossier_packets(repaired,receipt))
+    packet = next(packet for packet in packets if any(
+        'Mira shut the front door.' in row['source']['text'] for row in packet['evidence']))
+    state,slots,_ = cast_claims.evidence_state(packet,packet['evidence'])
+    slot = next(slot for slot,row in slots.items() if 'Mira shut the front door.' in row['source']['text'])
+    row = slots[slot]
+    source_text = row['source']['text']
+    excerpt = state['evidence'][slot]['text']
+    assert 'said Bell to Mira' in source_text
+    assert 'said Bell' not in excerpt and 'to Mira,' in excerpt
+    assert 'The windows are open' not in excerpt
+    assert 'Mrs. Bell looked up.' in excerpt and 'Mira shut the front door.' in excerpt
+    ranges = list(cast_claims.witness_spans(row,source_roles=True))
+    witnesses = [source_text[start:end] for start,end in ranges
+                 if not cast_claims.crosses_unverified_evidence(row,start,end)]
+    assert witnesses==['Mrs. Bell looked up.','Mira shut the front door.']
+    start,end = next((start,end) for start,end in ranges if 'said Bell to Mira' in source_text[start:end])
+    claim = {'role':packet['role'],'facet':'relationships','scope':'identity','basis':'narrator_assertion'}
+    proof = [{'evidence':row['id'],'start':start,'end':end}]
+    assert not cast_claims.witness_supports_actor(claim,proof,{row['id']:row},source_roles=True)
+    explicit = [row for packet in packets for row in packet['evidence'] if 'I have the key' in row['source']['text']]
+    assert explicit and all(not row.get('unresolved_reports') for row in explicit)
+
+
+def test_unfinished_dossiers_upgrade_without_repeating_speaker_reviews(tmp_path,local_model,monkeypatch):
+    from audiobook import cast_evidence
+    from audiobook.full_cast import Analysis
+
+    path = tmp_path/'speaker.md'
+    path.write_text(
+        '# First\n\nMira said, “Come in.”\n\nMr. Vale said, “I am tired.”\n\n'
+        'Mrs. Vale asked, “Is it late?”\n\n“It is midnight,” said Vale to Mira.\n\n'
+        '# Second\n\nJon said, “I have a map.”',encoding='utf-8')
+    doc = inspect_source(path)
+    store = Store(tmp_path/'state')
+    checkpoint = tmp_path/'checkpoint.json'
+    with monkeypatch.context() as previous:
+        previous.setattr(cast_evidence,'ROLE_EVIDENCE_REVISION',5)
+        cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
+    saved = loadjson(checkpoint)
+    legacy = saved['receipt']
+    assert legacy['decisions'] and legacy['dossier']['packets']
+    assert legacy['role_evidence_revision']==5
+    assert cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)['full_cast']['analysis']['sha256']==saved['sha256']
+    writejson(checkpoint,{**saved,'complete':False})
+    local_model.clear()
+    result = cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
+    receipt = result['full_cast']['analysis']
+    assert receipt['role_evidence_revision']==cast_evidence.ROLE_EVIDENCE_REVISION
+    for field in ('proposals','decisions','runs','attribution_runs'):
+        assert receipt[field]==legacy[field]
+    analysis = Analysis(doc,result['full_cast'])
+    jon = next(role for role,row in analysis.roles.items() if row['label']=='Jon')
+    unchanged, = [row for row in cast_analysis.dossier_packets(analysis,receipt) if row['role']==jon]
+    identifier = unchanged['id']
+    assert receipt['dossier']['packets'][identifier]==legacy['dossier']['packets'][identifier]
+    calls = [row for row in local_model if isinstance(row,dict)]
+    assert calls and all('requested' not in row for row in calls)
 
 
 def test_surname_scope_declines_an_invalid_candidate_name(tmp_path):
