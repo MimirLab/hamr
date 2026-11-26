@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 3
+ROLE_EVIDENCE_REVISION = 4
 FORMATION_CONTEXT = re.compile(
     r'\b(?:born|grew up|years? old|older than|younger than|learning English|'
     r'learned to (?:speak|read)|came from|brought up|raised)\b', re.I)
@@ -80,7 +80,8 @@ def literal_ranges(block):
         start = max(start,last)
 
 
-def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False):
+def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False,
+         authored_quotations=False):
     from .full_cast import NARRATOR, authored_ownership
 
     roles = analysis.roles
@@ -124,18 +125,30 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
         spans = [*quotes.get(block.id,()),*discovery['spans'].get(block.id,()),
                  *analysis.known_attribution(block),*authored,*analysis.manual.get(block.id,())]
         performed = [row for row in quotes.get(block.id,()) if row['basis']=='performed_text']
+        citations = []
+        if authored_quotations:
+            if origin:=block.locator.get('tei_quotation'):
+                citations.append({'start':0,'end':len(original),'source':origin})
+            else:
+                citations.extend({'start':span['source_start'],'end':span['source_end'],
+                                  'source':span['quotation_source']}
+                                 for span in block.locator.get('inline_semantics',())
+                                 if span['kind']=='tei_quotation')
+        performed.extend(citations)
         reporting = [row for row in spans if row['basis']=='reporting_clause'] if exact_named_subjects else []
         # Use the same precedence as the spoken projection. Narrator reporting
         # clauses may overlap unknown quotation ranges but cannot turn them into facts.
-        edges = sorted({value for row in spans for value in (row['start'],row['end'])})
+        edges = sorted({value for row in (*spans,*citations) for value in (row['start'],row['end'])})
         speech = []
         for left,right in zip(edges,edges[1:]):
             owner = next((row for row in reversed(spans) if row['start']<=left<right<=row['end']
                           and (row.get('speaker')!=NARRATOR or row.get('basis')=='manual')),None)
-            if owner is not None:
-                speaker = owner.get('speaker')
-                basis = ('performed_text' if any(row['start']<=left<right<=row['end'] for row in performed)
-                         else owner.get('basis','authored'))
+            quoted = any(row['start']<=left<right<=row['end'] for row in performed)
+            if owner is not None or quoted:
+                speaker = owner.get('speaker') if owner else None
+                basis = 'performed_text' if quoted else owner.get('basis','authored')
+                if authored_quotations and basis=='tei_who':
+                    basis = 'tei_speech'
                 if speech and speech[-1]['end']==left and (speech[-1]['speaker'],speech[-1]['basis'])==(speaker,basis):
                     speech[-1]['end'] = right
                 else:
@@ -158,6 +171,8 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
                     mentions.append({'role':eligible[0],'start':match.start(),'end':match.end()})
             row = {'source':part,'chapter':block.locator.get('chapter_id') or block.chapter,
                    'scene':scene,'mentions':mentions,'speech':markings}
+            if sources := [item['source'] for item in citations if item['start']<end and start<item['end']]:
+                row['quotation_sources'] = sources
             if reporting:
                 row['reporting'] = [{'start':max(mark['start'],start)-start,'end':min(mark['end'],end)-start}
                                     for mark in reporting if mark['start']<end and start<mark['end']]
@@ -324,7 +339,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     named_subjects = role_evidence_revision>=3
     attached,corpus = scan(analysis, bool(semantic),
                            viewpoint_evidence=named_subjects or bool(semantic and semantic.get('revision',0)>=3),
-                           exact_named_subjects=named_subjects)
+                           exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4)
     catalog = {occurrence_id(row):row for row in corpus}
     if semantic:
         from .cast_embeddings import match_ranks
@@ -381,6 +396,10 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 seen.update(row['viewpoint']['speaker'] for row in evidence if 'viewpoint' in row)
                 labels = {item:labels_by_role[item] for item in sorted((seen|{role})&labels_by_role.keys())}
                 boundary = {'named_subject_witnesses':True} if named_subjects else {}
+                if role_evidence_revision>=4 and any(
+                    mark['basis']=='performed_text' for row in evidence for mark in row['speech']
+                ):
+                    boundary['source_role_witnesses'] = True
                 yield {'id':key([role,group,wanted,prompt,evidence,labels,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
                        'labels':labels,**boundary}

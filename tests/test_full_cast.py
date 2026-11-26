@@ -287,6 +287,53 @@ def test_compared_character_keeps_her_own_biography():
     assert witness_supports_actor({**claim,'statement':'She had trained at sea.'},[stated],evidence)
 
 
+def test_dossier_review_and_replay_keep_performed_words_out_of_facts():
+    from audiobook.cast_claims import REVISION, accepted, review, witness_spans
+    from audiobook.core import key
+
+    tag = 'Mara read it aloud: '
+    borrowed = '“My name is Ilya.”'
+    narration = 'Mara grew up in Bristol.'
+    text = f'{tag}{borrowed} {narration}'
+    quoted = {'start':len(tag),'end':len(tag)+len(borrowed),'speaker':'mara','basis':'performed_text'}
+    row = {'id':'r1','source':{'text':text},'mentions':[], 'speech':[quoted],
+           'reporting':[{'start':0,'end':len(tag)}],'chapter':'Opening','scene':1}
+    packet = {'id':'p1','role':'mara','labels':{'mara':'Mara'},'evidence':[row],
+              'named_subject_witnesses':True,'source_role_witnesses':True}
+    assert [text[start:end] for start,end in witness_spans(row,source_roles=True)] == [
+        tag.strip(),borrowed,narration]
+    assert next(witness_spans(row)) == (0,len(tag)+len(borrowed))
+
+    def claim(statement, basis):
+        result = {'role':'mara','statement':statement,'basis':basis,'facet':'social_formation',
+                  'scope':'identity','stance':'asserted','support':['r1'],'related_role':None}
+        return {**result,'id':key(result)[:24]}
+
+    false_name = claim('Mara’s name is Ilya.','inference')
+    real_place = claim(narration,'narrator_assertion')
+    claims = [false_name,real_place]
+
+    class Reviewer:
+        def decide(self,messages,schema,max_tokens):
+            state = json.loads(messages[1]['content'])['evidence']['e1']
+            assert list(state['lines'].values()) == [tag.strip(),narration]
+            assert not state['speech'] and borrowed not in messages[1]['content']
+            return ({'c1':{'scope':'identity','verdict':'supported','witnesses':['l1']},
+                     'c2':{'scope':'identity','verdict':'supported','witnesses':['l2']}},None)
+
+    verdicts, scopes, witnesses, _ = review(Reviewer,packet,[row],claims)
+    assert verdicts == {false_name['id']:'ambiguous',real_place['id']:'supported'}
+    ledger = {'revision':REVISION,'packets':{'p1':{'windows':{'first':{
+        'evidence':['r1'],'claims':claims,'validity':scopes,
+        'verdicts':{**verdicts,false_name['id']:'supported'},
+        'witnesses':{**witnesses,false_name['id']:[
+            {'evidence':'r1','start':0,'end':len(tag)+len(borrowed)}]},
+    }}}}}
+    dossier = accepted([packet],ledger)['mara']
+    assert list(dossier['claims']) == [real_place['id']]
+    assert dossier['unresolved'][0]['reason'] == 'ambiguous'
+
+
 def test_reported_register_uses_the_speaker_and_documented_scope():
     text = [
         '“Call the guard!” exclaimed the girl, her voice loud and high-pitched enough to wake them.',
@@ -489,6 +536,32 @@ def test_tei_inline_speech_keeps_nested_notes_and_stage_ownership(tmp_path):
     assert 'The harbor bell.' in words
     assert next(u for u in result['utterances'] if u['text']=='A door opens.')['cast']['speaker']=='narrator'
     assert next(u for u in result['utterances'] if 'The harbor bell.' in u['text'])['cast']['speaker']=='narrator'
+
+
+def test_tei_citations_retain_the_performer_and_each_quotation_origin(tmp_path):
+    from audiobook.cast_evidence import scan
+    from audiobook.full_cast import Analysis
+
+    path = tmp_path/'letter.tei'
+    path.write_text('''<TEI xmlns="http://www.tei-c.org/ns/1.0"><teiHeader><profileDesc><particDesc>
+      <person xml:id="mara"><persName>Mara</persName></person>
+      </particDesc></profileDesc></teiHeader><text><body><sp who="#mara">
+      <p>I trained in Bristol.</p>
+      <quote source="#letter"><p>I lived in Lublin.</p></quote>
+      <p>Here is the last line: <quote source="#letter">I lived among the hunters.</quote> That is all.</p>
+      </sp></body></text></TEI>''',encoding='utf-8')
+    doc = inspect_source(path)
+    cast = plan(doc,{'full_cast':{}})
+    assert [u['cast']['label'] for u in cast['utterances']] == ['Mara']*len(cast['utterances'])
+    _, rows = scan(Analysis(doc,{}),True,exact_named_subjects=True,authored_quotations=True)
+    markings = {row['source']['text'][mark['start']:mark['end']].strip():mark['basis']
+                for row in rows for mark in row['speech']}
+    assert markings == {'I trained in Bristol.':'tei_speech','I lived in Lublin.':'performed_text',
+        'Here is the last line:':'tei_speech','I lived among the hunters.':'performed_text',
+        'That is all.':'tei_speech'}
+    sources = [item for row in rows for item in row.get('quotation_sources',[])]
+    assert all(s['pointers']==['#letter'] for s in sources)
+    assert len({s['xml_path'] for s in sources})==2
 
 
 def test_hidden_repeated_reply_cannot_supply_a_visible_speaker():

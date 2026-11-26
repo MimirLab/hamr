@@ -231,6 +231,10 @@ class Edition(XMLProjection):
             evidence['speech_owner'] = {'speaker':'narrator','basis':'tei_'+kind}
         elif kind in ('said','q') and (node.get('who') or node.get('aloud')=='false' or node.get('direct')=='false'):
             evidence['reading_span'] = {'kind':'speech_owner',**self.speech_owner(node)}
+        elif kind=='quote':
+            source = {**self.location(node),'pointers':node.get('source','').split()}
+            evidence['tei_quotation'] = source
+            evidence['reading_span'] = {'kind':'tei_quotation','quotation_source':source}
         if kind=='head':
             tag = 'p' if self.local(node.getparent()) in ('list','table','note') else f'h{min(max(depth,1),6)}'
         elif kind=='list':

@@ -230,8 +230,8 @@ def html_read(data,builder, *, where='html', part=None, metadata=True, fragment=
     from .source_notes import Definition, NoteGraph, note_text
     from .source_numbering import bind_ordered, html_ordered_items
 
-    structural_audit = AUDIT_SPANS - ({'hyperlink'} if collect_links else set())
-    narration_audit = structural_audit - {'emphasis','font_style','title_style'}
+    structural_audit = (AUDIT_SPANS | {'tei_quotation'}) - ({'hyperlink'} if collect_links else set())
+    narration_audit = structural_audit - {'emphasis','font_style','title_style','tei_quotation'}
     soup,recovered = html_tree(data,encoding)
     if recovered:
         builder.doc.inventory.append({'kind':'html_structure_recovered','element':where,

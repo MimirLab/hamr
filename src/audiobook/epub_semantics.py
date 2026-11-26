@@ -163,7 +163,7 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         start=position;first_piece=len(pieces)
         paragraph = note_body and n is not node and n.name in ('p','li','dt','dd','pre','blockquote')
         if paragraph:mark_boundary(start)
-        if projected and (semantic:=projected.get(id(n))) and semantic['kind']!='speech_owner':
+        if projected and (semantic:=projected.get(id(n))) and semantic['kind'] not in ('speech_owner','tei_quotation'):
             raw=semantic['source']
             pieces.append(raw);position+=len(raw)
             spans.append({**semantic,'source_start':start,'source_end':position})
@@ -180,7 +180,7 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         if end<=start:return
         if paragraph:mark_boundary(end)
         data={'source_start':start,'source_end':end}
-        if projected and (semantic:=projected.get(id(n))) and semantic['kind']=='speech_owner':
+        if projected and (semantic:=projected.get(id(n))) and semantic['kind'] in ('speech_owner','tei_quotation'):
             spans.append({**semantic,**data})
         if n.get('id'):spans.append({**data,'kind':'anchor','id':n['id']})
         if hidden(n):spans.append({**data,'kind':'hidden','disposition':'companion','evidence':'Explicit hidden attribute or inline visibility declaration'})

@@ -82,6 +82,11 @@ EXTRACT = (
     'species, nationality, accent, health condition or motive. Use short, concrete, atomic '
     'statements, at most four. Return an empty list if none can be grounded.'
 )
+SOURCE_ROLE_GUIDANCE = (
+    ' Use narrator_assertion for a fact stated by the narrator in unquoted text. Use self_report only '
+    'for the character’s own words spoken as their own account, never a quotation that the character '
+    'reads from another source. Treat ordinary reporting words as narration.'
+)
 
 
 def enumeration(values):
@@ -135,7 +140,8 @@ def extract(runtime, packet, evidence):
     fields_schema = {'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
     schema = {'type':'object','properties':{'claims':{'type':'array','maxItems':4,'items':fields_schema}},
               'required':['claims'],'additionalProperties':False}
-    messages = [{'role':'system','content':EXTRACT},{'role':'user','content':json.dumps({
+    instruction = EXTRACT + SOURCE_ROLE_GUIDANCE if packet.get('source_role_witnesses') else EXTRACT
+    messages = [{'role':'system','content':instruction},{'role':'user','content':json.dumps({
         **state,'question_to_investigate':packet['question'],'permitted_facets':packet['facets']},ensure_ascii=False)}]
     for attempt in range(2):
         try:
@@ -196,12 +202,22 @@ def narration(evidence):
     return ' '.join([*pieces,source[offset:]])
 
 
-def witness_spans(row):
+def witness_spans(row, *, source_roles=False):
     source = row['source']['text']
+    boundaries = sorted({mark[edge] for mark in row['speech'] if mark['basis']=='performed_text'
+                         for edge in ('start','end')}) if source_roles else []
     for sentence in sentence_spans(source):
         start,end = sentence['start'],sentence['end']
-        exact = source[start:end]
-        yield start+len(exact)-len(exact.lstrip()),start+len(exact.rstrip())
+        edges = [start,*(cut for cut in boundaries if start<cut<end),end]
+        for first,last in zip(edges,edges[1:]):
+            exact = source[first:last]
+            if exact.strip():
+                yield first+len(exact)-len(exact.lstrip()),first+len(exact.rstrip())
+
+
+def crosses_performed_text(row, start, end):
+    return any(mark['basis']=='performed_text' and mark['start']<end and start<mark['end']
+               for mark in row['speech'])
 
 
 def valid_witness(part, support, evidence):
@@ -250,14 +266,23 @@ def borrowed_comparison(row, start, text, named, statement):
     return False
 
 
-def witness_supports_actor(claim, proof, evidence):
+def witness_supports_actor(claim, proof, evidence, *, source_roles=False):
     """Check the owner and basis of the exact lines selected by the reviewer."""
+    if source_roles and any(crosses_performed_text(evidence[part['evidence']],part['start'],part['end'])
+                            for part in proof):
+        return False
     if proof and all(any(mark['basis']=='performed_text' and
         mark['start']<=part['start']<part['end']<=mark['end']
         for mark in evidence[part['evidence']]['speech']) for part in proof):
         return False
     basis = claim['basis']
     if basis=='inference':
+        if source_roles and claim['scope'] in ('identity','recurring_habit'):
+            for part in proof:
+                row = evidence[part['evidence']]
+                if re.search(r'\w',witness_narration(row,part['start'],part['end'],row.get('reporting',()))):
+                    return True
+            return False
         return True
     foreign, owned, narrative = False, False, False
     first_person, third_party = False, False
@@ -293,6 +318,7 @@ def witness_supports_actor(claim, proof, evidence):
 
 def review(acquire, packet, evidence, claims):
     state,slots,_ = evidence_state(packet,evidence)
+    source_roles = packet.get('source_role_witnesses',False)
     to_slot = {row['id']:slot for slot,row in slots.items()}
     labels = packet['labels']
     eligible = {f'c{idx+1}':row for idx,row in enumerate(claims) if 'rejection' not in row}
@@ -308,19 +334,28 @@ def review(acquire, packet, evidence, claims):
         for slot,row in slots.items():
             source = state['evidence'][slot]
             source_lines = {}
-            for start,end in witness_spans(row):
+            for start,end in witness_spans(row,source_roles=source_roles):
+                if source_roles and crosses_performed_text(row,start,end):
+                    continue
                 label = f'l{len(lines)+1}'
                 lines[label] = {'evidence':row['id'],'start':start,'end':end}
                 line_text[label] = source_lines[label] = row['source']['text'][start:end]
                 by_evidence[row['id']].append(label)
             del source['text']
             source['lines'] = source_lines
+            if source_roles and 'performed_text' in source:
+                source['speech'] = [mark for mark in source['speech'] if mark['ownership']!='performed_text']
+                source['performed_text'] = 'The quoted work is excluded from the review of the performer.'
+        choices = {slot:[label for item in row['support'] for label in by_evidence[item]]
+                   for slot,row in eligible.items()}
+        for slot in [slot for slot in eligible if source_roles and not choices[slot]]:
+            verdicts[eligible.pop(slot)['id']] = 'unsupported'
+        if not eligible:
+            return verdicts,validity,witnesses,observed
         state['claims'] = {slot:{'statement':row['statement'],'basis':row['basis'],'stance':row['stance'],
                                  'scope':row['scope'],'references':[to_slot[item] for item in row['support']],
                                  'concerns':labels.get(row['related_role'])} for slot,row in eligible.items()}
         scopes = {**VALIDITY,'other_character':'Another person’s background, action or trait.'}
-        choices = {slot:[label for item in row['support'] for label in by_evidence[item]]
-                   for slot,row in eligible.items()}
         shape = {slot:{'verdict':enumeration(VERDICTS),'scope':enumeration(scopes),
                        'witnesses':{'type':'array','maxItems':6,'items':enumeration(choices[slot])}}
                  for slot in eligible}
@@ -351,7 +386,8 @@ def review(acquire, packet, evidence, claims):
             ):
                 verdict = 'ambiguous'
             if (verdict=='supported' and packet.get('named_subject_witnesses')
-                    and not witness_supports_actor({**row,'scope':scope},witnesses[row['id']],by_id)):
+                    and not witness_supports_actor({**row,'scope':scope},witnesses[row['id']],by_id,
+                                                   source_roles=source_roles)):
                 verdict = 'ambiguous'
             verdicts[row['id']] = verdict
     return verdicts,validity,witnesses,observed
@@ -490,7 +526,8 @@ def accepted(packets, ledger):
                         or any(not valid_witness(part,claim['support'],evidence) for part in proof)):
                     raise Error('cast_analysis_receipt','A saved character judgment lacks its exact source lines.')
                 if (verdict=='supported' and packet.get('named_subject_witnesses')
-                        and not witness_supports_actor({**claim,'scope':scope},proof,evidence)):
+                        and not witness_supports_actor({**claim,'scope':scope},proof,evidence,
+                                                       source_roles=packet.get('source_role_witnesses',False))):
                     verdict = 'ambiguous'
                 if verdict in ('supported','ambiguous','contradicted'):
                     dossier['evidence'].update((item,evidence[item]) for item in claim['support'])
