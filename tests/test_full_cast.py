@@ -745,6 +745,51 @@ def test_source_voice_fit_improves_cast_without_costing_dialogue_separation():
     assert fit['source_voice_fit']['first']['palette_voice']=='c'
 
 
+def test_sparse_name_hint_changes_the_voice_and_preserves_saved_plans(tmp_path):
+    source = tmp_path/'station.txt'
+    source.write_text('“Keep your head down,” Mara said.\n\n“Wait here,” Mara said.')
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-58')
+    fresh = plan(doc,{'full_cast':{}})
+    mara = next(role for role in fresh['full_cast']['roles'] if role['label']=='Mara')
+    assert old['full_cast']['roles'][0]['voice']=='cast:andrew-ryan'
+    assert 'name_voice_fit' not in old['full_cast']['voice_allocation']
+    assert [u['text'] for u in fresh['utterances']]==[u['text'] for u in old['utterances']]
+    hint = fresh['full_cast']['voice_allocation']['name_voice_fit'][mara['id']]
+    assert hint['preferred']=={'value':'feminine','scope':'name_usage','name':'Mara',
+                               'observed_counts':[[6596,6596],[13513,13529]]}
+    assert hint['profile']['presentation']=='feminine'
+    assert mara['voice']==hint['palette_voice']
+    recipe = {'roles':{mara['id']:{'label':'Mara','voice':'cast:andrew-ryan'}}}
+    pinned = plan(doc,{'full_cast':recipe})['full_cast']
+    assert pinned['roles'][0]['voice']=='cast:andrew-ryan'
+    assert 'name_voice_fit' not in pinned['voice_allocation']
+
+
+@pytest.mark.parametrize(('speaker','description','expected'),[
+    ('Mara','Mara was a man.',('masculine','named_narration')),
+    ('Casey','Casey opened her eyes.',('feminine','possessive_action')),
+    ('Casey','Casey took her arm.',None),
+    ('Casey','“Casey opened her eyes,” said Jordan.',None),
+    ('Meryl','',None),
+    ('Andrea','',None),
+    ('Jordan','',None),
+])
+def test_ambiguous_names_and_locally_owned_pronouns(speaker,description,expected):
+    lines = [description,f'“Keep your head down,” {speaker} said.',f'“Wait here,” {speaker} said.']
+    doc = Document('Station','text','edition',[
+        Block(str(i),line,{}) for i,line in enumerate(lines) if line])
+    result = plan(doc,{'full_cast':{}})['full_cast']
+    role = next(role['id'] for role in result['roles'] if role['label']==speaker)
+    allocation = result['voice_allocation']
+    assert role not in allocation.get('name_voice_fit',{})
+    if expected:
+        presentation = allocation['source_voice_fit'][role]['preferred']['presentation']
+        assert (presentation['value'],presentation['scope'])==expected
+    else:
+        assert role not in allocation.get('source_voice_fit',{})
+
+
 def test_automatic_voice_profile_tracks_the_exact_packaged_reference(tmp_path,monkeypatch):
     from audiobook import cast
 

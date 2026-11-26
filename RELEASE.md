@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Full Cast uses the text’s speaker descriptions first. For sparse roles, a well-supported first-name hint can improve the built-in voice choice. Explicit cast choices retain priority. [Voice allocation](docs/CAST.md)
 - Full Cast checks quoted reading and first-person narration separately when both appear in the same passage. This helps it keep a letter’s reader distinct from the character who wrote it and from the story’s narrator.
 - Natural mastering can shorten the silence before an immediate action following an attributed speech tag. It cites the exact timing cue and preserves authored breaks. [Full Cast pacing](docs/CAST.md)
 - For two characters speaking the same line, Full Cast checks timing with either actor leading when the prose leaves the order open. It keeps explicit unison aligned, verifies the words in the exported audiobook, and gives the line one caption covering both takes. [Shared dialogue](docs/CAST.md)

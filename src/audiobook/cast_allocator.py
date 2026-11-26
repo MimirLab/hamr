@@ -1,8 +1,31 @@
 """Keep speaking neighbors distinct when a book must reuse voices."""
 from collections import Counter
+from functools import cache
+from pathlib import Path
+
+from .core import loadjson
+from .dialogue_identity import person_name
 
 
 BASELINE = {'recurring_voice_description','named_narration'}
+
+
+@cache
+def name_usage():
+    return loadjson(Path(__file__).with_name('cast_name_usage.json'))['names']
+
+
+def name_preference(role, dossier):
+    """Use the printed name as a weak performance choice for a sparse role."""
+    if (role.get('voice') is not None or role.get('brief') or not dossier.get('spoken_words')
+            or any(row['dimension']=='presentation' for row in dossier.get('voice_fit_evidence',()))):
+        return None
+    name = person_name(role['label'])
+    if name and (hint := name_usage().get(name.split()[0].casefold())):
+        value,older,recent = hint
+        return {'value':value,'scope':'name_usage','name':name.split()[0],
+                'observed_counts':[older,recent]}
+    return None
 
 
 def shared_voices(voices, dossiers, fingerprints=None):
@@ -35,7 +58,7 @@ def improve_fit(voices, palette, pins, preferences, profiles, neighbors, *, uniq
         for dimension, target in preferences.get(role,{}).items():
             measured = profile.get(dimension)
             distance = 0 if measured==target['value'] else 1 if measured in (None,'middle') else 2
-            importance = (6 if dimension=='presentation'
+            importance = (1 if target['scope']=='name_usage' else 6 if dimension=='presentation'
                           else 2 if target['scope'] in BASELINE else 1)
             total += importance*distance
         return total
@@ -67,7 +90,7 @@ def improve_fit(voices, palette, pins, preferences, profiles, neighbors, *, uniq
             voices.update(best[1])
 
 
-def assign(roles, dossiers, palette, narrator, *, profiles=None):
+def assign(roles, dossiers, palette, narrator, *, profiles=None, use_name_usage=False):
     speakers = sorted(identifier for identifier in roles if identifier!=narrator)
     pins = {role:roles[role]['voice'] for role in speakers if roles[role].get('voice') is not None}
     pending = set(speakers)-pins.keys()
@@ -112,8 +135,12 @@ def assign(roles, dossiers, palette, narrator, *, profiles=None):
 
     preferences = ({role:values for role in speakers if (values:=source_preferences(dossiers.get(role,{})))}
                    if profiles else {})
-    if preferences:
-        improve_fit(voices,palette,pins,preferences,profiles,neighbors,unique=unique)
+    named = ({role:hint for role in speakers if (hint:=name_preference(roles[role],dossiers.get(role,{})))}
+             if profiles and use_name_usage else {})
+    combined = {**preferences,**{role:{**preferences.get(role,{}),'presentation':hint}
+                                for role,hint in named.items()}}
+    if combined:
+        improve_fit(voices,palette,pins,combined,profiles,neighbors,unique=unique)
 
     for role,voice in voices.items():
         roles[role]['voice'] = voice
@@ -124,4 +151,8 @@ def assign(roles, dossiers, palette, narrator, *, profiles=None):
             role:{'preferred':preferred,'palette_voice':voices[role],
                   'profile':profiles.get(voices[role],{}),'pinned':role in pins}
             for role,preferred in preferences.items()}
+    if named:
+        result['name_voice_fit'] = {role:{'preferred':hint,'palette_voice':voices[role],
+                                         'profile':profiles.get(voices[role],{})}
+                                    for role,hint in named.items()}
     return result

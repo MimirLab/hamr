@@ -478,7 +478,7 @@ class Analysis:
     def named_descriptions(self):
         from .cast_descriptions import named_descriptions
 
-        return named_descriptions(self)
+        return named_descriptions(self,possessives=self.source_voice_fit>=4)
 
     @cached_property
     def named_bodies(self):
@@ -543,8 +543,10 @@ class Analysis:
                 descriptions = [*dossier.get('voice_fit_evidence',()),*bodies]
                 if proposal:=source_proposal(self.roles[role],descriptions,recurring):
                     dossier['actor_proposal'] = proposal
-        profiles = palette_profiles(self.palette) if any('voice_fit_evidence' in row for row in dossiers.values()) else None
-        allocation = assign(self.roles,dossiers,self.palette,NARRATOR,profiles=profiles)
+        use_names = self.source_voice_fit>=4
+        profiles = (palette_profiles(self.palette)
+                    if use_names or any('voice_fit_evidence' in row for row in dossiers.values()) else None)
+        allocation = assign(self.roles,dossiers,self.palette,NARRATOR,profiles=profiles,use_name_usage=use_names)
         return {'schema_version':2, 'revision':REVISION,
                 **({'analysis':self.enhanced} if self.enhanced is not None else {}),
                 **({'evidence_retrieval':{field:retrieval[field] for field in ('profile','chapters')}}

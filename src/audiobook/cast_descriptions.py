@@ -21,6 +21,12 @@ VOICE = re.compile(
     rf'\s+(?:has|had|normally (?:speaks|spoke) in|usually (?:speaks|spoke) in)\s+'
     rf'(?P<description>an?\s+(?:very\s+)?(?P<pitch>{"|".join(REGISTER)})'
     r'(?:,?\s+(?:and\s+)?(?:rough|husky|breathy|clear|rounded|gravelly))?\s+voice)\b',re.I)
+OWN_ACTION = re.compile(
+    r'\s+(?:(?:shook|bowed|turned|nodded)\s+(?P<head>her|his)\s+head'
+    r'|(?:closed|opened|rolled|blinked)\s+(?P<eyes>her|his)\s+eyes'
+    r'|(?:clenched|set)\s+(?P<jaw>her|his)\s+jaw'
+    r'|gritted\s+(?P<teeth>her|his)\s+teeth'
+    r'|raised\s+(?P<brows>her|his)\s+eyebrows)\b',re.I)
 LIMITED = re.compile(
     r'\s*,?\s*(?:for (?:the|that) (?:part|role|play)|(?:on|for the) stage|in (?:the|a|that) (?:play|'
     r'picture|portrait|photograph|dream|vision|flashback|disguise)|who (?:was|were) actually|'
@@ -31,7 +37,7 @@ LIMITED = re.compile(
 RETRACTED = re.compile(r'\bor so (?:I|we) (?:thought|believed|were told)\b',re.I)
 
 
-def named_descriptions(analysis, *, bodies=False):
+def named_descriptions(analysis, *, bodies=False, possessives=False):
     """Collect exact subject and description spans for uniquely named speakers."""
     from .cast_embodiment import DESCRIPTION as BODY_DESCRIPTION, LIMITED_BODY
     from .full_cast import authored_ownership
@@ -75,6 +81,7 @@ def named_descriptions(analysis, *, bodies=False):
             eligible = [role for role in by_name[name] if analysis.roles[role].get('scope_scene') in (None,scene)]
             if len(eligible)!=1:
                 continue
+            scope = 'named_narration'
             if bodies:
                 match = BODY_DESCRIPTION.match(text,subject.end(),end)
                 if not match or LIMITED_BODY.search(text,match.end(),end):
@@ -84,6 +91,10 @@ def named_descriptions(analysis, *, bodies=False):
                 dimension,value = 'presentation',PRESENTATION[match['noun'].casefold()]
             elif match := VOICE.match(text,subject.end(),end):
                 dimension,value = 'register',REGISTER[match['pitch'].casefold()]
+            elif possessives and (match := OWN_ACTION.match(text,subject.end(),end)):
+                scope = 'possessive_action'
+                possessive = next(item for item in match.groups() if item is not None)
+                dimension,value = 'presentation','feminine' if possessive.casefold()=='her' else 'masculine'
             else:
                 continue
             first,last = subject.start('name'),match.end()
@@ -94,6 +105,7 @@ def named_descriptions(analysis, *, bodies=False):
                     or any(first<part['end'] and part['start']<last for part in occupied)):
                 continue
             proof = source_part(analysis.blocks,{'block':block.id,'start':first,'end':last})
-            results[eligible[0]].append({'scope':'named_narration','dimension':dimension,'value':value,
-                'description':match['description'],'source':proof})
+            description = match.groupdict().get('description',match[0].strip())
+            results[eligible[0]].append({'scope':scope,'dimension':dimension,'value':value,
+                'description':description,'source':proof})
     return results
