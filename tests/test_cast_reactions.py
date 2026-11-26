@@ -80,6 +80,39 @@ def test_manner_applies_to_the_action_that_it_actually_modifies(tmp_path):
     assert 'Mira laughed silently.' in ' '.join(unit['text'] for unit in planned['utterances'])
 
 
+def test_named_actions_in_one_sentence_remain_ordered_and_uncertainty_stays_narrated(tmp_path):
+    _,doc=book(tmp_path,'txt',OPENING,
+        'Mira laughed and Jon chuckled. Mira shook her head and laughed softly. '
+        'Jon laughed inwardly. Mira laughed because Jon’s story was funny yesterday. '
+        'If Mira laughed, Jon gave a soft chuckle. Mira remembered how Jon chuckled. '
+        'Mira turned to Jon and Jon chuckled. Jon laughed, but only in his head. '
+        'Mira laughed or Jon chuckled; it was hard to tell. Mira laughed if the joke was good. '
+        'Mira laughed and Jon pretended to chuckle.')
+    projected=plan(doc,{'full_cast':{}})
+    labels={role['id']:role['label'] for role in projected['full_cast']['roles']}
+    blocks={block.id:block.source for block in doc.blocks}
+    actions=[(labels[action['speaker']],action['manner'],
+              blocks[action['source']['block']][action['source']['start']:action['source']['end']])
+             for unit in projected['utterances'] for action in unit.get('reactions_after',())]
+    assert actions==[
+        ('Mira','ordinary','Mira laughed'),('Jon','ordinary','Jon chuckled'),
+        ('Mira','soft','Mira shook her head and laughed softly'),
+        ('Mira','ordinary','Mira laughed'),('Jon','ordinary','Jon chuckled'),
+        ('Mira','ordinary','Mira laughed'),
+    ]
+    voices={role:{'reference_sha256':role,'transcript':'The bridge is clear.'} for role in labels}
+    assert performance.bind(projected,backend(),voices['narrator'],voices=voices)
+    ordered=[(index,unit) for index,unit in enumerate(projected['utterances']) if unit.get('reaction')]
+    first,mira=ordered[0]
+    second,jon=ordered[1]
+    assert second==first+1 and (mira['cast']['label'],jon['cast']['label'])==('Mira','Jon')
+    assert mira['reaction']['after']==jon['reaction']['after']==projected['utterances'][first-1]['id']
+    controls=plan(doc,{'full_cast':{}},rule_revision='faithful-38')
+    assert any(u.get('reactions_after') and 'laughed inwardly' in u['text'] for u in controls['utterances'])
+    assert ' '.join(u['text'] for u in projected['utterances'] if u['text'])==' '.join(
+        u['text'] for u in controls['utterances'] if u['text'])
+
+
 def test_plain_mode_and_unsupported_backend_keep_narration(tmp_path):
     _,doc=book(tmp_path,'txt',OPENING,REACTION)
     flat=plan(doc,{'full_cast':{},'performance':'off'})

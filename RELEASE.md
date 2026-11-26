@@ -1,6 +1,6 @@
 # hamr 0.4.9.dev90
 
-- Full Cast can let the named actor perform a source-authored laugh after the narrator finishes the sentence describing it. The narrator keeps every word. The laugh has its own playable clip, speaker, and repair target.
+- Full Cast can let named actors perform their source-authored laughs in sequence after the narrator finishes the sentence describing them. The narrator keeps every word, including imagined or uncertain reactions. Each performance has its own playable clip, speaker, and repair target.
 - Full Cast can follow source-supported changes in a character’s delivery across a scene and return to their ordinary voice after a recovery.
 - Full Cast can follow datelines, countdowns to the same named event, and explicit flashback and return cues, including paired cues printed as plain paragraphs. A stated multi-day condition can carry across chapters and clear at recovery or at its known end. Chapters play in the written order.
 - OCR can recover a first-person “I” misread as a vertical bar inside a quotation when the printed glyph matches the capital-letter height and the surrounding words support the pronoun.

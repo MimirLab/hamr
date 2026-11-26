@@ -20,12 +20,62 @@ SILENT = re.compile(
     r'^[\s,]*(?:but only )?(?:silently|soundlessly|without (?:making )?a sound|'
     r'(?:only )?in (?:her|his|their) (?:mind|head|thoughts))\b',re.I)
 MANNER = re.compile(r'^\s*(?P<manner>dry|quiet|soft|nervous)(?:ly)\b',re.I)
+LAUGH_VERB = (r"(?:laughed|chuckled|gave (?:him |her |them |us |me |you )?a "
+              r"(?:(?P<manner>dry|quiet|soft|nervous|brief) )?(?:laugh|chuckle))\b")
+JOIN = re.compile(r'\s*,?\s+and\s+(?:then\s+)?',re.I)
+UNCERTAIN = re.compile(r'^[\s,]*(?:or|if|provided that|unless)\b',re.I)
+INWARD = re.compile(r'^[\s,]*(?:but only )?(?:inwardly|on the inside)\b',re.I)
+PRIOR_ACTION = re.compile(
+    r'^[\s,]*(?:yesterday|last (?:night|week|month|year)|(?:\w+ )?(?:years?|days?) ago|'
+    r'(?:the day|a day|days?) before|in (?:her|his|their|a) dream)\b',re.I)
 VOCALIZATION = re.compile(
     r'(?:\[(?:laugh(?:s|ter|ing)?|chuckles?)\]|mm[- ]hmm|'
     r'(?:heh|hah|ha)(?:[ ,.-]+(?:heh|hah|ha)){0,7})[.!?]*',re.I)
 
 
-def collect(analysis, policy, document_policy):
+def original_laugh(text, cue):
+    if not (found:=cue.match(text)) or RETROSPECTIVE.search(text):
+        return
+    tail = text[found.end():]
+    if SILENT.match(tail):
+        return
+    adverb = MANNER.match(tail)
+    manner = found['manner'] or (adverb['manner'] if adverb else 'ordinary')
+    yield found['actor'],found.start('actor'),found.end()+(adverb.end() if adverb else 0),manner
+
+
+def named_laughs(text, actor, preceding_beat, vocal):
+    """Follow explicit subjects and a short coordinated action beat."""
+    position = 0
+    while subject:=actor.match(text,position):
+        verb = subject.end()
+        if beat:=preceding_beat.match(text,verb):
+            verb = beat.end()
+            if next_actor:=actor.match(text,verb):
+                subject = next_actor
+                verb = subject.end()
+        if not (found:=vocal.match(text,verb)):
+            return
+        end = found.end()
+        adverb = MANNER.match(text[end:])
+        if adverb:
+            end += adverb.end()
+        tail = text[end:]
+        if UNCERTAIN.match(tail):
+            return
+        quiet = SILENT.match(tail) or INWARD.match(tail)
+        past = PRIOR_ACTION.match(tail)
+        if not (quiet or past):
+            manner = found['manner'] or (adverb['manner'] if adverb else 'ordinary')
+            yield subject['actor'],subject.start('actor'),end,manner
+        consumed = quiet or past
+        follow = JOIN.match(text,end+(consumed.end() if consumed else 0))
+        if not follow:
+            return
+        position = follow.end()
+
+
+def collect(analysis, policy, document_policy, *, expanded):
     from .full_cast import NARRATOR
     from .performance import performance_preferences
 
@@ -44,10 +94,13 @@ def collect(analysis, policy, document_policy):
     if not subjects:
         return {}
     labels = '|'.join(re.escape(name) for name in sorted(subjects,key=len,reverse=True))
-    cue = re.compile(
-        rf'^\s*(?P<actor>{labels})\s+(?:laughed|chuckled|'
-        r'gave (?:him |her |them |us |me |you )?a (?:(?P<manner>dry|quiet|soft|nervous|brief) )?'
-        r'(?:laugh|chuckle))\b',re.I)
+    subject = rf'\s*(?P<actor>{labels})\s+'
+    cue = re.compile(subject+LAUGH_VERB,re.I)
+    actor = re.compile(subject,re.I)
+    vocal = re.compile(LAUGH_VERB,re.I)
+    beat = re.compile(
+        rf'(?:shook (?:her|his|their) head|nodded|(?:turned|looked) (?:away|back|up|around|'
+        rf'(?:to|toward|towards|at) (?:{labels})))'+JOIN.pattern,re.I)
     quoted = defaultdict(list)
     for turn in analysis.discovery['quotation_fragments']:
         for part in turn['parts']:
@@ -60,28 +113,23 @@ def collect(analysis, policy, document_policy):
         for sentence in sentence_spans(text):
             first, stop = sentence['start'], sentence['end']
             candidate = text[first:stop].rstrip()
-            if not candidate.endswith(('.', '!')) or RETROSPECTIVE.search(candidate):
+            if not candidate.endswith(('.', '!')):
                 continue
-            if not (found:=cue.match(candidate)):
-                continue
-            tail = candidate[found.end():]
-            if SILENT.match(tail):
-                continue
-            adverb = MANNER.match(tail)
-            start = first+found.start('actor')
-            end = first+found.end()+(adverb.end() if adverb else 0)
-            if any(start<b and a<end for a,b in quoted.get(block.id,())):
-                continue
-            if text[start:end]!=block.source[start:end]:
-                continue
-            manner = (found['manner'] or (adverb['manner'] if adverb else 'ordinary')).casefold()
-            source = {'block':block.id,'start':start,'end':end,
-                      'sha256':digest(block.source[start:end].encode())}
-            approved.setdefault(block.id,[]).append({
-                'kind':'laugh','manner':manner,'speaker':subjects[found['actor'].casefold()],
-                'source':source,'sentence_end':first+len(candidate),
-                'instruction':LAUGH_DIRECTIONS.get(manner,LAUGH),'revision':REVISION,
-            })
+            matches = named_laughs(candidate,actor,beat,vocal) if expanded else original_laugh(candidate,cue)
+            for label,relative_start,relative_end,manner in matches:
+                start,end = first+relative_start,first+relative_end
+                if any(start<b and a<end for a,b in quoted.get(block.id,())):
+                    continue
+                if text[start:end]!=block.source[start:end]:
+                    continue
+                manner = manner.casefold()
+                source = {'block':block.id,'start':start,'end':end,
+                          'sha256':digest(block.source[start:end].encode())}
+                approved.setdefault(block.id,[]).append({
+                    'kind':'laugh','manner':manner,'speaker':subjects[label.casefold()],
+                    'source':source,'sentence_end':first+len(candidate),
+                    'instruction':LAUGH_DIRECTIONS.get(manner,LAUGH),'revision':REVISION,
+                })
     return approved
 
 
