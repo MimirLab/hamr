@@ -68,6 +68,23 @@ def model_fingerprint(identity):
     return identity.get('model_sha256') or identity.get('model_files',{}).get('model.bin')
 
 
+def independent_pair(store):
+    """Choose two distinct installed speech observers for a local comparison."""
+    from .checks_setup import observer
+
+    try:
+        python, primary, secondary = observer(store)
+        if not secondary:
+            return None
+        worker = Path(__file__).with_name('qa_worker.py')
+        fingerprints = [model_fingerprint(observer_identity(python, model, worker))
+                        for model in (primary, secondary)]
+    except (Error, OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if all(fingerprints) and fingerprints[0] != fingerprints[1]:
+        return python, (primary, secondary), fingerprints
+
+
 def audible_text(row, seconds):
     if row.get('timing_kind')=='unavailable':
         return row['text']

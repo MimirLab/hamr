@@ -712,13 +712,17 @@ def timeline(utterances,receipts,edits=None):
             if index<len(group)-1 and u['pause_samples']:
                 u={**u,'pause_samples':0,'planned_pause_samples':u.get('planned_pause_samples',u['pause_samples'])}
             take_start,take_end=mastering_continuity.sample_bounds(r['samples'],edit)
-            end=pos+take_end-take_start
+            delay=edit.get('mix_delay_samples',0)
+            start=pos+delay
+            end=start+take_end-take_start
             group_end=max(group_end,end)
-            row={**u,'start_sample':pos,'end_sample':end,'start':pos/RATE,'end':end/RATE,'destination':'source.html#'+u['sources'][0]}
+            row={**u,'start_sample':start,'end_sample':end,'start':start/RATE,'end':end/RATE,'destination':'source.html#'+u['sources'][0]}
+            if delay:
+                row['mix_delay_samples']=delay
             if take_start or take_end!=r['samples']:
                 row.update(take_start_sample=take_start,take_end_sample=take_end,take_samples=r['samples'])
             if 'mix_onset_samples' in edit:
-                row['audible_onset_sample']=pos+edit['mix_onset_samples']
+                row['audible_onset_sample']=start+edit['mix_onset_samples']
             rows.append(row)
         pos=group_end+u['pause_samples']
     for i,c in enumerate(chapters): c['end_sample']=chapters[i+1]['start_sample'] if i+1<len(chapters) else pos
@@ -729,6 +733,17 @@ def escape_meta(s):
     return re.sub(r'([\\=;#\n])',lambda m:'\\'+m[1],s)
 
 def publish(store,j,*,record_run_metrics=None):
+    aligned_replies = {}
+    for attempt in range(3):
+        rejected = _publish(store,j,record_run_metrics=record_run_metrics,
+                            aligned_replies=aligned_replies,all_replies_aligned=attempt==2)
+        if not rejected:
+            return
+        aligned_replies.update(rejected)
+    raise Error('shared_reply_publication','Could not finish the audiobook with checked shared replies.')
+
+
+def _publish(store,j,*,record_run_metrics,aligned_replies,all_replies_aligned):
     parent=Path(j['output_parent'])
     # Do not recreate a vanished destination mount/directory: require explicit existing parent.
     if not parent.is_dir(): raise Error('output_unavailable',f'Output directory is unavailable: {parent}','Create or reconnect that directory, then resume.')
@@ -773,7 +788,9 @@ def publish(store,j,*,record_run_metrics=None):
             edits=master_report.get('take_levels',{}).get('continuity',{}).get('edits',{})
     elif mode=='natural':
         try:
-            input_reading,diagnostics,reused=mastering.analyze(store.path(j)/'mastering-analysis.json',j,takes,receipts,store=store)
+            input_reading,diagnostics,reused=mastering.analyze(
+                store.path(j)/'mastering-analysis.json',j,takes,receipts,store=store,
+                aligned_replies=aligned_replies,all_replies_aligned=all_replies_aligned)
         except Error as exc:
             raise Error(exc.code,exc.message+' Checked narration is retained.',recover) from exc
         edits=diagnostics.get('continuity',{}).get('edits',{})
@@ -824,6 +841,10 @@ def publish(store,j,*,record_run_metrics=None):
                           'max_boost_db':control['policy']['programme_max_boost_db']}
             master_report.update(mastering.encode_checked(book,input_reading,recipe,encode,gain_reference_lufs=reference),
                                  analysis_cache_reused=reused,take_levels=diagnostics)
+            if checks:=diagnostics.get('shared_reply_timing'):
+                from .mastering_shared import verify_decoded
+                if rejected:=verify_decoded(store,j,book,rows,checks):
+                    return rejected
             if diagnostics.get('level_control'):
                 from .mastering_levels import verify_decoded
                 master_report['decoded_speech_levels']=verify_decoded(book,rows,edits,master_report['applied_gain_db'])

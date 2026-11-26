@@ -67,7 +67,7 @@ def eligible(unit):
 
 
 def prepare(store, job, takes, receipts, cache):
-    from . import checks_setup, qa_cache
+    from . import qa_cache
     from .speech_compare import comparison_tokens
 
     edits, observations, pair = {}, {}, None
@@ -87,16 +87,9 @@ def prepare(store, job, takes, receipts, cache):
             proof = saved
         else:
             if pair is None:
-                try:
-                    python, primary, secondary = checks_setup.observer(store)
-                    worker = Path(__file__).with_name('qa_worker.py')
-                    fingerprints = [qa_cache.model_fingerprint(qa_cache.observer_identity(python, model, worker))
-                                    for model in (primary, secondary)] if secondary else []
-                except (Error, OSError, ValueError, subprocess.SubprocessError):
-                    fingerprints = []
-                if len(set(fingerprints)) != 2 or not all(fingerprints):
+                pair = qa_cache.independent_pair(store)
+                if not pair:
                     break
-                pair = python, (primary, secondary), fingerprints
             python, models, fingerprints = pair
             scratch = store.path(job) / 'scratch'
             with TemporaryDirectory(dir=scratch if scratch.is_dir() else None) as folder:

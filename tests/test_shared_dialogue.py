@@ -1,6 +1,8 @@
 """One source line can be spoken by several independently checked actors."""
 from pathlib import Path
 
+import pytest
+
 from audiobook import jobs
 from audiobook.cast_analysis import targets
 from audiobook.cast_evidence import evidence_index
@@ -106,16 +108,26 @@ def test_authored_tei_group_and_unresolved_pointer(tmp_path):
     assert not any(GROUP in unit for unit in plan(doc,{'full_cast':{}},rule_revision='faithful-51')['utterances'])
 
 
-def test_grouped_speech_publishes_once_and_retakes_only_one_actor(tmp_path,monkeypatch):
+@pytest.mark.parametrize(('mode','spoken','delay','confirmed'),[
+    ('off','Mira and Jon shouted at once, “Get down!”',0,True),
+    ('natural','Mira and Jon shouted at once, “Get down!”',720,True),
+    ('natural','Mira and Jon shouted at once, “Get down!”',360,False),
+    ('natural','Mira and Jon shouted at once, “Get down!”',0,'decoded_disagreement'),
+    ('natural','Mira and Jon shouted at once, “Get down!”',0,None),
+    ('natural','Mira and Jon shouted in unison, “Get down!”',0,True),
+    ('natural','Mira and Jon shouted, “Get down!” in unison.',0,True),
+])
+def test_grouped_speech_publishes_once_and_retakes_only_one_actor(tmp_path,monkeypatch,mode,spoken,delay,confirmed):
     import numpy as np
+    from audiobook import qa_cache
     from audiobook.backend import validate_pcm
     from audiobook.media import verify_audio_decode
 
     source=tmp_path/'Harbor.txt'
-    source.write_text('Mira and Jon shouted at once, “Get down!”\n\nThe bell rang.',encoding='utf-8')
+    source.write_text(f'{spoken}\n\nThe bell rang.',encoding='utf-8')
     store=Store(tmp_path/'state')
     job=store.get(jobs.create(store,source,voice='cast:james-burke',output=tmp_path,
-                             policy={'full_cast':{}},mastering_mode='off')['job'])
+                             policy={'full_cast':{}},mastering_mode=mode)['job'])
     job['backend']={'profile':'external','settings':{'device':'cpu'}}
     job['audio_gate']=False
     store.save(job)
@@ -135,12 +147,31 @@ def test_grouped_speech_publishes_once_and_retakes_only_one_actor(tmp_path,monke
             return validate_pcm(bytes(pads*2)+samples.tobytes(),text)
 
     monkeypatch.setattr(jobs,'Engine',Engine)
+    pair = ('python', ('one','two'), ['one','two']) if confirmed is not None else None
+    monkeypatch.setattr(qa_cache,'independent_pair',lambda _:pair)
+    checks = []
+
+    def observe(_python,model,requests):
+        checks.append(model)
+        if len(requests)==1:
+            return [{'text':'Get out!' if confirmed=='decoded_disagreement' and model=='two' else 'Get down!'}]
+        assert len(requests)==2
+        larger = 'Get down!' if confirmed or model=='two' else 'Get out!'
+        return [{'text':larger},{'text':'Get down!'}]
+
+    monkeypatch.setattr(qa_cache,'recognize',observe)
     ready=jobs.render(store,job['id'])
     folder=Path(ready['output'])
     companion=loadjson(folder/'companion.json')
     tracks=[row for row in companion['segments'] if GROUP in row]
-    assert tracks[0]['audible_onset_sample']==tracks[1]['audible_onset_sample']
-    assert companion['segments'][-1]['start_sample']==tracks[-1]['end_sample']+tracks[-1]['pause_samples']
+    assert tracks[1]['audible_onset_sample']-tracks[0]['audible_onset_sample']==delay
+    assert tracks[1]['start_sample']-tracks[0]['start_sample']==delay
+    assert checks==(['one','two','one','two'] if delay or confirmed=='decoded_disagreement' else [])
+    if confirmed=='decoded_disagreement':
+        evidence=loadjson(folder/'report.json')['mastering']['take_levels']['shared_reply_timing']
+        assert next(iter(evidence.values()))['aligned_after_decode']['reason']=='decoded_word_disagreement'
+    following = companion['segments'][companion['segments'].index(tracks[-1])+1]
+    assert following['start_sample']==max(row['end_sample'] for row in tracks)+tracks[-1]['pause_samples']
     assert (folder/'companion.vtt').read_text().count('“Get down!”')==1
     assert verify_audio_decode(folder/'book.m4b',companion['samples'])['difference_from_timeline']==0
     before=store.get(job['id'])['clips']
@@ -148,3 +179,12 @@ def test_grouped_speech_publishes_once_and_retakes_only_one_actor(tmp_path,monke
     assert jobs.render(store,job['id'])['status']=='ready'
     assert [uid for uid,clip in store.get(job['id'])['clips'].items() if before[uid]!=clip]==[secondary['id']]
     assert calls[-1]==(secondary['text'],effective_voice(job,secondary)['reference_sha256'],43)
+
+
+def test_delayed_track_keeps_streaming_blocks_and_all_samples():
+    from audiobook.cast_mix import delayed
+
+    first, last = b'n'*(RATE*4), b'm'*80
+    blocks = list(delayed(lambda: iter([first,last]),720))
+    assert [len(block) for block in blocks]==[RATE*4,720*4+80]
+    assert b''.join(blocks)==bytes(720*4)+first+last

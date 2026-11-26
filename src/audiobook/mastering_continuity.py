@@ -97,7 +97,7 @@ def align_mixes(units, receipts, takes, edits):
     cast_mix.align(units, leading, edits)
 
 
-def cast_boundaries(units, receipts, levels, observations, tail_repairs=None):
+def cast_boundaries(units, receipts, levels, observations, tail_repairs=None, *, mix_delays=None):
     """Account for existing quiet margins once at each connected cast handoff."""
     edits = {}
     measured = {}
@@ -139,7 +139,10 @@ def cast_boundaries(units, receipts, levels, observations, tail_repairs=None):
             first,last = sample_bounds(sizes[uid],edit)
             length = last-first
             tail = max(0,trailing-(sizes[uid]-last))
-            group_edges.append((max(0,leading-first), length-tail, length))
+            delay = (mix_delays or {}).get(uid,0)
+            if delay:
+                edits[uid]['mix_delay_samples'] = delay
+            group_edges.append((max(0,leading-first)+delay, length-tail+delay, length+delay))
         edges.append((min(head for head,_,_ in group_edges),
                       max(length for _,_,length in group_edges)-max(active for _,active,_ in group_edges)))
     voices = {unit['id']:row for unit,row in zip(units,levels,strict=True)}
@@ -200,9 +203,11 @@ def _reading_offset(index, levels, units):
             'anchors': [row['utterance'] for row in nearby]}
 
 
-def plan(job, receipts, levels, edges, cast_edges=None, *, calibrated=False, tail_repairs=None):
+def plan(job, receipts, levels, edges, cast_edges=None, *, calibrated=False, tail_repairs=None, mix_delays=None):
     units = job['plan']['utterances']
-    edits = cast_boundaries(units,receipts,levels,cast_edges,tail_repairs) if cast_edges is not None else {}
+    edits = {}
+    if cast_edges is not None:
+        edits = cast_boundaries(units, receipts, levels, cast_edges, tail_repairs, mix_delays=mix_delays)
     from .mastering_cast import plan as cast_levels
     if not calibrated:
         for uid, correction in cast_levels(units, levels).items():
@@ -308,7 +313,9 @@ def render(takes, units, edits):
         for unit in group:
             path, pause = next(paths)
             edit = edits.get(unit['id'], {})
-            tracks.append(partial(render_take, path, edit))
+            track = partial(render_take, path, edit)
+            delay = edit.get('mix_delay_samples', 0)
+            tracks.append(partial(cast_mix.delayed, track, delay) if delay else track)
         if len(tracks)==1:
             yield from tracks[0]()
         else:
