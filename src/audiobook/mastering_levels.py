@@ -298,7 +298,10 @@ def verify_decoded(book, segments, edits, programme_gain):
     import tempfile
     from .core import Error
 
+    from .cast_mix import GROUP
+
     records = []
+    shared_mix = []
     with tempfile.TemporaryFile() as log, subprocess.Popen(
             ['ffmpeg','-nostdin','-hide_banner','-v','error','-i',str(book),'-map','0:a:0',
              '-ar',str(RATE),'-ac','1','-f','s16le','pipe:1'],stdout=subprocess.PIPE,stderr=log) as decoder:
@@ -317,6 +320,9 @@ def verify_decoded(book, segments, edits, programme_gain):
         try:
             for segment in segments:
                 uid = segment['id']
+                if GROUP in segment:
+                    shared_mix.append(uid)
+                    continue
                 edit = edits.get(uid,{})
                 transfer(segment['start_sample']-position)
                 samples = segment['end_sample']-segment['start_sample']
@@ -362,7 +368,8 @@ def verify_decoded(book, segments, edits, programme_gain):
             if decoder.poll() is None:
                 decoder.kill()
                 decoder.wait()
-    return {'meter':SPEECH_METER,'regions':records}
+    return {'meter':SPEECH_METER,'regions':records,
+            **({'mixed_utterances':shared_mix} if shared_mix else {})}
 
 
 def preview_wav(store, job, unit, data, receipt, destination):

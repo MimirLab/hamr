@@ -126,6 +126,78 @@ def test_plain_mode_and_unsupported_backend_keep_narration(tmp_path):
     assert primary['performance']['cast_reactions']=={'planned':1,'active':0}
 
 
+def test_shared_reactions_preserve_explicit_sequence_and_old_plan(tmp_path):
+    from audiobook.cast_mix import GROUP
+
+    together = 'Mira gave him a dry laugh and Jon chuckled.'
+    joint = 'Mira and Jon both laughed softly.'
+    _,doc=book(tmp_path,'txt',OPENING,together,joint,
+        'Mira laughed and then Jon chuckled. Mira laughed and Jon chuckled a moment later.')
+    current=plan(doc,{'full_cast':{}})
+    older=plan(doc,{'full_cast':{}},rule_revision='faithful-50')
+    grouped={unit['text']:unit['reactions_after'] for unit in current['utterances'] if unit.get('reactions_after')}
+    for line in (together,joint):
+        left,right=grouped[line]
+        assert left[GROUP]==right[GROUP] and left['speaker']!=right['speaker']
+    for line,actions in grouped.items():
+        if line not in (together,joint):
+            assert not any(GROUP in action for action in actions)
+    assert all(GROUP not in action for unit in older['utterances'] for action in unit.get('reactions_after',()))
+    assert '\n'.join(u['text'] for u in older['utterances'])=='\n'.join(u['text'] for u in current['utterances'])
+
+
+@pytest.mark.parametrize('mode',['natural','off'])
+def test_simultaneous_export_aligns_voices_and_keeps_longer_tail(tmp_path,monkeypatch,mode):
+    import numpy as np
+    from audiobook.backend import validate_pcm
+    from audiobook.cast_mix import GROUP
+    from audiobook.core import RATE
+
+    source,_=book(tmp_path,'md','# Arrival',OPENING,'Mira laughed and Jon chuckled.',
+                   '# Departure','The lamp was still burning.')
+    store=Store(tmp_path/'state')
+    writejson(store.root/'settings.json',backend())
+    job=store.get(jobs.create(store,source,voice='cast:james-burke',output=tmp_path,
+                             policy={'full_cast':{}},mastering_mode=mode)['job'])
+    job['audio_gate']=False
+    store.save(job)
+    mira,jon=[unit for unit in job['plan']['utterances'] if unit.get('reaction')]
+    assert mira[GROUP]==jon[GROUP]
+    mira_ref=effective_voice(job,mira)['reference_sha256']
+    calls=[]
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,text,voice,seed=42,**kwargs):
+            reference=voice['reference_sha256']
+            calls.append((text,reference,seed))
+            padding,duration,pitch=(1200,16800,300) if reference==mira_ref else (6600,28800,460)
+            samples=(np.sin(np.arange(duration)*pitch*2*np.pi/RATE)*10000).astype('<i2')
+            return validate_pcm(bytes(padding*2)+samples.tobytes()+bytes(RATE//5),text)
+
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    result=jobs.render(store,job['id'])
+    companion=loadjson(Path(result['output'])/'companion.json')
+    mix=[row for row in companion['segments'] if GROUP in row]
+    left,right=mix
+    assert left['start_sample']==right['start_sample']
+    assert left['audible_onset_sample']==right['audible_onset_sample']
+    assert left['take_start_sample']+5400==right['take_start_sample']
+    assert left['end_sample']<right['end_sample']
+    pause=right['pause_samples']
+    assert companion['chapters'][1]['start_sample']==right['end_sample']+pause
+    assert len([call for call in calls if call[0]=='(laugh)'])==2
+
+    before=store.get(job['id'])
+    jobs.repair(store,job['id'],retake=mira['id'])
+    assert jobs.render(store,job['id'])['status']=='ready'
+    after=store.get(job['id'])
+    assert [uid for uid,clip in before['clips'].items() if after['clips'][uid]!=clip]==[mira['id']]
+    assert calls[-1]==('(laugh)',mira_ref,43)
+
+
 @pytest.mark.parametrize('observation', ['[laughing]','Heh heh heh.','Mm-hmm.','Ha, ha.','hahahaha'])
 def test_vocalization_readings_do_not_license_extra_words(observation):
     event={'reaction':{'kind':'laugh'}}

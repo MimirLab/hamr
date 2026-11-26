@@ -4,6 +4,7 @@ from statistics import median
 
 import numpy as np
 
+from . import cast_mix
 from .core import Error, RATE, key
 from .performance import QUOTATION
 
@@ -85,12 +86,28 @@ def sample_bounds(samples, edit):
     return first,last
 
 
+def align_mixes(units, receipts, takes, edits):
+    if not any(cast_mix.GROUP in unit for unit in units):
+        return
+    leading = {}
+    for unit, receipt, (path, _) in zip(units, receipts, takes, strict=True):
+        if cast_mix.GROUP in unit:
+            edge = observe_cast_edges(path, receipt['samples'])
+            leading[unit['id']] = edge['leading'] if edge['leading'] < receipt['samples'] else 0
+    cast_mix.align(units, leading, edits)
+
+
 def cast_boundaries(units, receipts, levels, observations):
     """Account for existing quiet margins once at each connected cast handoff."""
     edits = {}
-    effective_edges = []
+    measured = {}
+    leading_edges = {}
+    sizes = {}
     for unit,receipt in zip(units,receipts,strict=True):
+        uid = unit['id']
+        sizes[uid] = receipt['samples']
         observation = observations[receipt['sha256']]
+        leading_edges[uid] = observation['leading'] if observation['leading']<receipt['samples'] else 0
         protected = bool(unit.get('performance_candidate') or unit.get('performance') or unit.get('reaction')
                          or unit.get('quote_timing') or unit.get('cast',{}).get('delivery'))
         prefix = 'strict_' if protected else ''
@@ -102,21 +119,38 @@ def cast_boundaries(units, receipts, levels, observations):
         if first+last>=receipt['samples']:
             first=last=0
         if first or last:
-            edits[unit['id']]={'trim_leading_samples':first,'trim_trailing_samples':last,
-                               'edge_meter':CAST_EDGE_METER}
-        effective_edges.append((leading-first,trailing-last))
-    for index,(left,right) in enumerate(zip(units,units[1:])):
+            edits[uid]={'trim_leading_samples':first,'trim_trailing_samples':last,
+                        'edge_meter':CAST_EDGE_METER}
+        measured[uid] = (leading, trailing)
+    cast_mix.align(units, leading_edges, edits)
+    edges = []
+    groups = list(cast_mix.groups(units))
+    for group in groups:
+        group_edges = []
+        for unit in group:
+            uid = unit['id']
+            edit = edits.get(uid,{})
+            leading,trailing = measured[uid]
+            first,last = sample_bounds(sizes[uid],edit)
+            length = last-first
+            tail = max(0,trailing-(sizes[uid]-last))
+            group_edges.append((max(0,leading-first), length-tail, length))
+        edges.append((min(head for head,_,_ in group_edges),
+                      max(length for _,_,length in group_edges)-max(active for _,active,_ in group_edges)))
+    voices = {unit['id']:row for unit,row in zip(units,levels,strict=True)}
+    for index,(before,after) in enumerate(zip(groups,groups[1:])):
+        left,right = before[-1],after[0]
         pause = left['pause_samples']
         same_chapter = (left['chapter'],left.get('chapter_id'))==(right['chapter'],right.get('chapter_id'))
         cadence = left.get('cadence')
         if cadence is None and (not same_chapter or pause not in (960,1200,4320,7200,8400)):
             continue
-        actor_change = levels[index].get('voice_identity')!=levels[index+1].get('voice_identity')
+        actor_change = voices[left['id']].get('voice_identity')!=voices[right['id']].get('voice_identity')
         if cadence is not None:
             target = cadence['target_samples']
         else:
             target = min(pause,4320) if actor_change else pause
-        quiet = effective_edges[index][1]+effective_edges[index+1][0]
+        quiet = edges[index][1]+edges[index+1][0]
         revised = max(0,target-quiet)
         if revised!=pause:
             edits.setdefault(left['id'],{}).update(pause_samples=revised,planned_pause_samples=pause,
@@ -200,9 +234,12 @@ def plan(job, receipts, levels, edges, cast_edges=None, *, calibrated=False):
 
 
 def identity(receipts, units, edits):
-    return key({'recipe': RECIPE,
-                'takes': [(r['sha256'], r['samples'], u['pause_samples'], edits.get(u['id']))
-                          for u, r in zip(units, receipts, strict=True)]})
+    stream = {'recipe': RECIPE,
+              'takes': [(r['sha256'], r['samples'], u['pause_samples'], edits.get(u['id']))
+                        for u, r in zip(units, receipts, strict=True)]}
+    if groups := {unit['id']: unit[cast_mix.GROUP] for unit in units if cast_mix.GROUP in unit}:
+        stream['simultaneous_groups'] = groups
+    return key(stream)
 
 
 def _region_gain(samples, position, regions):
@@ -226,35 +263,51 @@ def _region_gain(samples, position, regions):
         samples *= 1+(10**(region['gain_db']/20)-1)*strength
 
 
+def render_take(path, edit):
+    gain = 10 ** (edit.get('gain_db', 0) / 20) / 32768
+    first = edit.get('fade_in_samples', 0)
+    last = edit.get('fade_out_samples', 0)
+    with path.open('rb') as stream:
+        start_sample,end_sample = sample_bounds(path.stat().st_size//2,edit)
+        stream.seek(start_sample*2)
+        remaining = end_sample-start_sample
+        while remaining:
+            chunk = stream.read(min(remaining, RATE) * 2)
+            samples = np.frombuffer(chunk, dtype='<i2').astype('<f4')
+            if samples.size == 0:
+                raise OSError(f'Unexpected EOF in accepted take: {path}')
+            samples *= gain
+            _region_gain(samples,end_sample-remaining,edit.get('gain_regions',[]))
+            if first:
+                samples[:first] *= np.linspace(0, 1, first)
+                first = 0
+            remaining -= samples.size
+            if last and remaining < last:
+                # The final block can be shorter than the fade. Start in
+                # the preceding block when necessary and finish at EOF.
+                fade = np.linspace(1, 0, last)
+                edge = min(last - remaining, samples.size)
+                samples[-edge:] *= fade[last - remaining - edge:last - remaining]
+            yield samples.tobytes()
+
+
 def render(takes, units, edits):
-    """Apply the plan in floating point so per-take gain never clips intermediate PCM."""
-    for (path, pause), unit in zip(takes, units, strict=True):
-        edit = edits.get(unit['id'], {})
-        gain = 10 ** (edit.get('gain_db', 0) / 20) / 32768
-        first = edit.get('fade_in_samples', 0)
-        last = edit.get('fade_out_samples', 0)
-        with path.open('rb') as stream:
-            start_sample,end_sample = sample_bounds(path.stat().st_size//2,edit)
-            stream.seek(start_sample*2)
-            remaining = end_sample-start_sample
-            while remaining:
-                chunk = stream.read(min(remaining, RATE) * 2)
-                samples = np.frombuffer(chunk, dtype='<i2').astype('<f4')
-                if samples.size == 0:
-                    raise OSError(f'Unexpected EOF in accepted take: {path}')
-                samples *= gain
-                _region_gain(samples,end_sample-remaining,edit.get('gain_regions',[]))
-                if first:
-                    samples[:first] *= np.linspace(0, 1, first)
-                    first = 0
-                remaining -= samples.size
-                if last and remaining < last:
-                    # The final block can be shorter than the fade. Start in
-                    # the preceding block when necessary and finish at EOF.
-                    fade = np.linspace(1, 0, last)
-                    edge = min(last - remaining, samples.size)
-                    samples[-edge:] *= fade[last - remaining - edge:last - remaining]
-                yield samples.tobytes()
+    """Apply track edits and mix simultaneous takes in bounded float chunks."""
+    from functools import partial
+
+    if len(takes)!=len(units):
+        raise ValueError('Every rendered entry needs one accepted take.')
+    paths = iter(takes)
+    for group in cast_mix.groups(units):
+        tracks = []
+        for unit in group:
+            path, pause = next(paths)
+            edit = edits.get(unit['id'], {})
+            tracks.append(partial(render_take, path, edit))
+        if len(tracks)==1:
+            yield from tracks[0]()
+        else:
+            yield from cast_mix.mix(tracks)
         pause = edit.get('pause_samples', pause)
         while pause:
             size = min(pause, RATE)
