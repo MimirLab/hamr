@@ -7,8 +7,8 @@ from .cast_claims import enumeration
 from .core import Error, digest, key
 
 
-REVISION = 5
-READABLE_REVISIONS = (1, 2, 3, 4, REVISION)
+REVISION = 6
+READABLE_REVISIONS = (1, 2, 3, 4, 5, REVISION)
 FACETS = {'speech_behavior','embodiment','narrative_change','relationships','public_mask','wants_and_costs'}
 SCOPES = {'event','temporary_state','narrative_phase'}
 ACTIONS = {
@@ -28,12 +28,15 @@ CHANGES = {
     'hurried_pace':('pace','Speak more quickly while keeping every word intelligible.'),
     'unsteady_pace':('pace','Let the pacing briefly falter while keeping the line intelligible.'),
     'hoarse_voice':('texture','Add audible hoarseness to the same voice.'),
+    'husky_voice':('texture','Give the same voice a warm, breathy grain.'),
     'trembling_voice':('texture','Give the same voice a slight tremor.'),
     'strained_voice':('texture','Let the effort of speaking be audible in the same voice.'),
     'short_breath':('breath','Use short breaths at natural phrase boundaries.'),
     'quiet_projection':('projection','Keep the projection low and the words audible.'),
     'forceful_projection':('projection','Give the words stronger projection.'),
 }
+REPORT_CHANGES = {'hoarsely':'hoarse_voice','huskily':'husky_voice','tremulously':'trembling_voice',
+                  'breathlessly':'short_breath','faintly':'quiet_projection'}
 AXES = tuple(dict.fromkeys(axis for axis,_ in CHANGES.values()))
 # Actions describe what the character is doing to the listener, apart from
 # symptoms or recovery. A positive reporting cue can authorize a local action.
@@ -254,11 +257,51 @@ def scene_events(analysis, ledger, biographies):
     return roles,unresolved
 
 
-def projected(analysis, utterances, ledger, biographies):
+def reported_turn_starts(analysis, roles):
+    """Link exact reporting spans to their established turns."""
+    turns = {row['id']:row for row in analysis.discovery['dialogue_turns']
+             if row['speaker'] in roles and not row.get('speakers')}
+    reports = defaultdict(list)
+    for block,spans in analysis.discovery['spans'].items():
+        for span in spans:
+            owners = span.get('reported_turns',())
+            if span['basis']!='reporting_clause' or len(owners)!=1 or not (turn:=turns.get(owners[0])):
+                continue
+            first = turn['parts'][0]
+            if turn['scene']==analysis.discovery['block_scenes'][block]:
+                reports[turn['speaker'],block].append((span['start'],span['end'],turn['id'],first))
+    return reports
+
+
+def report_directions(analysis, reports, roles):
+    from .dialogue_analysis import VOCAL_MANNER, visible_source
+
+    visible = {}
+    for (role,block),spans in reports.items():
+        if block not in visible:
+            visible[block] = visible_source(analysis.blocks[block])
+        for start,end,turn,first in spans:
+            if not (manner:=VOCAL_MANNER.search(visible[block][start:end])):
+                continue
+            witness = anchor(analysis,{'block':block,'start':start,'end':end,
+                                      'text':visible[block][start:end]})
+            if witness is None:
+                continue
+            change = REPORT_CHANGES[manner[1]]
+            event = {'anchor':witness,'extent':'turn','action':'none','changes':{CHANGES[change][0]:change},
+                     'clears':[],'target_turn':turn,'turn_start':first,'source_report':True}
+            roles.setdefault(role,[]).append({**event,'id':key(event)[:24]})
+
+
+def projected(analysis, utterances, ledger, biographies, *, source_reports=False):
     """Score passages in their story time and retain their original reading order."""
     from .cast_timeline import Moment, source_time
 
     roles,unresolved=scene_events(analysis,ledger,biographies)
+    reports = (reported_turn_starts(analysis,analysis.roles if source_reports else roles)
+               if source_reports or roles and ledger['revision']>=6 else {})
+    if source_reports:
+        report_directions(analysis,reports,roles)
     frames,transitions=(source_time(analysis,unstyled=ledger['revision']>=5)
                         if roles and ledger['revision']>=2 else ({},[]))
     ordinary=Moment()
@@ -270,6 +313,9 @@ def projected(analysis, utterances, ledger, biographies):
     def scope_of(part):
         frame=frames.get(part['block'],ordinary)
         return analysis.discovery['block_scenes'][part['block']],frame.marker
+
+    def start_of(event):
+        return time_of(event['turn_start']) if 'turn_start' in event else time_of(event['anchor'],'end')
 
     grouped=defaultdict(list)
     for unit in utterances:
@@ -283,21 +329,30 @@ def projected(analysis, utterances, ledger, biographies):
     transitions_by_role=defaultdict(list)
     for role,events in roles.items():
         for event in events:
-            frame=frames.get(event['anchor']['block'],ordinary)
+            witness=event['anchor']
+            frame=frames.get(witness['block'],ordinary)
+            if event['extent']=='turn' and 'target_turn' not in event:
+                matches = {(turn,part['block'],part['start']) for left,right,turn,part
+                           in reports.get((role,witness['block']),())
+                           if left<=witness['start']<witness['end']<=right
+                           and position(analysis,part,'end')<=(analysis.block_order[witness['block']],left)}
+                if len(matches)==1:
+                    (turn,block,start), = matches
+                    event={**event,'target_turn':turn,'turn_start':{'block':block,'start':start}}
             if frame.marker and (days:=event.get('duration',{}).get('days')):
                 event={**event,'ends_on_day':frame.day+days,'absolute_day':frame.absolute}
             transitions_by_role[role,frame.sequence].append(event)
     counts=defaultdict(int)
     for (role,sequence),passages in grouped.items():
-        events=sorted(transitions_by_role[role,sequence],key=lambda row:time_of(row['anchor'],'end'))
+        events=sorted(transitions_by_role[role,sequence],key=start_of)
         passages.sort(key=lambda row:time_of(row[0]))
-        counts[role]+=score_sequence(role,passages,events,time_of,scope_of)
+        counts[role]+=score_sequence(role,passages,events,time_of,scope_of,start_of)
     return {'scored_passages':sum(counts.values()),'roles':{role:count for role,count in counts.items() if count},
             'unresolved':unresolved,'events':sum(map(len,roles.values())),
             **({'story_time':transitions} if transitions else {})}
 
 
-def score_sequence(role, passages, events, time_of, scope_of):
+def score_sequence(role, passages, events, time_of, scope_of, start_of):
     """Carry each actor's delivery only within an ordered sequence of scenes."""
     continuing={}
     layers={'scene':{},'turn':{}}
@@ -311,9 +366,11 @@ def score_sequence(role, passages, events, time_of, scope_of):
             layers['scene'].clear()
         if current_scene!=scene or current_turn!=turn:
             layers['turn'].clear()
-        while cursor<len(events) and time_of(events[cursor]['anchor'],'end')<=reading:
+        while cursor<len(events) and start_of(events[cursor])<=reading:
             event=events[cursor]
             cursor+=1
+            if 'target_turn' in event and event['target_turn'] not in turn:
+                continue
             source_scene=scope_of(event['anchor'])
             applies=event['extent']=='continuing' or source_scene==scene
             # Even when the next recorded turn is in a later scene, an explicit
@@ -345,7 +402,7 @@ def score_sequence(role, passages, events, time_of, scope_of):
         if not values:
             continue
         priorities=sorted((event for axis,event in values.items() if axis!='action'),
-                          key=lambda event:time_of(event['anchor'],'end'),reverse=True)
+                          key=start_of,reverse=True)
         changes={}
         for event in priorities:
             changes.update({axis:change for axis,change in event['changes'].items() if values.get(axis) is event})
@@ -355,7 +412,9 @@ def score_sequence(role, passages, events, time_of, scope_of):
         score={'role':role,'scene':scene[0],'turn':list(turn),
                'action':action['action'] if action else 'none','changes':dict(list(changes.items())[:3]),
                'events':list(dict.fromkeys(event['id'] for event in values.values())),
-               'claims':list(dict.fromkeys(event['claim'] for event in values.values()))}
+               'claims':list(dict.fromkeys(event['claim'] for event in values.values() if 'claim' in event))}
+        if source := {event['id']:event['anchor'] for event in values.values() if event.get('source_report')}:
+            score['source_reports']=list(source.values())
         cast['scene_score']={**score,'id':key(score)[:24]}
         count+=1
     return count

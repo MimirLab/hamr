@@ -52,6 +52,55 @@ def heard_changes(utterances, role):
             for row in utterances if row['cast']['speaker']==role]
 
 
+def test_postposed_vocal_report_applies_to_its_turn_through_a_flashback(tmp_path):
+    report='Mira said hoarsely'
+    unrelated='Mira looked worried.'
+    story=(f'# The night of the fire\n\n“Put the lantern out,” {report}.\n\n'
+           '“The oil is gone,” Ben said.\n\n'
+           '“We can walk from here,” Mira said.\n\n'
+           '# Three days before the fire\n\n“Put the lantern out,” Mira said.\n\n'
+           f'# Back the night of the fire\n\n{unrelated}\n\n'
+           '“The door is still open,” Mira said.\n')
+    doc,analysis,_,mira=setup_scene(tmp_path,story)
+    result=plan(doc,{'full_cast':{}},rule_revision='faithful-56')
+    larynx={'texture':'hoarse_voice'}
+    ledger,biographies=simulate(analysis,mira,[
+        claim(analysis,report,'voice'),claim(analysis,unrelated,'description'),
+    ],{report:change('turn',changes=['hoarse_voice']),
+       unrelated:change('none')})
+    units=result['utterances']
+    old=deepcopy(units)
+    cast_scene.projected(analysis,old,{**ledger,'revision':5},biographies)
+    assert heard_changes(old,mira)==[{},larynx,{},{}]
+    cast_scene.projected(analysis,units,ledger,biographies)
+    assert heard_changes(units,mira)==[larynx,{},{},{}]
+    assert [(u['id'],u['text'],u['cast']['speaker']) for u in units]==[
+        (u['id'],u['text'],u['cast']['speaker']) for u in old]
+
+
+@pytest.mark.parametrize('extension',['md','pdf'])
+def test_written_vocal_manner_uses_its_actor_without_model_analysis(tmp_path,extension):
+    reporting='Mira said hoarsely.'
+    story=(f'“Put the lantern out,” {reporting}\n\n'
+           '“We can walk from here,” Mira said.\n\n'
+           '“Yes,” replied the child faintly.\n\n'
+           '“Not yet,” the child said.\n')
+    if extension=='pdf':
+        story=story.replace('“','"').replace('”','"')
+    doc,analysis,result,mira=setup_scene(tmp_path,story,extension)
+    roles = {row['label']:row['id'] for row in result['full_cast']['roles']}
+    assert 'the child faintly' not in roles and 'the child' in roles
+    assert heard_changes(result['utterances'],mira)==[{'texture':'hoarse_voice'},{}]
+    assert heard_changes(result['utterances'],roles['the child'])==[{'projection':'quiet_projection'},{}]
+    directed = [unit for unit in result['utterances'] if unit['cast'].get('scene_score')]
+    assert len(directed)==2
+    report, = directed[0]['cast']['scene_score']['source_reports']
+    assert analysis.blocks[report['block']].source[report['start']:report['end']]==reporting
+    assert directed[0]['performance_candidate']['synthesis'].strip('“”"')=='Put the lantern out,'
+    legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-56')
+    assert all('scene_score' not in unit['cast'] for unit in legacy['utterances'])
+
+
 def test_earlier_chapter_and_return_preserve_actor_text_and_prior_receipts(tmp_path):
     onset='The injury made Mira stumble at the beginning of every sentence.'
     _,analysis,result,mira=setup_scene(tmp_path,

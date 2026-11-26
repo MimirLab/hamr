@@ -10,6 +10,7 @@ DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"
 SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
 CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
 NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*[,.!?;:—–]|[ \t]*$)')
+VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintly)\s*[,.;:!?…—–]*\s*$')
 VOICE_APPOSITION = re.compile(
     r'[ \t]*,[ \t]*an?[ \t]+[^,.!?;:\r\n]+?\bwith[ \t]+'
     r'(?:an?|the|his|her|their)[ \t]+(?:\w+[ \t]+){0,3}'
@@ -157,7 +158,7 @@ def reporting_actor(match):
 
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
-                    extended_reporting=False):
+                    extended_reporting=False, vocal_manners=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     speaker = r'(?P<actor>'+actor_pattern+r')'
@@ -250,6 +251,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             continue
         offset = quote.end if suffix_match else quote.start-len(prefix)
         first,last = match.span('actor')
+        actor = match['actor']
+        if vocal_manners and (manner_cue:=VOCAL_MANNER.search(actor)):
+            actor = actor[:manner_cue.start()]
+            last = first+len(actor)
         report_first = min(match.start('actor'),match.start('verb'))
         report_last = match.end()
         if suffix_match:
@@ -264,7 +269,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 report_last += len(apposition[0].rstrip())
             else:
                 report_last += len(re.match(r'\s*[,.;:!?—–]*',suffix[report_last:])[0])
-        found.append({'quote':quote, 'actor':match['actor'], 'verb':' '.join(match['verb'].split()),
+        found.append({'quote':quote, 'actor':actor, 'verb':' '.join(match['verb'].split()),
                       'mention_start':offset+first, 'mention_end':offset+last,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
@@ -380,7 +385,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         direct = direct_evidence(text,scan.quotations,cue_pattern,attribution_actor(CONTEXT_VERSION),
                                  quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
-                                 extended_reporting=identity_revision>=9)
+                                 extended_reporting=identity_revision>=9,vocal_manners=identity_revision>=12)
         if identity_revision>=9:
             from .cast_quotation_use import witness
 

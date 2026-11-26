@@ -501,8 +501,9 @@ class Analysis:
                     dossiers[role].setdefault('voice_fit_evidence',[]).extend(descriptions)
         receipt = self.config.get('analysis',{})
         scene_direction = None
+        biographies = {}
         if ledger := receipt.get('dossier'):
-            from . import cast_actor, cast_claims, cast_persona, cast_scene
+            from . import cast_actor, cast_claims, cast_persona
             from .cast_analysis import dossier_packets
 
             if ledger.get('revision') not in cast_claims.READABLE_REVISIONS:
@@ -514,8 +515,15 @@ class Analysis:
                 if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{}),
                                                source_portrayal=self.source_voice_fit>=3):
                     dossiers[role]['actor_proposal'] = proposal
-            if scenes:=receipt.get('scenes'):
-                scene_direction = cast_scene.projected(self,utterances,scenes,biographies)
+        source_reports = self.discovery['identity_revision']>=12
+        scenes = receipt.get('scenes') if biographies else None
+        if scenes or source_reports:
+            from . import cast_scene
+
+            scene_direction = cast_scene.projected(self,utterances,scenes or {'revision':cast_scene.REVISION},
+                                                   biographies,source_reports=source_reports)
+            if not scenes and not scene_direction['events']:
+                scene_direction = None
         if self.source_voice_fit>=3:
             from .cast_actor import source_proposal
             from .dialogue_analysis import visible_source
