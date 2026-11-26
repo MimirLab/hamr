@@ -49,6 +49,8 @@ When a narrated sentence clearly names who laughs, that actor can give the react
 
 When characters laugh together, Hamr aligns their separately checked recordings and plays both voices at once. Sequence cues such as “and then” keep the reactions in order. The companion records the common onset and each actor's own take, so you can retake one actor without regenerating the others.
 
+When the prose gives several characters a line together, each actor speaks the same words. This includes source cues such as “they both said yes” after an identified pair and TEI speeches with several named speakers. “In turn” keeps each reply in order. The companion shows each take, and simultaneous dialogue appears once in the captions.
+
 Natural mastering calibrates the actors' ordinary speech to a shared baseline, then regulates authored quiet or forceful delivery relative to it. It handles roles with only one or two lines and reports when a role's ordinary level must be estimated. Adjustments preserve words, acting and timing; verified mixed dialogue/reporting scopes are controlled separately. The report records voice calibration, delivery gain, constraints and final decoded levels. Original recordings stay available.
 
 To remaster an existing book without generating new speech, run `hamr repair JOB --mastering natural`, then `hamr resume JOB --no-synthesis`. The previous edition remains available. `--mastering off` bypasses mastering when you want the original levels.

@@ -217,7 +217,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     return found
 
 
-def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None):
+def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None, shared_speech=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import policy, resolve_scene
     from .dialogue_identity import REVISION, SUPPLEMENT, bind_names, heading, self_introductions, viewpoints
@@ -232,6 +232,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     unresolved = []
     groups = []
     pending = []
+    shared = []
+    source_positions = {block.id:i for i,block in enumerate(document.blocks)} if shared_speech else {}
     work_frames = [{}]
     frames_by_scene = {}
     frame = None
@@ -280,6 +282,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             return [{'block':block.id,'start':max(start,first)-start,'end':min(end,last)-start}
                     for block,start,end in locations if start<last and first<end]
         turn_ids = {}
+        local_quotes = {}
+        protected = {}
         for quote in scan.quotations:
             if quote.depth:
                 continue
@@ -292,7 +296,25 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             part = parts[0]
             raw = visible[part['block']]
             bare = len(parts)==1 and not (raw[:part['start']].strip() or raw[part['end']:].strip())
+            if shared_speech and len(parts)==1:
+                local_quotes.setdefault(part['block'],[]).append((part['start'],part['end'],identifier))
+            if shared_speech:
+                for hit in parts:
+                    protected.setdefault(hit['block'],[]).append((hit['start'],hit['end']))
             context.append({'start':quote.start,'end':quote.end,'fragment':turns[identifier],'bare':bare})
+        if shared_speech:
+            from .shared_dialogue import observes
+            for issue in scan.unresolved:
+                for hit in source_parts(issue['start'],issue['end']):
+                    protected.setdefault(hit['block'],[]).append((hit['start'],hit['end']))
+            previous = None
+            for block in blocks:
+                prior = ((previous,visible[previous]) if previous and
+                         source_positions[previous]+1==source_positions[block.id] else None)
+                for observed in observes(visible[block.id],local_quotes.get(block.id,()),
+                                          protected.get(block.id,()),prior):
+                    shared.append({**observed,'block':block,'scene':scene})
+                previous = block.id
         if context:
             scenes.append((frames_by_scene[scene],text,context,locations))
         for issue in scan.unresolved:
@@ -337,6 +359,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         names.setdefault((folded,scope),label)
         if observed['verb']=='exclaimed':
             deferred_exclaim_names.add((folded,scope))
+    for observed in shared:
+        for label,_,_ in observed['names']:
+            names.setdefault((label.casefold(),None),label)
 
     reports = {row['turn']:row for row in observations}
     identity_reports = {turn:row for turn,row in reports.items() if 'spoken_form' not in row}
@@ -480,6 +505,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         attribute(turns[turn],identifier,'self_introduction',observed)
         turns[turn]['identity_evidence'] = evidence
         mentions.append({**evidence['source'],'entity':identifier})
+    redirected = {}
     if identity_revision>=4:
         from .dialogue_titles import reconcile_titles
 
@@ -504,6 +530,54 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for mention in mentions:
             if replacement:=redirected.get(mention['entity']):
                 mention['entity'] = replacement[0]
+    for observed in shared:
+        block = observed['block']
+        start,end = observed['start'],observed['end']
+        report_start,report_end = observed['report_start'],observed['report_end']
+        name_block = observed['name_block'] or block.id
+        source_ranges = [(start,end),(report_start,report_end)]
+        if name_block==block.id:
+            source_ranges.extend((first,last) for _,first,last in observed['names'])
+        if any(s['kind'] in ('hidden','speech_owner')
+               and any(s['source_start']<last and first<s['source_end']
+                       for first,last in source_ranges)
+               for s in block.locator.get('inline_semantics',())) or block.locator.get('speech_owner'):
+            continue
+        members = {}
+        owned_names = []
+        for label,first,last in observed['names']:
+            identifier = bindings.get((label.casefold(),None))
+            identifier = redirected.get(identifier,(identifier,None))[0]
+            if identifier is None:
+                break
+            members[identifier] = {'speaker':identifier,'label':label}
+            owned_names.append({'block':name_block,'start':first,'end':last,'entity':identifier})
+        else:
+            if len(members)<2:
+                continue
+            part = {'block':block.id,'start':start,'end':end}
+            report = {'block':block.id,'start':report_start,'end':report_end}
+            turn = observed['turn'] or source_turn_id(document.source_sha256,[part])
+            fragment = turns.setdefault(turn,{
+                'id':turn,'scene':observed['scene'],'parts':[part],'speaker':None,
+                'kind':'reported_reply','quoted':False,'continued':False,'mixed_delimiters':False,
+            })
+            owned = spans.setdefault(block.id,[])
+            owned[:] = [entry for entry in owned if entry.get('turn')!=turn
+                        and turn not in entry.get('reported_turns',())]
+            primary = next(iter(members))
+            attribute(fragment,primary,'shared_reporting_clause')
+            delivery = recipes.get(observed['verb'])
+            shared_turn = {'id':turn,'members':list(members.values()),'edition_sha256':document.source_sha256,
+                           'simultaneous':observed['simultaneous'],
+                           'witness':{**report,'sha256':digest(block.source[report_start:report_end].encode())},
+                           'subjects':owned_names}
+            fragment.update(speakers=list(members),shared_dialogue=shared_turn,
+                            delivery=delivery,reporting_parts=[report])
+            owned[-1].update(shared_dialogue=shared_turn,delivery=delivery)
+            owned.append({'start':report_start,'end':report_end,'speaker':'narrator',
+                          'basis':'reporting_clause','reported_turns':[turn]})
+            mentions.extend(owned_names)
     if replaced_roles:
         used_roles = {fragment['speaker'] for fragment in turns.values()}
         for role in replaced_roles-used_roles-initial_roles.keys():
@@ -545,7 +619,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for fragment in fragments:
             fragment['turn'] = identifier
         dialogue_turns.append({'id':identifier,'speaker':fragments[0]['speaker'],'scene':fragments[0]['scene'],
-                               'fragments':[fragment['id'] for fragment in fragments],'parts':parts})
+                               'fragments':[fragment['id'] for fragment in fragments],'parts':parts,
+                               **({'speakers':fragments[0]['speakers']} if 'speakers' in fragments[0] else {})})
     for owned in spans.values():
         for span in owned:
             if 'turn' in span:

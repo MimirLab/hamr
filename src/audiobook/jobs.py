@@ -97,8 +97,8 @@ def create(store,source,voice=None,policy=None,output=None,aliases=None,label=No
         raise
 
 
-def finalize_intake(store,job,doc,policy,aliases,context_reviewer):
-    p = plan(doc,policy,aliases,context_reviewer=context_reviewer)
+def finalize_intake(store,job,doc,policy,aliases,context_reviewer,rule_revision=RULES):
+    p = plan(doc,policy,aliases,rule_revision=rule_revision,context_reviewer=context_reviewer)
     if p.get('document_title'):
         doc.title = p['document_title']
     job.update(document=doc.json(),plan=p)
@@ -134,9 +134,10 @@ def finish_intake(store,jid):
             if not any(b.source.strip() and b.role not in ('cover','furniture') for b in doc.blocks) and not any(b.issue for b in doc.blocks):
                 raise Error('empty_document','The selected book has no narratable text.')
             policy = intake['policy']
+            rules = job['plan']['rule_revision']
             if cast_mode:
                 from .cast_analysis import prepare
-                policy = prepare(store,doc,policy,cast_mode,store.path(job)/'cast-analysis.json')
+                policy = prepare(store,doc,policy,cast_mode,store.path(job)/'cast-analysis.json',rules)
             with store.lock(wait=True):
                 latest = store.get(jid)
                 if latest['updated']!=stamp:
@@ -144,7 +145,7 @@ def finish_intake(store,jid):
                 job = latest
                 job['intake'] = {'state':'complete','route':job['source_selection']['route']}
                 job.update(status='queued',error=None)
-                finalize_intake(store,job,doc,policy,intake['aliases'],intake['context_reviewer'])
+                finalize_intake(store,job,doc,policy,intake['aliases'],intake['context_reviewer'],rules)
         except Error as exc:
             with store.lock(wait=True):
                 job = store.get(jid)
@@ -833,7 +834,14 @@ def publish(store,j,*,record_run_metrics=None):
         ms=round(sec*1000); return f'{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02}.{ms%1000:03}'
     def caption(row):
         return f'[{row["cast"]["label"]} laughs]' if row.get('reaction') else row['text']
-    vtt='WEBVTT\n\n'+'\n\n'.join(f'{r["id"]}\n{ts(r["start"])} --> {ts(r["end"])}\n{html.escape(caption(r),quote=False)}\n{r["destination"]}' for r in rows)+'\n'
+    shared_ends = {}
+    for row in rows:
+        if (group := row.get(cast_mix.GROUP)) and row['cast'].get('shared_dialogue'):
+            shared_ends[group] = max(shared_ends.get(group,0),row['end'])
+    vtt='WEBVTT\n\n'+'\n\n'.join(
+        f'{r["id"]}\n{ts(r["start"])} --> {ts(shared_ends.get(r.get(cast_mix.GROUP),r["end"]))}\n'
+        f'{html.escape(caption(r),quote=False)}\n{r["destination"]}'
+        for r in rows if not ('shared_take_of' in r and cast_mix.GROUP in r))+'\n'
     atomic(stage/'companion.vtt',vtt.encode())
     pointers={};context_time=0
     for b in j['document']['blocks']:
@@ -927,8 +935,11 @@ def publish(store,j,*,record_run_metrics=None):
 
 def take_selection(u, *, scoped=True):
     identity={'text':u['text'],'sources':u['sources']}
-    if scoped and (parts:=u.get('cast',{}).get('reading_parts')):
+    cast=u.get('cast',{})
+    if scoped and (parts:=cast.get('reading_parts')):
         identity['reading_parts']=parts
+    if cast.get('shared_dialogue'):
+        identity['shared_speaker']=cast['speaker']
     if active:=performance.request_identity(u):identity['performance']=active
     if timing:=u.get('quote_timing'):identity['quote_timing']=timing
     if echo:=u.get('fragment_echo'):identity['fragment_echo']=echo
@@ -1116,7 +1127,9 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                 'text':target['text'],'sources':target['sources'],'revision':j['revision']+1,
                                 'seed':seed,
                                 **original,
-                                **({'cast':{'reading_parts':target['cast']['reading_parts']}}
+                                **({'cast':{field:target['cast'][field] for field in
+                                             (('reading_parts','speaker','shared_dialogue')
+                                              if target['cast'].get('shared_dialogue') else ('reading_parts',))}}
                                    if 'reading_parts' in target.get('cast',{}) else {}),
                                 **({'performance':target['performance']} if target.get('performance') else {})}
                 history.append(retake_record)

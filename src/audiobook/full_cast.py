@@ -119,7 +119,8 @@ def export_assignments(job):
 
 
 class Analysis:
-    def __init__(self, document, config, *, identity=None, identity_revision=None, source_voice_fit=0):
+    def __init__(self, document, config, *, identity=None, identity_revision=None,
+                 source_voice_fit=0, shared_speech=False):
         if config is True:
             config = {}
         if not isinstance(config, dict):
@@ -129,8 +130,14 @@ class Analysis:
         self.document = document
         self.config = config
         self.source_voice_fit = source_voice_fit
+        self.shared_speech = shared_speech
         self.roles = {NARRATOR:{'id':NARRATOR, 'label':'Narrator', 'voice':None}}
         self.roles.update({role['id']:dict(role) for role in document.metadata.get('authored_speakers', [])})
+        if shared_speech:
+            for block in document.blocks:
+                for span in authored_ownership(block.source,block.locator):
+                    for member in span.get('joint_members',()):
+                        self.roles.setdefault(member['id'],dict(member))
         self.manual = {}
         self.fallbacks = []
         self.projected = {}
@@ -164,7 +171,8 @@ class Analysis:
         from .cast_analysis import identity_results
         if identity is None:
             identity = identity_results(self.config.get('analysis'),document.source_sha256)
-        self.discovery = discover(document,self.roles,self.reporting_rules,identity,identity_revision=identity_revision)
+        self.discovery = discover(document,self.roles,self.reporting_rules,identity,
+                                  identity_revision=identity_revision,shared_speech=shared_speech)
         self.roles = self.discovery['roles']
         self.enhanced = None
         if config.get('analysis') is not None:
@@ -213,10 +221,34 @@ class Analysis:
             return 'Viewpoint speaker'
         return None
 
+    def source_spans(self, block):
+        """Apply the same ownership precedence for reading and evidence."""
+        discovered_spans = self.discovery['spans'].get(block.id,[])
+        explicit = self.manual.get(block.id,[])
+        shared = [row for row in discovered_spans if 'shared_dialogue' in row]
+        authored = []
+        for row in authored_ownership(block.source,block.locator):
+            row = {'basis':'authored',**row}
+            if self.shared_speech and (members:=row.get('joint_members')):
+                start,end = row['start'],row['end']
+                part = {'block':block.id,'start':start,'end':end}
+                witness = {**part,'sha256':digest(block.source[start:end].encode())}
+                group = {'id':key([self.document.source_sha256,part])[:24],
+                         'members':[{'speaker':member['id'],'label':member['label']} for member in members],
+                         'edition_sha256':self.document.source_sha256,'simultaneous':True,'witness':witness,
+                         'pointers':row['pointers']}
+                row.update(speaker=members[0]['id'],basis='tei_who')
+                if not any(item['start']<end and start<item['end'] for item in explicit):
+                    row['shared_dialogue'] = group
+            authored.append(row)
+        return [*(row for row in discovered_spans if 'shared_dialogue' not in row),*self.known_attribution(block),
+                *(row for row in shared if not any(item['start']<row['end'] and row['start']<item['end']
+                                                   for item in explicit)),
+                *authored,*explicit]
+
     def prepare(self, block, spoken, *, reading=None, audit=None, reactions=()):
         """Project ownership after all source and pronunciation changes finish."""
-        spans = [*self.discovery['spans'].get(block.id,[]),*self.known_attribution(block),
-                 *authored_ownership(block.source,block.locator),*self.manual.get(block.id,[])]
+        spans = self.source_spans(block)
         reading = block.source if reading is None else reading
         semantic = SpanProjection(block.source, reading, edits=audit['edits'] if audit and 'edits' in audit else None)
         projection = SpanProjection(reading, spoken)
@@ -252,6 +284,7 @@ class Analysis:
                               'delivery':span.get('delivery'),
                               'presentation_label':self.presentation_label(viewpoint,block.id,span['start'],speaker) or label,
                               'reported_turns':span.get('reported_turns',[]),
+                              **({'shared_dialogue':span['shared_dialogue']} if 'shared_dialogue' in span else {}),
                               'source':{**part,'turn':span.get('turn') or discovered.get('turn') or source_turn_id(self.document.source_sha256,[part]),
                                         'sha256':digest(block.source[span['start']:span['end']].encode())}})
         for start,end in (audit or {}).get('narration',[]):
@@ -279,6 +312,7 @@ class Analysis:
             rows.append({'start':start, 'end':end, 'speaker':speaker, 'kind':kind,
                          'evidence':[owner['source']] if owner else [], 'basis':owner['basis'] if owner else 'narration',
                          'delivery':delivery,
+                         **({'shared_dialogue':owner['shared_dialogue']} if owner and 'shared_dialogue' in owner else {}),
                          'presentation_label':owner.get('presentation_label') if owner else None,
                          'reported_turns':owner.get('reported_turns',[]) if owner else []})
         self.projected[block.id] = rows
@@ -383,9 +417,11 @@ class Analysis:
                 delivery = owner.get('delivery') if owner else None
                 kind = owner['kind'] if owner else 'narration'
                 reported = owner.get('reported_turns',[]) if owner else []
+                shared = owner.get('shared_dialogue') if owner else None
                 edge = {'kind':kind,'reported_turns':reported}
                 if (runs and runs[-1]['end'] not in stops
-                        and (runs[-1]['speaker'],runs[-1]['delivery']) == (speaker,delivery)):
+                        and (runs[-1]['speaker'],runs[-1]['delivery'],runs[-1]['shared_dialogue'])
+                            == (speaker,delivery,shared)):
                     runs[-1]['end'] = end
                     runs[-1]['evidence'].extend(owner['evidence'] if owner else [])
                     runs[-1]['reported_turns'] = list(dict.fromkeys(runs[-1]['reported_turns']+reported))
@@ -396,6 +432,7 @@ class Analysis:
                     runs.append({'start':start, 'end':end, 'speaker':speaker, 'delivery':delivery,'kind':kind,
                                  'presentation_label':owner.get('presentation_label') if owner else None,
                                  'reported_turns':reported,'entry':edge,'exit':edge,
+                                 'shared_dialogue':shared,
                                  'evidence':list(owner['evidence']) if owner else []})
             emitted = []
             for run in runs:
@@ -428,6 +465,8 @@ class Analysis:
                     cast['reported_turns'] = run['reported_turns']
                 if run['delivery']:
                     cast['delivery'] = run['delivery']
+                if run['shared_dialogue']:
+                    cast['shared_dialogue'] = run['shared_dialogue']
                 cast['occurrence'] = key([source_ids, first + run['start'], last, speaker])[:24]
                 emitted.append({**piece, 'text':spoken, 'cast':cast, 'cast_seam':len(runs) > 1,
                                 **({'reactions_after':actions} if actions else {})})
@@ -446,7 +485,9 @@ class Analysis:
         from .cast_allocator import assign
         from .cast_dossier import build
 
-        dossiers = build(self.blocks, utterances, self.discovery['block_scenes'],
+        from .shared_dialogue import voices
+
+        dossiers = build(self.blocks, list(voices(utterances)), self.discovery['block_scenes'],
                          self.discovery['quotation_fragments'],fit_sources=self.source_voice_fit)
         if self.source_voice_fit>=2:
             for role,descriptions in self.named_descriptions.items():

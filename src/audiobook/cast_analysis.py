@@ -43,9 +43,12 @@ def mode(store, policy, requested=None):
     return None
 
 
-def prepare(store, doc, policy, mode, checkpoint=None):
+def prepare(store, doc, policy, mode, checkpoint=None, rule_revision=None):
+    from .planner import RULES, SHARED_SPEECH_RULES
+
     try:
-        return enhanced_policy(store,doc,policy,checkpoint)
+        return enhanced_policy(store,doc,policy,checkpoint,
+                               shared_speech=(rule_revision or RULES) in SHARED_SPEECH_RULES)
     except Error as error:
         if mode!='auto' or not error.code.startswith(('cast_analysis_','cast_cache_','local_text_')):
             raise
@@ -279,7 +282,7 @@ class Passages:
         return messages,schema,requested,roles,source
 
 
-def enhanced_policy(store,doc,policy,checkpoint=None):
+def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False):
     """Acquire a stage-scoped runtime, checkpoint replies, then release it before synthesis."""
     from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_persona, cast_scene, embedding_setup
     from .cast_setup import active, verified_recipe, verify_cache
@@ -296,7 +299,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
     config.pop('analysis_fallback',None)
     embedding = embedding_setup.active(store)
     binding = key([REVISION,IDENTITY_REVISION,doc.json(),config,*(
-        [cast_embeddings.REVISION,embedding['identity']] if embedding else [])])
+        [cast_embeddings.REVISION,embedding['identity']] if embedding else []),
+        *(['shared_dialogue'] if shared_speech else [])])
     saved = {}
     if checkpoint and checkpoint.is_file():
         try:
@@ -327,7 +331,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
         if partial.get('profile')!=profile:
             partial = {}
         identity = partial.get('identity',{})
-        analysis = Analysis(doc,config,identity=identity)
+        analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech)
         questions = [row for row in analysis.discovery['identity_questions'] if row['id'] not in identity]
         pending = list(targets(analysis))
         ledger = partial.get('dossier',{})
@@ -360,7 +364,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
             else:
                 # The encoder stage also queries printed viewpoint clues. Its
                 # candidates are usable only after the text stage proves the link.
-                seed = Analysis(doc,config,identity={}) if identity else analysis
+                seed = Analysis(doc,config,identity={},shared_speech=shared_speech) if identity else analysis
                 receipt['retrieval'] = cast_embeddings.collect(store,seed,embedding,checkpoint)
                 save('after_cast_embedding')
         done = set(receipt['decisions'])|set(receipt['oversized'])
@@ -393,7 +397,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
                                                'evidence':row['evidence'],'observed':observed}
                         save()
                         fault('after_cast_identity')
-                    analysis = Analysis(doc,config,identity=identity)
+                    analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech)
                     pending = list(targets(analysis))
                 passages = Passages(analysis)
 

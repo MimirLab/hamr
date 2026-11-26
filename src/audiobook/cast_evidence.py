@@ -31,7 +31,7 @@ AGE_STATED = re.compile(
     r"\s+(?P<years>\d{1,3}) years old(?:(?P<death>,? when (?:she|he|they) (?:had )?died\b)"
     r"|(?=\s*(?:[,.;!?]|$|\b(?:stood|sat|waited|smiled)\b)))",re.I)
 DIRECT = {'explicit_reporting_clause', 'direct_attribution', 'first_person_viewpoint', 'self_introduction', 'manual',
-          'authored', 'tei_speech', 'epub_speech', 'docx_speech', 'html_speech'}
+          'authored', 'tei_speech', 'epub_speech', 'docx_speech', 'html_speech','shared_reporting_clause'}
 QUESTIONS = {
     'formation': (
         ('embodiment', 'social_formation'),
@@ -82,7 +82,7 @@ def literal_ranges(block):
 
 def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False,
          authored_quotations=False):
-    from .full_cast import NARRATOR, authored_ownership
+    from .full_cast import NARRATOR
 
     roles = analysis.roles
     discovery = analysis.discovery
@@ -120,10 +120,7 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
         viewpoint = (discovery['viewpoints'].get(discovery['frames_by_scene'][scene])
                      if viewpoint_evidence else None)
         original = block.source
-        authored = [dict(span,basis=span.get('basis','authored'))
-                    for span in authored_ownership(original,block.locator)]
-        spans = [*quotes.get(block.id,()),*discovery['spans'].get(block.id,()),
-                 *analysis.known_attribution(block),*authored,*analysis.manual.get(block.id,())]
+        spans = [*quotes.get(block.id,()),*analysis.source_spans(block)]
         performed = [row for row in quotes.get(block.id,()) if row['basis']=='performed_text']
         citations = []
         if authored_quotations:
@@ -149,6 +146,10 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
                 basis = 'performed_text' if quoted else owner.get('basis','authored')
                 if authored_quotations and basis=='tei_who':
                     basis = 'tei_speech'
+                if owner and (shared:=owner.get('shared_dialogue')):
+                    speech.extend({'start':left,'end':right,'speaker':member['speaker'],'basis':basis}
+                                  for member in shared['members'])
+                    continue
                 if speech and speech[-1]['end']==left and (speech[-1]['speaker'],speech[-1]['basis'])==(speaker,basis):
                     speech[-1]['end'] = right
                 else:

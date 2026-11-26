@@ -75,20 +75,32 @@ class Edition(XMLProjection):
         if node.get('aloud')=='false' or node.get('direct')=='false':
             return {'speaker':'narrator','basis':'tei_unspoken_or_indirect'}
         pointers = node.get('who','').split()
-        if len(pointers)!=1 or not pointers[0].startswith('#'):
-            return {'speaker':'narrator','basis':'tei_unresolved_who','pointers':pointers}
-        anchor = unquote(pointers[0][1:])
+        fallback = {'speaker':'narrator','basis':'tei_unresolved_who','pointers':pointers}
+        if not pointers or any(not pointer.startswith('#') for pointer in pointers):
+            return fallback
+        candidates = [self.speech_role(pointer,grouped=len(pointers)>1) for pointer in pointers]
+        if not all(candidates) or len({role['id'] for role in candidates})!=len(pointers):
+            return fallback
+        if len(candidates)>1:
+            return {**fallback,'joint_members':candidates}
+        role, = candidates
+        identity = role['id']
+        self.speakers.setdefault(identity,role)
+        return {'speaker':identity,'basis':'tei_who','pointer':pointers[0]}
+
+    def speech_role(self,pointer,*,grouped=False):
+        anchor = unquote(pointer[1:])
         matches = self.ids.get(anchor,[])
         if len(matches)!=1:
-            return {'speaker':'narrator','basis':'tei_unresolved_who','pointers':pointers}
+            return None
         target = matches[0]
         location = self.location(self.root)
         identity = 'tei:'+key([location['source_file'],location['xml_path'],anchor])[:24]
-        names = [element_text(child) for child in target.iter() if self.local(child) in ('persName','roleName')]
+        name_tags = ('persName','roleName','role') if grouped else ('persName','roleName')
+        names = [element_text(child) for child in target.iter() if self.local(child) in name_tags]
         label = next((value for value in names if value),anchor)
-        self.speakers.setdefault(identity,{'id':identity,'label':label,'aliases':list(dict.fromkeys([anchor,*names])),
-                                            'authored_id':anchor,'source_locator':self.location(target)})
-        return {'speaker':identity,'basis':'tei_who','pointer':pointers[0]}
+        return {'id':identity,'label':label,'aliases':list(dict.fromkeys([anchor,*names])),
+                'authored_id':anchor,'source_locator':self.location(target)}
 
     def note_id(self,node):
         if ident:=identifier(node):
