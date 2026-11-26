@@ -1,6 +1,7 @@
 # hamr 0.4.9.dev90
 
 - Full Cast designs original character voices. Built-in clones are selected directly for a narrator or a specific role. The cast report identifies any dialogue delivered by the narrator.
+- Full Cast can use directly reported designations and titles to design original voices when the text gives few vocal details. The cast report records the source clue and the chosen acoustics. Reporting adverbs stay with the narrator.
 - A complete quote can retain its speaker after a reporting sentence in the same paragraph. Full Cast keeps the narrator’s report and includes the continuation in the character’s evidence.
 - Plain-text books can use paired underscores for italics. Hamr reads the enclosed prose and preserves the printed source, including literal identifiers and paths.
 - Full Cast keeps the words and speaker of a repeated quotation attached to their source, including lines that begin with a quote or end in a spaced ellipsis.
@@ -31,9 +32,9 @@
 - Switching between speech profiles that use identical pinned model weights reuses the installed file and its disk space.
 - Use `hamr cast review JOB --serve` to edit a saved cast in a local browser. Filter dialogue, listen to the saved takes, and preview affected recordings before saving a revised actor assignment, brief, or speaker for a specific line.
 - With a limited voice palette, automatic casting prioritizes distinct voices for nearby dialogue. Cast inspection reports neighboring roles that share the same conditioning audio.
-- Full Cast uses explicit descriptions of a character’s voice to match them to the built-in palette. It preserves the narration and gives habitual descriptions priority over the delivery of a single line.
+- Full Cast uses explicit descriptions of a character’s voice to guide casting. It preserves the narration and gives habitual descriptions priority over the delivery of a single line.
 - Full Cast keeps one voice across supported title and name variants. The cast report retains the printed labels and the evidence for each link.
-- Full Cast carries explicit narrator descriptions of named characters into built-in casting and local actor design, with the original source passages visible in the dossier.
+- Full Cast carries explicit narrator descriptions of named characters into actor design, with the original source passages visible in the dossier.
 - Full Cast gives letters read aloud and recited verses to the supported reader, keeps the surrounding reporting words with the narrator, and records the source cue separately from the reader’s own testimony.
 - Full Cast keeps borrowed words out of character fact checks while retaining their exact source. Source-linked TEI quotations preserve both the speaking actor and the original citation.
 - Full Cast can follow a writer who reads a line back aloud. It checks the nearby writing action and retains the original performer cue when local cast analysis supplies the actor.

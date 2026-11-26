@@ -31,6 +31,9 @@ POSSESSIVE_TONE = re.compile(
 DESCRIBED_SUBJECT = re.compile(
     r'(?:the|this|that)\s+(?:(?:young|old|little|elderly)\s+)?'
     r'(?P<noun>girl|woman|lady|boy|man|gentleman)', re.I)
+TITLED_PRESENTATION = {'mr':'masculine','sir':'masculine','monsieur':'masculine',
+                       'mrs':'feminine','ms':'feminine','miss':'feminine',
+                       'lady':'feminine','madame':'feminine'}
 
 
 def source_part(blocks, part):
@@ -86,8 +89,9 @@ def recurring_traits(blocks, fragments, effective_turns):
     return evidence
 
 
-def voice_fit_evidence(blocks, fragments, owners, recurring):
+def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal=False):
     from .dialogue_analysis import visible_source
+    from .dialogue_identity import person_name
 
     evidence = defaultdict(list)
     seen = set()
@@ -120,6 +124,10 @@ def voice_fit_evidence(blocks, fragments, owners, recurring):
             noun = subject['noun'].casefold()
             value = 'feminine' if noun in ('girl','woman','lady') else 'masculine'
             add(role,'presentation',value,'reported_subject',part)
+        if titled_portrayal and (name:=person_name(label)):
+            title,_,surname = name.partition(' ')
+            if surname and (value:=TITLED_PRESENTATION.get(title.casefold().rstrip('.'))):
+                add(role,'presentation',value,'reported_title',part)
         match = REPORT_TONE.match(text,end,end+100) or POSSESSIVE_TONE.match(text,end,end+100)
         if match and text[start:match.end()]==block.source[start:match.end()]:
             add(role,'register',PITCH[match['pitch'].casefold()],'reporting_clause',{**part,'end':match.end()})
@@ -185,7 +193,8 @@ def build(blocks, units, block_scenes, fragments, *, fit_sources=False):
             if pair not in exchanges:
                 exchanges[pair] = (left,right)
     traits = recurring_traits(blocks,fragments,owners)
-    fit_evidence = voice_fit_evidence(blocks,fragments,owners,traits) if fit_sources else {}
+    fit_evidence = (voice_fit_evidence(blocks,fragments,owners,traits,titled_portrayal=fit_sources>=7)
+                    if fit_sources else {})
     results = {}
     for role,indices in positions.items():
         samples = [units[index] for index in indices]

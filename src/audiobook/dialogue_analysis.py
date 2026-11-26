@@ -12,6 +12,12 @@ SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
 CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
 NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*[,.!?;:—–]|[ \t]*$)')
 VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintly)\s*[,.;:!?…—–]*\s*$')
+REPORTING_ADVERB = re.compile(r'\s+(?:[a-z]+ly|right now|now)(?:\s+(?:[a-z]+ly|now))*$')
+REPORTING_HEAD = re.compile(
+    r'\b(?:man|woman|boy|girl|lady|gentleman|child|person|fellow|bloke|stranger|companion|friend|'
+    r'father|mother|brother|sister|son|daughter|husband|wife|servant|maid|porter|clerk|detective|'
+    r'guard|soldier|priest|officer|nurse|teacher|tutor|croupier|chaplain|innkeeper|landlord|'
+    r'waiter|speaker|voice|baroness|count|countess|duke|duchess|prince|princess)$',re.I)
 VOICE_LOCATION = re.compile(
     r"[ \t]+(?:from|through|over)\s+(?:(?!(?:and|or|but|while|as|before|after|until|when|who|that|"
     r"said|asked|replied|called)\b)[a-z]+(?:[ \t]+|(?=\.))){1,12}\.(?=[ \t]*$)")
@@ -158,6 +164,77 @@ def reporting_actor(match):
             or re.search(r'\b(?:some\s*one|somebody|anyone)\b',actor)):
         return None
     return match
+
+
+def nominal_report_end(actor):
+    from .dialogue_titles import OFFICES
+    from .performance import ROLE_DETERMINER
+
+    if (not re.match(rf'{ROLE_DETERMINER}\s+',actor)
+            or not (adverb := REPORTING_ADVERB.search(actor))):
+        return len(actor)
+    subject = actor[:adverb.start()]
+    if re.search(rf'\s{ROLE_DETERMINER}\s',subject):
+        return len(actor)
+    if REPORTING_HEAD.search(subject) or subject.split()[-1].casefold() in OFFICES:
+        return adverb.start()
+    return len(actor)
+
+
+def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, fixed, source_sha):
+    """Correct the name of an owned role without changing who owns a quotation."""
+    from .dialogue_identity import bind_names
+
+    replacements = {}
+    for role,row in list(roles.items()):
+        label,scene = row['label'],row.get('scope_scene')
+        if role in fixed or scene is None:
+            continue
+        end = nominal_report_end(label)
+        if end==len(label):
+            continue
+        name = label[:end]
+        form = name.casefold(),scene
+        target = bindings.get(form)
+        if target not in roles:
+            learned,_ = bind_names({form:name},roles,source_sha)
+            target = learned.get(form)
+            bindings.update(learned)
+        if target and target!=role:
+            replacements[role] = target,name
+    if not replacements:
+        return
+
+    shortened = {}
+    for fragment in turns.values():
+        if replacement:=replacements.get(fragment['speaker']):
+            fragment['speaker'],name = replacement
+            if part:=fragment.get('mention'):
+                block,start,end = part['block'],part['start'],part['end']
+                raw = blocks[block].source[start:end]
+                limit = nominal_report_end(raw)
+                if ' '.join(raw[:limit].split()).casefold()==name.casefold():
+                    shortened[block,start,end] = start+limit
+                    fragment['mention'] = {**part,'end':start+limit}
+                    fragment['surface_label'] = name
+        if candidates:=fragment.get('candidates'):
+            unique = {}
+            for candidate in candidates:
+                role = candidate['speaker']
+                speaker = replacements.get(role,(role,None))[0]
+                unique.setdefault(speaker,{**candidate,'speaker':speaker})
+            fragment['candidates'] = list(unique.values())
+    for owned in spans.values():
+        for span in owned:
+            if replacement:=replacements.get(span['speaker']):
+                span['speaker'],name = replacement
+                span['presentation_label'] = name
+    for mention in mentions:
+        if replacement:=replacements.get(mention['entity']):
+            location = mention['block'],mention['start'],mention['end']
+            mention.update(entity=replacement[0],end=shortened.get(location,mention['end']))
+    for role in replacements:
+        roles.pop(role)
 
 
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
@@ -721,6 +798,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         blocks = {block.id:block for block in document.blocks}
         for fragment,speaker,report in reported_continuations(scenes,reports,blocks):
             attribute(fragment,speaker,'explicit_reporting_clause',report)
+    if identity_revision>=15:
+        separate_reporting_manner(turns,roles,spans,mentions,bindings,blocks,
+                                  set(initial_roles)|replaced_roles,document.source_sha256)
     if replaced_roles:
         used_roles = {fragment['speaker'] for fragment in turns.values()}
         for role in replaced_roles-used_roles-initial_roles.keys():

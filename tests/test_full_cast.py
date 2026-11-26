@@ -344,6 +344,70 @@ def test_title_only_witness_stays_in_its_scene_and_respects_pinned_roles():
     assert any(r['id']==dawn_captain and r['voice']=='cast:hal-9000' for r in pinned['full_cast']['roles'])
 
 
+def test_full_cast_reporting_manner_stays_out_of_nominal_identity():
+    lines = [
+        '“Walk on,” said the General moodily.',
+        '“Give me a moment,” the General now said.',
+        '“Wait here,” said the General.',
+        '“I’ll take the stairs,” said the young man\nlanguidly.',
+        '“Take your time,” the young man said.',
+        '“My carriage is here,” said the Lady Kelly.',
+    ]
+    doc = Document('A meeting','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-64')
+    after = plan(doc,{'full_cast':True})
+    old,cast = (reading['full_cast']['quotation_fragments'] for reading in (before,after))
+    assert [row['parts'] for row in cast] == [row['parts'] for row in old]
+    assert [row['surface_label'] for row in cast] == [
+        'the General','the General','the General','the young man','the young man','the Lady Kelly']
+    assert len({row['speaker'] for row in cast[:3]}) == 1
+    assert cast[3]['speaker'] == cast[4]['speaker'] != cast[0]['speaker']
+    narrator = ' '.join(row['text'] for row in after['utterances'] if row['cast']['speaker']=='narrator')
+    assert all(word in narrator for word in ('moodily','now','languidly'))
+    for fragment in cast:
+        mention = fragment['mention']
+        printed = doc.blocks[int(mention['block'])].source[mention['start']:mention['end']]
+        assert printed == fragment['surface_label']
+
+
+def test_code_cast_uses_witnessed_portrayals_and_distinguishes_neighbors():
+    from audiobook.cast_reference import pending
+
+    lines = [
+        'The young woman and Mrs. Bell waited beside the dock.',
+        '“Where is the boat?” said the young woman anxiously.',
+        '“Down by the stairs,” answered Mrs. Bell.',
+        '“Then we can reach the inlet,” the young woman said.',
+        '“Take my coat,” said Mrs. Bell.',
+        '“There is very little time,” said Rowan.',
+    ]
+    doc = Document('The dock','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    reading = plan(doc,{'full_cast':True})
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-64')
+    assert not pending({'plan':old,'document':{'metadata':{}}})
+    proposals = pending({'plan':reading,'document':{'metadata':{}}})
+    names = {row['id']:row['label'] for row in reading['full_cast']['roles']}
+    assert {names[role] for role in proposals} == {'the young woman','Mrs. Bell'}
+    assert {row['profile']['placement'] for row in proposals.values()}=={'feminine'}
+    assert len({row['profile']['resonance'] for row in proposals.values()})==2
+    assert [unit['text'] for unit in reading['utterances']]==[unit['text'] for unit in old['utterances']]
+    assert {scope:part['text'] for row in proposals.values()
+            for scope,part in row['source_portrayal'].items()}=={
+                'reported_subject':'the young woman','reported_title':'Mrs. Bell'}
+    assert all(row['method']=='source_portrayal' and row['editorial_acoustics']==['resonance','gesture']
+               for row in proposals.values())
+
+
+def test_conflicting_portrayal_does_not_change_a_named_role():
+    lines = ['Mrs. Bell shook his head.', '“The boat is gone,” said Mrs. Bell.']
+    doc = Document('The dock','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    role = next(row['id'] for row in cast['roles'] if row['label']=='Mrs. Bell')
+    dossier = cast['dossiers'][role]
+    assert {row['value'] for row in dossier['voice_fit_evidence']}=={'feminine','masculine'}
+    assert 'actor_proposal' not in dossier
+
+
 def test_named_narration_feeds_both_palette_and_small_context_dossiers():
     from audiobook.cast_actor import fixed_properties, project
     from audiobook.cast_claims import accepted

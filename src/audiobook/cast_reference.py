@@ -235,16 +235,17 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
         for effective,roles in groups:
             with ExitStack() as stack:
                 engine=None
-                def synthesize(role):
+                def synthesize(role, take_seed):
                     nonlocal engine
                     if engine is None:
                         engine=stack.enter_context(engine_factory(store,effective))
                     style=designs[role]['reference_direction']
                     controls = {'cfg_scale':reference_settings[role]['cfg_scale']} if role in reference_settings else {}
-                    return engine.speech(SCRIPT,instruction=style,seed=seed,**controls)
+                    return engine.speech(SCRIPT,instruction=style,seed=take_seed,**controls)
                 for role in roles:
                     guard()
-                    takes[role]=candidate(cache[role],seed,lambda: synthesize(role))
+                    take_seed = seed+designs[role].get('reference_seed_offset',0)
+                    takes[role]=candidate(cache[role],take_seed,lambda: synthesize(role,take_seed))
         guard()
         observations={}
         roles=[role for role,(receipt,path) in takes.items() if path is not None]

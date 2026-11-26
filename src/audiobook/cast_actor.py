@@ -705,6 +705,57 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
                               'portrayal_properties':properties}} if body else {})}
 
 
+PORTRAYAL_SCOPES = {'reported_subject','reported_title','possessive_action'}
+PORTRAYAL_RESONANCES = ('rounded and warm','clear and focused','bright and forward',
+                       'light and airy','chest-centered','dry and textured')
+PORTRAYAL_GESTURES = ('connected sweep','weight the landing','lift important stresses',
+                     'compact turns','ease into emphasis')
+
+
+def complete_source_portrayals(dossiers, roles):
+    """Give source-bound roles a connected baseline when acoustic traits are sparse."""
+    profiles = {role:row['actor_proposal']['profile'] for role,row in dossiers.items()
+                if 'actor_proposal' in row}
+    counts = Counter((row.get('placement'),row.get('resonance'),row.get('gesture'))
+                     for row in profiles.values())
+    order = sorted(dossiers,key=lambda role:(-dossiers[role]['spoken_words'],role))
+    for role in order:
+        row = dossiers[role]
+        if role=='narrator' or role in profiles or roles[role].get('voice'):
+            continue
+        observations = [item for item in row.get('voice_fit_evidence',())
+                        if item['dimension']=='presentation']
+        values = {item['value'] for item in observations}
+        if len(values)!=1:
+            continue
+        placement, = values
+        witnesses = {}
+        for item in observations:
+            if item['scope'] in PORTRAYAL_SCOPES:
+                witnesses.setdefault(item['scope'],item['source'])
+        if not witnesses:
+            continue
+        neighbors = [(profiles[other['role']],other['nearby_dialogue_count'])
+                     for other in row['nearby_roles'] if other['role'] in profiles]
+
+        def fit(choice):
+            resonance,gesture = choice
+            overlap = sum(count*(2*(other.get('resonance')==resonance)+(other.get('gesture')==gesture))
+                          for other,count in neighbors)
+            return counts[placement,resonance,gesture],overlap
+
+        resonance,gesture = min(((sound,phrasing) for phrasing in PORTRAYAL_GESTURES
+                                 for sound in PORTRAYAL_RESONANCES),key=fit)
+        variant = counts[placement,resonance,gesture]
+        counts[placement,resonance,gesture] += 1
+        profile = profiles[role] = {'placement':placement,'resonance':resonance,'gesture':gesture}
+        direction = f'{placement.capitalize()} speaking voice with {resonance} resonance. {GESTURES[gesture]}'
+        row['actor_proposal'] = {'status':'proposed','method':'source_portrayal','profile':profile,
+            'input_sha256':key([role,profile,witnesses,variant]),'reference_direction':direction,
+            'source_portrayal':witnesses,'editorial_acoustics':['resonance','gesture'],
+            **({'reference_seed_offset':2*variant} if variant else {})}
+
+
 def complete(acquire, biographies, analysis, ledger, checkpoint):
     projections = {}
     for identifier,biography in biographies:

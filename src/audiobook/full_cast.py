@@ -592,6 +592,10 @@ class Analysis:
                 if proposal:=source_proposal(self.roles[role],descriptions,recurring,
                                              allow_placement=self.source_voice_fit>=6):
                     dossier['actor_proposal'] = proposal
+        if self.source_voice_fit>=7:
+            from .cast_actor import complete_source_portrayals
+
+            complete_source_portrayals(dossiers,self.roles)
         use_names = self.source_voice_fit>=4
         profiles = (palette_profiles(self.palette)
                     if use_names or any('voice_fit_evidence' in row for row in dossiers.values()) else None)
