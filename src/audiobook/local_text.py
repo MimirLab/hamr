@@ -102,6 +102,9 @@ class LocalTextRecipe:
                          '--batch-size',str(batch),'--flash-attn','off'))
             if self.device is None:
                 args.extend(('--device','none','--no-op-offload'))
+        else:
+            # Decide requests already set cache_prompt=False.
+            args.extend(('--cache-ram','0'))
         if self.draft is None:
             args.extend(('--spec-type','none'))
         else:

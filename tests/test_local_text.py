@@ -9,6 +9,18 @@ from audiobook.local_text import (
 )
 
 
+def test_decision_launch_disables_auxiliary_host_prompt_cache():
+    paths = Path('server'), Path('model')
+    cpu = LocalTextRecipe(*paths,16384)
+    draft = LocalTextRecipe(*paths,32768,device='Vulkan0',draft=Path('draft'))
+    for recipe in (cpu,draft):
+        args = recipe.argv(9876)
+        assert args[args.index('--cache-ram')+1]=='0'
+        assert args[args.index('-c')+1]==str(recipe.context)
+    encoder = LocalTextRecipe(*paths,2048,pooling='last')
+    assert '--cache-ram' not in encoder.argv(9876)
+
+
 def test_placement_requires_target_draft_and_exact_context():
     recipe = LocalTextRecipe(Path('server'),Path('target'),8192,device='Vulkan0',
                              pci_bus='0000:0a:00.0',draft=Path('draft'))
