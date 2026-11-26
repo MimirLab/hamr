@@ -592,7 +592,10 @@ def test_enhanced_reader_keeps_borrowed_words_out_of_own_evidence(source,tmp_pat
         payload = json.loads(messages[1]['content'])
         if payload.get('performed'):
             observed.append(payload.get('task','proposal'))
-            assert 'Assign the actual reader or reciter' in messages[0]['content']
+            if payload.get('task')!='identify_with_source':
+                assert 'Assign the actual reader or reciter' in messages[0]['content']
+            else:
+                assert 'Use viewpoint when that person speaks' not in messages[0]['content']
         return decide(self,messages,schema,limit)
     monkeypatch.setattr(local_text.LocalTextRuntime,'decide',inspect_reader_call)
     doc = inspect_source(source)
@@ -704,6 +707,40 @@ def test_an_unnamed_first_person_speaker_is_distinct_from_named_roles(source,tmp
     assert quoted['speaker'] is None
     reading = next(u for u in result['utterances'] if '“Yes,” I said.' in u['text'])
     assert reading['cast']['speaker']=='narrator'
+
+
+def test_source_review_separates_borrowed_words_from_the_first_person_storyteller(tmp_path):
+    from audiobook.cast_attribution import identify
+    from audiobook.full_cast import Analysis
+
+    source=tmp_path/'signal.txt'
+    source.write_text(
+        'Mira asked, “Are you ready?”\n\nJon asked, “Are you ready?”\n\n'
+        'The clock ticked twice on the landing.\n\n'
+        '“I trained in York,” she read aloud from Jon’s letter.\n\n'
+        '“On my signal,” I said.\n\nI gave them the order.\n\n“Follow me.”',encoding='utf-8')
+    analysis=Analysis(inspect_source(source),{},shared_speech=True)
+    passages=cast_analysis.Passages(analysis)
+    reading,dialogue=list(cast_analysis.targets(analysis))
+    role=next(key for key,value in analysis.roles.items() if value['label']=='Mira')
+    calls=[]
+
+    class Model:
+        def decide(self,messages,schema,limit):
+            payload=json.loads(messages[1]['content'])
+            assert payload['requested']==['q1']
+            performed=bool(payload.get('performed'))
+            calls.append(performed)
+            assert ('Use viewpoint when that person speaks' in messages[0]['content'])!=performed
+            reply=(next(slot for slot,row in payload['roles'].items() if row['name']=='Mira')
+                   if performed else 'viewpoint')
+            return {'q1':{'speaker':reply,'witness':'none'}},{}
+
+    result,audit=identify(Model(),passages,[(reading,role),(dialogue,None)],16384)
+    assert calls==[True,False]
+    assert result[reading['id']]['reviewed_speaker']==role
+    assert result[dialogue['id']]['reviewed_speaker']=='narrator'
+    assert [row['targets'] for row in audit]==[[reading['id']],[dialogue['id']]]
 
 
 def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_the_source(

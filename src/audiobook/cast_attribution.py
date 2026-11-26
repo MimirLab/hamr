@@ -217,6 +217,16 @@ def clarification_witness(passages,target):
 def identify(runtime, passages, candidates, context):
     from .local_text import ContextLimit
 
+    if any(target['scene'] in passages.viewpoint_scenes for target,_ in candidates):
+        readings = [row for row in candidates if 'spoken_form' in row[0]]
+        dialogue = [row for row in candidates if 'spoken_form' not in row[0]]
+        if readings and dialogue:
+            # A borrowed first-person text has a different source owner from
+            # the book's first-person narrator. Review the two tasks separately.
+            readers,reading_audit = identify(runtime,passages,readings,context)
+            actors,dialogue_audit = identify(runtime,passages,dialogue,context)
+            return {**readers,**actors},[*reading_audit,*dialogue_audit]
+
     batch = [target for target,_ in candidates]
     messages,initial,requested,roles,source = passages.request(batch,850,context)
     slots = {role:slot for slot,role in roles.items()}
@@ -231,7 +241,7 @@ def identify(runtime, passages, candidates, context):
     payload['witnesses'] = {slot:{identifier:{'speaker':slots[speaker],'words':words}
                              for identifier,(speaker,words,_) in options.items()}
                             for slot,options in witnesses.items()}
-    guidance = speaker_context('viewpoint' in roles,payload.get('performed'))
+    guidance = VIEWPOINT_GUIDANCE if 'viewpoint' in roles and not payload.get('performed') else ''
     prompt = [{'role':'system','content':ATTRIBUTION_REVIEW+guidance},
               {'role':'user','content':json.dumps(payload,ensure_ascii=False)}]
     shape = {slot:{'type':'object','properties':{
