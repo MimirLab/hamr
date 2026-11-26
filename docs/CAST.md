@@ -53,9 +53,9 @@ When the prose gives several characters a line together, each actor speaks the s
 
 Natural mastering calibrates the actors' ordinary speech to a shared baseline, then regulates authored quiet or forceful delivery relative to it. It handles roles with only one or two lines and reports when a role's ordinary level must be estimated. Adjustments preserve words, acting and timing; verified mixed dialogue/reporting scopes are controlled separately. The report records voice calibration, delivery gain, constraints and final decoded levels. Original recordings stay available.
 
-People answering together can start a few milliseconds apart. Natural mastering checks the combined reply with two offline speech checkers, then verifies the words in the encoded book. It uses a smaller offset or an aligned start when a staggered reading is unclear. Explicit unison stays aligned. The companion records each actor’s start and shows the shared words once.
-
 When a short narrator tag ends with an isolated burst after a long quiet gap, Hamr checks the retained speech with two offline speech checkers before adjusting the tail. The mastering report identifies the original take and the cut.
+
+When an attributed speech tag leads straight into a clearly timed action, natural mastering can tighten the pause before the action. It credits the quiet in both recordings, adjusts only inserted silence, and cites the words that establish the cue in the mastering report. Authored breaks and chapter pauses keep their timing.
 
 To remaster an existing book without generating new speech, run `hamr repair JOB --mastering natural`, then `hamr resume JOB --no-synthesis`. The previous edition remains available. `--mastering off` bypasses mastering when you want the original levels.
 

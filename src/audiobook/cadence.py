@@ -4,15 +4,64 @@ from collections import Counter
 from pathlib import Path
 import re
 
-from .core import Error, RATE, key, loadjson
+from .core import Error, RATE, digest, key, loadjson
 
 
 RULES = Path(__file__).with_name('cast_cadence.json')
+IMMEDIATE_ONSET = re.compile(
+    r'^\s*(?:at\s+(?:that|the\s+same)\s+(?:moment|instant)|without\s+warning'
+    r'|(?:a|the)\s+(?:(?:chain|rope|wire|cable)\s+snapped|(?:glass|window|pane)\s+shattered'
+    r'|(?:door|gate)\s+slammed|shot\s+rang\s+out))\b', re.I)
+DELAYED_ONSET = re.compile(
+    r'\b(?:later|eventually|at last|after|afterwards?)\b', re.I)
+PARAGRAPH_PAUSE = RATE * 350 // 1000
+IMMEDIATE_PAUSE = RATE * 285 // 1000
 
 
 def delivery(unit):
     candidate = unit.get('performance_candidate') or {}
     return unit['cast'].get('delivery') or candidate.get('recipe')
+
+
+def immediate_handoffs(job, groups):
+    """Find owned reporting tags whose next narrator beat explicitly arrives fast."""
+    from .boundaries import sentence_spans
+
+    blocks = {block['id']:block for block in job.get('document',{}).get('blocks',())}
+    for previous,tag,following in zip(groups,groups[1:],groups[2:]):
+        quote,left,right = previous[-1],tag[-1],following[0]
+        cadence = left.get('cadence',{})
+        if (cadence.get('kind') != 'paragraph' or cadence.get('target_samples') != PARAGRAPH_PAUSE
+                or left.get('authored_pause_samples') or left['pause_samples'] > PARAGRAPH_PAUSE
+                or right.get('delivery_boundary') in ('authored_lines','incomplete')):
+            continue
+        cast = left.get('cast',{})
+        incoming = right.get('cast',{})
+        outgoing = cast.get('exit',cast)
+        if (cast.get('speaker') != 'narrator' or incoming.get('speaker') != 'narrator'
+                or outgoing.get('kind') != 'reporting_clause'
+                or incoming.get('entry',incoming).get('kind') != 'narration'
+                or not set(outgoing.get('reported_turns',())).intersection(quote.get('cast',{}).get('source_turns',()))):
+            continue
+        parts = incoming.get('reading_parts')
+        if not parts:
+            continue
+        part = parts[0]
+        block = blocks.get(part['block'])
+        if not block or block.get('role') != 'body':
+            continue
+        start = part['start']
+        body = block['source'][start:part['end']]
+        if not (cue := IMMEDIATE_ONSET.match(body)):
+            continue
+        sentence = next(iter(sentence_spans(body)),None)
+        if sentence is None or DELAYED_ONSET.search(body[:sentence['end']]):
+            continue
+        witness = cue[0].lstrip()
+        end = start+cue.end()
+        yield left['id'],{'kind':'immediate_action','target_samples':IMMEDIATE_PAUSE,
+            'evidence':{'block':part['block'],'start':end-len(witness),'end':end,
+                        'sha256':digest(witness.encode())}}
 
 
 def annotate(plan):

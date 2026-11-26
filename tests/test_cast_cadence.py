@@ -125,3 +125,52 @@ def test_reporting_tag_belongs_to_its_own_turn_not_the_next_speaker():
     assert tag['cadence']['target_samples']==round(RATE*.45)
     assert reply['cadence']['kind']=='directed_reporting_clause'
     assert units['Ben whispered,']['cast']['reported_turns']==continuation['cast']['source_turns']
+
+
+@pytest.mark.parametrize(('continuation','cue'),[
+    ('The chain snapped against the stone.', 'The chain snapped'),
+    ('Without warning, the horses bolted.', 'Without warning'),
+    ('A shot rang out.', 'A shot rang out'),
+    ('The pane had shattered before he spoke.', None),
+    ('The door slammed after ten minutes of silence.', None),
+    ('If the rope snapped, we would fall.', None),
+    ('Later, the pane shattered.', None),
+    ('She pictured another accident.', None),
+])
+def test_immediate_action_refines_only_the_owned_narrator_handoff(continuation,cue):
+    from audiobook import mastering_continuity
+
+    doc=Document('The gate','text','snapshot',[
+        Block('quote','“Stay behind me,” Ben whispered.',{}),
+        Block('following',continuation,{})])
+    result=plan(doc,{'full_cast':{}})
+    job={'document':doc.json(),'plan':result}
+    units=result['utterances']
+    quote,tag,action=units
+    assert tag['cadence']['kind']=='paragraph'
+    fake_takes=[{'samples':RATE*2,'sha256':unit['id']} for unit in units]
+    levels=[{'voice_identity':unit['cast']['speaker']} for unit in units]
+    leading=240
+    trailing=1920
+    edges={unit['id']:{'leading':leading,'trailing':trailing,
+                      'strict_leading':leading,'strict_trailing':trailing} for unit in units}
+    edits=mastering_continuity.cast_boundaries(units,fake_takes,levels,edges,job=job)
+    edited=edits[tag['id']]
+    expected_target=(285 if cue else 350)*RATE//1000
+    assert edited['target_pause_samples']==expected_target
+    assert edited['pause_samples']==expected_target-leading-trailing
+    if cue:
+        assert edited['cadence_kind']=='immediate_action'
+        witness=edited['cadence_evidence']
+        assert witness['block']=='following'
+        assert continuation[witness['start']:witness['end']]==cue
+        assert witness['sha256']==digest(cue.encode())
+        from audiobook.cadence import immediate_handoffs
+
+        for protected in ({'authored_pause_samples':2400},{'pause_samples':RATE},
+                          {'cadence':{**tag['cadence'],'kind':'scene_break'}}):
+            assert not list(immediate_handoffs(job,[[quote],[{**tag,**protected}],[action]]))
+        assert not list(immediate_handoffs(job,[[{**quote,'cast':{}}],[tag],[action]]))
+    else:
+        assert edited['cadence_kind']=='paragraph'
+        assert 'cadence_evidence' not in edited

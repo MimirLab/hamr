@@ -97,7 +97,7 @@ def align_mixes(units, receipts, takes, edits):
     cast_mix.align(units, leading, edits)
 
 
-def cast_boundaries(units, receipts, levels, observations, tail_repairs=None, *, mix_delays=None):
+def cast_boundaries(units, receipts, levels, observations, tail_repairs=None, *, mix_delays=None, job=None):
     """Account for existing quiet margins once at each connected cast handoff."""
     edits = {}
     measured = {}
@@ -130,6 +130,8 @@ def cast_boundaries(units, receipts, levels, observations, tail_repairs=None, *,
     cast_mix.align(units, leading_edges, edits)
     edges = []
     groups = list(cast_mix.groups(units))
+    from .cadence import immediate_handoffs
+    handoffs = dict(immediate_handoffs(job,groups)) if job is not None else {}
     for group in groups:
         group_edges = []
         for unit in group:
@@ -150,7 +152,7 @@ def cast_boundaries(units, receipts, levels, observations, tail_repairs=None, *,
         left,right = before[-1],after[0]
         pause = left['pause_samples']
         same_chapter = (left['chapter'],left.get('chapter_id'))==(right['chapter'],right.get('chapter_id'))
-        cadence = left.get('cadence')
+        cadence = handoffs.get(left['id'],left.get('cadence'))
         if cadence is None and (not same_chapter or pause not in (960,1200,4320,7200,8400)):
             continue
         actor_change = voices[left['id']].get('voice_identity')!=voices[right['id']].get('voice_identity')
@@ -165,6 +167,8 @@ def cast_boundaries(units, receipts, levels, observations, tail_repairs=None, *,
                                                    target_pause_samples=target,existing_quiet_samples=quiet)
             if cadence:
                 edits[left['id']]['cadence_kind'] = cadence['kind']
+                if 'evidence' in cadence:
+                    edits[left['id']]['cadence_evidence'] = cadence['evidence']
     return edits
 
 
@@ -207,7 +211,8 @@ def plan(job, receipts, levels, edges, cast_edges=None, *, calibrated=False, tai
     units = job['plan']['utterances']
     edits = {}
     if cast_edges is not None:
-        edits = cast_boundaries(units, receipts, levels, cast_edges, tail_repairs, mix_delays=mix_delays)
+        edits = cast_boundaries(units, receipts, levels, cast_edges, tail_repairs,
+                               mix_delays=mix_delays,job=job if calibrated else None)
     from .mastering_cast import plan as cast_levels
     if not calibrated:
         for uid, correction in cast_levels(units, levels).items():
