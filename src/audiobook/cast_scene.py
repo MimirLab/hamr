@@ -7,8 +7,8 @@ from .cast_claims import enumeration
 from .core import Error, digest, key
 
 
-REVISION = 2
-READABLE_REVISIONS = (1, REVISION)
+REVISION = 3
+READABLE_REVISIONS = (1, 2, REVISION)
 FACETS = {'speech_behavior','embodiment','narrative_change','relationships','public_mask','wants_and_costs'}
 SCOPES = {'event','temporary_state','narrative_phase'}
 ACTIONS = {
@@ -66,7 +66,8 @@ INTERPRET = (
     'clear the affected axes. If the evidence says an earlier block or hesitation has gone, clear '
     'initiation. A new isolated action or vocal event can target the next owned turn in this scene. '
     'Choose scene for a condition during the scene, including speech affected for the rest of the '
-    'evening. Choose continuing only for an explicitly ongoing state across scenes. End that state '
+    'evening. Choose continuing for an explicitly ongoing condition across scenes or days, such '
+    'as a voice that stays hoarse for the next week. End that state '
     'when narration establishes recovery. Recovery can clear an axis without a new delivery. '
     'Do not make a scene turn rewrite the dialogue or add a stuttered word, laugh, cry or sound. '
     'A brief onset block is a pause or catch before the word. A habitual trait belongs to the actor. '
@@ -109,6 +110,8 @@ def position(analysis, part, edge='start'):
 
 
 def request(runtime, role, entries, analysis):
+    from .cast_timeline import vocal_duration
+
     catalogue = {}
     shapes = {}
     for index,(claim,witnesses) in enumerate(entries,1):
@@ -147,9 +150,13 @@ def request(runtime, role, entries, analysis):
         extent,action=value['extent'],value['action']
         if extent=='none' or not changes and not clears and action=='none':
             continue
-        part={name:part_value for name,part_value in witnesses[int(value['witness'][1:])-1].items() if name!='text'}
+        witness=witnesses[int(value['witness'][1:])-1]
+        part={name:part_value for name,part_value in witness.items() if name!='text'}
         event={'claim':claim['id'],'anchor':part,'extent':extent,'action':action,
                'changes':changes,'clears':clears}
+        if (extent in ('scene','continuing') and changes and not clears
+                and (duration:=vocal_duration(witness['text']))):
+            event.update(extent='continuing',duration=duration)
         output.append({**event,'id':key(event)[:24]})
     return output,observed
 
@@ -234,7 +241,7 @@ def projected(analysis, utterances, ledger, biographies):
     from .cast_timeline import Moment, source_time
 
     roles,unresolved=scene_events(analysis,ledger,biographies)
-    frames,transitions=source_time(analysis) if roles and ledger['revision']==REVISION else ({},[])
+    frames,transitions=source_time(analysis) if roles and ledger['revision']>=2 else ({},[])
     ordinary=Moment()
 
     def time_of(part, edge='start'):
@@ -252,12 +259,15 @@ def projected(analysis, utterances, ledger, biographies):
         if role not in roles or not cast['evidence']:
             continue
         quote=min(cast['evidence'],key=lambda part:position(analysis,part))
-        grouped[role,frames.get(quote['block'],ordinary).sequence].append((quote,cast))
+        frame=frames.get(quote['block'],ordinary)
+        grouped[role,frame.sequence].append((quote,cast,frame))
     transitions_by_role=defaultdict(list)
     for role,events in roles.items():
         for event in events:
-            sequence=frames.get(event['anchor']['block'],ordinary).sequence
-            transitions_by_role[role,sequence].append(event)
+            frame=frames.get(event['anchor']['block'],ordinary)
+            if frame.marker and (days:=event.get('duration',{}).get('days')):
+                event={**event,'ends_on_day':frame.day+days,'absolute_day':frame.absolute}
+            transitions_by_role[role,frame.sequence].append(event)
     counts=defaultdict(int)
     for (role,sequence),passages in grouped.items():
         events=sorted(transitions_by_role[role,sequence],key=lambda row:time_of(row['anchor'],'end'))
@@ -270,10 +280,11 @@ def projected(analysis, utterances, ledger, biographies):
 
 def score_sequence(role, passages, events, time_of, scope_of):
     """Carry each actor's delivery only within an ordered sequence of scenes."""
-    layers={'continuing':{},'scene':{},'turn':{}}
+    continuing={}
+    layers={'scene':{},'turn':{}}
     cursor=count=0
     current_turn=current_scene=None
-    for quote,cast in passages:
+    for quote,cast,frame in passages:
         reading=time_of(quote)
         scene=scope_of(quote)
         turn=tuple(cast['source_turns']) or (cast['occurrence'],)
@@ -289,16 +300,29 @@ def score_sequence(role, passages, events, time_of, scope_of):
             # Even when the next recorded turn is in a later scene, an explicit
             # recovery must clear its active axes. It never supplies a new effect.
             for axis in event['clears']:
+                continuing.pop(axis,None)
                 for layer in layers.values():
                     layer.pop(axis,None)
-            if applies:
-                layer=layers[event['extent']]
-                layer.update({axis:event for axis in event['changes']})
-                if event['action']!='none' and source_scene==scene:
-                    layers['turn']['action']=event
+            if event['extent']=='continuing':
+                for axis in event['changes']:
+                    if 'ends_on_day' in event:
+                        continuing.setdefault(axis,[]).append(event)
+                    else:
+                        continuing[axis]=[event]
+            elif applies:
+                layers[event['extent']].update({axis:event for axis in event['changes']})
+            if event['action']!='none' and source_scene==scene:
+                layers['turn']['action']=event
         current_scene=scene
         current_turn=turn
-        values={axis:event for layer in layers.values() for axis,event in layer.items()}
+        # A finite interval can overlay a longer condition. Falling out of the
+        # interval reveals the prior delivery unless a witness cleared it.
+        for history in continuing.values():
+            history[:]=[event for event in history if 'ends_on_day' not in event
+                        or frame.absolute!=event['absolute_day'] or frame.day<event['ends_on_day']]
+        values={axis:history[-1] for axis,history in continuing.items() if history}
+        for layer in layers.values():
+            values.update(layer)
         if not values:
             continue
         priorities=sorted((event for axis,event in values.items() if axis!='action'),

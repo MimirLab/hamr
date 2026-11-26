@@ -2,7 +2,7 @@
 from copy import deepcopy
 import json
 
-from audiobook import cast_scene, full_cast, performance
+from audiobook import cast_scene, cast_timeline, full_cast, performance
 from audiobook.core import digest, key
 from audiobook.intake import inspect_source
 from audiobook.planner import plan
@@ -121,6 +121,57 @@ def test_countdown_to_the_same_event_keeps_known_continuing_state(tmp_path):
     })
     cast_scene.projected(analysis,result['utterances'],ledger,biographies)
     assert heard_changes(result['utterances'],mira)==[{'texture':'hoarse_voice'}]*3+[{}]
+
+
+def test_source_duration_corrects_a_scene_local_model_reading(tmp_path):
+    onset='For the next several days she stumbled at the beginning of her sentences, whenever she spoke.'
+    recovered='By summer Mira’s jaw had healed and her measured speech was unbroken again.'
+    _,analysis,result,mira=setup_scene(tmp_path,
+        f'# On the night of the accident\n\n{onset}\n\n“Keep well,” Mira said.\n\n'
+        '# Three days before the accident\n\n“Keep well,” Mira said.\n\n'
+        '# Back on the night of the accident\n\n“Keep well,” Mira said.\n\n'
+        f'# The next summer\n\n{recovered}\n\n“Keep well,” Mira said.\n')
+    ledger,biographies=simulate(analysis,mira,[
+        claim(analysis,onset,'onset'),claim(analysis,recovered,'recovery'),
+    ],{onset:change('scene',changes=['blocked_start']),
+         recovered:change('scene',clears=['initiation'])})
+    cast_scene.projected(analysis,result['utterances'],ledger,biographies)
+    assert heard_changes(result['utterances'],mira)==[
+        {'initiation':'blocked_start'},{},{'initiation':'blocked_start'},{}]
+    onset_event=next(row for group in ledger['roles'][mira].values()
+                     for row in group['events'] if row['claim']=='onset')
+    assert onset_event['extent']=='continuing'
+    assert onset_event['duration']==cast_timeline.vocal_duration(onset)
+
+
+def test_a_finite_vocal_interval_reveals_the_earlier_direction_when_it_expires(tmp_path):
+    hoarse='Mira’s voice was hoarse after the operation.'
+    strained='Mira’s voice stayed strained for the next four days.'
+    _,analysis,result,mira=setup_scene(tmp_path,
+        f'# 1892-10-03\n\n{hoarse}\n\n“Keep well,” Mira said.\n\n'
+        f'# 1892-10-04\n\n{strained}\n\n“Keep well,” Mira said.\n\n'
+        '# 1892-10-08\n\n“Keep well,” Mira said.\n\n'
+        '# 1892-10-06\n\n“Keep well,” Mira said.\n')
+    ledger,biographies=simulate(analysis,mira,[
+        claim(analysis,hoarse,'operation'),claim(analysis,strained,'strain'),
+    ],{hoarse:change('continuing',changes=['hoarse_voice']),
+         strained:change('scene',changes=['strained_voice'])})
+    cast_scene.projected(analysis,result['utterances'],ledger,biographies)
+    assert heard_changes(result['utterances'],mira)==[
+        {'texture':'hoarse_voice'},{'texture':'strained_voice'},
+        {'texture':'hoarse_voice'},{'texture':'strained_voice'}]
+
+
+def test_a_duration_elsewhere_in_a_witness_does_not_prolong_the_delivery():
+    for witness in (
+        'For the next several days she worked in the library and once stammered.',
+        'For the next four days she would travel. Her voice was hoarse.',
+        'For the next four days she stammered only once.',
+        'Mira remembered she was hoarse for the next four days.',
+        'Mira’s throat was hoarse for the rest of the evening.',
+        'Mira’s voice was never hoarse for the next four days.',
+    ):
+        assert cast_timeline.vocal_duration(witness) is None
 
 
 def test_same_words_same_actor_scoped_direction_and_explicit_recovery(tmp_path,monkeypatch):

@@ -26,6 +26,21 @@ AGO = re.compile(
     r'(?:earlier|before(?: .+)?|ago)',re.I)
 FLASHBACK = re.compile(r'flashback(?:\s*[:—–]\s*(?P<caption>.+))?',re.I)
 PRESENT = re.compile(r'(?:back (?:in|to)|return to) (?:the )?(?:present|now)',re.I)
+FORWARD_DURATION = (
+    rf'for the (?:next|following) (?P<count>\d{{1,6}}|{"|".join(NUMBERS)}|several|many|a few) '
+    r'(?P<unit>days?|weeks?|months?|years?)\b'
+)
+# In a fallback rule the duration must govern the spoken condition itself.
+# A duration of work, travel, or an earlier memory is not a vocal direction.
+SPEAKER = r"(?:she|he|they|(?-i:[A-Z][\w’'-]*)(?:\s+(?-i:[A-Z][\w’'-]*))*)"
+CONDITION = (
+    rf"(?:{SPEAKER}\s+(?:stammered|stuttered|could (?:barely|hardly) speak|"
+    r'stumbled at the (?:start|beginning) of (?:her|his|their) (?:words|sentences))|'
+    rf"(?:(?:her|his|their)|{SPEAKER}(?:’s|'s)) (?:voice|speech|throat) "
+    r'(?:was|stayed|remained|grew|sounded) (?:hoarse|strained|unsteady|shaky|breathless|faint))\b'
+)
+FRONTED_DURATION = re.compile(rf'^\s*{FORWARD_DURATION},?\s+{CONDITION}',re.I)
+TRAILING_DURATION = re.compile(rf'^\s*{CONDITION}\s+{FORWARD_DURATION}',re.I)
 
 
 @dataclass(frozen=True)
@@ -35,6 +50,7 @@ class Moment:
     sequence: str = ''
     day: int = 0
     marker: str = ''
+    absolute: bool = False
 
 
 def calendar_day(title):
@@ -51,6 +67,22 @@ def calendar_day(title):
 
 def event_name(match):
     return match['event'].casefold().removeprefix('the ')
+
+
+def vocal_duration(witness):
+    """Return an explicit forward vocal interval, with days where exact."""
+    for clause in re.split(r'(?<=[.!?;])\s+', witness):
+        found = FRONTED_DURATION.match(clause) or TRAILING_DURATION.match(clause)
+        if not found or re.match(r'\s+(?:only )?once\b',clause[found.end():],re.I):
+            continue
+        count,unit = found['count'].casefold(),found['unit'].casefold()
+        length = int(count) if count.isdecimal() else NUMBERS.get(count)
+        if length == 0 or unit.startswith('day') and length == 1:
+            continue
+        multiplier = 7 if unit.startswith('week') else 1
+        days = length*multiplier if length and unit.startswith(('day','week')) else None
+        return {'sha256':digest(found[0].strip().encode()),'days':days}
+    return None
 
 
 def source_time(analysis):
@@ -76,11 +108,11 @@ def source_time(analysis):
                 kind = 'calendar_day'
                 if flash:
                     suspended.append((previous_heading,active))
-                active = Moment(day=day,marker=block.id)
+                active = Moment(day=day,marker=block.id,absolute=True)
             elif suspended and PRESENT.fullmatch(label):
                 kind = 'return'
                 _,parent = suspended[0]
-                active = Moment(parent.sequence,parent.day,block.id)
+                active = Moment(parent.sequence,parent.day,block.id,parent.absolute)
                 suspended.clear()
             elif heading and suspended and label.startswith('back ') and (
                 match:=next((index for index in range(len(suspended)-1,-1,-1)
@@ -88,12 +120,13 @@ def source_time(analysis):
             ) is not None:
                 kind = 'return'
                 _,parent = suspended[match]
-                active = Moment(parent.sequence,parent.day,block.id)
+                active = Moment(parent.sequence,parent.day,block.id,parent.absolute)
                 del suspended[match:]
             elif heading and (named:=EVENT_DAY.fullmatch(label)):
                 kind = 'named_time'
-                base = dates_by_event.setdefault(event_name(named),Moment(active.sequence,active.day,block.id))
-                active = Moment(base.sequence,base.day,block.id)
+                base = dates_by_event.setdefault(event_name(named),
+                    Moment(active.sequence,active.day,block.id,active.absolute))
+                active = Moment(base.sequence,base.day,block.id,base.absolute)
                 reference = base.marker
             elif heading and (relative:=RELATIVE_DAY.fullmatch(label)):
                 kind = 'relative_day'
@@ -106,7 +139,7 @@ def source_time(analysis):
                 day = base.day + (days if relative['relation']=='after' else -days)
                 if base.sequence!=active.sequence or day<active.day:
                     suspended.append((previous_heading,active))
-                active = Moment(base.sequence,day,block.id)
+                active = Moment(base.sequence,day,block.id,base.absolute)
                 reference = base.marker
             elif (flash if heading else label=='flashback') or (
                 AGO.fullmatch(label) and (heading or len(label.split())<=4)
