@@ -295,7 +295,7 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
                                  'claims':[next(iter(payload['accepted_claims']))]}]},{}
         if 'durable_facts' in payload:
             assert not payload['durable_facts'] and not payload['portrayal']
-            assert payload['pronunciation']==cast_actor.EDITORIAL_ACCENT
+            assert payload['pronunciation_fixed']
             return ({field:values[0] for field,values in cast_actor.OPTIONS.items()} | {
                 'character_sound':'Keep a quiet chest resonance.',
                 'signature':'Let the last stressed vowel settle firmly.'}),{}

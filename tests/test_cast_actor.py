@@ -52,7 +52,8 @@ def test_durable_pronunciation_survives_recovery_and_cannot_change_in_acoustic_p
         cast_actor.complete(lambda:model,[('bea',biography)],analysis,ledger,interrupt)
     assert len(model.calls)==2
     cast_actor.complete(lambda:model,[('bea',biography)],analysis,ledger,lambda point:None)
-    assert len(model.calls)==3 and model.calls[-1]['pronunciation']=='Light Polish influence in English'
+    assert len(model.calls)==3 and model.calls[-1]['pronunciation_fixed']
+    assert 'Light Polish influence in English' not in json.dumps(model.calls[-1])
     proposal = cast_actor.inspect(role,biography,ledger)
     assert proposal['profile']['accent_claims']==['origin']
     assert proposal['profile']['accent_authority']=='speech_history'
@@ -116,3 +117,14 @@ def test_acoustic_writer_retries_if_it_repeats_the_accent():
     assert len(model.calls)==2
     assert profile['accent']==accent['accent']
     assert 'Polish' not in profile['character_sound']
+
+
+def test_repeated_accent_echo_replaces_only_the_contradictory_field():
+    role,biography = character()
+    projection,_ = cast_actor.project(role,biography)
+    accent = {'accent':'Polish-influenced English','accent_authority':'speech_history',
+              'accent_claims':['origin']}
+    raw = acoustic_reply() | {'character_sound':'Use a gentle Polish lilt.'}
+    profile,observation = cast_actor.request(Model([raw,raw]),projection,accent=accent)
+    assert profile['accent']==accent['accent'] and profile['signature']==raw['signature']
+    assert observation['acoustic_fallback_fields']==['character_sound']

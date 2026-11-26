@@ -85,6 +85,8 @@ GENERAL_ENGLISH = {'general','general english','natural general english','a natu
                    EDITORIAL_ACCENT.rstrip('.').casefold()}
 ACCENT_DESCRIPTION = {'a','an','clear','english','fluent','general','light','natural','native','neutral',
                       'pronounce','slight','speak','standard','strong','subtle','use','with'}
+ACOUSTIC_FALLBACK = {'character_sound':'Keep the tone connected throughout each phrase.',
+                     'signature':'Let the ends of phrases settle naturally.'}
 
 
 def pronunciation_facts(durable):
@@ -105,11 +107,15 @@ def contains_phrase(text, phrase):
     return bool(re.search(r'(?<!\w)'+re.escape(phrase)+r'(?!\w)',text))
 
 
-def repeats_pronunciation(reply, accent):
-    directions = ' '.join([reply['character_sound'],reply['signature']]).casefold()
+def repeated_pronunciation(reply, accent):
     names = {word.casefold() for word in re.findall(r'[^\W\d_]+',accent)
              if word[0].isupper()} - ACCENT_DESCRIPTION
-    return LANGUAGE.search(directions) or any(contains_phrase(directions,word) for word in names)
+    echoed = []
+    for field in ACOUSTIC_FALLBACK:
+        text = reply[field].casefold()
+        if LANGUAGE.search(text) or any(contains_phrase(text,word) for word in names):
+            echoed.append(field)
+    return echoed
 
 
 def project(role, biography, revision=REVISION):
@@ -244,7 +250,7 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
     fields.update(character_sound={'type':'string'},signature={'type':'string'})
     schema = {'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
     state = {'character':projection['character'],'edition_direction':projection['edition_direction'],
-             'pronunciation':accent['accent'],
+             'pronunciation_fixed':True,
              'identity':projection['identity'][:1 if compact else 3],
              'durable_facts':{slot:durable[identifier] for slot,identifier in slots.items()},
              'portrayal':[{name:item[name] for name in ('topic','text')}
@@ -267,8 +273,11 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
                     any(reply[name] not in field['enum'] for name,field in fields.items() if 'enum' in field)):
                 raise Error('local_text_reply','A casting reply changed a fixed acoustic property.')
             profile = validate({**reply,**accent},projection)
-            if repeats_pronunciation(profile,accent['accent']):
-                raise Error('local_text_reply','A casting reply repeated pronunciation in its acoustic directions.')
+            if echoed := repeated_pronunciation(profile,accent['accent']):
+                if not attempt:
+                    continue
+                profile.update((field,ACOUSTIC_FALLBACK[field]) for field in echoed)
+                observed = {**observed,'acoustic_fallback_fields':echoed}
             return profile,observed
         except Error as error:
             if error.code!='local_text_reply' or attempt:
