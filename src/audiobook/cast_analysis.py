@@ -2,6 +2,7 @@
 from bisect import bisect_right
 from contextlib import contextmanager, ExitStack
 import json
+import os
 
 from .cast_attribution import ATTRIBUTION_GUIDANCE, family_report, identify
 from .core import Error, digest, fault, key, loadjson, writejson
@@ -26,6 +27,52 @@ PERFORMED_GUIDANCE = (
     ' The performed targets are audibly read or recited. Assign the actual reader or reciter. '
     'The author, a person named in the reading, and the person quoted in it may be different people.'
 )
+
+PROGRESS_PHASES = {
+    'source_retrieval': 'Finding character evidence',
+    'identity': 'Checking character identities',
+    'proposals': 'Proposing speakers',
+    'verification': 'Checking speakers against the source',
+    'dossiers': 'Building character dossiers',
+    'biographies': 'Writing character biographies',
+    'voices': 'Designing character voices',
+    'scenes': 'Planning scene delivery',
+}
+
+
+def saved_progress(path, source_sha256):
+    """Read the latest committed analysis from the exact source, without a model."""
+    initial = {'phase':'starting','label':'Preparing Full Cast'}
+    if path.is_symlink():
+        return initial
+    try:
+        with path.open() as stream:
+            saved = json.load(stream)
+            recorded_at = os.fstat(stream.fileno()).st_mtime
+        receipt = saved['receipt']
+        if receipt['source_sha256']!=source_sha256 or saved['sha256']!=key(receipt):
+            return initial
+        recorded = saved.get('progress',{})
+        phase = recorded.get('phase')
+        proposals = len(receipt.get('proposals',receipt.get('decisions',{})))
+        reviews = len(receipt.get('decisions',{})) if 'proposals' in receipt else 0
+        dossiers = sum(bool(row.get('completed')) for row in receipt.get('dossier',{}).get('packets',{}).values())
+        progress = {'speaker_proposals':proposals,'speaker_reviews':reviews,'dossier_packets':dossiers,
+                    'deferred_passages':len(receipt.get('oversized',())),'saved_at':recorded_at}
+        if saved.get('complete'):
+            return {**progress,'phase':'complete','label':'Full Cast analysis saved'}
+        if phase not in PROGRESS_PHASES:
+            return {**progress,'phase':'saved','label':'Full Cast checkpoint saved'}
+        progress.update(phase=phase,label=PROGRESS_PHASES[phase])
+        total = recorded.get('total')
+        if type(total) is int and total>=0:
+            completed = {'identity':len(receipt.get('identity',{})), 'proposals':proposals+progress['deferred_passages'],
+                         'verification':reviews,'dossiers':dossiers}.get(phase)
+            if completed is not None and completed<=total:
+                progress.update(completed=completed,total=total)
+        return progress
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
+        return initial
 
 
 def weak_context(fragment):
@@ -338,23 +385,31 @@ def dossier_packets(analysis, receipt):
                    role_evidence_revision=receipt.get('role_evidence_revision',0))
 
 
-def complete_dossiers(acquire, analysis, packets, receipt, save):
+def complete_dossiers(acquire, analysis, packets, receipt, save, *, progress=None):
     from . import cast_actor, cast_claims, cast_persona, cast_scene
 
     ledger,actors,scenes = (receipt[name] for name in ('dossier','actors','scenes'))
+    if progress:
+        progress('dossiers',len(packets))
     for packet in packets:
         if not ledger['packets'].get(packet['id'],{}).get('completed'):
             cast_claims.complete(acquire,packet,ledger,save)
     evidence = cast_claims.accepted(packets,ledger)
     if not ledger.get('complete') and any(row['claims'] for row in evidence.values()):
+        if progress:
+            progress('biographies')
         labels = {role:row['label'] for role,row in analysis.roles.items()}
         cast_persona.complete(acquire,evidence,labels,ledger,save)
     ledger['complete'] = True
     biographies = list(cast_persona.biographies(evidence,ledger))
     if actors.get('revision')==cast_actor.REVISION and not actors.get('complete'):
+        if progress:
+            progress('voices')
         cast_actor.complete(acquire,biographies,analysis,actors,save)
         actors['complete'] = True
     if scenes.get('revision')==cast_scene.REVISION and not scenes.get('complete'):
+        if progress:
+            progress('scenes')
         cast_scene.complete(acquire,biographies,analysis,scenes,save)
         scenes['complete'] = True
 
@@ -440,18 +495,24 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
             receipt['attribution_runs'] = partial.get('attribution_runs',[])
         if evidence_revision:
             receipt['role_evidence_revision'] = evidence_revision
+        progress_state = {}
 
         def save(stage=None, complete=False):
             if checkpoint:
                 writejson(checkpoint,{'binding':binding,'complete':complete,
-                                      'sha256':key(receipt),'receipt':receipt})
+                                      'sha256':key(receipt),'receipt':receipt,'progress':progress_state})
             if stage:
                 fault(stage)
+
+        def progress(phase,total=None):
+            progress_state.update(phase=phase,total=total)
+            save()
 
         if embedding and current:
             if 'retrieval' in partial:
                 receipt['retrieval'] = partial['retrieval']
             else:
+                progress('source_retrieval')
                 # The encoder stage also queries printed viewpoint clues. Its
                 # candidates are usable only after the text stage proves the link.
                 seed = (Analysis(doc,config,identity={},shared_speech=shared_speech,identity_revision=identity_revision)
@@ -482,7 +543,6 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                 return runtime
 
             if questions or any(row['id'] not in done for row in pending):
-                acquire()
                 if questions:
                     # An incomplete checkpoint from before identity review
                     # may contain answers against a different role roster.
@@ -492,6 +552,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                     if source_identification:
                         receipt.update(proposals={},attribution_runs=[])
                     done.clear()
+                    progress('identity',len(questions)+len(identity))
+                    acquire()
                     for row in questions:
                         try:
                             link,observed = read_question(runtime,row)
@@ -504,6 +566,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                     analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech,
                                         identity_revision=identity_revision)
                     pending = list(targets(analysis))
+                progress('proposals',len(pending))
+                acquire()
                 passages = Passages(analysis)
 
                 def propose(batch,padding):
@@ -575,6 +639,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                 candidates = [(target,proposals[target['id']]['speaker'])
                               for target in pending if target['id'] in proposals]
                 if any(target['id'] not in receipt['decisions'] for target,_ in candidates):
+                    progress('verification',len(candidates))
                     passages = Passages(analysis)
                     for start in range(0,len(candidates),6):
                         batch = [(target,speaker) for target,speaker in candidates[start:start+6]
@@ -597,7 +662,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
 
             if not actors.get('complete') or not scenes.get('complete'):
                 apply(analysis,{**receipt,'sha256':key(receipt)})
-                complete_dossiers(acquire,analysis,list(dossier_packets(analysis,receipt)),receipt,save)
+                complete_dossiers(acquire,analysis,list(dossier_packets(analysis,receipt)),receipt,save,progress=progress)
         save(complete=True)
         fault('after_cast_analysis')
     return {**policy,'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}}

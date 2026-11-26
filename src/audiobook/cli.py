@@ -38,10 +38,20 @@ def emit(value,json_mode=False):
     if isinstance(value,dict) and 'job' in value:
         error=value.get('error') or {}
         status=value['status']
+        cast_progress=value.get('cast_progress')
+        if status=='queued' and cast_progress:
+            status='Full Cast preparation'
         if status=='needs_review':
             status={'speech_qa_pending':'Speech check pending', 'speech_qa_review':'Listening review needed',
                     'listening_review':'Listening review needed', 'source_review':'Source review needed'}.get(error.get('code'),'Needs review')
         print(f'{value["job"]} · {status} · {value.get("title","")}')
+        if cast_progress and cast_progress['phase']!='starting':
+            label=cast_progress['label']
+            if 'total' in cast_progress:
+                label+=f' · {cast_progress["completed"]:,} of {cast_progress["total"]:,} saved'
+            elif cast_progress['phase']=='saved':
+                label+=f' · {cast_progress["speaker_proposals"]:,} proposals · {cast_progress["speaker_reviews"]:,} speaker checks'
+            print(label)
         if value.get('output'): print(Path(value['output']) / 'book.m4b')
         if (checks:=value.get('mastering_checks')) and checks['unresolved_delivery_regions']:
             print(f'Hamr kept the model\'s volume changes in {checks["unresolved_passages"]} passage(s) because timing or loudness was uncertain.')

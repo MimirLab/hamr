@@ -367,7 +367,7 @@ def test_automatic_mode_reports_fallback_and_explicit_mode_requires_runtime(sour
     assert not local_model
 
 
-def test_queue_resumes_committed_analysis_without_loading_the_model_again(source,tmp_path,local_model,monkeypatch):
+def test_queue_resumes_committed_analysis_without_loading_the_model_again(source,tmp_path,local_model,monkeypatch,capsys):
     store = Store(tmp_path/'store')
 
     def interrupt(point):
@@ -381,6 +381,15 @@ def test_queue_resumes_committed_analysis_without_loading_the_model_again(source
     assert job['intake']['state']=='pending' and job['plan']['utterances']==[]
     assert local_model[-1]=='closed'
     monkeypatch.setattr(cast_setup,'verified_recipe',lambda store:pytest.fail('The batch was already saved.'))
+    assert cli.main(['--home',str(store.root),'status',job['id'],'--json'])==0
+    status = json.loads(capsys.readouterr().out)
+    assert status['status']=='queued'
+    assert status['cast_progress']['phase']=='complete'
+    assert status['cast_progress']['speaker_reviews']==2
+    assert cli.main(['--home',str(store.root),'status',job['id']])==0
+    printed = capsys.readouterr().out
+    assert 'Full Cast preparation' in printed and 'Full Cast analysis saved' in printed
+    assert store.get(job['id'])==job
     result = jobs.finish_intake(store,job['id'])
     job = store.get(job['id'])
     assert result['status']=='queued' and actor_rows(job['plan'],'“Yes.”')==['Mira','Jon']
@@ -439,6 +448,15 @@ def test_resume_keeps_context_windows_when_a_batch_was_split(source,tmp_path,loc
     saved = loadjson(identification)['receipt']
     assert len(saved['proposals'])==20 and len(saved['decisions'])==6
     assert not saved['dossier']['packets']
+    stage = cast_analysis.saved_progress(identification,doc.source_sha256)
+    assert (stage['phase'],stage['completed'],stage['total'])==('verification',6,20)
+    legacy = tmp_path/'previous-build.json'
+    writejson(legacy,{k:v for k,v in loadjson(identification).items() if k!='progress'})
+    older = cast_analysis.saved_progress(legacy,doc.source_sha256)
+    assert older['phase']=='saved'
+    assert (older['speaker_proposals'],older['speaker_reviews'])==(20,6)
+    assert 'total' not in older
+    assert cast_analysis.saved_progress(legacy,'separate edition')['phase']=='starting'
 
     def no_new_proposals(self,messages,schema,limit):
         payload = json.loads(messages[1]['content'])

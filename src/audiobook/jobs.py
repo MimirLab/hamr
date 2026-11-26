@@ -487,6 +487,9 @@ def summary(store,j):
                 result['mastering_checks']['preview']=command(store.root,'preview',j['id'],'--utterance',unresolved[0]['utterance'])
     if intake:=j.get('intake'):
         result['intake'] = {'state':intake['state'],'route':j['source_selection']['route']}
+        if intake['state']=='pending' and intake.get('cast_analysis'):
+            from .cast_analysis import saved_progress
+            result['cast_progress'] = saved_progress(store.path(j)/'cast-analysis.json',j['document']['source_sha256'])
     if refresh:=j.get('cast_dossier_refresh'):
         result['cast_dossier_refresh'] = {**refresh,'resume':resume_command}
     if delivery:=performance.status(j):
