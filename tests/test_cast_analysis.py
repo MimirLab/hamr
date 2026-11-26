@@ -580,12 +580,21 @@ def test_speaker_resolution_preserves_a_printed_whisper(source,tmp_path,local_mo
     assert 'performance_candidate' not in tag
 
 
-def test_enhanced_reader_keeps_borrowed_words_out_of_own_evidence(source,tmp_path,local_model):
+def test_enhanced_reader_keeps_borrowed_words_out_of_own_evidence(source,tmp_path,local_model,monkeypatch):
     from audiobook.cast_evidence import scan
     from audiobook.full_cast import Analysis
 
     original = source.read_text(encoding='utf-8')
     source.write_text(original.replace('“Yes.”','“I trained in York,” she read aloud.',1),encoding='utf-8')
+    observed = []
+    decide = local_text.LocalTextRuntime.decide
+    def inspect_reader_call(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        if payload.get('performed'):
+            observed.append(payload.get('task','proposal'))
+            assert 'Assign the actual reader or reciter' in messages[0]['content']
+        return decide(self,messages,schema,limit)
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',inspect_reader_call)
     doc = inspect_source(source)
     policy = cast_analysis.enhanced_policy(Store(tmp_path/'store'),doc,{'full_cast':{}})
     result = plan(doc,policy)
@@ -596,6 +605,7 @@ def test_enhanced_reader_keeps_borrowed_words_out_of_own_evidence(source,tmp_pat
     assert tag['cast']['speaker']=='narrator'
     request = next(call for call in local_model if isinstance(call,dict) and 'performed' in call)
     assert request['performed']==['q1']
+    assert observed==['proposal','identify_with_source']
     analysis = Analysis(doc,policy['full_cast'])
     fragment = next(row for row in analysis.discovery['quotation_fragments'] if 'spoken_form' in row)
     assert fragment['basis']=='performed_text'
@@ -672,13 +682,23 @@ def test_speaker_repair_refreshes_changed_dossiers_without_rerunning_attribution
                         for row in rows)
 
 
-def test_an_unnamed_first_person_speaker_is_distinct_from_named_roles(source,tmp_path,local_model):
+def test_an_unnamed_first_person_speaker_is_distinct_from_named_roles(source,tmp_path,local_model,monkeypatch):
     text = source.read_text(encoding='utf-8').replace('“Yes.”','“Yes,” I said.',1)
     source.write_text(text,encoding='utf-8')
     doc = inspect_source(source)
+    observed = []
+    decide = local_text.LocalTextRuntime.decide
+    def inspect_viewpoint_call(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        if 'viewpoint' in payload.get('roles',{}):
+            observed.append(payload.get('task','proposal'))
+            assert 'Use viewpoint when that person speaks' in messages[0]['content']
+        return decide(self,messages,schema,limit)
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',inspect_viewpoint_call)
     result = plan(doc,cast_analysis.enhanced_policy(Store(tmp_path/'store'),doc,{'full_cast':{}}))
     prompt = local_model[1]
     assert 'viewpoint' in prompt['fixed'].values()
+    assert observed==['proposal','identify_with_source']
     assert len(prompt['requested'])==1
     quoted = next(row for row in result['full_cast']['quotation_fragments'] if row.get('first_person_report'))
     assert quoted['speaker'] is None
