@@ -126,7 +126,7 @@ def test_plain_mode_and_unsupported_backend_keep_narration(tmp_path):
     assert primary['performance']['cast_reactions']=={'planned':1,'active':0}
 
 
-@pytest.mark.parametrize('observation', ['[laughing]','Heh heh heh.','Mm-hmm.','Ha, ha.'])
+@pytest.mark.parametrize('observation', ['[laughing]','Heh heh heh.','Mm-hmm.','Ha, ha.','hahahaha'])
 def test_vocalization_readings_do_not_license_extra_words(observation):
     event={'reaction':{'kind':'laugh'}}
     assert performance.lexical_observation(event,observation)==''
@@ -189,3 +189,96 @@ def test_reaction_cache_resume_export_and_retake_keep_the_spoken_pcm(tmp_path,mo
     assert [(old,new) for uid,old in before['clips'].items()
             if (new:=after['clips'][uid])!=old]==[(key,after['clips'][reaction['id']])]
     assert calls[-1]==('(laugh)',effective_voice(job,reaction)['reference_sha256'],43)
+
+
+@pytest.mark.parametrize('outcome', ['recovered','omitted','uncertain'])
+def test_pipeline_recovers_real_word_disagreement_without_replacing_source_speech(tmp_path,monkeypatch,outcome):
+    import numpy as np
+
+    from audiobook import pipeline
+    from audiobook.backend import validate_pcm
+    from audiobook.core import RATE
+
+    source,_=book(tmp_path,'txt',OPENING,'Mira gave him a dry laugh and Jon chuckled.','The lamp went out.')
+    store=Store(tmp_path/'state')
+    writejson(store.root/'settings.json',backend())
+    job=store.get(jobs.create(store,source,voice='cast:james-burke',output=tmp_path,
+                             policy={'full_cast':{}})['job'])
+    mira,jon=[u for u in job['plan']['utterances'] if u.get('reaction')]
+    spoken={u['id']:jobs.clip_key(u,job) for u in job['plan']['utterances'] if not u.get('reaction')}
+    original_ending={field:jon[field] for field in ('cadence','pause_samples','authored_pause_samples') if field in jon}
+    calls=[]
+    class Engine:
+        def __init__(self,*args):pass
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def speech(self,text,voice,seed=42,**kwargs):
+            calls.append((text,voice['reference_sha256'],seed))
+            data=(np.sin(np.arange(RATE*2)*(301+seed)*2*np.pi/RATE)*10000).astype('<i2').tobytes()
+            return validate_pcm(data,text)
+
+    def observer_identity(python,model,*args):
+        return {'model_files':{'model.bin':str(model)}}
+
+    def observe(store,job,utterances,python,model):
+        rows=[]
+        for unit in utterances:
+            take=jobs.valid_clip(store,jobs.clip_key(unit,job))
+            text=unit['text']
+            if unit.get('reaction'):
+                seed=unit.get('seed',42)
+                bad=unit['cast']['label']=='Jon' and seed<45 and (outcome!='recovered' or seed==42)
+                if bad:
+                    text='Dang, my Froben.' if model.name=='primary' else (
+                        'Dang my frobin.' if outcome!='uncertain' else 'Who is that?')
+                else:
+                    text='hahahaha' if model.name=='primary' else 'Ha ha.'
+            rows.append({'utterance':unit['id'],'text':text,'segments':[], 'timing_kind':'unavailable',
+                         'audio_seconds':take['seconds'],'audio_samples':take['samples'],'pcm_sha256':take['sha256']})
+        return rows,observer_identity(python,model),{}
+
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    monkeypatch.setattr(pipeline.qa_cache,'observe',observe)
+    monkeypatch.setattr(pipeline.qa_cache,'observer_identity',observer_identity)
+    args=(store,job['id'],Path('/python'),Path('/primary'),Path('/secondary'))
+    if outcome=='omitted':
+        def fault(point):
+            if point=='after_reaction_omission_commit':
+                raise KeyboardInterrupt
+        with monkeypatch.context() as interrupt:
+            interrupt.setattr(pipeline,'fault',fault)
+            with pytest.raises(KeyboardInterrupt):
+                pipeline.run(*args)
+        stopped=store.get(job['id'])
+        assert len(stopped['automatic_retakes'])==2 and stopped['reaction_omissions'][0]['unit']['id']==jon['id']
+        assert not jobs.final_path(stopped).exists()
+        calls.clear()
+    result=pipeline.run(*args)
+    current=store.get(job['id'])
+    assert all(current['clips'][uid]==key for uid,key in spoken.items())
+    history=current['automatic_retakes']
+    if outcome=='uncertain':
+        assert result['status']=='needs_review' and not history and not current.get('reaction_omissions')
+        return
+    assert result['status']=='ready'
+    assert len(history)==(2 if outcome=='omitted' else 1)
+    assert all(row['reaction_disagreement']['matched_words']==['dang','my'] and row['utterance']==jon['id']
+               for row in history)
+    publication=Path(result['output'])
+    companion=loadjson(publication/'companion.json')
+    reactions=[u['cast']['label'] for u in companion['segments'] if u.get('reaction')]
+    if outcome=='recovered':
+        assert reactions==['Mira','Jon'] and 'reaction_omissions' not in companion
+        return
+    assert not calls and reactions==['Mira']
+    assert companion['reaction_omissions']==result['reaction_omissions']
+    assert companion['reaction_omissions'][0]['pcm_sha256']==current['reaction_omissions'][0]['pcm_sha256']
+    saved_mira=next(u for u in current['plan']['utterances'] if u['id']==mira['id'])
+    assert {field:saved_mira[field] for field in original_ending}==original_ending
+    replanned=jobs.repair(store,job['id'],alias='Kyro=Kairo')
+    assert replanned['reaction_omissions']==result['reaction_omissions']
+    jobs.repair(store,job['id'],retake=jon['id'])
+    restored=pipeline.run(*args)
+    assert restored['status']=='ready' and 'reaction_omissions' not in restored
+    assert calls==[('(laugh)',effective_voice(job,jon)['reference_sha256'],45)]
+    assert (publication/'book.m4b').exists()

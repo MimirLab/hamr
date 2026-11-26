@@ -26,6 +26,9 @@ def emit(value,json_mode=False):
             print(f'Level report: {checks["report"]}\nPreview the first affected passage:\n{checks["preview"]}')
         if (delivery:=value.get('performance')) and delivery['fallbacks']:
             print(f'Ordinary reading used after a speech check on {delivery["fallbacks"]} directed passage(s).')
+        if reactions:=value.get('reaction_omissions'):
+            print(f'Kept the narration for {len(reactions)} character reaction(s) after speech checks found extra words.')
+            if value.get('output'): print(Path(value['output']) / 'companion.json')
         if error.get('message'): print(error['message'])
         if value['status']=='needs_review' and value.get('planned_output'):
             print(f'Current audiobook publication is on hold. Planned file: {value["planned_output"]}')

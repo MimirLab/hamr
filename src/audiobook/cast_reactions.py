@@ -1,5 +1,6 @@
 """Bind independently owned vocal reactions to preserved source narration."""
 from collections import defaultdict
+from itertools import groupby
 import re
 
 from .boundaries import sentence_spans
@@ -30,7 +31,9 @@ PRIOR_ACTION = re.compile(
     r'(?:the day|a day|days?) before|in (?:her|his|their|a) dream)\b',re.I)
 VOCALIZATION = re.compile(
     r'(?:\[(?:laugh(?:s|ter|ing)?|chuckles?)\]|mm[- ]hmm|'
-    r'(?:heh|hah|ha)(?:[ ,.-]+(?:heh|hah|ha)){0,7})[.!?]*',re.I)
+    r'(?:heh|hah|ha)(?:[ ,.-]*(?:heh|hah|ha)){0,7})[.!?]*',re.I)
+WEAK_WORDS = frozenset('a an the and or of to uh um ah oh huh hm hmm ha hah heh'.split())
+PAUSE_FIELDS = ('cadence', 'pause_samples', 'authored_pause_samples')
 
 
 def original_laugh(text, cue):
@@ -177,3 +180,40 @@ def bind(plan, backend, voices):
 
 def lexical_observation(observed):
     return '' if VOCALIZATION.fullmatch(observed.strip()) else observed
+
+
+def shared_speech(first, second):
+    """Find corroborated speech inside a request with no expected words."""
+    from .speech_compare import comparison_tokens
+
+    left, right = (comparison_tokens(lexical_observation(text)) for text in (first, second))
+    if left and left == right and any(word not in WEAK_WORDS for word in left):
+        return left
+    pairs = set(zip(right,right[1:]))
+    return next((list(pair) for pair in zip(left,left[1:])
+                 if pair in pairs and any(word not in WEAK_WORDS for word in pair)), [])
+
+
+def omit(plan, records):
+    """Remove failed wordless takes, giving their ending pause to the last survivor."""
+    excluded = {row['utterance'] for row in records}
+
+    def parent(unit):
+        return unit['reaction']['after'] if 'reaction' in unit else unit['id']
+
+    kept = []
+    for _, group in groupby(plan['utterances'],key=parent):
+        units = list(group)
+        survivors = [unit for unit in units if unit['id'] not in excluded]
+        if survivors[-1] is not units[-1]:
+            for field in PAUSE_FIELDS:
+                survivors[-1].pop(field,None)
+                if field in units[-1]:
+                    survivors[-1][field] = units[-1][field]
+        kept.extend(survivors)
+    plan['utterances'] = kept
+    plan['reaction_omissions'] = [*plan.get('reaction_omissions',()),*records]
+    summary = plan['performance']['cast_reactions']
+    summary['active'] = sum('reaction' in unit for unit in kept)
+    summary['omitted'] = len(plan['reaction_omissions'])
+    plan['plan_sha256'] = key({k:v for k,v in plan.items() if k!='plan_sha256'})

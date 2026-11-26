@@ -166,6 +166,8 @@ def bind_speech(store,job):
     quote_timing.bind(store,job)
     performance_bound=performance.bind(job['plan'],job['backend'],job['voice'],
                                       fallbacks=job.get('performance_fallbacks',()),voices=job.get('cast_voices'))
+    if performance_bound:
+        apply_reaction_omissions(job)
     return performance_bound or cast_bound
 
 
@@ -180,6 +182,77 @@ def clip_key(u,j):
     if quote_timing.active(j,u):
         identity['quote_timing']=[u['quote_timing'],j['quote_timing_models']]
     return key(identity)
+
+
+def reaction_selection(unit,job):
+    reaction = unit['reaction']
+    return key([job['document']['source_sha256'],reaction['source'],reaction['speaker'],
+                clip_key({**unit,'seed':42},job)])
+
+
+def apply_reaction_omissions(job):
+    records = {row['selection']:row for row in job.get('reaction_omissions',()) if not row.get('restored')}
+    if not records:
+        return
+    omitted = []
+    for unit in job['plan']['utterances']:
+        if unit.get('reaction') and (selection:=reaction_selection(unit,job)) in records:
+            row = records[selection]
+            omitted.append({field:row[field] for field in ('selection','clip_key','pcm_sha256','actor','reason',
+                                                          'matched_word_count','observer_sha256','automatic_retakes')}
+                           | {'utterance':unit['id'], 'after':unit['reaction']['after'],
+                              'kind':unit['reaction']['kind'],'source':unit['reaction']['source']})
+    if omitted:
+        from .cast_reactions import omit
+        omit(job['plan'],omitted)
+
+
+def verified_reaction_disagreement(store,job,unit,witness):
+    from .qa import reading_identity
+
+    clip = clip_key(unit,job)
+    receipt = valid_clip(store,clip)
+    reading = reading_identity(job,unit)
+    listening = any(row['status']=='open' and (row['clip_key']==clip or row.get('reading_sha256')==reading)
+                    for row in job.get('listening_findings',()))
+    accepted = any(row['clip_key']==clip and row['pcm_sha256']==witness['pcm_sha256']
+                   and row['source_sha256']==job['document']['source_sha256']
+                   for row in job.get('audio_acceptances',()))
+    if (not unit.get('reaction') or not receipt or witness['pcm_sha256']!=receipt['sha256']
+            or listening or accepted):
+        raise Error('qa_clip_changed','The reaction or its listening decision changed after speech checking.',
+                    command(store.root,'resume',job['id']))
+    return clip,receipt
+
+
+def omit_reactions(store,jid,observations,*,expect_revision):
+    """Commit corroborated omissions and leave original speech eligible for ordinary QA."""
+    from .core import check_revision
+
+    with store.lock():
+        job = store.get(jid)
+        check_revision(job,expect_revision)
+        by_id = {unit['id']:unit for unit in job['plan']['utterances']}
+        rows = job.setdefault('reaction_omissions',[])
+        for uid,witness in observations:
+            unit = by_id[uid]
+            clip,receipt = verified_reaction_disagreement(store,job,unit,witness)
+            rows.append({'selection':reaction_selection(unit,job),'unit':unit,'clip_key':clip,
+                         'pcm_sha256':receipt['sha256'],'actor':unit['cast']['label'],
+                         'reason':'corroborated_extra_speech','matched_word_count':len(witness['matched_words']),
+                         'observer_sha256':witness['observer_sha256'],
+                         'automatic_retakes':sum(r['identity']==take_selection(unit)
+                                                for r in job.get('automatic_retakes',()))})
+        apply_reaction_omissions(job)
+        job.update(revision=job['revision']+1,status='queued',error=None,audio_review=[],
+                   audio_gate_approved_plan=None,audio_gate_approved_takes=None)
+        for uid,_ in observations:
+            job['clips'].pop(uid,None)
+        for field in ('metadata_repackage','progress','failed_take'):
+            job.pop(field,None)
+        writejson(store.path(job)/'plan.json',job['plan'])
+        store.save(job)
+        return job
 
 
 def speak(engine,unit,voice):
@@ -389,6 +462,8 @@ def summary(store,j):
         if timed := quote_timing.summarize(j,selection):
             delivery['timed_quotations'] = timed
         result['performance']=delivery
+    if omissions:=j['plan'].get('reaction_omissions'):
+        result['reaction_omissions']=omissions
     return result
 
 def generate_takes(engine,j,todo,parallel):
@@ -736,6 +811,7 @@ def publish(store,j,*,record_run_metrics=None):
     aliases = {block_id:location for block_id,location in block_locations.items() if block_id!=location}
     writejson(stage/'companion.json',{'schema_version':1,'original_source':original,'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'sample_rate':RATE,'samples':total,'chapters':chapters,'segments':rows,'decisions':j['plan']['decisions'],'source_inventory':j['document']['inventory'],'source_metadata':j['document'].get('metadata',{}),'source_links':source_links,
         'source_kind':source_kind,'source_locations':source_locations,
+        **({'reaction_omissions':j['plan']['reaction_omissions']} if 'reaction_omissions' in j['plan'] else {}),
         **({'full_cast':{field:value for field,value in j['plan']['full_cast'].items() if field not in ('dossiers','evidence_retrieval','actor_bindings')}}
            if 'full_cast' in j['plan'] else {}),
         **({'source_block_locations':aliases} if aliases else {})})
@@ -910,9 +986,16 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         legacy_target = None
         retake_record = None
         target=None
+        restore_reaction=None
         blocked_reading=None
         if retake:
             target=next((u for u in j['plan']['utterances'] if u['id']==retake),None)
+            if target is None and automatic is None:
+                saved=next((r for r in j['plan'].get('reaction_omissions',()) if r['utterance']==retake),None)
+                if saved:
+                    restore_reaction=next(r for r in j['reaction_omissions']
+                                          if r['selection']==saved['selection'] and not r.get('restored'))
+                    target=restore_reaction['unit']
             if target is None: raise Error('unknown_utterance','Retake ID does not belong to this approved plan.')
             if retake in legacy_keys:
                 legacy_target = target
@@ -1003,7 +1086,11 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                     raise Error('automatic_retake_budget','The saved automatic retake budget has been used.')
                 original = {}
                 witness = automatic.get('word_disagreement')
-                if witness or 'word_substitution' in automatic['reasons']:
+                if reaction_witness:=automatic.get('reaction_disagreement'):
+                    previous_key,receipt=verified_reaction_disagreement(store,j,target,reaction_witness)
+                    original = {'previous_clip':previous_key,'previous_pcm_sha256':receipt['sha256'],
+                                'reaction_disagreement':reaction_witness}
+                elif witness or 'word_substitution' in automatic['reasons']:
                     previous_key = clip_key(target,j)
                     receipt = valid_clip(store,previous_key)
                     if not receipt or witness and witness['pcm_sha256']!=receipt['sha256']:
@@ -1065,6 +1152,14 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             performance.bind(j['plan'],j['backend'],j['voice'],fallbacks=j.get('performance_fallbacks',()),
                              previous=pinned_directions if performance_mode is None and not (upgrade_rules or voice) else None,
                              voices=j.get('cast_voices'))
+            if restore_reaction:
+                restored=next((u for u in j['plan']['utterances'] if 'reaction' in u
+                               and reaction_selection(u,j)==restore_reaction['selection']),None)
+                if restored is None:
+                    raise Error('reaction_changed','The omitted reaction no longer matches this source and voice.')
+                takes[take_selection(restored)]=target.get('seed',42)+1
+                restore_reaction['restored']=True
+            apply_reaction_omissions(j)
             if legacy_units and (takes or legacy_target or j.get('automatic_retakes')):
                 from .source_rebase import conflict
                 legacy_map = legacy_cast_take_map(legacy_units, j['plan']['utterances'], mapping)
@@ -1168,6 +1263,7 @@ def cleanup(store,purge_job=None,apply=False):
                 for field in ('listening_findings','audio_acceptances','revoked_audio_acceptances'):
                     pins.update(finding['clip_key'] for finding in j.get(field,[]))
                 pins.update(entry['clip_key'] for entry in j.get('performance_fallbacks',[]))
+                pins.update(entry['clip_key'] for entry in j.get('reaction_omissions',[]))
                 pins.update(entry['previous_clip'] for entry in j.get('automatic_retakes',[]) if 'previous_clip' in entry)
         candidates=[]; skipped=[]
         for p in (store.root/'clips').iterdir():
