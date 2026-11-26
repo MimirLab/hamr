@@ -133,15 +133,17 @@ def test_source_duration_corrects_a_scene_local_model_reading(tmp_path):
         f'# The next summer\n\n{recovered}\n\n“Keep well,” Mira said.\n')
     ledger,biographies=simulate(analysis,mira,[
         claim(analysis,onset,'onset'),claim(analysis,recovered,'recovery'),
-    ],{onset:change('scene',changes=['blocked_start']),
-         recovered:change('scene',clears=['initiation'])})
+    ],{onset:change('scene',changes=['hesitant_start','unsteady_pace','strained_voice']),
+         recovered:change('none')})
     cast_scene.projected(analysis,result['utterances'],ledger,biographies)
     assert heard_changes(result['utterances'],mira)==[
         {'initiation':'blocked_start'},{},{'initiation':'blocked_start'},{}]
     onset_event=next(row for group in ledger['roles'][mira].values()
                      for row in group['events'] if row['claim']=='onset')
     assert onset_event['extent']=='continuing'
-    assert onset_event['duration']==cast_timeline.vocal_duration(onset)
+    assert onset_event['duration']['sha256']==cast_timeline.vocal_duration(onset)['sha256']
+    assert [row['clears'] for group in ledger['roles'][mira].values()
+            for row in group['events'] if row['claim']=='recovery']==[['initiation','pace']]
 
 
 def test_a_finite_vocal_interval_reveals_the_earlier_direction_when_it_expires(tmp_path):
@@ -172,6 +174,18 @@ def test_a_duration_elsewhere_in_a_witness_does_not_prolong_the_delivery():
         'Mira’s voice was never hoarse for the next four days.',
     ):
         assert cast_timeline.vocal_duration(witness) is None
+    for length in ('few','couple of'):
+        assert cast_timeline.vocal_duration(f'For the next {length} days she stammered.')['days'] is None
+
+
+def test_ambiguous_recovery_does_not_end_an_active_condition():
+    for witness in (
+        'Mira hoped her speech was unbroken again.',
+        'Nobody knew if Mira’s speech was unbroken again.',
+        'Mira wished her voice was normal again.',
+        'Mira’s voice was not normal again.',
+    ):
+        assert cast_scene.recovered_axes(witness)==[]
 
 
 def test_same_words_same_actor_scoped_direction_and_explicit_recovery(tmp_path,monkeypatch):

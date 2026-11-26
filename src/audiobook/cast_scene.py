@@ -7,8 +7,8 @@ from .cast_claims import enumeration
 from .core import Error, digest, key
 
 
-REVISION = 3
-READABLE_REVISIONS = (1, 2, REVISION)
+REVISION = 4
+READABLE_REVISIONS = (1, 2, 3, REVISION)
 FACETS = {'speech_behavior','embodiment','narrative_change','relationships','public_mask','wants_and_costs'}
 SCOPES = {'event','temporary_state','narrative_phase'}
 ACTIONS = {
@@ -54,6 +54,7 @@ RETURN_TO_NORMAL = re.compile(
     r"\b(?:voice|speech|speaking)\b[^.!?;]{0,75}\b"
     r"(?:(?:back|returned)\s+to\s+normal|normal\s+again)\b",re.I)
 NONRETURN = re.compile(r'\b(?:no|not|never|hardly|whether|if)\b',re.I)
+UNCERTAIN_RETURN = re.compile(r'\b(?:imagined|hoped|wondered|wished|claimed|seemed|would|might|could)\b',re.I)
 EXTENTS = ('none','turn','scene','continuing')
 INTERPRET = (
     'Interpret accepted source observations into scoped audiobook delivery. The actor and their '
@@ -109,6 +110,20 @@ def position(analysis, part, edge='start'):
     return analysis.block_order[part['block']],part[edge]
 
 
+def recovered_axes(witness, *, legacy=False):
+    sentences=[witness] if legacy else re.split(r'(?<=[.!?;])\s+',witness)
+    for sentence in sentences:
+        if not legacy and (NONRETURN.search(sentence) or UNCERTAIN_RETURN.search(sentence)):
+            continue
+        normal=RETURN_TO_NORMAL.search(sentence)
+        regular=RETURN_OF_SPEECH.search(sentence)
+        if normal and not NONRETURN.search(normal[0]):
+            return list(AXES)
+        if regular and not NONRETURN.search(regular[0]):
+            return ['initiation','pace']
+    return []
+
+
 def request(runtime, role, entries, analysis):
     from .cast_timeline import vocal_duration
 
@@ -148,14 +163,22 @@ def request(runtime, role, entries, analysis):
         if len(changes)!=len(value['changes']) or changes.keys()&set(clears):
             raise Error('local_text_reply','A scene interpretation gave conflicting changes to one delivery axis.')
         extent,action=value['extent'],value['action']
-        if extent=='none' or not changes and not clears and action=='none':
-            continue
         witness=witnesses[int(value['witness'][1:])-1]
+        if extent=='none' or not changes and not clears and action=='none':
+            # The typed interpreter can skip a clear endpoint. A verified
+            # affirmative recovery still ends the affected delivery.
+            known=next(((span,axes) for span in witnesses
+                        if (axes:=recovered_axes(span['text']))),None)
+            if known is None:
+                continue
+            witness,clears=known
+            extent,action,changes='scene','none',{}
         part={name:part_value for name,part_value in witness.items() if name!='text'}
         event={'claim':claim['id'],'anchor':part,'extent':extent,'action':action,
                'changes':changes,'clears':clears}
         if (extent in ('scene','continuing') and changes and not clears
                 and (duration:=vocal_duration(witness['text']))):
+            event['changes']=duration.pop('changes',changes)
             event.update(extent='continuing',duration=duration)
         output.append({**event,'id':key(event)[:24]})
     return output,observed
@@ -220,13 +243,8 @@ def scene_events(analysis, ledger, biographies):
                     action='none'
                 clears=event['clears']
                 changes=event['changes']
-                full_return=RETURN_TO_NORMAL.search(witness)
-                regular_return=RETURN_OF_SPEECH.search(witness)
-                if full_return and not NONRETURN.search(full_return[0]):
-                    clears=list(AXES)
-                    changes={}
-                elif regular_return and not NONRETURN.search(regular_return[0]):
-                    clears=list(dict.fromkeys([*clears,'initiation','pace']))
+                if recovery:=recovered_axes(witness,legacy=ledger['revision']<4):
+                    clears=list(AXES) if len(recovery)==len(AXES) else list(dict.fromkeys([*clears,*recovery]))
                     changes={}
                 event={**event,'action':action,'changes':changes,'clears':clears}
                 if action!='none' or clears or changes:

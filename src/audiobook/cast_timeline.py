@@ -27,7 +27,7 @@ AGO = re.compile(
 FLASHBACK = re.compile(r'flashback(?:\s*[:—–]\s*(?P<caption>.+))?',re.I)
 PRESENT = re.compile(r'(?:back (?:in|to)|return to) (?:the )?(?:present|now)',re.I)
 FORWARD_DURATION = (
-    rf'for the (?:next|following) (?P<count>\d{{1,6}}|{"|".join(NUMBERS)}|several|many|a few) '
+    rf'for the (?:next|following) (?P<count>\d{{1,6}}|{"|".join(NUMBERS)}|several|many|few|couple of) '
     r'(?P<unit>days?|weeks?|months?|years?)\b'
 )
 # In a fallback rule the duration must govern the spoken condition itself.
@@ -35,7 +35,7 @@ FORWARD_DURATION = (
 SPEAKER = r"(?:she|he|they|(?-i:[A-Z][\w’'-]*)(?:\s+(?-i:[A-Z][\w’'-]*))*)"
 CONDITION = (
     rf"(?:{SPEAKER}\s+(?:stammered|stuttered|could (?:barely|hardly) speak|"
-    r'stumbled at the (?:start|beginning) of (?:her|his|their) (?:words|sentences))|'
+    r'(?P<onset>stumbled at the (?:start|beginning) of (?:her|his|their) (?:words|sentences)))|'
     rf"(?:(?:her|his|their)|{SPEAKER}(?:’s|'s)) (?:voice|speech|throat) "
     r'(?:was|stayed|remained|grew|sounded) (?:hoarse|strained|unsteady|shaky|breathless|faint))\b'
 )
@@ -81,7 +81,11 @@ def vocal_duration(witness):
             continue
         multiplier = 7 if unit.startswith('week') else 1
         days = length*multiplier if length and unit.startswith(('day','week')) else None
-        return {'sha256':digest(found[0].strip().encode()),'days':days}
+        remainder=clause[found.end():].strip()
+        onset_only=bool(found['onset'] and re.fullmatch(
+            r'(?:,\s*whenever (?:she|he|they) spoke)?[.!?]?',remainder,re.I))
+        return {'sha256':digest(found[0].strip().encode()),'days':days,**(
+            {'changes':{'initiation':'blocked_start'}} if onset_only else {})}
     return None
 
 
