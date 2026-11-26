@@ -18,6 +18,12 @@ def job(tmp_path):
 def test_snapshot_path_replacement(job):
     s,j,source=job; source.write_text('Replaced source at same path'); assert Path(j['snapshot']).read_text().startswith('# First')
 
+def test_equivalent_state_path_reuses_existing_job_and_pinned_asset_root(job):
+    original, saved, _ = job
+    reopened = Store(original.root/'runtime'/'..')
+    assert reopened.root == original.root
+    assert reopened.get(saved['id']) == saved
+
 def test_publish_and_idempotent_resume(job):
     s,j,_=job; a=render(s,j['id']); assert a['status']=='ready'; b=render(s,j['id']); assert b['output']==a['output']; assert b['metrics']['clips_rendered']==0
     companion=json.loads((Path(a['output'])/'companion.json').read_text()); assert companion['chapters'][1]['start_sample']>companion['chapters'][0]['start_sample']
