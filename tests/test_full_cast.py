@@ -1486,3 +1486,34 @@ def test_cli_exports_an_editable_cast_recipe_and_a_working_guarded_action(tmp_pa
     assert main([*argv,'--output',str(target),'--json'])==2
     assert json.loads(capsys.readouterr().out)['error']['code']=='cast_export_exists'
     assert target.read_bytes()==saved
+
+
+def test_verified_named_species_is_recoverable_from_the_fresh_dossier():
+    from audiobook import cast_actor, cast_claims, cast_evidence, cast_persona
+    from audiobook.full_cast import Analysis
+
+    lines = [
+        'Lin had an orc as a tutor.',
+        '“Lin was a siren,” said Bram.',
+        'Lin was a banshee in the play.',
+        'Bram was a tall orc.',
+        '“Come back,” said Bram.',
+        '“I am waiting,” said Lin.',
+    ]
+    doc = Document('Door','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    analysis = Analysis(doc,{})
+    roles = {row['label']:row['id'] for row in analysis.roles.values()}
+    prior = list(cast_evidence.packets(analysis,2048,role_evidence_revision=7))
+    current = list(cast_evidence.packets(analysis,2048,role_evidence_revision=8))
+    assert [row for row in prior if row['role']==roles['Lin']]==[
+        row for row in current if row['role']==roles['Lin']]
+    ledger = {'packets':{},'personas':{}}
+    bios = dict(cast_persona.biographies(cast_claims.accepted(current,ledger),ledger))
+    bram,_ = cast_actor.project(analysis.roles[roles['Bram']],bios[roles['Bram']])
+    lin,_ = cast_actor.project(analysis.roles[roles['Lin']],bios[roles['Lin']])
+    assert 'body' not in lin
+    assert bram['body']['name']=='orc'
+    proof, = [claim for claim in bios[roles['Bram']]['claims']
+              if claim['id'] in bram['body']['sources']]
+    assert proof['source_observation']=={'body':'orc'}
+    assert proof['witnesses'][0]['text']=='Bram was a tall orc'

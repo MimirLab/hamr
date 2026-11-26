@@ -5,12 +5,13 @@ import json
 import re
 
 from .cast_claims import enumeration
+from .cast_embodiment import PROFILES as BODY_PROFILES, actor_body
 from .core import Error, key
 from .local_text import ContextLimit
 
 
-REVISION = 4
-READABLE_REVISIONS = (1, 2, 3, REVISION)
+REVISION = 5
+READABLE_REVISIONS = (1, 2, 3, 4, REVISION)
 STABLE = {'identity','recurring_habit'}
 VOICE_FACETS = {'speech_behavior','embodiment','social_formation'}
 CHANGE_FACETS = {'speech_behavior','embodiment','narrative_change'}
@@ -69,6 +70,18 @@ DESCRIBED = {
     'texture':{
         'dense rough edge':r'\b(?:heavy|dense|weighty)(?:\s*,\s*|\s+(?:and\s+)?)(?:rough|gravelly) (?:resonance|voice|tone|grain)\b',
         'focused nasal ring':r'\b(?:nasal voice|nasal ring|nasal resonance)\b',
+    },
+}
+DESCRIBED_VOICE = {
+    **DESCRIBED,
+    'texture':{
+        **DESCRIBED['texture'],
+        'airy resonance':r'\b(?:breathy|airy) (?:voice|vocal texture|tone)\b',
+        'clean and direct':r'\b(?:clean and direct|clear and untextured) (?:voice|tone)\b',
+    },
+    'resonance':{
+        resonance:rf'\b{re.escape(resonance)} (?:voice|resonance|projection|tone)\b'
+        for resonance in OPTIONS['resonance']
     },
 }
 NEUTRAL_ACTOR = (
@@ -160,6 +173,14 @@ DIRECT_PRONUNCIATION = re.compile(
     r'vowels?|consonants?|sounds?|sounded)\b',re.I)
 LATE_SPEECH_STUDY = re.compile(r'\b(?:as an adult|in adulthood)\b',re.I)
 SPEECH_STUDY = re.compile(r'\b(?:learn\w*|stud(?:ied|ying)|lessons?|classes?)\b',re.I)
+FORMATIVE_LANGUAGE = re.compile(
+    r'\b(?:[Ss]poke|[Ll]earn(?:ed|t)|[Uu]sed)\s+'
+    r'(?P<language>[A-Z][^\W\d_]+(?:[ -][A-Z][^\W\d_]+){0,2})'
+    r'(?:(?![.!?;]).){0,84}?\bbefore\s+'
+    r'(?:(?:he|she|they)\s+)?(?:(?:learning|learned|learnt|speaking|spoke|acquiring|acquired)\s+)?'
+    r'English\b')
+EDITION_PRONUNCIATION = re.compile(
+    r'\b(?:accent\w*|dialect|pronunci\w*|(?:speak|use)\b[^.!?]*\bEnglish)\b',re.I)
 PRONUNCIATION_CLAUSE_BREAK = re.compile(
     r'(?<=[.!?;])\s+|\s+(?:but|before|although|whereas)\s+|'
     r'\s+and\s+(?=(?:(?:he|she|they)\s+)?(?:learn\w*|stud(?:ied|ying)|took\s+lessons)\b)',re.I)
@@ -180,6 +201,38 @@ def pronunciation_facts(durable):
 
 def editorial_pronunciation():
     return {'accent':EDITORIAL_ACCENT,'accent_authority':'editorial','accent_claims':[]}
+
+
+def default_pronunciation(projection, history):
+    """A short, literal language history can survive an uncertain model choice."""
+    if projection['revision']<5 or EDITION_PRONUNCIATION.search(projection['edition_direction']):
+        return editorial_pronunciation(), history
+    character = projection['character']
+    subject = re.compile(rf'\s*(?:{re.escape(character)}|he|she|they)\s+(?:(?:first|initially)\s+)?',re.I)
+    evidence = defaultdict(list)
+    for identifier,row in projection['durable_facts'].items():
+        if row['basis']!='narrator_assertion' or row['stance']!='asserted':
+            continue
+        statement = row['statement']
+        if any(not NEGATED.search(statement[max(0,match.start()-36):match.start()])
+               and pronunciation_witness(match['name'],'explicit_voice',row,character)
+               for match in STATED_ACCENT.finditer(statement)):
+            return editorial_pronunciation(), history
+        for match in FORMATIVE_LANGUAGE.finditer(statement):
+            language = match['language']
+            terms = accent_terms(language)
+            if (not terms or 'sign' in terms or not subject.fullmatch(statement[:match.start()])
+                    or LATE_SPEECH_STUDY.search(match[0])):
+                continue
+            if pronunciation_witness(language,'speech_history',row,character):
+                evidence[language].append((identifier,match[0]))
+    if len(evidence)==1:
+        language,options = next(iter(evidence.items()))
+        identifier,witness = options[0]
+        history.append({'source_witness':witness,'source_resolution':'formative_language'})
+        return {'accent':complete_pronunciation(language,'speech_history',projection['edition_direction']),
+                'accent_authority':'speech_history','accent_claims':[identifier]},history
+    return editorial_pronunciation(), history
 
 
 def direction_text(value, form, words):
@@ -298,6 +351,10 @@ def project(role, biography, revision=REVISION):
             and row['stance']=='asserted' and row['basis']=='narrator_assertion'
             and row['scope'] in ('event','temporary_state')
         ]
+    if revision>=5:
+        observations = {identifier:row for identifier,row in claims.items() if row['scope'] in STABLE}
+        if body:=actor_body(role,observations):
+            result['body'] = body
     return result,scene
 
 
@@ -322,18 +379,20 @@ def fixed_properties(projection):
     character = re.escape(projection['character'])
     actor = rf'(?:(?:the\s+)?{character}|he|she|they)'
     voice = r'(?:voice|pitch|tone|register|resonance)'
+    independent = projection['revision']>=5
+    habitual = 'usually|typically|normally' if independent else 'usually|typically'
     subject = re.compile(
-        rf"^\s*(?:{actor}\s+(?:(?:usually|typically)\s+)?(?:is|was|has|spoke|speaks|sounds|looks?|appears?)"
+        rf"^\s*(?:{actor}\s+(?:(?:{habitual})\s+)?(?:is|was|has|spoke|speaks|sounds|looks?|appears?)"
         rf"|(?:{character}['’]s|his|her|their)\s+{voice})\b",re.I)
     evidence = {identifier:row['statement'] for identifier,row in projection['durable_facts'].items()
                 if row['stance']=='asserted' and row['basis']=='narrator_assertion'
                 and subject.search(row['statement'])}
     edition = projection['edition_direction']
-    sources = {'edition':edition} if edition else evidence
+    sources = ({**evidence,'edition':edition} if independent else {'edition':edition}) if edition else evidence
     fixed = {}
-    for property_name,choices in DESCRIBED.items():
+    for property_name,choices in (DESCRIBED_VOICE if independent else DESCRIBED).items():
         matches = defaultdict(list)
-        if property_name=='pitch' and not edition:
+        if property_name=='pitch' and (independent or not edition):
             for identifier,value in projection.get('narrated_register',{}).items():
                 matches[value].append(identifier)
         for value,pattern in choices.items():
@@ -342,10 +401,19 @@ def fixed_properties(projection):
                         text[max(0,match.start()-28):match.start()]):
                     if identifier not in matches[value]:
                         matches[value].append(identifier)
+        if independent and edition:
+            explicit = {value:['edition'] for value,ids in matches.items() if 'edition' in ids}
+            matches = explicit or matches
         if len(matches)==1:
             value,claims = next(iter(matches.items()))
             fixed[property_name] = {'value':value,'sources':claims}
     return fixed
+
+
+def body_properties(projection, fixed):
+    """A supported body supplies defaults for axes the book leaves open."""
+    name = projection.get('body',{}).get('name')
+    return {field:value for field,value in BODY_PROFILES.get(name,{}).items() if field not in fixed}
 
 
 def validate(reply, projection):
@@ -369,8 +437,11 @@ def validate(reply, projection):
         if (reply['texture'] not in TEXTURES or reply['gesture'] not in GESTURES
                 or reply['habits']!=documented_habits(projection)):
             raise Error('local_text_reply','A casting reply had an invalid voice texture, gesture or habit.')
-        if any(reply[field]!=item['value'] for field,item in fixed_properties(projection).items()):
+        fixed = fixed_properties(projection)
+        if any(reply[field]!=item['value'] for field,item in fixed.items()):
             raise Error('local_text_reply','A casting reply changed an explicit voice description.')
+        if any(reply[field]!=value for field,value in body_properties(projection,fixed).items()):
+            raise Error('local_text_reply','A casting reply removed the character’s established vocal body.')
     else:
         directions.extend((('character_sound',26),('signature',26)))
     for field,limit in directions:
@@ -406,7 +477,7 @@ def pronunciation(runtime, projection, *, compact=False):
                 and direction_text(accent,CUE_TEXT,17)):
             label = accent.casefold().rstrip('.').strip()
             if selected!='edition' and label in GENERAL_ENGLISH:
-                return editorial_pronunciation(),history
+                return default_pronunciation(projection,history)
             if selected in slots or selected=='edition' and contains_phrase(edition.casefold(),label):
                 authorities = ['edition_direction'] if selected=='edition' else ACCENT_AUTHORITY[1:-1]
                 review_schema = {'type':'object','properties':{
@@ -436,7 +507,7 @@ def pronunciation(runtime, projection, *, compact=False):
                                 'accent_claims':[slots[selected]] if selected in slots else []},history
         state['rejected_choice'] = reply
         state['retry'] = 'Choose again. Cite the character’s named language or local community, or use general.'
-    return editorial_pronunciation(),history
+    return default_pronunciation(projection,history)
 
 
 def request(runtime, projection, *, compact=False, original=None, avoid=None, accent=None):
@@ -459,6 +530,9 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
         fields.update(texture=enumeration([original['texture']] if original else TEXTURES),
                       gesture=enumeration([original['gesture']] if original else GESTURES))
         fixed = fixed_properties(projection)
+        body = body_properties(projection,fixed)
+        for name,value in body.items():
+            fields[name] = enumeration([value])
         for name,item in fixed.items():
             fields[name] = enumeration([item['value']])
     else:
@@ -474,6 +548,8 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
         state['observed_vocal_range'] = projection['vocal_range'][:2 if compact else 4]
         if fixed:
             state['explicit_voice_properties'] = {name:item['value'] for name,item in fixed.items()}
+        if body:
+            state['established_vocal_body'] = {'type':projection['body']['name'],'properties':body}
         habits = documented_habits(projection)
     if original:
         state['acoustic_revision'] = {
@@ -622,11 +698,17 @@ def inspect(role, biography, ledger):
     contrast = ledger.get('contrasts',{}).get(role['id'],{})
     profile = validate(contrast.get('design',row['design']),projection)
     fixed = fixed_properties(projection) if projection['revision']>=4 else {}
+    body = body_properties(projection,fixed)
+    guided = ('body' in projection and profile['pitch']=='high'
+              and profile.get('texture')=='dense rough edge')
     history = row.get('pronunciation_observation')
     witness = history[-1].get('source_witness') if isinstance(history,list) and history else None
     return {'status':'proposed','input_sha256':row['input_sha256'],'profile':profile,
             'reference_direction':compile_direction(profile),'scene_evidence':scene,
+            **({'reference_guidance':3} if guided else {}),
             **({'explicit_voice_properties':fixed} if fixed else {}),
+            **({'embodiment':{**projection['body'],'portrayal_properties':body}}
+               if 'body' in projection else {}),
             **({'pronunciation_evidence':{'claim':profile['accent_claims'][0],'witness':witness}}
                if witness and profile['accent_claims'] else {}),
             **({'scene_contrast':{name:value for name,value in contrast.items()

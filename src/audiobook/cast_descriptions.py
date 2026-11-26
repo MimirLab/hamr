@@ -31,8 +31,9 @@ LIMITED = re.compile(
 RETRACTED = re.compile(r'\bor so (?:I|we) (?:thought|believed|were told)\b',re.I)
 
 
-def named_descriptions(analysis):
+def named_descriptions(analysis, *, bodies=False):
     """Collect exact subject and description spans for uniquely named speakers."""
+    from .cast_embodiment import DESCRIPTION as BODY_DESCRIPTION, LIMITED_BODY
     from .full_cast import authored_ownership
 
     by_name = defaultdict(set)
@@ -74,8 +75,12 @@ def named_descriptions(analysis):
             eligible = [role for role in by_name[name] if analysis.roles[role].get('scope_scene') in (None,scene)]
             if len(eligible)!=1:
                 continue
-            match = PORTRAYAL.match(text,subject.end(),end)
-            if match:
+            if bodies:
+                match = BODY_DESCRIPTION.match(text,subject.end(),end)
+                if not match or LIMITED_BODY.search(text,match.end(),end):
+                    continue
+                dimension,value = 'body',match['body'].casefold()
+            elif match := PORTRAYAL.match(text,subject.end(),end):
                 dimension,value = 'presentation',PRESENTATION[match['noun'].casefold()]
             elif match := VOICE.match(text,subject.end(),end):
                 dimension,value = 'register',REGISTER[match['pitch'].casefold()]

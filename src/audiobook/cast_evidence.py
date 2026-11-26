@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 7
+ROLE_EVIDENCE_REVISION = 8
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -338,12 +338,12 @@ def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False,
     return [rows[index][0] for index in sorted(chosen)]
 
 
-def named_windows(analysis, role, group):
+def named_windows(analysis, role, group, descriptions):
     """Retain compact exact descriptions even in a crowded retrieval window."""
-    dimensions = {'formation':{'presentation'},'voice_and_phases':{'register'},
-                  'character':{'presentation','register'}}
+    dimensions = {'formation':{'presentation','body'},'voice_and_phases':{'register'},
+                  'character':{'presentation','register','body'}}
     chosen = set()
-    for clue in analysis.named_descriptions.get(role,()):
+    for clue in descriptions:
         dimension,value = clue['dimension'],clue['value']
         if dimension not in dimensions.get(group,()) or (dimension,value) in chosen:
             continue
@@ -374,7 +374,12 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
         ranked = match_ranks(analysis,semantic)
     else:
         ranked = {}
-    descriptions = analysis.named_descriptions if role_evidence_revision>=3 else {}
+    descriptions = dict(analysis.named_descriptions) if role_evidence_revision>=3 else {}
+    if role_evidence_revision>=8:
+        from .cast_descriptions import named_descriptions
+
+        for role,rows in named_descriptions(analysis,bodies=True).items():
+            descriptions[role] = [*descriptions.get(role,()),*rows]
     role_ids = attached.keys() | ranked.keys() | descriptions.keys()
     for role in sorted(role_ids):
         entries = attached.get(role,{})
@@ -416,7 +421,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 marked = {**rows[context_index][0],**note,'id':key([selected,link or note])[:24]}
                 evidence = [marked if row['id']==selected else row for row in evidence]
             if role in descriptions:
-                evidence.extend(named_windows(analysis,role,group))
+                evidence.extend(named_windows(analysis,role,group,descriptions[role]))
                 evidence.sort(key=lambda row:(analysis.block_order[row['source']['block']],row['source']['start']))
             if evidence:
                 seen = {mark['role'] for row in evidence for mark in row['mentions']}

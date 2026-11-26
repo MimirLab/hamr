@@ -53,6 +53,7 @@ def actor_report(record):
         verification=record.get('transcript_verification')
         return {'status':'verified','name':record['voice']['name'],
                 'reference_sha256':record['voice']['reference_sha256'],
+                **({'reference_settings':record['reference_settings']} if 'reference_settings' in record else {}),
                 **({'transcript_verification':verification} if verification=='consensus_determiner' else {})}
     return {'status':'palette_fallback','reason':record['reason']}
 
@@ -175,15 +176,25 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
     root = owned_dir(store.path(job)/'actor-references')
     labels = {role['id']:role['label'] for role in job['plan']['full_cast']['roles']}
     records = job.setdefault('actor_references',{})
-    recipes = {role:key([REVISION,role,job['backend'],proposal['input_sha256'],
-                         proposal['reference_direction'],SCRIPT]) for role,proposal in designs.items()}
+    backend = job['backend']
+    reference_settings = {role:{'cfg_scale':proposal['reference_guidance'],'parallel':1}
+                          for role,proposal in designs.items() if proposal.get('reference_guidance',1)!=1}
+    settings = backend.get('settings',{})
+    serial = backend
+    if reference_settings and settings.get('parallel',1)!=1:
+        serial = {**backend,'settings':{**settings,'parallel':1}}
+    recipes = {role:key([REVISION,role,serial if role in reference_settings else backend,
+                         proposal['input_sha256'],proposal['reference_direction'],SCRIPT,
+                         *([reference_settings[role]] if role in reference_settings else [])])
+               for role,proposal in designs.items()}
     cache = {role:owned_dir(root/recipe) for role,recipe in recipes.items()}
     used = {row['voice']['reference_sha256'] for row in records.values() if row['status']=='verified'}
     for role in tuple(designs):
         saved = owned_file(cache[role]/'verified.json')
         try:
             row=loadjson(saved)
-            if row['recipe_sha256']!=recipes[role] or row['role']!=role:
+            if (row['recipe_sha256']!=recipes[role] or row['role']!=role
+                    or row.get('reference_settings')!=reference_settings.get(role)):
                 raise ValueError('Wrong casting recipe')
             if row['status']=='verified':
                 voice = row['voice']
@@ -206,18 +217,25 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
         if not designs:
             break
         takes={}
-        # Open Breeze once for the roles that actually need this attempt.
-        with ExitStack() as stack:
-            engine=None
-            def synthesize(role):
-                nonlocal engine
-                if engine is None:
-                    engine=stack.enter_context(engine_factory(store,job['backend']))
-                style=designs[role]['reference_direction']
-                return engine.speech(SCRIPT,instruction=style,seed=seed)
-            for role in designs:
-                guard()
-                takes[role]=candidate(cache[role],seed,lambda: synthesize(role))
+        # Stronger guidance needs one stream. Switch engines only when the
+        # book's usual stream count differs, and release each before the next.
+        groups = [(backend,list(designs))]
+        if serial is not backend:
+            groups = [(backend,[role for role in designs if role not in reference_settings]),
+                      (serial,[role for role in designs if role in reference_settings])]
+        for effective,roles in groups:
+            with ExitStack() as stack:
+                engine=None
+                def synthesize(role):
+                    nonlocal engine
+                    if engine is None:
+                        engine=stack.enter_context(engine_factory(store,effective))
+                    style=designs[role]['reference_direction']
+                    controls = {'cfg_scale':reference_settings[role]['cfg_scale']} if role in reference_settings else {}
+                    return engine.speech(SCRIPT,instruction=style,seed=seed,**controls)
+                for role in roles:
+                    guard()
+                    takes[role]=candidate(cache[role],seed,lambda: synthesize(role))
         guard()
         observations={}
         roles=[role for role,(receipt,path) in takes.items() if path is not None]
@@ -239,6 +257,7 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
             used.add(receipt['wav_sha256'])
             row={'role':role,'status':'verified','recipe_sha256':recipes[role],'take':receipt,
                  'observations':evidence,'transcript_review':TRANSCRIPT_REVIEW,
+                 **({'reference_settings':reference_settings[role]} if role in reference_settings else {}),
                  'transcript_verification':method,'voice':{'origin':'book_actor','name':labels[role],
                     'reference':str(path),'reference_sha256':receipt['wav_sha256'],
                     'transcript':transcript,'seconds':receipt['seconds']}}
@@ -250,6 +269,7 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
     for role in designs:
         row={'role':role,'status':'palette_fallback','recipe_sha256':recipes[role],
              'transcript_review':TRANSCRIPT_REVIEW,
+             **({'reference_settings':reference_settings[role]} if role in reference_settings else {}),
              'reason':'The designed reference could not be verified as distinct, complete speech.',
              'attempts':history[role]}
         writejson(cache[role]/'verified.json',row)

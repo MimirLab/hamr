@@ -205,7 +205,11 @@ def test_explicit_age_high_pitch_and_rough_voice_remain_independent():
     assert 'Older' in cast_actor.compile_direction(profile)
     assert 'controlled rough edge' in cast_actor.compile_direction(profile)
     tailored,_ = cast_actor.project({**role,'brief':'Use a low voice for this edition.'},biography)
-    assert cast_actor.fixed_properties(tailored)=={'pitch':{'value':'low','sources':['edition']}}
+    assert cast_actor.fixed_properties(tailored)=={
+        'pitch':{'value':'low','sources':['edition']},
+        'age':{'value':'older','sources':['embodiment']},
+        'texture':{'value':'dense rough edge','sources':['embodiment']},
+    }
 
 
 def test_casting_biography_keeps_exact_verified_cards_and_reviews_new_interpretation():
@@ -307,3 +311,85 @@ def test_late_english_study_retains_a_formative_first_language():
     assert profile['accent_authority']=='speech_history'
     assert profile['accent_claims']==['origin']
     assert evidence[0]['source_witness']=='Bea spoke Polish at home'
+
+
+def test_body_casting_preserves_a_high_voice_and_independent_edition_direction():
+    role,biography = character()
+    role['brief'] = 'Use a natural London English accent.'
+    behavior = {'facet':'speech_behavior','scope':'recurring_habit',
+                'stance':'asserted','basis':'narrator_assertion'}
+    biography['claims'] += [
+        {**behavior,'id':'body','facet':'embodiment','scope':'identity','statement':'Bea was an orc.'},
+        {**behavior,'id':'habit','statement':'Bea normally speaks in a high voice.'},
+    ]
+    projection,_ = cast_actor.project(role,biography)
+    model = Model([
+        {'source':'edition','accent':'London'},{'authority':'edition_direction'},
+        {**acoustic_reply(),'pitch':'high','resonance':'chest-centered','texture':'dense rough edge'},
+    ])
+    profile,_ = cast_actor.request(model,projection)
+    direction = cast_actor.compile_direction(profile)
+    assert projection['body']=={'name':'orc','sources':['body']}
+    assert 'high pitch' in direction and 'chest-centered resonance' in direction
+    assert 'London English' in direction and 'dense vocal weight' in direction
+    assert model.calls[-1]['explicit_voice_properties']['pitch']=='high'
+    ledger = {'revision':cast_actor.REVISION,'profiles':{role['id']:{
+        'input_sha256':key(projection),'design':profile,
+    }}}
+    assert cast_actor.inspect(role,biography,ledger)['reference_guidance']==3
+
+
+def test_explicit_texture_overrides_its_body_default_and_effectively_keeps_other_axes():
+    role,biography = character()
+    role['brief'] = 'Give Bea an airy voice.'
+    biography['claims'] += [{
+        'facet':'embodiment','scope':'identity','stance':'asserted','basis':'narrator_assertion',
+        'id':'body','statement':'Bea was an orc.',
+    }]
+    projection,_ = cast_actor.project(role,biography)
+    fixed = cast_actor.fixed_properties(projection)
+    assert fixed['texture']=={'value':'airy resonance','sources':['edition']}
+    assert cast_actor.body_properties(projection,fixed)=={'resonance':'chest-centered'}
+    old,_ = cast_actor.project(role,biography,revision=4)
+    assert 'body' not in old and cast_actor.fixed_properties(old)=={}
+
+
+def test_stable_body_conflict_and_a_known_actor_from_a_neighbor():
+    role,biography = character()
+    body = {'facet':'embodiment','scope':'identity','stance':'asserted','basis':'narrator_assertion'}
+    biography['claims'] += [
+        {**body,'id':'neighbor','statement':'Bea worked with an orc named Oren.'},
+        {**body,'id':'costume','statement':'Bea was a siren in the play.'},
+        {**body,'id':'past','statement':'Bea was an orc until she transformed.'},
+    ]
+    assert 'body' not in cast_actor.project(role,biography)[0]
+    biography['claims'] += [
+        {**body,'id':'form1','statement':'Bea was an orc.'},
+        {**body,'id':'form2','statement':'Bea was a siren.'},
+    ]
+    assert 'body' not in cast_actor.project(role,biography)[0]
+    biography['claims'][-1]['scope'] = 'narrative_phase'
+    biography['claims'][-1]['observed_at'] = []
+    projection,changes = cast_actor.project(role,biography)
+    assert projection['body']=={'name':'orc','sources':['form1']}
+    assert changes[0]['claim']=='form2'
+
+
+@pytest.mark.parametrize('statement,brief,expected',[
+    ('Bea spoke Polish at home before learning English.','','speech_history'),
+    ('Bea learned Polish from their grandmother before learning English.','Use clear articulation.','speech_history'),
+    ('Bea heard that her sister spoke Polish before learning English.','','editorial'),
+    ('Bea used American Sign Language before learning English.','','editorial'),
+    ('Bea spoke Polish at home before learning English.','Use a London English accent.','editorial'),
+])
+def test_general_choice_keeps_literal_formative_language_on_its_own_axis(statement,brief,expected):
+    role,biography = character()
+    role['brief'] = brief
+    biography['claims'][0]['statement'] = statement
+    projection,_ = cast_actor.project(role,biography)
+    profile,history = cast_actor.pronunciation(Model([{'source':'general','accent':'General'}]),projection)
+    assert profile['accent_authority']==expected
+    if expected=='speech_history':
+        assert 'Polish' in profile['accent']
+        assert profile['accent_claims']==['origin']
+        assert history[-1]['source_resolution']=='formative_language'

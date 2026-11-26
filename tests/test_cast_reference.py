@@ -29,15 +29,15 @@ def prepared(tmp_path):
 def fake_transport(monkeypatch, heard=None):
     events=[]
     class Engine:
-        def __init__(self,*_):
-            pass
+        def __init__(self,store,backend):
+            self.parallel=backend.get('settings',{}).get('parallel',1)
         def __enter__(self):
             events.append('start')
             return self
         def __exit__(self,*_):
             events.append('stop')
-        def speech(self,text,voice=None,instruction=None,seed=42):
-            events.append(('take',instruction,seed))
+        def speech(self,text,voice=None,instruction=None,seed=42,*,cfg_scale=1):
+            events.append(('take',instruction,seed,cfg_scale,self.parallel))
             hz=220 if 'Mira' in instruction else 240
             frames=np.arange(5*cast_reference.RATE)
             data=(np.sin(frames*(hz+seed)*2*np.pi/cast_reference.RATE)*12000).astype('<i2').tobytes()
@@ -145,3 +145,28 @@ def test_consensus_repairs_a_reference_determiner_only(tmp_path,monkeypatch):
     assert cast_reference.prepare(store,reused,'python','primary','secondary',factory)
     assert events.count('start')==1
     assert all(reused['actor_references'][role]['voice']['transcript']==text for role in roles.values())
+
+
+def test_stronger_reference_guidance_keeps_parallel_book_and_plain_reference_recipe(tmp_path,monkeypatch):
+    store,job,roles = prepared(tmp_path)
+    guided,plain = roles['Mira'],roles['Jon']
+    job['backend']['settings'] = {'parallel':2}
+    drafts = job['plan']['full_cast']['dossiers']
+    drafts[guided]['actor_proposal']['reference_guidance'] = 3
+    proposal = drafts[plain]['actor_proposal']
+    old_recipe = key([cast_reference.REVISION,plain,job['backend'],proposal['input_sha256'],
+                      proposal['reference_direction'],cast_reference.SCRIPT])
+    store.save(job)
+    events,factory = fake_transport(monkeypatch)
+    assert cast_reference.prepare(store,job,'python','primary','secondary',factory)
+    assert [event[3:] for event in events if isinstance(event,tuple) and event[0]=='take']==[(1,2),(3,1)]
+    assert events.count('start')==events.count('stop')==2
+    assert job['backend']['settings']['parallel']==2
+    assert job['actor_references'][plain]['recipe_sha256']==old_recipe
+    stronger = job['actor_references'][guided]
+    assert stronger['reference_settings']=={'cfg_scale':3,'parallel':1}
+    assert cast_reference.actor_report(stronger)['reference_settings']==stronger['reference_settings']
+    resumed = store.get(job['id'])
+    assert cast_reference.prepare(store,resumed,'python','primary','secondary',factory)
+    assert events.count('start')==2
+    assert resumed['actor_references'][guided]==stronger
