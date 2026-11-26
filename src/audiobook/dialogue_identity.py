@@ -7,7 +7,15 @@ import re
 from .core import key
 
 
-REVISION = 8
+REVISION = 9
+RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4,
+                  'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,
+                  'faithful-48':6,'faithful-49':7,'faithful-50':8,'faithful-51':8,
+                  'faithful-52':8,'faithful-53':9}
+
+
+def for_rules(rule_revision):
+    return RULE_REVISIONS.get(rule_revision,1)
 TITLES = frozenset(('mr','mrs','ms','miss','dr','prof','rev','capt','sgt','col','sir','lady'))
 NON_NAMES = frozenset(('a','an','the','my','his','her','we','i','you','he','she','they',
                        'no','yes','oh','then','now','what','when','why','how'))

@@ -47,6 +47,8 @@ def local_model(monkeypatch):
         def decide(self,messages,schema,limit):
             payload = json.loads(messages[1]['content'])
             events.append(payload)
+            if payload.get('task')=='identify_with_source':
+                return {slot:{'speaker':'unclear','witness':'none'} for slot in payload['requested']},{}
             if 'question' in payload:
                 return {'link':'yes'},{'preflight_tokens':82}
             if 'permitted_facets' in payload:
@@ -60,6 +62,115 @@ def local_model(monkeypatch):
 
 def actor_rows(result,text):
     return [u['cast']['label'] for u in result['utterances'] if u['text']==text]
+
+
+def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_model,monkeypatch):
+    from audiobook import cast_claims, cast_evidence
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'witness.md'
+    source.write_text(
+        'Mira asked, “Do we have enough lanterns?”\n\n'
+        'Jon answered, “I have an idea.”\n\n'
+        '“I keep the keys,” ventured Mira.\n\n'
+        'Mira grew up in Bristol. “I secretly trained lions.”\n\n'
+        'Mira looked at “The Count” Whittaker and watched the door.',
+        encoding='utf-8')
+    calls = []
+    original = local_text.LocalTextRuntime.decide
+
+    def deliberate(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        if 'requested' not in payload:
+            if 'permitted_facets' in payload:
+                calls.append('dossier')
+            return original(self,messages,schema,limit)
+        roles = {row['name']:slot for slot,row in payload['roles'].items()}
+        if payload.get('task')!='identify_with_source':
+            calls.append('proposal')
+            return dict.fromkeys(payload['requested'],roles['Jon']),{}
+        calls.append('identification')
+        answers = {}
+        for slot in payload['requested']:
+            quote = payload['source'].split(f'<{slot}>',1)[1].split(f'</{slot}>',1)[0]
+            if 'keep the keys' in quote:
+                witness, = payload['witnesses'][slot]
+                assert payload['witnesses'][slot][witness]['words']=='ventured Mira'
+                answers[slot] = {'speaker':roles['Mira'],'witness':witness}
+            else:
+                assert not payload['witnesses'][slot]
+                answers[slot] = {'speaker':roles['Jon'],'witness':'none'}
+        return answers,{}
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',deliberate)
+    doc = inspect_source(source)
+    policy = cast_analysis.prepare(Store(tmp_path/'store'),doc,{'full_cast':True},'auto')
+    result = plan(doc,policy)
+    assert calls[:3]==['proposal','identification','dossier']
+    assert actor_rows(result,'“I keep the keys,”')==['Mira']
+    assert len(result['full_cast']['analysis']['attribution_flags'])==1
+    analysis = Analysis(doc,policy['full_cast'])
+    mira = next(role for role,row in analysis.roles.items() if row['label']=='Mira')
+    jon = next(role for role,row in analysis.roles.items() if row['label']=='Jon')
+    packets = list(cast_evidence.packets(analysis,2048,role_evidence_revision=5))
+    rows = {row['id']:row for packet in packets for row in packet['evidence']}
+    verified = next(row for row in rows.values() if 'ventured Mira' in row['source']['text'])
+    anonymous = next(row for row in rows.values() if 'trained lions' in row['source']['text'])
+    assert any(mark['speaker']==mira and mark['basis']=='verified_cast_report' for mark in verified['speech'])
+    assert not any(mark['speaker']==jon for mark in anonymous['speech'])
+    assert any(mark['basis']=='unverified_dialogue' for mark in anonymous['speech'])
+    packet = next(row for row in packets if row['role']==mira and anonymous in row['evidence'])
+    state,slots,_ = cast_claims.evidence_state(packet,packet['evidence'])
+    excerpt = next(state['evidence'][slot] for slot,row in slots.items() if row==anonymous)
+    assert 'trained lions' not in excerpt['text'] and 'grew up in Bristol' in excerpt['text']
+    words = anonymous['source']['text']
+    start = words.index('“I secretly')
+    assert not cast_claims.witness_supports_actor(
+        {'basis':'inference','scope':'event'},[{'evidence':anonymous['id'],'start':start,'end':len(words)}],
+        rows,source_roles=True)
+
+
+def test_exchange_evidence_supports_delivery_without_claiming_the_speakers_history():
+    from audiobook.cast_claims import witness_supports_actor
+
+    line = '“I was born here.”'
+    row = {'source':{'text':line},'speech':[
+        {'basis':'cast_exchange','speaker':'mira','start':0,'end':len(line)}]}
+    witness = [{'evidence':'line','start':0,'end':len(line)}]
+    claim = {'role':'mira','basis':'inference','facet':'speech_behavior','scope':'event'}
+    assert witness_supports_actor(claim,witness,{'line':row},source_roles=True)
+    for change in ({'role':'ben'},{'facet':'social_formation'},{'scope':'recurring_habit'},{'basis':'self_report'}):
+        assert not witness_supports_actor({**claim,**change},witness,{'line':row},source_roles=True)
+
+
+def test_both_wrong_model_guesses_yield_to_a_named_clarification_exchange(tmp_path,local_model,monkeypatch):
+    source = tmp_path/'exchange.txt'
+    source.write_text(
+        '“We do not have the seal,” said Jon, as Mira met his gaze.\n\n'
+        '“You what?”\n\n“We only opened yesterday.”\n\n'
+        'Mira said, “Let me be clear.”',encoding='utf-8')
+    original = local_text.LocalTextRuntime.decide
+
+    def repeat_the_wrong_guesses(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        if 'requested' not in payload:
+            return original(self,messages,schema,limit)
+        roles = {role['name']:slot for slot,role in payload['roles'].items()}
+        picks = ('Jon','Mira')
+        if payload.get('task')=='identify_with_source':
+            return {slot:{'speaker':roles[role],'witness':'none'}
+                    for slot,role in zip(payload['requested'],picks,strict=True)},{}
+        return {slot:roles[role] for slot,role in zip(payload['requested'],picks,strict=True)},{}
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',repeat_the_wrong_guesses)
+    doc = inspect_source(source)
+    policy = cast_analysis.prepare(Store(tmp_path/'store'),doc,{'full_cast':True},'auto')
+    result = plan(doc,policy)
+    assert actor_rows(result,'“You what?”')==['Mira']
+    assert actor_rows(result,'“We only opened yesterday.”')==['Jon']
+    decisions = policy['full_cast']['analysis']['decisions'].values()
+    assert all(row['attribution_review']['verdict']=='recovered' for row in decisions)
+    assert sum(q.get('basis')=='cast_exchange' for q in result['full_cast']['quotation_fragments'])==2
 
 
 def test_plan_routes_identical_quotes_by_source_and_preserves_confirmed_actors(source,tmp_path,local_model,capsys):
@@ -157,6 +268,8 @@ def test_resume_keeps_context_windows_when_a_batch_was_split(source,tmp_path,loc
         template = json.loads(messages[1]['content'])
         if 'permitted_facets' in template:
             return {'claims':[]},{}
+        if template.get('task')=='identify_with_source':
+            return {slot:{'speaker':'unclear','witness':'none'} for slot in template['requested']},{}
         if len(schema['properties'])>8:
             raise local_text.ContextLimit('The prompt is too large.')
         local_model.append(template['source'])
@@ -178,6 +291,28 @@ def test_resume_keeps_context_windows_when_a_batch_was_split(source,tmp_path,loc
             cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
     resumed = cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
     assert resumed==ordinary
+
+    identification = tmp_path/'identification.json'
+
+    def interrupt_identification(point):
+        if point=='after_cast_source_identification':
+            raise InterruptedError
+
+    with monkeypatch.context() as controls:
+        controls.setattr(cast_analysis,'fault',interrupt_identification)
+        with pytest.raises(InterruptedError):
+            cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},identification)
+    saved = loadjson(identification)['receipt']
+    assert len(saved['proposals'])==20 and len(saved['decisions'])==6
+    assert not saved['dossier']['packets']
+
+    def no_new_proposals(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        assert 'requested' not in payload or payload['task']=='identify_with_source'
+        return small_context(self,messages,schema,limit)
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',no_new_proposals)
+    assert cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},identification)==ordinary
 
 
 def test_repairs_preserve_exact_anchors_and_manual_ownership_wins(source,tmp_path,local_model):

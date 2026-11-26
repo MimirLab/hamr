@@ -4,7 +4,7 @@ import json
 import re
 
 from .boundaries import sentence_spans
-from .cast_evidence import DIRECT
+from .cast_evidence import DIRECT, EXCHANGE_SPEECH, NON_FACTUAL_SPEECH
 from .core import Error, key
 from .dialogue_identity import FIRST_PERSON
 from .local_text import ContextLimit
@@ -99,12 +99,22 @@ def evidence_state(packet, evidence):
     excerpts = {}
     for slot,row in slots.items():
         source = row['source']['text']
-        excerpts[slot] = {'chapter':row['chapter'],'scene':row['scene'],'text':source,
+        uncertain = [mark for mark in row['speech'] if mark['basis']=='unverified_dialogue']
+        visible = source
+        for mark in reversed(uncertain):
+            visible = visible[:mark['start']]+' [speaker unverified] '+visible[mark['end']:]
+        excerpts[slot] = {'chapter':row['chapter'],'scene':row['scene'],'text':visible,
                          'mentions':list(dict.fromkeys(labels[mark['role']] for mark in row['mentions'])),
                          'speech':[{'speaker':labels.get(mark['speaker'],'unknown'),
                                     'ownership':('performed_text' if mark['basis']=='performed_text'
                                                  else 'direct' if mark['basis'] in DIRECT else 'inferred'),
-                                    'words':source[mark['start']:mark['end']]} for mark in row['speech']]}
+                                    'words':source[mark['start']:mark['end']]} for mark in row['speech']
+                                   if mark['basis']!='unverified_dialogue']}
+        if uncertain:
+            excerpts[slot]['unverified_dialogue'] = 'Omitted words have no source-confirmed owner and cannot support a claim.'
+        if any(mark['basis']==EXCHANGE_SPEECH for mark in row['speech']):
+            excerpts[slot]['exchange_dialogue'] = ('Surrounding turns suggest this speaker. These words support only '
+                                                   'speech behavior in this exchange.')
         if any(mark['basis']=='performed_text' for mark in row['speech']):
             excerpts[slot]['performed_text'] = ('The named speaker performs these words. '
                                                   'The words alone are not claims about the performer.')
@@ -204,7 +214,8 @@ def narration(evidence):
 
 def witness_spans(row, *, source_roles=False):
     source = row['source']['text']
-    boundaries = sorted({mark[edge] for mark in row['speech'] if mark['basis']=='performed_text'
+    boundaries = sorted({mark[edge] for mark in row['speech']
+                         if mark['basis'] in NON_FACTUAL_SPEECH or mark['basis']==EXCHANGE_SPEECH
                          for edge in ('start','end')}) if source_roles else []
     for sentence in sentence_spans(source):
         start,end = sentence['start'],sentence['end']
@@ -215,8 +226,8 @@ def witness_spans(row, *, source_roles=False):
                 yield first+len(exact)-len(exact.lstrip()),first+len(exact.rstrip())
 
 
-def crosses_performed_text(row, start, end):
-    return any(mark['basis']=='performed_text' and mark['start']<end and start<mark['end']
+def crosses_non_factual_speech(row, start, end):
+    return any(mark['basis'] in NON_FACTUAL_SPEECH and mark['start']<end and start<mark['end']
                for mark in row['speech'])
 
 
@@ -268,9 +279,14 @@ def borrowed_comparison(row, start, text, named, statement):
 
 def witness_supports_actor(claim, proof, evidence, *, source_roles=False):
     """Check the owner and basis of the exact lines selected by the reviewer."""
-    if source_roles and any(crosses_performed_text(evidence[part['evidence']],part['start'],part['end'])
+    if source_roles and any(crosses_non_factual_speech(evidence[part['evidence']],part['start'],part['end'])
                             for part in proof):
         return False
+    exchanges = {mark['speaker'] for part in proof for mark in evidence[part['evidence']]['speech']
+                 if mark['basis']==EXCHANGE_SPEECH and mark['start']<part['end'] and part['start']<mark['end']}
+    if source_roles and exchanges:
+        return (exchanges=={claim['role']} and claim['basis']=='inference'
+                and claim['facet']=='speech_behavior' and claim['scope']=='event')
     if proof and all(any(mark['basis']=='performed_text' and
         mark['start']<=part['start']<part['end']<=mark['end']
         for mark in evidence[part['evidence']]['speech']) for part in proof):
@@ -335,7 +351,7 @@ def review(acquire, packet, evidence, claims):
             source = state['evidence'][slot]
             source_lines = {}
             for start,end in witness_spans(row,source_roles=source_roles):
-                if source_roles and crosses_performed_text(row,start,end):
+                if source_roles and crosses_non_factual_speech(row,start,end):
                     continue
                 label = f'l{len(lines)+1}'
                 lines[label] = {'evidence':row['id'],'start':start,'end':end}

@@ -112,8 +112,52 @@ def quotations(text):
     return result
 
 
+def additional_report_patterns(adverb):
+    from .performance import ATTRIBUTION, ROLE_DETERMINER, ROLE_TAIL, ROLE_WORD
+
+    # The first viable role boundary leaves an adverb like "smugly" with
+    # the narrator's reporting clause, outside the character's printed name.
+    actor = rf'(?P<actor>{ATTRIBUTION}|{ROLE_DETERMINER}\s+(?:{ROLE_WORD}\s+){{0,3}}?{ROLE_TAIL}{ROLE_WORD})'
+    verb = r'(?P<verb>intoned|interrupted|called(?:\s+out)?)(?!\w)'
+    origin = r'(?:[ \t]+(?:from|on seeing|on hearing|on receiving)[ \t]+[^,.!?;:\r\n“”"]{1,96})?'
+    profession = rf'(?:[ \t]+the[ \t]+(?:{ROLE_WORD}[ \t]+){{0,2}}{ROLE_WORD})?'
+    end = r'(?=[ \t]*[,.;!?…:—–]|\s*$)'
+    normal = rf'{actor}{adverb}\s+{verb}{adverb}{origin}'
+    inverted = rf'{verb}\s+{actor}{profession}{adverb}{origin}'
+    return (
+        re.compile(rf'(?<!\w){normal}\s*[:,]\s*$'),
+        re.compile(rf'\s*,?\s*{normal}{end}'),
+        re.compile(rf'\s*,?\s*{inverted}{end}'),
+        re.compile(rf'\s*,?\s*(?P<verb>went)\s+{actor}{adverb}{end}'),
+    )
+
+
+def vocal_inversion(actor):
+    from .dialogue_identity import person_name
+    from .dialogue_titles import OFFICES
+
+    head = actor.casefold().split()[-1]
+    return bool(person_name(actor) or head in OFFICES or head in {
+        'man','woman','person','child','boy','girl','priest','pastor','monk','nun','guard',
+        'teacher','tutor','soldier','narrator','voice','speaker','stranger','waiter','singer',
+    })
+
+
+def reporting_actor(match):
+    if not match:
+        return None
+    from .dialogue_titles import ABBREVIATIONS
+
+    actor = ' '.join(match['actor'].casefold().split())
+    if (actor in ('a voice','another voice','some voice') or actor.split()[-1].rstrip('.') in ABBREVIATIONS
+            or re.search(r'\b(?:some\s*one|somebody|anyone)\b',actor)):
+        return None
+    return match
+
+
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
-                    quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False):
+                    quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
+                    extended_reporting=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     speaker = r'(?P<actor>'+actor_pattern+r')'
@@ -145,6 +189,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     if spoken_forms:
         from .cast_spoken_forms import CONTINUATION, form, reporting_patterns
         reading_before,reading_after = reporting_patterns(actor_pattern)
+    if extended_reporting:
+        extra_before,extra_after,extra_inverted,went = additional_report_patterns(adverb)
     outer = [quote for quote in quotes if quote.depth==0]
     found = []
     for index,quote in enumerate(outer):
@@ -164,6 +210,15 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     suffix_match = None
             if suffix_match is None and attached:
                 suffix_match = voice_of.match(suffix)
+            if extended_reporting:
+                if prefix_match is None:
+                    prefix_match = reporting_actor(extra_before.search(prefix))
+                if suffix_match is None and attached:
+                    suffix_match = reporting_actor(extra_after.match(suffix) or extra_inverted.match(suffix))
+                    if suffix_match is None and len(quote_words.split())>1:
+                        candidate = went.match(suffix)
+                        if candidate and vocal_inversion(candidate['actor']):
+                            suffix_match = candidate
         if suffix_match is None and quoted_onset:
             suffix_match = first_person_onset.match(suffix)
         if suffix_match and indirect.match(suffix,suffix_match.end()):
@@ -322,9 +377,27 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if start<=issue['start']<end:
                     unresolved.append({'block':block.id,'start':issue['start']-start,'end':len(block.source),
                                        'reason':issue['reason']})
-        for observed in direct_evidence(text,scan.quotations,cue_pattern,attribution_actor(CONTEXT_VERSION),
-                                        quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
-                                        spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7):
+        direct = direct_evidence(text,scan.quotations,cue_pattern,attribution_actor(CONTEXT_VERSION),
+                                 quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
+                                 spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
+                                 extended_reporting=identity_revision>=9)
+        if identity_revision>=9:
+            from .cast_quotation_use import witness
+
+            spoken = {(row['quote'].start,row['quote'].end) for row in direct}
+            group_turns = {row['turn'] for row in shared if row['scene']==scene}
+            for row in context:
+                first,last = row['start'],row['end']
+                fragment = row['fragment']
+                if (fragment['id'] in group_turns or (first,last) in spoken or len(fragment['parts'])!=1):
+                    continue
+                if use := witness(text,first,last):
+                    kind,start,end = use
+                    parts = source_parts(start,end)
+                    if len(parts)==1:
+                        fragment['narrative_use'] = {'kind':kind,'source':parts[0],
+                                                     'visible_sha256':digest(text[start:end].encode())}
+        for observed in direct:
             quote = observed['quote']
             parts = source_parts(quote.start,quote.end)
             mention = next(((block,start) for block,start,end in locations

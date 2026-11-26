@@ -8,7 +8,9 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 4
+ROLE_EVIDENCE_REVISION = 5
+NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
+EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
     r'\b(?:born|grew up|years? old|older than|younger than|learning English|'
     r'learned to (?:speak|read)|came from|brought up|raised)\b', re.I)
@@ -31,7 +33,8 @@ AGE_STATED = re.compile(
     r"\s+(?P<years>\d{1,3}) years old(?:(?P<death>,? when (?:she|he|they) (?:had )?died\b)"
     r"|(?=\s*(?:[,.;!?]|$|\b(?:stood|sat|waited|smiled)\b)))",re.I)
 DIRECT = {'explicit_reporting_clause', 'direct_attribution', 'first_person_viewpoint', 'self_introduction', 'manual',
-          'authored', 'tei_speech', 'epub_speech', 'docx_speech', 'html_speech','shared_reporting_clause'}
+          'authored', 'tei_speech', 'epub_speech', 'docx_speech', 'html_speech','shared_reporting_clause',
+          'verified_cast_report'}
 QUESTIONS = {
     'formation': (
         ('embodiment', 'social_formation'),
@@ -81,11 +84,14 @@ def literal_ranges(block):
 
 
 def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False,
-         authored_quotations=False):
+         authored_quotations=False, verify_ownership=False):
+    from .cast_analysis import weak_context
     from .full_cast import NARRATOR
 
     roles = analysis.roles
     discovery = analysis.discovery
+    uncertain = ({fragment['id'] for fragment in discovery['quotation_fragments'] if weak_context(fragment)}
+                 if verify_ownership else set())
     by_name = defaultdict(set)
     for role,row in roles.items():
         if role!=NARRATOR:
@@ -104,7 +110,10 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
 
     quotes = defaultdict(list)
     for fragment in discovery['quotation_fragments']:
-        basis = 'performed_text' if 'spoken_form' in fragment else 'unassigned_quotation'
+        if fragment.get('narrative_use'):
+            continue
+        basis = ('performed_text' if 'spoken_form' in fragment else
+                 'unverified_dialogue' if verify_ownership else 'unassigned_quotation')
         for part in fragment['parts']:
             quotes[part['block']].append({'start':part['start'],'end':part['end'],
                 'speaker':None,'basis':basis})
@@ -144,6 +153,8 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
             if owner is not None or quoted:
                 speaker = owner.get('speaker') if owner else None
                 basis = 'performed_text' if quoted else owner.get('basis','authored')
+                if verify_ownership and (basis=='enhanced_cast' or owner and owner.get('fragment') in uncertain):
+                    speaker,basis = None,'unverified_dialogue'
                 if authored_quotations and basis=='tei_who':
                     basis = 'tei_speech'
                 if owner and (shared:=owner.get('shared_dialogue')):
@@ -165,6 +176,9 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
             mentions = []
             for match in pattern.finditer(part['text']) if pattern else ():
                 if match[0].islower() and match[0].casefold() in proper:
+                    continue
+                if verify_ownership and any(mark['basis']=='unverified_dialogue'
+                    and mark['start']<match.end() and match.start()<mark['end'] for mark in markings):
                     continue
                 eligible = [role for role in by_name.get(match[0].casefold(),())
                             if roles[role].get('scope_scene') in (None,scene)]
@@ -340,7 +354,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     named_subjects = role_evidence_revision>=3
     attached,corpus = scan(analysis, bool(semantic),
                            viewpoint_evidence=named_subjects or bool(semantic and semantic.get('revision',0)>=3),
-                           exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4)
+                           exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4,
+                           verify_ownership=role_evidence_revision>=5)
     catalog = {occurrence_id(row):row for row in corpus}
     if semantic:
         from .cast_embeddings import match_ranks
@@ -398,7 +413,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 labels = {item:labels_by_role[item] for item in sorted((seen|{role})&labels_by_role.keys())}
                 boundary = {'named_subject_witnesses':True} if named_subjects else {}
                 if role_evidence_revision>=4 and any(
-                    mark['basis']=='performed_text' for row in evidence for mark in row['speech']
+                    mark['basis'] in NON_FACTUAL_SPEECH or mark['basis']==EXCHANGE_SPEECH
+                    for row in evidence for mark in row['speech']
                 ):
                     boundary['source_role_witnesses'] = True
                 yield {'id':key([role,group,wanted,prompt,evidence,labels,*([boundary] if boundary else [])])[:24],'role':role,

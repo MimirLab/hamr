@@ -3,6 +3,7 @@ from bisect import bisect_right
 from contextlib import ExitStack
 import json
 
+from .cast_attribution import ATTRIBUTION_GUIDANCE, identify
 from .core import Error, digest, fault, key, loadjson, writejson
 from .dialogue_analysis import visible_source
 
@@ -27,6 +28,11 @@ PERFORMED_GUIDANCE = (
 )
 
 
+def weak_context(fragment):
+    return (fragment.get('basis')=='contextual_speaker' and bool(fragment.get('candidates'))
+            and all(row['kind'] in UNCERTAIN for row in fragment['candidates'][0]['evidence']))
+
+
 def mode(store, policy, requested=None):
     from .cast_setup import active
 
@@ -44,11 +50,13 @@ def mode(store, policy, requested=None):
 
 
 def prepare(store, doc, policy, mode, checkpoint=None, rule_revision=None):
+    from .dialogue_identity import for_rules
     from .planner import RULES, SHARED_SPEECH_RULES
 
+    rules = rule_revision or RULES
     try:
         return enhanced_policy(store,doc,policy,checkpoint,
-                               shared_speech=(rule_revision or RULES) in SHARED_SPEECH_RULES)
+                               shared_speech=rules in SHARED_SPEECH_RULES,identity_revision=for_rules(rules))
     except Error as error:
         if mode!='auto' or not error.code.startswith(('cast_analysis_','cast_cache_','local_text_')):
             raise
@@ -65,13 +73,10 @@ def targets(analysis):
     groups = {row['id']:len(row['fragments']) for row in analysis.discovery['dialogue_turns']}
     protected = {}
     for fragment in analysis.discovery['quotation_fragments']:
-        if fragment.get('first_person_report'):
+        if fragment.get('first_person_report') or fragment.get('narrative_use'):
             continue
         if fragment['speaker'] is not None:
-            if fragment['basis']!='contextual_speaker' or groups[fragment['turn']]>1:
-                continue
-            observed = fragment['candidates'][0]['evidence']
-            if any(row['kind'] not in UNCERTAIN for row in observed):
+            if not weak_context(fragment) or groups[fragment['turn']]>1:
                 continue
         parts = fragment['parts']
         for part in parts:
@@ -150,6 +155,7 @@ def apply(analysis, receipt=None):
     applied = []
     stale = []
     context_changed = []
+    flagged = []
     resolved_parts = set()
     for identifier,choice in choices.items():
         target = eligible.get(identifier)
@@ -160,16 +166,38 @@ def apply(analysis, receipt=None):
             stale.append(identifier)
             continue
         speaker = choice['speaker']
+        original = fragments[identifier]
+        if analysis.discovery['identity_revision']>=9 and (review:=choice.get('attribution_review')):
+            if review['verdict'] not in ('supported','recovered'):
+                flagged.append({'fragment':identifier,'parts':target['proof'],**review})
+            witness = review.get('witness')
+            if witness:
+                proof = witness['parts'] if witness.get('kind')=='exchange' else [witness]
+                if any(not valid_attribution_part(analysis,part) for part in proof):
+                    flagged.append({'fragment':identifier,'parts':target['proof'],'verdict':'witness_changed'})
+                    speaker = None
+                    witness = None
+            if speaker is None and (review['verdict'] in ('prose','conflict')
+                                    or review.get('reason') or review.get('witness')):
+                if original['turn']:
+                    dialogue.pop(original['turn'],None)
+                for part in original['parts']:
+                    bucket = analysis.discovery['spans'].get(part['block'],[])
+                    bucket[:] = [row for row in bucket if row.get('fragment')!=identifier]
+                original.update(kind='quotation',speaker=None,basis=None,turn=None)
+                continue
+        else:
+            witness = None
         if speaker is None:
             continue
         # A reading repair can affect a large shared prompt. Keep the approved
         # actor at an exact unchanged quote, and report the changed context.
         if choice['request_sha256'] in altered_windows:
             context_changed.append(identifier)
-        original = fragments[identifier]
         turn = original['turn'] or identifier
         basis = ('performed_text' if analysis.discovery['identity_revision']>=6 and 'spoken_form' in original
-                 else 'enhanced_cast')
+                 else 'cast_exchange' if witness and witness.get('kind')=='exchange'
+                 else 'verified_cast_report' if witness else 'enhanced_cast')
         for part in original['parts']:
             resolved_parts.add((part['block'],part['start'],part['end']))
             bucket = analysis.discovery['spans'].setdefault(part['block'],[])
@@ -186,6 +214,8 @@ def apply(analysis, receipt=None):
                 if all(mention.get(k)==v for k,v in original['mention'].items()) and mention['entity']==original['speaker']:
                     mention['entity'] = speaker
         original.update(kind='dialogue',speaker=speaker,basis=basis,turn=turn)
+        if witness:
+            original['attribution_witness'] = witness
         dialogue[turn] = {'id':turn,'speaker':speaker,'scene':original['scene'],
                           'parts':original['parts'],'fragments':[identifier]}
         applied.append(identifier)
@@ -198,9 +228,17 @@ def apply(analysis, receipt=None):
     return {'profile':receipt['profile'],'receipt_sha256':receipt['sha256'],
             'reviewed':len(choices),'applied':applied,'stale':stale,
             'context_changed':context_changed,
+            **({'attribution_flags':flagged} if flagged else {}),
             'abstentions':sum(choice['speaker'] is None for identifier,choice in choices.items()
                               if identifier in eligible and identifier not in stale),
             'oversized':receipt['oversized']}
+
+
+def valid_attribution_part(analysis,part):
+    source = analysis.blocks.get(part['block'])
+    start,end = part['start'],part['end']
+    return (source is not None and 0<=start<end<=len(source.source)
+            and digest(visible_source(source)[start:end].encode())==part['visible_sha256'])
 
 
 class Passages:
@@ -228,6 +266,8 @@ class Passages:
                       if row.get('first_person_report') or
                       (row['speaker'] and row['basis']!='contextual_speaker')]
         self.fixed_edges = [bounds[0] for bounds,_ in self.fixed]
+        self.fragments = fragments
+        self.fragment_indices = {row['id']:index for index,row in enumerate(fragments)}
 
     def range(self,fragment):
         first,last = fragment['parts'][0],fragment['parts'][-1]
@@ -268,7 +308,8 @@ class Passages:
                      if self.analysis.discovery['identity_revision']>=6 else [])
         if performed:
             payload['performed'] = performed
-        messages = [{'role':'system','content':SYSTEM+(VIEWPOINT_GUIDANCE if viewpoint else '')
+        guidance = ATTRIBUTION_GUIDANCE if self.analysis.discovery['identity_revision']>=9 else ''
+        messages = [{'role':'system','content':SYSTEM+guidance+(VIEWPOINT_GUIDANCE if viewpoint else '')
                      +(PERFORMED_GUIDANCE if performed else '')},
                     {'role':'user','content':json.dumps(payload,ensure_ascii=False)}]
         limits = {slot:{'type':'string','enum':['unknown',*(slots[role] for role in row['roles']),
@@ -282,7 +323,7 @@ class Passages:
         return messages,schema,requested,roles,source
 
 
-def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False):
+def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,identity_revision=None):
     """Acquire a stage-scoped runtime, checkpoint replies, then release it before synthesis."""
     from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_persona, cast_scene, embedding_setup
     from .cast_setup import active, verified_recipe, verify_cache
@@ -297,8 +338,9 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False):
     config = {} if specified is True else dict(specified)
     config.pop('analysis',None)
     config.pop('analysis_fallback',None)
+    identity_revision = IDENTITY_REVISION if identity_revision is None else identity_revision
     embedding = embedding_setup.active(store)
-    binding = key([REVISION,IDENTITY_REVISION,doc.json(),config,*(
+    binding = key([REVISION,identity_revision,doc.json(),config,*(
         [cast_embeddings.REVISION,embedding['identity']] if embedding else []),
         *(['shared_dialogue'] if shared_speech else [])])
     saved = {}
@@ -331,7 +373,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False):
         if partial.get('profile')!=profile:
             partial = {}
         identity = partial.get('identity',{})
-        analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech)
+        analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech,identity_revision=identity_revision)
         questions = [row for row in analysis.discovery['identity_questions'] if row['id'] not in identity]
         pending = list(targets(analysis))
         ledger = partial.get('dossier',{})
@@ -347,7 +389,12 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False):
                    'identity':identity,'decisions':partial.get('decisions',{}),
                    'runs':partial.get('runs',[]),'oversized':partial.get('oversized',[]),
                    'execution':partial.get('execution'),'dossier':ledger,'actors':actors,'scenes':scenes}
-        evidence_revision = partial.get('role_evidence_revision',0) if partial else cast_evidence.ROLE_EVIDENCE_REVISION
+        source_identification = identity_revision>=9
+        if source_identification:
+            receipt['proposals'] = partial.get('proposals',{})
+            receipt['attribution_runs'] = partial.get('attribution_runs',[])
+        evidence_revision = partial.get('role_evidence_revision',0) if partial else (
+            cast_evidence.ROLE_EVIDENCE_REVISION if identity_revision>=9 else 4)
         if evidence_revision:
             receipt['role_evidence_revision'] = evidence_revision
 
@@ -364,10 +411,12 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False):
             else:
                 # The encoder stage also queries printed viewpoint clues. Its
                 # candidates are usable only after the text stage proves the link.
-                seed = Analysis(doc,config,identity={},shared_speech=shared_speech) if identity else analysis
+                seed = (Analysis(doc,config,identity={},shared_speech=shared_speech,identity_revision=identity_revision)
+                        if identity else analysis)
                 receipt['retrieval'] = cast_embeddings.collect(store,seed,embedding,checkpoint)
                 save('after_cast_embedding')
-        done = set(receipt['decisions'])|set(receipt['oversized'])
+        first_pass = 'proposals' if source_identification else 'decisions'
+        done = set(receipt[first_pass])|set(receipt['oversized'])
         with ExitStack() as session:
             runtime = None
             recipe = None
@@ -387,6 +436,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False):
                     # An incomplete checkpoint from before identity review
                     # may contain answers against a different role roster.
                     receipt.update(decisions={},runs=[],oversized=[])
+                    if source_identification:
+                        receipt.update(proposals={},attribution_runs=[])
                     done.clear()
                     for row in questions:
                         try:
@@ -397,11 +448,12 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False):
                                                'evidence':row['evidence'],'observed':observed}
                         save()
                         fault('after_cast_identity')
-                    analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech)
+                    analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech,
+                                        identity_revision=identity_revision)
                     pending = list(targets(analysis))
                 passages = Passages(analysis)
 
-                def review(batch,padding):
+                def propose(batch,padding):
                     completed = sum(row['id'] in done for row in batch)
                     if completed==len(batch):
                         return
@@ -409,8 +461,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False):
                         # A partial batch was split before the fault. Recover
                         # its original grouping independently of saved answers.
                         middle = len(batch)//2
-                        review(batch[:middle],padding)
-                        review(batch[middle:],padding)
+                        propose(batch[:middle],padding)
+                        propose(batch[middle:],padding)
                         return
                     # Split by the native tokenizer's actual budget, keeping
                     # each target quote intact and context on both sides.
@@ -420,10 +472,10 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False):
                     except ContextLimit:
                         if len(batch)>1:
                             middle = len(batch)//2
-                            review(batch[:middle],padding)
-                            review(batch[middle:],padding)
+                            propose(batch[:middle],padding)
+                            propose(batch[middle:],padding)
                         elif padding:
-                            review(batch,0)
+                            propose(batch,0)
                         else:
                             receipt['oversized'].append(batch[0]['id'])
                             save()
@@ -439,8 +491,9 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False):
                     receipt['runs'].append(provenance)
                     for slot,target in requested.items():
                         choice = reply[slot]
-                        receipt['decisions'][target['id']] = {
-                            'parts':target['proof'],'speaker':None if choice=='viewpoint' else roles.get(choice),
+                        speaker = roles.get(choice) if choice!='viewpoint' else None
+                        receipt[first_pass][target['id']] = {
+                            'parts':target['proof'],'speaker':speaker,
                             **({'viewpoint_fallback':True} if choice=='viewpoint' else {}),
                             'request_sha256':provenance['request_sha256']}
                     save()
@@ -448,7 +501,32 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False):
 
                 width = min(48,max(1,recipe.context//128))
                 for start in range(0,len(pending),width):
-                    review(pending[start:start+width],1800)
+                    propose(pending[start:start+width],1800)
+
+            if source_identification:
+                proposals = receipt['proposals']
+                candidates = [(target,proposals[target['id']]['speaker'])
+                              for target in pending if target['id'] in proposals]
+                if any(target['id'] not in receipt['decisions'] for target,_ in candidates):
+                    passages = Passages(analysis)
+                    for start in range(0,len(candidates),6):
+                        batch = [(target,speaker) for target,speaker in candidates[start:start+6]
+                                 if target['id'] not in receipt['decisions']]
+                        if not batch:
+                            continue
+                        verified,audit = identify(acquire(),passages,batch,recipe.context)
+                        receipt['attribution_runs'].extend(audit)
+                        for identifier,verification in verified.items():
+                            choice = proposals[identifier]
+                            verdict = verification['verdict']
+                            speaker = choice['speaker']
+                            if verdict in ('supported','recovered'):
+                                speaker = verification['reviewed_speaker']
+                            elif verdict in ('prose','conflict') or verification.get('reason'):
+                                speaker = None
+                            receipt['decisions'][identifier] = {**choice,'speaker':speaker,
+                                                                'attribution_review':verification}
+                        save('after_cast_source_identification')
 
             if not actors.get('complete') or not scenes.get('complete'):
                 apply(analysis,{**receipt,'sha256':key(receipt)})

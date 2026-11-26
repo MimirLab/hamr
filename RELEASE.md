@@ -1,5 +1,7 @@
 # hamr 0.4.9.dev90
 
+- Full Cast resolves uncertain speakers before it builds character dossiers. Exact reporting clauses can recover misassigned lines, and source-supported exchanges can inform delivery in the scene. The cast report records unresolved assignments with the original source positions.
+
 - Full Cast can let named actors perform their source-authored laughs in sequence after the narrator finishes the sentence describing them. The narrator keeps every word, including imagined or uncertain reactions. Each performance has its own playable clip, speaker, and repair target.
 - If independent speech checks find added words in a wordless reaction, Hamr retries the sound. When those attempts are exhausted, it publishes the complete narration and records the omitted sound in the companion. A targeted retake can restore that sound later.
 - Full Cast can identify a first-person speaker from their answer to a name question and corroborating forms of address. It keeps the character’s voice through their dialogue and supported reactions, with a neutral label until the source reveals their name.

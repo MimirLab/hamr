@@ -152,7 +152,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
 
     links = [linked(i,i+1) for i in range(len(quotes)-1)]
     for index,row in enumerate(quotes):
-        if confirmed[index]:
+        if confirmed[index] or row['fragment'].get('narrative_use'):
             continue
         fragment = row['fragment']
         first,last = row['start'],row['end']
