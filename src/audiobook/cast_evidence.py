@@ -58,7 +58,7 @@ def literal_ranges(block):
         start = max(start,last)
 
 
-def scan(analysis, whole_edition=False):
+def scan(analysis, whole_edition=False, *, viewpoint_evidence=False):
     from .full_cast import NARRATOR, authored_ownership
 
     roles = analysis.roles
@@ -87,6 +87,8 @@ def scan(analysis, whole_edition=False):
             previous,previous_targets = None,set()
             continue
         scene = discovery['block_scenes'][block.id]
+        viewpoint = (discovery['viewpoints'].get(discovery['frames_by_scene'][scene])
+                     if viewpoint_evidence else None)
         original = block.source
         authored = [dict(span,basis=span.get('basis','authored'))
                     for span in authored_ownership(original,block.locator)]
@@ -122,6 +124,8 @@ def scan(analysis, whole_edition=False):
                     mentions.append({'role':eligible[0],'start':match.start(),'end':match.end()})
             row = {'source':part,'chapter':block.locator.get('chapter_id') or block.chapter,
                    'scene':scene,'mentions':mentions,'speech':markings}
+            if viewpoint:
+                row['viewpoint'] = {'speaker':viewpoint['speaker'],'source':viewpoint['evidence'][0]['source']}
             row['id'] = key(row)[:24]
             windows.append(row)
             if whole_edition:
@@ -179,7 +183,9 @@ def retrieve(rows, cue_pattern, count):
 def packets(analysis, context, semantic=None):
     facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
     labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
-    attached,corpus = scan(analysis, bool(semantic))
+    # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
+    attached,corpus = scan(analysis, bool(semantic),
+                           viewpoint_evidence=bool(semantic and semantic.get('revision',0)>=3))
     catalog = {occurrence_id(row):row for row in corpus}
     if semantic:
         from .cast_embeddings import match_ranks
@@ -216,6 +222,7 @@ def packets(analysis, context, semantic=None):
             if evidence:
                 seen = {mark['role'] for row in evidence for mark in row['mentions']}
                 seen.update(mark['speaker'] for row in evidence for mark in row['speech'])
+                seen.update(row['viewpoint']['speaker'] for row in evidence if 'viewpoint' in row)
                 labels = {item:labels_by_role[item] for item in sorted((seen|{role})&labels_by_role.keys())}
                 yield {'id':key([role,group,wanted,prompt,evidence,labels])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,'labels':labels}

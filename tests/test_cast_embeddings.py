@@ -99,3 +99,75 @@ def test_edition_index_resume_reuses_commits_and_invalidates_changed_edition(tmp
     doc.title = 'Second volume'
     fresh = cast_embeddings.collect(store,Analysis(doc,{}),record,checkpoint)
     assert calls==[12,3,12,3] and fresh['binding']!=retrieved['binding']
+
+
+def test_encoder_prepares_evidence_for_a_viewpoint_named_during_text_review(tmp_path,monkeypatch):
+    text = [
+        Block('training','I learned Polish as a child.',{},chapter='First'),
+        Block('break','***',{},role='scene_break',chapter='First'),
+        Block('waiting','I stood by the window and watched the clouds.',{},chapter='First'),
+        Block('request','“May I come inside?” I said.',{},chapter='First'),
+        Block('answer','“Of course, Bea,” Gray answered.',{},chapter='First'),
+        Block('other','I learned Polish as a child.',{},chapter='Second'),
+    ]
+    doc = Document('Sample','text','original',text)
+    store = Store(tmp_path/'state')
+    seed = Analysis(doc,{},identity={})
+    question, = seed.discovery['identity_questions']
+    assert question['pair']==['Bea'] and {row['label'] for row in seed.roles.values()}=={'Narrator','Gray'}
+
+    monkeypatch.setattr(embedding_setup,'verified_recipe',lambda *args:(
+        None,{'profile':'control','dimensions':2},None))
+    lifecycle = []
+
+    class Runtime:
+        def __init__(self,*args):
+            pass
+
+        def __enter__(self):
+            lifecycle.append('encoder started')
+            return self
+
+        def __exit__(self,*args):
+            lifecycle.append('encoder stopped')
+
+    def embed(runtime,row,passages,query=False,**kwargs):
+        return np.asarray([(1.,0.) if query or 'Polish' in passage else (0.,1.)
+                           for passage in passages],dtype='<f4'),{}
+
+    monkeypatch.setattr(cast_embeddings,'LocalTextRuntime',Runtime)
+    monkeypatch.setattr(embedding_setup,'embed',embed)
+    receipt = cast_embeddings.collect(store,seed,{'identity':{'profile':'control'}},tmp_path/'cast.json')
+    assert lifecycle==['encoder started','encoder stopped']
+    assert question['id'] not in cast_embeddings.match_ranks(seed,receipt)
+    assert all(not row.get('viewpoint') or row['role']==question['id'] for row in receipt['roles'])
+
+    resolved = Analysis(doc,{},identity={question['id']:{'link':'yes'}})
+    role = next(role for role,row in resolved.roles.items() if row['label']=='Bea')
+    candidates = cast_embeddings.match_ranks(resolved,receipt)[role]['formation']
+    _,corpus = cast_evidence.scan(resolved,whole_edition=True)
+    occurrences = {cast_evidence.occurrence_id(row):row['source']['block'] for row in corpus}
+    assert occurrences[candidates[0]['id']]=='training'
+    assert all(occurrences[hit['id']]!='other' for hit in candidates)
+    packet = next(packet for packet in cast_evidence.packets(resolved,4096,receipt)
+                  if packet['role']==role and packet['group']=='formation')
+    evidence = {row['source']['block']:row for row in packet['evidence']}
+    assert evidence['training']['retrieval']['character_link']=='candidate'
+    assert evidence['training']['viewpoint']=={'speaker':role,'source':question['evidence'][0]}
+    assert evidence['request']['speech'][0]['speaker']==role
+    assert evidence['request']['speech'][0]['basis']=='first_person_viewpoint'
+    state,_,_ = cast_claims.evidence_state(packet,packet['evidence'])
+    assert any(row.get('narrative_viewpoint',{}).get('character')=='Bea' and 'Polish' in row['text']
+               for row in state['evidence'].values())
+
+    claim = {'facet':'social_formation','basis':'self_report','stance':'asserted','scope':'identity',
+             'statement':'Bea says she learned Polish.','support':['witness'],'related':'none'}
+    fields = dict.fromkeys(claim,{})
+    result, = cast_claims.validate(packet,{'witness':evidence['training']},{},fields,{'claims':[claim]})
+    assert 'rejection' not in result
+    result, = cast_claims.validate(packet,{'witness':evidence['answer']},{},fields,{'claims':[claim]})
+    assert result['rejection']=='unverified_self_reporter'
+
+    legacy = next(packet for packet in cast_evidence.packets(resolved,4096,{**receipt,'revision':1})
+                  if packet['role']==role and packet['group']=='formation')
+    assert all('viewpoint' not in row for row in legacy['evidence'])

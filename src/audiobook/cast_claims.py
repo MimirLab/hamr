@@ -6,6 +6,7 @@ import re
 from .boundaries import sentence_spans
 from .cast_evidence import DIRECT
 from .core import Error, key
+from .dialogue_identity import FIRST_PERSON
 from .local_text import ContextLimit
 
 
@@ -86,6 +87,10 @@ def evidence_state(packet, evidence):
                          'speech':[{'speaker':labels.get(mark['speaker'],'unknown'),
                                     'ownership':'direct' if mark['basis'] in DIRECT else 'inferred',
                                     'words':source[mark['start']:mark['end']]} for mark in row['speech']]}
+        if viewpoint := row.get('viewpoint'):
+            excerpts[slot]['narrative_viewpoint'] = {
+                'character':labels[viewpoint['speaker']],
+                'scope':'This character tells the unquoted first-person narration.'}
         if row.get('retrieval',{}).get('character_link')=='candidate':
             excerpts[slot]['character_link'] = ('Unverified semantic match. Cite this only if the text '
                 'and linked continuity establish this person as the actual subject. Similarity alone proves nothing.')
@@ -131,12 +136,14 @@ def validate(packet, slots, relationships, fields, reply):
         evidence = [slots[slot] for slot in dict.fromkeys(row['support'])]
         direct_speakers = {mark['speaker'] for node in evidence for mark in node['speech']
                            if mark['basis'] in DIRECT and mark['speaker'] is not None}
+        reporting_viewpoints = {node['viewpoint']['speaker'] for node in evidence
+                                if 'viewpoint' in node and FIRST_PERSON.search(narration(node))}
         third_party = direct_speakers-{packet['role'],'narrator'}
         basis = row['basis']
         rejection = None
         if EVIDENCE_COMMENT.search(row['statement']):
             rejection = 'evidence_comment'
-        if basis=='self_report' and packet['role'] not in direct_speakers:
+        if basis=='self_report' and packet['role'] not in direct_speakers|reporting_viewpoints:
             rejection = 'unverified_self_reporter'
         if basis=='third_party_report' and not third_party:
             rejection = 'unverified_third_party_reporter'

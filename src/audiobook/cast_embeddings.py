@@ -12,7 +12,8 @@ from .core import Error, fault, key
 from .local_text import ContextLimit, LocalTextRuntime
 
 
-REVISION = 1
+REVISION = 3
+INDEX_REVISION = 1
 BATCH = 12
 PER_CHANNEL = 3
 
@@ -25,13 +26,21 @@ def match_ranks(analysis, receipt):
     """Conserve source scope when a later identity pass merges names."""
     result = defaultdict(dict)
     forms = {role:role_forms(row) for role,row in analysis.roles.items()}
+    viewpoints = {
+        key([row['frame'],row['form'],row['evidence']]):analysis.discovery['viewpoints'][row['frame']]['speaker']
+        for row in analysis.discovery['identity_links'] if row['kind']=='viewpoint'
+    }
     for entry in receipt.get('roles',[]):
         identifier = entry['role']
         scope = entry['scene_scope']
-        eligible = [item for item,row in analysis.roles.items()
-                    if row.get('scope_scene')==scope and (identifier==item or set(entry['forms']).intersection(forms[item]))]
-        if identifier in eligible:
+        if source := entry.get('viewpoint'):
+            role = viewpoints.get(key(source))
+            eligible = [role] if role in forms else []
+        elif identifier in forms and analysis.roles[identifier].get('scope_scene')==scope:
             eligible = [identifier]
+        else:
+            eligible = [item for item,row in analysis.roles.items() if row.get('scope_scene')==scope
+                        and set(entry['forms']).intersection(forms[item])]
         if len(eligible)!=1:
             continue
         by_group = result[eligible[0]]
@@ -44,15 +53,21 @@ def match_ranks(analysis, receipt):
     return result
 
 
-def packet_queries(analysis):
+def query_roles(analysis):
     for role, actor in sorted(analysis.roles.items()):
         if role=='narrator':
             continue
         label = actor['label']
         aliases = ', '.join(sorted(set(actor.get('aliases',()))-{label}))
-        character = f'{label} ({aliases})' if aliases else label
-        for group,(_,_,question) in cast_evidence.QUESTIONS.items():
-            yield role,group,f'In the story, evidence about {character}. {question}'
+        yield {'role':role,'scene_scope':actor.get('scope_scene'),'forms':role_forms(actor)}, (
+            f'{label} ({aliases})' if aliases else label)
+    for row in analysis.discovery['identity_questions']:
+        if row['kind']!='viewpoint':
+            continue
+        label, = row['pair']
+        yield {'role':row['id'],'scene_scope':None,'forms':[label.casefold()],
+               'viewpoint':[row['frame'],label,row['evidence']]}, (
+            f'the first-person narrator when addressed as {label}; their first-person descriptions and speech')
 
 
 def missing_rows(db, keys, first, last, dimensions):
@@ -90,7 +105,7 @@ def embed_windows(db,runtime,row,corpus,keys,title,head):
             fault('after_cast_embedding_batch')
 
 
-def rank(db, corpus, linked, vectors, queries):
+def rank(db, corpus, linked, vectors, queries, frames):
     # Read a few hundred vectors at a time. More chapters affect disk space and
     # duration while the scoring workspace stays bounded.
     heaps = [[[],[]] for _ in queries]
@@ -102,8 +117,10 @@ def rank(db, corpus, linked, vectors, queries):
             source = corpus[position]
             claims = {m['role'] for m in source['mentions']}
             claims.update(m['speaker'] for m in source['speech'] if m['speaker'] not in (None,'narrator'))
-            for query_no,(role,_,_,scope) in enumerate(queries):
-                if scope not in (None,source['scene']) or claims and role not in claims:
+            for query_no,(role,_,_,scope,frame) in enumerate(queries):
+                if (scope not in (None,source['scene'])
+                        or frame is not None and frames[source['scene']]!=frame
+                        or frame is None and claims and role not in claims):
                     continue
                 channel = 0 if source['id'] in linked.get(role,{}) else 1
                 heap = heaps[query_no][channel]
@@ -120,7 +137,7 @@ def rank(db, corpus, linked, vectors, queries):
     return results
 
 
-def query_batches(db, runtime, row, corpus, linked, queries, head, binding):
+def query_batches(db, runtime, row, corpus, linked, queries, head, binding, frames):
     for start in range(0,len(queries),BATCH):
         batch = queries[start:start+BATCH]
         query_key = key([binding,batch])
@@ -129,7 +146,7 @@ def query_batches(db, runtime, row, corpus, linked, queries, head, binding):
             found = json.loads(cached[0])
         else:
             vectors,_ = embedding_setup.embed(runtime,row,[item[2] for item in batch],query=True,head=head)
-            found = rank(db,corpus,linked,vectors,batch)
+            found = rank(db,corpus,linked,vectors,batch,frames)
             with db:
                 db.execute('INSERT INTO query_batches VALUES (?,?)',(query_key,json.dumps(found)))
             fault('after_cast_embedding_queries')
@@ -142,7 +159,7 @@ def collect(store,analysis,record,checkpoint):
     linked,corpus = cast_evidence.scan(analysis,whole_edition=True)
     keys = [cast_evidence.occurrence_id(entry) for entry in corpus]
     edition = analysis.document
-    binding = key([REVISION,record['identity'],edition.json()])
+    binding = key([INDEX_REVISION,record['identity'],edition.json()])
     path = checkpoint.with_name('cast-evidence.sqlite') if checkpoint else None
     if path and (path.is_symlink() or path.is_junction() or path.exists() and not path.is_file()):
         raise Error('unsafe_path','The character evidence index must be a private regular file.')
@@ -160,20 +177,22 @@ def collect(store,analysis,record,checkpoint):
                     db.execute('DELETE FROM windows')
                     db.execute('DELETE FROM query_batches')
                     db.execute('INSERT INTO index_identity VALUES (?)',(binding,))
-            queries = [(role,group,text,analysis.roles[role].get('scope_scene'))
-                       for role,group,text in packet_queries(analysis)]
+            seeds = list(query_roles(analysis))
+            roles = {entry['role']:entry for entry,_ in seeds}
+            queries = [(entry['role'],group,f'In the story, evidence about {character}. {question}',
+                        entry['scene_scope'],entry['viewpoint'][0] if 'viewpoint' in entry else None)
+                       for entry,character in seeds for group,(_,_,question) in cast_evidence.QUESTIONS.items()]
             if corpus:
                 with LocalTextRuntime(recipe,store.root/'runtime') as runtime:
                     embed_windows(db,runtime,row,corpus,keys,edition.title,head)
                     # Speaker overrides can change rank eligibility without
                     # changing the vectors for this edition.
-                    query_binding = key([binding,[entry['id'] for entry in corpus],
+                    query_binding = key([REVISION,binding,[entry['id'] for entry in corpus],
                                          {role:sorted(entries) for role,entries in linked.items()}])
-                    for (role,group,_,scope),hits in query_batches(
-                        db,runtime,row,corpus,linked,queries,head,query_binding
+                    for (role,group,_,_,_),hits in query_batches(
+                        db,runtime,row,corpus,linked,queries,head,query_binding,analysis.discovery['frames_by_scene']
                     ):
-                        entry = results.setdefault(role,{'role':role,'scene_scope':scope,
-                            'forms':role_forms(analysis.roles[role]),'groups':{}})
+                        entry = results.setdefault(role,{**roles[role],'groups':{}})
                         entry['groups'][group] = hits
             for block in edition.blocks:
                 chapter = block.locator.get('chapter_id') or block.chapter

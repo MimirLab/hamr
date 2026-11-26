@@ -336,9 +336,9 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
             if 'retrieval' in partial:
                 receipt['retrieval'] = partial['retrieval']
             else:
-                # Query the code-discovered roles for the complete edition in
-                # one stage. The text model can later merge proven aliases.
-                seed = Analysis(doc,config) if identity else analysis
+                # The encoder stage also queries printed viewpoint clues. Its
+                # candidates are usable only after the text stage proves the link.
+                seed = Analysis(doc,config,identity={}) if identity else analysis
                 receipt['retrieval'] = cast_embeddings.collect(store,seed,embedding,checkpoint)
                 save('after_cast_embedding')
         done = set(receipt['decisions'])|set(receipt['oversized'])
