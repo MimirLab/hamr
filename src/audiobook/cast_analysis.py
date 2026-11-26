@@ -273,6 +273,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
     from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_persona, cast_scene, embedding_setup
     from .cast_setup import active, verified_recipe, verify_cache
     from .character_review import read_question
+    from .dialogue_identity import REVISION as IDENTITY_REVISION
     from .full_cast import Analysis
     from .local_text import ContextLimit, LocalTextRuntime
 
@@ -283,7 +284,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None):
     config.pop('analysis',None)
     config.pop('analysis_fallback',None)
     embedding = embedding_setup.active(store)
-    binding = key([REVISION,doc.json(),config,*(
+    binding = key([REVISION,IDENTITY_REVISION,doc.json(),config,*(
         [cast_embeddings.REVISION,embedding['identity']] if embedding else [])])
     saved = {}
     if checkpoint and checkpoint.is_file():

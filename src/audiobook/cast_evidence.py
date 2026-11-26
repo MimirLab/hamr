@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-DIRECT = {'explicit_reporting_clause', 'direct_attribution', 'first_person_viewpoint', 'manual',
+DIRECT = {'explicit_reporting_clause', 'direct_attribution', 'first_person_viewpoint', 'self_introduction', 'manual',
           'authored', 'tei_speech', 'epub_speech', 'docx_speech', 'html_speech'}
 QUESTIONS = {
     'formation': (

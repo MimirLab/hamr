@@ -104,13 +104,15 @@ def quotations(text):
     return result
 
 
-def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=False):
+def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=False, exclaimed=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     speaker = r'(?P<actor>'+actor_pattern+r')'
     aux = r'(?:(?:had|has|have)\s+)?'
     continuous = r'(?:was|were|is|are)\s+(?:saying|asking|replying|answering|responding)'
     extra = r'cried|spoke|questioned|mused|responded|explained|broke in'
+    if exclaimed:
+        extra += '|exclaimed'
     first_person_onset = re.compile(r'\s*,?\s*(?P<actor>I)\s+(?P<verb>began)(?=\s*(?:[,;.!?—–]|$))')
     verb = rf'(?P<verb>{continuous}|{cue_pattern}|{extra})(?!\w)'
     adverb = r'(?:\s+(?:[a-z]+ly|once more))?'
@@ -162,7 +164,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, quoted_onset=Fa
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None):
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import policy, resolve_scene
-    from .dialogue_identity import REVISION, SUPPLEMENT, bind_names, heading, viewpoints
+    from .dialogue_identity import REVISION, SUPPLEMENT, bind_names, heading, self_introductions, viewpoints
     from .performance import CONTEXT_VERSION, attribution_actor
 
     identity_revision = REVISION if identity_revision is None else identity_revision
@@ -243,7 +245,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     unresolved.append({'block':block.id,'start':issue['start']-start,'end':len(block.source),
                                        'reason':issue['reason']})
         for observed in direct_evidence(text,scan.quotations,cue_pattern,attribution_actor(CONTEXT_VERSION),
-                                        quoted_onset=identity_revision>=2):
+                                        quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3):
             quote = observed['quote']
             parts = parts_for(quote)
             mention = next(((block,start) for block,start,end in locations
@@ -264,6 +266,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  'mention_end':observed['mention_end']-start})
 
     names = {}
+    deferred_exclaim_names = set()
     pronouns = {'he','she','they','i','we','you','it'}
     for observed in observations:
         label = observed['actor']
@@ -273,9 +276,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         nominal = label[:1].islower() or folded.startswith(('the ','a ','an ','my ','your ','his ','her ','our ','their '))
         scope = observed['scene'] if nominal else None
         names.setdefault((folded,scope),label)
+        if observed['verb']=='exclaimed':
+            deferred_exclaim_names.add((folded,scope))
 
     reports = {row['turn']:row for row in observations}
-    context_reports = {turn:row for turn,row in reports.items() if row['verb']!='began'} if identity_revision>=2 else reports
+    context_reports = {turn:row for turn,row in reports.items() if row['verb'] not in ('began','exclaimed')} if identity_revision>=2 else reports
+    for row in context_reports.values():
+        name = row['actor'].casefold()
+        deferred_exclaim_names.difference_update(((name,None),(name,row['scene'])))
     def find_viewpoints(revision, source_reports):
         return {frame:evidence for group in work_frames for frame,evidence in viewpoints(
             [row for row in scenes if row[0] in group],source_reports,group,revision=revision).items()}
@@ -286,6 +294,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     for evidence in viewpoint_evidence.values():
         label = evidence[0]['label']
         names.setdefault((label.casefold(),None),label)
+    known_names = set(names)
+    introductions = {}
+    if identity_revision>=3:
+        for _,text,context,locations in scenes:
+            introductions.update(self_introductions(text,context,locations,reports))
+        for label,_,_ in introductions.values():
+            names.setdefault((label.casefold(),None),label)
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256)
     identity_questions = []
     approved = []
@@ -339,13 +354,32 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         mentions.append({**mention,'entity':identifier})
 
     deferred_viewpoints = {}
+    deferred_exclaims = {}
+    self_named = {}
+    new_names = set()
+    replaced_roles = set()
+    for turn,(label,observed,evidence) in introductions.items():
+        name = (label.casefold(),None)
+        if identifier := bindings.get(name):
+            self_named[turn] = identifier,observed,evidence
+            original = bindings.get((observed['actor'].casefold(),observed['scene']))
+            if original and original!=identifier:
+                replaced_roles.add(original)
+            if name not in known_names and identifier not in initial_roles:
+                new_names.add(identifier)
+                roles[identifier]['discovery'] = 'spoken_self_name'
     for turn,observed in reports.items():
+        if turn in self_named:
+            continue
         folded = observed['actor'].casefold()
         identifier = bindings.get((folded,None)) or bindings.get((folded,observed['scene']))
         if identifier is not None:
-            attribute(turns[turn],identifier,observed['basis'],observed)
+            if observed['verb']=='exclaimed':
+                deferred_exclaims[turn] = identifier
+            else:
+                attribute(turns[turn],identifier,observed['basis'],observed)
         elif folded=='i' and (viewpoint := viewpoint_roles.get(frames_by_scene[observed['scene']])):
-            if 'reveal' in viewpoint:
+            if 'reveal' in viewpoint or observed['verb']=='exclaimed':
                 deferred_viewpoints[turn] = viewpoint['speaker']
             else:
                 attribute(turns[turn],viewpoint['speaker'],'first_person_viewpoint',observed)
@@ -354,11 +388,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     # Preserve the independent evidence used to resolve neighboring dialogue.
     introduced = {role for role in deferred_viewpoints.values() if roles[role].get('discovery')=='narrator_identity'
                   and role not in initial_roles and roles[role]['label'].casefold() not in prior_names}
-    context_roles = {role:value for role,value in roles.items() if role not in introduced}
+    new_report_roles = {bindings[name] for name in deferred_exclaim_names if name in bindings}-initial_roles.keys()
+    context_roles = {role:value for role,value in roles.items() if role not in introduced|new_names|new_report_roles}
     for _,text,context,locations in scenes:
         ranked = resolve_scene(text,context,locations,context_roles,context_reports)
         for turn,candidates in ranked.items():
-            if turn in deferred_viewpoints:
+            if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims:
                 continue
             fragment = turns[turn]
             fragment['candidates'] = candidates
@@ -373,6 +408,17 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         observed = reports[turn]
         attribute(turns[turn],identifier,'first_person_viewpoint',observed)
         turns[turn]['viewpoint'] = frames_by_scene[observed['scene']]
+    for turn,identifier in deferred_exclaims.items():
+        observed = reports[turn]
+        attribute(turns[turn],identifier,observed['basis'],observed)
+    for turn,(identifier,observed,evidence) in self_named.items():
+        attribute(turns[turn],identifier,'self_introduction',observed)
+        turns[turn]['identity_evidence'] = evidence
+        mentions.append({**evidence['source'],'entity':identifier})
+    if replaced_roles:
+        used_roles = {fragment['speaker'] for fragment in turns.values()}
+        for role in replaced_roles-used_roles-initial_roles.keys():
+            roles.pop(role)
     for turn,observed in reports.items():
         if turns[turn]['speaker'] is None:
             fragment = turns[turn]

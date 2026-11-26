@@ -553,6 +553,44 @@ def test_conflicting_first_person_name_answers_stay_in_their_printed_sections(tm
     assert 'Sal' not in roles.values()
 
 
+@pytest.mark.parametrize('extension',['txt','md'])
+def test_a_source_introduction_names_the_locally_reported_speaker(tmp_path,extension):
+    from audiobook.cast_evidence import evidence_index
+    from audiobook.full_cast import Analysis
+
+    path = tmp_path/f'arrival.{extension}'
+    path.write_text('“Stop!” exclaimed the guide, her voice loud and high-pitched. '
+                    '“Welcome aboard. My name is Rhea, and I keep the keys.”\n\n'
+                    '“My name is Sable,” said Vera.\n\n'
+                    '“No talking,” said the porter. He stepped off the boat. '
+                    '“My name is Milo.”\n\n'
+                    '“She wrote, ‘The door is open. My name is Jasper.’” said the reader.\n\n'
+                    '“All aboard,” exclaimed Vera.',encoding='utf-8')
+    doc = inspect_source(path)
+    current = plan(doc,{'full_cast':{}})
+    previous = plan(doc,{'full_cast':{}},rule_revision='faithful-40')
+    cast = current['full_cast']
+    quotes = cast['quotation_fragments']
+    roles = {r['id']:r['label'] for r in cast['roles']}
+    assert [roles.get(q['speaker']) for q in quotes]==['Rhea','Rhea','Vera','the porter',None,'the reader','Vera']
+    assert {'Sable','Milo','Jasper','the guide'}.isdisjoint(roles.values())
+    assert [q['id'] for q in quotes]==[q['id'] for q in previous['full_cast']['quotation_fragments']]
+    assert ''.join(''.join(u['text'].split()) for u in current['utterances'])==''.join(
+        ''.join(u['text'].split()) for u in previous['utterances'])
+    assert quotes[0]['turn']==quotes[1]['turn']
+    witness = quotes[1]['identity_evidence']
+    assert witness==quotes[0]['identity_evidence'] and witness['kind']=='spoken_self_name'
+    name = witness['source']
+    block = next(b for b in doc.blocks if b.id==name['block'])
+    assert block.source[name['start']:name['end']]=='Rhea'
+    assert any(u['cast']['speaker']=='narrator' and 'her voice loud and high-pitched' in u['text']
+               for u in current['utterances'])
+    material = evidence_index(Analysis(doc,{}))[quotes[1]['speaker']]
+    assert any(weight==3 and 'her voice loud and high-pitched' in row['source']['text']
+               for row,weight in material.values())
+    assert not cast['dossiers'][quotes[1]['speaker']]['voice_descriptions']
+
+
 def test_continuing_dialogue_crosses_real_text_paragraphs_before_chapter_selection(tmp_path):
     path=tmp_path/'conversation.txt'
     path.write_text('Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.')

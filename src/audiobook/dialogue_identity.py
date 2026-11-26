@@ -7,7 +7,7 @@ import re
 from .core import key
 
 
-REVISION = 2
+REVISION = 3
 TITLES = frozenset(('mr','mrs','ms','miss','dr','prof','rev','capt','sgt','col','sir','lady'))
 NON_NAMES = frozenset(('a','an','the','my','his','her','we','i','you','he','she','they',
                        'no','yes','oh','then','now','what','when','why','how'))
@@ -24,6 +24,7 @@ CONTACT = re.compile(r"(?:^|(?<=[.!?\n]))\s*(?:[Hh]e|[Ss]he|[Tt]hey)\s+(?:patted
                      r"\s+on the (?:shoulder|arm)\s*[.!?:,]\s*$")
 NAME_QUESTION = re.compile(r"(?:what(?: is|['’]s) your (?:full )?name|(?:your )?name(?:,? please)?)\s*\?",re.I)
 NAME_PREFIX = re.compile(r"^(?:I am|I['’]m)\s+",re.I)
+VOICE_ASIDE = re.compile(r"(?:his|her|their) voice\s+[^.!?;:“”‘’\"\n]{1,160}[.!?]",re.I)
 GREETING = re.compile(r"^\s*(?:hey|hello|hi|oh|ah|er|well|look|listen)\s*,\s*",re.I)
 SUPPLEMENT = re.compile(r'(?:about (?:the )?author|acknowledg[e]?ments|'
                         r'(?:a )?(?:preview|excerpt) (?:of|from) [^.!?]+)',re.I)
@@ -44,6 +45,11 @@ def person_name(label):
             or len(words)==1 and normalize_name(label) in TITLES):
         return None
     return ' '.join(words)
+
+
+def nominal_reference(label):
+    return label[:1].islower() or label.casefold().startswith(
+        ('the ','a ','an ','my ','your ','his ','her ','our ','their ','this ','that ','its '))
 
 
 def heading(block):
@@ -175,6 +181,51 @@ def name_answer(text, quotes, own, index):
         return None
     start = reply['start']+1+offset
     return label,start,start+len(answer),question['start'],question['end']
+
+
+def self_introductions(text, quotes, locations, reports):
+    """Bind a printed name to one directly reported voice in the same paragraph."""
+    from .dialogue_analysis import quotations
+
+    offsets = [first for _,first,_ in locations]
+    linked = {}
+    for index,row in enumerate(quotes):
+        fragment = row['fragment']
+        if len(fragment['parts'])!=1:
+            continue
+        first,last = row['start']+1,row['end']-1
+        line = text[first:last]
+        if not (match := SELF_NAME.search(line)) or SELF_NAME.search(line,match.end()):
+            continue
+        before = line[:match.start()].rstrip()
+        label = person_name(match['name'])
+        if not label or (before and before[-1] not in '.!?') or quotations(line).quotations:
+            continue
+        if not (source := source_at(locations,offsets,first+match.start('name'),first+match.end('name'))):
+            continue
+        turn = fragment['id']
+        report = reports.get(turn)
+        earlier = None
+        if report is None and index:
+            previous = quotes[index-1]
+            anchor = previous['fragment']
+            if (len(anchor['parts'])==1 and anchor['parts'][0]['block']==source['block']
+                    and not SELF_NAME.search(text,previous['start']+1,previous['end']-1)
+                    and (candidate := reports.get(anchor['id']))
+                    and previous['end']<=candidate['reporting_start']<candidate['reporting_end']<=row['start']):
+                gap = text[candidate['reporting_end']:row['start']].strip()
+                if not gap or VOICE_ASIDE.fullmatch(gap):
+                    earlier = anchor['id']
+                    report = candidate
+        if not report or report['block']!=source['block'] or not nominal_reference(report['actor']):
+            continue
+        if report['actor'].casefold() in {'he','she','they','i','we','you','it'}:
+            continue
+        evidence = {'kind':'spoken_self_name','source':source}
+        linked[turn] = label,report,evidence
+        if earlier:
+            linked[earlier] = linked[turn]
+    return linked
 
 
 def clause_address(line):

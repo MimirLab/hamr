@@ -56,7 +56,7 @@ def recurring_traits(blocks, fragments, effective_turns):
         turn = fragment.get('turn')
         if not part or speaker is None or effective_turns.get(turn)!= {speaker}:
             continue
-        if fragment.get('basis') not in ('explicit_reporting_clause','direct_attribution','first_person_viewpoint'):
+        if fragment.get('basis') not in ('explicit_reporting_clause','direct_attribution','first_person_viewpoint','self_introduction'):
             continue
         block = blocks.get(part['block'])
         if block is None:
