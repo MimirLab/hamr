@@ -3,8 +3,9 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULES='faithful-59'
-SHARED_SPEECH_RULES=('faithful-52','faithful-53','faithful-54','faithful-55','faithful-56','faithful-57','faithful-58',RULES)
+RULES='faithful-60'
+SHARED_SPEECH_RULES=('faithful-52','faithful-53','faithful-54','faithful-55','faithful-56','faithful-57','faithful-58','faithful-59',RULES)
+TOKEN_EXACT_REPEATS=('faithful-60',)
 CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49','faithful-50','faithful-51',*SHARED_SPEECH_RULES)
 TASK_LABEL_RULES=('faithful-28','faithful-29','faithful-30','faithful-31','faithful-32',*CONTINUITY_RULES)
 NUMBERING_RULES=('faithful-26','faithful-27',*TASK_LABEL_RULES)
@@ -102,12 +103,23 @@ def split(text,words=65,rule_revision=RULES):
         if runs:
             pieces=[];cursor=0;units=set()
             for m,n in runs:
-                pieces.extend(split(text[cursor:m.start()],words,rule_revision))
-                ts=m[0].split();current=[' '.join(ts[i:i+n]) for i in range(0,len(ts),n)];units.update(current);pieces.extend(current);cursor=m.end()
+                start,end = m.span()
+                if rule_revision in TOKEN_EXACT_REPEATS:
+                    if start<cursor:
+                        continue
+                    # Retain quotation marks, sentence endings and other
+                    # punctuation attached to a repeated word.
+                    while start>cursor and not text[start-1].isspace():
+                        start -= 1
+                    while end<len(text) and not text[end].isspace():
+                        end += 1
+                pieces.extend(split(text[cursor:start],words,rule_revision))
+                ts=text[start:end].split();current=[' '.join(ts[i:i+n]) for i in range(0,len(ts),n)];units.update(current);pieces.extend(current);cursor=end
             pieces.extend(split(text[cursor:],words,rule_revision))
             if len(pieces)>1 and pieces[0] not in units and len(pieces[0].split())<3:
                 first=pieces.pop(0);pieces[0]=first+' '+pieces[0]
-            if len(pieces)>1 and pieces[-1] not in units and len(pieces[-1].split())<3:
+            if len(pieces)>1 and pieces[-1] not in units and (len(pieces[-1].split())<3
+                    or rule_revision in TOKEN_EXACT_REPEATS and PAUSE_ONLY.fullmatch(pieces[-1])):
                 last=pieces.pop();pieces[-1]+=' '+last
             return pieces
     structured=rule_revision in ASIDES and (bool(re.search(r'@|\bat\b [\w.-]+ dot \w+|#{2,}!',text)) or len(re.findall(r'\b[\w’_]+:',text))>=2)
@@ -165,7 +177,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
 
         casting = Analysis(doc,selected['full_cast'],identity_revision=for_rules(rule_revision),
                            source_voice_fit={'faithful-42':1,'faithful-43':1,'faithful-44':2,'faithful-45':2,
-                                             'faithful-46':2,'faithful-47':2,'faithful-48':2,'faithful-49':2,'faithful-50':2,'faithful-51':2,'faithful-52':2,'faithful-53':2,'faithful-54':2,'faithful-55':3,'faithful-56':3,'faithful-57':3,'faithful-58':3,RULES:4}.get(rule_revision,0),
+                                             'faithful-46':2,'faithful-47':2,'faithful-48':2,'faithful-49':2,'faithful-50':2,'faithful-51':2,'faithful-52':2,'faithful-53':2,'faithful-54':2,'faithful-55':3,'faithful-56':3,'faithful-57':3,'faithful-58':3,'faithful-59':4,'faithful-60':4}.get(rule_revision,0),
                            shared_speech=rule_revision in SHARED_SPEECH_RULES)
     if selected.get('notes','after_paragraph') not in ('after_paragraph','inline','companion'):raise Error('note_policy','Notes must be after_paragraph, inline or companion.')
     policy={'mode':mode,'tables':'speak','code':'speak' if mode=='procedure' else 'companion','references':'speak' if mode=='study' else 'companion',**selected}

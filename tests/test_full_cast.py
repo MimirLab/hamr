@@ -766,6 +766,30 @@ def test_sparse_name_hint_changes_the_voice_and_preserves_saved_plans(tmp_path):
     assert 'name_voice_fit' not in pinned['voice_allocation']
 
 
+@pytest.mark.parametrize('quote',[
+    '“Turn back turn back turn back turn back!”',
+    '"Turn back turn back turn back turn back. . . ."',
+    '“Turn back turn back turn back TURN BACK—tread softly tread softly tread softly tread softly,”',
+])
+def test_repeated_quotation_preserves_its_words_and_owner(tmp_path,quote):
+    from audiobook.planner import split
+    from audiobook.speech_compare import comparison_tokens
+
+    line = quote+' said Mara.'
+    assert ' '.join(split(line))==line
+    source = tmp_path/'station.txt'
+    source.write_text(line)
+    doc = inspect_source(source)
+    reading = plan(doc,{'full_cast':{}})
+    units = reading['utterances']
+    assert units[-1]['text']=='said Mara.' and units[-1]['cast']['label']=='Narrator'
+    assert comparison_tokens(' '.join(u['text'] for u in units[:-1]))==comparison_tokens(quote)
+    assert all(u['cast']['label']=='Mara' for u in units[:-1])
+    assert len({u['cast']['occurrence'] for u in units})==len(units)
+    if '. . . ' in quote:
+        assert units[-2]['authored_pause_samples']==12000
+
+
 @pytest.mark.parametrize(('speaker','description','expected'),[
     ('Mara','Mara was a man.',('masculine','named_narration')),
     ('Casey','Casey opened her eyes.',('feminine','possessive_action')),
