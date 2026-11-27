@@ -1640,6 +1640,28 @@ def test_local_context_routes_reply_and_pronoun_but_resets_at_the_scene_break(tm
     assert any(u['text']=='“Keep close,”' and u['cast']['delivery']=='whisper' for u in result['utterances'])
 
 
+def test_part_of_the_same_reported_turn_does_not_shift_alternating_speakers(tmp_path):
+    source = tmp_path/'departure.txt'
+    source.write_text(
+        '“Give her my love,” said Ada. “We will see her later.”\n\n'
+        '“I must leave before sunset.”\n\n'
+        '“Stay a little longer,” said Ben.',encoding='utf-8')
+    document = inspect_source(source)
+    old = plan(document,{'full_cast':True},rule_revision='faithful-76')['full_cast']
+    old_names = {role['id']:role['label'] for role in old['roles']}
+    assert old_names[old['quotation_fragments'][2]['speaker']]=='Ada'
+
+    current = plan(document,{'full_cast':True})
+    cast = current['full_cast']
+    names = {role['id']:role['label'] for role in cast['roles']}
+    opening,continuation,departure,reply = cast['quotation_fragments']
+    assert opening['speaker']==continuation['speaker'] and opening['turn']==continuation['turn']
+    assert names[reply['speaker']]=='Ben'
+    assert departure['speaker'] is None
+    assert {names[row['speaker']]:row['score'] for row in departure['candidates']}=={'Ada':3,'Ben':3}
+    assert next(row for row in current['utterances'] if 'leave before sunset' in row['text'])['cast']['speaker']=='narrator'
+
+
 def test_first_person_dialogue_uses_its_section_name_while_prose_stays_with_narrator(tmp_path):
     source = tmp_path / 'voyage.txt'
     source.write_text('Chapter One · Leena\n\nI set down the compass. “I am ready,” I said.\n\n'
