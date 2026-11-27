@@ -834,6 +834,37 @@ def test_conflicting_named_relatives_keep_explicit_actors_and_scope_the_bare_tag
     assert not [row for row in cast.get('identity_links',[]) if row.get('basis')=='kinship_apposition']
 
 
+def test_narrated_kinship_name_reuses_the_actor_with_exact_scene_evidence():
+    lines = ['My brother Robert took his usual seat.', '“What happened?” asked Robert.',
+             '“I understand,” said my brother.', '***', '“So do I,” said my brother.']
+    doc = Document('The table','text','edition',[Block(str(i),line,{},
+        role='scene_break' if line=='***' else 'body') for i,line in enumerate(lines)])
+    reading = plan(doc,{'full_cast':True})
+    cast = reading['full_cast']
+    first,second,later = cast['quotation_fragments']
+    assert first['speaker']==second['speaker']!=later['speaker']
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-95')['full_cast']
+    assert old['quotation_fragments'][0]['speaker']!=old['quotation_fragments'][1]['speaker']
+    link, = [entry for entry in cast['identity_links'] if entry.get('basis')=='narrated_kinship_name']
+    assert link['role']==first['speaker']
+    assert [lines[int(proof['block'])][proof['start']:proof['end']] for proof in link['evidence']]==[
+        'My brother Robert','my brother']
+    assert next(row for row in reading['utterances'] if row['text']=='said my brother.')['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize(('introduction','reply'),[
+    ('“My brother Robert took his usual seat,” said Mark.','“Yes,” said my brother.'),
+    ('My brother Robert walked with my brother John.','“Yes,” said my brother.'),
+    ('My brother Robert took his usual seat.','“Robert, you were there,” said my brother.'),
+])
+def test_narrated_kinship_name_respects_distinct_speakers_and_competing_relatives(introduction,reply):
+    lines = [introduction,'“What happened?” asked Robert.',reply]
+    doc = Document('The table','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    assert not [entry for entry in cast.get('identity_links',()) if entry.get('basis')=='narrated_kinship_name']
+    assert cast['quotation_fragments'][-2]['speaker']!=cast['quotation_fragments'][-1]['speaker']
+
+
 @pytest.mark.parametrize('action,owner',[
     ('Griffin put in.','Griffin'),
     ('Griffin put in the last screw.',None),

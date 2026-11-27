@@ -7,7 +7,8 @@ import json
 import re
 
 from .core import digest, key
-from .dialogue_identity import TITLES, address, normalize_name, person_name, source_at
+from .dialogue_identity import (KINSHIP_HEADS, PERSON_TOKEN, TITLES, address, normalize_name,
+                                person_name, source_at)
 
 
 SYSTEM = (
@@ -35,6 +36,9 @@ SELF_IDENTIFICATION = re.compile(r'My name is\s+(?P<name>[^,.!?;:\r\n]+?)(?=\s*[
 REPLY_PERSON = re.compile(r'\b(?:I|me|my|myself)\b',re.I)
 DIRECT_ADDRESS = re.compile(r'''(?:^|[.!?]['’”"]?\s+)\s*you\s+[^.!?;:]*,\s*$''',re.I)
 NAMED_BEAT = re.compile(r'\s+(?:looked|turned|glanced|nodded|smiled|frowned|paused|waited)\b')
+NARRATED_KINSHIP_NAME = re.compile(
+    rf"(?<![\w'’])(?P<relative>(?i:my[ \t]+(?:{KINSHIP_HEADS})))[ \t]+"
+    rf"(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})(?![\w'’-])")
 
 
 def question(kind, pair, evidence, passages, **details):
@@ -79,6 +83,42 @@ def witnessed_kinship_names(reports, bindings):
         if len(names)==1:
             (label,evidence), = names.items()
             yield label,relative,scope,evidence
+
+
+def narrated_kinship_names(scenes, reports, bindings):
+    """Link a narrator's explicitly named relative to that scene's printed tag."""
+    for _,text,quotes,locations in scenes:
+        scope = quotes[0]['fragment']['scene']
+        offsets = [start for _,start,_ in locations]
+        declarations = defaultdict(dict)
+        start = 0
+        for end,resume in [*((row['start'],row['end']) for row in quotes),(len(text),len(text))]:
+            for match in NARRATED_KINSHIP_NAME.finditer(text,start,end):
+                relative = ' '.join(match['relative'].casefold().split())
+                name = ' '.join(match['name'].split())
+                if (relative,scope) in bindings and person_name(name):
+                    if proof:=witness(locations,offsets,text,*match.span()):
+                        declarations[relative].setdefault(name.casefold(),proof)
+            start = resume
+        for relative,names in declarations.items():
+            if len(names)!=1:
+                continue
+            (name,declaration), = names.items()
+            if (name,None) not in bindings:
+                continue
+            matching = []
+            for quote in quotes:
+                report = reports.get(quote['fragment']['id'])
+                if not report or report['actor'].casefold()!=relative or report.get('kinship_name'):
+                    continue
+                if ((called:=address(text[quote['start']+1:quote['end']-1]))
+                        and normalize_name(called[0])==normalize_name(name)):
+                    matching.clear()
+                    break
+                if proof:=witness(locations,offsets,text,*report['scene_mention']):
+                    matching.append(proof)
+            if matching:
+                yield name,relative,scope,[declaration,matching[0]]
 
 
 def witnessed_aliases(scenes, reports, bindings):

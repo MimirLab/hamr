@@ -976,6 +976,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if link:=merge_alias(bindings,roles,fixed,label,relative,evidence,
                                      basis='kinship_apposition',redirected=redirected,scope=scope):
                     approved.append(link)
+        if identity_revision>=45:
+            from .character_review import narrated_kinship_names
+
+            for label,relative,scope,evidence in narrated_kinship_names(scenes,identity_reports,bindings):
+                if link:=merge_alias(bindings,roles,fixed,label,relative,evidence,
+                                     basis='narrated_kinship_name',redirected=redirected,scope=scope):
+                    approved.append(link)
         visits = []
         if identity_revision>=18:
             from .dialogue_visits import exchanges, reconcile
