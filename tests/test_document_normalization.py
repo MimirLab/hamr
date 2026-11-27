@@ -169,6 +169,40 @@ def test_legacy_gutenberg_declaration_must_be_unambiguous_and_in_the_header(tmp_
     assert exc.value.code=='text_encoding'
 
 
+@pytest.mark.parametrize('last_heading', ['CHAPTER II','CHAPTER II (AND LAST)'])
+def test_gutenberg_wrapper_and_verified_contents_stay_in_the_companion(tmp_path,last_heading):
+    path = tmp_path/'example.txt'
+    original = ('The Project Gutenberg EBook of Example\nTitle: Example\nPublisher introduction.\n'
+                '*** START OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\n'
+                'CONTENTS\n\nCHAPTER PAGE\n\nI FIRST  1\n\nII SECOND  3\n\n'
+                'ILLUSTRATIONS\n\nTree from the front garden  2\n\n'
+                'CHAPTER I\n\nFIRST\n\nNora waited.\n\n'
+                f'{last_heading}\n\nSECOND\n\nNora went home.\n\n'
+                '* * * *\n\nTranscriber’s notes:\n\nPage 4 was corrected.\n'
+                '*** END OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\nLicense text.\n')
+    path.write_text(original,encoding='utf-8')
+    document = inspect(path)
+    reading = plan(document,{'full_cast':True})
+    planned = speech(reading)
+    assert document.title=='Example'
+    assert reading['chapters']==['Chapter I — FIRST','Chapter II — SECOND']
+    assert 'Nora waited.' in planned and 'Nora went home.' in planned
+    for element in ('Publisher introduction.','I FIRST  1','Tree from the front garden','Page 4 was corrected.','License text.'):
+        assert element not in planned
+        assert any(element in item.locator['exact'] and item.role=='furniture' for item in document.blocks)
+    assert all(original[item.locator['start']:item.locator['end']]==item.locator['exact'] for item in document.blocks)
+
+
+def test_gutenberg_mismatched_wrappers_do_not_hide_source_text(tmp_path):
+    path = tmp_path/'example.txt'
+    path.write_text('The Project Gutenberg EBook of Example\n\n'
+                    '*** START OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\n\nThe story begins.\n\n'
+                    '*** END OF THIS PROJECT GUTENBERG EBOOK ANOTHER BOOK ***\n',encoding='utf-8')
+    document = inspect(path)
+    assert all(item.role=='body' for item in document.blocks)
+    assert 'The story begins.' in speech(plan(document))
+
+
 def test_typed_readings_preserve_distinct_repeated_ranges_and_unknown_forms():
     text = 'Room 007 costs $12.50. Departure 08:05. Record 0.080 and 0.080. Use 1,234.500 mL at 20 °C. Dates 03/04 and v1.090 stay literal.'
     decision = plan(markdown(text.encode()))['decisions'][0]

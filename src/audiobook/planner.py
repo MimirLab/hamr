@@ -417,6 +417,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             text=('Checked. ' if task['checked'] else 'Unchecked. ')+text[len(task['marker']):]
         optional_reference=rule_revision in ('faithful-7','faithful-8','faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE) and b.role=='reference' and effective['references']=='companion'
         if optional_reference: action='companion';reason='Positively identified optional reference material retained in the companion by the selected policy.';text=''
+        elif b.role=='furniture' and 'publisher_section' in b.locator:
+            action='companion'; reason=b.evidence[-1]; text=''
         elif continuous and b.role=='furniture':action='companion';reason='Repeated margin furniture retained in companion.';text=''
         elif b.id in flow_disputes:action='unreadable';reason=flow_disputes[b.id];text=''
         elif source_issue: action='unreadable'; reason=source_issue; text=''
