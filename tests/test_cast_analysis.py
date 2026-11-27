@@ -21,6 +21,53 @@ def source(tmp_path):
     return path
 
 
+def test_printed_third_person_report_cannot_cast_the_first_person_narrator(tmp_path):
+    from audiobook.cast_attribution import identify
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'rain.txt'
+    source.write_text('Chapter One · Rhea Holt\n\nI walked to the door.\n\n'
+                      '“May I come in?” he said. “It’s pouring.” He steadied his voice and looked at me.\n\n'
+                      '“I’ll open it,” I said.\n\n'
+                      '“Are you alone?” he asked. I sat upright. “Who is it?”\n\n'
+                      '“Take this,” said Mira Dane.',encoding='utf-8')
+    doc = inspect_source(source)
+    analysis = Analysis(doc,{},shared_speech=True)
+    windows = cast_analysis.Passages(analysis)
+    possible = {windows.text[slice(*windows.range(row))]:row for row in cast_analysis.targets(analysis)}
+    lead,follow,other = (possible[text] for text in ('“May I come in?”','“It’s pouring.”','“Who is it?”'))
+    narrator = next(role for role,row in analysis.roles.items() if row['label']=='Rhea Holt')
+    assert all(row['viewpoint_contrast']['speaker']==narrator and narrator not in row['roles']
+               for row in (lead,follow))
+    assert lead['viewpoint_contrast']==follow['viewpoint_contrast']
+    assert other.get('viewpoint_contrast') is None and narrator in other['roles']
+    report = lead['viewpoint_contrast']['report']
+    assert analysis.blocks[report['block']].source[report['start']:report['end']]=='he said.'
+    messages,schema,_,roles,proof = windows.request([lead,follow,other],0,4096)
+    narrator_slot = next(slot for slot,role in roles.items() if role==narrator)
+    assert json.loads(messages[1]['content'])['third_person_speech']==dict.fromkeys(('q1','q2'),narrator_slot)
+    limits = {slot:set(spec['enum']) for slot,spec in schema['properties'].items()}
+    assert not ({narrator_slot,'viewpoint'} & limits['q1']) and limits['q1']==limits['q2']
+    assert narrator_slot in limits['q3']
+    assert any(row['block']==report['block'] and row['start']<=report['start']<report['end']<=row['end']
+               for row in proof)
+
+    windows.viewpoint_scenes.add(lead['scene'])
+
+    class Verifier:
+        def decide(self,messages,schema,budget):
+            options = schema['properties']['q1']['properties']['speaker']['enum']
+            assert not ({narrator_slot,'viewpoint'} & set(options))
+            return {'q1':{'speaker':'unclear','witness':'none'}},{}
+
+    reviewed,_ = identify(Verifier(),windows,[(lead,None)],4096)
+    assert reviewed[lead['id']]['reviewed_speaker'] is None
+    before = Analysis(doc,{},shared_speech=True,identity_revision=for_rules('faithful-78'))
+    previous = {row['id']:row for row in cast_analysis.targets(before)}
+    assert narrator in previous[lead['id']]['roles'] and 'viewpoint_contrast' not in previous[lead['id']]
+
+
 @pytest.fixture
 def local_model(monkeypatch):
     events = []

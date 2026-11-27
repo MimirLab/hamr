@@ -4,6 +4,7 @@
 - Full Cast can use directly reported designations and titles to design original voices when the text gives few vocal details. The cast report records the source clue and the chosen acoustics. Reporting adverbs stay with the narrator.
 - Full Cast uses a printed self-introduction or direct answer to a request for recognition to keep one character’s voice across name variants. Nearby dialogue guesses stop counting an exchange between those variants as two speakers.
 - Full Cast recognizes a narrator who explicitly addresses themself by name. A name printed in an untagged introduction can become a speaker candidate for local review while existing dialogue ownership stays intact.
+- When a third-person speech tag clearly refers to another person in a first-person scene, Full Cast excludes the narrator from the speaker choices and keeps the exact printed reason for review.
 - Full Cast can link a scene’s visiting role to a named character when the source repeats distinctive details at arrival and departure. It can recover a matching untagged reply and retain the printed evidence.
 - Natural mastering can remove a brief burst at the end of a cast take after a long quiet gap. It retains the original take and checks the remaining words with two speech checkers.
 - A complete quote can retain its speaker after a reporting sentence in the same paragraph. Full Cast keeps the narrator’s report, includes the continuation in the character’s evidence, and counts both quoted parts as one turn when inferring the next speaker.

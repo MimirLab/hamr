@@ -30,6 +30,10 @@ PERFORMED_GUIDANCE = (
     ' The performed targets are audibly read or recited. Assign the actual reader or reciter. '
     'The author, a person named in the reading, and the person quoted in it may be different people.'
 )
+CONTRAST_GUIDANCE = (
+    ' In third_person_speech, the listed role is the local first-person narrator. '
+    'The printed report of that line describes a different person speaking.'
+)
 REPORTING_WITNESS = re.compile(
     r'\b(?:said|says|asked|answered|replied|called|interrupted|intoned|exclaimed|'
     r'whispered|cried|shouted|murmured|hissed|responded|continued|added|remarked|ventured|broke in)\b',re.I)
@@ -47,11 +51,59 @@ TURN_TO_LISTENER = re.compile(
 PRONOUN_TAG = re.compile(
     rf'\s*(?:(?P<before>he|she)\s+{REPORTING_WITNESS.pattern}'
     rf'|{REPORTING_WITNESS.pattern}\s+(?P<after>he|she))\b',re.I)
+SHORT_REPORT_TAIL = re.compile(r'(?:[ \t]+[^\W\d_]+ly)?[ \t,.;:!?—–]*',re.I)
 NARRATIVE_HANDOFF = re.compile(
     r'(?:\b(?:and|but|yet|then)\s+|[;,—]\s*)([A-Z][\w’-]*|he|she|they|we|you)\s+')
 
 
 TURN_BEAT = r'(?:looked\s+up|turned\s+(?:back|around)|nodded|opened\s+(?:his|her|their)\s+mouth)\b'
+
+
+def contrasted_viewpoint(analysis,target,previous):
+    """A printed third-person speech tag excludes the established first-person narrator."""
+    from .dialogue_analysis import visible_source
+
+    if (len(target['parts'])!=1 or target.get('spoken_form') or target.get('mixed_delimiters')
+            or target.get('continued') or target.get('narrative_use')):
+        return None
+    part, = target['parts']
+    if not (viewpoint:=analysis.viewpoint_at(part['block'])):
+        return None
+    block = analysis.blocks[part['block']]
+    text = visible_source(block)
+    anchor = target
+    if not target.get('reporting_parts'):
+        if (not previous or previous['scene']!=target['scene'] or len(previous['parts'])!=1
+                or previous['parts'][0]['block']!=part['block'] or previous.get('spoken_form')
+                or previous.get('narrative_use') or previous.get('mixed_delimiters')
+                or previous.get('continued')):
+            return None
+        anchor = previous
+    reports = anchor.get('reporting_parts',())
+    if len(reports)!=1 or reports[0]['block']!=part['block']:
+        return None
+    report, = reports
+    start,end = report['start'],report['end']
+    wording = text[start:end]
+    printed = wording.lstrip(' \t,;:—–')
+    tag = PRONOUN_TAG.match(printed)
+    if not tag or not SHORT_REPORT_TAIL.fullmatch(printed[tag.end():]):
+        return None
+    if anchor is not target:
+        left = anchor['parts'][0]
+        if (not left['end']<=start<end<=part['start'] or text[left['end']:start].strip(' \t,;:—–')
+                or text[end:part['start']].strip(' \t') or not wording.rstrip().endswith('.')
+                or text[left['start']]!=text[part['start']]):
+            return None
+        # Keep parallel narration and dialogue distinct. A trailing prose
+        # sentence must describe the tagged person's voice from the narrator's view.
+        tail = text[part['end']:].strip()
+        pronoun = (tag['before'] or tag['after']).casefold()
+        possessive = {'he':'his','she':'her'}[pronoun]
+        if tail and not re.match(rf'{pronoun}\b(?=[^.!?]*\b{possessive} voice\b)'
+                                 r'(?=[^.!?]*\b(?:me|my)\b)',tail,re.I):
+            return None
+    return {'speaker':viewpoint['speaker'],'report':{**report,'visible_sha256':digest(wording.encode())}}
 
 
 def speaker_context(viewpoint,performed):
@@ -391,6 +443,8 @@ def identify(runtime, passages, candidates, context, *, bounds=None):
                              for identifier,(speaker,words,_) in options.items()}
                             for slot,options in witnesses.items()}
     guidance = VIEWPOINT_GUIDANCE if 'viewpoint' in roles and not payload.get('performed') else ''
+    if payload.get('third_person_speech'):
+        guidance += CONTRAST_GUIDANCE
     prompt = [{'role':'system','content':ATTRIBUTION_REVIEW+guidance},
               {'role':'user','content':json.dumps(payload,ensure_ascii=False)}]
     shape = {slot:{'type':'object','properties':{
@@ -467,6 +521,8 @@ def identify(runtime, passages, candidates, context, *, bounds=None):
         else:
             verdict = 'unclear'
         result = {'proposed_speaker':proposal,'reviewed_speaker':speaker,'verdict':verdict}
+        if contrast:=target.get('viewpoint_contrast'):
+            result['viewpoint_contrast'] = contrast
         if witness:
             result['witness'] = witness
         if risk:=ambiguity(passages,target,proposal):

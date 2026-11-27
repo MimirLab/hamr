@@ -4,7 +4,8 @@ from contextlib import contextmanager, ExitStack
 import json
 import os
 
-from .cast_attribution import ATTRIBUTION_GUIDANCE, family_report, identify, speaker_context
+from .cast_attribution import (ATTRIBUTION_GUIDANCE, CONTRAST_GUIDANCE,
+                               contrasted_viewpoint, family_report, identify, speaker_context)
 from .core import Error, digest, fault, key, loadjson, writejson
 from .dialogue_analysis import source_turn_id, visible_source
 
@@ -112,7 +113,8 @@ def targets(analysis):
 
     groups = {row['id']:len(row['fragments']) for row in analysis.discovery['dialogue_turns']}
     protected = {}
-    for fragment in analysis.discovery['quotation_fragments']:
+    fragments = analysis.discovery['quotation_fragments']
+    for index,fragment in enumerate(fragments):
         if fragment.get('first_person_report') or fragment.get('narrative_use'):
             continue
         if fragment['speaker'] is not None:
@@ -132,10 +134,13 @@ def targets(analysis):
             if any(part['start']<guard['end'] and guard['start']<part['end'] for guard in protected[block_id]):
                 break
         else:
+            contrast = (contrasted_viewpoint(analysis,fragment,fragments[index-1] if index else None)
+                        if analysis.discovery['identity_revision']>=29 else None)
             roles = [role_id for role_id,role in analysis.roles.items() if role_id!=NARRATOR
-                     and role.get('scope_scene') in (None,fragment['scene'])]
+                     and role.get('scope_scene') in (None,fragment['scene'])
+                     and not (contrast and role_id==contrast['speaker'])]
             if roles:
-                yield {**fragment,'roles':sorted(roles),'proof':[
+                yield {**fragment,'roles':sorted(roles),**({'viewpoint_contrast':contrast} if contrast else {}),'proof':[
                     {**part,'sha256':digest(analysis.blocks[part['block']].source[
                         part['start']:part['end']].encode())} for part in parts]}
 
@@ -353,12 +358,19 @@ class Passages:
             margin = min(padding,budget//2)
             start = max(0,ranges[0][0]-margin)
             end = min(len(self.text),ranges[-1][1]+margin)
+            for row in batch:
+                if contrast:=row.get('viewpoint_contrast'):
+                    report = contrast['report']
+                    origin = self.starts[report['block']]
+                    start = min(start,origin+report['start'])
+                    end = max(end,origin+report['end'])
         else:
             start,end = bounds
             if not 0<=start<=ranges[0][0]<=ranges[-1][1]<=end<=len(self.text):
                 raise Error('cast_analysis_reply','The requested source window omits a quotation.')
         requested = {f'q{index+1}':row for index,row in enumerate(batch)}
-        allowed = sorted({role for row in batch for role in row['roles']})
+        allowed = sorted({role for row in batch for role in row['roles']}|
+                         {contrast['speaker'] for row in batch if (contrast:=row.get('viewpoint_contrast'))})
         roles = {f'r{index+1}':role for index,role in enumerate(allowed)}
         viewpoint = any(row['scene'] in self.viewpoint_scenes for row in batch)
         if viewpoint:
@@ -386,11 +398,16 @@ class Passages:
                      if self.analysis.discovery['identity_revision']>=6 else [])
         if performed:
             payload['performed'] = performed
+        if contrasts:={slot:slots[row['viewpoint_contrast']['speaker']] for slot,row in requested.items()
+                       if 'viewpoint_contrast' in row}:
+            payload['third_person_speech'] = contrasts
         guidance = ATTRIBUTION_GUIDANCE if self.analysis.discovery['identity_revision']>=9 else ''
+        if contrasts:
+            guidance += CONTRAST_GUIDANCE
         messages = [{'role':'system','content':SYSTEM+guidance+speaker_context(viewpoint,performed)},
                     {'role':'user','content':json.dumps(payload,ensure_ascii=False)}]
         limits = {slot:{'type':'string','enum':['unknown',*(slots[role] for role in row['roles']),
-                  *(['viewpoint'] if row['scene'] in self.viewpoint_scenes else [])]}
+                  *(['viewpoint'] if row['scene'] in self.viewpoint_scenes and slot not in contrasts else [])]}
                   for slot,row in requested.items()}
         schema = {'type':'object','properties':limits,'required':list(requested),'additionalProperties':False}
         source = [{'block':block,'start':max(start,a)-a,'end':min(end,b)-a,
