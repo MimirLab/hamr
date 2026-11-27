@@ -278,7 +278,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
                     named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False,
-                    named_relatives=False, interjection_reports=False):
+                    named_relatives=False, interjection_reports=False, complete_reporting=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -324,8 +324,14 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                                   r'(?:[ \t]+[a-z]+ly)?\s*:\s*')
     after = re.compile(rf'\s*,?\s*{forward}')
     inverted = re.compile(rf'\s*,?\s*{reverse}')
-    put_in = (re.compile(rf'\s*,?\s*{speaker}\s+(?P<verb>put in)(?=[ \t]*[.!?;:]|\s*$)')
-              if interjection_reports else None)
+    complete_tags = []
+    closing = r'(?=[ \t]*[.!?;:]|\s*$)'
+    if interjection_reports:
+        complete_tags.append(re.compile(rf'\s*,?\s*{speaker}\s+(?P<verb>put in){closing}'))
+    if complete_reporting:
+        cue = r'(?P<verb>demanded|intimated)'
+        complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{closing}')
+                             for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
     voice_of = re.compile(rf'\s*,?\s*(?P<verb>came\s+the\s+voice\s+of)\s+{speaker}') if reporting_cues else None
     if voice_sources:
         from .performance import ATTRIBUTION
@@ -363,8 +369,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 if not attached or CAPITALIZED_DETERMINER.match(suffix_match['actor']):
                     suffix_match = None
             if suffix_match is None and attached:
-                if put_in and (candidate:=reporting_actor(put_in.match(suffix))):
-                    suffix_match = candidate
+                suffix_match = next((candidate for pattern in complete_tags
+                                     if (candidate:=reporting_actor(pattern.match(suffix)))),None)
                 if suffix_match is None and voice_sources:
                     suffix_match = possessive_voice.match(suffix) or modified_voice_of.match(suffix)
                     voice_source = bool(suffix_match)
@@ -636,7 +642,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  voice_sources=identity_revision>=13,named_onsets=identity_revision>=21,
                                  standalone_report=identity_revision>=25,reporting_names=identity_revision>=26,
                                  kinship_reports=identity_revision>=36,named_relatives=identity_revision>=37,
-                                 interjection_reports=identity_revision>=40)
+                                 interjection_reports=identity_revision>=40,complete_reporting=identity_revision>=41)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):

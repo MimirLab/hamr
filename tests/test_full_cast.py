@@ -851,6 +851,33 @@ def test_put_in_owns_the_quote_only_in_a_complete_reporting_clause(action,owner)
         assert report['cast']['speaker']=='narrator' and report['text']==action
 
 
+@pytest.mark.parametrize('tag,owned',[
+    ('the saloon-keeper demanded.',True),
+    ('the saloon-keeper demanded the money.',False),
+])
+def test_demanded_speech_report_is_distinct_from_narrated_action(tag,owned):
+    doc = Document('The saloon','text','edition',[Block('line',f'“How much did the other mug get?” {tag}',{})])
+    reading = plan(doc,{'full_cast':True})
+    fragment, = reading['full_cast']['quotation_fragments']
+    assert (fragment.get('basis')=='explicit_reporting_clause') is owned
+    if owned:
+        assert [(u['cast']['label'],u['text']) for u in reading['utterances']]==[
+            ('the saloon-keeper','“How much did the other mug get?”'),('Narrator',tag)]
+
+
+def test_inverted_first_person_report_is_locked_before_model_attribution():
+    from audiobook.cast_analysis import targets
+    from audiobook.full_cast import Analysis
+
+    doc = Document('The blots','text','edition',[Block('line','“But the blots, Turkey,” intimated I.',{})])
+    graph = Analysis(doc,{})
+    fragment, = graph.discovery['quotation_fragments']
+    assert fragment['first_person_report'] is True and list(targets(graph))==[]
+    reading = plan(doc,{'full_cast':True})
+    assert [(u['cast']['label'],u['text']) for u in reading['utterances']]==[
+        ('Narrator','“But the blots, Turkey,” intimated I.')]
+
+
 @pytest.mark.parametrize(('reply','linked'), [
     ('“Why, of course I do!” he wheezed. “It s Mr. Arthur Finch, the cartographer. Remember you!”', True),
     ('“Why, of course I do!” he said. “You are Arthur Finch.”', True),
