@@ -127,6 +127,53 @@ def test_reporting_tag_belongs_to_its_own_turn_not_the_next_speaker():
     assert units['Ben whispered,']['cast']['reported_turns']==continuation['cast']['source_turns']
 
 
+@pytest.mark.parametrize('case',['plain','room_tone','authored_pause','directed','chapter_boundary'])
+def test_short_reporting_gap_trims_only_surplus_digital_silence(tmp_path,case):
+    import numpy as np
+
+    from audiobook import mastering_continuity as continuity
+
+    doc=Document('The gate','text','snapshot',[Block('quote','“Wait,” Ada said.',{})])
+    job={'document':doc.json(),'plan':plan(doc,{'full_cast':{}})}
+    quote,tag=job['plan']['utterances']
+    assert quote['cadence']['kind']=='reporting_clause'
+    if case=='authored_pause':
+        quote['authored_pause_samples']=quote['cadence']['target_samples']
+    elif case=='directed':
+        quote['performance_candidate']={'recipe':'whisper'}
+    elif case=='chapter_boundary':
+        tag['chapter']='Another chapter'
+    spoken=np.full(RATE//2,1800,dtype='<i2')
+    weak_tail=np.full(RATE*30//1000,8,dtype='<i2')
+    margin=np.full(RATE*285//1000,1 if case=='room_tone' else 0,dtype='<i2')
+    raw=np.concatenate((spoken,weak_tail,margin))
+    takes=[]
+    receipts=[]
+    edges={}
+    for unit,signals in ((quote,raw),(tag,spoken)):
+        path=tmp_path/unit['id']
+        path.write_bytes(signals.tobytes())
+        takes.append((path,unit['pause_samples']))
+        receipts.append({'samples':len(signals),'sha256':unit['id']})
+        edges[unit['id']]=continuity.observe_cast_edges(path,len(signals))
+    edits=continuity.cast_boundaries([quote,tag],receipts,[{},{}],edges,job=job)
+    changed=edits.get(quote['id'],{})
+    assert changed.get('pause_samples')==0
+    if case!='plain':
+        assert 'cadence_quiet_trim_samples' not in changed
+        assert 'trim_trailing_samples' not in changed
+        return
+    removed=RATE*95//1000
+    assert changed['trim_trailing_samples']==changed['cadence_quiet_trim_samples']==removed
+    assert changed['existing_quiet_samples']==changed['target_pause_samples']==RATE*220//1000
+    assert not raw[-removed:].any()
+    assembled=b''.join(continuity.render(takes,[quote,tag],edits))
+    decoded=np.rint(np.frombuffer(assembled,dtype='<f4')*32768).astype('<i2')
+    closing=np.zeros(tag['pause_samples'],dtype='<i2')
+    assert np.array_equal(decoded,np.concatenate((raw[:-removed],spoken,closing)))
+    assert np.array_equal(decoded[:len(spoken)+len(weak_tail)],np.concatenate((spoken,weak_tail)))
+
+
 @pytest.mark.parametrize(('continuation','cue'),[
     ('The chain snapped against the stone.', 'The chain snapped'),
     ('Without warning, the horses bolted.', 'Without warning'),

@@ -97,11 +97,30 @@ def align_mixes(units, receipts, takes, edits):
     cast_mix.align(units, leading, edits)
 
 
+def _trim_excess_reporting_quiet(left, right, excess, strict_edges, sizes, edits):
+    """Reach a planned tag pause using only sample-proven silence."""
+    removed = 0
+    for unit, side in ((left,'trailing'),(right,'leading')):
+        uid = unit['id']
+        field = f'trim_{side}_samples'
+        edit = edits.get(uid,{})
+        first,last = sample_bounds(sizes[uid],edit)
+        remaining = strict_edges[uid][f'strict_{side}']-edit.get(field,0)
+        cut = min(excess-removed,max(0,remaining-CAST_EDGE_GUARD),last-first-1)
+        if cut:
+            edit = edits.setdefault(uid,{})
+            edit[field] = edit.get(field,0)+cut
+            edit['edge_meter'] = CAST_EDGE_METER
+            removed += cut
+    return removed
+
+
 def cast_boundaries(units, receipts, levels, observations, tail_repairs=None, *, mix_delays=None, job=None):
     """Account for existing quiet margins once at each connected cast handoff."""
     edits = {}
     measured = {}
     leading_edges = {}
+    strict_edges = {}
     sizes = {}
     for unit,receipt in zip(units,receipts,strict=True):
         uid = unit['id']
@@ -110,6 +129,9 @@ def cast_boundaries(units, receipts, levels, observations, tail_repairs=None, *,
         leading_edges[uid] = observation['leading'] if observation['leading']<receipt['samples'] else 0
         protected = bool(unit.get('performance_candidate') or unit.get('performance') or unit.get('reaction')
                          or unit.get('quote_timing') or unit.get('cast',{}).get('delivery'))
+        if (not protected and not unit.get('performance_state')
+                and unit.get('delivery_boundary') not in ('authored_lines','incomplete')):
+            strict_edges[uid] = observation
         prefix = 'strict_' if protected else ''
         leading,trailing = observation[prefix+'leading'],observation[prefix+'trailing']
         tail_repair = (tail_repairs or {}).get(uid)
@@ -161,10 +183,19 @@ def cast_boundaries(units, receipts, levels, observations, tail_repairs=None, *,
         else:
             target = min(pause,4320) if actor_change else pause
         quiet = edges[index][1]+edges[index+1][0]
+        removed = 0
+        if (quiet>target and cadence and cadence['kind']=='reporting_clause' and same_chapter
+                and len(before)==len(after)==1 and not left.get('authored_pause_samples')
+                and all(u['id'] in strict_edges and not (mix_delays or {}).get(u['id'])
+                        for u in (left,right))):
+            removed = _trim_excess_reporting_quiet(left,right,quiet-target,strict_edges,sizes,edits)
+            quiet -= removed
         revised = max(0,target-quiet)
-        if revised!=pause:
+        if revised!=pause or removed:
             edits.setdefault(left['id'],{}).update(pause_samples=revised,planned_pause_samples=pause,
                                                    target_pause_samples=target,existing_quiet_samples=quiet)
+            if removed:
+                edits[left['id']]['cadence_quiet_trim_samples'] = removed
             if cadence:
                 edits[left['id']]['cadence_kind'] = cadence['kind']
                 if 'evidence' in cadence:
