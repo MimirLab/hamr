@@ -139,6 +139,21 @@ def test_postposed_reporting_name_keeps_its_internal_capitalized_letters(tmp_pat
     assert {r['label'] for r in result['full_cast']['roles']}=={'Narrator','McBryde','Mrs. McBryde'}
 
 
+@pytest.mark.parametrize('surname',['van der Luyden','de la Cruz','von Braun'])
+def test_titled_surnames_with_particles_keep_distinct_people_in_the_roster(tmp_path,surname):
+    source = tmp_path/'names.txt'
+    source.write_text(f'“I can go first,” said Mrs. {surname}.\n\n'
+                      f'“I can wait,” Mr. {surname} answered.',encoding='utf-8')
+    doc = inspect_source(source)
+    result = plan(doc,{'full_cast':True})
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-80')
+    voices = {row['text']:row['cast']['label'] for row in result['utterances']}
+    assert voices=={'“I can go first,”':f'Mrs. {surname}',f'said Mrs. {surname}.':'Narrator',
+                    '“I can wait,”':f'Mr. {surname}',f'Mr. {surname} answered.':'Narrator'}
+    assert ' '.join(row['text'] for row in old['utterances'])==' '.join(voices)
+    assert {row['label'] for row in result['full_cast']['roles']}=={'Narrator',f'Mrs. {surname}',f'Mr. {surname}'}
+
+
 def test_narrated_subject_resolves_a_pronoun_without_taking_the_reporting_words(tmp_path):
     source = tmp_path/'clock.txt'
     source.write_text('After a pause, Nora pulled out her watch. “I have time,” she murmured, '

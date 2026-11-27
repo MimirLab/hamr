@@ -7,7 +7,7 @@ import re
 from .core import key
 
 
-REVISION = 30
+REVISION = 31
 RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4,
                   'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,
                   'faithful-48':6,'faithful-49':7,'faithful-50':8,'faithful-51':8,
@@ -15,7 +15,8 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-57':12,'faithful-58':13,'faithful-59':13,'faithful-60':13,'faithful-61':13,'faithful-62':13,'faithful-63':13,
                   'faithful-64':14,'faithful-65':15,'faithful-66':16,'faithful-67':17,'faithful-68':18,
                   'faithful-69':19,'faithful-70':20,'faithful-71':21,'faithful-72':22,'faithful-73':23,'faithful-74':24,
-                  'faithful-75':25,'faithful-76':26,'faithful-77':27,'faithful-78':28,'faithful-79':29,'faithful-80':30}
+                  'faithful-75':25,'faithful-76':26,'faithful-77':27,'faithful-78':28,'faithful-79':29,
+                  'faithful-80':30,'faithful-81':31}
 
 
 def for_rules(rule_revision):
@@ -32,6 +33,12 @@ FAMILY_TITLE = re.compile(r"\b(?P<title>Mr|Mrs|Ms|Miss)\.?[ \t]+"
                           r"(?P<name>[^\W\d_]+(?:[-'’][^\W\d_]+)*)\b")
 SELF_NAME = re.compile(r'(?<!\w)[Mm]y name (?:is|was)\s+(?P<name>[^.!?;:\n]+?)(?=[.!?;,:\n]|$)')
 PERSON_TOKEN = r"[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*"
+# Keep the honorific and surname together in an explicit report, even when
+# a lowercase particle separates them.
+TITLED_PARTICLE_NAME = (
+    r"(?:Mr|Mrs|Ms|Dr|Prof|Rev|Capt|Sgt|Col)\.[ \t]+"
+    r"(?:(?:van|von)[ \t]+d(?:e|en|er)|de[ \t]+l(?:a|as|os)|"
+    rf"da|das|de|del|di|dos|du|ten|ter|van|von)[ \t]+{PERSON_TOKEN}(?![\w'’-])")
 UNREPORTED_SELF_NAME = re.compile(
     rf"\b(?:[Mm]y name (?:is|was)\s+|I (?:am|was)\s+|I['’]m\s+|[Yy]our servant,\s+)"
     rf"(?P<name>{PERSON_TOKEN}(?:[ \t]+[A-Z]\.)?[ \t]+{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN})?)"

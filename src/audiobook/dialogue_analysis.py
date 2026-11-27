@@ -493,12 +493,16 @@ def collapses_pair(fact, redirected):
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None, shared_speech=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import interrupted_reporting_subjects, narrated_reporting_subjects, policy, resolve_scene
-    from .dialogue_identity import (REVISION, SUPPLEMENT, bind_names, heading, narrated_family_members, normalize_name,
-                                    printed_self_names, self_introductions, viewpoints)
+    from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
+                                    narrated_family_members, normalize_name, printed_self_names,
+                                    self_introductions, viewpoints)
     from .performance import CONTEXT_VERSION, attribution_actor
 
     identity_revision = REVISION if identity_revision is None else identity_revision
     recipes,cue_pattern,_ = reporting_rules
+    actor_pattern = attribution_actor(CONTEXT_VERSION)
+    if identity_revision>=31:
+        actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'
     roles = {identifier:dict(role) for identifier,role in initial_roles.items()}
     observations = []
     local_families = {}
@@ -598,7 +602,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if start<=issue['start']<end:
                     unresolved.append({'block':block.id,'start':issue['start']-start,'end':len(block.source),
                                        'reason':issue['reason']})
-        direct = direct_evidence(text,scan.quotations,cue_pattern,attribution_actor(CONTEXT_VERSION),
+        direct = direct_evidence(text,scan.quotations,cue_pattern,actor_pattern,
                                  quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
                                  extended_reporting=identity_revision>=9,vocal_manners=identity_revision>=12,
