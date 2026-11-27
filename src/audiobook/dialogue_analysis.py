@@ -177,7 +177,7 @@ def reporting_actor(match):
     return match
 
 
-def nominal_report_end(actor):
+def nominal_report_end(actor, *, household_roles=False):
     from .dialogue_titles import OFFICES
     from .performance import ROLE_DETERMINER
 
@@ -187,12 +187,15 @@ def nominal_report_end(actor):
     subject = actor[:adverb.start()]
     if re.search(rf'\s{ROLE_DETERMINER}\s',subject):
         return len(actor)
-    if REPORTING_HEAD.search(subject) or subject.split()[-1].casefold() in OFFICES:
+    head = subject.split()[-1].casefold()
+    if (REPORTING_HEAD.search(subject) or head in OFFICES
+            or household_roles and head.rsplit('-',1)[-1] in ('master','mistress')):
         return adverb.start()
     return len(actor)
 
 
-def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, fixed, source_sha):
+def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, fixed, source_sha,
+                             *, household_roles=False):
     """Correct the name of an owned role without changing who owns a quotation."""
     from .dialogue_identity import bind_names
 
@@ -201,7 +204,7 @@ def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, f
         label,scene = row['label'],row.get('scope_scene')
         if role in fixed or scene is None:
             continue
-        end = nominal_report_end(label)
+        end = nominal_report_end(label,household_roles=household_roles)
         if end==len(label):
             continue
         name = label[:end]
@@ -223,7 +226,7 @@ def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, f
             if part:=fragment.get('mention'):
                 block,start,end = part['block'],part['start'],part['end']
                 raw = blocks[block].source[start:end]
-                limit = nominal_report_end(raw)
+                limit = nominal_report_end(raw,household_roles=household_roles)
                 if ' '.join(raw[:limit].split()).casefold()==name.casefold():
                     shortened[block,start,end] = start+limit
                     fragment['mention'] = {**part,'end':start+limit}
@@ -1099,7 +1102,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                             part['start']:part['end']].encode())} for part in fragment['parts'])]}
     if identity_revision>=15:
         separate_reporting_manner(turns,roles,spans,mentions,bindings,blocks,
-                                  set(initial_roles)|replaced_roles,document.source_sha256)
+                                  set(initial_roles)|replaced_roles,document.source_sha256,
+                                  household_roles=identity_revision>=49)
     if replaced_roles:
         used_roles = {fragment['speaker'] for fragment in turns.values()}
         for role in replaced_roles-used_roles-initial_roles.keys():

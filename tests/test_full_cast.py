@@ -718,6 +718,24 @@ def test_full_cast_reporting_manner_stays_out_of_nominal_identity():
         assert printed == fragment['surface_label']
 
 
+def test_household_and_station_roles_leave_the_manner_in_the_reporting_clause():
+    lines = [
+        '“Come,” said her mistress kindly, “You must tell me.”',
+        '“The train left hours ago,” said the station-master\ncarelessly. “You’re too late.”',
+        '“My carriage has arrived,” added Lady Kindly.',
+    ]
+    doc = Document('Departure','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    original = plan(doc,{'full_cast':True},rule_revision='faithful-99')
+    current = plan(doc,{'full_cast':True})
+    before,after = (reading['full_cast']['quotation_fragments'] for reading in (original,current))
+    assert [(row['id'],row['parts']) for row in before]==[(row['id'],row['parts']) for row in after]
+    names = {row['id']:row['label'] for row in current['full_cast']['roles']}
+    assert {names[row['speaker']] for row in after if row['speaker']}=={
+        'her mistress','the station-master','Lady Kindly'}
+    narrations = ' '.join(row['text'] for row in current['utterances'] if row['cast']['speaker']=='narrator')
+    assert all(phrase in narrations for phrase in ('mistress kindly','station-master carelessly'))
+
+
 def test_code_cast_uses_witnessed_portrayals_and_distinguishes_neighbors():
     from audiobook.cast_reference import pending
 

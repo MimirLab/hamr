@@ -1263,7 +1263,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                                    context_reviewer=context_reviewer,automatic_prose=automatic_prose,
                                                    delivery_context=delivery_context)
             full_cast.bind(store,j,preserve_choices=cast_policy is None or _dossier_refresh_from is not None)
-            if cast_policy is not None or j.get('cast_dossier_refresh'):
+            if cast_policy is not None or upgrade_rules or j.get('cast_dossier_refresh'):
                 from .cast_dossier_repair import pending_roles
 
                 if roles:=pending_roles(j['plan']):

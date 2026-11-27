@@ -1123,6 +1123,28 @@ def test_source_only_character_dossier_survives_the_handoff_to_speech(tmp_path,l
     assert job['intake']['state']=='complete'
 
 
+def test_reading_rule_upgrade_refreshes_changed_character_evidence(tmp_path,local_model,monkeypatch):
+    source = tmp_path/'talk.txt'
+    source.write_text('“Come,” said her mistress kindly, “You must tell me.”\n\n'
+                      '“I will,” Ada replied.\n\n“Very well.”',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    with monkeypatch.context() as old:
+        old.setattr(jobs,'RULES','faithful-99')
+        jid = jobs.create(store,source,'cast:james-burke',{'full_cast':{}},cast_analysis='auto')['job']
+    before = store.get(jid)['plan']
+    assert 'her mistress kindly' in {row['label'] for row in before['full_cast']['roles']}
+    assert jobs.repair(store,jid,upgrade_rules=True)['revision']==2
+    edited = store.get(jid)
+    role = next(row['id'] for row in edited['plan']['full_cast']['roles'] if row['label']=='her mistress')
+    assert role in edited['cast_dossier_refresh']['roles']
+    local_model.clear()
+    jobs.finish_intake(store,jid)
+    after = store.get(jid)
+    assert not jobs.needs_preparation(after)
+    assert not any('requested' in call for call in local_model if isinstance(call,dict))
+    assert after['plan']['full_cast']['analysis']['reviewed']==before['full_cast']['analysis']['reviewed']
+
+
 def test_role_merge_reuses_source_attribution_and_refreshes_the_combined_dossier(tmp_path,local_model):
     from audiobook import cast_review
 
