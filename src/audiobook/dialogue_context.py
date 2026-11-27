@@ -42,6 +42,9 @@ NEUTER_REFUSAL = re.compile(
     r"\bwhen\s+(?:they|he|she|we|I)\s+(?:found|met|reached|approached)\s+"
     r"(?P<subject>[^,.!?;:“”\"]{1,72}),\s*it\s+"
     r"(?:wouldn['’]t|would\s+not|refused(?:\s+to\s+(?:answer|reply|listen|obey))?)\.\s*$",re.I)
+NEUTER_REACTION = re.compile(
+    r'(?:^|\bwhen)\s*(?P<subject>[^,.!?;:“”"]{1,72})\s+'
+    r'(?:shuddered|shivered|nodded|shrugged|flinched|sighed|leaped\s+back|stepped\s+back)\.\s*$',re.I)
 SUBJECT_CHANGE = re.compile(r'\b(?:and|but|while|when|then)\s+(?:[A-Z][\w’-]*|he|she|they|I)\b')
 REPORTING_HANDOFF = re.compile(r'\b(?:said|asked|answered|replied|shouted|whispered|interrupted)\b',re.I)
 PERSON_OBJECT = re.compile(r'\b(?:at|to|with|before|towards?|about|behind|beside)\s*$',re.I)
@@ -207,7 +210,8 @@ def continued_speech_subject(prose, sentences, names, pronoun):
 
 
 def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,
-                                communicative_report=False, continued_speech=False, neuter_context=False):
+                                communicative_report=False, continued_speech=False, neuter_context=False,
+                                neuter_reactions=False):
     """Find an attached pronoun tag whose preceding prose keeps one subject."""
     from .boundaries import sentence_spans
     from .core import digest
@@ -252,7 +256,10 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
             continue
         prose = text[start:end]
         if pronoun=='it':
-            if anchor:=NEUTER_REFUSAL.search(prose):
+            anchor = NEUTER_REFUSAL.search(prose)
+            if anchor is None and neuter_reactions:
+                anchor = NEUTER_REACTION.search(prose)
+            if anchor:
                 name = ' '.join(anchor['subject'].casefold().split())
                 owners = {role for label,role in scene_names.items() if label.casefold()==name}
                 if len(owners)==1:

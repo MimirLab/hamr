@@ -179,34 +179,43 @@ def reporting_actor(match):
     return match
 
 
-def nominal_report_end(actor, *, household_roles=False):
+def nominal_report_end(actor, *, household_roles=False, established=frozenset()):
+    from .dialogue_identity import person_name
     from .dialogue_titles import OFFICES
     from .performance import ROLE_DETERMINER
 
-    if (not re.match(rf'{ROLE_DETERMINER}\s+',actor)
+    if (not (determiner:=re.match(rf'{ROLE_DETERMINER}\s+',actor))
             or not (adverb := REPORTING_ADVERB.search(actor))):
         return len(actor)
     subject = actor[:adverb.start()]
     if re.search(rf'\s{ROLE_DETERMINER}\s',subject):
         return len(actor)
     head = subject.split()[-1].casefold()
-    if (REPORTING_HEAD.search(subject) or head in OFFICES
+    distinct_name = (established and head not in ('other','lad','one')
+                     and ' '.join(subject.casefold().split()) in established
+                     and person_name(subject[determiner.end():]))
+    if (distinct_name or REPORTING_HEAD.search(subject) or head in OFFICES
             or household_roles and head.rsplit('-',1)[-1] in ('master','mistress')):
         return adverb.start()
     return len(actor)
 
 
 def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, fixed, source_sha,
-                             *, household_roles=False):
+                             *, household_roles=False, known_forms=False):
     """Correct the name of an owned role without changing who owns a quotation."""
     from .dialogue_identity import bind_names
 
     replacements = {}
+    names_by_scene = {}
+    if known_forms:
+        for name,scope in bindings:
+            names_by_scene.setdefault(scope,set()).add(name)
     for role,row in list(roles.items()):
         label,scene = row['label'],row.get('scope_scene')
         if role in fixed or scene is None:
             continue
-        end = nominal_report_end(label,household_roles=household_roles)
+        established = names_by_scene.get(scene,())
+        end = nominal_report_end(label,household_roles=household_roles,established=established)
         if end==len(label):
             continue
         name = label[:end]
@@ -217,18 +226,18 @@ def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, f
             target = learned.get(form)
             bindings.update(learned)
         if target and target!=role:
-            replacements[role] = target,name
+            replacements[role] = target,name,established
     if not replacements:
         return
 
     shortened = {}
     for fragment in turns.values():
         if replacement:=replacements.get(fragment['speaker']):
-            fragment['speaker'],name = replacement
+            fragment['speaker'],name,established = replacement
             if part:=fragment.get('mention'):
                 block,start,end = part['block'],part['start'],part['end']
                 raw = blocks[block].source[start:end]
-                limit = nominal_report_end(raw,household_roles=household_roles)
+                limit = nominal_report_end(raw,household_roles=household_roles,established=established)
                 if ' '.join(raw[:limit].split()).casefold()==name.casefold():
                     shortened[block,start,end] = start+limit
                     fragment['mention'] = {**part,'end':start+limit}
@@ -243,7 +252,7 @@ def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, f
     for owned in spans.values():
         for span in owned:
             if replacement:=replacements.get(span['speaker']):
-                span['speaker'],name = replacement
+                span['speaker'],name,_ = replacement
                 span['presentation_label'] = name
     for mention in mentions:
         if replacement:=replacements.get(mention['entity']):
@@ -520,7 +529,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     return found
 
 
-def reported_continuations(scenes, reports, blocks, antecedents):
+def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     for _,text,context,_ in scenes:
         for index,(left,right) in enumerate(pairwise(context)):
@@ -547,7 +556,8 @@ def reported_continuations(scenes, reports, blocks, antecedents):
                     or text[left['start']]!=text[right['start']]
                     or not words or words[-1] not in '.!?'
                     or not (punctuation=='.' and words[0].isupper()
-                            or narrated and punctuation==',' and words[0].islower())
+                            or narrated and punctuation==',' and words[0].islower()
+                            or semicolon_continuations and punctuation==';' and words[0].islower())
                     or tail not in ('','.','!','?')):
                 continue
             part = second['parts'][0]
@@ -955,7 +965,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             subjects = ((fragment,owner,[witness]) for fragment,owner,witness in narrated_reporting_subjects(
                         text,context,locations,context_roles,context_reports,block_order,
                         communicative_report=identity_revision>=32,continued_speech=identity_revision>=33,
-                        neuter_context=identity_revision>=50))
+                        neuter_context=identity_revision>=50,neuter_reactions=identity_revision>=51))
             if identity_revision>=30:
                 subjects = chain(subjects,interrupted_reporting_subjects(
                     text,context,locations,context_roles,context_reports))
@@ -1113,7 +1123,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             mentions.extend(owned_names)
     if identity_revision>=14:
         blocks = {block.id:block for block in document.blocks}
-        for fragment,anchor,report in reported_continuations(scenes,reports,blocks,antecedents):
+        for fragment,anchor,report in reported_continuations(
+            scenes,reports,blocks,antecedents,semicolon_continuations=identity_revision>=51,
+        ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if anchor['id'] in antecedents:
                 fragment['attribution_witness'] = {'kind':'exchange','parts':[
@@ -1123,7 +1135,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity_revision>=15:
         separate_reporting_manner(turns,roles,spans,mentions,bindings,blocks,
                                   set(initial_roles)|replaced_roles,document.source_sha256,
-                                  household_roles=identity_revision>=49)
+                                  household_roles=identity_revision>=49,known_forms=identity_revision>=51)
     if replaced_roles:
         used_roles = {fragment['speaker'] for fragment in turns.values()}
         for role in replaced_roles-used_roles-initial_roles.keys():

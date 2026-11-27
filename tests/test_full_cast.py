@@ -775,6 +775,37 @@ def test_neuter_report_recovers_a_character_named_in_the_following_continuation(
         row['parts'] for row in cast['quotation_fragments']]
 
 
+def test_named_reaction_grounds_neuter_dialogue_before_and_after_semicolon():
+    lines = [
+        '“Do you see?” said the Sand-fairy.',
+        'The Sand-fairy shuddered. “Only once,” it said; “the water still hurts my left whisker.”',
+        'The Sand-fairy turned, and the eagle flew away. “We should leave,” it said.',
+        '“Do you want to listen?” asked Alice; “we need to understand.”',
+        '“It hurts,” said the Sand-fairy gloomily, “but I can still speak.”',
+        '“I came here first,” said the other. “We should talk,” said the other steadily.',
+        '“Don’t worry,” Anthea was beginning, when the Sand-fairy leaped\nback.',
+        '“My left whisker!” it said; “don’t let him touch me.”',
+    ]
+    document = Document('A wish','text','edition',[Block(str(index),line,{}) for index,line in enumerate(lines)])
+    previous = plan(document,{'full_cast':True},rule_revision='faithful-101')['full_cast']
+    current = plan(document,{'full_cast':True})['full_cast']
+    names = {role['id']:role['label'] for role in current['roles']}
+    pair = [row for row in current['quotation_fragments'] if row['parts'][0]['block']=='1']
+    assert [names[row['speaker']] for row in pair]==['the Sand-fairy']*2
+    assert all(row['attribution_witness']['parts'][0]['start']==0 for row in pair)
+    ambiguous, = [row for row in current['quotation_fragments'] if row['parts'][0]['block']=='2']
+    assert not ambiguous.get('attribution_witness')
+    descriptive = [row for row in current['quotation_fragments'] if row['parts'][0]['block']=='4']
+    assert [row['speaker'] for row in descriptive]==[pair[0]['speaker']]*2
+    assert all('gloomily' not in row['surface_label'] for row in descriptive)
+    distinct = [row for row in current['quotation_fragments'] if row['parts'][0]['block']=='5']
+    assert len({row['speaker'] for row in distinct})==2
+    wrapped = [row for row in current['quotation_fragments'] if row['parts'][0]['block']=='7']
+    assert [row['speaker'] for row in wrapped]==[pair[0]['speaker']]*2
+    assert [row['parts'] for row in previous['quotation_fragments']]==[
+        row['parts'] for row in current['quotation_fragments']]
+
+
 def test_code_cast_uses_witnessed_portrayals_and_distinguishes_neighbors():
     from audiobook.cast_reference import pending
 
