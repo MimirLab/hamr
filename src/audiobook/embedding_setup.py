@@ -94,7 +94,7 @@ def advise(store,host):
 
 def identity(row):
     fields = ('profile','architecture','pooling','dimensions','context','raw_dimensions',
-              'query_prefix','document_prefix','document_template','unicode_normalization')
+              'query_prefix','document_prefix','document_template','unicode_normalization','bidirectional')
     if row['backend']!='cpu':
         fields += ('backend','pci_bus','host_fingerprint')
     return {field:row[field] for field in fields if field in row} | {
@@ -146,11 +146,12 @@ def embed(runtime,row,texts,*,query=False,title=None,head=None):
 def recipe(row, executable, target, host, *, device=None):
     if row['backend']!='cpu' and not device:
         raise Error('embedding_device','The selected GPU embedding profile has no verified runtime device.')
+    bidirectional = row.get('bidirectional',row['pooling']!='last')
     return LocalTextRecipe(executable,target,row['context'],threads=min(4,host.get('cpu_count') or 1),
                            device=device,pci_bus=row.get('pci_bus'),
-                           microbatch=256 if row['pooling']=='last' else row['context'],
+                           microbatch=row['context'] if bidirectional else 256,
                            pooling=row['pooling'],embedding_dimensions=row.get('raw_dimensions',row['dimensions']),
-                           embedding_normalize=-1 if 'head' in row else 2)
+                           embedding_normalize=-1 if 'head' in row else 2,embedding_bidirectional=bidirectional)
 
 
 def checked_head(path,row):

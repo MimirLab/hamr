@@ -172,6 +172,7 @@ class LocalTextRecipe:
     pooling: str | None = None
     embedding_dimensions: int | None = None
     embedding_normalize: int = 2
+    embedding_bidirectional: bool = False
 
     def argv(self, port):
         args = [str(self.executable.resolve()),'-m',str(self.model.resolve()),
@@ -185,7 +186,8 @@ class LocalTextRecipe:
         if self.microbatch is not None:
             args.extend(('--ubatch-size',str(self.microbatch)))
         if self.pooling is not None:
-            batch = min(512,self.context) if self.pooling=='last' else self.context
+            batch = (min(512,self.context) if self.pooling=='last' and not self.embedding_bidirectional
+                     else self.context)
             args.extend(('--embedding','--pooling',self.pooling,'--embd-normalize',str(self.embedding_normalize),
                          '--batch-size',str(batch),'--flash-attn','off'))
             if self.device is None:
@@ -375,8 +377,8 @@ class LocalTextRuntime:
                 if any(not isinstance(tokens,list) or not tokens
                        or any(type(token) is not int for token in tokens) for tokens in tokenized):
                     raise ValueError('Invalid embedding tokenization.')
-                limit = self.recipe.context if self.recipe.pooling=='last' else min(
-                    self.recipe.context,self.recipe.microbatch or self.recipe.context)
+                limit = (self.recipe.context if self.recipe.pooling=='last' and not self.recipe.embedding_bidirectional
+                         else min(self.recipe.context,self.recipe.microbatch or self.recipe.context))
                 required = max(map(len,tokenized))+1
                 if required>limit:
                     raise ContextLimit(f'Embedding needs {required:,} context tokens and this profile provides {limit:,}.')

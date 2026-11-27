@@ -9,6 +9,15 @@ from audiobook.full_cast import Analysis
 from audiobook.local_text import ContextLimit, LocalTextRecipe, LocalTextRuntime
 
 
+def test_bidirectional_last_pooling_uses_one_complete_microbatch(tmp_path):
+    row = {'profile':'eurobert','architecture':'eurobert','backend':'cpu','context':2048,
+           'pooling':'last','dimensions':768,'bidirectional':True}
+    recipe = embedding_setup.recipe(row,tmp_path/'server',tmp_path/'model',{'cpu_count':8})
+    args = recipe.argv(9876)
+    assert args[args.index('--pooling')+1]=='last'
+    assert args[args.index('--batch-size')+1]==args[args.index('--ubatch-size')+1]=='2048'
+
+
 def test_embedding_transport_rejects_truncation_and_keeps_input_order(tmp_path,monkeypatch):
     recipe = LocalTextRecipe(tmp_path/'server',tmp_path/'model',8,pooling='cls',embedding_dimensions=2)
     runtime = LocalTextRuntime(recipe,tmp_path)
