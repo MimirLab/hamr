@@ -19,6 +19,8 @@ VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintl
 REPORTING_ADVERB = re.compile(r'\s+(?:[a-z]+ly|right now|now)(?:\s+(?:[a-z]+ly|now))*$')
 REPORTING_CONNECTIVE = re.compile(r'(?:And|But|Now|Presently|Then)[ \t]+')
 REPORTING_NAME_END = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
+CONTINUATION_ARTIFACT = re.compile(r'\b(?:chant|song|voice|message|recitation|refrain|letter|speech|story)$',re.I)
+TEMPORARY_NAME_MODIFIER = re.compile(r'(?i:the now)\s+[a-z-]+\s+')
 REPORTING_HEAD = re.compile(
     r'\b(?:man|woman|boy|girl|lady|gentleman|child|person|fellow|bloke|stranger|companion|friend|'
     r'father|mother|brother|sister|son|daughter|husband|wife|servant|maid|porter|clerk|detective|'
@@ -290,7 +292,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
                     named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False,
                     named_relatives=False, interjection_reports=False, complete_reporting=False,
-                    reported_turn_onset=False, named_speech_opening=False):
+                    reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -331,7 +333,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         rises_to_speak = re.compile(rf'(?<!\w){speaker}\s+(?P<verb>rose to say)'
                                     r'(?:\s+with\s+(?:[a-z-]+\s+){0,2}'
                                     r'(?:elegance|dignity|solemnity|confidence))?\s*[:,]\s*$')
-    if standalone_report or reporting_names:
+    if standalone_report or reporting_names or continued_turn_reports:
         from .dialogue_identity import person_name
     if standalone_report:
         from .performance import ATTRIBUTION
@@ -342,6 +344,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                                   r'(?:[ \t]+[a-z]+ly)?\s*:\s*')
     after = re.compile(rf'\s*,?\s*{forward}')
     inverted = re.compile(rf'\s*,?\s*{reverse}')
+    if continued_turn_reports:
+        boundary = r'(?=[ \t]*[,.;!?…:—–]|\s*$)'
+        neuter = re.compile(r'\s*,?\s*(?P<actor>[Ii]t)\s+'
+                            rf'(?P<verb>said|asked|answered|replied|continued)\b{adverb}{boundary}')
+        went_on = re.compile(rf'\s*,?\s*{speaker}\s+(?P<verb>went[ \t]+on){adverb}{boundary}')
     complete_tags = []
     closing = r'(?=[ \t]*[.!?;:]|\s*$)'
     if interjection_reports:
@@ -395,6 +402,13 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             if suffix_match is None and attached:
                 suffix_match = next((candidate for pattern in complete_tags
                                      if (candidate:=reporting_actor(pattern.match(suffix)))),None)
+                if suffix_match is None and continued_turn_reports:
+                    suffix_match = neuter.match(suffix)
+                    if suffix_match is None and quote_words.endswith(',') and (continuation:=went_on.match(suffix)):
+                        subject = continuation['actor']
+                        if (subject.casefold() not in ('i','we','he','she','they','it')
+                                and not CONTINUATION_ARTIFACT.search(subject)):
+                            suffix_match = continuation
                 if suffix_match is None and voice_sources:
                     suffix_match = possessive_voice.match(suffix) or modified_voice_of.match(suffix)
                     voice_source = bool(suffix_match)
@@ -450,6 +464,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         offset = quote.end if suffix_match else quote.start-len(prefix)
         first,last = match.span('actor')
         actor = match['actor']
+        if (continued_turn_reports and ' '.join(match['verb'].split())=='went on'
+                and (modifier:=TEMPORARY_NAME_MODIFIER.match(actor)) and person_name(actor[modifier.end():])):
+            first += modifier.end()
+            actor = actor[modifier.end():]
         if (reporting_names and not suffix_match and (cue:=REPORTING_CONNECTIVE.match(actor))
                 and person_name(actor[cue.end():])):
             first += cue.end()
@@ -670,7 +688,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  standalone_report=identity_revision>=25,reporting_names=identity_revision>=26,
                                  kinship_reports=identity_revision>=36,named_relatives=identity_revision>=37,
                                  interjection_reports=identity_revision>=40,complete_reporting=identity_revision>=41,
-                                 reported_turn_onset=identity_revision>=43,named_speech_opening=identity_revision>=44)
+                                 reported_turn_onset=identity_revision>=43,named_speech_opening=identity_revision>=44,
+                                 continued_turn_reports=identity_revision>=50)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -935,7 +954,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             visible = {block.id:visible_source(block) for block,_,_ in locations}
             subjects = ((fragment,owner,[witness]) for fragment,owner,witness in narrated_reporting_subjects(
                         text,context,locations,context_roles,context_reports,block_order,
-                        communicative_report=identity_revision>=32,continued_speech=identity_revision>=33))
+                        communicative_report=identity_revision>=32,continued_speech=identity_revision>=33,
+                        neuter_context=identity_revision>=50))
             if identity_revision>=30:
                 subjects = chain(subjects,interrupted_reporting_subjects(
                     text,context,locations,context_roles,context_reports))

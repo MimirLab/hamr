@@ -38,6 +38,10 @@ COMMAND = re.compile(
     r'(?:please\s+)?(?:line up|stay|wait|stand|come|sit|keep|follow|listen|take|tell|bring|go|'
     r'get|hold|put|look|open|close|move|run|turn)(?:\s|[.!…]|$)',re.I)
 NARRATION_LEAD = re.compile(r'\s*(?:(?:After|Before|For|At|In) (?:[a-z-]+[ \t]+){0,6}[a-z-]+,\s*)?')
+NEUTER_REFUSAL = re.compile(
+    r"\bwhen\s+(?:they|he|she|we|I)\s+(?:found|met|reached|approached)\s+"
+    r"(?P<subject>[^,.!?;:“”\"]{1,72}),\s*it\s+"
+    r"(?:wouldn['’]t|would\s+not|refused(?:\s+to\s+(?:answer|reply|listen|obey))?)\.\s*$",re.I)
 SUBJECT_CHANGE = re.compile(r'\b(?:and|but|while|when|then)\s+(?:[A-Z][\w’-]*|he|she|they|I)\b')
 REPORTING_HANDOFF = re.compile(r'\b(?:said|asked|answered|replied|shouted|whispered|interrupted)\b',re.I)
 PERSON_OBJECT = re.compile(r'\b(?:at|to|with|before|towards?|about|behind|beside)\s*$',re.I)
@@ -203,7 +207,7 @@ def continued_speech_subject(prose, sentences, names, pronoun):
 
 
 def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,
-                                communicative_report=False, continued_speech=False):
+                                communicative_report=False, continued_speech=False, neuter_context=False):
     """Find an attached pronoun tag whose preceding prose keeps one subject."""
     from .boundaries import sentence_spans
     from .core import digest
@@ -215,19 +219,20 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
         bare = label[4:] if label.casefold().startswith('the ') else label
         if person_name(bare):
             labels[label.casefold()].add(speaker)
-    if not labels:
+    if not (labels or neuter_context and scene_names):
         return
     names = re.compile(r"(?<![\w’'])("+ '|'.join(
         r'\s+'.join(map(re.escape,label.split())) for label in sorted(labels,key=lambda name:(-len(name),name))
-    )+r')(?!\w)',re.I)
+    )+r')(?!\w)',re.I) if labels else None
     offsets = [start for _,start,_ in locations]
+    subjects = ('he','she','it') if neuter_context else ('he','she')
     for index,row in enumerate(quotes):
         fragment = row['fragment']
         report = reports.get(fragment['id'])
         first,last = row['start'],row['end']
         if (fragment['speaker'] and fragment.get('basis')!='contextual_speaker'
                 or fragment.get('narrative_use') or 'spoken_form' in fragment
-                or not report or report['actor'].casefold() not in ('he','she')
+                or not report or report['actor'].casefold() not in subjects
                 or report['reporting_start']<last
                 or not re.fullmatch(r'[\s,]*',text[last:report['reporting_start']])):
             continue
@@ -246,6 +251,18 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
         if end<=start or end-start>900 or not text[start:end].rstrip().endswith('.'):
             continue
         prose = text[start:end]
+        if pronoun=='it':
+            if anchor:=NEUTER_REFUSAL.search(prose):
+                name = ' '.join(anchor['subject'].casefold().split())
+                owners = {role for label,role in scene_names.items() if label.casefold()==name}
+                if len(owners)==1:
+                    owner, = owners
+                    if addressed_role(text[first+1:last-1],scene_names)!=owner:
+                        yield fragment,owner,{'block':block.id,'start':start+anchor.start()-block_start,
+                            'end':end-block_start,'visible_sha256':digest(prose[anchor.start():].encode())}
+            continue
+        if names is None:
+            continue
         sentences = list(sentence_spans(prose))
         if not sentences:
             continue

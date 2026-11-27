@@ -12,6 +12,7 @@
 - Full Cast keeps each scene’s speaker when you export and reimport a cast with repeated labels such as “the captain.”
 - Full Cast retains character evidence from companion-only material. Actor preparation limits its work to characters who have lines in the audiobook.
 - Reporting words such as “kindly” stay with the narrator when the speaker is described as “her mistress” or “the station-master.” Updating the reading rules refreshes character evidence affected by the change.
+- Full Cast can recognize a named speaker in a speech tag such as “the Psammead went on.” A nearby source passage can then identify who speaks in an attached “it said” report.
 - Cast review can merge two roles that belong to one person. The preview shows which passages will use the kept role’s voice and which speech requests will be reused.
 - Full Cast can use a named voice that breaks in, or a speaker who continues after a brief shared action, to resolve the next pronoun-tagged line. The narrator keeps the printed reporting words.
 - Full Cast can use both sides of an exchange to confirm who replies. It checks that the addressed character acknowledges the caller and that the caller then acts on the reply.

@@ -736,6 +736,45 @@ def test_household_and_station_roles_leave_the_manner_in_the_reporting_clause():
     assert all(phrase in narrations for phrase in ('mistress kindly','station-master carelessly'))
 
 
+def test_neuter_report_recovers_a_character_named_in_the_following_continuation():
+    from audiobook.core import digest
+
+    lines = [
+        '“Here I am,” said the eagle.',
+        'The others agreed, but not gaily; but when they found the Psammead, it wouldn’t.',
+        '“Not I,” it said crossly, rubbing its face with its feet. “He will have to wait.”',
+        '“Go away and leave me in peace, do,” the Psammead went on. “Come back later.”',
+        '“That’s fine,” the eagle went on with its flight.',
+        'When they found the Psammead, it was raining. “A cloud is coming,” it said.',
+        '“Now tell me what you saw,” the now eager Anthea went on.',
+        '“Long was the road,” the song went on.',
+        'Margaret was silent. “But that’s all over,” she went on.',
+    ]
+    document = Document('A wish','text','edition',[Block(str(index),line,{}) for index,line in enumerate(lines)])
+    legacy = plan(document,{'full_cast':True},rule_revision='faithful-100')['full_cast']
+    result = plan(document,{'full_cast':True})
+    cast = result['full_cast']
+    names = {role['id']:role['label'] for role in cast['roles']}
+    by_start = {(row['parts'][0]['block'],row['parts'][0]['start']):row for row in cast['quotation_fragments']}
+    rejection = by_start['2',0]
+    continuation = by_start['3',0]
+    assert names[rejection['speaker']]=='the Psammead'
+    assert rejection['speaker']==continuation['speaker']
+    truth = rejection['attribution_witness']['parts']
+    assert truth[0]['block']=='1'
+    assert document.blocks[1].source[truth[0]['start']:truth[0]['end']]=='when they found the Psammead, it wouldn’t.'
+    assert all(digest(document.blocks[int(row['block'])].source[row['start']:row['end']].encode())
+               ==row['visible_sha256'] for row in truth)
+    assert by_start['4',0].get('basis')!='explicit_reporting_clause'
+    assert not any(row.get('attribution_witness') and row['parts'][0]['block']=='5'
+                   for row in cast['quotation_fragments'])
+    assert names[by_start['6',0]['speaker']]=='Anthea'
+    assert by_start['7',0].get('basis')!='explicit_reporting_clause'
+    assert by_start['8',21].get('basis')!='explicit_reporting_clause'
+    assert [row['parts'] for row in legacy['quotation_fragments']]==[
+        row['parts'] for row in cast['quotation_fragments']]
+
+
 def test_code_cast_uses_witnessed_portrayals_and_distinguishes_neighbors():
     from audiobook.cast_reference import pending
 
