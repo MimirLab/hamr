@@ -886,7 +886,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                performer_context=identity_revision>=6,action_context=identity_revision>=8,
                                description_roles=roles if identity_revision>=10 else None,
                                report_modifiers=identity_revision>=11,trace_alternation=identity_revision>=17,
-                               count_report_continuations=identity_revision>=27)
+                               count_report_continuations=identity_revision>=27,protect_titles=identity_revision>=42)
         for turn,candidates in ranked.items():
             if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims or turn in local_families:
                 continue

@@ -70,6 +70,8 @@ RECIPROCAL_BEAT = re.compile(
     r'(?:(?:touched|clinked|raised)\s+(?:our\s+)?glasses'
     r'|shook hands|exchanged\s+(?:a glance|smiles))\.\s*$')
 PERSON_WORDS = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+NAME_TITLE = re.compile(r'(?<![\w’\x27-])(?:'+
+    '|'.join(title.title() for title in sorted(TITLES))+r')\.?[ \t]+$')
 ACKNOWLEDGES_CALL = re.compile(
     rf'\s*(?P<name>{PERSON_WORDS})\s+(?:nodded|bowed)(?:\s+[a-z]+ly)?'
     r'\s+(?:back\s+)?(?:at|to)\s+(?:him|her|them)\.\s*')
@@ -356,13 +358,17 @@ def interrupted_reporting_subjects(text, quotes, locations, roles, reports):
             yield fragment,owner,evidence
 
 
-def narration_index(text, quotes, names):
+def narration_index(text, quotes, names, *, protect_titles=False):
     """Index known names in visible narration with original offsets."""
     pattern = re.compile(r'(?<![\w’\'])('+'|'.join(r'\s+'.join(map(re.escape,label.split()))
         for label in sorted(names,key=lambda label:(-len(label),label)))+r')(?!\w)')
     cursor = 0
     for start,end in [*((row['start'],row['end']) for row in quotes),(len(text),len(text))]:
         for match in pattern.finditer(text,cursor,start):
+            # An unmatched honorific belongs to the printed name and cannot
+            # start a separate sentence or establish a bare surname as its subject.
+            if protect_titles and NAME_TITLE.search(text,max(cursor,match.start()-32),match.start()):
+                continue
             yield match.start(),match.end(),names[' '.join(match[0].split())]
         cursor = end
 
@@ -431,7 +437,7 @@ def continues_native_paragraph(left, right):
 
 def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=False,
                   action_context=False, description_roles=None, report_modifiers=False,
-                  trace_alternation=False, count_report_continuations=False):
+                  trace_alternation=False, count_report_continuations=False, protect_titles=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -443,7 +449,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
     # A printed name can identify the person being called even when the
     # viewpoint is too uncertain to offer that person as a speaker.
     addressees = named_roles(description_roles,quotes[0]['fragment']['scene']) if description_roles else {}
-    mentions = list(narration_index(text,quotes,names))
+    mentions = list(narration_index(text,quotes,names,protect_titles=protect_titles))
     mention_starts = [row[0] for row in mentions]
     confirmed = [row['fragment']['speaker'] for row in quotes]
     offsets = [start for _,start,_ in locations]

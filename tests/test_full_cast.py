@@ -878,6 +878,31 @@ def test_inverted_first_person_report_is_locked_before_model_attribution():
         ('Narrator','“But the blots, Turkey,” intimated I.')]
 
 
+def test_contextual_report_keeps_an_unregistered_honorific_with_its_name():
+    lines = ['Whereupon Mrs. Griffin spoke. “Well, I know who he was.”',
+             '“Forty years!” Griffin put in.']
+    doc = Document('The house','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-92')['full_cast']
+    current = plan(doc,{'full_cast':True})['full_cast']
+    old,following = previous['quotation_fragments']
+    corrected,kept = current['quotation_fragments']
+    assert old['speaker']==following['speaker']
+    assert corrected['speaker'] is None and corrected['parts']==old['parts']
+    assert kept==following
+
+
+def test_contextual_report_uses_the_complete_registered_titled_name():
+    lines = ['Mrs. Griffin spoke. “Well, I know who he was.”',
+             '“It’s true,” said Mrs. Griffin.', '“Forty years!” Griffin put in.']
+    doc = Document('The house','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    action,reported,other = cast['quotation_fragments']
+    assert [roles[row['speaker']] for row in (action,reported,other)]==['Mrs. Griffin','Mrs. Griffin','Griffin']
+    evidence, = action['candidates'][0]['evidence']
+    assert lines[0][evidence['source']['start']:evidence['source']['end']]=='Mrs. Griffin'
+
+
 @pytest.mark.parametrize(('reply','linked'), [
     ('“Why, of course I do!” he wheezed. “It s Mr. Arthur Finch, the cartographer. Remember you!”', True),
     ('“Why, of course I do!” he said. “You are Arthur Finch.”', True),
