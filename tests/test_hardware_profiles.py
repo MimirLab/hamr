@@ -97,6 +97,26 @@ def test_doctor_applies_the_tightest_cgroup_memory_headroom(tmp_path,monkeypatch
     assert hardware.advise(observed,catalog())['recommended_profile'] is None
 
 
+@pytest.mark.parametrize(('reserved','host_budget','expected'),[(0,20,6),(5,20,3),(0,4,4),('max',20,1)])
+def test_linux_fit_credits_only_clean_inactive_disk_cache(tmp_path,reserved,host_budget,expected):
+    gib = hardware.GIB
+    proc,sys = tmp_path/'proc',tmp_path/'sys'
+    (proc/'self').mkdir(parents=True)
+    (proc/'self/cgroup').write_text('0::/parent/child\n')
+    parent = sys/'fs/cgroup/parent'
+    child = parent/'child'
+    child.mkdir(parents=True)
+    # The child has more usable room than its ancestor. Active data, shared
+    # memory and uncommitted writes still count under the ancestor's cap.
+    for folder,limit,used in ((parent,8,7),(child,9,3)):
+        (folder/'memory.max').write_text(str(limit*gib))
+        (folder/'memory.current').write_text(str(used*gib))
+    fields = {'file':7,'shmem':1,'inactive_file':6,'file_dirty':1,'file_writeback':0}
+    (parent/'memory.stat').write_text(''.join(f'{key} {value*gib}\n' for key,value in fields.items()))
+    (parent/'memory.min').write_text('max' if reserved=='max' else str(reserved*gib))
+    assert hardware.effective_ram(host_budget*gib,sys,proc)==expected*gib
+
+
 def test_every_model_has_cpu_and_vulkan_choices_with_bound_download_sizes():
     records = catalog()
     rows = hardware.profile_catalog(records,{'system':'Linux','arch':'x86_64'})

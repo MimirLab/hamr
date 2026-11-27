@@ -53,6 +53,22 @@ def _integer(path):
         return None
 
 
+def _reclaimable_file_cache(folder, used):
+    """Credit inactive disk pages that can be reclaimed without swap or writeback."""
+    minimum = _read(folder/'memory.min')
+    if minimum=='max':
+        return 0
+    fields = dict(re.findall(
+        r'^(file|shmem|inactive_file|file_dirty|file_writeback)\s+(\d+)$',
+        _read(folder/'memory.stat'), re.M))
+    if len(fields)!=5:
+        return 0
+    cold = min(int(fields['inactive_file']),int(fields['file'])-int(fields['shmem']))
+    clean = cold-int(fields['file_dirty'])-int(fields['file_writeback'])
+    above_reserve = used-(int(minimum) if minimum.isdecimal() else 0)
+    return max(0,min(clean,above_reserve))
+
+
 def effective_ram(host_available,sysroot,procroot):
     """Limit available memory to the tightest Linux cgroup v2 ancestor."""
     root=sysroot/'fs/cgroup'
@@ -63,7 +79,9 @@ def effective_ram(host_available,sysroot,procroot):
         for folder in (group,*group.parents):
             if not folder.is_relative_to(root):break
             limit,used=_integer(folder/'memory.max'),_integer(folder/'memory.current')
-            if limit is not None and used is not None:candidates.append(max(0,limit-used))
+            if limit is not None and used is not None:
+                cache = _reclaimable_file_cache(folder,used)
+                candidates.append(max(0,limit-max(0,used-cache)))
     return min(candidates,default=None)
 
 
