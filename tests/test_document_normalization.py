@@ -170,7 +170,8 @@ def test_legacy_gutenberg_declaration_must_be_unambiguous_and_in_the_header(tmp_
 
 
 @pytest.mark.parametrize('last_heading', ['CHAPTER II','CHAPTER II (AND LAST)'])
-def test_gutenberg_wrapper_and_verified_contents_stay_in_the_companion(tmp_path,last_heading):
+@pytest.mark.parametrize('appendix', ['', '\nAPPENDIX\n\nThe author returned to the village.\n'])
+def test_gutenberg_wrapper_and_verified_contents_stay_in_the_companion(tmp_path,last_heading,appendix):
     path = tmp_path/'example.txt'
     original = ('The Project Gutenberg EBook of Example\nTitle: Example\nPublisher introduction.\n'
                 '*** START OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\n'
@@ -178,7 +179,7 @@ def test_gutenberg_wrapper_and_verified_contents_stay_in_the_companion(tmp_path,
                 'ILLUSTRATIONS\n\nTree from the front garden  2\n\n'
                 'CHAPTER I\n\nFIRST\n\nNora waited.\n\n'
                 f'{last_heading}\n\nSECOND\n\nNora went home.\n\n'
-                '* * * *\n\nTranscriber’s notes:\n\nPage 4 was corrected.\n'
+                f'* * * *\n\nTranscriber’s notes:\n\nPage 4 was corrected.\n{appendix}'
                 '*** END OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\nLicense text.\n')
     path.write_text(original,encoding='utf-8')
     document = inspect(path)
@@ -187,6 +188,8 @@ def test_gutenberg_wrapper_and_verified_contents_stay_in_the_companion(tmp_path,
     assert document.title=='Example'
     assert reading['chapters']==['Chapter I — FIRST','Chapter II — SECOND']
     assert 'Nora waited.' in planned and 'Nora went home.' in planned
+    if appendix:
+        assert 'The author returned to the village.' in planned
     for element in ('Publisher introduction.','I FIRST  1','Tree from the front garden','Page 4 was corrected.','License text.'):
         assert element not in planned
         assert any(element in item.locator['exact'] and item.role=='furniture' for item in document.blocks)

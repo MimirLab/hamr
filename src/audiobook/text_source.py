@@ -10,6 +10,7 @@ PUBLISHER_MARKER = re.compile(
     r'^\*\*\* (START|END) OF (?:THIS|THE) PROJECT GUTENBERG EBOOK ([^\r\n]+?) \*\*\*[ \t\r]*$',re.I|re.M)
 PUBLISHER_CLOSING = re.compile(r'End of (?:the )?Project Gutenberg eBook of [^\r\n]+',re.I)
 CONTENTS_ROW = re.compile(r'\s*([IVXLCDM]+)\s+([^\r\n]+?)\s{2,}(\d+)\s*')
+EDITORIAL_NOTE = re.compile(r'(?:Page\s+\d+\b|Varied\s+hyphenation\b)',re.I)
 
 
 def publisher_encoding(data):
@@ -119,8 +120,13 @@ def publisher_layout(text,blocks,markers):
                  if re.fullmatch(r"Transcriber[’']s notes?:?",body[index].source.strip(),re.I)
                  and re.fullmatch(r'(?:\*\s*){3,}',body[index-1].source.strip())]
         if len(notes)==1:
-            for part in body[notes[0]:]:
-                companion(part,'transcription_notes','The marked transcription notes are retained in the companion.')
+            first_note = notes[0]
+            note_end = first_note+1
+            while note_end<len(body) and EDITORIAL_NOTE.match(body[note_end].source.lstrip()):
+                note_end += 1
+            if note_end>first_note+1:
+                for part in body[first_note:note_end]:
+                    companion(part,'transcription_notes','The marked transcription notes are retained in the companion.')
         chapter = 'Opening'
         chapter_id = None
         starts = {index:(number,title) for index,number,title in headings}
