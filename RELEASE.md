@@ -16,6 +16,7 @@
 - Full Cast keeps a character’s interrupted reply together when a reporting clause ends with a semicolon. It can use nearby named reactions to resolve “it said,” including when the reaction wraps across a printed line break.
 - A reporting tag such as “said the hopeful Jane” keeps Jane’s voice when the scene also establishes her by name. The narrator still reads the full printed tag.
 - After a speaker correction or reading-rule upgrade, `hamr status` shows the character evidence refresh, the saved preparation stage and the affected role count.
+- During character voice preparation, `hamr status` shows how many roles have saved reference recordings, how many passed speech verification, and how many use their assigned fallback voices.
 - Full Cast preparation and playback use the same source evidence rules. Resume can reopen an older refresh and rebuild the missing character evidence while reusing completed speaker checks and matching packets.
 - Cast review can merge two roles that belong to one person. The preview shows which passages will use the kept role’s voice and which speech requests will be reused.
 - Full Cast can use a named voice that breaks in, or a speaker who continues after a brief shared action, to resolve the next pronoun-tagged line. The narrator keeps the printed reporting words.

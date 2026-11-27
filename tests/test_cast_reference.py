@@ -1,10 +1,11 @@
 """Book-relative actor references stay fixed across the ordinary job lifecycle."""
+import json
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from audiobook import cast_reference, full_cast, jobs
+from audiobook import cast_reference, cli, full_cast, jobs
 from audiobook.core import Store, key
 from audiobook.cast_review import edited_recipe
 
@@ -54,7 +55,7 @@ def fake_transport(monkeypatch, heard=None):
     return events,Engine
 
 
-def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeypatch):
+def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeypatch,capsys):
     store,job,roles=prepared(tmp_path)
     events,factory=fake_transport(monkeypatch)
     def fail(point):
@@ -67,6 +68,22 @@ def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeyp
     assert events.count('start')==1
     assert len([e for e in events if isinstance(e,tuple) and e[0]=='take'])==2
     assert 'actor_references' not in store.get(job['id'])
+    args=['--home',str(store.root),'status',job['id']]
+    assert cli.main([*args,'--json'])==0
+    status=json.loads(capsys.readouterr().out)
+    assert status['actor_reference_progress']=={'total_roles':2,'attempted_roles':2,
+        'recorded_roles':2,'verified_roles':1,'fallback_roles':0}
+    assert status['verified_clips']==0
+    assert cli.main(args)==0
+    printed=capsys.readouterr().out
+    assert 'Character voice preparation' in printed and '2 of 2 recorded · 1 speech-verified' in printed
+    assert events.count('start')==1
+    wav=next((store.path(job)/'actor-references').glob('*/*.wav'))
+    original=wav.read_bytes()
+    wav.write_bytes(original[:44])
+    counts=cast_reference.saved_progress(store,store.get(job['id']))
+    assert counts['recorded_roles']==1
+    wav.write_bytes(original)
     resumed=store.get(job['id'])
     assert cast_reference.prepare(store,resumed,'python','asr',None,factory)
     assert events.count('start')==1
@@ -107,6 +124,8 @@ def test_failed_reference_retakes_report_palette_fallback(tmp_path,monkeypatch):
     assert cast_reference.prepare(store,job,'python','primary','secondary',factory)
     full_cast.bind(store,job)
     assert events.count('start')==2
+    counts=cast_reference.saved_progress(store,store.get(job['id']))
+    assert counts['fallback_roles']==2 and counts['verified_roles']==0
     for role in roles.values():
         assert job['cast_voices'][role]['reference_sha256']==before[role]
         assert job['plan']['full_cast']['actor_bindings'][role]['status']=='palette_fallback'

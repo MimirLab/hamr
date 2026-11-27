@@ -39,8 +39,11 @@ def emit(value,json_mode=False):
         error=value.get('error') or {}
         status=value['status']
         cast_progress=value.get('cast_progress')
+        references=value.get('actor_reference_progress')
         if status=='queued' and cast_progress:
             status='Full Cast preparation'
+        elif status=='queued' and references:
+            status='Character voice preparation'
         if status=='needs_review':
             status={'speech_qa_pending':'Speech check pending', 'speech_qa_review':'Listening review needed',
                     'listening_review':'Listening review needed', 'source_review':'Source review needed'}.get(error.get('code'),'Needs review')
@@ -64,6 +67,14 @@ def emit(value,json_mode=False):
                 print('Saved character retrieval · '+profile)
             if profile := cast_progress.get('breeze_profile'):
                 print('Configured Breeze rendering · '+profile)
+        if references:
+            counts = (f'{references["recorded_roles"]:,} of {references["total_roles"]:,} recorded'
+                      f' · {references["verified_roles"]:,} speech-verified')
+            if references['attempted_roles']>references['recorded_roles']:
+                counts+=f' · {references["attempted_roles"]:,} attempted'
+            if references['fallback_roles']:
+                counts+=f' · {references["fallback_roles"]:,} fell back to assigned voices'
+            print('Saved character voice references · '+counts)
         if value.get('output'): print(Path(value['output']) / 'book.m4b')
         if fallback:=value.get('cast_analysis_fallback'):
             print('Full Cast used code-based speaker attribution. '+fallback['message'])

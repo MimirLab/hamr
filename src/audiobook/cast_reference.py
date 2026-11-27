@@ -59,6 +59,20 @@ def pending(job, only=None):
             and (proposal:=proposed(job, role))}
 
 
+def reference_recipes(backend, designs):
+    settings = {role:{'cfg_scale':proposal['reference_guidance'],'parallel':1}
+                for role,proposal in designs.items() if proposal.get('reference_guidance',1)!=1}
+    streams = backend.get('settings',{})
+    serial = backend
+    if settings and streams.get('parallel',1)!=1:
+        serial = {**backend,'settings':{**streams,'parallel':1}}
+    recipes = {role:key([REVISION,role,serial if role in settings else backend,
+                         proposal['input_sha256'],proposal['reference_direction'],SCRIPT,
+                         *([settings[role]] if role in settings else [])])
+               for role,proposal in designs.items()}
+    return serial,settings,recipes
+
+
 def actor_report(record):
     if record['status']=='verified':
         verification=record.get('transcript_verification')
@@ -106,18 +120,25 @@ def read_take(path, receipt):
     return data
 
 
-def candidate(directory, seed, synthesize):
+def saved_take(directory, seed):
     path = owned_file(directory/f'{seed}.wav')
-    stamp = owned_file(directory/f'{seed}.json')
+    receipt = loadjson(owned_file(directory/f'{seed}.json'))
+    if receipt['seed']!=seed:
+        raise ValueError('Wrong reference seed')
+    if receipt.get('error'):
+        return receipt,None
+    read_take(path,receipt)
+    return receipt,path
+
+
+def candidate(directory, seed, synthesize):
     try:
-        receipt=loadjson(stamp)
-        if receipt.get('error'):
-            return receipt,None
-        read_take(path,receipt)
-        return receipt,path
+        return saved_take(directory,seed)
     except (FileNotFoundError, ValueError, TypeError, KeyError, wave.Error, EOFError):
         pass
 
+    path = owned_file(directory/f'{seed}.wav')
+    stamp = owned_file(directory/f'{seed}.json')
     try:
         data,_ = synthesize()
         data,check = validate_pcm(data,SCRIPT)
@@ -178,6 +199,66 @@ def verified_transcript(evidence):
     return ' '.join(evidence[0]['text'].split()),'consensus_determiner'
 
 
+def read_reference(directory, role, recipe, settings):
+    row = loadjson(owned_file(directory/'verified.json'))
+    if (row['recipe_sha256']!=recipe or row['role']!=role or row.get('reference_settings')!=settings):
+        raise ValueError('Wrong casting recipe')
+    if row['status']=='verified':
+        voice = row['voice']
+        take = directory/f'{row["take"]["seed"]}.wav'
+        verified = verified_transcript(row['observations'])
+        if (row['take']['wav_sha256']!=voice['reference_sha256'] or str(take)!=voice['reference']
+                or verified!=(voice['transcript'],row.get('transcript_verification','script'))):
+            raise ValueError('Incomplete voice provenance')
+        read_take(take,row['take'])
+    elif row['status']!='palette_fallback' or row.get('transcript_review')!=TRANSCRIPT_REVIEW:
+        raise ValueError('Unknown or outdated casting result')
+    return row
+
+
+def saved_progress(store, job):
+    """Report the current plan's committed reference files without starting a worker."""
+    root = store.path(job)/'actor-references'
+    if root.is_symlink() or root.is_junction() or not root.is_dir() or not job.get('backend'):
+        return None
+    designs = pending(job)
+    if not designs:
+        return None
+    _,settings,recipes = reference_recipes(job['backend'],designs)
+    found = False
+    attempted = recorded = verified = fallbacks = 0
+    unusable = (OSError,ValueError,TypeError,KeyError,wave.Error,EOFError,Error)
+    for role,recipe in recipes.items():
+        directory = root/recipe
+        if directory.is_symlink() or directory.is_junction() or not directory.is_dir():
+            continue
+        found = True
+        try:
+            saved = read_reference(directory,role,recipe,settings.get(role))
+        except unusable:
+            saved = None
+        if saved and saved['status']=='verified':
+            attempted += 1
+            recorded += 1
+            verified += 1
+            continue
+        if saved:
+            fallbacks += 1
+        committed = []
+        for seed in SEEDS:
+            try:
+                _,path = saved_take(directory,seed+designs[role].get('reference_seed_offset',0))
+                committed.append(path is not None)
+            except unusable:
+                pass
+        attempted += bool(committed)
+        recorded += any(committed)
+    if found:
+        return {'total_roles':len(designs),'attempted_roles':attempted,'recorded_roles':recorded,
+                'verified_roles':verified,'fallback_roles':fallbacks}
+    return None
+
+
 def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard=None):
     """Commit exact takes to job scratch while the caller owns the model lane."""
     designs = pending(job,only)
@@ -188,36 +269,14 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
     labels = {role['id']:role['label'] for role in job['plan']['full_cast']['roles']}
     records = job.setdefault('actor_references',{})
     backend = job['backend']
-    reference_settings = {role:{'cfg_scale':proposal['reference_guidance'],'parallel':1}
-                          for role,proposal in designs.items() if proposal.get('reference_guidance',1)!=1}
-    settings = backend.get('settings',{})
-    serial = backend
-    if reference_settings and settings.get('parallel',1)!=1:
-        serial = {**backend,'settings':{**settings,'parallel':1}}
-    recipes = {role:key([REVISION,role,serial if role in reference_settings else backend,
-                         proposal['input_sha256'],proposal['reference_direction'],SCRIPT,
-                         *([reference_settings[role]] if role in reference_settings else [])])
-               for role,proposal in designs.items()}
+    serial,reference_settings,recipes = reference_recipes(backend,designs)
     cache = {role:owned_dir(root/recipe) for role,recipe in recipes.items()}
     used = {row['voice']['reference_sha256'] for row in records.values() if row['status']=='verified'}
     for role in tuple(designs):
-        saved = owned_file(cache[role]/'verified.json')
         try:
-            row=loadjson(saved)
-            if (row['recipe_sha256']!=recipes[role] or row['role']!=role
-                    or row.get('reference_settings')!=reference_settings.get(role)):
-                raise ValueError('Wrong casting recipe')
+            row=read_reference(cache[role],role,recipes[role],reference_settings.get(role))
             if row['status']=='verified':
-                voice = row['voice']
-                take = cache[role]/f'{row["take"]["seed"]}.wav'
-                verified=verified_transcript(row['observations'])
-                if (row['take']['wav_sha256']!=voice['reference_sha256'] or str(take)!=voice['reference']
-                        or verified!=(voice['transcript'],row.get('transcript_verification','script'))):
-                    raise ValueError('Incomplete voice provenance')
-                read_take(take,row['take'])
-                used.add(voice['reference_sha256'])
-            elif row['status']!='palette_fallback' or row.get('transcript_review')!=TRANSCRIPT_REVIEW:
-                raise ValueError('Unknown or outdated casting result')
+                used.add(row['voice']['reference_sha256'])
         except (FileNotFoundError, ValueError, TypeError, KeyError, wave.Error, EOFError):
             continue
         records[role]=row

@@ -517,6 +517,10 @@ def summary(store,j):
     if cast_progress:=result.get('cast_progress'):
         if profile := (j.get('backend') or {}).get('profile'):
             cast_progress['breeze_profile'] = profile
+    elif j['status'] in ('queued','paused','needs_review') and j['plan'].get('full_cast'):
+        from .cast_reference import saved_progress
+        if references:=saved_progress(store,j):
+            result['actor_reference_progress'] = references
     if delivery:=performance.status(j):
         def selection(utterance):
             receipt = checked.get(j['clips'].get(utterance)) or {}
