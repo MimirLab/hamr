@@ -1,5 +1,5 @@
 from __future__ import annotations
-import contextlib,hashlib,http.client,json,os,platform,shutil,socket,stat,subprocess,sys,tempfile,threading,time,urllib.request,uuid,wave
+import contextlib,hashlib,http.client,json,os,platform,re,shutil,socket,stat,subprocess,sys,tempfile,threading,time,urllib.request,uuid,wave
 from pathlib import Path
 import httpx,numpy as np
 from .core import Error,RATE,atomic,digest,filehash,key,loadjson,run,writejson
@@ -12,6 +12,7 @@ CATALOG=Path(__file__).with_name('catalog.json')
 DOWNLOAD_STALL_SECONDS=90
 DOWNLOAD_TOTAL_SECONDS=7200
 DOWNLOAD_POLL_SECONDS=.1
+SPEECH_MAX_FRAMES=1500
 
 
 def transfer_asset(url,part,offset,size,*,progress=None,label=None):
@@ -357,6 +358,49 @@ class ResidentEngineSession:
         yield self
 
 
+class SpeechProgress:
+    """Match the single-stream native audio counter to received PCM."""
+    UPDATE = re.compile(
+        rb'\r[ 0-9]{3}%\|[^|\r\n]{24,72}\| ([0-9]{1,3})\.([0-9])/[0-9]{1,3}\.[0-9]s '
+        rb'\[[0-9]{1,3}:[0-9]{2}<[0-9]{1,3}:[0-9]{2}, [0-9]+\.[0-9] fps, [0-9]+\.[0-9]{2}x\]  ')
+    READ_BYTES = 64 * 1024
+    # Breeze emits 80 ms of speech per generation frame.
+    MAX_TENTHS = SPEECH_MAX_FRAMES * 8 // 10
+
+    def __init__(self,logpath,offset,pcm):
+        self.logpath = logpath
+        self.offset = offset
+        self.pcm = pcm
+        self.tail = b''
+        self.native_tenths = self.verified_tenths = 0
+
+    def __call__(self):
+        try:
+            with self.logpath.open('rb') as log:
+                end = log.seek(0,2)
+                start = max(self.offset,end-self.READ_BYTES)
+                if start<end:
+                    log.seek(start)
+                    new = log.read(end-start)
+                    data = (self.tail if start==self.offset else b'')+new
+                    self.offset = start+len(new)
+                    self.tail = data[max(data.rfind(b'\r'),len(data)-256):]
+                    for match in self.UPDATE.finditer(data):
+                        tenths = 10*int(match[1])+int(match[2])
+                        if 0<tenths<=self.MAX_TENTHS:
+                            self.native_tenths = max(self.native_tenths,tenths)
+        except OSError:
+            return False
+        # The console counter is rounded to a tenth. A received frame can
+        # therefore support the next tenth by at most half a tenth.
+        received = (len(self.pcm)+RATE//10)//(2*RATE//10)
+        verified = min(received,self.native_tenths)
+        if verified<=self.verified_tenths:
+            return False
+        self.verified_tenths = verified
+        return True
+
+
 class Engine:
     STARTUP_SECONDS=180
     REQUEST_SECONDS=600
@@ -486,7 +530,7 @@ class Engine:
             applied['X-Breeze-Narration-Conditioning'] = str(NARRATION_CONDITIONING_VERSION)
         logpath=self.store.root/'runtime'/'backend.log' if getattr(self,'store',None) is not None else None
         log_offset=logpath.stat().st_size if logpath and logpath.exists() else 0
-        fields={'text':text,'split_chars':'0','max_new_tokens':'1500','seed':str(seed),'cfg_scale':format(cfg_scale,'g')}
+        fields={'text':text,'split_chars':'0','max_new_tokens':str(SPEECH_MAX_FRAMES),'seed':str(seed),'cfg_scale':format(cfg_scale,'g')}
         fields.update(guidance_fields)
         if sampling:
             fields.update({name:str(value) for name,value in validated_sampling(sampling).items()})
@@ -497,20 +541,27 @@ class Engine:
             fh=ref.open('rb'); files={'ref_audio':('reference.wav',fh,'audio/wav')}; fields['ref_text']=voice['transcript']
             if instruction:fields['instruction']=instruction
         else: fields['instruction']=instruction or 'A calm, clear English audiobook narrator.'
+        data=bytearray()
+        progress = (SpeechProgress(logpath,log_offset,data)
+                    if logpath and identity.get('settings',{}).get('parallel',1)==1 else None)
+        # For the single owned stream the watchdog covers reads as well as
+        # generation. Letting httpx time out first would discard live work.
+        options = ({'timeout':httpx.Timeout(self.REQUEST_SECONDS,connect=2,read=None)}
+                   if progress is not None else {})
+        budget_message = ('Breeze stopped making verified speech progress.' if progress is not None
+                          else 'Breeze exceeded its speech request wall-clock budget.')
         try:
-            with wall_budget(self.REQUEST_SECONDS,self._stop_backend,'speech_deadline','Breeze exceeded its speech request wall-clock budget.'):
-                with self.client.stream('POST','/v1/audio/speech',data=fields,files=files) as r:
+            with wall_budget(self.REQUEST_SECONDS,self._stop_backend,'speech_deadline',budget_message,progress=progress):
+                with self.client.stream('POST','/v1/audio/speech',data=fields,files=files,**options) as r:
                     if r.status_code!=200: raise Error('speech_http',f'Breeze speech failed with HTTP {r.status_code}.','Resume; the job retains verified clips.')
                     if r.headers.get('x-sample-rate')!=str(RATE) or r.headers.get('x-sample-format')!='s16le': raise Error('pcm_format','Unexpected streamed PCM format.')
                     if any(r.headers.get(header) != value for header, value in applied.items()):
                         code = 'quote_guidance_unconfirmed' if quote_guidance else 'frame_guidance_unconfirmed'
                         raise Error(code, 'The backend did not confirm the requested guidance.')
-                    data=bytearray()
                     for chunk in r.iter_bytes():
                         data.extend(chunk)
                         if len(data)>RATE*2*125+(1506 if quote_guidance else 0):
                             raise Error('audio_limit','Breeze exceeded the bounded take duration.')
-                import re
                 logtext=self.read_log()
                 # Pinned Hoppou catches generation exceptions and still sends a
                 # normal chunked EOF. Such PCM must never become a good take.
@@ -544,6 +595,8 @@ class Engine:
                          'scope':'Exact logical request fields; encoding is checked independently, not a raw wire capture.'}
                 receipt['request']=request;receipt['request_sha256']=key(request)
                 receipt['completion']={'HTTP_stream_finished':True,'backend_generation_error_reported':False,'backend_log_from_byte':log_offset,'policy':'Reject newly logged pinned-server generation exceptions, including a clean HTTP EOF; content still requires unprompted verification.'}
+                if progress is not None:
+                    receipt['completion']['verified_progress_ms'] = progress.verified_tenths*100
                 return data,receipt
         except httpx.TransportError as e: raise Error('truncated_stream','Breeze stream did not finish successfully.','Resume to retry this take.') from e
         finally:
