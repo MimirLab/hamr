@@ -136,6 +136,39 @@ def test_unknown_legacy_encoding_is_an_actionable_error(tmp_path):
     assert raised.value.code == 'text_encoding'
 
 
+@pytest.mark.parametrize(('codec','declaration','body','selected'),[
+    ('iso-8859-1','ISO-8859-1','Café is written as café.','iso8859-1'),
+    ('windows-1252','Windows-1252','“Café costs €2,” she said.','cp1252'),
+    ('utf-8','ISO-8859-1','“Café costs €2,” she said.','utf-8'),
+])
+def test_gutenberg_legacy_encoding_is_decoded_without_changing_source_bytes(tmp_path,codec,declaration,body,selected):
+    source = tmp_path/'Book.txt'
+    prefix = ('The Project Gutenberg EBook of Book, by Author\r\n\r\n'
+              f'Character set encoding: {declaration}\r\n\r\n'
+              '*** START OF THIS PROJECT GUTENBERG EBOOK BOOK ***\r\n\r\n')
+    raw = (prefix+body+'\r\n').encode(codec)
+    source.write_bytes(raw)
+    document = cached_inspect(source,tmp_path/'cache')
+    info = document.inventory[0]
+    assert document.source_sha256==digest(raw) and source.read_bytes()==raw
+    assert info['encoding']==selected
+    assert info.get('encoding_source')==('publisher_header' if selected!='utf-8' else None)
+    assert document.blocks[-1].locator['exact']==body+'\r\n'
+
+
+@pytest.mark.parametrize('declaration',[
+    '*** START OF THIS PROJECT GUTENBERG EBOOK BOOK ***\nCharacter set encoding: ISO-8859-1',
+    'Character set encoding: Latin-1\nCharacter set encoding: Windows-1252\n'
+    '*** START OF THIS PROJECT GUTENBERG EBOOK BOOK ***',
+])
+def test_legacy_gutenberg_declaration_must_be_unambiguous_and_in_the_header(tmp_path,declaration):
+    path = tmp_path/'Book.txt'
+    path.write_bytes(f'The Project Gutenberg EBook of Book\n{declaration}\n\nCafé'.encode('latin-1'))
+    with pytest.raises(Error) as exc:
+        inspect(path)
+    assert exc.value.code=='text_encoding'
+
+
 def test_typed_readings_preserve_distinct_repeated_ranges_and_unknown_forms():
     text = 'Room 007 costs $12.50. Departure 08:05. Record 0.080 and 0.080. Use 1,234.500 mL at 20 °C. Dates 03/04 and v1.090 stay literal.'
     decision = plan(markdown(text.encode()))['decisions'][0]
