@@ -72,6 +72,34 @@ def test_manual_ownership_overrides_the_shared_quote(tmp_path):
     assert not any(GROUP in unit for unit in result['utterances'])
 
 
+@pytest.mark.parametrize('clause,shared_text',[
+    ('Vale and Mr. Vale answered in unison, “We both heard it.”','“We both heard it.”'),
+    ('“We both heard it,” Vale and Mr. Vale said in unison.','“We both heard it,”'),
+    ('Vale and Mr. Vale both said yes.','yes.'),
+])
+def test_printed_shared_reply_blocks_an_affirmative_alias_decision(tmp_path,clause,shared_text):
+    source = tmp_path/'two-voices.txt'
+    source.write_text('“I saw the door,” said Vale.\n\n“Always,” said Mr. Vale.\n\n'+clause,
+                      encoding='utf-8')
+    doc = inspect_source(source)
+    old = Analysis(doc,{},identity={},shared_speech=True,identity_revision=53)
+    question, = old.discovery['identity_questions']
+    saved = {question['id']:{'link':'yes'}}
+    combined = Analysis(doc,{},identity=saved,shared_speech=True,identity_revision=53)
+    assert len(combined.roles)==2
+    assert not any('shared_dialogue' in row for row in combined.discovery['quotation_fragments'])
+
+    current = Analysis(doc,{},identity=saved,shared_speech=True)
+    assert current.discovery['identity_questions']==[]
+    assert not current.discovery['identity_links']
+    shared, = [row for row in current.discovery['quotation_fragments'] if 'shared_dialogue' in row]
+    assert [current.roles[role]['label'] for role in shared['speakers']]==['Vale','Mr. Vale']
+    planned = plan(doc,{'full_cast':True})
+    assert [(row['text'],row['cast']['label']) for row in planned['utterances'] if GROUP in row]==[
+        (shared_text,'Vale'),(shared_text,'Mr. Vale')]
+    assert len({row['cast']['speaker'] for row in planned['utterances'] if GROUP in row})==2
+
+
 def test_wrapped_and_adjacent_source_cues_in_pdf_and_prose(tmp_path):
     from test_pdf_quote_flow import quote_pdf
 

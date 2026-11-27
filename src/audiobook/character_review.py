@@ -57,11 +57,12 @@ def witness(locations, offsets, text, start, end):
     return {**source,'sha256':digest(text[start:end].encode())} if source else None
 
 
-def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, redirected=None, scope=None):
+def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, redirected=None, scope=None,
+                distinct=None):
     a,b = bindings[short,None],bindings[long,scope]
     if b in fixed:
         a,b = b,a
-    if a==b or b in fixed:
+    if a==b or b in fixed or distinct and distinct(a,b):
         return None
     forms = [roles[a]['label'],roles[b]['label']]
     roles[a]['aliases'] = list(dict.fromkeys([*roles[a].get('aliases',[]),*roles[b].get('aliases',[])]))
@@ -262,7 +263,7 @@ def addressed_first_names(scenes, reports, bindings, block_order):
     return found_pairs
 
 
-def name_questions(names, reports, scenes, bindings, fixed):
+def name_questions(names, reports, scenes, bindings, fixed, *, distinct=None):
     families = defaultdict(list)
     for (folded,scope),label in names.items():
         if scope is None:
@@ -277,7 +278,7 @@ def name_questions(names, reports, scenes, bindings, fixed):
             continue
         full,label = next(iter(long.items()))
         a,b = bindings.get((short,None)),bindings.get((full,None))
-        if a and b and a!=b and not (a in fixed and b in fixed):
+        if a and b and a!=b and not (a in fixed and b in fixed or distinct and distinct(a,b)):
             pairs[short] = (full,label)
     watched = set(pairs)|{full for full,_ in pairs.values()}
     options = {}
@@ -378,7 +379,7 @@ def read_question(runtime, row):
     return decision if decision in ('yes','no','unknown') else 'unknown',observation
 
 
-def resolve(questions, decisions, bindings, roles, fixed, viewpoints):
+def resolve(questions, decisions, bindings, roles, fixed, viewpoints, *, distinct=None):
     """Apply each match to the same observed identity evidence used to ask it."""
     approved = []
     proposed_viewpoints = defaultdict(list)
@@ -388,7 +389,7 @@ def resolve(questions, decisions, bindings, roles, fixed, viewpoints):
         if row['kind']=='viewpoint':
             proposed_viewpoints[row['frame']].append(row)
             continue
-        if link:=merge_alias(bindings,roles,fixed,*row['names'],row['evidence']):
+        if link:=merge_alias(bindings,roles,fixed,*row['names'],row['evidence'],distinct=distinct):
             approved.append({**link,'forms':row['pair']})
     for frame,rows in proposed_viewpoints.items():
         if len(rows)!=1 or frame in viewpoints:

@@ -1,4 +1,5 @@
 """Find source-owned shared replies and derive one take per actor."""
+from itertools import combinations
 import re
 
 from .cast_mix import GROUP
@@ -120,6 +121,34 @@ def event(match, members, first, last, report_first, report_last, turn):
     return {'names':members, 'start':first, 'end':last, 'turn':turn,
             'report_start':report_first, 'report_end':report_last, 'verb':match['verb'].casefold(),
             'simultaneous':order not in SEQUENTIAL and (count!='each' or bool(order))}
+
+
+def visible_event(event):
+    block = event['block']
+    if block.locator.get('speech_owner'):
+        return False
+    ranges = [(event['start'],event['end']),(event['report_start'],event['report_end'])]
+    if event['name_block'] in (None,block.id):
+        ranges.extend((first,last) for _,first,last in event['names'])
+    return not any(mark['kind'] in ('hidden','speech_owner')
+                   and any(mark['source_start']<last and first<mark['source_end'] for first,last in ranges)
+                   for mark in block.locator.get('inline_semantics',()))
+
+
+def distinct_speakers(events, bindings):
+    """Keep the printed members distinct as other names are reconciled."""
+    pairs = {
+        frozenset(((left.casefold(),None),(right.casefold(),None)))
+        for event in events if visible_event(event)
+        for (left,_,_),(right,_,_) in combinations(event['names'],2)
+    }
+
+    def distinct(left, right):
+        if not pairs:
+            return False
+        return any({bindings.get(name) for name in pair}=={left,right} for pair in pairs)
+
+    return distinct
 
 
 def parallel_cast(unit, cast, member, original):

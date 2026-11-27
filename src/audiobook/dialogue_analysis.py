@@ -829,6 +829,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             names.setdefault((label.casefold(),None),label)
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,
                                            replay_scoped=identity_revision>=48 or source_bound_roles)
+    from .shared_dialogue import distinct_speakers, visible_event
+
+    distinct = distinct_speakers(shared,bindings) if identity_revision>=54 and shared else None
     family_names = {(label.casefold(),None):label for members in local_families.values() for label,_ in members}
     already_bound = set(roles)
     family_bindings,_ = bind_names(family_names,roles,document.source_sha256) if family_names else ({},{})
@@ -854,10 +857,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity is not None:
         from .character_review import name_questions, resolve, viewpoint_questions
 
-        identity_questions = name_questions(names,reports,scenes,bindings,initial_roles)
+        identity_questions = name_questions(names,reports,scenes,bindings,initial_roles,distinct=distinct)
         identity_questions = [row for row in identity_questions if tuple(row['names']) not in source_aliases]
         identity_questions.extend(viewpoint_questions(scenes,reports,viewpoint_evidence,names))
-        approved.extend(resolve(identity_questions,identity,bindings,roles,initial_roles,viewpoint_evidence))
+        approved.extend(resolve(identity_questions,identity,bindings,roles,initial_roles,viewpoint_evidence,
+                                distinct=distinct))
         for rows in viewpoint_evidence.values():
             label = rows[0]['label']
             binding = (label.casefold(),None)
@@ -1027,7 +1031,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         fixed = (set(initial_roles)|replaced_roles|{row['speaker'] for row in viewpoint_roles.values()}
                  |{row['role'] for row in approved if 'role' in row})
-        titled,redirected = reconcile_titles(scenes,reports,bindings,roles,fixed)
+        titled,redirected = reconcile_titles(scenes,reports,bindings,roles,fixed,distinct=distinct)
         approved.extend(titled)
         if source_aliases:
             from .character_review import merge_alias
@@ -1035,21 +1039,21 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             for (short,long),(evidence,basis) in source_aliases.items():
                 preferred,alternate = (long,short) if basis=='addressed_full_name' else (short,long)
                 if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
-                                     basis=basis,redirected=redirected):
+                                     basis=basis,redirected=redirected,distinct=distinct):
                     approved.append(link)
         if identity_revision>=37:
             from .character_review import merge_alias, witnessed_kinship_names
 
             for label,relative,scope,evidence in witnessed_kinship_names(identity_reports,bindings):
                 if link:=merge_alias(bindings,roles,fixed,label,relative,evidence,
-                                     basis='kinship_apposition',redirected=redirected,scope=scope):
+                                     basis='kinship_apposition',redirected=redirected,scope=scope,distinct=distinct):
                     approved.append(link)
         if identity_revision>=45:
             from .character_review import narrated_kinship_names
 
             for label,relative,scope,evidence in narrated_kinship_names(scenes,identity_reports,bindings):
                 if link:=merge_alias(bindings,roles,fixed,label,relative,evidence,
-                                     basis='narrated_kinship_name',redirected=redirected,scope=scope):
+                                     basis='narrated_kinship_name',redirected=redirected,scope=scope,distinct=distinct):
                     approved.append(link)
         if identity_revision>=52:
             from .character_review import merge_alias, narrated_reporting_epithets
@@ -1058,7 +1062,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if bindings[description,scope] in fixed:
                     continue
                 if link:=merge_alias(bindings,roles,fixed,name,description,evidence,
-                                     basis='narrated_reporting_epithet',redirected=redirected,scope=scope):
+                                     basis='narrated_reporting_epithet',redirected=redirected,scope=scope,distinct=distinct):
                     approved.append(link)
         visits = []
         if identity_revision>=18:
@@ -1108,18 +1112,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 attribute(fragment,role,'cast_exchange',observed)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':source}
     for observed in shared:
+        if not visible_event(observed):
+            continue
         block = observed['block']
         start,end = observed['start'],observed['end']
         report_start,report_end = observed['report_start'],observed['report_end']
         name_block = observed['name_block'] or block.id
-        source_ranges = [(start,end),(report_start,report_end)]
-        if name_block==block.id:
-            source_ranges.extend((first,last) for _,first,last in observed['names'])
-        if any(s['kind'] in ('hidden','speech_owner')
-               and any(s['source_start']<last and first<s['source_end']
-                       for first,last in source_ranges)
-               for s in block.locator.get('inline_semantics',())) or block.locator.get('speech_owner'):
-            continue
         members = {}
         owned_names = []
         for label,first,last in observed['names']:

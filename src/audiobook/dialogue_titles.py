@@ -83,7 +83,7 @@ def interaction(text, title_form, short_form, by_label):
     return False
 
 
-def reconcile_titles(scenes, reports, bindings, roles, fixed):
+def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None):
     """Use the exact name in title compounds and limit bare offices to one scene."""
     forms = defaultdict(set)
     families = defaultdict(set)
@@ -118,7 +118,7 @@ def reconcile_titles(scenes, reports, bindings, roles, fixed):
     redirected = {}
 
     def bind(old, new, label, printing, report, text, kind):
-        if old==new or old in fixed:
+        if old==new or old in fixed or distinct and distinct(old,new):
             return
         for form in bindings:
             if bindings[form]==old:
