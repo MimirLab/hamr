@@ -7,7 +7,7 @@ import re
 from .core import key
 
 
-REVISION = 27
+REVISION = 28
 RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4,
                   'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,
                   'faithful-48':6,'faithful-49':7,'faithful-50':8,'faithful-51':8,
@@ -15,7 +15,7 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-57':12,'faithful-58':13,'faithful-59':13,'faithful-60':13,'faithful-61':13,'faithful-62':13,'faithful-63':13,
                   'faithful-64':14,'faithful-65':15,'faithful-66':16,'faithful-67':17,'faithful-68':18,
                   'faithful-69':19,'faithful-70':20,'faithful-71':21,'faithful-72':22,'faithful-73':23,'faithful-74':24,
-                  'faithful-75':25,'faithful-76':26,'faithful-77':27}
+                  'faithful-75':25,'faithful-76':26,'faithful-77':27,'faithful-78':28}
 
 
 def for_rules(rule_revision):
@@ -31,6 +31,13 @@ NAME_WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*\.?")
 FAMILY_TITLE = re.compile(r"\b(?P<title>Mr|Mrs|Ms|Miss)\.?[ \t]+"
                           r"(?P<name>[^\W\d_]+(?:[-'’][^\W\d_]+)*)\b")
 SELF_NAME = re.compile(r'(?<!\w)[Mm]y name (?:is|was)\s+(?P<name>[^.!?;:\n]+?)(?=[.!?;,:\n]|$)')
+PERSON_TOKEN = r"[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*"
+UNREPORTED_SELF_NAME = re.compile(
+    rf"\b(?:[Mm]y name (?:is|was)\s+|I (?:am|was)\s+|I['’]m\s+|[Yy]our servant,\s+)"
+    rf"(?P<name>{PERSON_TOKEN}(?:[ \t]+[A-Z]\.)?[ \t]+{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN})?)"
+    r"(?=[,.!?;:…]|$)")
+SELF_ADDRESS = re.compile(r'[ \t]*I (?:told|asked|reminded|said to|kept telling|was telling) '
+                          r'myself\b',re.I)
 FIRST_PERSON = re.compile(r"\b(?:I|me|my|myself)\b")
 TO_ME = re.compile(r"\b(?:turned|looked|spoke|said|cried|replied|added|whispered|called)\s+to me"
                    r"(?:\s+[a-z]+ly)?\s*[.!?:,]\s*$")
@@ -262,6 +269,27 @@ def self_introductions(text, quotes, locations, reports):
     return linked
 
 
+def printed_self_names(text, quotes, locations):
+    """Offer source-supported name candidates even when the quote has no reporting tag."""
+    from .dialogue_analysis import quotations
+
+    offsets = [start for _,start,_ in locations]
+    for row in quotes:
+        fragment = row['fragment']
+        if (len(fragment['parts'])!=1 or fragment.get('speaker') is not None
+                or fragment.get('spoken_form') or fragment.get('narrative_use')):
+            continue
+        start,end = row['start']+1,row['end']-1
+        line = text[start:end]
+        candidates = list(UNREPORTED_SELF_NAME.finditer(line))
+        if len(candidates)!=1 or quotations(line).quotations:
+            continue
+        match, = candidates
+        if (label:=person_name(match['name'])) and (source:=source_at(
+                locations,offsets,start+match.start('name'),start+match.end('name'))):
+            yield label,source
+
+
 def clause_address(line):
     """Find an address in a greeting or at a clause boundary inside a quote."""
     candidates = []
@@ -310,6 +338,15 @@ def viewpoints(scenes, reports, frames, *, revision=REVISION):
                 continue
             first,last = row['start'],row['end']
             line = text[first+1:last-1]
+            if revision>=28 and (self_report:=SELF_ADDRESS.match(text,last)):
+                name_text = line.strip().rstrip(',!?').rstrip()
+                if named:=person_name(name_text):
+                    start = first+1+line.index(name_text)
+                    report = source_at(locations,offsets,self_report.start(),self_report.end())
+                    if report and (evidence:=add(exact,named,start,start+len(name_text),'narrator_addresses_self')):
+                        evidence['report'] = report
+                        if not is_i[i]:
+                            report_counts[frame] += 1
             if is_i[i]:
                 for match in SELF_NAME.finditer(line):
                     if label := person_name(match['name']):

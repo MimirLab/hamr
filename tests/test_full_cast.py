@@ -1717,6 +1717,70 @@ def test_answering_a_printed_name_call_supplies_exact_viewpoint_aliases(tmp_path
     assert len(evidence['aliases'])==2
 
 
+def test_printed_self_address_names_the_viewpoint_only_in_its_source_frame(tmp_path):
+    source = tmp_path/'diary.txt'
+    source.write_text('Chapter One\n\nI opened the window. “Martha Lee,” I kept telling myself, '
+                      '“you should keep a light on.”\n\n“I have a match,” I said.\n\n'
+                      'Chapter Two\n\nI checked the lamp. “Elena Winn,” he told himself. '
+                      '“It is dark,” I said.',encoding='utf-8')
+    document = inspect_source(source)
+    previous = plan(document,{'full_cast':{}},rule_revision='faithful-77')['full_cast']
+    assert not previous['viewpoints']
+    cast = plan(document,{'full_cast':{}})['full_cast']
+    principal = next(role for role in cast['roles'] if role['label']=='Martha Lee')
+    assert all(role['label']!='Elena Winn' for role in cast['roles'])
+    reports = [row for row in cast['quotation_fragments'] if row.get('surface_label')=='I'
+               or row.get('first_person_report')]
+    assert [row['speaker'] for row in reports]==[principal['id'],None]
+    viewpoint, = cast['viewpoints'].values()
+    witness, = viewpoint['evidence']
+    assert witness['kind']=='narrator_addresses_self'
+    blocks = {block.id:block.source for block in document.blocks}
+    fragments = {name:blocks[part['block']][part['start']:part['end']].strip()
+                 for name,part in ((name,witness[name]) for name in ('source','report'))}
+    assert fragments=={'source':'Martha Lee','report':'I kept telling myself'}
+
+
+def test_unreported_self_name_offers_a_candidate_without_inheriting_dialogue(tmp_path):
+    from audiobook.cast_analysis import targets
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'door.txt'
+    source.write_text('I saw the stranger.\n\n“Would you hear me out?” he said.\n\n'
+                      '“I can bring it to you. Your servant, Adrian P. Ward.”\n\n'
+                      '“He said ‘I am Edith Hall.’” said Alice Browne.',encoding='utf-8')
+    document = inspect_source(source)
+    casting = Analysis(document,{},shared_speech=True)
+    opening,claim,citation = casting.discovery['quotation_fragments']
+    labels = {role['label']:role for role in casting.roles.values()}
+    assert 'Edith Hall' not in labels
+    role = labels['Adrian P. Ward']
+    assert role['discovery']=='printed_name_candidate'
+    assert opening['speaker'] is None and claim['speaker'] is None
+    assert citation['speaker']==labels['Alice Browne']['id']
+    selected = {row['id']:row for row in targets(casting)}
+    assert role['id'] in selected[opening['id']]['roles']
+    assert role['id'] in selected[claim['id']]['roles']
+    name, = (row for row in casting.discovery['mentions'] if row['entity']==role['id'])
+    assert casting.blocks[name['block']].source[name['start']:name['end']]=='Adrian P. Ward'
+
+
+def test_printed_name_candidate_preserves_established_surname_reports(tmp_path):
+    source = tmp_path/'ward.txt'
+    source.write_text('Chapter One\n\n“Close the door,” Ward said.\n\n“It’s cold,” said Mr. Ward.\n\n'
+                      'Chapter Two\n\nA stranger came into the hall.\n\n“I am Adrian P. Ward.”',
+                      encoding='utf-8')
+    document = inspect_source(source)
+    policy = {'full_cast':{}}
+    previous = plan(document,policy,rule_revision='faithful-77')['full_cast']
+    current = plan(document,policy)['full_cast']
+    assert {e['id']:e['speaker'] for e in previous['quotation_fragments']}=={
+        e['id']:e['speaker'] for e in current['quotation_fragments']}
+    assert current['quotation_fragments'][0]['speaker'] is not None
+    assert any(role['label']=='Adrian P. Ward' and role['discovery']=='printed_name_candidate'
+               for role in current['roles'])
+
+
 @pytest.mark.parametrize('extension',['txt','md'])
 def test_name_question_grounds_a_viewpoint_without_recasting_other_work_or_neighboring_quotes(tmp_path,extension):
     source = tmp_path / f'lantern.{extension}'

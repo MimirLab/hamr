@@ -494,7 +494,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import narrated_reporting_subjects, policy, resolve_scene
     from .dialogue_identity import (REVISION, SUPPLEMENT, bind_names, heading, narrated_family_members, normalize_name,
-                                    self_introductions, viewpoints)
+                                    printed_self_names, self_introductions, viewpoints)
     from .performance import CONTEXT_VERSION, attribution_actor
 
     identity_revision = REVISION if identity_revision is None else identity_revision
@@ -1002,6 +1002,24 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 fragment['ambiguous_name'] = alternatives
             unresolved.extend({**part,'reason':'unresolved_reporting_mention','mention':observed['actor']}
                               for part in observed['parts'])
+    if identity_revision>=28:
+        known_forms = {normalize_name(form) for role in roles.values()
+                       for form in (role['label'],*role.get('aliases',()))}
+        candidate_names = {}
+        candidate_sources = []
+        for _,text,context,locations in scenes:
+            for label,source in printed_self_names(text,context,locations):
+                if normalize_name(label) not in known_forms:
+                    name = (label.casefold(),None)
+                    candidate_names.setdefault(name,label)
+                    candidate_sources.append((name,source))
+        # These names broaden local model choices after source ownership is settled.
+        # They cannot shadow an established full name or short reporting form.
+        offered,_ = bind_names(candidate_names,roles,document.source_sha256)
+        for name,source in candidate_sources:
+            if role:=offered.get(name):
+                roles[role]['discovery'] = 'printed_name_candidate'
+                mentions.append({**source,'entity':role})
     for viewpoint in viewpoint_roles.values():
         mentions.extend({**row['source'],'entity':viewpoint['speaker']}
                         for row in viewpoint['evidence'])
