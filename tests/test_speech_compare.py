@@ -62,6 +62,23 @@ def test_known_orthographic_compounds_do_not_permit_arbitrary_merges():
     assert c('nowhere')!=c('now here')
 
 
+def test_pence_compounds_preserve_the_price_and_unit_for_both_observers():
+    from audiobook.pipeline import corroborated, critical
+
+    expected = 'The shop offered the crocodile-skin purse for nine-pence, without change.'
+    first = expected.replace('nine-pence','ninepence')
+    second = first.replace('crocodile-skin','crocodile skin').replace(', without',' without')
+    assert c(expected)==c(first)==c(second)
+    assert quantities(c(first))==['9']
+    assert not critical(expected,first)
+    assert not corroborated(expected,first,second)
+    assert 'quantity' in critical(expected,first.replace('ninepence','sixpence'))
+    assert 'math_or_unit' in critical(expected,first.replace('ninepence','nine shillings'))
+    assert 'math_or_unit' in critical(expected,first.replace('ninepence','nine'))
+    assert c('minus twopence')==c('minus two pence')
+    assert c('Sixpence and twelve pence')==c('6 pence and twelvepence')
+
+
 def test_printed_roman_amendment_labels_match_the_spoken_number():
     ref = 'Article the fifth [Amendment III]'
     assert c(ref)==c('Article the fifth, Amendment three.')

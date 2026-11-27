@@ -14,10 +14,11 @@ from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 
-POLICY='bounded-english-composed-scale-typed-v59'
+POLICY='bounded-english-composed-scale-typed-v60'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
+PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',re.I)
 SPECIAL_NEGATIVES={"can't":'can',"won't":'will',"shan't":'shall'}
 SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored','harbouring':'harboring',
                    'café':'cafe','cafés':'cafes','fulfilment':'fulfillment','fulfilments':'fulfillments',
@@ -659,6 +660,7 @@ def comparison_tokens(text):
     text=SHA_LABEL.sub(lambda match:'sha'+match[1].replace('-','_').replace('/','_')+match[2],text)
     text=SPOKEN_PERCENT.sub('percent',PRINTED_PERCENT.sub(' percent',text))
     text=SPOKEN_PARENTHESIS.sub(r'\1 parenthesis',text)
+    text=PENCE_COMPOUND.sub(r'\1 pence',text)
     text=text.lower().replace('’',"'").replace('±',' plus or minus ')
     ts=[];end=0
     for match in LEX.finditer(text):
@@ -795,7 +797,7 @@ def shared_adjacent_substitutions(first, second):
     return {(i,i+1,(heard[i],)) for i in candidates}
 
 
-UNITS=r'(?:centi|milli|kilo)?met(?:er|re)s?|milligrams?|kilograms?|grams?|pounds?|yards?|seconds?|degrees?|inch(?:es)?|feet|foot|cm|mm|mg|kg|lbs?|(?:milli|micro)?volts?|kilopascals?|megabytes?|megabits?|kilobytes?|kilobits?|cups?|teaspoons?|tablespoons?|lit(?:er|re)s?|millilit(?:er|re)s?|celsius|fahrenheit|kelvin|ounces?|hours?|minutes?'
+UNITS=r'(?:centi|milli|kilo)?met(?:er|re)s?|milligrams?|kilograms?|grams?|pounds?|yards?|seconds?|degrees?|inch(?:es)?|feet|foot|cm|mm|mg|kg|lbs?|(?:milli|micro)?volts?|kilopascals?|megabytes?|megabits?|kilobytes?|kilobits?|cups?|teaspoons?|tablespoons?|lit(?:er|re)s?|millilit(?:er|re)s?|celsius|fahrenheit|kelvin|ounces?|hours?|minutes?|pence'
 UNIT_WORD=re.compile(UNITS)
 
 
@@ -836,7 +838,7 @@ def mathematical_markers(text):
     from collections import Counter
     from .abbreviations import expand
     from .linguistic import comparison_text
-    text=comparison_text(text)
+    text=PENCE_COMPOUND.sub(r'\1 pence',comparison_text(text))
     # Observers often transcribe a dimension's “by” as x. A written
     # length unit and two complete values own this equivalence.
     span=r'(?<![\w.])[0-9]{1,9}(?:\.[0-9]+)?(?:\s*[x×]\s*[0-9]{1,9}(?:\.[0-9]+)?){1,2}(?=\s*(?:mm|cm|km|m|(?:milli|centi|kilo)?met(?:er|re)s?)\b)'
