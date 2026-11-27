@@ -49,19 +49,21 @@ def selected_role_voice(policy, identifier):
 
 def saved_voice_palette(palette):
     from .cast import PREFIX
+    from .cast_series import PREFIX as SERIES
 
     if not palette:
         return palette
-    return [voice for voice in palette if not voice.startswith(PREFIX)] or None
+    return [voice for voice in palette if not voice.startswith((PREFIX,SERIES))] or None
 
 
 def requires_direct_selection(policy, identifier, selector, binding=None):
     from .cast import PREFIX
+    from .cast_series import PREFIX as SERIES
 
-    clone = bool(selector and selector!=NARRATOR and
-                 (selector.startswith(PREFIX) or binding and
-                  (binding.get('character') or binding.get('origin')=='clone')))
-    return clone and selected_role_voice(policy,identifier)!=selector
+    explicit = bool(selector and selector!=NARRATOR and
+                    (selector.startswith((PREFIX,SERIES)) or binding and
+                     (binding.get('character') or binding.get('origin') in ('clone','series_actor'))))
+    return explicit and selected_role_voice(policy,identifier)!=selector
 
 
 def bind(store, job, *, preserve_choices=False):
@@ -104,7 +106,7 @@ def bind(store, job, *, preserve_choices=False):
             narrated.append(identifier)
             continue
         binding = bindings.get(identifier)
-        if binding is None or selected.get(identifier)!=voice or binding.get('origin')=='book_actor':
+        if binding is None or selected.get(identifier)!=voice or binding.get('origin') in ('book_actor','series_actor'):
             binding = resolve_voice(store,voice)
         if requires_direct_selection(policy,identifier,voice,binding):
             voice = role['voice'] = NARRATOR
@@ -114,6 +116,9 @@ def bind(store, job, *, preserve_choices=False):
         if bindings.get(identifier)!=binding or selected.get(identifier)!=voice:
             bindings[identifier] = binding
             selected[identifier] = voice
+        if binding and binding.get('origin')=='series_actor':
+            actor_bindings[identifier] = {'status':'series_locked','name':binding['name'],
+                'reference_sha256':binding['reference_sha256'],'continuity':binding['continuity']}
     previous = cast.pop('actor_bindings',{})
     if actor_bindings:
         cast['actor_bindings'] = actor_bindings

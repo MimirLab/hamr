@@ -48,8 +48,10 @@
       <label id="voice-row">Voice <select id="voice"></select></label>
       <label id="brief-row">Voice brief <textarea id="brief" rows="3" maxlength="1800"></textarea></label>
       <label id="reason-row">Reason <input id="reason" maxlength="400"></label>
+      <label id="series-book-row" hidden>Source book <select id="series-book"></select></label>
+      <label id="series-role-row" hidden>Actor from that book <select id="series-role"></select></label>
       <div class="actions">
-        <button type="submit">Preview change</button>
+        <button type="submit" id="preview">Preview change</button>
         <button type="button" id="apply" class="primary" disabled>Apply change</button>
       </div>
       <p id="edit-status" role="status" aria-live="polite"></p>

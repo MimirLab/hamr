@@ -151,6 +151,10 @@ def sample(identifier):
 
 
 def resolve_voice(store, name):
+    from . import cast_series
+
+    if name.startswith(cast_series.PREFIX):
+        return cast_series.resolve(store,name)
     if not name.startswith(PREFIX):
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name):
             raise Error('voice_name', 'Use a saved voice name or cast:CHARACTER.')

@@ -2,7 +2,8 @@
 from collections import defaultdict, deque
 
 from .core import Error, check_revision, digest, key
-from .full_cast import NARRATOR, authored_ownership, effective_voice, export_assignments
+from .full_cast import (NARRATOR, authored_ownership, effective_voice, export_assignments,
+                        requires_direct_selection, selected_role_voice)
 from .jobs import clip_key, repair
 from .source_projection import SpanProjection
 
@@ -119,6 +120,9 @@ def snapshot(store, job):
 
     cast = book(job)
     envelope = dossiers(job,None,lambda uid: command(store.root,'preview',job['id'],'--utterance',uid,'--play'))
+    policy = job['plan']['policy'].get('full_cast')
+    for role in envelope['roles']:
+        role['configured_voice'] = selected_role_voice(policy,role['id'])
     saved = sorted(path.parent.name for path in (store.root/'voices').glob('*/voice.json')
                    if not path.parent.name.startswith('.'))
     inventory = [{'id':NARRATOR,'label':'Narrator'}]
@@ -155,7 +159,7 @@ def replace_spans(existing, parts, speaker, reason, blocks):
     return existing
 
 
-def edited_recipe(job, operation):
+def edited_recipe(store, job, operation):
     cast = book(job)
     recipe = export_assignments(job)
     if not isinstance(operation,dict):
@@ -172,7 +176,18 @@ def edited_recipe(job, operation):
         updated = {**recipe['roles'][role],**edits}
         if 'brief' in edits and edits['brief']=='':
             updated.pop('brief')
+        if edits.get('voice')=='':
+            updated.pop('voice')
         recipe['roles'][role] = updated
+    elif action=='series':
+        from .cast_series import pin
+
+        if set(operation)!={'action','role','from_job','from_role'} or not all(
+            isinstance(operation[field],str) and operation[field] for field in ('role','from_job','from_role')
+        ) or role not in recipe['roles'] or operation['from_job']==job['id']:
+            raise Error('cast_operation','Choose a role in this edition and a source role from another saved book.')
+        source = store.get(operation['from_job'])
+        recipe['roles'][role]['voice'] = pin(store,source,operation['from_role'])
     elif action in ('reassign','split'):
         allowed = {'action','role','occurrence','reason'} | (fields if action=='split' else set())
         if operation.keys()-allowed:
@@ -189,7 +204,11 @@ def edited_recipe(job, operation):
             if speaker in recipe['roles']:
                 raise Error('cast_operation','This split role is already present.')
             prior = recipe['roles'].get(target['speaker'],{})
-            recipe['roles'][speaker] = {'label':label,'voice':operation.get('voice',prior.get('voice',NARRATOR))}
+            inherited = prior.get('voice',NARRATOR)
+            binding = job.get('cast_voices',{}).get(target['speaker'])
+            if requires_direct_selection({},speaker,inherited,binding):
+                inherited = NARRATOR
+            recipe['roles'][speaker] = {'label':label,'voice':operation.get('voice',inherited)}
             if 'brief' in operation:
                 recipe['roles'][speaker]['brief'] = operation['brief']
         elif isinstance(role,str) and role in (NARRATOR,*recipe['roles']):
@@ -198,7 +217,7 @@ def edited_recipe(job, operation):
             raise Error('cast_operation','Choose the corrected speaker.')
         recipe['spans'] = replace_spans(recipe.get('spans',[]),target['parts'],speaker,reason,block_map(job))
     else:
-        raise Error('cast_operation','Choose a role edit, source reassignment or role split.')
+        raise Error('cast_operation','Choose a role edit, source reassignment, role split, or series link.')
     return recipe
 
 
@@ -240,7 +259,7 @@ def preview(store, jid, revision, operation):
         raise Error('cast_operation','Supply the saved job revision.')
     job = store.get(jid)
     check_revision(job,revision)
-    recipe = edited_recipe(job,operation)
+    recipe = edited_recipe(store,job,operation)
     return repair(store,jid,cast_policy=recipe,expect_revision=revision,cast_preview=True)
 
 
@@ -249,5 +268,5 @@ def apply(store, jid, revision, operation, approval):
         raise Error('cast_operation','Preview the exact change before applying it.')
     job = store.get(jid)
     check_revision(job,revision)
-    recipe = edited_recipe(job,operation)
+    recipe = edited_recipe(store,job,operation)
     return repair(store,jid,cast_policy=recipe,expect_revision=revision,expected_cast_preview=approval)

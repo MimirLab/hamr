@@ -69,6 +69,16 @@ hamr cast review JOB --serve
 
 Replace `JOB` with the printed job ID and open the local link in a browser. Filter by chapter or speaker, read the evidence, and listen to saved recordings when they are available. Change a role's actor, name or brief, reassign an exact line, or give one occurrence a separate role. **Preview change** lists the affected passages and speech requests. **Apply change** saves a new revision. Run `hamr resume JOB` when you're ready to render. Cast evidence may include plot spoilers.
 
+### Carry a voice into another book
+
+Prepare the actor in the first book, then open cast review for the second. On the matching role, choose **Link series actor**, pick the saved book and actor, and preview the affected passages. Apply the link to reuse the exact voice reference and transcript. The current book keeps its own role name, source evidence, and scene direction. Hamr stores the locked reference in the local state so it can still render after the source job is removed. To remove a link, edit the role and choose **Use automatic casting** or select a different voice.
+
+The same link works through the structured editor. Save this JSON with the destination job's revision and role ID and the source job and role IDs. Run `hamr cast review JOB --edit link.json --json`, then add the returned `preview_sha256` to the file and rerun with `--apply`.
+
+```json
+{"revision": 1, "operation": {"action": "series", "role": "DESTINATION_ROLE", "from_job": "SOURCE_JOB", "from_role": "SOURCE_ROLE"}}
+```
+
 You can also export the cast and edit it as JSON:
 
 ```sh

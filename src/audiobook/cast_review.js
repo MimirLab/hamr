@@ -4,6 +4,7 @@ const element = id => document.getElementById(id);
 const editor = element('editor');
 let data, selected, draft;
 let visible = 24;
+let seriesBooks = [];
 
 function add(parent, tag, text, className) {
   const child = document.createElement(tag);
@@ -57,7 +58,9 @@ function castList() {
     const card = add(panel, 'article', undefined, 'card');
     add(card, 'h3', role.label);
     add(card, 'p', String(role.spoken_words || 0) + ' planned words', 'small');
-    if (role.actor_binding?.status === 'verified') {
+    if (role.actor_binding?.status === 'series_locked') {
+      add(card, 'p', role.actor_binding.name + ' · series voice', 'small');
+    } else if (role.actor_binding?.status === 'verified') {
       add(card, 'p', role.actor_binding.name + ' · designed for this book', 'small');
     } else if (role.voice) {
       add(card, 'p', role.voice, 'small');
@@ -72,6 +75,8 @@ function castList() {
     if (role.id !== 'narrator') {
       const edit = add(card, 'button', 'Edit role');
       edit.addEventListener('click', () => startEdit({role}));
+      const link = add(card, 'button', 'Link series actor');
+      link.addEventListener('click', () => startEdit({role, series: true}));
     }
   }
 }
@@ -140,13 +145,17 @@ async function refresh() {
 
 function changesToFields() {
   const role = Boolean(selected.role);
+  const series = selected.series === true;
   const split = element('operation').value === 'split';
   element('operation-row').hidden = role;
   element('target-row').hidden = role || split;
-  element('name-row').hidden = !role && !split;
-  element('voice-row').hidden = !role && !split;
-  element('brief-row').hidden = !role && !split;
+  element('name-row').hidden = series || (!role && !split);
+  element('voice-row').hidden = series || (!role && !split);
+  element('brief-row').hidden = series || (!role && !split);
   element('reason-row').hidden = role;
+  element('series-book-row').hidden = !series;
+  element('series-role-row').hidden = !series;
+  element('preview').disabled = series && !element('series-role').value;
   draft = null;
   element('apply').disabled = true;
   element('impact').replaceChildren();
@@ -154,27 +163,59 @@ function changesToFields() {
 
 function startEdit(selection) {
   selected = selection;
+  seriesBooks = [];
+  options(element('series-book'), []);
+  options(element('series-role'), []);
   element('operation').value = 'reassign';
   const actor = data.roles.find(role => role.id === selection.line?.speaker);
-  element('editor-title').textContent = selection.role ? 'Edit ' + selection.role.label : 'Change speaker';
+  element('editor-title').textContent = selection.series ? 'Link a series actor for ' + selection.role.label
+    : selection.role ? 'Edit ' + selection.role.label : 'Change speaker';
   element('selection').textContent = selection.line?.parts.map(part => part.text).join(' ') || '';
   element('name').value = selection.role?.label || '';
   element('brief').value = selection.role?.brief || '';
   element('reason').value = '';
   element('edit-status').textContent = '';
   options(element('target'), data.roles.map(role => ({id: role.id, label: role.label})), selection.line?.speaker);
-  const automatic = selection.role?.actor_binding;
-  const voices = automatic ? [{id: '', label: 'Keep automatic casting'}, ...data.inventory] : data.inventory;
-  options(element('voice'), voices, automatic ? '' : (selection.role?.voice || actor?.voice || 'narrator'));
+  const binding = selection.role?.actor_binding;
+  const series = binding?.status === 'series_locked';
+  const voices = [...data.inventory];
+  if (selection.role) voices.unshift({id: '', label: 'Use automatic casting'});
+  if (series) voices.unshift({id: selection.role.voice, label: 'Keep series voice · ' + binding.name});
+  options(element('voice'), voices, selection.role ? (selection.role.configured_voice || '')
+    : (actor?.configured_voice || 'narrator'));
   changesToFields();
   editor.showModal();
+  if (selection.series) loadSeries(selection);
+}
+
+function seriesRoles() {
+  const source = seriesBooks.find(book => book.id === element('series-book').value);
+  options(element('series-role'), source?.roles || []);
+  changesToFields();
+}
+
+async function loadSeries(selection) {
+  const notice = element('edit-status');
+  notice.textContent = 'Finding saved actors…';
+  try {
+    const result = await request('series');
+    if (!editor.open || selected !== selection) return;
+    seriesBooks = result.books;
+    options(element('series-book'), seriesBooks.map(book => ({id: book.id, label: book.title + ' · ' + book.id})));
+    seriesRoles();
+    notice.textContent = seriesBooks.length ? '' : 'No other saved book has a prepared actor.';
+  } catch (error) {
+    if (editor.open && selected === selection) notice.textContent = error.message;
+  }
 }
 
 function operation() {
+  if (selected.series) return {action: 'series', role: selected.role.id,
+    from_job: element('series-book').value, from_role: element('series-role').value};
   const voice = element('voice').value;
   const label = element('name').value.trim();
   const brief = element('brief').value.trim();
-  if (selected.role) return {action: 'role', role: selected.role.id, ...(voice ? {voice} : {}), label, brief};
+  if (selected.role) return {action: 'role', role: selected.role.id, voice, label, brief};
   const common = {occurrence: selected.line.id, reason: element('reason').value.trim()};
   if (element('operation').value === 'split') return {...common, action: 'split', label, voice, ...(brief ? {brief} : {})};
   return {...common, action: 'reassign', role: element('target').value};
@@ -193,8 +234,12 @@ element('edit').addEventListener('submit', async event => {
     const impact = element('impact');
     for (const row of result.affected) {
       const card = add(impact, 'div', undefined, 'card');
-      if (row.before) add(card, 'p', 'Before · ' + row.before.label + ' · ' + row.before.text);
-      if (row.after) add(card, 'p', 'After · ' + row.after.label + ' · ' + row.after.text);
+      for (const [change, passage] of [['Before', row.before], ['After', row.after]]) {
+        if (!passage) continue;
+        const parts = [change, passage.label];
+        if (passage.voice && passage.voice !== passage.label) parts.push(passage.voice);
+        add(card, 'p', [...parts, passage.text].join(' · '));
+      }
     }
     notice.textContent = result.affected.length + ' changed passages in this selection. ' +
       result.same_requests + ' of ' + result.total_requests + ' requests retain the same speech settings.';
@@ -225,6 +270,7 @@ element('apply').addEventListener('click', async () => {
 });
 
 element('edit').addEventListener('input', changesToFields);
+element('series-book').addEventListener('change', seriesRoles);
 element('close').addEventListener('click', () => editor.close());
 element('more').addEventListener('click', () => { visible += 24; render(); });
 for (const id of ['filter', 'chapters', 'speakers']) {

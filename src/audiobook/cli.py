@@ -775,6 +775,8 @@ def dispatch(argv=None):
                         actor = role.get('actor_binding',{})
                         if actor.get('status')=='verified':
                             print(f'  Voice  {actor["name"]} · designed for this book')
+                        elif actor.get('status')=='series_locked':
+                            print(f'  Voice  {actor["name"]} · from saved job {actor["continuity"]["job"]}')
                         elif voice:=role.get('voice'):
                             print(f'  Voice  {voice}')
                             if actor.get('status')=='palette_fallback':

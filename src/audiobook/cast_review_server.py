@@ -28,6 +28,10 @@ def server(store, jid):
                     self.reply(200,path.read_bytes(),media+'; charset=utf-8')
                 elif route=='data':
                     self.json(200,cast_review.snapshot(self.store,self.store.get(jid)))
+                elif route=='series':
+                    from .cast_series import choices
+
+                    self.json(200,{'books':choices(self.store,jid)})
                 elif audio:=re.fullmatch(r'audio/(\d{1,10})/(u\d{5,9})\.wav',route):
                     job = self.store.get(jid)
                     check_revision(job,int(audio[1]))

@@ -38,6 +38,7 @@
 - Full Cast resolves pronunciation from each character’s own checked dossier before designing the rest of the voice. A specific edition choice takes precedence, short model answers are expanded into English pronunciation cues, and the cast report identifies the facts behind source-derived accents.
 - Switching between speech profiles that use identical pinned model weights reuses the installed file and its disk space.
 - Use `hamr cast review JOB --serve` to edit a saved cast in a local browser. Filter dialogue, listen to the saved takes, and preview affected recordings before saving a revised actor assignment, brief, or speaker for a specific line.
+- **Link series actor** in cast review carries a saved voice into another book by explicit role selection. It keeps the exact reference and transcript available for later repairs, along with the originating job and role. [Series voice continuity](docs/CAST.md#carry-a-voice-into-another-book)
 - Cast inspection reports neighboring roles that share the same conditioning audio.
 - Full Cast uses explicit descriptions of a character’s voice to guide casting. It preserves the narration and gives habitual descriptions priority over the delivery of a single line.
 - Full Cast keeps one voice across supported title and name variants. The cast report retains the printed labels and the evidence for each link.

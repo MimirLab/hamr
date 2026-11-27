@@ -1,6 +1,8 @@
 """Use exact source occurrences and guarded repairs through the local editor."""
 from contextlib import closing
 import json
+from pathlib import Path
+import shutil
 from threading import Thread
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -11,7 +13,7 @@ from audiobook import cast_review
 from audiobook.cli import main
 from audiobook.core import Error, Store, writejson
 from audiobook.intake import inspect_source
-from audiobook.jobs import clip_key, create
+from audiobook.jobs import cleanup, clip_key, create, repair
 from audiobook.planner import plan
 
 
@@ -79,6 +81,71 @@ def test_cli_split_preview_exports_exact_cast_recipe(saved_cast,tmp_path,capsys)
     assert split['text']=='“Wait,”' and split['cast']['delivery']=='whisper'
 
 
+def test_series_link_keeps_exact_actor_after_the_source_job_is_purged(saved_cast,tmp_path,capsys):
+    from audiobook import cast_series
+    from audiobook.full_cast import effective_voice, export_assignments, voice_identity
+
+    store,target = saved_cast
+    source = tmp_path/'volume one.txt'
+    source.write_text('“Open the door,” said Mara.',encoding='utf-8')
+    source_role = next(role['id'] for role in plan(inspect_source(source),{'full_cast':True})['full_cast']['roles']
+                       if role['label']=='Mara')
+    origin = store.get(create(store,source,voice='cast:james-burke',
+                              policy={'full_cast':{'roles':{source_role:'cast:hal-9000'}}})['job'])
+    reference = store.path(origin)/'source-reference.wav'
+    actor = origin['cast_voices'][source_role]
+    shutil.copyfile(actor['reference'],reference)
+    # A verified automatic actor can keep "narrator" as its fallback selector.
+    actor.update(origin='book_actor',reference=str(reference))
+    origin['cast_voice_selections'][source_role] = 'narrator'
+    store.save(origin)
+    target_role = next(role['id'] for role in target['plan']['full_cast']['roles'] if role['label']=='Ada')
+    assert cast_series.choices(store,target['id'])==[
+        {'id':origin['id'],'title':origin['document']['title'],'roles':[{'id':source_role,'label':'Mara'}]}]
+    edit = {'action':'series','role':target_role,'from_job':origin['id'],'from_role':source_role}
+    request = tmp_path/'link.json'
+    writejson(request,{'revision':target['revision'],'operation':edit})
+    command = ['--home',str(store.root),'cast','review',target['id'],'--edit',str(request),'--json']
+    assert main(command)==0
+    preview = json.loads(capsys.readouterr().out)
+    assert store.get(target['id'])==target
+    assert {row['after']['speaker'] for row in preview['affected']}=={target_role}
+    assert preview['same_requests']==preview['total_requests']-len(preview['affected'])
+
+    writejson(request,{'revision':target['revision'],'operation':edit,'preview_sha256':preview['preview_sha256']})
+    assert main([*command,'--apply'])==0
+    capsys.readouterr()
+    linked = store.get(target['id'])
+    selector = export_assignments(linked)['roles'][target_role]['voice']
+    assert selector.startswith('series:')
+    binding = linked['plan']['full_cast']['actor_bindings'][target_role]
+    assert binding['status']=='series_locked' and binding['continuity']['job']==origin['id']
+    for unit in linked['plan']['utterances']:
+        if unit['cast']['speaker']==target_role:
+            assert voice_identity(effective_voice(linked,unit))==voice_identity(actor)
+            assert unit['cast']['label']=='Ada'
+
+    cleanup(store,purge_job=origin['id'],apply=True)
+    assert not reference.exists()
+    assert cast_series.pin(store,linked,target_role)==selector
+    locked = cast_series.resolve(store,selector)
+    assert voice_identity(locked)==voice_identity(actor)
+    repair(store,linked['id'],cast_policy=export_assignments(linked),expect_revision=linked['revision'])
+    current = store.get(linked['id'])
+    assert voice_identity(current['cast_voices'][target_role])==voice_identity(actor)
+    occurrence = next(row for row in cast_review.targets(current) if row['speaker']==target_role)
+    drafted = cast_review.preview(store,current['id'],current['revision'],{
+        'action':'split','occurrence':occurrence['id'],'label':'A new speaker','reason':'A different character.'})
+    split, = (role for role in drafted['cast_file']['roles'].values() if role['label']=='A new speaker')
+    assert split['voice']=='narrator'
+    unlinked = cast_review.preview(store,current['id'],current['revision'],{
+        'action':'role','role':target_role,'voice':''})
+    assert 'voice' not in unlinked['cast_file']['roles'][target_role]
+    Path(locked['reference']).write_bytes(b'changed actor')
+    with pytest.raises(Error,match='missing, damaged'):
+        cast_series.resolve(store,selector)
+
+
 def test_authored_line_outside_render_selection_can_be_edited(tmp_path):
     source = tmp_path/'scene.tei'
     source.write_text("""<TEI xmlns="http://www.tei-c.org/ns/1.0">
@@ -125,6 +192,8 @@ def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):
             assert b'textContent' in response.read()
         with urlopen(url+'data',timeout=5) as response:
             data = json.load(response)
+        with urlopen(url+'series',timeout=5) as response:
+            assert json.load(response)=={'books':[]}
         ada = next(row for row in data['roles'] if row['label']=='Ada')
         edit = {'revision':data['revision'],'operation':{'action':'role','role':ada['id'],'brief':'A short brief.'}}
         origin = url[:url.index('/',7)]
