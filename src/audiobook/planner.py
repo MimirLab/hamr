@@ -3,7 +3,7 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULES='faithful-69'
+RULES='faithful-70'
 SHARED_SPEECH_RULES=('faithful-52','faithful-53','faithful-54','faithful-55','faithful-56','faithful-57','faithful-58','faithful-59','faithful-60','faithful-61','faithful-62','faithful-63','faithful-64','faithful-65','faithful-66','faithful-67','faithful-68',RULES)
 TOKEN_EXACT_REPEATS=('faithful-60','faithful-61','faithful-62','faithful-63','faithful-64','faithful-65','faithful-66','faithful-67','faithful-68',RULES)
 PLAIN_EMPHASIS_RULES=('faithful-62','faithful-63','faithful-64','faithful-65','faithful-66','faithful-67','faithful-68',RULES)

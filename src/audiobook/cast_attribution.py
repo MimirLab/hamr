@@ -39,6 +39,11 @@ FIRST_PERSON = re.compile(r'[“"‘\'](I|we)\b',re.I)
 LISTENER = re.compile(
     r'\bas\s+([A-Z][\w’\'-]*(?:\s+[A-Z][\w’\'-]*){0,2})\s+'
     r'(?:met|caught|held|returned)\s+(?:his|her|their)\s+(?:gaze|eye)\b')
+DIRECTED_QUESTION = re.compile(r"\b(?:you|your)\b[^?]*[?][”’\"']$",re.I)
+TURN_TO_LISTENER = re.compile(
+    r'\s*(?:he|she|they)\s+(?:then\s+)?(?:said|asked),\s*turning'
+    r'(?:\s+(?:rather|[a-z]+ly)){0,3}\s+(?:to|on|towards?)\s+'
+    r'(?P<name>[^,;:!?“”‘\"\d]{1,70})\.[ \t]*',re.I)
 
 
 TURN_BEAT = r'(?:looked\s+up|turned\s+(?:back|around)|nodded|opened\s+(?:his|her|their)\s+mouth)\b'
@@ -214,6 +219,50 @@ def clarification_witness(passages,target):
     return (listeners[0] if question else anchor['speaker']),{'kind':'exchange','parts':proof}
 
 
+def directed_reply(passages,target):
+    """Follow a question's named addressee into the immediate bare response."""
+    from .dialogue_identity import normalize_name, person_name
+
+    index = passages.fragment_indices[target['id']]
+    if (not index or len(target['parts'])!=1 or target.get('reporting_parts')
+            or target.get('narrative_use') or target.get('spoken_form')):
+        return None
+    question = passages.fragments[index-1]
+    if (question['scene']!=target['scene'] or question.get('narrative_use')
+            or question.get('spoken_form')):
+        return None
+    a,b = passages.range(question)
+    c,d = passages.range(target)
+    if c-b>160 or not (FIRST_PERSON.match(passages.text[c:d])
+                       and DIRECTED_QUESTION.search(passages.text[a:b])):
+        return None
+    reply, = target['parts']
+    reply_block = passages.analysis.blocks[reply['block']]
+    tail = passages.text[d:c-reply['start']+len(reply_block.source)]
+    if passages.text[c-reply['start']:c].strip() or (tail.strip() and not tail.startswith('\n')):
+        return None
+    block = question['parts'][-1]['block']
+    offset = passages.starts[block]
+    stop = offset+len(passages.analysis.blocks[block].source)
+    order = passages.analysis.block_order
+    if (order[reply['block']]!=order[block]+1 or c!=stop+2
+            or not (match:=TURN_TO_LISTENER.fullmatch(passages.text,b,stop))):
+        return None
+    name = person_name(match['name'])
+    if not name:
+        return None
+    roles = passages.analysis.roles
+    listeners = [role for role in target['roles'] if normalize_name(name) in {
+        normalize_name(label) for label in (roles[role]['label'],*roles[role].get('aliases',()))}]
+    if len(listeners)!=1 or listeners[0]==question['speaker']:
+        return None
+    parts = [*question['parts'],{'block':block,'start':b-offset,'end':stop-offset},reply]
+    return listeners[0],{'kind':'exchange','parts':[
+        {**part,'visible_sha256':digest(passages.text[
+            passages.starts[part['block']]+part['start']:passages.starts[part['block']]+part['end']].encode())}
+        for part in parts]}
+
+
 def identify(runtime, passages, candidates, context):
     from .local_text import ContextLimit
 
@@ -286,6 +335,9 @@ def identify(runtime, passages, candidates, context):
                 'family_report':family}
             continue
         if not direct[slot] and (exchange:=clarification_witness(passages,target)):
+            speaker,witness = exchange
+        elif (not direct[slot] and passages.analysis.discovery['identity_revision']>=20
+              and (exchange:=directed_reply(passages,target))):
             speaker,witness = exchange
         if witness:
             verdict = 'recovered' if speaker!=proposal else 'supported'

@@ -410,6 +410,27 @@ def test_both_wrong_model_guesses_yield_to_a_named_clarification_exchange(tmp_pa
     assert sum(q.get('basis')=='cast_exchange' for q in result['full_cast']['quotation_fragments'])==2
 
 
+@pytest.mark.parametrize('gap', ['', 'A long silence passed.\n\n'])
+def test_named_addressee_anchors_only_the_immediate_reply(tmp_path,local_model,gap):
+    source = tmp_path/'exchange.txt'
+    source.write_text(
+        'Mira said, “Listen carefully.”\n\nJon said, “I am listening.”\n\n'
+        '“Why did you leave?” she then asked, turning rather sharply to Jon.\n\n'
+        f'{gap}“I heard an alarm.”',encoding='utf-8')
+    doc = inspect_source(source)
+    policy = cast_analysis.prepare(Store(tmp_path/'store'),doc,{'full_cast':True},'auto')
+    result = plan(doc,policy)
+    fragment = result['full_cast']['quotation_fragments'][-1]
+    review = policy['full_cast']['analysis']['decisions'][fragment['id']]['attribution_review']
+    if not gap:
+        assert actor_rows(result,'“I heard an alarm.”')==['Jon']
+        assert fragment['basis']=='cast_exchange'
+        assert review['verdict'] in ('supported','recovered')
+        assert len(review['witness']['parts'])==3
+    else:
+        assert 'witness' not in review
+
+
 def test_plan_routes_identical_quotes_by_source_and_preserves_confirmed_actors(source,tmp_path,local_model,capsys):
     arguments = ['--home',str(tmp_path/'store'),'plan',str(source),'--full-cast','--offline','--json']
     assert cli.main([*arguments,'--cast-analysis','code'])==0
