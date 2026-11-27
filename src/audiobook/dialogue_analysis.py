@@ -275,7 +275,7 @@ def interrupted_beginnings(text, outer, found, actor_pattern):
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
-                    named_onsets=False):
+                    named_onsets=False, standalone_report=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     speaker = r'(?P<actor>'+actor_pattern+r')'
@@ -298,6 +298,14 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     relative = r',\s+who(?:,\s+[^,.!?;:\r\n]{1,160},)?\s+'
     manner = r'(?:\s+in\s+(?:a|an)\s+(?:[a-z]+[ -]){0,3}(?:voice|tone|whisper))?'
     before_relative = re.compile(rf'(?<!\w){speaker}{relative}{aux}{verb}{adverb}{manner}\s*[:,]\s*$')
+    if standalone_report:
+        from .dialogue_identity import person_name
+        from .performance import ATTRIBUTION
+
+        colon_report = re.compile(rf'\s*(?:(?:And|But|Then|Now)\s+)?(?P<actor>{ATTRIBUTION})'
+                                  r'(?:,[ \t]+[^,.!?;:\r\n]{1,140},)?\s+'
+                                  r'(?P<verb>resumed|continued|replied|answered|asked|added|said|explained)'
+                                  r'(?:[ \t]+[a-z]+ly)?\s*:\s*')
     after = re.compile(rf'\s*,?\s*{forward}')
     inverted = re.compile(rf'\s*,?\s*{reverse}')
     voice_of = re.compile(rf'\s*,?\s*(?P<verb>came\s+the\s+voice\s+of)\s+{speaker}') if reporting_cues else None
@@ -354,6 +362,14 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             suffix_match = first_person_onset.match(suffix)
         if suffix_match and indirect.match(suffix,suffix_match.end()):
             suffix_match = None
+        prior_paragraph = False
+        if standalone_report and not (prefix_match or suffix_match or prefix.strip()) and '\n\n' in intervening:
+            previous_paragraph = intervening.rsplit('\n\n',2)[-2]
+            candidate = colon_report.fullmatch(previous_paragraph)
+            if candidate and person_name(candidate['actor']):
+                prior_paragraph = True
+                prefix_match = candidate
+                prefix = previous_paragraph+'\n\n'+prefix
         # Postposed reporting owns the preceding quote. A new preposed clause
         # immediately before the next quote supplies that next turn's anchor.
         match = suffix_match or prefix_match
@@ -407,6 +423,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       'mention_start':offset+first, 'mention_end':offset+last,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
+                      **({'standalone_report':True} if prior_paragraph else {}),
                       **({'voice_source':True} if voice_source else {}),
                       **({'spoken_form':speaking_form} if speaking_form else {})})
     if named_onsets:
@@ -479,7 +496,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     groups = []
     pending = []
     shared = []
-    source_positions = {block.id:i for i,block in enumerate(document.blocks)} if shared_speech else {}
+    source_positions = ({block.id:i for i,block in enumerate(document.blocks)}
+                        if shared_speech or identity_revision>=25 else {})
     work_frames = [{}]
     frames_by_scene = {}
     frame = None
@@ -572,7 +590,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
                                  extended_reporting=identity_revision>=9,vocal_manners=identity_revision>=12,
-                                 voice_sources=identity_revision>=13,named_onsets=identity_revision>=21)
+                                 voice_sources=identity_revision>=13,named_onsets=identity_revision>=21,
+                                 standalone_report=identity_revision>=25)
+        if identity_revision>=25:
+            for observed in direct[:]:
+                if observed.get('standalone_report'):
+                    tagged, = source_parts(observed['mention_start'],observed['mention_end'])
+                    opened = source_parts(observed['quote'].start,observed['quote'].end)[0]
+                    if source_positions[opened['block']]!=source_positions[tagged['block']]+1:
+                        direct.remove(observed)
         block_offsets = [start for _,start,_ in locations] if identity_revision>=19 else ()
         quote_ends = [quote.end for quote in scan.quotations if quote.depth==0] if block_offsets else ()
         open_quote = min((row['start'] for row in scan.unresolved),default=len(text))

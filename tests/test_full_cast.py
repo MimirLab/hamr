@@ -88,6 +88,26 @@ def test_named_onset_cannot_take_ownership_across_an_interruption():
     assert after['full_cast']['quotation_fragments']==before['full_cast']['quotation_fragments']
 
 
+def test_standalone_reporting_colon_assigns_only_the_adjacent_quotation(tmp_path):
+    source = tmp_path/'case.txt'
+    source.write_text('Mr. Bounderby, very red and uncomfortable, resumed:\n\n“Try it, ma’am.”\n\n'
+                      'Then Mira replied:\n\n“I have already tried.”\n\n'
+                      'Mira called out:\n\nA tray crashed to the floor.\n\n“What was that?”\n\n'
+                      'Mira replied:\n\n“No,” said Jon.', encoding='utf-8')
+    doc = inspect_source(source)
+    reading = plan(doc,{'full_cast':True})
+    by_text = {unit['text']:unit for unit in reading['utterances']}
+    assert by_text['“Try it, ma’am.”']['cast']['label']=='Mr. Bounderby'
+    assert by_text['“I have already tried.”']['cast']['label']=='Mira'
+    assert by_text['“No,”']['cast']['label']=='Jon'
+    assert all(u['cast']['label']!='Mira' for text,u in by_text.items() if 'What was that' in text)
+    reporting, = (u for u in reading['utterances'] if 'very red and uncomfortable, resumed:' in u['text'])
+    assert reporting['cast']['speaker']=='narrator'
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-74')
+    original = [u for u in previous['utterances'] if 'Try it' in u['text']]
+    assert len(original)==1 and original[0]['cast']['label']!='Mr. Bounderby'
+
+
 def test_narrated_subject_resolves_a_pronoun_without_taking_the_reporting_words(tmp_path):
     source = tmp_path/'clock.txt'
     source.write_text('After a pause, Nora pulled out her watch. “I have time,” she murmured, '
