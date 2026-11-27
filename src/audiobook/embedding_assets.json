@@ -2,6 +2,7 @@
   "schema_version": 1,
   "profiles": {
     "harrier270_q8": {
+      "gpu_backends": ["rocm", "vulkan"],
       "architecture": "gemma3",
       "pooling": "last",
       "dimensions": 640,
@@ -18,6 +19,42 @@
       "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: ",
       "document_prefix": "",
       "observed_peak_mib": 397
+    },
+    "octen4_q8": {
+      "gpu_backends": ["rocm", "vulkan"],
+      "architecture": "qwen3",
+      "pooling": "last",
+      "dimensions": 2560,
+      "maximum_context": 32768,
+      "context": 2048,
+      "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+      "document_prefix": " ",
+      "target": {
+        "repo": "mradermacher/Octen-Embedding-4B-GGUF",
+        "revision": "023f2d3d725370c5ff48c8e92bc273c5dfef0236",
+        "bytes": 4279660800,
+        "sha256": "e5aaa4f088c667e85b2a82dc2d47fa55c99764eda9739e9bd16add79286422cf",
+        "url": "https://huggingface.co/mradermacher/Octen-Embedding-4B-GGUF/resolve/023f2d3d725370c5ff48c8e92bc273c5dfef0236/Octen-Embedding-4B.Q8_0.gguf",
+        "path": "Octen-Embedding-4B.Q8_0.gguf"
+      }
+    },
+    "octen8_q6": {
+      "gpu_backends": ["rocm", "vulkan"],
+      "architecture": "qwen3",
+      "pooling": "last",
+      "dimensions": 4096,
+      "maximum_context": 32768,
+      "context": 2048,
+      "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+      "document_prefix": " ",
+      "target": {
+        "repo": "tex8/Octen-Embedding-8B-GGUF",
+        "revision": "de97f2529c698ab4fb54f45720f1452112fcffb9",
+        "bytes": 6947321504,
+        "sha256": "67d36d05097d2ea38d688a95f302a15c80fbc5b398d7e09b70d413f784c6ea7a",
+        "url": "https://huggingface.co/tex8/Octen-Embedding-8B-GGUF/resolve/de97f2529c698ab4fb54f45720f1452112fcffb9/Octen-Embedding-8B-Q6_K.gguf",
+        "path": "Octen-Embedding-8B-Q6_K.gguf"
+      }
     },
     "voyage4nano_q8": {
       "architecture": "qwen3",

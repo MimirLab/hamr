@@ -31,6 +31,35 @@ def test_embedding_transport_rejects_truncation_and_keeps_input_order(tmp_path,m
     assert requests[-1][0]=='/tokenize'
 
 
+def test_embedding_accelerator_fit_and_placement_are_bound_to_the_recipe(tmp_path):
+    from audiobook.hardware import GIB
+
+    store = Store(tmp_path/'state')
+    gpu = {'name':'RX 6800 XT','pci_bus':'0000:0a:00.0','rocm_kfd_access':True,
+           'memory_kind':'dedicated','available_vram_bytes':12*GIB}
+    host = {'system':'Linux','arch':'x86_64','gpus':[gpu],'ram_total_bytes':16*GIB,
+            'ram_available_bytes':13*GIB,'cpu_count':16}
+    rows = embedding_setup.profiles(store,host)
+    selected = rows['octen4_q8-rocm']
+    assert selected['fits'] and selected['estimated_device_bytes']>selected['target']['bytes']
+    assert selected['target']==rows['octen4_q8']['target']
+    route = embedding_setup.identity(selected)
+    assert route['backend']=='rocm' and route['pci_bus']==gpu['pci_bus']
+    assert 'backend' not in embedding_setup.identity(rows['harrier270_q8'])
+    with pytest.raises(Error,match='verified runtime device'):
+        embedding_setup.recipe(selected,tmp_path/'llama-server',tmp_path/'weights',host)
+    launch = embedding_setup.recipe(selected,tmp_path/'llama-server',tmp_path/'weights',host,device='ROCm0')
+    argv = launch.argv(8030)
+    assert argv[argv.index('--device')+1]=='ROCm0' and launch.pci_bus==gpu['pci_bus']
+
+    gpu['available_vram_bytes'] = GIB
+    rows = embedding_setup.profiles(store,host)
+    assert not rows['octen4_q8-rocm']['fits'] and rows['octen4_q8']['fits']
+    assert embedding_setup.identity(rows['octen4_q8-rocm'])==route
+    gpu['pci_bus'] = '0000:0b:00.0'
+    assert embedding_setup.identity(embedding_setup.profiles(store,host)['octen4_q8-rocm'])!=route
+
+
 def test_hybrid_packets_preserve_exact_anchors_and_mark_open_hits():
     doc = Document('Sample','text','original',[
         Block('a','“We can start now,” Mira said.',{},chapter='First'),

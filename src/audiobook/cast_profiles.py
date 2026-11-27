@@ -103,6 +103,14 @@ def asset_path(store,artifact):
     return store.root/'assets'/'cast-analysis'/artifact['sha256']/artifact['path']
 
 
+def accelerators(host):
+    gpus = host.get('gpus',())
+    if host.get('vulkan',{}).get('status')=='available':
+        yield from (('vulkan',gpu) for gpu in gpus if gpu.get('vulkan_device')
+                    and not re.search(r'llvmpipe|lavapipe|software',gpu['name'],re.I))
+    yield from (('rocm',gpu) for gpu in gpus if gpu.get('rocm_kfd_access'))
+
+
 def candidates(store,host,requested_context=None):
     catalog = loadjson(CATALOG)
     automatic = requested_context is None
@@ -110,22 +118,17 @@ def candidates(store,host,requested_context=None):
     system = host['system'].lower()
     stem = f'{system}-{architecture(host)}'
     free_disk = shutil.disk_usage(store.root).free
-    routes = []
-    if host.get('vulkan',{}).get('status')=='available':
-        routes.extend(('vulkan',gpu,'vulkan') for gpu in host['gpus'] if gpu.get('vulkan_device')
-                      and not re.search(r'llvmpipe|lavapipe|software',gpu['name'],re.I))
-    routes.extend(('rocm',gpu,'rocm') for gpu in host['gpus'] if gpu.get('rocm_kfd_access'))
-    routes.append(('cpu',None,'cpu'))
+    routes = [*accelerators(host),('cpu',None)]
     result = []
     for tier,model in reversed(tuple(catalog['models'].items())):
         tier_rows = []
-        for route,gpu,runtime_kind in routes:
+        for route,gpu in routes:
             variants = [('pq2_0','f16',None),('pq2_0','q8_0',None),('ptq1_0','f16',None)]
             drafter = next((pin for name,pin in model['assets'].items() if name.startswith('dflash2-')),None)
             if drafter and gpu is not None:
                 variants.append(('pq2_0','f16',drafter))
             for packing,cache,draft in variants:
-                bundle = catalog['runtimes'].get(f'{stem}-{runtime_kind}')
+                bundle = catalog['runtimes'].get(f'{stem}-{route}')
                 if bundle is None:
                     continue
                 suffix = '-dflash2' if draft else '-q8' if cache=='q8_0' else '-ptq' if packing=='ptq1_0' else ''

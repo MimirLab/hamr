@@ -6,8 +6,8 @@ import unicodedata
 import numpy as np
 
 from .backend import remaining_bytes, runtime_tree, verified_runtime
-from .cast_profiles import CATALOG, MIB, architecture, asset_path, fit
-from .cast_setup import check_archive, get_asset, owned_asset_directory, process_peak_rss
+from .cast_profiles import CATALOG, MIB, accelerators, architecture, asset_path, fit, route_fingerprint
+from .cast_setup import check_archive, device_name, get_asset, owned_asset_directory, process_peak_rss
 from .core import Error, filehash, key, loadjson, writejson
 from .hardware import inspect_host
 from .installation import command
@@ -32,23 +32,39 @@ CONTROL_QUERIES = [
 
 
 def profiles(store, host):
-    tag = f'{host["system"].lower()}-{architecture(host)}-cpu'
-    runtime = loadjson(CATALOG)['runtimes'].get(tag)
+    stem = f'{host["system"].lower()}-{architecture(host)}'
+    runtimes = loadjson(CATALOG)['runtimes']
+    devices = list(accelerators(host))
+    free_disk = shutil.disk_usage(store.root).free
     result = {}
     for name, details in loadjson(REGISTRY)['profiles'].items():
         pins = [details['target'], *([details['head']] if 'head' in details else [])]
-        assets = [runtime, *pins] if runtime else pins
-        needed = sum(item['bytes'] for item in assets if not asset_path(store,item).exists())
-        memory = max(details['observed_peak_mib']*MIB, details['target']['bytes'])+128*MIB
-        reason = fit(host,None,{'estimated_host_bytes':memory,'estimated_device_bytes':0})
-        if runtime is None:
-            reason = 'This platform has no pinned CPU embedding runtime.'
-        run_reason = reason
-        if runtime and reason is None and shutil.disk_usage(store.root).free < needed+runtime['expanded_budget_bytes']+128*MIB:
-            reason = 'The asset download and runtime staging need more free disk space.'
-        result[name] = {**details,'profile':name,'runtime':runtime,'backend':'cpu','fits':reason is None,
-                        'reason':reason,'run_reason':run_reason,'estimated_working_bytes':memory,
-                        'pending_download_bytes':needed}
+        weight = details['target']['bytes']
+        host_memory = max(details.get('observed_peak_mib',0)*MIB,weight)+128*MIB
+        routes = [('cpu',None)]
+        routes.extend((route,gpu) for route,gpu in devices if route in details.get('gpu_backends',()))
+        for backend,gpu in routes:
+            runtime = runtimes.get(f'{stem}-{backend}')
+            assets = [runtime,*pins] if runtime else pins
+            needed = sum(item['bytes'] for item in assets if not asset_path(store,item).exists())
+            device_memory = weight+384*MIB if gpu else 0
+            budget = {'estimated_host_bytes':host_memory,'estimated_device_bytes':device_memory,'weights_bytes':weight}
+            run_reason = (fit(host,gpu,budget) if runtime else
+                          f'This platform has no pinned {backend} embedding runtime.')
+            reason = run_reason
+            if not reason and free_disk < needed+runtime['expanded_budget_bytes']+128*MIB:
+                reason = 'The asset download and runtime staging need more free disk space.'
+            selection = name
+            device = {}
+            if gpu:
+                suffix = f'-{host["gpus"].index(gpu)}' if len(host['gpus'])>1 else ''
+                selection = f'{name}-{backend}{suffix}'
+                device = {'device':gpu['name'],'pci_bus':gpu.get('pci_bus'),'vulkan_index':gpu.get('vulkan_index'),
+                          'host_fingerprint':route_fingerprint(host,gpu,backend)}
+            result[selection] = {**details,**device,'profile':selection,'runtime':runtime,'backend':backend,
+                                 'fits':reason is None,'reason':reason,'run_reason':run_reason,
+                                 'estimated_working_bytes':host_memory,'estimated_device_bytes':device_memory,
+                                 'pending_download_bytes':needed}
     return result
 
 
@@ -79,6 +95,8 @@ def advise(store,host):
 def identity(row):
     fields = ('profile','architecture','pooling','dimensions','context','raw_dimensions',
               'query_prefix','document_prefix','document_template','unicode_normalization')
+    if row['backend']!='cpu':
+        fields += ('backend','pci_bus','host_fingerprint')
     return {field:row[field] for field in fields if field in row} | {
         'assets':{field:row[field]['sha256'] for field in ('runtime','target','head') if field in row}}
 
@@ -125,8 +143,11 @@ def embed(runtime,row,texts,*,query=False,title=None,head=None):
     return matrix,observed
 
 
-def recipe(row, executable, target, host):
+def recipe(row, executable, target, host, *, device=None):
+    if row['backend']!='cpu' and not device:
+        raise Error('embedding_device','The selected GPU embedding profile has no verified runtime device.')
     return LocalTextRecipe(executable,target,row['context'],threads=min(4,host.get('cpu_count') or 1),
+                           device=device,pci_bus=row.get('pci_bus'),
                            microbatch=256 if row['pooling']=='last' else row['context'],
                            pooling=row['pooling'],embedding_dimensions=row.get('raw_dimensions',row['dimensions']),
                            embedding_normalize=-1 if 'head' in row else 2)
@@ -144,7 +165,9 @@ def verified_recipe(store,record):
     host = inspect_host()
     action = command(store.root,'setup','--cast-analysis')
     try:
-        row = profiles(store,host)[record['identity']['profile']]
+        row = profiles(store,host).get(record['identity']['profile'])
+        if row is None:
+            raise Error('embedding_fit','The selected embedding device is no longer available.',action)
         if row['run_reason'] or record['identity']!=identity(row):
             raise Error('embedding_fit',row['run_reason'] or 'The selected embedding recipe has changed.',action)
         parent = asset_path(store,row['runtime']).parent
@@ -159,9 +182,10 @@ def verified_recipe(store,record):
         if target.is_symlink() or target.parent.is_symlink() or target.parent.is_junction() or filehash(target)!=row['target']['sha256']:
             raise ValueError('model asset')
         head = checked_head(asset_path(store,row['head']) if 'head' in row else None,row)
+        device = record['measurement']['placement']['device'] if row['backend']!='cpu' else None
     except (OSError, KeyError, IndexError, ValueError, TypeError) as error:
         raise Error('embedding_integrity','The character embedding runtime or weights failed verification.',action) from error
-    return recipe(row,executable,target,host),row,head
+    return recipe(row,executable,target,host,device=device),row,head
 
 
 def provision(store,progress,cache=None,selected=None):
@@ -189,7 +213,8 @@ def provision(store,progress,cache=None,selected=None):
         try:
             if progress:
                 progress.stage(f'Checking character evidence retrieval with {name}')
-            with LocalTextRuntime(recipe(row,executable,target,host),store.root/'runtime') as runtime:
+            device = device_name(row,executable)
+            with LocalTextRuntime(recipe(row,executable,target,host,device=device),store.root/'runtime') as runtime:
                 documents,_ = embed(runtime,row,CONTROL_DOCUMENTS,head=head)
                 queries,observed = embed(runtime,row,CONTROL_QUERIES,query=True,head=head)
                 ranks = np.argmax(queries @ documents.T,axis=1).tolist()
@@ -198,7 +223,7 @@ def provision(store,progress,cache=None,selected=None):
                 measurement = {'placement':runtime.placement,'allocation':runtime.allocation,'ranks':ranks,
                                'observation':observed,'peak_process_rss_bytes':process_peak_rss(runtime.process.pid)}
         except Error as error:
-            if selected or not error.code.startswith(('local_text_','embedding_')):
+            if selected or (error.code!='cast_device' and not error.code.startswith(('local_text_','embedding_'))):
                 raise
             failures.append(error.message)
             continue
