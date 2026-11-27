@@ -510,6 +510,8 @@ def summary(store,j):
         if intake['state']=='pending' and intake.get('cast_analysis'):
             from .cast_analysis import saved_progress
             result['cast_progress'] = saved_progress(store.path(j)/'cast-analysis.json',j['document']['source_sha256'])
+            if profile := (j.get('backend') or {}).get('profile'):
+                result['cast_progress']['breeze_profile'] = profile
     if refresh:=j.get('cast_dossier_refresh'):
         result['cast_dossier_refresh'] = {**refresh,'resume':resume_command}
     if delivery:=performance.status(j):

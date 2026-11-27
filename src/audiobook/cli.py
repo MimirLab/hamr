@@ -52,6 +52,13 @@ def emit(value,json_mode=False):
             elif cast_progress['phase']=='saved':
                 label+=f' · {cast_progress["speaker_proposals"]:,} proposals · {cast_progress["speaker_reviews"]:,} speaker checks'
             print(label)
+        if cast_progress:
+            if analysis := cast_progress.get('analysis_profile'):
+                print('Saved local analysis route · '+analysis['profile'])
+            if profile := cast_progress.get('embedding_profile'):
+                print('Saved character retrieval · '+profile)
+            if profile := cast_progress.get('breeze_profile'):
+                print('Configured Breeze rendering · '+profile)
         if value.get('output'): print(Path(value['output']) / 'book.m4b')
         if fallback:=value.get('cast_analysis_fallback'):
             print('Full Cast used code-based speaker attribution. '+fallback['message'])

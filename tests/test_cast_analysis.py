@@ -695,9 +695,11 @@ def test_queue_resumes_committed_analysis_without_loading_the_model_again(source
     assert status['status']=='queued'
     assert status['cast_progress']['phase']=='complete'
     assert status['cast_progress']['speaker_reviews']==2
+    assert status['cast_progress']['analysis_profile']=={'profile':'source-control','context':2048}
     assert cli.main(['--home',str(store.root),'status',job['id']])==0
     printed = capsys.readouterr().out
     assert 'Full Cast preparation' in printed and 'Full Cast analysis saved' in printed
+    assert 'Saved local analysis route · source-control' in printed
     assert store.get(job['id'])==job
     result = jobs.finish_intake(store,job['id'])
     job = store.get(job['id'])

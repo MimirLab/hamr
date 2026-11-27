@@ -51,6 +51,13 @@ def saved_progress(path, source_sha256):
         dossiers = sum(bool(row.get('completed')) for row in receipt.get('dossier',{}).get('packets',{}).values())
         progress = {'speaker_proposals':proposals,'speaker_reviews':reviews,'dossier_packets':dossiers,
                     'deferred_passages':len(receipt.get('oversized',())),'saved_at':recorded_at}
+        profile = receipt.get('profile')
+        if isinstance(profile,dict) and isinstance(profile.get('profile'),str):
+            progress['analysis_profile'] = {name:profile[name] for name in ('profile','backend','context','decoding')
+                                            if name in profile}
+        retrieval = receipt.get('retrieval')
+        if isinstance(retrieval,dict) and isinstance(retrieval.get('profile'),str):
+            progress['embedding_profile'] = retrieval['profile']
         if saved.get('complete'):
             return {**progress,'phase':'complete','label':'Full Cast analysis saved'}
         if phase not in PROGRESS_PHASES:
