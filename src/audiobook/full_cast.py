@@ -658,6 +658,10 @@ class Analysis:
             from .cast_actor import complete_source_portrayals
 
             complete_source_portrayals(dossiers,self.roles)
+        if self.source_voice_fit>=8:
+            from .cast_reference import separate_identical_directions
+
+            separate_identical_directions(dossiers,self.roles)
         use_names = self.source_voice_fit>=4
         profiles = (palette_profiles(self.palette)
                     if use_names or any('voice_fit_evidence' in row for row in dossiers.values()) else None)

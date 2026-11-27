@@ -97,6 +97,47 @@ def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeyp
     assert not cast_reference.pending(resumed)
 
 
+def test_equal_printed_voice_directions_use_distinct_recoverable_seeds(tmp_path,monkeypatch):
+    from audiobook.intake import inspect_source
+    from audiobook.planner import plan
+
+    source=tmp_path/'twovoices.txt'
+    source.write_text('Mira had a low-pitched voice.\n\n“Bring the lantern,” Mira said.\n\n'
+                      'Jon had a low-pitched voice.\n\n“Keep it high,” Jon replied to Mira.\n')
+    store=Store(tmp_path/'state')
+    policy={'full_cast':{}}
+    job=store.get(jobs.create(store,source,'cast:nigel-thornberry',policy)['job'])
+    job['backend']={'test':'Breeze'}
+    actors=cast_reference.pending(job)
+    assert len(actors)==2
+    prior=plan(inspect_source(source),policy,rule_revision='faithful-103')
+    previous={role:prior['full_cast']['dossiers'][role]['actor_proposal'] for role in actors}
+    assert all('reference_seed_offset' not in row for row in previous.values())
+    assert len({row['reference_direction'] for row in actors.values()})==1
+    assert sorted(row.get('reference_seed_offset',0) for row in actors.values())==[0,2]
+
+    # A single-role preview has the same recipe as the complete render.
+    events,factory=fake_transport(monkeypatch)
+    shifted=next(role for role,row in actors.items() if row.get('reference_seed_offset'))
+    with monkeypatch.context() as interrupted:
+        def fail(point):
+            if point=='after_cast_reference_take':
+                raise InterruptedError(point)
+        interrupted.setattr(cast_reference,'fault',fail)
+        with pytest.raises(InterruptedError):
+            cast_reference.prepare(store,job,'python','asr',None,factory,only={shifted})
+    expected={'total_roles':2,'attempted_roles':1,'recorded_roles':1,
+              'verified_roles':0,'fallback_roles':0}
+    assert cast_reference.saved_progress(store,job)==expected
+
+    assert cast_reference.prepare(store,job,'python','asr',None,factory)
+    samples=[row for row in events if isinstance(row,tuple) and row[0]=='take']
+    assert sorted(row[2] for row in samples)==[42,44]
+    assert all(row['status']=='verified' for row in job['actor_references'].values())
+    full_cast.bind(store,job)
+    assert len({job['cast_voices'][role]['reference_sha256'] for role in actors})==2
+
+
 def test_other_cast_edits_retain_reference_and_explicit_voice_overrides_it(tmp_path,monkeypatch):
     store,job,roles=prepared(tmp_path)
     _,factory=fake_transport(monkeypatch)

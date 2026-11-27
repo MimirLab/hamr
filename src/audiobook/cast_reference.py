@@ -1,4 +1,5 @@
 """Synthesize and verify the conditioning recording for a book's automatic actors."""
+from collections import defaultdict
 from contextlib import ExitStack
 from io import BytesIO
 from pathlib import Path
@@ -57,6 +58,32 @@ def pending(job, only=None):
     return {role:proposal for role in sorted(roles-recorded-existing)
             if (only is None or role in only) and automatic(job,role)
             and (proposal:=proposed(job, role))}
+
+
+def separate_identical_directions(dossiers, roles):
+    """Give equivalent reference requests distinct seeds for the entire cast plan."""
+    groups = defaultdict(list)
+    for role,dossier in sorted(dossiers.items()):
+        proposal = dossier.get('actor_proposal',{})
+        if (role!='narrator' and dossier.get('spoken_words') and not roles[role].get('voice')
+                and proposal.get('status')=='proposed'):
+            direction = proposal['reference_direction'],proposal.get('reference_guidance',1)
+            groups[direction].append(proposal)
+    for group in groups.values():
+        if len(group)<2:
+            continue
+        reserved = {seed+proposal.get('reference_seed_offset',0) for proposal in group for seed in SEEDS}
+        selected = set()
+        for proposal in group:
+            offset = proposal.get('reference_seed_offset',0)
+            seeds = {seed+offset for seed in SEEDS}
+            if seeds & selected:
+                offset = max(reserved)-min(SEEDS)+1
+                seeds = {seed+offset for seed in SEEDS}
+                reserved.update(seeds)
+                proposal['reference_seed_offset'] = offset
+                proposal['input_sha256'] = key([proposal['input_sha256'],offset])
+            selected.update(seeds)
 
 
 def reference_recipes(backend, designs):
