@@ -108,6 +108,37 @@ def test_standalone_reporting_colon_assigns_only_the_adjacent_quotation(tmp_path
     assert len(original)==1 and original[0]['cast']['label']!='Mr. Bounderby'
 
 
+def test_preposed_reporting_connectives_stay_in_narration(tmp_path):
+    source = tmp_path/'connectives.txt'
+    source.write_text('“Wait for me,” said Jock. Then Jock said, “Take the lantern.”\n\n'
+                      'But Jock asked, “Where are we going?”\n\n'
+                      'Presently Jock replied: “I see the gate.”',encoding='utf-8')
+    doc = inspect_source(source)
+    reading = plan(doc,{'full_cast':True})
+    actors = [role for role in reading['full_cast']['roles'] if role['id']!='narrator']
+    assert [role['label'] for role in actors]==['Jock']
+    by_text = {row['text']:row['cast'] for row in reading['utterances']}
+    assert by_text['“Wait for me,”']['speaker']==actors[0]['id']
+    for quote,report in [('“Take the lantern.”','said Jock. Then Jock said,'),
+                         ('“Where are we going?”','But Jock asked,'),
+                         ('“I see the gate.”','Presently Jock replied:')]:
+        assert by_text[quote]['speaker']==actors[0]['id']
+        assert by_text[report]['speaker']=='narrator'
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-75')
+    assert {role['label'] for role in old['full_cast']['roles']} >= {'But Jock','Then Jock','Presently Jock'}
+
+
+def test_postposed_reporting_name_keeps_its_internal_capitalized_letters(tmp_path):
+    source = tmp_path/'names.txt'
+    source.write_text('“We can wait,” said McBryde sadly.\n\n'
+                      '“We must help one another,” said Mrs. McBryde.',encoding='utf-8')
+    doc = inspect_source(source)
+    result = plan(doc,{'full_cast':True})
+    voices = {u['text']:u['cast']['label'] for u in result['utterances'] if u['text'].startswith('“')}
+    assert voices=={'“We can wait,”':'McBryde','“We must help one another,”':'Mrs. McBryde'}
+    assert {r['label'] for r in result['full_cast']['roles']}=={'Narrator','McBryde','Mrs. McBryde'}
+
+
 def test_narrated_subject_resolves_a_pronoun_without_taking_the_reporting_words(tmp_path):
     source = tmp_path/'clock.txt'
     source.write_text('After a pause, Nora pulled out her watch. “I have time,” she murmured, '
@@ -1607,6 +1638,28 @@ def test_local_context_routes_reply_and_pronoun_but_resets_at_the_scene_break(tm
     assert isolated['speaker'] is None
     assert any('she whispered' in u['text'] and u['cast']['speaker']=='narrator' for u in result['utterances'])
     assert any(u['text']=='“Keep close,”' and u['cast']['delivery']=='whisper' for u in result['utterances'])
+
+
+def test_part_of_the_same_reported_turn_does_not_shift_alternating_speakers(tmp_path):
+    source = tmp_path/'departure.txt'
+    source.write_text(
+        '“Give her my love,” said Ada. “We will see her later.”\n\n'
+        '“I must leave before sunset.”\n\n'
+        '“Stay a little longer,” said Ben.',encoding='utf-8')
+    document = inspect_source(source)
+    old = plan(document,{'full_cast':True},rule_revision='faithful-76')['full_cast']
+    old_names = {role['id']:role['label'] for role in old['roles']}
+    assert old_names[old['quotation_fragments'][2]['speaker']]=='Ada'
+
+    current = plan(document,{'full_cast':True})
+    cast = current['full_cast']
+    names = {role['id']:role['label'] for role in cast['roles']}
+    opening,continuation,departure,reply = cast['quotation_fragments']
+    assert opening['speaker']==continuation['speaker'] and opening['turn']==continuation['turn']
+    assert names[reply['speaker']]=='Ben'
+    assert departure['speaker'] is None
+    assert {names[row['speaker']]:row['score'] for row in departure['candidates']}=={'Ada':3,'Ben':3}
+    assert next(row for row in current['utterances'] if 'leave before sunset' in row['text'])['cast']['speaker']=='narrator'
 
 
 def test_first_person_dialogue_uses_its_section_name_while_prose_stays_with_narrator(tmp_path):

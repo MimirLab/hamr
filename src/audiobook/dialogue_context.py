@@ -211,7 +211,7 @@ def continues_native_paragraph(left, right):
 
 def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=False,
                   action_context=False, description_roles=None, report_modifiers=False,
-                  trace_alternation=False):
+                  trace_alternation=False, count_report_continuations=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -226,16 +226,6 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
     mentions = list(narration_index(text,quotes,names))
     mention_starts = [row[0] for row in mentions]
     confirmed = [row['fragment']['speaker'] for row in quotes]
-    logical_positions = []
-    prior_anchor = None
-    position = -1
-    for row,speaker in zip(quotes,confirmed,strict=True):
-        report = reports.get(row['fragment']['id'])
-        anchor = (speaker,report['block'],report['mention_start'],report['mention_end']) if report and speaker else None
-        if anchor is None or anchor!=prior_anchor:
-            position += 1
-        logical_positions.append(position)
-        prior_anchor = anchor
     offsets = [start for _,start,_ in locations]
     actions = '|'.join(map(re.escape,config['action_verbs']))
     speaking = '|'.join(map(re.escape,config['speaking_actions']))
@@ -278,6 +268,39 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         return not re.search(r'\w',''.join(remaining))
 
     links = [linked(i,i+1) for i in range(len(quotes)-1)]
+
+    def continues_report(left, right, report):
+        stop = report['reporting_end']
+        gap = text[stop:right['start']]
+        interior = text[right['start']+1:right['end']-1]
+        if (report.get('voice_source') and text[left['start']+1:left['end']-1].rstrip().endswith('?')
+                and SHORT_REPLY.fullmatch(interior)):
+            return False
+        between = (text[stop-1:stop]+gap).strip()
+        return between=='.' or between==',' and interior[:1].islower()
+
+    logical_positions = []
+    prior_anchor = None
+    position = -1
+    for index,(row,speaker) in enumerate(zip(quotes,confirmed,strict=True)):
+        fragment = row['fragment']
+        report = reports.get(fragment['id'])
+        if count_report_continuations and index and not (report or speaker or fragment.get('narrative_use')):
+            left = quotes[index-1]
+            prior = reports.get(left['fragment']['id'])
+            if (prior and confirmed[index-1] and left['fragment'].get('basis')=='explicit_reporting_clause'
+                    and left['end']<=prior['reporting_start']<prior['reporting_end']<=row['start']
+                    and links[index-1] and '\n\n' not in text[left['end']:row['start']]
+                    and continues_report(left,row,prior)):
+                # The reporting clause connects both quotations to a single turn.
+                logical_positions.append(position)
+                continue
+        anchor = (speaker,report['block'],report['mention_start'],report['mention_end']) if report and speaker else None
+        if anchor is None or anchor!=prior_anchor:
+            position += 1
+        logical_positions.append(position)
+        prior_anchor = anchor
+
     for index,row in enumerate(quotes):
         if confirmed[index] or row['fragment'].get('narrative_use'):
             continue
@@ -394,11 +417,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                                                       modifier_start+len(modifier.rstrip())))):
                         add(confirmed[previous],'continued_after_report',{**witness,**proof[1]})
                 if links[previous] and '\n\n' not in text[anchor['end']:first]:
-                    between = (text[start-1:start]+gap).strip()
-                    following = text[first+1:last-1]
-                    reply = (previous_report.get('voice_source') and line.rstrip().endswith('?')
-                             and SHORT_REPLY.fullmatch(following))
-                    if not reply and (between=='.' or between==',' and text[first+1:first+2].islower()):
+                    if continues_report(anchor,row,previous_report):
                         add(confirmed[previous],'continued_after_report',witness)
                 elif (action_context and gap.strip() and not votes
                         and (text[start-1:start]=='.' or addressees)
