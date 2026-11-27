@@ -54,6 +54,7 @@ def test_durable_pronunciation_survives_recovery_and_cannot_change_in_acoustic_p
     with pytest.raises(InterruptedError):
         cast_actor.complete(lambda:model,[('bea',biography)],analysis,ledger,interrupt)
     assert len(model.calls)==2
+    assert cast_actor.inspect(role,biography,ledger) is None
     cast_actor.complete(lambda:model,[('bea',biography)],analysis,ledger,lambda point:None)
     assert len(model.calls)==3 and model.calls[-1]['pronunciation_fixed']
     assert 'Light Polish influence in English' not in json.dumps(model.calls[-1])
@@ -97,6 +98,16 @@ def test_previous_actor_ledger_keeps_binding():
         'input_sha256':key(projection),'design':acoustic_reply(1) | cast_actor.editorial_pronunciation(),
     }}}
     assert cast_actor.inspect(role,biography,ledger)['status']=='proposed'
+
+
+def test_stale_actor_status_survives_source_portrayal_assignment():
+    role,biography = character()
+    ledger = {'revision':cast_actor.REVISION,'profiles':{'bea':{'input_sha256':'previous-reading'}}}
+    stale = cast_actor.inspect(role,biography,ledger)
+    assert stale['status']=='needs_refresh'
+    dossiers = {'bea':{'spoken_words':30,'actor_proposal':stale}}
+    cast_actor.complete_source_portrayals(dossiers,{'bea':role})
+    assert dossiers['bea']['actor_proposal']==stale
 
 
 def test_verified_narrated_subject_constrains_the_model_and_respects_explicit_direction():

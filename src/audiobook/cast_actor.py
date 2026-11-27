@@ -730,14 +730,14 @@ PORTRAYAL_GESTURES = ('connected sweep','weight the landing','lift important str
 def complete_source_portrayals(dossiers, roles):
     """Give source-bound roles a connected baseline when acoustic traits are sparse."""
     speaking = {role:row for role,row in dossiers.items() if row.get('spoken_words')}
-    profiles = {role:row['actor_proposal']['profile'] for role,row in speaking.items()
-                if 'actor_proposal' in row}
+    profiles = {role:proposal['profile'] for role,row in speaking.items()
+                if (proposal:=row.get('actor_proposal')) and proposal['status']=='proposed'}
     counts = Counter((row.get('placement'),row.get('resonance'),row.get('gesture'))
                      for row in profiles.values())
     order = sorted(speaking,key=lambda role:(-speaking[role]['spoken_words'],role))
     for role in order:
         row = speaking[role]
-        if role=='narrator' or role in profiles or roles[role].get('voice'):
+        if role=='narrator' or 'actor_proposal' in row or roles[role].get('voice'):
             continue
         observations = [item for item in row.get('voice_fit_evidence',())
                         if item['dimension']=='presentation']
@@ -871,6 +871,10 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=()):
         return {'status':'needs_refresh','scene_evidence':scene}
     if 'error' in row:
         return {'status':row['error'],'scene_evidence':scene}
+    if 'design' not in row:
+        if 'pronunciation' in row and not ledger.get('complete'):
+            return None
+        raise Error('cast_analysis_receipt','A saved actor proposal is missing its voice design.')
     contrast = ledger.get('contrasts',{}).get(role['id'],{})
     profile = validate(contrast.get('design',row['design']),projection)
     fixed = fixed_properties(projection) if projection['revision']>=4 else {}
