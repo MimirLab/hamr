@@ -279,7 +279,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
                     named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False,
                     named_relatives=False, interjection_reports=False, complete_reporting=False,
-                    reported_turn_onset=False):
+                    reported_turn_onset=False, named_speech_opening=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -315,6 +315,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     manner = r'(?:\s+in\s+(?:a|an)\s+(?:[a-z]+[ -]){0,3}(?:voice|tone|whisper))?'
     before_relative = re.compile(rf'(?<!\w){speaker}{relative}{aux}{verb}{adverb}{manner}\s*[:,]\s*$')
     turn_onset = re.compile(rf'\b(?i:whereupon)\s+{speaker}\s+(?P<verb>spoke)\.\s*$') if reported_turn_onset else None
+    if named_speech_opening:
+        opens_turn = re.compile(rf'(?<!\w){speaker}\s+(?P<verb>spoke)(?:\s+again)?\s*:\s*$')
+        rises_to_speak = re.compile(rf'(?<!\w){speaker}\s+(?P<verb>rose to say)'
+                                    r'(?:\s+with\s+(?:[a-z-]+\s+){0,2}'
+                                    r'(?:elegance|dignity|solemnity|confidence))?\s*[:,]\s*$')
     if standalone_report or reporting_names:
         from .dialogue_identity import person_name
     if standalone_report:
@@ -363,6 +368,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         prefix_match = before.search(prefix) or before_inverted.search(prefix) or before_relative.search(prefix)
         if prefix_match is None and turn_onset is not None:
             prefix_match = turn_onset.search(prefix)
+        if prefix_match is None and named_speech_opening:
+            candidate = rises_to_speak.search(prefix) or opens_turn.search(prefix)
+            if candidate and person_name(candidate['actor']):
+                prefix_match = candidate
         suffix_match = after.match(suffix) or inverted.match(suffix)
         voice_source = False
         if reporting_cues:
@@ -396,6 +405,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         if standalone_report and not (prefix_match or suffix_match or prefix.strip()) and '\n\n' in intervening:
             previous_paragraph = intervening.rsplit('\n\n',2)[-2]
             candidate = colon_report.fullmatch(previous_paragraph)
+            if candidate is None and named_speech_opening:
+                candidate = opens_turn.search(previous_paragraph)
             if candidate and person_name(candidate['actor']):
                 prior_paragraph = True
                 prefix_match = candidate
@@ -647,7 +658,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  standalone_report=identity_revision>=25,reporting_names=identity_revision>=26,
                                  kinship_reports=identity_revision>=36,named_relatives=identity_revision>=37,
                                  interjection_reports=identity_revision>=40,complete_reporting=identity_revision>=41,
-                                 reported_turn_onset=identity_revision>=43)
+                                 reported_turn_onset=identity_revision>=43,named_speech_opening=identity_revision>=44)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):

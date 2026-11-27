@@ -921,6 +921,22 @@ def test_contextual_report_uses_the_complete_registered_titled_name():
     assert lines[0][evidence['source']['start']:evidence['source']['end']]=='Mrs. Griffin'
 
 
+@pytest.mark.parametrize(('lines','speaker'),[
+    (['At last the door opened. Mr. Whittington spoke\nagain:', '“Please come in.”'],'Mr. Whittington'),
+    (['Mr. Winkle rose to say with great\nelegance, “I move that we adjourn.”'],'Mr. Winkle'),
+    (['Mr. Winkle rose to say farewell. “I move that we adjourn.”'],None),
+    (['Mr. Whittington spoke again about an old case.', '“Please come in.”'],None),
+])
+def test_named_speech_openings_preserve_the_title_and_reporting_boundary(lines,speaker):
+    doc = Document('The meeting','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    fragment, = cast['quotation_fragments']
+    assert roles.get(fragment['speaker'])==speaker
+    if speaker:
+        assert fragment['basis']=='explicit_reporting_clause'
+
+
 @pytest.mark.parametrize(('reply','linked'), [
     ('“Why, of course I do!” he wheezed. “It s Mr. Arthur Finch, the cartographer. Remember you!”', True),
     ('“Why, of course I do!” he said. “You are Arthur Finch.”', True),
