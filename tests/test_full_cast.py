@@ -248,6 +248,51 @@ def test_named_listener_and_continued_report_keep_one_full_name_actor():
         unit['text'] for unit in before['utterances'])
 
 
+@pytest.mark.parametrize('possessive',["’s","'s","’"," s"])
+def test_named_voice_interruption_owns_the_following_pronoun_tagged_quote(possessive):
+    blocks = ['“Permit me,” said Silas.', '“We have time,” said Victor.',
+              f'We turned back to our books. Suddenly, however, Silas{possessive} voice cut in upon us.',
+              '“May I join you?” he asked.']
+    doc = Document('The invitation','text','edition',[Block(str(i),text,{}) for i,text in enumerate(blocks)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-83')
+    after = plan(doc,{'full_cast':True})
+    assert [(row['text'],row['cast']['label']) for row in after['utterances'][-2:]]==[
+        ('“May I join you?”','Silas'),('he asked.','Narrator')]
+    witness = after['full_cast']['quotation_fragments'][-1]['attribution_witness']['parts']
+    assert [blocks[int(p['block'])][p['start']:p['end']].strip() for p in witness]==[
+        f'Suddenly, however, Silas{possessive} voice cut in upon us.','“May I join you?”','he asked.']
+    assert ' '.join(row['text'] for row in after['utterances'])==' '.join(
+        row['text'] for row in before['utterances'])
+
+
+def test_narrated_turn_can_survive_a_joint_action_with_the_narrator():
+    blocks = ['“I am listening,” said Marcus.', '“Do go on,” said Astrid.',
+              'We finished our soup and Astrid told us a joke. She smiled and lowered her head, and we clinked glasses. '
+              '“All in good fun,” she said. “May we begin?”']
+    doc = Document('A dinner','text','edition',[Block(str(i),text,{}) for i,text in enumerate(blocks)])
+    after = plan(doc,{'full_cast':True})
+    first,last = after['full_cast']['quotation_fragments'][-2:]
+    assert first['speaker']==last['speaker'] and first['turn']==last['turn']
+    assert first['basis']==last['basis']=='cast_exchange'
+    assert [(row['text'],row['cast']['label']) for row in after['utterances'][-3:]]==[
+        ('“All in good fun,”','Astrid'),('she said.','Narrator'),('“May we begin?”','Astrid')]
+
+
+@pytest.mark.parametrize('prose',[
+    'Silas’s voice faded in the hall.',
+    'We watched the door. Suddenly, however, Silas’ voice grew quiet.',
+    'We ate and Astrid made a joke. She smiled and Carla winked, and we touched glasses.',
+    'We ate and Astrid made a joke. She smiled and lowered her head, and we took our seats.',
+])
+def test_named_voice_and_joint_action_need_a_continuing_speech_subject(prose):
+    blocks = ['“Permit me,” said Silas.','“We have time,” said Victor.',
+              '“Do go on,” said Astrid.','“Very well,” said Carla.',
+              prose,'“We can begin,” '+('he' if prose.startswith(('Silas','We watched')) else 'she')+' said.']
+    doc = Document('A dinner','text','edition',[Block(str(i),text,{}) for i,text in enumerate(blocks)])
+    after = plan(doc,{'full_cast':True})
+    assert 'attribution_witness' not in after['full_cast']['quotation_fragments'][-1]
+
+
 @pytest.mark.parametrize(('extra','lead','address'),[
     ('“So will I,” said Ada Fox.','Ada Mercer looked at him.','You must tell me the truth, Ada Mercer.'),
     ('','Mr. Holt opened the door.','You must tell me the truth, Ada Mercer.'),

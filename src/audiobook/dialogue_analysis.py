@@ -857,7 +857,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             visible = {block.id:visible_source(block) for block,_,_ in locations}
             subjects = ((fragment,owner,[witness]) for fragment,owner,witness in narrated_reporting_subjects(
                         text,context,locations,context_roles,context_reports,block_order,
-                        communicative_report=identity_revision>=32))
+                        communicative_report=identity_revision>=32,continued_speech=identity_revision>=33))
             if identity_revision>=30:
                 subjects = chain(subjects,interrupted_reporting_subjects(
                     text,context,locations,context_roles,context_reports))

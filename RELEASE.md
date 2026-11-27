@@ -7,6 +7,7 @@
 - When a third-person speech tag clearly refers to another person in a first-person scene, Full Cast excludes the narrator from the speaker choices and keeps the exact printed reason for review.
 - Full Cast can trace an interrupted reporting clause back to its printed subject. An earlier explicit role description and a nearby named report can identify a speaker such as “the courier.” The narrator reads the aside and reporting words.
 - Full Cast can follow a named speaker from an explanation into the next quoted line and distinguish them from the person being addressed. A full name spoken directly to someone and corroborated by their tagged reply can keep both name forms on one actor.
+- Full Cast can use a named voice that breaks in, or a speaker who continues after a brief shared action, to resolve the next pronoun-tagged line. The narrator keeps the printed reporting words.
 - Full Cast keeps the complete name in a speech tag such as “said Mrs. van der Luyden.” A distinct title can identify another person with the same surname.
 - A slow single-stream Breeze request can continue while the engine reports advancing audio and Hamr receives the corresponding samples. If verified progress stops, Hamr closes the worker and keeps completed takes for resume.
 - Full Cast can read a verified illustration caption after the surrounding paragraph. The narrator reads the caption announcement and any reporting words. Quoted speech within the caption keeps its source-assigned actor.

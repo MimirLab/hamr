@@ -51,6 +51,23 @@ SELF_ACTION = re.compile(
 COMMUNICATION = re.compile(
     r'\s+(?:(?:introduced|greeted|addressed|turned to)\s+[^,.;!?:“”"—]{1,64},?\s+and\s+)?'
     r'(?:explained|clarified|described|told)\s+[^.;!?:“”"—]{1,150}\.\s*$')
+VOICE_TRANSITION = re.compile(
+    r'\s*(?:(?:Suddenly|Then|Now|At once|Just then)(?:,\s+however,|,)?\s+)?')
+VOICE_INTERRUPTION = re.compile(
+    r"(?P<genitive>['’]s|[ \t]+s|['’])\s+voice\s+"
+    r"(?:broke in|cut in|interrupted)(?:\s+(?:(?:on|upon)\s+)?"
+    r"(?:us|me|them|our conversation|our talk|the conversation))?\.\s*$")
+NARRATED_TURN = re.compile(
+    r'\s+(?:(?:made|cracked)\s+(?:a|another)\s+(?:joke|remark)'
+    r'|told\s+(?:(?:me|us)\s+)?(?:a|another)\s+(?:joke|story)'
+    r'|asked\s+(?:a|another)\s+question)\.\s*$')
+FIRST_PERSON_COORDINATION = re.compile(
+    r'\s*(?:We|I)\s+[^,.;!?:“”"]{1,120},?\s+and\s+')
+RECIPROCAL_BEAT = re.compile(
+    r'\s*(?P<pronoun>He|She)\s+(?:smiled|grinned|laughed|nodded|shrugged)\b'
+    r'(?P<action>[^,.!?;:“”"]{0,130}),\s+and\s+we\s+(?:both\s+)?'
+    r'(?:(?:touched|clinked|raised)\s+(?:our\s+)?glasses'
+    r'|shook hands|exchanged\s+(?:a glance|smiles))\.\s*$')
 PERSON_WORDS = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
 DESCRIPTION_NAME = re.compile(
     rf'(?P<name>{PERSON_WORDS})(?:\s+is|[’\x27]s|\s+s)\s+(?:our|the)\s+'
@@ -92,8 +109,32 @@ def addressed_role(line, names):
     return next(iter(owners)) if len(owners)==1 else None
 
 
+def continued_speech_subject(prose, sentences, names, pronoun):
+    """Read a named voice onset or a narrated turn continued by its speaker."""
+    last = sentences[-1]
+    start,end = last['start'],last['end']
+    lead = VOICE_TRANSITION.match(prose,start,end)
+    mention = names.match(prose,lead.end(),end)
+    if mention and (voice:=VOICE_INTERRUPTION.fullmatch(prose,mention.end(),end)):
+        if voice['genitive'] not in ("'",'’') or mention[0].casefold().endswith('s'):
+            return mention,start
+
+    beat = RECIPROCAL_BEAT.fullmatch(prose,start,end)
+    if (len(sentences)<2 or not beat or beat['pronoun'].casefold()!=pronoun
+            or OTHER_SUBJECT.search(beat['action']) or names.search(beat['action'])):
+        return None
+    previous = sentences[-2]
+    start,end = previous['start'],previous['end']
+    for mention in names.finditer(prose,start,end):
+        lead = prose[start:mention.start()]
+        if ((not lead.strip() or FIRST_PERSON_COORDINATION.fullmatch(lead) and not names.search(lead))
+                and NARRATED_TURN.fullmatch(prose,mention.end(),end)):
+            return mention,start
+    return None
+
+
 def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,
-                                communicative_report=False):
+                                communicative_report=False, continued_speech=False):
     """Find an attached pronoun tag whose preceding prose keeps one subject."""
     from .boundaries import sentence_spans
     from .core import digest
@@ -140,24 +181,36 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
         if not sentences:
             continue
         sentence = sentences[-1]
-        beginning = NARRATION_LEAD.match(prose,sentence['start'])
-        mention = names.match(prose,beginning.end(),sentence['end'])
+        supported = continued_speech and continued_speech_subject(prose,sentences,names,pronoun)
+        if supported:
+            mention,witness_start = supported
+        else:
+            witness_start = sentence['start']
+            beginning = NARRATION_LEAD.match(prose,witness_start)
+            mention = names.match(prose,beginning.end(),sentence['end'])
         if mention is None:
             continue
         owners = labels[' '.join(mention[0].casefold().split())]
         if len(owners)!=1:
             continue
         owner = next(iter(owners))
+        if fragment['speaker'] not in (None,owner) or not compatible(roles[owner],pronoun):
+            continue
         trail = prose[mention.end():]
         possessive = 'his' if pronoun=='he' else 'her'
         action = SELF_ACTION.match(trail)
         line = text[first+1:last-1]
+        if supported:
+            if addressed_role(line,scene_names)==owner:
+                continue
+            yield fragment,owner,{'block':block.id,'start':start+witness_start-block_start,
+                'end':end-block_start,'visible_sha256':digest(prose[witness_start:].encode())}
+            continue
         continuation = (communicative_report and report['verb'] in ('added','continued')
                         and COMMUNICATION.fullmatch(trail)
                         and re.search(r'\byou(?:r|rs|rself)?\b',line,re.I)
                         and addressed_role(line,scene_names))
-        if (fragment['speaker'] not in (None,owner) or not compatible(roles[owner],pronoun)
-                or not (continuation or action and possessive in action[0].split())
+        if (not (continuation or action and possessive in action[0].split())
                 or continuation==owner
                 or SUBJECT_CHANGE.search(trail) or REPORTING_HANDOFF.search(trail) or ';' in trail
                 or any(any(char.isupper() for char in other[0])
@@ -166,8 +219,8 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
                        for other in names.finditer(trail))):
             continue
         if vocative(line,scene_names)!=owner:
-            yield fragment,owner,{'block':block.id,'start':start+sentence['start']-block_start,
-                'end':end-block_start,'visible_sha256':digest(prose[sentence['start']:].encode())}
+            yield fragment,owner,{'block':block.id,'start':start+witness_start-block_start,
+                'end':end-block_start,'visible_sha256':digest(prose[witness_start:].encode())}
 
 
 def interrupted_reporting_subjects(text, quotes, locations, roles, reports):
