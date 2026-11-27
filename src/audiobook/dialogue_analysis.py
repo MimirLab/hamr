@@ -278,7 +278,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
                     named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False,
-                    named_relatives=False, interjection_reports=False, complete_reporting=False):
+                    named_relatives=False, interjection_reports=False, complete_reporting=False,
+                    reported_turn_onset=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -313,6 +314,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     relative = r',\s+who(?:,\s+[^,.!?;:\r\n]{1,160},)?\s+'
     manner = r'(?:\s+in\s+(?:a|an)\s+(?:[a-z]+[ -]){0,3}(?:voice|tone|whisper))?'
     before_relative = re.compile(rf'(?<!\w){speaker}{relative}{aux}{verb}{adverb}{manner}\s*[:,]\s*$')
+    turn_onset = re.compile(rf'\b(?i:whereupon)\s+{speaker}\s+(?P<verb>spoke)\.\s*$') if reported_turn_onset else None
     if standalone_report or reporting_names:
         from .dialogue_identity import person_name
     if standalone_report:
@@ -359,6 +361,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         prefix = intervening.rsplit('\n\n',1)[-1]
         suffix = text[quote.end:following].split('\n\n',1)[0]
         prefix_match = before.search(prefix) or before_inverted.search(prefix) or before_relative.search(prefix)
+        if prefix_match is None and turn_onset is not None:
+            prefix_match = turn_onset.search(prefix)
         suffix_match = after.match(suffix) or inverted.match(suffix)
         voice_source = False
         if reporting_cues:
@@ -642,7 +646,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  voice_sources=identity_revision>=13,named_onsets=identity_revision>=21,
                                  standalone_report=identity_revision>=25,reporting_names=identity_revision>=26,
                                  kinship_reports=identity_revision>=36,named_relatives=identity_revision>=37,
-                                 interjection_reports=identity_revision>=40,complete_reporting=identity_revision>=41)
+                                 interjection_reports=identity_revision>=40,complete_reporting=identity_revision>=41,
+                                 reported_turn_onset=identity_revision>=43)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):

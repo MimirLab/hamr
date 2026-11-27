@@ -883,12 +883,30 @@ def test_contextual_report_keeps_an_unregistered_honorific_with_its_name():
              '“Forty years!” Griffin put in.']
     doc = Document('The house','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
     previous = plan(doc,{'full_cast':True},rule_revision='faithful-92')['full_cast']
-    current = plan(doc,{'full_cast':True})['full_cast']
+    current = plan(doc,{'full_cast':True},rule_revision='faithful-93')['full_cast']
     old,following = previous['quotation_fragments']
     corrected,kept = current['quotation_fragments']
     assert old['speaker']==following['speaker']
     assert corrected['speaker'] is None and corrected['parts']==old['parts']
     assert kept==following
+
+
+@pytest.mark.parametrize(('opening','report','speaker'),[
+    ('He left; whereupon Mrs. Griffin spoke. ','','Mrs. Griffin'),
+    ('He left; whereupon Mrs. Griffin spoke about the house. ','',None),
+    ('He left; whereupon Mrs. Griffin spoke.\n\n','',None),
+    ('He left; whereupon Mrs. Griffin spoke. ',' said Douglas.', 'Douglas'),
+])
+def test_printed_turn_onset_supplies_the_complete_speaker(opening,report,speaker):
+    texts = opening.split('\n\n')
+    texts[-1] += f'“We know.”{report}'
+    doc = Document('The house','text','edition',[Block(str(i),line,{}) for i,line in enumerate(texts)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    fragment, = cast['quotation_fragments']
+    roles = {role['id']:role['label'] for role in cast['roles']}
+    assert roles.get(fragment['speaker'])==speaker
+    if speaker:
+        assert fragment['basis']=='explicit_reporting_clause'
 
 
 def test_contextual_report_uses_the_complete_registered_titled_name():
