@@ -111,6 +111,50 @@ def actor_rows(result,text):
     return [u['cast']['label'] for u in result['utterances'] if u['text']==text]
 
 
+@pytest.mark.parametrize('quote',[
+    '“Meryl, did you honestly spark a revolution?”',
+    '“Not really selling it to me, there, Meryl.”',
+    '“Hello, Meryl.”',
+])
+def test_two_models_agreeing_on_the_addressee_still_requires_a_speaking_witness(tmp_path,quote):
+    from audiobook.cast_attribution import identify
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'listeners.txt'
+    source.write_text(f'“Is it ready?” asked Jim.\n\n“I think so,” said Meryl.\n\n'
+                      f'I did not let her change the subject. {quote}',encoding='utf-8')
+    doc = inspect_source(source)
+    for rules in ('faithful-89','faithful-90'):
+        analysis = Analysis(doc,{},identity_revision=for_rules(rules))
+        passages = cast_analysis.Passages(analysis)
+        target, = [row for row in cast_analysis.targets(analysis) if passages.text[slice(*passages.range(row))]==quote]
+        role, = [role for role,row in analysis.roles.items() if row['label']=='Meryl']
+
+        class Verifier:
+            def decide(self,messages,schema,budget):
+                request = json.loads(messages[1]['content'])
+                listener, = [code for code,row in request['roles'].items() if row['name']=='Meryl']
+                assert request.get('addressed_person')==({'q1':listener} if rules=='faithful-90' else None)
+                return {'q1':{'speaker':listener,'witness':'none'}},{}
+
+        evidence,_ = identify(Verifier(),passages,[(target,role)],4096)
+        reviewed = evidence[target['id']]
+        assert reviewed['verdict']==('unclear' if rules=='faithful-90' else 'tentative')
+        assert reviewed.get('reason')==('speaker_is_addressee' if rules=='faithful-90' else None)
+
+
+def test_short_polite_name_answer_does_not_mark_the_speaker_as_addressee(tmp_path):
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'names.txt'
+    source.write_text('“Come closer,” said Pip.\n\n“What’s your name?” asked Joe.\n\n“Pip, sir.”',encoding='utf-8')
+    analysis = Analysis(inspect_source(source),{})
+    passages = cast_analysis.Passages(analysis)
+    answer, = [row for row in cast_analysis.targets(analysis) if passages.text[slice(*passages.range(row))]=='“Pip, sir.”']
+    assert passages.addressee(answer) is None
+
+
 @pytest.mark.parametrize('with_embedding',[False,True])
 def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_model,monkeypatch,with_embedding):
     from audiobook import cast_claims, cast_embeddings, cast_evidence, embedding_setup

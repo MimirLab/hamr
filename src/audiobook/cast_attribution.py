@@ -34,6 +34,7 @@ CONTRAST_GUIDANCE = (
     ' In third_person_speech, the listed role is the local first-person narrator. '
     'The printed report of that line describes a different person speaking.'
 )
+ADDRESSEE_GUIDANCE = ' The addressed_person marks a printed name used to speak to that person.'
 REPORTING_WITNESS = re.compile(
     r'\b(?:said|says|asked|answered|replied|called|interrupted|intoned|exclaimed|'
     r'whispered|cried|shouted|murmured|hissed|responded|continued|added|remarked|ventured|broke in)\b',re.I)
@@ -445,6 +446,8 @@ def identify(runtime, passages, candidates, context, *, bounds=None):
     guidance = VIEWPOINT_GUIDANCE if 'viewpoint' in roles and not payload.get('performed') else ''
     if payload.get('third_person_speech'):
         guidance += CONTRAST_GUIDANCE
+    if payload.get('addressed_person'):
+        guidance += ADDRESSEE_GUIDANCE
     prompt = [{'role':'system','content':ATTRIBUTION_REVIEW+guidance},
               {'role':'user','content':json.dumps(payload,ensure_ascii=False)}]
     shape = {slot:{'type':'object','properties':{
@@ -510,10 +513,13 @@ def identify(runtime, passages, candidates, context, *, bounds=None):
                 anchor = paragraph[1]['paragraph_anchor']
                 narrative = paragraph[1]['parts'][0]['block']
                 local_groups.setdefault((anchor,narrative),[]).append((target,proposal))
+        listener_collision = not witness and speaker is not None and speaker==passages.addressee(target)
         if witness:
             verdict = 'recovered' if speaker!=proposal else 'supported'
         elif value['speaker']=='prose' and ambiguity(passages,target,target['speaker'])=='short_quote_inside_prose':
             verdict = 'prose'
+        elif listener_collision:
+            verdict = 'unclear'
         elif speaker and proposal==speaker:
             verdict = 'tentative'
         elif speaker and proposal:
@@ -525,7 +531,9 @@ def identify(runtime, passages, candidates, context, *, bounds=None):
             result['viewpoint_contrast'] = contrast
         if witness:
             result['witness'] = witness
-        if risk:=ambiguity(passages,target,proposal):
+        if listener_collision:
+            result['reason'] = 'speaker_is_addressee'
+        elif risk:=ambiguity(passages,target,proposal):
             result['reason'] = risk
         results[target['id']] = result
     audit = [{'request_sha256':key([prompt,schema,source]),'reply_sha256':key(verdicts),

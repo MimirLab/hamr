@@ -7,7 +7,7 @@ import re
 from .core import key
 
 
-REVISION = 38
+REVISION = 39
 RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4,
                   'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,
                   'faithful-48':6,'faithful-49':7,'faithful-50':8,'faithful-51':8,
@@ -17,7 +17,8 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-69':19,'faithful-70':20,'faithful-71':21,'faithful-72':22,'faithful-73':23,'faithful-74':24,
                   'faithful-75':25,'faithful-76':26,'faithful-77':27,'faithful-78':28,'faithful-79':29,
                   'faithful-80':30,'faithful-81':31,'faithful-82':31,'faithful-83':32,'faithful-84':33,
-                  'faithful-85':34,'faithful-86':35,'faithful-87':36,'faithful-88':37,'faithful-89':38}
+                  'faithful-85':34,'faithful-86':35,'faithful-87':36,'faithful-88':37,'faithful-89':38,
+                  'faithful-90':39}
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',
@@ -177,7 +178,7 @@ def source_at(locations, offsets, start, end):
     return None
 
 
-def address(line):
+def address(line, *, greeting=False):
     """Read a printed vocative and identify its offset in the quote interior."""
     candidates = []
     opening = re.match(r"\s*(?:(?i:my dear|listen|look|well|oh)\s*,?\s+)?([^,!?;:]+?),",line)
@@ -186,6 +187,8 @@ def address(line):
     for match in (opening,closing,*middle):
         if match:
             raw = match[1].strip()
+            if greeting and match is opening and raw.casefold() in ('hello','hi','good morning','good evening'):
+                continue
             label = person_name(re.sub(r'^(?i:my dear)\s+','',raw))
             if label:
                 start = match.start(1)+match[1].index(label) if label in match[1] else match.start(1)

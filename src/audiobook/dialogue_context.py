@@ -106,9 +106,9 @@ def named_roles(roles, scene):
     return {label:next(iter(owners)) for label,owners in labels.items() if len(owners)==1}
 
 
-def addressed_role(line, names):
+def addressed_role(line, names, *, greeting=False):
     """Resolve a printed form when the complete or titled name has one owner."""
-    if not (named:=address(line)):
+    if not (named:=address(line,greeting=greeting)):
         return None
     spoken = normalize_name(named[0])
     owners = set()
