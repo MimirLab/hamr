@@ -355,6 +355,10 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                             utterances[-1]['authored_pause_samples']=12000
                         utterances[-1]['sources']=list(dict.fromkeys(utterances[-1]['sources']+source_ids))
                     continue
+                if casting and not any(char.isalnum() for char in part):
+                    # A cast seam can leave silent delimiters behind. The
+                    # complete printing stays in the source decision.
+                    continue
                 utterance={'text':part,'sources':list(dict.fromkeys(covered)),'chapter':chapter,'language':'en','pause_samples':4320 if continuous else 7200}
                 if casting:
                     utterance['cast'] = piece['cast']

@@ -19,28 +19,6 @@ def authored_ownership(source, locator):
             yield {**span,'start':span['source_start'],'end':span['source_end']}
 
 
-def attach_cast_punctuation(text, runs, stops):
-    """Keep punctuation beside audible words instead of scheduling it to speak alone."""
-    spoken = []
-    prefix = None
-    for run in runs:
-        if any(char.isalnum() for char in text[run['start']:run['end']]):
-            if prefix:
-                run['start'] = prefix['start']
-                prefix = None
-            spoken.append(run)
-        elif spoken and spoken[-1]['end'] not in stops:
-            spoken[-1]['end'] = run['end']
-        elif prefix:
-            prefix['end'] = run['end']
-        else:
-            prefix = run.copy()
-    if spoken and prefix:
-        spoken[-1]['reaction_boundary'] = spoken[-1]['end']
-        spoken[-1]['end'] = prefix['end']
-    return spoken or runs
-
-
 def effective_voice(job, unit):
     """Use the immutable job binding at every synthesis and checking entry point."""
     if 'cast' not in unit:
@@ -553,7 +531,6 @@ class Analysis:
                                  'reported_turns':reported,'entry':edge,'exit':edge,
                                  'shared_dialogue':shared,
                                  'evidence':list(owner['evidence']) if owner else []})
-            runs = attach_cast_punctuation(text,runs,stops)
             emitted = []
             for run in runs:
                 raw = text[run['start']:run['end']]
@@ -565,7 +542,7 @@ class Analysis:
                         'evidence':run['evidence'],'kind':run['kind']}
                 a = run['start'] + len(raw) - len(raw.lstrip())
                 b = run['start'] + len(raw.rstrip())
-                actions = stops.get(run.get('reaction_boundary',b)) if speaker==NARRATOR else None
+                actions = stops.get(b) if speaker==NARRATOR else None
                 reading = to_reading.span(a, b) if to_reading else (a, b)
                 if reading is None:
                     raise Error('cast_reading_changed', 'A passage no longer maps to its prepared reading.')

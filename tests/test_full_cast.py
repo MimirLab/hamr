@@ -28,9 +28,11 @@ def test_cast_keeps_caption_and_parenthetical_punctuation_with_speech():
                   rule_revision='faithful-101')
     units = result['utterances']
     assert all(any(char.isalnum() for char in unit['text']) for unit in units)
-    assert any(unit['cast']['label']=='Anthea' and unit['text'].endswith('alive!"]') for unit in units)
-    assert any(unit['cast']['label']=='Anthea' and unit['text'].endswith('more");') for unit in units)
-    assert ''.join(''.join(unit['text'].split()) for unit in units)==''.join(''.join(text.split()) for text in texts)
+    assert any(unit['cast']['label']=='Anthea' and unit['text'].endswith('alive!"') for unit in units)
+    assert any(unit['cast']['label']=='Anthea' and unit['text'].endswith('more"') for unit in units)
+    assert ''.join(''.join(unit['text'].split()) for unit in units)==''.join(
+        ''.join(text.split()) for text in (texts[0][:-1],texts[1].replace(');','')))
+    assert [row['source'] for row in result['decisions']]==texts
     for unit in units:
         part, = unit['cast']['reading_parts']
         assert texts[int(part['block'])][part['start']:part['end']]==unit['text']
