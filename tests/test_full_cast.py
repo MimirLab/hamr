@@ -108,6 +108,37 @@ def test_standalone_reporting_colon_assigns_only_the_adjacent_quotation(tmp_path
     assert len(original)==1 and original[0]['cast']['label']!='Mr. Bounderby'
 
 
+def test_preposed_reporting_connectives_stay_in_narration(tmp_path):
+    source = tmp_path/'connectives.txt'
+    source.write_text('“Wait for me,” said Jock. Then Jock said, “Take the lantern.”\n\n'
+                      'But Jock asked, “Where are we going?”\n\n'
+                      'Presently Jock replied: “I see the gate.”',encoding='utf-8')
+    doc = inspect_source(source)
+    reading = plan(doc,{'full_cast':True})
+    actors = [role for role in reading['full_cast']['roles'] if role['id']!='narrator']
+    assert [role['label'] for role in actors]==['Jock']
+    by_text = {row['text']:row['cast'] for row in reading['utterances']}
+    assert by_text['“Wait for me,”']['speaker']==actors[0]['id']
+    for quote,report in [('“Take the lantern.”','said Jock. Then Jock said,'),
+                         ('“Where are we going?”','But Jock asked,'),
+                         ('“I see the gate.”','Presently Jock replied:')]:
+        assert by_text[quote]['speaker']==actors[0]['id']
+        assert by_text[report]['speaker']=='narrator'
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-75')
+    assert {role['label'] for role in old['full_cast']['roles']} >= {'But Jock','Then Jock','Presently Jock'}
+
+
+def test_postposed_reporting_name_keeps_its_internal_capitalized_letters(tmp_path):
+    source = tmp_path/'names.txt'
+    source.write_text('“We can wait,” said McBryde sadly.\n\n'
+                      '“We must help one another,” said Mrs. McBryde.',encoding='utf-8')
+    doc = inspect_source(source)
+    result = plan(doc,{'full_cast':True})
+    voices = {u['text']:u['cast']['label'] for u in result['utterances'] if u['text'].startswith('“')}
+    assert voices=={'“We can wait,”':'McBryde','“We must help one another,”':'Mrs. McBryde'}
+    assert {r['label'] for r in result['full_cast']['roles']}=={'Narrator','McBryde','Mrs. McBryde'}
+
+
 def test_narrated_subject_resolves_a_pronoun_without_taking_the_reporting_words(tmp_path):
     source = tmp_path/'clock.txt'
     source.write_text('After a pause, Nora pulled out her watch. “I have time,” she murmured, '

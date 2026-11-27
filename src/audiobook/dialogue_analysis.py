@@ -14,6 +14,8 @@ CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
 NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*[,.!?;:—–]|[ \t]*$)')
 VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintly)\s*[,.;:!?…—–]*\s*$')
 REPORTING_ADVERB = re.compile(r'\s+(?:[a-z]+ly|right now|now)(?:\s+(?:[a-z]+ly|now))*$')
+REPORTING_CONNECTIVE = re.compile(r'(?:And|But|Now|Presently|Then)[ \t]+')
+REPORTING_NAME_END = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 REPORTING_HEAD = re.compile(
     r'\b(?:man|woman|boy|girl|lady|gentleman|child|person|fellow|bloke|stranger|companion|friend|'
     r'father|mother|brother|sister|son|daughter|husband|wife|servant|maid|porter|clerk|detective|'
@@ -275,7 +277,7 @@ def interrupted_beginnings(text, outer, found, actor_pattern):
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
-                    named_onsets=False, standalone_report=False):
+                    named_onsets=False, standalone_report=False, reporting_names=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     speaker = r'(?P<actor>'+actor_pattern+r')'
@@ -298,8 +300,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     relative = r',\s+who(?:,\s+[^,.!?;:\r\n]{1,160},)?\s+'
     manner = r'(?:\s+in\s+(?:a|an)\s+(?:[a-z]+[ -]){0,3}(?:voice|tone|whisper))?'
     before_relative = re.compile(rf'(?<!\w){speaker}{relative}{aux}{verb}{adverb}{manner}\s*[:,]\s*$')
-    if standalone_report:
+    if standalone_report or reporting_names:
         from .dialogue_identity import person_name
+    if standalone_report:
         from .performance import ATTRIBUTION
 
         colon_report = re.compile(rf'\s*(?:(?:And|But|Then|Now)\s+)?(?P<actor>{ATTRIBUTION})'
@@ -398,11 +401,20 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         offset = quote.end if suffix_match else quote.start-len(prefix)
         first,last = match.span('actor')
         actor = match['actor']
+        if (reporting_names and not suffix_match and (cue:=REPORTING_CONNECTIVE.match(actor))
+                and person_name(actor[cue.end():])):
+            first += cue.end()
+            actor = actor[cue.end():]
+        if (reporting_names and suffix_match and last==match.end() and suffix[last:last+1].isupper()
+                and (tail:=REPORTING_NAME_END.match(suffix,last)) and person_name(actor+tail[0])):
+            # An internal capital is part of the printed name, as in McBryde.
+            actor += tail[0]
+            last = tail.end()
         if vocal_manners and (manner_cue:=VOCAL_MANNER.search(actor)):
             actor = actor[:manner_cue.start()]
             last = first+len(actor)
         report_first = min(match.start('actor'),match.start('verb'))
-        report_last = match.end()
+        report_last = max(last,match.end())
         if suffix_match:
             if voice_source and (location:=VOICE_LOCATION.match(suffix,report_last)):
                 report_last = location.end()
@@ -591,7 +603,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
                                  extended_reporting=identity_revision>=9,vocal_manners=identity_revision>=12,
                                  voice_sources=identity_revision>=13,named_onsets=identity_revision>=21,
-                                 standalone_report=identity_revision>=25)
+                                 standalone_report=identity_revision>=25,reporting_names=identity_revision>=26)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):

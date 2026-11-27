@@ -375,9 +375,12 @@ def test_surname_scope_declines_an_invalid_candidate_name(tmp_path):
     path = tmp_path/'speaker.txt'
     path.write_text('Then Vale said, “I know.”\n\nMrs. Vale replied, “Very well.”\n\n'
                     '“Stay,” said Vale.',encoding='utf-8')
-    analysis = Analysis(inspect_source(path),{})
+    source = inspect_source(path)
+    analysis = Analysis(source,{},identity_revision=25)
     target = next(row for row in cast_analysis.targets(analysis) if row.get('ambiguous_name'))
     assert family_report(analysis,target) is None
+    current = Analysis(source,{})
+    assert {role['label'] for role in current.roles.values()}=={'Narrator','Vale','Mrs. Vale'}
 
 
 def test_both_wrong_model_guesses_yield_to_a_named_clarification_exchange(tmp_path,local_model,monkeypatch):
