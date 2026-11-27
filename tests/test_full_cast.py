@@ -62,6 +62,32 @@ def test_chapter_projection_keeps_the_whole_book_cast(tmp_path):
         u['cast'] for u in chapter['utterances']]
 
 
+@pytest.mark.parametrize('tag', [
+    'Mira began, raising her eyes from the floor, after a moment’s consideration,',
+    'began Mira,',
+])
+def test_named_onset_preserves_both_halves_and_narrates_the_report(tag):
+    doc = Document('The bell','text','edition',[
+        Block('source',f'“I came,” {tag} “to ask you about the bell.”',{})])
+    compiled = plan(doc,{'full_cast':{}})
+    rows = compiled['utterances']
+    assert [(row['text'],row['cast']['label']) for row in rows]==[
+        ('“I came,”','Mira'),(tag,'Narrator'),('“to ask you about the bell.”','Mira')]
+    first,second = compiled['full_cast']['quotation_fragments']
+    assert first['turn']==second['turn']
+    assert first['basis']==second['basis']=='explicit_reporting_clause'
+    older = plan(doc,{'full_cast':{}},rule_revision='faithful-70')
+    assert all(q.get('basis')!='explicit_reporting_clause' for q in older['full_cast']['quotation_fragments'])
+
+
+def test_named_onset_cannot_take_ownership_across_an_interruption():
+    doc = Document('The bell','text','edition',[
+        Block('source','“I came,” Mira began, raising her hand, while Jon replied, “stay where you are.”',{})])
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-70')
+    after = plan(doc,{'full_cast':{}})
+    assert after['full_cast']['quotation_fragments']==before['full_cast']['quotation_fragments']
+
+
 def test_reporting_forms_keep_the_actor_and_the_complete_narrator_clause():
     lines = [
         '“Stay low,” hissed the dockhand, a small man with a rasping voice. “The fog hides the harbor.”',

@@ -238,9 +238,44 @@ def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, f
         roles.pop(role)
 
 
+def interrupted_beginnings(text, outer, found, actor_pattern):
+    """A named onset inside one sentence owns both halves of the quotation."""
+    from .dialogue_identity import person_name
+
+    actor = rf'(?P<actor>{actor_pattern})'
+    onset = r'(?P<verb>began)\b'
+    modifier = r"(?:\s*[a-z]+ing\b[^.?!;:“”\"\r]{0,135},)?"
+    reports = [re.compile(rf'\s*,?\s*{clause}\s*,{modifier}\s*')
+               for clause in (rf'{actor}\s+{onset}',rf'{onset}\s+{actor}')]
+    anchored = {(row['quote'].start,row['quote'].end) for row in found}
+    for first,second in pairwise(outer):
+        if (first.end>=second.start or second.start-first.end>185
+                or (first.start,first.end) in anchored or (second.start,second.end) in anchored
+                or text[first.start]!=text[second.start]
+                or text[first.end-2:first.end-1]!=',' or not text[second.start+1:second.start+2].islower()):
+            continue
+        gap = text[first.end:second.start]
+        if '\n\n' in gap or re.search(
+            r'\b(?:said|asked|replied|answered|interrupted|shouted|cried|murmured|whispered|'
+            r'listening|waiting|fell silent)\b|\b(?:while|but|and)\s+(?:[A-Z]\w*|he|she|they|I)\b',gap):
+            continue
+        match = next((match for report in reports if (match:=report.fullmatch(gap))),None)
+        if not match or not person_name(match['actor']):
+            continue
+        start,end = match.span('actor')
+        report = {'actor':match['actor'],'verb':'began','basis':'explicit_reporting_clause',
+                  'mention_start':first.end+start,'mention_end':first.end+end,
+                  'reporting_start':first.end+min(start,match.start('verb')),
+                  'reporting_end':first.end+len(gap.rstrip())}
+        for quote in (first,second):
+            anchored.add((quote.start,quote.end))
+            yield {**report,'quote':quote}
+
+
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
-                    extended_reporting=False, vocal_manners=False, voice_sources=False):
+                    extended_reporting=False, vocal_manners=False, voice_sources=False,
+                    named_onsets=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     speaker = r'(?P<actor>'+actor_pattern+r')'
@@ -374,6 +409,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
                       **({'voice_source':True} if voice_source else {}),
                       **({'spoken_form':speaking_form} if speaking_form else {})})
+    if named_onsets:
+        found.extend(interrupted_beginnings(text,outer,found,actor_pattern))
+        found.sort(key=lambda row:row['quote'].start)
     return found
 
 
@@ -528,7 +566,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
                                  extended_reporting=identity_revision>=9,vocal_manners=identity_revision>=12,
-                                 voice_sources=identity_revision>=13)
+                                 voice_sources=identity_revision>=13,named_onsets=identity_revision>=21)
         block_offsets = [start for _,start,_ in locations] if identity_revision>=19 else ()
         quote_ends = [quote.end for quote in scan.quotations if quote.depth==0] if block_offsets else ()
         open_quote = min((row['start'] for row in scan.unresolved),default=len(text))
