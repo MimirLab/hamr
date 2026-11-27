@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 
 import pytest
 
@@ -12,6 +13,27 @@ from audiobook.jobs import clip_key, create, generate_takes, repair
 from audiobook.intake import inspect_source
 from audiobook.planner import plan
 from audiobook.source_projection import SpanProjection
+
+
+def test_cast_keeps_caption_and_parenthetical_punctuation_with_speech():
+    texts = [
+        '[Illustration: Anthea suddenly screamed, "It\'s alive!"]',
+        '"No, they won\'t," Anthea said ("Oh, my Lamb, don\'t cry any more"); "I am here."',
+    ]
+    doc = Document('Story','text','source',[Block(str(i),text,{}) for i,text in enumerate(texts)])
+    spans = [{'block':str(i),'start':match.start(),'end':match.end(),'speaker':'anthea',
+              'reason':'Anthea has the printed lines.','expected_source_sha256':digest(match[0].encode())}
+             for i,text in enumerate(texts) for match in re.finditer('"[^"]+"',text)]
+    result = plan(doc,{'full_cast':{'roles':{'anthea':{'label':'Anthea'}},'spans':spans}},
+                  rule_revision='faithful-101')
+    units = result['utterances']
+    assert all(any(char.isalnum() for char in unit['text']) for unit in units)
+    assert any(unit['cast']['label']=='Anthea' and unit['text'].endswith('alive!"]') for unit in units)
+    assert any(unit['cast']['label']=='Anthea' and unit['text'].endswith('more");') for unit in units)
+    assert ''.join(''.join(unit['text'].split()) for unit in units)==''.join(''.join(text.split()) for text in texts)
+    for unit in units:
+        part, = unit['cast']['reading_parts']
+        assert texts[int(part['block'])][part['start']:part['end']]==unit['text']
 
 
 @pytest.mark.parametrize(('caption','expected'),[
