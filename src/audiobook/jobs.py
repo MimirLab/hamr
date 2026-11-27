@@ -151,6 +151,10 @@ def finish_intake(store,jid):
         intake = job.get('intake',{})
         if intake.get('state')!='pending' or job['status']=='cancelled':
             return summary(store,job)
+        if job['status']=='needs_review':
+            job.update(status='queued',error=None)
+            if not store.save_if_current(job,job['updated']):
+                return summary(store,store.get(jid))
         stamp = job['updated']
         snapshot = Path(job['snapshot'])
         try:

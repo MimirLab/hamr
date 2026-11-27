@@ -66,3 +66,38 @@ def test_status_uses_current_invocation_in_saved_qa_progress(tmp_path,monkeypatc
         [str(launcher),'--home',str(store.root),'resume',job['id']])
     assert result['qa_progress']['completed_unique_takes']==1
     assert path.read_bytes()==checkpoint
+
+
+def test_resume_reports_preparation_instead_of_the_previous_failure(tmp_path,monkeypatch,capsys):
+    from audiobook import intake, jobs
+    from audiobook.cli import main
+    from audiobook.core import Error, Store
+
+    store = Store(tmp_path/'state')
+    source = tmp_path/'source.txt'
+    source.write_text('Keep every word.',encoding='utf-8')
+
+    def first_failure(*args,**kwargs):
+        raise Error('local_text_timeout','The earlier preparation attempt timed out.')
+
+    monkeypatch.setattr(intake,'inspect_saved',first_failure)
+    job = jobs.create(store,source,policy={'full_cast':True},cast_analysis='enhanced')
+    jid = job['job']
+    status = ['--home',str(store.root),'status',jid,'--json']
+    assert main(status)==0
+    failed = json.loads(capsys.readouterr().out)
+    assert failed['status']=='needs_review' and failed['error']['code']=='local_text_timeout'
+
+    def retry(*args,**kwargs):
+        assert main(status)==0
+        active = json.loads(capsys.readouterr().out)
+        assert active['status']=='queued' and active['error'] is None
+        assert active['cast_progress']['phase']=='starting'
+        assert active['revision']==job['revision'] and active['source_sha256']==job['source_sha256']
+        raise Error('text_encoding','The current attempt encountered a new source error.')
+
+    monkeypatch.setattr(intake,'inspect_saved',retry)
+    assert main(['--home',str(store.root),'resume',jid,'--json'])==3
+    current = json.loads(capsys.readouterr().out)
+    assert current['status']=='needs_review' and current['error']['code']=='text_encoding'
+    assert current['source_sha256']==job['source_sha256']
