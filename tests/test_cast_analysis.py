@@ -155,6 +155,38 @@ def test_short_polite_name_answer_does_not_mark_the_speaker_as_addressee(tmp_pat
     assert passages.addressee(answer) is None
 
 
+@pytest.mark.parametrize('quote',[
+    '“Morning, Mrs Gildea ... a heavy mail for you!”',
+    '“Good afternoon, Mrs. Gildea… a letter for you.”',
+])
+@pytest.mark.parametrize('response',['listener','unclear'])
+def test_greeted_addressee_needs_a_witness_even_when_only_proposed(tmp_path,quote,response):
+    from audiobook.cast_attribution import identify
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    source = tmp_path/'post.txt'
+    source.write_text(f'“Over here,” said Mrs Gildea.\n\nThe postman came up the steps.\n\n{quote}\n\n'
+                      'He handed her the letters.',encoding='utf-8')
+    doc = inspect_source(source)
+    analysis = Analysis(doc,{},identity_revision=for_rules(RULES))
+    passages = cast_analysis.Passages(analysis)
+    target, = [row for row in cast_analysis.targets(analysis) if passages.text[slice(*passages.range(row))]==quote]
+    listener, = [role for role,row in analysis.roles.items() if row['label']=='Mrs Gildea']
+    assert passages.addressee(target)==listener
+
+    class Verifier:
+        def decide(self,messages,schema,budget):
+            request = json.loads(messages[1]['content'])
+            code = request['addressed_person']['q1']
+            assert request['roles'][code]['name']=='Mrs Gildea'
+            return {'q1':{'speaker':code if response=='listener' else response,'witness':'none'}},{}
+
+    evidence,_ = identify(Verifier(),passages,[(target,listener)],4096)
+    assert evidence[target['id']]['reason']=='speaker_is_addressee'
+
+
 @pytest.mark.parametrize('with_embedding',[False,True])
 def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_model,monkeypatch,with_embedding):
     from audiobook import cast_claims, cast_embeddings, cast_evidence, embedding_setup

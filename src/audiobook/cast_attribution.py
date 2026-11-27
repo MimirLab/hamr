@@ -513,7 +513,9 @@ def identify(runtime, passages, candidates, context, *, bounds=None):
                 anchor = paragraph[1]['paragraph_anchor']
                 narrative = paragraph[1]['parts'][0]['block']
                 local_groups.setdefault((anchor,narrative),[]).append((target,proposal))
-        listener_collision = not witness and speaker is not None and speaker==passages.addressee(target)
+        listener = passages.addressee(target) if not witness else None
+        listener_collision = listener is not None and (
+            speaker==listener or revision>=46 and proposal==listener)
         if witness:
             verdict = 'recovered' if speaker!=proposal else 'supported'
         elif value['speaker']=='prose' and ambiguity(passages,target,target['speaker'])=='short_quote_inside_prose':

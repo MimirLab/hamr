@@ -374,7 +374,8 @@ class Passages:
         # A short answer such as “Pip, sir.” can be the speaker's own name.
         if re.fullmatch(r"[^,]+,\s*(?:sir|madam|miss|ma['’]am)[.!?…]?\s*",line,re.I):
             return None
-        return addressed_role(line,self.names_by_scene[scene],greeting=True)
+        return addressed_role(line,self.names_by_scene[scene],greeting=True,
+                              leading_greeting=self.analysis.discovery['identity_revision']>=46)
 
     def request(self,batch,padding,context,*,bounds=None):
         ranges = [self.range(target) for target in batch]

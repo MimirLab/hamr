@@ -7,7 +7,7 @@ import re
 from .core import key
 
 
-REVISION = 45
+REVISION = 46
 RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4,
                   'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,
                   'faithful-48':6,'faithful-49':7,'faithful-50':8,'faithful-51':8,
@@ -19,7 +19,7 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-80':30,'faithful-81':31,'faithful-82':31,'faithful-83':32,'faithful-84':33,
                   'faithful-85':34,'faithful-86':35,'faithful-87':36,'faithful-88':37,'faithful-89':38,
                   'faithful-90':39,'faithful-91':40,'faithful-92':41,'faithful-93':42,'faithful-94':43,
-                  'faithful-95':44,'faithful-96':45}
+                  'faithful-95':44,'faithful-96':45,'faithful-97':46}
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',
@@ -66,6 +66,10 @@ NAME_QUESTION = re.compile(r"(?:what(?: is|['’]s) your (?:full )?name|(?:your 
 NAME_PREFIX = re.compile(r"^(?:I am|I['’]m)\s+",re.I)
 VOICE_ASIDE = re.compile(r"(?:his|her|their) voice\s+[^.!?;:“”‘’\"\n]{1,160}[.!?]",re.I)
 GREETING = re.compile(r"^\s*(?:hey|hello|hi|oh|ah|er|well|look|listen)\s*,\s*",re.I)
+GREETING_ADDRESSEE = re.compile(
+    r'^\s*(?i:hello|hi|(?:good[ \t]+)?(?:morning|afternoon|evening)|good[ \t]+(?:day|night))\s*,\s*'
+    rf'(?P<name>(?:(?:{"|".join(title.title() for title in sorted(TITLES))})\.?[ \t]+)?'
+    rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})(?=[ \t]*(?:[,.;:!?…]|$))')
 SUPPLEMENT = re.compile(r'(?:about (?:the )?author|acknowledg[e]?ments|'
                         r'(?:a )?(?:preview|excerpt) (?:of|from) [^.!?]+)',re.I)
 
@@ -179,13 +183,14 @@ def source_at(locations, offsets, start, end):
     return None
 
 
-def address(line, *, greeting=False):
+def address(line, *, greeting=False, leading_greeting=False):
     """Read a printed vocative and identify its offset in the quote interior."""
     candidates = []
     opening = re.match(r"\s*(?:(?i:my dear|listen|look|well|oh)\s*,?\s+)?([^,!?;:]+?),",line)
     closing = re.search(r",\s*((?:(?i:my dear)\s+)?[^,;:!?]+)[.!?]?\s*$",line.rstrip().removesuffix(','))
     middle = re.finditer(r",\s*([^,!?;:]+?),\s*(?=[^.!?;]*(?:\byou\b|\byour\b))",line)
-    for match in (opening,closing,*middle):
+    greeted = GREETING_ADDRESSEE.match(line) if leading_greeting else None
+    for match in (greeted or opening,closing,*middle):
         if match:
             raw = match[1].strip()
             if greeting and match is opening and raw.casefold() in ('hello','hi','good morning','good evening'):
