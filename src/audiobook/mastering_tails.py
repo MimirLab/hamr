@@ -11,6 +11,7 @@ from .mastering_continuity import CAST_EDGE_GUARD
 
 RECIPE = 'reporting-tail-burst-1'
 TERMINAL_RECIPE = 'dialogue-terminal-burst-1'
+PADDED_DIALOGUE_RECIPE = 'dialogue-tail-burst-1'
 FRAME = RATE // 200
 LOOKBACK = RATE * 3 // 2
 MIN_QUIET = 350 // 5
@@ -81,12 +82,15 @@ def prepare(store, job, takes, receipts, cache):
             continue
         terminal = unit['cast']['kind']=='dialogue'
         target = separated_tail(path, receipt['samples'], terminal=terminal)
+        recipe = TERMINAL_RECIPE if terminal else RECIPE
+        if terminal and target is None:
+            target = separated_tail(path, receipt['samples'])
+            recipe = PADDED_DIALOGUE_RECIPE
         if target is None:
             continue
         expected = comparison_tokens(unit['text'])
         if not expected:
             continue
-        recipe = TERMINAL_RECIPE if terminal else RECIPE
         identity = key([recipe, receipt['sha256'], target, expected])
         saved = cache.get(identity) if isinstance(cache, dict) else None
         if isinstance(saved, dict) and saved.get('pcm_sha256') == receipt['sha256'] \

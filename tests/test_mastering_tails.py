@@ -25,13 +25,14 @@ def pcm(path, burst_ms=30, trailing_ms=30):
     ('Ben whispered.', True, 30, False),
     ('Ben whispered.', False, 200, False),
 ])
+@pytest.mark.parametrize('kind', ['reporting_clause', 'dialogue'])
 def test_detached_tail_repair_needs_two_exact_word_checks(
-        tmp_path, monkeypatch, second_text, protected, burst_ms, repair):
+        tmp_path, monkeypatch, second_text, protected, burst_ms, repair, kind):
     store = Store(tmp_path / 'state')
     take = tmp_path / 'original.pcm'
     receipt, speech_end = pcm(take, burst_ms)
     unit = {'id': 'u1', 'text': 'Ben whispered.', 'chapter': 'Gate', 'pause_samples': 960,
-            'cast': {'speaker': 'narrator', 'kind': 'reporting_clause'}}
+            'cast': {'speaker': 'narrator' if kind=='reporting_clause' else 'ben', 'kind': kind}}
     if protected:
         unit['performance_candidate'] = {'recipe': 'whisper'}
     job = {'id': '0123456789abcdef', 'plan': {'utterances': [unit]}}
@@ -52,6 +53,8 @@ def test_detached_tail_repair_needs_two_exact_word_checks(
     assert bool(repairs) is repair
     assert bool(observations) is repair
     if repair:
+        recipe = mastering_tails.RECIPE if kind=='reporting_clause' else mastering_tails.PADDED_DIALOGUE_RECIPE
+        assert repairs['u1']['recipe']==recipe
         edges = {receipt['sha256']: mastering_continuity.observe_cast_edges(take, receipt['samples'])}
         edits = mastering_continuity.cast_boundaries([unit], [receipt], [{}], edges, repairs)
         assert edits['u1']['tail_artifact']['observers'] == ['primary', 'secondary']
