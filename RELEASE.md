@@ -1,8 +1,8 @@
 # hamr 0.4.9.dev90
 
-- Full Cast designs original character voices. Built-in clones are selected directly for a narrator or a specific role. The cast report identifies any dialogue delivered by the narrator.
+- Full Cast designs original character voices. Saved and built-in clones are selected directly for a narrator or a specific role. The cast report identifies any dialogue delivered by the narrator.
 - Full Cast can use directly reported designations and titles to design original voices when the text gives few vocal details. The cast report records the source clue and the chosen acoustics. Reporting adverbs stay with the narrator.
-- Full Cast uses a printed self-introduction or direct answer to a request for recognition to keep one character’s voice across name variants.
+- Full Cast uses a printed self-introduction or direct answer to a request for recognition to keep one character’s voice across name variants. Nearby dialogue guesses stop counting an exchange between those variants as two speakers.
 - Natural mastering can remove a brief burst at the end of a cast take after a long quiet gap. It retains the original take and checks the remaining words with two speech checkers.
 - A complete quote can retain its speaker after a reporting sentence in the same paragraph. Full Cast keeps the narrator’s report and includes the continuation in the character’s evidence.
 - Plain-text books can use paired underscores for italics. Hamr reads the enclosed prose and preserves the printed source, including literal identifiers and paths.
@@ -33,7 +33,7 @@
 - Full Cast resolves pronunciation from each character’s own checked dossier before designing the rest of the voice. A specific edition choice takes precedence, short model answers are expanded into English pronunciation cues, and the cast report identifies the facts behind source-derived accents.
 - Switching between speech profiles that use identical pinned model weights reuses the installed file and its disk space.
 - Use `hamr cast review JOB --serve` to edit a saved cast in a local browser. Filter dialogue, listen to the saved takes, and preview affected recordings before saving a revised actor assignment, brief, or speaker for a specific line.
-- With a limited voice palette, automatic casting prioritizes distinct voices for nearby dialogue. Cast inspection reports neighboring roles that share the same conditioning audio.
+- Cast inspection reports neighboring roles that share the same conditioning audio.
 - Full Cast uses explicit descriptions of a character’s voice to guide casting. It preserves the narration and gives habitual descriptions priority over the delivery of a single line.
 - Full Cast keeps one voice across supported title and name variants. The cast report retains the printed labels and the evidence for each link.
 - Full Cast carries explicit narrator descriptions of named characters into actor design, with the original source passages visible in the dossier.

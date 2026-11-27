@@ -58,9 +58,10 @@ def saved_voice_palette(palette):
 def requires_direct_selection(policy, identifier, selector, binding=None):
     from .cast import PREFIX
 
-    named = bool(selector and selector!=NARRATOR and
-                 (selector.startswith(PREFIX) or binding and binding.get('character')))
-    return named and selected_role_voice(policy,identifier)!=selector
+    clone = bool(selector and selector!=NARRATOR and
+                 (selector.startswith(PREFIX) or binding and
+                  (binding.get('character') or binding.get('origin')=='clone')))
+    return clone and selected_role_voice(policy,identifier)!=selector
 
 
 def bind(store, job, *, preserve_choices=False):
@@ -152,7 +153,7 @@ def export_assignments(job):
         if identifier==NARRATOR:
             continue
         fields = {field:role[field] for field in ('label','voice','brief') if field in role}
-        if (requires_direct_selection(config,identifier,fields.get('voice'))
+        if (requires_direct_selection(config,identifier,fields.get('voice'),job.get('cast_voices',{}).get(identifier))
                 or automatic(job,identifier) and (fields.get('voice')==NARRATOR or proposed(job,identifier)
                                            or identifier in job.get('actor_references',{}))):
             fields.pop('voice',None)
@@ -231,9 +232,12 @@ class Analysis:
         if not isinstance(palette, list) or not all(isinstance(v, str) and v for v in palette):
             raise Error('cast_palette', 'Supply an array of saved or built-in voice IDs.')
         if self.source_voice_fit>=6:
-            palette = saved_voice_palette(config.get('palette')) or []
+            direct = self.discovery['identity_revision']>=17
+            palette = [] if direct else saved_voice_palette(config.get('palette')) or []
             for role in self.roles.values():
-                if requires_direct_selection(config,role['id'],role.get('voice')):
+                voice = role.get('voice')
+                if (direct and voice and voice!=selected_role_voice(config,role['id'])
+                        or requires_direct_selection(config,role['id'],voice)):
                     role.pop('voice',None)
         self.palette = palette
 

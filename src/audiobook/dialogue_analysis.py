@@ -409,6 +409,13 @@ def reported_continuations(scenes, reports, blocks):
             yield second,first['speaker'],report
 
 
+def collapses_pair(fact, redirected):
+    if pair:=fact.get('distinct_roles'):
+        left,right = (redirected.get(role,(role,None))[0] for role in pair)
+        return left==right
+    return False
+
+
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None, shared_speech=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import policy, resolve_scene
@@ -700,7 +707,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         ranked = resolve_scene(text,context,locations,context_roles,context_reports,
                                performer_context=identity_revision>=6,action_context=identity_revision>=8,
                                description_roles=roles if identity_revision>=10 else None,
-                               report_modifiers=identity_revision>=11)
+                               report_modifiers=identity_revision>=11,trace_alternation=identity_revision>=17)
         for turn,candidates in ranked.items():
             if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims:
                 continue
@@ -746,10 +753,26 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 fragment['speaker'] = replacement[0]
             if redirected and (candidates:=fragment.get('candidates')):
                 ranked = {}
+                invalidated = False
                 for candidate in candidates:
                     speaker,_ = redirected.get(candidate['speaker'],(candidate['speaker'],None))
+                    evidence = [fact for fact in candidate['evidence'] if not collapses_pair(fact,redirected)]
+                    if len(evidence)!=len(candidate['evidence']):
+                        score = sum(fact['weight'] for fact in evidence)
+                        if speaker==fragment['speaker'] and score<policy()['minimum_score']:
+                            invalidated = True
+                        if not evidence:
+                            continue
+                        candidate = {**candidate,'score':score,'evidence':evidence}
                     ranked.setdefault(speaker,{**candidate,'speaker':speaker})
                 fragment['candidates'] = list(ranked.values())
+                if invalidated and fragment.get('basis')=='contextual_speaker':
+                    uid = fragment['id']
+                    fragment.update(kind='quotation',speaker=None)
+                    fragment.pop('basis')
+                    fragment.pop('delivery',None)
+                    for block in {part['block'] for part in fragment['parts']}:
+                        spans[block] = [span for span in spans[block] if span.get('turn')!=uid]
         for owned in spans.values():
             for span in owned:
                 if replacement:=redirected.get(span['speaker']):

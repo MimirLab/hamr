@@ -127,7 +127,8 @@ def continues_native_paragraph(left, right):
 
 
 def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=False,
-                  action_context=False, description_roles=None, report_modifiers=False):
+                  action_context=False, description_roles=None, report_modifiers=False,
+                  trace_alternation=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -269,6 +270,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
             if len(pair)==2:
                 # A proposal must have support on both sides or corroboration
                 # from two confirmed relatives in the same local exchange.
+                proof = {'distinct_roles':sorted(pair)} if trace_alternation else {}
                 for near,speaker,distance in neighbors:
                     expected = next(iter(pair-{speaker})) if distance%2 else speaker
                     edge = 'before' if near<index else 'after'
@@ -278,7 +280,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                     by_side = votes[expected].setdefault('alternation',{})
                     score = max(1,weights['alternating_turn']-int(distance>2))
                     if edge not in by_side or by_side[edge]['weight']<score:
-                        by_side[edge] = {'kind':'alternating_turn','weight':score,**evidence}
+                        by_side[edge] = {'kind':'alternating_turn','weight':score,**evidence,**proof}
                 for evidence in votes.values():
                     for side,value in evidence.pop('alternation',{}).items():
                         evidence['alternation_'+side] = value

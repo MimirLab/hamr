@@ -26,6 +26,8 @@ def automatic(job, role):
     from .full_cast import requires_direct_selection, saved_voice_palette, selected_role_voice
 
     policy = job['plan']['policy'].get('full_cast', {})
+    if job['plan'].get('full_cast',{}).get('identity_revision',0)>=17:
+        return role!='narrator' and not selected_role_voice(policy,role)
     authored = job['document'].get('metadata', {}).get('authored_speakers', [])
     palette = saved_voice_palette(policy.get('palette')) if isinstance(policy,dict) else None
     return (role != 'narrator'

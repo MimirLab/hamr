@@ -437,6 +437,25 @@ def test_recognition_reply_links_source_names_before_actor_design(reply, linked)
         assert cast['dossiers'][link['role']]['actor_proposal']['method']=='source_portrayal'
 
 
+def test_witnessed_alias_invalidates_alternation_between_the_same_person():
+    lines = [
+        '“My name is Arthur Finch,” said Finch.',
+        '“I should like to hear your story,” said Arthur Finch. “What happened then?”',
+        '“The letter arrived at midnight.”',
+        '“Do you still have it?” said Finch.',
+    ]
+    doc = Document('A meeting','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-66')
+    after = plan(doc,{'full_cast':True})
+    old, new = (reading['full_cast']['quotation_fragments'] for reading in (before,after))
+    assert [row['parts'] for row in old]==[row['parts'] for row in new]
+    assert old[3]['basis']=='contextual_speaker' and old[3]['speaker']==old[0]['speaker']
+    assert new[3]['speaker'] is None and not new[3]['candidates']
+    assert all(new[index]['speaker']==old[index]['speaker'] for index in (0,1,2,4))
+    assert ' '.join(unit['text'] for unit in before['utterances'])==' '.join(unit['text'] for unit in after['utterances'])
+    assert next(unit['cast']['speaker'] for unit in after['utterances'] if unit['text']==lines[2])=='narrator'
+
+
 def test_explicit_self_name_retains_individually_pinned_roles():
     lines = ['“My name is Arthur Finch,” said Finch.','“Take a seat,” said Arthur Finch.']
     doc = Document('A meeting','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
@@ -1139,10 +1158,16 @@ def test_cast_binding_reports_distinct_saved_names_with_same_conditioning(tmp_pa
         directory = store.root/'voices'/name
         directory.mkdir()
         writejson(directory/'voice.json',{**shared,'name':name})
-    planned = plan(inspect_source(source),{'full_cast':{'palette':['first','second']}})
-    assert planned['full_cast']['voice_allocation']['shared_neighbor_voices']==[]
-    job = store.get(create(store,source,voice='cast:james-burke',
-                           policy={'full_cast':{'palette':['first','second']}})['job'])
+    recipe = {'palette':['first','second','cast:peggy-hill']}
+    planned = plan(inspect_source(source),{'full_cast':recipe})
+    roles = {role['label']:role['id'] for role in planned['full_cast']['roles']}
+    automatic = store.get(create(store,source,voice='cast:james-burke',policy={'full_cast':recipe})['job'])
+    assert set(automatic['cast_voice_selections'].values())=={'narrator'}
+    assert all(automatic['cast_voices'][roles[name]]==automatic['voice'] for name in ('Ada','Ben'))
+    recipe['roles'] = {roles['Ada']:'first',roles['Ben']:'second'}
+    pinned = plan(inspect_source(source),{'full_cast':recipe})
+    assert pinned['full_cast']['voice_allocation']['shared_neighbor_voices']==[]
+    job = store.get(create(store,source,voice='cast:james-burke',policy={'full_cast':recipe})['job'])
     recorded = job['plan']['full_cast']['voice_allocation']
     assert recorded['collision_basis']=='pinned_conditioning'
     clash, = recorded['shared_neighbor_voices']

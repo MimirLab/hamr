@@ -113,23 +113,30 @@ def test_failed_reference_retakes_report_palette_fallback(tmp_path,monkeypatch):
     assert not cast_reference.pending(job)
 
 
-def test_explicit_palette_and_committed_role_are_preserved(tmp_path):
+def test_palettes_leave_current_roles_available_for_original_design(tmp_path):
     _,job,roles=prepared(tmp_path)
     job['plan']['policy']['full_cast']['palette']=['cast:nigel-thornberry']
     assert set(cast_reference.pending(job))==set(roles.values())
     job['plan']['policy']['full_cast']['palette']=['my-local-voice']
-    assert not cast_reference.pending(job)
+    assert set(cast_reference.pending(job))==set(roles.values())
     job['plan']['policy']['full_cast'].pop('palette')
     unit=next(u for u in job['plan']['utterances'] if u['cast']['speaker']==roles['Mira'])
     job['clips'][unit['id']]='existing'
     assert set(cast_reference.pending(job))=={roles['Jon']}
 
 
-def test_legacy_automatic_clone_binding_requires_a_direct_choice(tmp_path):
+@pytest.mark.parametrize('miras_voice',['cast:peggy-hill','my-local-voice'])
+def test_legacy_automatic_clone_binding_requires_a_direct_choice(tmp_path,miras_voice):
     from audiobook.cast import resolve_voice
+    from audiobook.core import writejson
 
     store,job,roles=prepared(tmp_path)
-    miras_voice='cast:peggy-hill'
+    if not miras_voice.startswith('cast:'):
+        folder = store.root/'voices'/miras_voice
+        folder.mkdir()
+        reference = resolve_voice(store,'cast:peggy-hill')
+        reference.pop('character')
+        writejson(folder/'voice.json',{**reference,'name':miras_voice})
     mira=roles['Mira']
     jon=roles['Jon']
     job['plan']['rule_revision']='faithful-62'
