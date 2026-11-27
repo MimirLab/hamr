@@ -143,6 +143,60 @@ def test_exchange_evidence_supports_delivery_without_claiming_the_speakers_histo
         assert not witness_supports_actor({**claim,**change},witness,{'line':row},source_roles=True)
 
 
+def test_review_and_saved_dossier_keep_a_foreign_viewpoint_with_its_owner():
+    from audiobook import cast_claims
+    from audiobook.core import key
+
+    labels = {'jim':'Jim','visitor':'The visitor'}
+    packet = {'id':'packet','role':'visitor','labels':labels,'check_viewpoint_subject':True}
+    evidence = []
+    claims = []
+    for slot,text,statement in (
+        ('memory','I went into town and spoke to several people.','Jim tells the story in the first person.'),
+        ('meeting','I found the visitor at the north gate.','The visitor was at the north gate.'),
+        ('borrowed','The visitor left the gate.','Jim is the narrator of the first-person narration.'),
+    ):
+        name = text.find('the visitor')
+        mentions = ([{'role':'visitor','start':name,'end':name+len('the visitor')}] if name>=0 else [])
+        evidence.append({'id':slot,'source':{'text':text},'viewpoint':{'speaker':'jim'},
+                         'chapter':'One','scene':1,'speech':[],'mentions':mentions})
+        claim = {'role':'visitor','facet':'narrative_change','basis':'narrator_assertion','stance':'asserted',
+                 'scope':'event','statement':statement,'support':[slot],'related_role':'jim'}
+        claims.append({**claim,'id':key(claim)[:24]})
+    packet['evidence'] = evidence
+
+    class Reviewer:
+        def decide(self,messages,schema,budget):
+            assert 'A narrative viewpoint identifies' in messages[0]['content']
+            return {f'c{i}':{'verdict':'supported','scope':'event','witnesses':[f'l{i}']} for i in (1,2,3)},{}
+
+    wrong,right,borrowed = [claim['id'] for claim in claims]
+    verdicts,scope,proof,_ = cast_claims.review(Reviewer,packet,evidence,claims)
+    assert verdicts=={wrong:'ambiguous',right:'supported',borrowed:'ambiguous'}
+    window = {'evidence':[row['id'] for row in evidence],'claims':claims,'validity':scope,'witnesses':proof,
+              'verdicts':dict.fromkeys(verdicts,'supported')}
+    saved = {'revision':cast_claims.REVISION,'packets':{'packet':{'windows':{'all':window}}}}
+    dossier = cast_claims.accepted([packet],saved)['visitor']
+    assert set(dossier['claims'])=={right}
+    assert {row['claim']['id'] for row in dossier['unresolved']}=={wrong,borrowed}
+
+
+def test_a_narrated_turn_toward_the_voice_keeps_the_reporting_witness():
+    from audiobook.cast_claims import viewpoint_scope
+
+    report = '“Go away,” said a gruff voice from behind me.'
+    observed = 'I turned around, and saw a tall woman staring at me.'
+    text = f'{report} {observed}'
+    quote_end = text.index('”')+1
+    row = {'id':'line','source':{'text':text},'viewpoint':{'speaker':'jim'},'mentions':[],
+           'speech':[{'start':0,'end':quote_end,'speaker':'visitor','basis':'explicit_reporting_clause'}]}
+    witness = {'evidence':'line','start':len(report)+1,'end':len(text)}
+    accepted,proof = viewpoint_scope({'role':'visitor'},[witness],{'line':row},{})
+    assert accepted
+    assert proof==[witness,{'evidence':'line','start':0,'end':witness['start']}]
+    assert viewpoint_scope({'role':'somebody-else'},[witness],{'line':row},{})==(False,[witness])
+
+
 def test_shared_surname_checks_the_review_without_turning_a_guess_into_a_fact(
     tmp_path,local_model,monkeypatch,
 ):

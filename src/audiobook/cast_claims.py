@@ -96,6 +96,23 @@ SOURCE_ROLE_GUIDANCE = (
     'for the character’s own words spoken as their own account, never a quotation that the character '
     'reads from another source. Treat ordinary reporting words as narration.'
 )
+VIEWPOINT_GUIDANCE = (
+    ' A narrative viewpoint identifies who says I, me, my or we in the unquoted account. '
+    'When another character is telling the story, cite a line that identifies the dossier character '
+    'as a participant, or include the line that establishes who a pronoun refers to. '
+    'The storyteller’s own acts, thoughts and perspective do not describe the dossier character.'
+)
+VIEWPOINT_PRONOUN = re.compile(r'\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b',re.I)
+VIEWPOINT_ASSERTION = re.compile(
+    r'\s+(?:(?:is|was) (?:(?:a|the) )?(?:first[- ]person )?(?:narrator|storyteller)\b|'
+    r'(?:narrates?|tells?|relates?) (?:the |this )?(?:(?:unquoted|first[- ]person) )*'
+    r'(?:story|narration|account|passages?|scene)\b|'
+    r'describes?\b[^.!?;]*\bfrom (?:his|her|their)(?: own)? perspective\b)',re.I)
+NARRATOR_FRAME = re.compile(r'^the narrator (?:asserts|notes|states|explains) (?:that )?',re.I)
+VOICE_BEHIND = re.compile(r'\bvoice\s+from behind me[.!?]\s*$',re.I)
+TURN_TO_VOICE = re.compile(
+    r'^\s*I turned(?: around)?,? and (?:saw|found) (?:an?|the) (?:[\w-]+ ){0,4}'
+    r'(?:man|woman|person|figure|stranger)\b[^.!?;]*\b(?:glaring|staring|looking) at me\b',re.I)
 
 
 def enumeration(values):
@@ -453,6 +470,47 @@ def proof_scope(claim, proof, evidence, labels):
     return True,[*proof,*(part for part in anchors if part not in proof)]
 
 
+def viewpoint_scope(claim, proof, evidence, labels):
+    """Require an identified participant in another character's first-person account."""
+    role = claim['role']
+    related = claim.get('related_role')
+    if related!=role and (name:=labels.get(related)):
+        statement = NARRATOR_FRAME.sub('',claim.get('statement',''))
+        if (statement[:len(name)].casefold()==name.casefold()
+                and VIEWPOINT_ASSERTION.match(statement,len(name))
+                and any(evidence[part['evidence']].get('viewpoint',{}).get('speaker')==related for part in proof)):
+            return False,proof
+    first_person = False
+    for part in proof:
+        row = evidence[part['evidence']]
+        start,end = part['start'],part['end']
+        viewpoint = row.get('viewpoint',{}).get('speaker')
+        if viewpoint in (None,role):
+            return True,proof
+        if any(mark['role']==role and start<=mark['start']<mark['end']<=end for mark in row['mentions']):
+            return True,proof
+        speech = [mark for mark in row['speech'] if mark['start']<end and start<mark['end']]
+        if any(mark['speaker']==role and mark['basis'] in DIRECT for mark in speech):
+            return True,proof
+        if (link:=row.get('narrated_introduction')) and link['role']==role and start<link['end'] and link['start']<end:
+            return True,proof
+        text = witness_narration(row,start,end,[*speech,*row.get('reporting',())])
+        if not speech and TURN_TO_VOICE.match(text) and not any(
+            start<=mark['start']<mark['end']<=end for mark in row['mentions']
+        ):
+            prior = list(sentence_spans(row['source']['text'][:start]))
+            if prior and VOICE_BEHIND.search(prior[-1]['text']):
+                sentence = prior[-1]
+                voices = [mark for mark in row['speech']
+                          if sentence['start']<=mark['start']<mark['end']<=sentence['end']]
+                if (voices and all(mark['speaker']==role and mark['basis'] in DIRECT for mark in voices)
+                        and not crosses_unverified_evidence(row,sentence['start'],sentence['end'])):
+                    anchor = {'evidence':row['id'],'start':sentence['start'],'end':sentence['end']}
+                    return True,[*proof,anchor] if anchor not in proof else proof
+        first_person |= bool(VIEWPOINT_PRONOUN.search(text))
+    return not first_person,proof
+
+
 def review(acquire, packet, evidence, claims):
     state,slots,_ = evidence_state(packet,evidence)
     source_roles = packet.get('source_role_witnesses',False)
@@ -505,7 +563,8 @@ def review(acquire, packet, evidence, claims):
         schema = {'type':'object','properties':{
             slot:{'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
             for slot,fields in shape.items()},'required':list(eligible),'additionalProperties':False}
-        messages = [{'role':'system','content':REVIEW},{'role':'user','content':json.dumps(
+        instruction = REVIEW + VIEWPOINT_GUIDANCE if packet.get('check_viewpoint_subject') else REVIEW
+        messages = [{'role':'system','content':instruction},{'role':'user','content':json.dumps(
             {**state,'verdict_definitions':VERDICTS,'scope_definitions':scopes},ensure_ascii=False)}]
         reply,observed = acquire().decide(messages,schema,62*len(eligible)+24)
         if reply.keys()!=eligible.keys():
@@ -534,6 +593,10 @@ def review(acquire, packet, evidence, claims):
                 verdict = 'ambiguous'
             if verdict=='supported' and scoped:
                 grounded,witnesses[row['id']] = proof_scope(row,witnesses[row['id']],by_id,labels)
+                if not grounded:
+                    verdict = 'ambiguous'
+            if verdict=='supported' and packet.get('check_viewpoint_subject'):
+                grounded,witnesses[row['id']] = viewpoint_scope(row,witnesses[row['id']],by_id,labels)
                 if not grounded:
                     verdict = 'ambiguous'
             verdicts[row['id']] = verdict
@@ -684,6 +747,10 @@ def accepted(packets, ledger):
                     verdict = 'ambiguous'
                 if verdict=='supported' and packet.get('claim_scope'):
                     grounded,proof = proof_scope(claim,proof,evidence,packet['labels'])
+                    if not grounded:
+                        verdict = 'ambiguous'
+                if verdict=='supported' and packet.get('check_viewpoint_subject'):
+                    grounded,proof = viewpoint_scope(claim,proof,evidence,packet['labels'])
                     if not grounded:
                         verdict = 'ambiguous'
                 if verdict in ('supported','ambiguous','contradicted'):
