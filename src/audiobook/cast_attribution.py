@@ -44,6 +44,11 @@ TURN_TO_LISTENER = re.compile(
     r'\s*(?:he|she|they)\s+(?:then\s+)?(?:said|asked),\s*turning'
     r'(?:\s+(?:rather|[a-z]+ly)){0,3}\s+(?:to|on|towards?)\s+'
     r'(?P<name>[^,;:!?“”‘\"\d]{1,70})\.[ \t]*',re.I)
+PRONOUN_TAG = re.compile(
+    rf'\s*(?:(?P<before>he|she)\s+{REPORTING_WITNESS.pattern}'
+    rf'|{REPORTING_WITNESS.pattern}\s+(?P<after>he|she))\b',re.I)
+NARRATIVE_HANDOFF = re.compile(
+    r'(?:\b(?:and|but|yet|then)\s+|[;,—]\s*)([A-Z][\w’-]*|he|she|they|we|you)\s+')
 
 
 TURN_BEAT = r'(?:looked\s+up|turned\s+(?:back|around)|nodded|opened\s+(?:his|her|their)\s+mouth)\b'
@@ -263,6 +268,100 @@ def directed_reply(passages,target):
         for part in parts]}
 
 
+def paragraph_witness(passages,target):
+    """Find a named subject carried by consecutive sentence-initial pronouns."""
+    from .boundaries import sentence_spans
+    from .dialogue_context import compatible, named_roles, vocative
+    from .dialogue_identity import person_name
+
+    if (target.get('speaker') or target.get('narrative_use') or 'spoken_form' in target
+            or len(target['parts'])!=1 or len(target.get('reporting_parts',()))!=1):
+        return None
+    quote, = target['parts']
+    tag, = target['reporting_parts']
+    block = quote['block']
+    if tag['block']!=block:
+        return None
+    text = passages.text
+    origin = passages.starts[block]
+    start,end = passages.range(target)
+    index = passages.fragment_indices[target['id']]
+    words = text[origin+tag['start']:origin+tag['end']]
+    match = PRONOUN_TAG.match(words)
+    if not match:
+        return None
+    lead = target
+    if tag['end']<=quote['start']:
+        # The same printed tag can sit between two halves of one sentence.
+        if not index or not words.rstrip().endswith(',') or not text[start+1:start+2].islower():
+            return None
+        lead = passages.fragments[index-1]
+        if (lead['scene']!=target['scene'] or lead.get('speaker') or lead.get('narrative_use')
+                or 'spoken_form' in lead or len(lead['parts'])!=1
+                or len(lead.get('reporting_parts',()))!=1):
+            return None
+        opening, = lead['parts']
+        first_tag, = lead['reporting_parts']
+        if (opening['block']!=block or first_tag['block']!=block or first_tag['start']!=tag['start']
+                or first_tag['end']>tag['end']
+                or text[origin+first_tag['end']:origin+tag['end']].strip()
+                or text[origin+tag['end']:start].strip()
+                or text[origin+opening['end']-2:origin+opening['end']-1]!=','):
+            return None
+        opening_start,opening_end = passages.range(lead)
+        tag = first_tag
+        index -= 1
+    else:
+        opening_start,opening_end = start,end
+    if (text[origin:opening_start].strip() or opening_end>origin+tag['start']
+            or text[opening_end:origin+tag['start']].strip(' ,\t')):
+        return None
+
+    analysis = passages.analysis
+    position = analysis.block_order[block]
+    if not position:
+        return None
+    preceding = analysis.document.blocks[position-1]
+    if (preceding.role!='body' or preceding.issue or preceding.id not in passages.starts
+            or analysis.discovery['block_scenes'][preceding.id]!=target['scene']):
+        return None
+    base = passages.starts[preceding.id]
+    if index and passages.range(passages.fragments[index-1])[1]>base:
+        return None
+    prose = text[base:base+len(preceding.source)]
+    if len(prose)>900 or not prose.rstrip().endswith('.'):
+        return None
+    sentences = [prose[row['start']:row['end']].strip() for row in sentence_spans(prose)]
+    pronoun = (match['before'] or match['after']).casefold()
+    if (not 3<=len(sentences)<=5
+            or not all(re.match(rf'{pronoun}\s+',sentence,re.I) for sentence in sentences[1:])
+            or REPORTING_WITNESS.search(prose)
+            or any(change[1].casefold()!=pronoun for change in NARRATIVE_HANDOFF.finditer(prose))):
+        return None
+    labels = named_roles(analysis.roles,target['scene'])
+    named = [(len(name),role,name) for name,role in labels.items() if person_name(name)
+             and re.match(re.escape(name)+r'\s+(?!s\b)[^\W\d_]',sentences[0])]
+    if not named:
+        return None
+    length,owner,name = max(named)
+    others = sentences[0][length:]
+    if (any(role!=owner for size,role,_ in named if size==length)
+            or owner not in target['roles'] or not compatible(analysis.roles[owner],pronoun)
+            or any(role!=owner and person_name(label) and re.search(
+                r'(?<!\w)'+re.escape(label)+r'(?!\w)',others) for label,role in labels.items())
+            or not re.search(r'\b(?:his|himself)\b' if pronoun=='he' else r'\b(?:her|hers|herself)\b',
+                             sentences[-1],re.I)
+            or vocative(text[start+1:end-1],labels)==owner):
+        return None
+    parts = [{'block':preceding.id,'start':0,'end':len(prose)},*lead['parts'],tag]
+    if lead['id']!=target['id']:
+        parts.extend(target['parts'])
+    return owner,{'kind':'exchange','paragraph_anchor':lead['id'],'parts':[
+        {**part,'visible_sha256':digest(text[passages.starts[part['block']]+part['start']:
+                                          passages.starts[part['block']]+part['end']].encode())}
+        for part in parts]}
+
+
 def identify(runtime, passages, candidates, context):
     from .local_text import ContextLimit
 
@@ -339,6 +438,13 @@ def identify(runtime, passages, candidates, context):
         elif (not direct[slot] and passages.analysis.discovery['identity_revision']>=20
               and (exchange:=directed_reply(passages,target))):
             speaker,witness = exchange
+        elif (not direct[slot] and speaker and passages.analysis.discovery['identity_revision']>=23
+              and (paragraph:=paragraph_witness(passages,target)) and paragraph[0]==speaker):
+            window = {part['block']:part for part in source}
+            if all((covered:=window.get(part['block'])) and
+                   covered['start']<=part['start']<part['end']<=covered['end']
+                   for part in paragraph[1]['parts']):
+                witness = paragraph[1]
         if witness:
             verdict = 'recovered' if speaker!=proposal else 'supported'
         elif value['speaker']=='prose' and ambiguity(passages,target,target['speaker'])=='short_quote_inside_prose':

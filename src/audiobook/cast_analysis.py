@@ -6,7 +6,7 @@ import os
 
 from .cast_attribution import ATTRIBUTION_GUIDANCE, family_report, identify, speaker_context
 from .core import Error, digest, fault, key, loadjson, writejson
-from .dialogue_analysis import visible_source
+from .dialogue_analysis import source_turn_id, visible_source
 
 REVISION = 1
 UNCERTAIN = {'adjacent_action','local_reporting_subject','local_reported_turn','nearby_name',
@@ -197,6 +197,7 @@ def apply(analysis, receipt=None):
     context_changed = []
     flagged = []
     resolved_parts = set()
+    paragraph_turns = {}
     for identifier,choice in choices.items():
         target = eligible.get(identifier)
         if (target is None or not isinstance(choice,dict) or 'speaker' not in choice
@@ -261,9 +262,36 @@ def apply(analysis, receipt=None):
         original.update(kind='dialogue',speaker=speaker,basis=basis,turn=turn)
         if witness:
             original['attribution_witness'] = witness
+            if anchor:=witness.get('paragraph_anchor'):
+                paragraph_turns.setdefault(anchor,{})[identifier] = original
         dialogue[turn] = {'id':turn,'speaker':speaker,'scene':original['scene'],
                           'parts':original['parts'],'fragments':[identifier]}
         applied.append(identifier)
+    for anchor,group in paragraph_turns.items():
+        if len(group)!=2 or anchor not in group:
+            continue
+        lead = group[anchor]
+        continuation, = (row for identifier,row in group.items() if identifier!=anchor)
+        if continuation['speaker']!=lead['speaker']:
+            continue
+        # Both halves passed source review for the same interrupted report.
+        # Keep two voiced ranges, one narrator range, and one logical turn.
+        parts = [*lead['parts'],*continuation['parts']]
+        turn = source_turn_id(analysis.document.source_sha256,parts)
+        prior = [lead['turn'],continuation['turn']]
+        for identifier in prior:
+            del dialogue[identifier]
+        lead['turn'] = continuation['turn'] = turn
+        dialogue[turn] = {'id':turn,'speaker':lead['speaker'],'scene':lead['scene'],
+                          'parts':parts,'fragments':[lead['id'],continuation['id']]}
+        spans = analysis.discovery['spans'][parts[0]['block']]
+        reports = [row for row in spans if row.get('basis')=='reporting_clause'
+                   and any(identifier in prior for identifier in row['reported_turns'])]
+        for row in spans:
+            if row.get('turn') in prior:
+                row['turn'] = turn
+        spans[:] = [row for row in spans if row not in reports]
+        spans.append({**max(reports,key=lambda row:row['end']),'reported_turns':[turn]})
     analysis.discovery['dialogue_turns'] = [dialogue[row['turn']]
         for row in analysis.discovery['quotation_fragments']
         if row.get('turn') and dialogue[row['turn']]['fragments'][0]==row['id']]

@@ -431,6 +431,79 @@ def test_named_addressee_anchors_only_the_immediate_reply(tmp_path,local_model,g
         assert 'witness' not in review
 
 
+@pytest.mark.parametrize('second_answer',['Mira','Jon'])
+def test_paragraph_subject_and_independent_review_keep_an_interrupted_turn(
+        tmp_path,local_model,monkeypatch,second_answer):
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'carriage.txt'
+    source.write_text(
+        'Mira said, “Good evening.”\n\nJon said, “The horses are ready.”\n\n'
+        'Mira was utterly hopeless. She counted the coins alone. She took her scarf from the chair.\n\n'
+        '“Jon,” she cried, “please leave the carriage here.”',encoding='utf-8')
+    original = local_text.LocalTextRuntime.decide
+
+    def deliberate(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        if 'requested' not in payload:
+            return original(self,messages,schema,limit)
+        if payload.get('task')!='identify_with_source':
+            return dict.fromkeys(payload['requested'],'unknown'),{}
+        roles = {row['name']:slot for slot,row in payload['roles'].items()}
+        assert payload['proposals']=={} and not any(payload['witnesses'].values())
+        return {slot:{'speaker':roles[name],'witness':'none'}
+                for slot,name in zip(payload['requested'],('Mira',second_answer),strict=True)},{}
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',deliberate)
+    doc = inspect_source(source)
+    store = Store(tmp_path/'store')
+    config = {'full_cast':True}
+    policy = cast_analysis.prepare(store,doc,config,cast_analysis.mode(store,config))
+    result = plan(doc,policy)
+    fragments = result['full_cast']['quotation_fragments'][-2:]
+    assert actor_rows(result,'“Jon,”')==['Mira']
+    assert [row['cast']['label'] for row in result['utterances'] if 'she cried,' in row['text']]==['Narrator']
+    assert fragments[0]['attribution_witness']['paragraph_anchor']==fragments[0]['id']
+    if second_answer=='Jon':
+        assert fragments[1]['speaker'] is None
+        return
+    assert actor_rows(result,'“please leave the carriage here.”')==['Mira']
+    assert fragments[0]['turn']==fragments[1]['turn']
+    turn = next(row for row in result['full_cast']['dialogue_turns'] if row['id']==fragments[0]['turn'])
+    assert turn['fragments']==[row['id'] for row in fragments]
+    analysis = Analysis(doc,policy['full_cast'])
+    reports = [row for rows in analysis.discovery['spans'].values() for row in rows
+               if row.get('reported_turns')==[turn['id']]]
+    assert len(reports)==1 and reports[0]['speaker']=='narrator'
+    role = fragments[0]['speaker']
+    packets = [packet for packet in cast_analysis.dossier_packets(
+        analysis,policy['full_cast']['analysis']) if packet['role']==role]
+    assert any(mark['speaker']==role and mark['basis']=='cast_exchange'
+               for packet in packets for evidence in packet['evidence']
+               if 'leave the carriage' in evidence['source']['text'] for mark in evidence['speech'])
+
+
+@pytest.mark.parametrize('paragraph',[
+    'Mira s book was on the chair. She counted her coins. She took her coat.',
+    'Mira watched Jon cross the landing. She counted her coins. She took her coat.',
+    'Mira was utterly hopeless. Jon counted the coins. She took her coat.',
+    'Mira was utterly hopeless. She counted the coins. She took her coat, but Jon left the room.',
+])
+def test_paragraph_subject_does_not_use_a_possessive_or_competing_actor(tmp_path,paragraph):
+    from audiobook.cast_attribution import paragraph_witness
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'carriage.txt'
+    source.write_text(
+        'Mira said, “Good evening.”\n\nJon said, “The horses are ready.”\n\n'
+        f'{paragraph}\n\n“Jon,” she cried, “please leave the carriage here.”',encoding='utf-8')
+    analysis = Analysis(inspect_source(source),{},shared_speech=True)
+    passages = cast_analysis.Passages(analysis)
+    eligible = list(cast_analysis.targets(analysis))
+    assert len(eligible)==2
+    assert not any(paragraph_witness(passages,row) for row in eligible)
+
+
 def test_plan_routes_identical_quotes_by_source_and_preserves_confirmed_actors(source,tmp_path,local_model,capsys):
     arguments = ['--home',str(tmp_path/'store'),'plan',str(source),'--full-cast','--offline','--json']
     assert cli.main([*arguments,'--cast-analysis','code'])==0

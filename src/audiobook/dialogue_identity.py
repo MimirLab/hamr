@@ -7,14 +7,14 @@ import re
 from .core import key
 
 
-REVISION = 22
+REVISION = 23
 RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4,
                   'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,
                   'faithful-48':6,'faithful-49':7,'faithful-50':8,'faithful-51':8,
                   'faithful-52':8,'faithful-53':9,'faithful-54':10,'faithful-55':10,'faithful-56':11,
                   'faithful-57':12,'faithful-58':13,'faithful-59':13,'faithful-60':13,'faithful-61':13,'faithful-62':13,'faithful-63':13,
                   'faithful-64':14,'faithful-65':15,'faithful-66':16,'faithful-67':17,'faithful-68':18,
-                  'faithful-69':19,'faithful-70':20,'faithful-71':21,'faithful-72':22}
+                  'faithful-69':19,'faithful-70':20,'faithful-71':21,'faithful-72':22,'faithful-73':23}
 
 
 def for_rules(rule_revision):
