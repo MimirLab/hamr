@@ -88,6 +88,41 @@ def test_named_onset_cannot_take_ownership_across_an_interruption():
     assert after['full_cast']['quotation_fragments']==before['full_cast']['quotation_fragments']
 
 
+def test_narrated_subject_resolves_a_pronoun_without_taking_the_reporting_words(tmp_path):
+    source = tmp_path/'clock.txt'
+    source.write_text('After a pause, Nora pulled out her watch. “I have time,” she murmured, '
+                      '“and I can walk to the station.”\n\n“Bring your umbrella,” Nora said.',
+                      encoding='utf-8')
+    doc = inspect_source(source)
+    result = plan(doc,{'full_cast':{}})
+    first,second,_ = result['full_cast']['quotation_fragments']
+    assert first['speaker']==second['speaker'] and first['turn']==second['turn']
+    assert first['basis']==second['basis']=='cast_exchange'
+    assert [(unit['text'],unit['cast']['label']) for unit in result['utterances'][:4]]==[
+        ('After a pause, Nora pulled out her watch.','Narrator'),('“I have time,”','Nora'),
+        ('she murmured,','Narrator'),('“and I can walk to the station.”','Nora')]
+    blocks = {block.id:block.source for block in doc.blocks}
+    parts = second['attribution_witness']['parts']
+    assert [blocks[p['block']][p['start']:p['end']].strip() for p in parts]==[
+        'After a pause, Nora pulled out her watch.','“I have time,”','she murmured,',
+        '“and I can walk to the station.”']
+
+
+@pytest.mark.parametrize('prose', [
+    'Alec handed her the keys.',
+    'Nora closed her eyes while Beth looked away.',
+])
+def test_report_does_not_mistake_an_object_or_another_subject_for_the_speaker(tmp_path,prose):
+    source = tmp_path/'keys.txt'
+    source.write_text(f'{prose} “There is still time,” she said.\n\n'
+                      '“Come along,” Nora said. “Bring the keys,” Beth answered. “I will,” Alec replied.',
+                      encoding='utf-8')
+    doc = inspect_source(source)
+    after = plan(doc,{'full_cast':{}})['full_cast']['quotation_fragments']
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-71')['full_cast']['quotation_fragments']
+    assert after==before
+
+
 def test_reporting_forms_keep_the_actor_and_the_complete_narrator_clause():
     lines = [
         '“Stay low,” hissed the dockhand, a small man with a rasping voice. “The fog hides the harbor.”',

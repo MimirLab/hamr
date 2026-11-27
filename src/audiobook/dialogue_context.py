@@ -36,6 +36,18 @@ ANOTHER_PERSON = re.compile(r'\b(?:I|me|we|us|she|he|they|him|her|them|hers|his|
 COMMAND = re.compile(
     r'(?:please\s+)?(?:line up|stay|wait|stand|come|sit|keep|follow|listen|take|tell|bring|go|'
     r'get|hold|put|look|open|close|move|run|turn)(?:\s|[.!…]|$)',re.I)
+NARRATION_LEAD = re.compile(r'\s*(?:(?:After|Before|For|At|In) (?:[a-z-]+[ \t]+){0,6}[a-z-]+,\s*)?')
+SUBJECT_CHANGE = re.compile(r'\b(?:and|but|while|when|then)\s+(?:[A-Z][\w’-]*|he|she|they|I)\b')
+REPORTING_HANDOFF = re.compile(r'\b(?:said|asked|answered|replied|shouted|whispered|interrupted)\b',re.I)
+PERSON_OBJECT = re.compile(r'\b(?:at|to|with|before|towards?|about|behind|beside)\s*$',re.I)
+SELF_ACTION = re.compile(
+    r'\s+(?:(?:had|has)\s+)?(?:'
+    r'(?:lifted|raised|lowered|opened|closed|shut|rubbed|wiped|shook|tilted|bowed|turned)\s+'
+    r'(?:his|her)\s+(?:[a-z-]+\s+){0,3}(?:eyes|eyelids|lids|head|chin|'
+    r'eyebrows|hand|hands|shoulders|face|mouth)\b'
+    r'|(?:pulled|took|drew)\s+out\s+(?:his|her)\s+(?:watch|handkerchief|'
+    r'notebook|spectacles|glasses|pipe|wallet)\b'
+    r'|(?:turned|rolled|lay)\s+on\s+(?:his|her)\s+(?:side|face|back)\b)')
 
 
 @cache
@@ -51,6 +63,77 @@ def named_roles(roles, scene):
         for label in [role['label'], *role.get('aliases',[])]:
             labels[' '.join(label.split())].add(speaker)
     return {label:next(iter(owners)) for label,owners in labels.items() if len(owners)==1}
+
+
+def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order):
+    """Find an attached pronoun tag whose preceding prose keeps one subject."""
+    from .boundaries import sentence_spans
+    from .core import digest
+    from .dialogue_identity import person_name
+
+    scene_names = named_roles(roles,quotes[0]['fragment']['scene'])
+    labels = defaultdict(set)
+    for label,speaker in scene_names.items():
+        bare = label[4:] if label.casefold().startswith('the ') else label
+        if person_name(bare):
+            labels[label.casefold()].add(speaker)
+    if not labels:
+        return
+    names = re.compile(r"(?<![\w’'])("+ '|'.join(
+        r'\s+'.join(map(re.escape,label.split())) for label in sorted(labels,key=lambda name:(-len(name),name))
+    )+r')(?!\w)',re.I)
+    offsets = [start for _,start,_ in locations]
+    for index,row in enumerate(quotes):
+        fragment = row['fragment']
+        report = reports.get(fragment['id'])
+        first,last = row['start'],row['end']
+        if (fragment['speaker'] and fragment.get('basis')!='contextual_speaker'
+                or fragment.get('narrative_use') or 'spoken_form' in fragment
+                or not report or report['actor'].casefold() not in ('he','she')
+                or report['reporting_start']<last
+                or not re.fullmatch(r'[\s,]*',text[last:report['reporting_start']])):
+            continue
+        pronoun = report['actor'].casefold()
+        block_index = bisect_left(offsets,first+1)-1
+        block,start,_ = locations[block_index]
+        end = first
+        if not text[start:first].strip() and block_index:
+            previous,start,end = locations[block_index-1]
+            if block_order[previous.id]+1!=block_order[block.id]:
+                continue
+            block = previous
+        block_start = start
+        if index:
+            start = max(start,quotes[index-1]['end'])
+        if end<=start or end-start>900 or not text[start:end].rstrip().endswith('.'):
+            continue
+        prose = text[start:end]
+        sentences = list(sentence_spans(prose))
+        if not sentences:
+            continue
+        sentence = sentences[-1]
+        beginning = NARRATION_LEAD.match(prose,sentence['start'])
+        mention = names.match(prose,beginning.end(),sentence['end'])
+        if mention is None:
+            continue
+        owners = labels[' '.join(mention[0].casefold().split())]
+        if len(owners)!=1:
+            continue
+        owner = next(iter(owners))
+        trail = prose[mention.end():]
+        possessive = 'his' if pronoun=='he' else 'her'
+        action = SELF_ACTION.match(trail)
+        if (fragment['speaker'] not in (None,owner) or not compatible(roles[owner],pronoun)
+                or not action or possessive not in action[0].split()
+                or SUBJECT_CHANGE.search(trail) or REPORTING_HANDOFF.search(trail) or ';' in trail
+                or any(any(char.isupper() for char in other[0])
+                       and labels[' '.join(other[0].casefold().split())]!={owner}
+                       and not PERSON_OBJECT.search(trail[:other.start()])
+                       for other in names.finditer(trail))):
+            continue
+        if vocative(text[first+1:last-1],scene_names)!=owner:
+            yield fragment,owner,{'block':block.id,'start':start+sentence['start']-block_start,
+                'end':end-block_start,'visible_sha256':digest(prose[sentence['start']:].encode())}
 
 
 def narration_index(text, quotes, names):

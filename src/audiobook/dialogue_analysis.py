@@ -415,28 +415,34 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     return found
 
 
-def reported_continuations(scenes, reports, blocks):
+def reported_continuations(scenes, reports, blocks, antecedents):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     for _,text,context,_ in scenes:
         for index,(left,right) in enumerate(pairwise(context)):
             first,second = left['fragment'],right['fragment']
-            if (first.get('basis')!='explicit_reporting_clause' or second['speaker'] is not None
-                    or second['id'] in reports or second.get('narrative_use') or 'spoken_form' in second
+            narrated = first['id'] in antecedents
+            report = reports.get(first['id'])
+            following = reports.get(second['id'])
+            if (not (first.get('basis')=='explicit_reporting_clause' or narrated) or second['speaker'] is not None
+                    or not report or report.get('voice_source')
+                    or second.get('narrative_use') or 'spoken_form' in second
                     or any(f['continued'] or f['mixed_delimiters'] or len(f['parts'])!=1 for f in (first,second))
                     or first['parts'][0]['block']!=second['parts'][0]['block']):
                 continue
-            report = reports.get(first['id'])
-            if not report or report.get('voice_source'):
+            if following and (not narrated or following['scene_mention']!=report['scene_mention']):
                 continue
             stop = report['reporting_end']
             bridge = text[left['end']:right['start']]
             words = text[right['start']+1:right['end']-1].strip()
             later = context[index+2]['start'] if index+2<len(context) else len(text)
             tail = text[right['end']:later].split('\n\n',1)[0].strip()
+            punctuation = text[stop-1]
             if (not left['end']<=report['reporting_start']<stop<=right['start']
-                    or '\n\n' in bridge or text[stop-1]!='.' or text[stop:right['start']].strip()
+                    or '\n\n' in bridge or text[stop:right['start']].strip()
                     or text[left['start']]!=text[right['start']]
-                    or not words or not words[0].isupper() or words[-1] not in '.!?'
+                    or not words or words[-1] not in '.!?'
+                    or not (punctuation=='.' and words[0].isupper()
+                            or narrated and punctuation==',' and words[0].islower())
                     or tail not in ('','.','!','?')):
                 continue
             part = second['parts'][0]
@@ -445,7 +451,7 @@ def reported_continuations(scenes, reports, blocks):
                     row['kind'] in ('hidden','speech_owner') and row['source_start']<part['end']
                     and part['start']<row['source_end'] for row in locator.get('inline_semantics',())):
                 continue
-            yield second,first['speaker'],report
+            yield second,first,report
 
 
 def collapses_pair(fact, redirected):
@@ -457,7 +463,7 @@ def collapses_pair(fact, redirected):
 
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None, shared_speech=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
-    from .dialogue_context import policy, resolve_scene
+    from .dialogue_context import narrated_reporting_subjects, policy, resolve_scene
     from .dialogue_identity import (REVISION, SUPPLEMENT, bind_names, heading, narrated_family_members, normalize_name,
                                     self_introductions, viewpoints)
     from .performance import CONTEXT_VERSION, attribution_actor
@@ -776,6 +782,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     new_report_roles = {bindings[name] for name in deferred_exclaim_names if name in bindings}-initial_roles.keys()
     context_roles = {role:value for role,value in roles.items() if role not in introduced|new_names|new_report_roles
                      and value.get('discovery')!='narrated_family_member'}
+    antecedents = set()
     for _,text,context,locations in scenes:
         ranked = resolve_scene(text,context,locations,context_roles,context_reports,
                                performer_context=identity_revision>=6,action_context=identity_revision>=8,
@@ -796,6 +803,20 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                or e['kind']=='continued_after_report' and 'source' in e
                                for e in best['evidence'])
                 attribute(fragment,best['speaker'],'cast_exchange' if exchange else 'contextual_speaker',observed)
+        if identity_revision>=22:
+            visible = {block.id:visible_source(block) for block,_,_ in locations}
+            for fragment,owner,narration in narrated_reporting_subjects(
+                    text,context,locations,context_roles,context_reports,block_order):
+                turn = fragment['id']
+                observed = context_reports[turn]
+                if fragment['speaker']:
+                    remove_owned_span(fragment,observed)
+                attribute(fragment,owner,'cast_exchange',observed)
+                antecedents.add(turn)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':[
+                    narration,*({**part,'visible_sha256':digest(visible[part['block']][
+                        part['start']:part['end']].encode())}
+                        for part in (*fragment['parts'],*observed['reporting_parts']))]}
     for turn,identifier in deferred_viewpoints.items():
         observed = reports[turn]
         attribute(turns[turn],identifier,'first_person_viewpoint',observed)
@@ -916,8 +937,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             mentions.extend(owned_names)
     if identity_revision>=14:
         blocks = {block.id:block for block in document.blocks}
-        for fragment,speaker,report in reported_continuations(scenes,reports,blocks):
-            attribute(fragment,speaker,'explicit_reporting_clause',report)
+        for fragment,anchor,report in reported_continuations(scenes,reports,blocks,antecedents):
+            attribute(fragment,anchor['speaker'],anchor['basis'],report)
+            if anchor['id'] in antecedents:
+                fragment['attribution_witness'] = {'kind':'exchange','parts':[
+                    *anchor['attribution_witness']['parts'],*(
+                        {**part,'visible_sha256':digest(visible_source(blocks[part['block']])[
+                            part['start']:part['end']].encode())} for part in fragment['parts'])]}
     if identity_revision>=15:
         separate_reporting_manner(turns,roles,spans,mentions,bindings,blocks,
                                   set(initial_roles)|replaced_roles,document.source_sha256)
