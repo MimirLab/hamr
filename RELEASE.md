@@ -16,6 +16,7 @@
 - Full Cast checks who spoke before using a dialogue tag to support a relationship in a character dossier. The audiobook keeps the tag and the surrounding narration.
 - Character dossiers cite the source that links a pronoun to a person and distinguish what a character intended from what happened.
 - A character's dossier checks who is telling a first-person account and who the cited passage describes. The reporting line can identify an unnamed speaker when the narrator turns to see them.
+- Full Cast checks relatives named in the narration when a dialogue tag uses their shared surname. It keeps the speaker unresolved if the scene leaves both possible.
 - Correcting a speaker can change what Hamr knows about a character. On resume, Full Cast refreshes the affected dossiers from their revised evidence and reuses checked work for unchanged evidence.
 - Speech QA can match recognizer spellings like “Mr Everwind” to “Mister Everwind” at the same name in the planned reading. Reports retain both the raw transcript and any remaining speech differences.
 - Full Cast restarts a timed-out local text worker and keeps completed decisions. It saves a split for a large speaker batch before retrying the smaller groups. After repeated timeouts the job stays resumable with an explicit error.

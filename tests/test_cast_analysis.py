@@ -279,6 +279,55 @@ def test_shared_surname_checks_the_review_without_turning_a_guess_into_a_fact(
     assert explicit and all(not row.get('unresolved_reports') for row in explicit)
 
 
+def test_a_bare_report_keeps_relatives_introduced_in_narration(tmp_path,local_model,monkeypatch):
+    from audiobook.cast_attribution import family_report
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'family.md'
+    source.write_text('Mr. Vale’s coat hung by the door. Mrs. Vale waited at the gate.\n\n'
+                      '“The road is clear,” said Vale. Neither person moved.',encoding='utf-8')
+    doc = inspect_source(source)
+    legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-68')
+    current = plan(doc,{'full_cast':{}})
+    assert any(row['label']=='Vale' for row in legacy['full_cast']['roles'])
+    assert {row['label'] for row in current['full_cast']['roles']}=={'Narrator','Mr. Vale','Mrs. Vale'}
+    assert ' '.join(' '.join(row['text'] for row in current['utterances']).split())==(
+        ' '.join(' '.join(row['text'] for row in legacy['utterances']).split()))
+    graph = Analysis(doc,{})
+    target, = cast_analysis.targets(graph)
+    family = family_report(graph,target)
+    assert family and {graph.roles[role]['label'] for role in family['roles']}=={'Mr. Vale','Mrs. Vale'}
+    assert target['speaker'] is None and 'preceding_subject' not in family
+    assert [graph.blocks[span['block']].source[span['start']:span['end']]
+            for span in graph.discovery['mentions']]==['Mr. Vale','Mrs. Vale']
+
+    original = local_text.LocalTextRuntime.decide
+
+    def choose_relative(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        if 'requested' not in payload:
+            return original(self,messages,schema,limit)
+        options = {row['name']:slot for slot,row in payload['roles'].items()}
+        if payload.get('task')=='identify_with_source':
+            return {slot:{'speaker':options['Mr. Vale'],'witness':'none'} for slot in payload['requested']},{}
+        return dict.fromkeys(payload['requested'],options['Mr. Vale']),{}
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',choose_relative)
+    policy = cast_analysis.enhanced_policy(Store(tmp_path/'store'),doc,{'full_cast':{}},shared_speech=True)
+    decision, = policy['full_cast']['analysis']['decisions'].values()
+    assert graph.roles[decision['speaker']]['label']=='Mr. Vale'
+    assert decision['attribution_review']['verdict']=='family_context'
+    assert decision['attribution_review']['family_report']==family
+
+
+def test_titled_names_inside_a_quote_do_not_supply_narrated_family_evidence(tmp_path):
+    source = tmp_path/'quotation.md'
+    source.write_text('“Imagine Mr. Vale and Mrs. Vale waiting at the gate,” said Ada.\n\n'
+                      '“The road is clear,” said Vale.',encoding='utf-8')
+    reading = plan(inspect_source(source),{'full_cast':{}})
+    assert {row['label'] for row in reading['full_cast']['roles']}=={'Narrator','Ada','Vale'}
+
+
 @pytest.mark.parametrize('previous_revision',[5,6])
 def test_unfinished_dossiers_upgrade_without_repeating_speaker_reviews(
     tmp_path,local_model,monkeypatch,previous_revision,

@@ -1,5 +1,6 @@
 """Source-preserving observations for whole-book speaker attribution."""
 
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from itertools import pairwise
 import re
@@ -419,13 +420,15 @@ def collapses_pair(fact, redirected):
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None, shared_speech=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import policy, resolve_scene
-    from .dialogue_identity import REVISION, SUPPLEMENT, bind_names, heading, self_introductions, viewpoints
+    from .dialogue_identity import (REVISION, SUPPLEMENT, bind_names, heading, narrated_family_members, normalize_name,
+                                    self_introductions, viewpoints)
     from .performance import CONTEXT_VERSION, attribution_actor
 
     identity_revision = REVISION if identity_revision is None else identity_revision
     recipes,cue_pattern,_ = reporting_rules
     roles = {identifier:dict(role) for identifier,role in initial_roles.items()}
     observations = []
+    local_families = {}
     scenes = []
     turns = {}
     unresolved = []
@@ -526,6 +529,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
                                  extended_reporting=identity_revision>=9,vocal_manners=identity_revision>=12,
                                  voice_sources=identity_revision>=13)
+        block_offsets = [start for _,start,_ in locations] if identity_revision>=19 else ()
+        quote_ends = [quote.end for quote in scan.quotations if quote.depth==0] if block_offsets else ()
+        open_quote = min((row['start'] for row in scan.unresolved),default=len(text))
         if identity_revision>=9:
             from .cast_quotation_use import witness
 
@@ -551,6 +557,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 continue
             block,start = mention
             turn = turn_ids[quote.start,quote.end]
+            if block_offsets and quote.start<=open_quote:
+                index = bisect_right(block_offsets,quote.start)-1
+                preceding = bisect_right(quote_ends,quote.start)
+                start_context = max(block_offsets[max(0,index-1)],quote_ends[preceding-1] if preceding else 0)
+                members = narrated_family_members(text,' '.join(observed['actor'].split()),start_context,quote.start)
+                if members:
+                    local_families[turn] = [(label,source_parts(first,last)[0]) for label,first,last in members]
             report = source_parts(observed['reporting_start'],observed['reporting_end'])
             if form:=observed.get('spoken_form'):
                 sources = {item.id:item.source for item,_,_ in locations if any(p['block']==item.id for p in report)}
@@ -570,7 +583,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     for observed in observations:
         label = observed['actor']
         folded = label.casefold()
-        if folded in pronouns:
+        if folded in pronouns or observed['turn'] in local_families:
             continue
         nominal = label[:1].islower() or folded.startswith(('the ','a ','an ','my ','your ','his ','her ','our ','their '))
         scope = observed['scene'] if nominal else None
@@ -607,6 +620,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for label,_,_ in introductions.values():
             names.setdefault((label.casefold(),None),label)
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256)
+    family_names = {(label.casefold(),None):label for members in local_families.values() for label,_ in members}
+    already_bound = set(roles)
+    family_bindings,_ = bind_names(family_names,roles,document.source_sha256) if family_names else ({},{})
     identity_questions = []
     approved = []
     source_aliases = {}
@@ -645,6 +661,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
     spans = {}
     mentions = []
+    for turn,members in local_families.items():
+        turns[turn]['ambiguous_name'] = sorted({normalize_name(label) for label,_ in members})
+        for label,source in members:
+            if role:=family_bindings.get((label.casefold(),None)):
+                mentions.append({**source,'entity':role})
+                if role not in already_bound:
+                    roles[role]['discovery'] = 'narrated_family_member'
 
     def attribute(fragment, identifier, basis, observed=None):
         turn = fragment['id']
@@ -693,7 +716,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 new_names.add(identifier)
                 roles[identifier]['discovery'] = 'spoken_self_name'
     for turn,observed in reports.items():
-        if turn in self_named:
+        if turn in self_named or turn in local_families:
             continue
         folded = observed['actor'].casefold()
         identifier = bindings.get((folded,None)) or bindings.get((folded,observed['scene']))
@@ -713,14 +736,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     introduced = {role for role in deferred_viewpoints.values() if roles[role].get('discovery')=='narrator_identity'
                   and role not in initial_roles and roles[role]['label'].casefold() not in prior_names}
     new_report_roles = {bindings[name] for name in deferred_exclaim_names if name in bindings}-initial_roles.keys()
-    context_roles = {role:value for role,value in roles.items() if role not in introduced|new_names|new_report_roles}
+    context_roles = {role:value for role,value in roles.items() if role not in introduced|new_names|new_report_roles
+                     and value.get('discovery')!='narrated_family_member'}
     for _,text,context,locations in scenes:
         ranked = resolve_scene(text,context,locations,context_roles,context_reports,
                                performer_context=identity_revision>=6,action_context=identity_revision>=8,
                                description_roles=roles if identity_revision>=10 else None,
                                report_modifiers=identity_revision>=11,trace_alternation=identity_revision>=17)
         for turn,candidates in ranked.items():
-            if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims:
+            if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims or turn in local_families:
                 continue
             fragment = turns[turn]
             fragment['candidates'] = candidates
@@ -871,7 +895,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if observed['actor'].casefold()=='i':
                 fragment['first_person_report'] = True
             alternatives = ambiguous_names.get(observed['actor'].casefold())
-            if alternatives:
+            if alternatives and not fragment.get('ambiguous_name'):
                 fragment['ambiguous_name'] = alternatives
             unresolved.extend({**part,'reason':'unresolved_reporting_mention','mention':observed['actor']}
                               for part in observed['parts'])

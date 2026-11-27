@@ -217,6 +217,12 @@ class Analysis:
             identity = identity_results(self.config.get('analysis'),document.source_sha256)
         self.discovery = discover(document,self.roles,self.reporting_rules,identity,
                                   identity_revision=identity_revision,shared_speech=shared_speech)
+        self.ambiguous_reports = {}
+        if self.discovery['identity_revision']>=19:
+            for fragment in self.discovery['quotation_fragments']:
+                if fragment.get('ambiguous_name') and fragment['speaker'] is None:
+                    for part in fragment['parts']:
+                        self.ambiguous_reports.setdefault(part['block'], []).append(part)
         self.roles = self.discovery['roles']
         self.enhanced = None
         if config.get('analysis') is not None:
@@ -387,6 +393,11 @@ class Analysis:
         match = dialogue_attribution(block.source,cue_pattern,postposed,actor=attribution_actor(CONTEXT_VERSION),
                                      allow_colon=True,context_version=CONTEXT_VERSION)
         if match is None:
+            return []
+        if any(
+            part['start']<match.end('quote') and match.start('quote')<part['end']
+            for part in self.ambiguous_reports.get(block.id,())
+        ):
             return []
         actor = match['actor'].casefold()
         candidates = [role['id'] for role in self.roles.values() if actor in {

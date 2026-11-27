@@ -7,13 +7,14 @@ import re
 from .core import key
 
 
-REVISION = 18
+REVISION = 19
 RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4,
                   'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,
                   'faithful-48':6,'faithful-49':7,'faithful-50':8,'faithful-51':8,
                   'faithful-52':8,'faithful-53':9,'faithful-54':10,'faithful-55':10,'faithful-56':11,
                   'faithful-57':12,'faithful-58':13,'faithful-59':13,'faithful-60':13,'faithful-61':13,'faithful-62':13,'faithful-63':13,
-                  'faithful-64':14,'faithful-65':15,'faithful-66':16,'faithful-67':17,'faithful-68':18}
+                  'faithful-64':14,'faithful-65':15,'faithful-66':16,'faithful-67':17,'faithful-68':18,
+                  'faithful-69':19}
 
 
 def for_rules(rule_revision):
@@ -26,6 +27,8 @@ CHAPTER = re.compile(r'(?i:chapter|book|part)\s+(?:\d+|[IVXLCDMivxlcdm]+|'
     r'fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:[- ]\w+)?|thirty(?:[- ]\w+)?))(?!\w)')
 POV_LABEL = re.compile(r'\s*(?:[·|]|[:—]\s*(?i:POV)\s*:?\s*)\s*(?P<name>\S.*?)\s*$')
 NAME_WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*\.?")
+FAMILY_TITLE = re.compile(r"\b(?P<title>Mr|Mrs|Ms|Miss)\.?[ \t]+"
+                          r"(?P<name>[^\W\d_]+(?:[-'’][^\W\d_]+)*)\b")
 SELF_NAME = re.compile(r'(?<!\w)[Mm]y name (?:is|was)\s+(?P<name>[^.!?;:\n]+?)(?=[.!?;,:\n]|$)')
 FIRST_PERSON = re.compile(r"\b(?:I|me|my|myself)\b")
 TO_ME = re.compile(r"\b(?:turned|looked|spoke|said|cried|replied|added|whispered|called)\s+to me"
@@ -60,6 +63,24 @@ def person_name(label):
 def nominal_reference(label):
     return label[:1].islower() or label.casefold().startswith(
         ('the ','a ','an ','my ','your ','his ','her ','our ','their ','this ','that ','its '))
+
+
+def narrated_family_members(text, name, start, stop):
+    """Find distinct named relatives in the prose immediately before a report."""
+    if not person_name(name) or any(char.isspace() for char in name):
+        return ()
+    surname = name.casefold()
+    members = {}
+    for match in FAMILY_TITLE.finditer(text,start,stop):
+        name = re.sub(r"['’]s$","",match['name'],flags=re.I)
+        if name.casefold()!=surname or not person_name(name):
+            continue
+        end = match.start('name')+len(name)
+        label = text[match.start():end]
+        members.setdefault(normalize_name(label),(label,match.start(),end))
+    if len({form.split()[0]=='mr' for form in members})==2:
+        return tuple(members.values())
+    return ()
 
 
 def heading(block):
