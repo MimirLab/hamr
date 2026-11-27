@@ -75,6 +75,9 @@ def finish_book(store, jid, *, output=None, announce=False):
         raise Error('output_unavailable',f'Output directory does not exist: {job["output_parent"]}',
                     f'Create it and run hamr resume {jid}, or choose a directory with --output.')
     if announce:
+        if fallback:=(job['plan'].get('full_cast') or {}).get('analysis_fallback'):
+            print(f'{jid}: continuing with code-based speaker attribution. {fallback["message"]}',
+                  file=sys.stderr,flush=True)
         print(f'{jid}: rendering and checking speech. If interrupted, run:\n{command(store.root, "resume", jid)}',
               file=sys.stderr, flush=True)
         print(f'Planned audiobook: {jobs.final_path(job) / "book.m4b"}', file=sys.stderr, flush=True)

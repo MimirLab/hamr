@@ -53,6 +53,10 @@ def emit(value,json_mode=False):
                 label+=f' · {cast_progress["speaker_proposals"]:,} proposals · {cast_progress["speaker_reviews"]:,} speaker checks'
             print(label)
         if value.get('output'): print(Path(value['output']) / 'book.m4b')
+        if fallback:=value.get('cast_analysis_fallback'):
+            print('Full Cast used code-based speaker attribution. '+fallback['message'])
+            if fallback.get('action'):
+                print(fallback['action'])
         if (checks:=value.get('mastering_checks')) and checks['unresolved_delivery_regions']:
             print(f'Hamr kept the model\'s volume changes in {checks["unresolved_passages"]} passage(s) because timing or loudness was uncertain.')
             print(f'Level report: {checks["report"]}\nPreview the first affected passage:\n{checks["preview"]}')

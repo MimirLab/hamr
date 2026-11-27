@@ -477,6 +477,13 @@ def summary(store,j):
                                  'export':command(store.root,'excerpt',jid,'--start',uid,'--count','1',
                                                   '--output',f'hamr-review-{jid}-{uid}-r{rev}')}
     result['mastering']=j.get('mastering','off')
+    if fallback:=(j['plan'].get('full_cast') or {}).get('analysis_fallback'):
+        action = fallback.get('action')
+        if fallback['code'] in ('cast_analysis_setup','cast_analysis_changed'):
+            action = command(store.root,'setup','--cast-analysis')
+        elif fallback['code']=='cast_analysis_fit':
+            action = command(store.root,'doctor')
+        result['cast_analysis_fallback']={**fallback,'action':action}
     if j['status']=='ready' and (report:=publication_report(final,j)):
         control=report.get('mastering',{}).get('take_levels',{}).get('level_control')
         if isinstance(control,dict):

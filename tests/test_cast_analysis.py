@@ -603,6 +603,7 @@ def test_automatic_identity_review_keeps_alias_and_viewpoint_source_bound(tmp_pa
 
 def test_automatic_mode_reports_fallback_and_explicit_mode_requires_runtime(source,tmp_path,local_model,
                                                                              monkeypatch,capsys):
+    import shlex
     from audiobook.core import Error
 
     def unavailable(store):
@@ -616,6 +617,12 @@ def test_automatic_mode_reports_fallback_and_explicit_mode_requires_runtime(sour
     assert actor_rows(result,'“Are you ready?”')==['Mira','Jon']
     assert cli.main([*arguments,'--cast-analysis','enhanced'])==2
     assert json.loads(capsys.readouterr().out)['error']['code']=='cast_analysis_fit'
+    store = Store(tmp_path/'store')
+    queued = jobs.create(store,source,policy={'full_cast':True},cast_analysis='auto')
+    assert queued['cast_analysis_fallback']['code']=='cast_analysis_fit'
+    assert shlex.split(queued['cast_analysis_fallback']['action'])[-3:]==['--home',str(store.root),'doctor']
+    assert cli.main(['--home',str(store.root),'status',queued['job']])==0
+    assert 'Full Cast used code-based speaker attribution. This model needs more memory.' in capsys.readouterr().out
     assert not local_model
 
 
