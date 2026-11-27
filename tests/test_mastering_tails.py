@@ -7,11 +7,11 @@ from audiobook import checks_setup, mastering_continuity, mastering_tails, qa_ca
 from audiobook.core import RATE, Store, filehash
 
 
-def pcm(path, burst_ms=30):
+def pcm(path, burst_ms=30, trailing_ms=30):
     samples = np.zeros(RATE * 2, dtype='<i2')
     speech_end = RATE * 4 // 5
     samples[:speech_end] = 1200 * np.sin(np.arange(speech_end) / 10)
-    burst_end = len(samples) - RATE * 30 // 1000
+    burst_end = len(samples) - RATE * trailing_ms // 1000
     burst_at = burst_end - RATE * burst_ms // 1000
     samples[burst_at:burst_end:2] = 1000
     samples[burst_at + 1:burst_end:2] = -1000
@@ -60,3 +60,32 @@ def test_detached_tail_repair_needs_two_exact_word_checks(
         assert filehash(take) == receipt['sha256']
         assert mastering_tails.prepare(store, job, takes, [receipt], observations) == (repairs, observations)
     assert requests == (['primary', 'secondary'] if not protected and burst_ms < 50 else [])
+
+
+def test_verified_terminal_burst_bypasses_ordinary_silence_trim_minimum(tmp_path, monkeypatch):
+    store = Store(tmp_path/'state')
+    take = tmp_path/'original.pcm'
+    receipt,_ = pcm(take,burst_ms=80,trailing_ms=0)
+    expected_end = receipt['samples'] - RATE*90//1000
+    unit = {'id':'u1','text':'Down by the stairs.','chapter':'Dock','pause_samples':960,
+            'cast':{'speaker':'bell','kind':'dialogue'}}
+    job = {'id':'0123456789abcdef','plan':{'utterances':[unit]}}
+    requests = []
+
+    def recognize(_python,model,rows):
+        assert Path(rows[0]['path']).read_bytes()==take.read_bytes()[:expected_end*2]
+        requests.append(model)
+        return [{'text':unit['text']}]
+
+    monkeypatch.setattr(qa_cache,'independent_pair',lambda _:('python',('one','two'),['a','b']))
+    monkeypatch.setattr(qa_cache,'recognize',recognize)
+    repairs,_ = mastering_tails.prepare(store,job,[(take,960)],[receipt],{})
+    assert repairs['u1']['recipe']==mastering_tails.TERMINAL_RECIPE
+    assert requests==['one','two']
+    edges={receipt['sha256']:mastering_continuity.observe_cast_edges(take,receipt['samples'])}
+    edit = mastering_continuity.cast_boundaries([unit],[receipt],[{}],edges,repairs)['u1']
+    assert 0<edit['trim_trailing_samples']<mastering_continuity.CAST_MIN_TRIM
+    assert mastering_continuity.sample_bounds(receipt['samples'],edit)==(0,expected_end)
+    assert filehash(take)==receipt['sha256']
+    unit['simultaneous_group'] = 'u2'
+    assert not mastering_tails.eligible(unit)

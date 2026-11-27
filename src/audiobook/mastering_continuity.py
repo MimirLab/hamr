@@ -9,7 +9,7 @@ from .core import Error, RATE, key
 from .performance import QUOTATION
 
 
-RECIPE = 'continuity-4'
+RECIPE = 'continuity-5'
 CAST_EDGE_METER = 'cast-quiet-margins-5ms-v1'
 CAST_EDGE_LIMIT = RATE * 2
 CAST_QUIET_PEAK = 32
@@ -118,7 +118,7 @@ def cast_boundaries(units, receipts, levels, observations, tail_repairs=None, *,
         first = max(0,leading-CAST_EDGE_GUARD)
         last = max(0,trailing-CAST_EDGE_GUARD)
         first = first if first>=CAST_MIN_TRIM else 0
-        last = last if last>=CAST_MIN_TRIM else 0
+        last = last if last>=CAST_MIN_TRIM or tail_repair else 0
         if first+last>=receipt['samples']:
             first=last=0
         if first or last:

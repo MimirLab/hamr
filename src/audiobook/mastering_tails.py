@@ -1,4 +1,4 @@
-"""Check a detached burst in a short narrator tag before removing it."""
+"""Check detached bursts in short cast takes before removing them."""
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -10,13 +10,14 @@ from .mastering_continuity import CAST_EDGE_GUARD
 
 
 RECIPE = 'reporting-tail-burst-1'
+TERMINAL_RECIPE = 'dialogue-terminal-burst-1'
 FRAME = RATE // 200
 LOOKBACK = RATE * 3 // 2
 MIN_QUIET = 350 // 5
 QUIET_PEAK = 24
 
 
-def separated_tail(path, samples):
+def separated_tail(path, samples, *, terminal=False):
     """Locate a brief burst following a long quiet gap at the end of a take."""
     width = min(samples, LOOKBACK)
     width -= width % FRAME
@@ -37,7 +38,10 @@ def separated_tail(path, samples):
     last = active[-1] + 1
     while last < len(peaks) and peaks[last] > 64:
         last += 1
-    if not 4 <= last - first <= 15 or not 2 <= len(peaks) - last <= 28:
+    if terminal:
+        if active[-1]!=len(peaks)-1 or not 4<=last-first<=20:
+            return None
+    elif not 4<=last-first<=15 or not 2<=len(peaks)-last<=28:
         return None
     burst = tail[first * FRAME:last * FRAME]
     if np.max(np.abs(np.diff(burst))) < 300:
@@ -51,7 +55,7 @@ def separated_tail(path, samples):
         quiet -= 1
     if end - quiet < MIN_QUIET:
         return None
-    trim_at = quiet * FRAME + CAST_EDGE_GUARD
+    trim_at = (end-2)*FRAME if terminal else quiet*FRAME+CAST_EDGE_GUARD
     if np.any(tail[trim_at - FRAME:trim_at + FRAME]):
         return None
     return {'trim_at': int(offset + trim_at), 'quiet_samples': int((end - quiet) * FRAME),
@@ -60,10 +64,11 @@ def separated_tail(path, samples):
 
 def eligible(unit):
     cast = unit.get('cast', {})
-    return (cast.get('speaker') == 'narrator' and cast.get('kind') == 'reporting_clause'
+    kind = 'reporting_clause' if cast.get('speaker')=='narrator' else 'dialogue'
+    return (cast.get('kind')==kind and not cast.get('shared_dialogue')
             and not cast.get('delivery')
             and not any(unit.get(field) for field in ('reaction', 'performance', 'performance_candidate',
-                                                       'quote_timing')))
+                                                       'quote_timing','simultaneous_group')))
 
 
 def prepare(store, job, takes, receipts, cache):
@@ -74,13 +79,15 @@ def prepare(store, job, takes, receipts, cache):
     for unit, (path, _), receipt in zip(job['plan']['utterances'], takes, receipts, strict=True):
         if not eligible(unit) or receipt['samples'] > 8 * RATE:
             continue
-        target = separated_tail(path, receipt['samples'])
+        terminal = unit['cast']['kind']=='dialogue'
+        target = separated_tail(path, receipt['samples'], terminal=terminal)
         if target is None:
             continue
         expected = comparison_tokens(unit['text'])
         if not expected:
             continue
-        identity = key([RECIPE, receipt['sha256'], target, expected])
+        recipe = TERMINAL_RECIPE if terminal else RECIPE
+        identity = key([recipe, receipt['sha256'], target, expected])
         saved = cache.get(identity) if isinstance(cache, dict) else None
         if isinstance(saved, dict) and saved.get('pcm_sha256') == receipt['sha256'] \
                 and saved.get('trim_at') == target['trim_at'] and len(saved.get('observers', ())) == 2:
@@ -104,7 +111,7 @@ def prepare(store, job, takes, receipts, cache):
                     continue
             if any(words != expected for words in matches):
                 continue
-            proof = {**target, 'recipe': RECIPE, 'pcm_sha256': receipt['sha256'], 'observers': fingerprints}
+            proof = {**target, 'recipe': recipe, 'pcm_sha256': receipt['sha256'], 'observers': fingerprints}
         observations[identity] = proof
         edits[unit['id']] = proof
     return edits, observations
