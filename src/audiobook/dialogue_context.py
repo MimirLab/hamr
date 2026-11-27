@@ -619,8 +619,8 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                 role = vocative(line,names)
                 if role and role!=confirmed[previous]:
                     add(role,'addressed_reply',witness)
-            if (previous_report := reports.get(anchor['fragment']['id'])) and (
-                    anchor['end']<=previous_report['reporting_start']<previous_report['reporting_end']<=first):
+            if ((previous_report := reports.get(anchor['fragment']['id'])) and not previous_report.get('kinship_report')
+                    and anchor['end']<=previous_report['reporting_start']<previous_report['reporting_end']<=first):
                 start = previous_report['reporting_end']
                 gap = text[start:first]
                 if (report_modifiers and not links[previous] and not votes

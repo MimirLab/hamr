@@ -92,7 +92,7 @@ def recurring_traits(blocks, fragments, effective_turns):
 
 def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal=False, narrated_subjects=None):
     from .dialogue_analysis import visible_source
-    from .dialogue_identity import person_name
+    from .dialogue_identity import KINSHIP_PRESENTATION, person_name
 
     evidence = defaultdict(list)
     seen = set()
@@ -131,6 +131,8 @@ def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal
         if subject := DESCRIBED_SUBJECT.fullmatch(label):
             noun = subject['noun'].casefold()
             value = 'feminine' if noun in ('girl','woman','lady') else 'masculine'
+            add(role,'presentation',value,'reported_subject',part)
+        if fragment.get('kinship_report') and (value:=KINSHIP_PRESENTATION.get(label.split()[-1].casefold())):
             add(role,'presentation',value,'reported_subject',part)
         if titled_portrayal and (name:=person_name(label)):
             title,_,surname = name.partition(' ')

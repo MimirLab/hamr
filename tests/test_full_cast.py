@@ -776,6 +776,29 @@ def test_resolved_reporting_pronoun_reaches_code_cast_without_using_the_aside():
     assert 'actor_proposal' not in previous['full_cast']['dossiers'][role]
 
 
+@pytest.mark.parametrize('report,relation,placement',[
+    ('“Wait,” answered Daisy’s mamma.', 'Daisy’s mamma', 'feminine'),
+    ('“Wait,” Daisy\'s brother replied.', "Daisy's brother", 'masculine'),
+    ("James’ mother said, “Wait.”", 'James’ mother', 'feminine'),
+    ('“Wait,” said Daisy’s cousin.', 'Daisy’s cousin', None),
+])
+def test_kinship_report_names_the_relative_and_keeps_the_full_narrator_tag(report,relation,placement):
+    doc = Document('Relatives','text','edition',[
+        Block('report',report,{}), Block('own','“Of course,” answered Daisy.',{})])
+    reading = plan(doc,{'full_cast':True})
+    roles = {row['label']:row['id'] for row in reading['full_cast']['roles']}
+    assert roles[relation]!=roles['Daisy']
+    fragment, = [item for item in reading['full_cast']['quotation_fragments'] if item.get('kinship_report')]
+    source = fragment['mention']
+    assert report[source['start']:source['end']]==relation
+    window = next(unit for unit in reading['utterances'] if 'Wait' in unit['text'])
+    assert window['cast']['speaker']==roles[relation]
+    tag = next(unit for unit in reading['utterances'] if relation in unit['text'])
+    assert tag['cast']['speaker']=='narrator'
+    dossier = reading['full_cast']['dossiers'][roles[relation]]
+    assert dossier.get('actor_proposal',{}).get('profile',{}).get('placement')==placement
+
+
 @pytest.mark.parametrize(('reply','linked'), [
     ('“Why, of course I do!” he wheezed. “It s Mr. Arthur Finch, the cartographer. Remember you!”', True),
     ('“Why, of course I do!” he said. “You are Arthur Finch.”', True),

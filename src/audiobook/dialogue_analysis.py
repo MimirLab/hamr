@@ -277,9 +277,15 @@ def interrupted_beginnings(text, outer, found, actor_pattern):
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
-                    named_onsets=False, standalone_report=False, reporting_names=False):
+                    named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
+    if kinship_reports:
+        from .dialogue_identity import POSSESSIVE_KINSHIP
+        from .performance import ATTRIBUTION
+
+        actor_pattern = rf'(?:{ATTRIBUTION}{POSSESSIVE_KINSHIP}|{actor_pattern})'
+        relation = re.compile(rf'{ATTRIBUTION}{POSSESSIVE_KINSHIP}')
     speaker = r'(?P<actor>'+actor_pattern+r')'
     aux = r'(?:(?:had|has|have)\s+)?'
     continuous = r'(?:was|were|is|are)\s+(?:saying|asking|replying|answering|responding)'
@@ -437,6 +443,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
                       **({'standalone_report':True} if prior_paragraph else {}),
                       **({'voice_source':True} if voice_source else {}),
+                      **({'kinship_report':True} if kinship_reports and relation.fullmatch(actor) else {}),
                       **({'spoken_form':speaking_form} if speaking_form else {})})
     if named_onsets:
         found.extend(interrupted_beginnings(text,outer,found,actor_pattern))
@@ -453,7 +460,7 @@ def reported_continuations(scenes, reports, blocks, antecedents):
             report = reports.get(first['id'])
             following = reports.get(second['id'])
             if (not (first.get('basis')=='explicit_reporting_clause' or narrated) or second['speaker'] is not None
-                    or not report or report.get('voice_source')
+                    or not report or report.get('voice_source') or report.get('kinship_report')
                     or second.get('narrative_use') or 'spoken_form' in second
                     or any(f['continued'] or f['mixed_delimiters'] or len(f['parts'])!=1 for f in (first,second))
                     or first['parts'][0]['block']!=second['parts'][0]['block']):
@@ -608,7 +615,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
                                  extended_reporting=identity_revision>=9,vocal_manners=identity_revision>=12,
                                  voice_sources=identity_revision>=13,named_onsets=identity_revision>=21,
-                                 standalone_report=identity_revision>=25,reporting_names=identity_revision>=26)
+                                 standalone_report=identity_revision>=25,reporting_names=identity_revision>=26,
+                                 kinship_reports=identity_revision>=36)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -673,7 +681,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if folded in pronouns or observed['turn'] in local_families:
             continue
         nominal = label[:1].islower() or folded.startswith(('the ','a ','an ','my ','your ','his ','her ','our ','their '))
-        scope = observed['scene'] if nominal else None
+        scope = observed['scene'] if nominal or observed.get('kinship_report') else None
         names.setdefault((folded,scope),label)
         if observed['verb']=='exclaimed':
             deferred_exclaim_names.add((folded,scope))
@@ -777,6 +785,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             return
         mention = {'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']}
         fragment.update(surface_label=observed['actor'],mention=mention)
+        if observed.get('kinship_report'):
+            fragment['kinship_report'] = True
         for part in observed['reporting_parts']:
             spans.setdefault(part['block'],[]).append({
                 'start':part['start'],'end':part['end'],'speaker':'narrator','basis':'reporting_clause',

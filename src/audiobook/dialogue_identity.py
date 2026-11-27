@@ -7,7 +7,7 @@ import re
 from .core import key
 
 
-REVISION = 35
+REVISION = 36
 RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4,
                   'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,
                   'faithful-48':6,'faithful-49':7,'faithful-50':8,'faithful-51':8,
@@ -17,7 +17,16 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-69':19,'faithful-70':20,'faithful-71':21,'faithful-72':22,'faithful-73':23,'faithful-74':24,
                   'faithful-75':25,'faithful-76':26,'faithful-77':27,'faithful-78':28,'faithful-79':29,
                   'faithful-80':30,'faithful-81':31,'faithful-82':31,'faithful-83':32,'faithful-84':33,
-                  'faithful-85':34,'faithful-86':35}
+                  'faithful-85':34,'faithful-86':35,'faithful-87':36}
+
+KINSHIP_PRESENTATION = {
+    **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',
+                     'daughter','niece','wife'),'feminine'),
+    **dict.fromkeys(('father','papa','dad','grandfather','grandpa','uncle','brother',
+                     'son','nephew','husband'),'masculine'),
+}
+KINSHIP_HEADS = '|'.join((*KINSHIP_PRESENTATION,'parent','child','cousin','sibling','spouse'))
+POSSESSIVE_KINSHIP = rf"(?:['’]s|(?<=s)['’])[ \t]+(?i:{KINSHIP_HEADS})(?![\w'’-])"
 
 
 def for_rules(rule_revision):
