@@ -847,7 +847,7 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
     output=['-movflags','+faststart+disable_chpl','-f','mp4',str(book)]
     encode_recovery=f'Check the destination storage and FFmpeg, then retry.\n{retry}'
 
-    def encode(gain):
+    def encode(gain, bitrate=64):
         volume=['-af',f'volume={gain:.2f}dB:precision=double'] if gain else []
         if edits:
             pcm_input=mastering.FLOAT_INPUT
@@ -856,7 +856,7 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
             pcm_input=mastering.PCM_INPUT
             audio=mastering.rendered_pcm(takes)
         mastering.run_audio([*common,*pcm_input,*metadata,*volume,
-                             '-ar',str(RATE),'-c:a','aac','-b:a','64k',*output],
+                             '-ar',str(RATE),'-c:a','aac','-b:a',f'{bitrate}k',*output],
                             audio,error_code='encode_failed',message='AAC assembly failed.',action=encode_recovery)
 
     if previous:
@@ -872,15 +872,30 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
                 reference = control['nominal_speech_lufs']
                 recipe = {**recipe,'target_lufs':control['policy']['ordinary_target_lufs'],
                           'max_boost_db':control['policy']['programme_max_boost_db']}
-            master_report.update(mastering.encode_checked(book,input_reading,recipe,encode,gain_reference_lufs=reference),
-                                 analysis_cache_reused=reused,take_levels=diagnostics)
+            attempts = []
+            for bitrate in (64,96,128):
+                mastered = mastering.encode_checked(book,input_reading,recipe,
+                    lambda gain:encode(gain,bitrate),gain_reference_lufs=reference)
+                if control:
+                    from .mastering_levels import verify_decoded
+
+                    try:
+                        mastered['decoded_speech_levels'] = verify_decoded(
+                            book,rows,edits,mastered['applied_gain_db'])
+                    except Error as exc:
+                        if exc.code!='mastering_level_drift' or bitrate==128:
+                            raise
+                        attempts.append({'bitrate_kbps':bitrate,'code':exc.code,'message':exc.message})
+                        continue
+                master_report.update(mastered,aac_bitrate_kbps=bitrate,
+                                     analysis_cache_reused=reused,take_levels=diagnostics)
+                if attempts:
+                    master_report['rejected_aac_attempts'] = attempts
+                break
             if checks:=diagnostics.get('shared_reply_timing'):
                 from .mastering_shared import verify_decoded
                 if rejected:=verify_decoded(store,j,book,rows,checks):
                     return rejected
-            if diagnostics.get('level_control'):
-                from .mastering_levels import verify_decoded
-                master_report['decoded_speech_levels']=verify_decoded(book,rows,edits,master_report['applied_gain_db'])
         except Error as exc:
             raise Error(exc.code,exc.message+' Checked narration is retained.',recover) from exc
     else:

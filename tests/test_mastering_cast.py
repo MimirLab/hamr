@@ -113,8 +113,9 @@ def test_no_narration_baseline_gives_actors_equal_weight():
 
 @pytest.mark.parametrize('saved_contract',[1,2,3])
 def test_default_natural_export_and_remaster_keep_raw_audio_and_exact_timing(tmp_path,monkeypatch,capsys,saved_contract):
+    from audiobook import mastering_levels
     from audiobook.backend import validate_pcm
-    from audiobook.core import Store
+    from audiobook.core import Error, Store
     from audiobook.intake import inspect_source
     from audiobook.jobs import bind_speech, clip_key, create, render, repair
     from audiobook.full_cast import effective_voice, voice_identity
@@ -155,8 +156,26 @@ def test_default_natural_export_and_remaster_keep_raw_audio_and_exact_timing(tmp
         writejson(path.with_name('receipt.json'), {**receipt, 'key': k,
                   'voice_sha256': key(voice_identity(effective_voice(job, unit)))})
         raw[path] = filehash(path)
+    if saved_contract==3:
+        accepted_levels = mastering_levels.verify_decoded
+        calls = []
+
+        def reject_first_bitrate(*args):
+            checked = accepted_levels(*args)
+            calls.append(checked)
+            if len(calls)==1:
+                raise Error('mastering_level_drift','The first AAC export changed the measured level.')
+            return checked
+
+        monkeypatch.setattr(mastering_levels,'verify_decoded',reject_first_bitrate)
     first = Path(render(store, job['id'], allow_synthesis=False)['output'])
     report = json.loads((first / 'report.json').read_text())
+    if saved_contract==3:
+        assert len(calls)==2
+        assert report['mastering']['aac_bitrate_kbps']==96
+        assert report['mastering']['rejected_aac_attempts']==[{
+            'bitrate_kbps':64,'code':'mastering_level_drift',
+            'message':'The first AAC export changed the measured level.'}]
     edits = report['mastering']['take_levels']['continuity']['edits']
     quiet = next(u['id'] for u in job['plan']['utterances'] if 'Can you hear' in u['text'])
     assert edits[quiet]['gain_db'] == 18
