@@ -346,12 +346,17 @@ class Passages:
         first,last = fragment['parts'][0],fragment['parts'][-1]
         return self.starts[first['block']]+first['start'],self.starts[last['block']]+last['end']
 
-    def request(self,batch,padding,context):
+    def request(self,batch,padding,context,*,bounds=None):
         ranges = [self.range(target) for target in batch]
-        budget = max(0,3*context-(ranges[-1][1]-ranges[0][0]))
-        margin = min(padding,budget//2)
-        start = max(0,ranges[0][0]-margin)
-        end = min(len(self.text),ranges[-1][1]+margin)
+        if bounds is None:
+            budget = max(0,3*context-(ranges[-1][1]-ranges[0][0]))
+            margin = min(padding,budget//2)
+            start = max(0,ranges[0][0]-margin)
+            end = min(len(self.text),ranges[-1][1]+margin)
+        else:
+            start,end = bounds
+            if not 0<=start<=ranges[0][0]<=ranges[-1][1]<=end<=len(self.text):
+                raise Error('cast_analysis_reply','The requested source window omits a quotation.')
         requested = {f'q{index+1}':row for index,row in enumerate(batch)}
         allowed = sorted({role for row in batch for role in row['roles']})
         roles = {f'r{index+1}':role for index,role in enumerate(allowed)}

@@ -504,6 +504,61 @@ def test_paragraph_subject_does_not_use_a_possessive_or_competing_actor(tmp_path
     assert not any(paragraph_witness(passages,row) for row in eligible)
 
 
+@pytest.mark.parametrize(('rules','narrow_answer','recovered'),[
+    ('faithful-74','Mira',True),('faithful-74','Jon',False),('faithful-74','timeout',False),
+    ('faithful-73','Mira',False),
+])
+def test_paragraph_review_can_recover_the_printed_subject_after_a_wider_error(
+        tmp_path,local_model,monkeypatch,rules,narrow_answer,recovered):
+    source = tmp_path/'carriage.txt'
+    source.write_text(
+        'Jon said, “The horses are ready.”\n\nMira said, “Good evening.”\n\n'
+        'Mira was utterly hopeless. She counted the coins alone. She took her scarf from the chair.\n\n'
+        '“Jon,” she cried, “please leave the carriage here.”',encoding='utf-8')
+    original = local_text.LocalTextRuntime.decide
+    windows = []
+
+    def deliberate(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        if 'requested' not in payload:
+            return original(self,messages,schema,limit)
+        if payload.get('task')!='identify_with_source':
+            return dict.fromkeys(payload['requested'],'unknown'),{}
+        roles = {row['name']:slot for slot,row in payload['roles'].items()}
+        assert set(roles)=={'Mira','Jon'}
+        assert not payload['proposals'] and not any(payload['witnesses'].values())
+        selected = 'Jon' if 'horses' in payload['source'] else narrow_answer
+        windows.append(payload['source'])
+        if selected=='timeout':
+            raise local_text.DecisionTimeout(314)
+        return {slot:{'speaker':roles[selected],'witness':'none'} for slot in payload['requested']},{}
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',deliberate)
+    doc = inspect_source(source)
+    store = Store(tmp_path/'store')
+    config = {'full_cast':True}
+    policy = cast_analysis.prepare(store,doc,config,cast_analysis.mode(store,config),rule_revision=rules)
+    receipt = policy['full_cast']['analysis']
+    result = plan(doc,policy,rule_revision=rules)
+    lead,last = result['full_cast']['quotation_fragments'][-2:]
+    assert len(windows)==(3 if narrow_answer=='timeout' else 2 if rules=='faithful-74' else 1)
+    if rules=='faithful-74':
+        assert windows[1].startswith('Mira was utterly hopeless.')
+        assert windows[1].endswith('<q2>“please leave the carriage here.”</q2>')
+        assert receipt['attribution_runs'][1]['scope']=='narrated_paragraph'
+        if narrow_answer=='timeout':
+            assert receipt['attribution_runs'][1]['observed']=={'status':'timeout','prompt_tokens':314}
+    if recovered:
+        assert lead['turn']==last['turn']
+        assert actor_rows(result,'“Jon,”')==actor_rows(result,'“please leave the carriage here.”')==['Mira']
+        assert [row['cast']['label'] for row in result['utterances'] if 'she cried,' in row['text']]==['Narrator']
+        for decision in receipt['decisions'].values():
+            assert decision['attribution_review']['wider_review']['verdict']=='unclear'
+    else:
+        assert lead['speaker'] is last['speaker'] is None
+        assert all('wider_review' not in row['attribution_review'] for row in receipt['decisions'].values())
+
+
 def test_plan_routes_identical_quotes_by_source_and_preserves_confirmed_actors(source,tmp_path,local_model,capsys):
     arguments = ['--home',str(tmp_path/'store'),'plan',str(source),'--full-cast','--offline','--json']
     assert cli.main([*arguments,'--cast-analysis','code'])==0

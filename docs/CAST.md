@@ -126,6 +126,8 @@ Use `hamr doctor --json` to see each fitting profile, its cache format, memory e
 
 Hamr indexes the whole edition and retrieves passages for each character. The embedding model exits before Bonsai starts. Hamr uses source rules first, then asks the text model to propose speakers and check uncertain lines against the printed evidence. This finishes before dossier extraction. A verified reporting clause can recover a misassigned line and supply evidence for the correct character. An exchange with a named listener and a supported clarification can inform the scene’s delivery. Unresolved dialogue stays in the recording and is marked in the cast report. Independently supported narration can still supply character facts.
 
+When a named subject in the previous paragraph leads into an attached pronoun tag, Hamr can recheck those two paragraphs on their own. A matching model answer and the exact printed passage establish the actor. If both halves of an interrupted sentence are verified, they share one actor turn while the narrator reads the reporting words.
+
 Run `hamr status JOB` during this preparation to see the last saved Full Cast stage and its counts. `hamr status JOB --json` includes a `cast_progress` record with speaker proposals, speaker reviews and completed dossier packets. Earlier checkpoints can show saved counts before a phase or total is available.
 
 When a reporting clause uses a shared surname, Hamr checks the surrounding passage against the possible speakers with that name. The cast editor shows the shared tag and the possible speakers. A contextual choice can guide the reading while the dossier continues to require source-confirmed evidence for facts.

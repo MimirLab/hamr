@@ -362,8 +362,8 @@ def paragraph_witness(passages,target):
         for part in parts]}
 
 
-def identify(runtime, passages, candidates, context):
-    from .local_text import ContextLimit
+def identify(runtime, passages, candidates, context, *, bounds=None):
+    from .local_text import ContextLimit, DecisionTimeout
 
     if any(target['scene'] in passages.viewpoint_scenes for target,_ in candidates):
         readings = [row for row in candidates if 'spoken_form' in row[0]]
@@ -371,12 +371,13 @@ def identify(runtime, passages, candidates, context):
         if readings and dialogue:
             # A borrowed first-person text has a different source owner from
             # the book's first-person narrator. Review the two tasks separately.
-            readers,reading_audit = identify(runtime,passages,readings,context)
-            actors,dialogue_audit = identify(runtime,passages,dialogue,context)
+            readers,reading_audit = identify(runtime,passages,readings,context,bounds=bounds)
+            actors,dialogue_audit = identify(runtime,passages,dialogue,context,bounds=bounds)
             return {**readers,**actors},[*reading_audit,*dialogue_audit]
 
     batch = [target for target,_ in candidates]
-    messages,initial,requested,roles,source = passages.request(batch,850,context)
+    messages,initial,requested,roles,source = (passages.request(batch,850,context) if bounds is None
+                                              else passages.request(batch,850,context,bounds=bounds))
     slots = {role:slot for slot,role in roles.items()}
     payload = json.loads(messages[1]['content'])
     payload['task'] = 'identify_with_source'
@@ -403,11 +404,16 @@ def identify(runtime, passages, candidates, context):
     except ContextLimit:
         if len(batch)>1:
             middle = len(batch)//2
-            first,a = identify(runtime,passages,candidates[:middle],context)
-            last,b = identify(runtime,passages,candidates[middle:],context)
+            first,a = identify(runtime,passages,candidates[:middle],context,bounds=bounds)
+            last,b = identify(runtime,passages,candidates[middle:],context,bounds=bounds)
             return {**first,**last},[*a,*b]
         verdicts = {slot:{'speaker':'unclear','witness':'none'} for slot in shape}
         observed = {'status':'context_limit'}
+    except DecisionTimeout as error:
+        if bounds is None:
+            raise
+        verdicts = {slot:{'speaker':'unclear','witness':'none'} for slot in shape}
+        observed = {'status':'timeout','prompt_tokens':error.prompt_tokens}
     if verdicts.keys()!=shape.keys() or any(
         not isinstance(value,dict) or value.keys()!={'speaker','witness'}
         or value['speaker'] not in shape[slot]['properties']['speaker']['enum']
@@ -416,6 +422,9 @@ def identify(runtime, passages, candidates, context):
     ):
         raise Error('cast_analysis_reply','The local attribution reviewer returned an invalid identification.')
     results = {}
+    local_groups = {}
+    window = {part['block']:part for part in source}
+    revision = passages.analysis.discovery['identity_revision']
     for slot,(target,proposal) in zip(requested,candidates,strict=True):
         value = verdicts[slot]
         speaker = roles.get(value['speaker'])
@@ -438,13 +447,15 @@ def identify(runtime, passages, candidates, context):
         elif (not direct[slot] and passages.analysis.discovery['identity_revision']>=20
               and (exchange:=directed_reply(passages,target))):
             speaker,witness = exchange
-        elif (not direct[slot] and speaker and passages.analysis.discovery['identity_revision']>=23
-              and (paragraph:=paragraph_witness(passages,target)) and paragraph[0]==speaker):
-            window = {part['block']:part for part in source}
-            if all((covered:=window.get(part['block'])) and
+        elif not direct[slot] and revision>=23 and (paragraph:=paragraph_witness(passages,target)):
+            if paragraph[0]==speaker and all((covered:=window.get(part['block'])) and
                    covered['start']<=part['start']<part['end']<=covered['end']
                    for part in paragraph[1]['parts']):
                 witness = paragraph[1]
+            if revision>=24 and bounds is None:
+                anchor = paragraph[1]['paragraph_anchor']
+                narrative = paragraph[1]['parts'][0]['block']
+                local_groups.setdefault((anchor,narrative),[]).append((target,proposal))
         if witness:
             verdict = 'recovered' if speaker!=proposal else 'supported'
         elif value['speaker']=='prose' and ambiguity(passages,target,target['speaker'])=='short_quote_inside_prose':
@@ -461,5 +472,27 @@ def identify(runtime, passages, candidates, context):
         if risk:=ambiguity(passages,target,proposal):
             result['reason'] = risk
         results[target['id']] = result
-    return results,[{'request_sha256':key([prompt,schema,source]),'reply_sha256':key(verdicts),
-                     'source':source,'targets':list(results),'observed':observed}]
+    audit = [{'request_sha256':key([prompt,schema,source]),'reply_sha256':key(verdicts),
+              'source':source,'targets':list(results),'observed':observed,
+              **({'scope':'narrated_paragraph'} if bounds is not None else {})}]
+    for (anchor,narrative),group in local_groups.items():
+        pending = {target['id'] for target,_ in group
+                   if 'witness' not in results[target['id']] and results[target['id']]['verdict']!='prose'}
+        if pending:
+            focused,proof = identify_paragraph(runtime,passages,group,context,narrative)
+            audit.extend(proof)
+            for identifier in pending:
+                checked = focused.get(identifier,{})
+                if checked.get('witness',{}).get('paragraph_anchor')==anchor:
+                    results[identifier] = {**checked,'wider_review':results[identifier]}
+    return results,audit
+
+
+def identify_paragraph(runtime,passages,group,context,narrative):
+    """Recheck the exact printed subject and quote together when surrounding turns confuse ownership."""
+    last = group[-1][0]
+    block = last['parts'][-1]['block']
+    start = passages.starts[narrative]
+    stop = min(passages.starts[block]+len(passages.analysis.blocks[block].source),
+               passages.range(last)[1]+850)
+    return identify(runtime,passages,group,context,bounds=(start,stop))
