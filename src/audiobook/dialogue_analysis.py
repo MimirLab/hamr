@@ -492,7 +492,8 @@ def collapses_pair(fact, redirected):
 
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None, shared_speech=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
-    from .dialogue_context import interrupted_reporting_subjects, narrated_reporting_subjects, policy, resolve_scene
+    from .dialogue_context import (acknowledged_replies, interrupted_reporting_subjects,
+                                   narrated_reporting_subjects, policy, resolve_scene)
     from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
                                     narrated_family_members, normalize_name, printed_self_names,
                                     self_introductions, viewpoints)
@@ -861,6 +862,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if identity_revision>=30:
                 subjects = chain(subjects,interrupted_reporting_subjects(
                     text,context,locations,context_roles,context_reports))
+            if identity_revision>=34:
+                subjects = chain(subjects,acknowledged_replies(
+                    text,context,locations,context_roles,context_reports,block_order))
             for fragment,owner,evidence in subjects:
                 turn = fragment['id']
                 observed = context_reports[turn]

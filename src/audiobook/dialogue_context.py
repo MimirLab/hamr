@@ -3,6 +3,7 @@
 from bisect import bisect_left
 from collections import defaultdict
 from functools import cache
+from itertools import pairwise
 from pathlib import Path
 import re
 
@@ -69,6 +70,16 @@ RECIPROCAL_BEAT = re.compile(
     r'(?:(?:touched|clinked|raised)\s+(?:our\s+)?glasses'
     r'|shook hands|exchanged\s+(?:a glance|smiles))\.\s*$')
 PERSON_WORDS = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+ACKNOWLEDGES_CALL = re.compile(
+    rf'\s*(?P<name>{PERSON_WORDS})\s+(?:nodded|bowed)(?:\s+[a-z]+ly)?'
+    r'\s+(?:back\s+)?(?:at|to)\s+(?:him|her|them)\.\s*')
+DIRECTS_CHECK = re.compile(
+    r"(?:^|[,;:]\s*)(?:you\s+)?(?:look\s+to\s+see|see|check)\s+"
+    r"(?:if|whether)\s+(?P<state>[^,.!?;:“”\"]{1,110})[,.!?]?\s*$",re.I)
+FOLLOWS_CHECK = re.compile(
+    rf"\s*(?P<name>{PERSON_WORDS})\s+(?:looked|checked|turned)\s+to\s+see\s+"
+    r"(?:if|whether)\s+(?P<state>[^,.!?;:“”\"]{1,110})(?=[,.!?;:]|$)")
+DO_TENSE = re.compile(r"\b(?:do|does|did)(?P<negative>n['’]t)?\b",re.I)
 DESCRIPTION_NAME = re.compile(
     rf'(?P<name>{PERSON_WORDS})(?:\s+is|[’\x27]s|\s+s)\s+(?:our|the)\s+'
     r'(?P<description>[a-z][a-z-]{2,})[.!](?=\s|$)')
@@ -107,6 +118,62 @@ def addressed_role(line, names):
         if form==spoken or (' ' not in spoken and title in TITLES and surname==spoken):
             owners.add(role)
     return next(iter(owners)) if len(owners)==1 else None
+
+
+def acknowledged_replies(text, quotes, locations, roles, reports, block_order):
+    """Join the address, acknowledgment and a literal follow-through by the caller."""
+    names = named_roles(roles,quotes[0]['fragment']['scene'])
+    blocks = {block.id:i for i,(block,_,_) in enumerate(locations)}
+
+    def state_words(state):
+        reduced = DO_TENSE.sub(lambda match:'do not' if match['negative'] else 'do',state.casefold())
+        return re.findall(r"[^\W_]+(?:['’][^\W_]+)?",reduced)
+
+    for previous,row in pairwise(quotes):
+        call,reply = previous['fragment'],row['fragment']
+        caller = call['speaker']
+        before,after = reports.get(call['id']),reports.get(reply['id'])
+        if (caller is None or call.get('basis')!='explicit_reporting_clause'
+                or not before or not after or before.get('voice_source')
+                or reply.get('basis') not in (None,'contextual_speaker')
+                or reply.get('narrative_use') or 'spoken_form' in reply
+                or len(call['parts'])!=1 or len(reply['parts'])!=1):
+            continue
+        pronoun = after['actor'].casefold()
+        line = text[previous['start']+1:previous['end']-1]
+        owner = addressed_role(line,names) or vocative(line,names)
+        if (not owner or owner==caller or reply['speaker'] not in (None,owner)
+                or pronoun not in ('he','she') or not compatible(roles[owner],pronoun)):
+            continue
+        i = blocks[reply['parts'][0]['block']]
+        if i==0 or i+1==len(locations):
+            continue
+        call_block,call_start,call_end = locations[i-1]
+        reply_block,reply_start,reply_end = locations[i]
+        follow_block,follow_start,follow_end = locations[i+1]
+        if (call_block.id!=call['parts'][0]['block']
+                or block_order[call_block.id]+1!=block_order[reply_block.id]
+                or block_order[reply_block.id]+1!=block_order[follow_block.id]
+                or not previous['end']<=before['reporting_start']<before['reporting_end']<=call_end
+                or text[before['reporting_end']:call_end].strip()
+                or not row['end']<=after['reporting_start']<after['reporting_end']<=reply_end
+                or text[after['reporting_end']:reply_end].strip()):
+            continue
+        acknowledgment = ACKNOWLEDGES_CALL.fullmatch(text,reply_start,row['start'])
+        directive = DIRECTS_CHECK.search(text[row['start']+1:row['end']-1])
+        reaction = FOLLOWS_CHECK.match(text,follow_start,follow_end)
+        if (not (acknowledgment and directive and reaction)
+                or names.get(acknowledgment['name'])!=owner or names.get(reaction['name'])!=caller):
+            continue
+        requested = state_words(directive['state'])
+        if len(requested)<2 or requested!=state_words(reaction['state']):
+            continue
+        parts = ((call_block,call_start,previous['start'],call_end),
+                 (reply_block,reply_start,reply_start,acknowledgment.end()),
+                 (follow_block,follow_start,follow_start,reaction.end()))
+        yield reply,owner,[{'block':block.id,'start':start-origin,'end':end-origin,
+                            'visible_sha256':digest(text[start:end].encode())}
+                           for block,origin,start,end in parts]
 
 
 def continued_speech_subject(prose, sentences, names, pronoun):

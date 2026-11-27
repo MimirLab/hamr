@@ -293,6 +293,42 @@ def test_named_voice_and_joint_action_need_a_continuing_speech_subject(prose):
     assert 'attribution_witness' not in after['full_cast']['quotation_fragments'][-1]
 
 
+@pytest.mark.parametrize(('reaction','tag','supported'),[
+    ('Leif looked to see if it didn’t.', 'he said.', True),
+    ('Leif looked to see if it did.', 'he said.', False),
+    ('Morgan looked to see if it didn’t.', 'he said.', False),
+    ('Leif rubbed his eyes and left.', 'he said.', False),
+    ('Leif looked to see if it didn’t.', 'said Leif.', False),
+])
+def test_acknowledged_reply_needs_the_caller_to_act_on_the_actual_words(reaction,tag,supported):
+    from audiobook.cast_analysis import targets
+    from audiobook.full_cast import Analysis
+
+    lines = [
+        '“Good morning,” said Corin.',
+        '“Wait outside,” said Morgan.',
+        '“Hallo, Corin!” said Leif.',
+        f'Corin nodded quietly at him. “The clock may have stopped, you check if it doesn’t,” {tag}',
+        reaction,
+    ]
+    doc = Document('The clock','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    previous = Analysis(doc,{},identity_revision=33,shared_speech=True)
+    old_reply = previous.discovery['quotation_fragments'][-1]
+    cast = plan(doc,{'full_cast':True})
+    reply = cast['full_cast']['quotation_fragments'][-1]
+    assert reply['id']==old_reply['id']
+    if supported:
+        actor = next(row['id'] for row in cast['full_cast']['roles'] if row['label']=='Corin')
+        assert reply['speaker']==actor and reply['basis']=='cast_exchange'
+        assert old_reply['id'] in {target['id'] for target in targets(previous)}
+        assert [(row['text'],row['cast']['label']) for row in cast['utterances'][-3:-1]]==[
+            ('“The clock may have stopped, you check if it doesn’t,”','Corin'),('he said.','Narrator')]
+        proof = reply['attribution_witness']['parts']
+        assert proof[0]['block']=='2' and proof[2]['block']=='4'
+    else:
+        assert 'attribution_witness' not in reply
+
+
 @pytest.mark.parametrize(('extra','lead','address'),[
     ('“So will I,” said Ada Fox.','Ada Mercer looked at him.','You must tell me the truth, Ada Mercer.'),
     ('','Mr. Holt opened the door.','You must tell me the truth, Ada Mercer.'),
