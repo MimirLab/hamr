@@ -666,6 +666,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 'reported_turns':[turn]})
         mentions.append({**mention,'entity':identifier})
 
+    def remove_owned_span(fragment):
+        turn = fragment['id']
+        for block in {part['block'] for part in fragment['parts']}:
+            spans[block] = [span for span in spans[block] if span.get('turn')!=turn]
+
     deferred_viewpoints = {}
     deferred_exclaims = {}
     self_named = {}
@@ -748,6 +753,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             for (short,long),(evidence,basis) in source_aliases.items():
                 if link:=merge_alias(bindings,roles,fixed,short,long,evidence,basis=basis,redirected=redirected):
                     approved.append(link)
+        visits = []
+        if identity_revision>=18:
+            from .dialogue_visits import exchanges, reconcile
+
+            guest_links,visits = reconcile(scenes,identity_reports,bindings,roles,fixed,redirected)
+            approved.extend(guest_links)
         for fragment in turns.values():
             if replacement:=redirected.get(fragment['speaker']):
                 fragment['speaker'] = replacement[0]
@@ -767,12 +778,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     ranked.setdefault(speaker,{**candidate,'speaker':speaker})
                 fragment['candidates'] = list(ranked.values())
                 if invalidated and fragment.get('basis')=='contextual_speaker':
-                    uid = fragment['id']
                     fragment.update(kind='quotation',speaker=None)
                     fragment.pop('basis')
                     fragment.pop('delivery',None)
-                    for block in {part['block'] for part in fragment['parts']}:
-                        spans[block] = [span for span in spans[block] if span.get('turn')!=uid]
+                    remove_owned_span(fragment)
         for owned in spans.values():
             for span in owned:
                 if replacement:=redirected.get(span['speaker']):
@@ -781,6 +790,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for mention in mentions:
             if replacement:=redirected.get(mention['entity']):
                 mention['entity'] = replacement[0]
+        if visits:
+            for fragment,role,observed,source in exchanges(visits,identity_reports):
+                if fragment['speaker']==role:
+                    continue
+                if fragment['speaker'] is not None:
+                    remove_owned_span(fragment)
+                attribute(fragment,role,'cast_exchange',observed)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':source}
     for observed in shared:
         block = observed['block']
         start,end = observed['start'],observed['end']

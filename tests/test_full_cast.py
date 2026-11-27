@@ -469,6 +469,50 @@ def test_explicit_self_name_retains_individually_pinned_roles():
     assert {row['speaker'] for row in pinned['quotation_fragments']}=={roles['Finch'],roles['Arthur Finch']}
 
 
+@pytest.mark.parametrize(('extra','ending','link_expected'), [
+    ('','I watched her until the white feather in her turban was out of sight.',True),
+    ('','I kept my eyes on the white feather in another woman’s turban.',False),
+    ('','I watched her until the feather in her blue turban was out of sight.',False),
+    ('','“I liked the white feather in her turban,” said Captain Holt.',False),
+    ('The clock rang. Another woman entered.',
+     'I watched her until the white feather in her turban was out of sight.',False),
+])
+def test_visiting_role_needs_a_repeated_portrait_in_the_same_scene(extra,ending,link_expected):
+    lines = [
+        'Mrs. Bell entered the room. She wore a turban with a white feather.',
+        '“I have come to you, Captain Holt,” she said.',
+        '“I am listening,” said Captain Holt. “Is there something you wanted to ask?”',
+        '“Yes. That is why I have come to you.”',
+        *([extra] if extra else []),
+        '“Goodbye,” said our visitor, and, with a glance around, she took her bag and hurried away. '+ending,
+        '* * *',
+        '“Do you have the time?” said our visitor.',
+        '“Bring my bag,” said Mrs. Bell.',
+    ]
+    doc = Document('The visit','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-67')
+    after = plan(doc,{'full_cast':True})
+    old,read = (item['full_cast'] for item in (before,after))
+    links = [row for row in read.get('identity_links',()) if row['kind']=='scoped_descriptor']
+    assert len(links)==int(link_expected)
+    assert [row['parts'] for row in old['quotation_fragments']]==[
+        row['parts'] for row in read['quotation_fragments']]
+    assert ' '.join(unit['text'] for unit in before['utterances'])==' '.join(unit['text'] for unit in after['utterances'])
+    if not link_expected:
+        return
+    link, = links
+    role = link['role']
+    assert link['forms']==['our visitor','Mrs. Bell']
+    first,_,_,reply,departure,later,named = read['quotation_fragments']
+    assert first['speaker']==reply['speaker']==departure['speaker']==named['speaker']==role
+    assert later['speaker']!=role and departure['surface_label']=='our visitor'
+    for part in reply['attribution_witness']['parts']:
+        assert digest(lines[int(part['block'])][part['start']:part['end']].encode())==part['visible_sha256']
+    earlier_id = old['quotation_fragments'][4]['speaker']
+    pinned = plan(doc,{'full_cast':{'roles':{earlier_id:{'label':'our visitor','voice':'narrator'}}}})
+    assert not any(row['kind']=='scoped_descriptor' for row in pinned['full_cast'].get('identity_links',()))
+
+
 def test_named_narration_feeds_both_palette_and_small_context_dossiers():
     from audiobook.cast_actor import fixed_properties, project
     from audiobook.cast_claims import accepted
