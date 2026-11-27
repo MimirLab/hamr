@@ -951,8 +951,8 @@ def dispatch(argv=None):
                                 'Run qa without --recheck to use a different verifier.')
                 result=check(s,a.job,None,None,recheck=True)
             else:
-                python,model,_=observer(s,a.asr_python,a.asr_model,use_second=False)
-                result=check(s,a.job,python,model,a.all,a.require_review)
+                python,model,second=observer(s,a.asr_python,a.asr_model,use_second=a.require_review)
+                result=check(s,a.job,python,model,a.all,a.require_review,second_model=second)
             if jm:
                 emit(result,True)
             else:

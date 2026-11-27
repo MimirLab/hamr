@@ -182,10 +182,12 @@ def reading_identity(job, utterance):
     return key(values)
 
 
-def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=False):
+def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=False,second_model=None):
     with store.lock():
         j=store.get(jid); utterances=j['plan']['utterances']
         from . import performance
+        from .cast_name_qa import check_spellings, name_roles
+        roles = name_roles(j)
         if recheck: require_review=True
         if require_review: all_clips=True
         listening_keys={r['clip_key'] for r in j.get('listening_findings',[]) if r['status']=='open'}
@@ -193,8 +195,10 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         if not utterances: raise Error('qa_empty','No eligible speech passages.')
         from .qa_cache import audible_text, observe
         historical_challengers={}
+        saved_name_observer=None
         if recheck:
             previous=previous_report(store,j)
+            saved_name_observer=previous.get('cast_name_observer')
             observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'])
             historical_challengers={(row['utterance'],row['pcm_sha256']):row['challenger_observation']
                                     for row in previous['rows'] if 'challenger_observation' in row}
@@ -216,7 +220,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             literal_ref=tokens(u['text']);literal_hyp=tokens(row['text']);literal_edits=distance(literal_ref,literal_hyp);raw_errors+=literal_edits;raw_words+=len(literal_ref)
             plausible=[s for s in row['segments'] if s['start']<row['audio_seconds']+.1]
             observed=audible_text(row,row['audio_seconds'])
-            comparison_text=notation_observation(u['text'],performance.lexical_observation(u,observed))
+            lexical = performance.lexical_observation(u,observed)
+            comparison_text=notation_observation(u['text'],lexical,name_roles=roles) if roles else notation_observation(u['text'],lexical)
             sound=performance.authored_sound_observation(u,observed,comparison_text)
             ref=comparison_tokens(u['text']);hyp=comparison_tokens(comparison_text);edits=distance(ref,hyp);errors+=edits;words+=len(ref)
             expected_numbers=re.findall(r'(?<!\w)[+-]?\d+(?:[.,]\d+)*',u['text']); observed_numbers=re.findall(r'(?<!\w)[+-]?\d+(?:[.,]\d+)*',row['text'])
@@ -271,7 +276,20 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                                                        'utterance':reaction['after'],'speaker':reaction['speaker']}
             if sound:
                 rows[-1]['authored_sound_observation']=sound
+        disputes = [(u, row) for u, row in zip(utterances, rows)
+                    if row['flags'] in ([RESIDUAL_WORD_REVIEW], [WORD_ERROR_REVIEW])]
+        name_observer = check_spellings(store, j, disputes, roles, observer, python, second_model,
+                                        saved_observer=saved_name_observer, recheck=recheck)
+        for _, row in disputes:
+            if 'cast_name_resolution' in row:
+                row.update(flags=[], word_errors=0, wer=0)
+                row['cast_name_resolution']['original_comparison_text'] = row['comparison_text']
+                row['comparison_text'] = row['expected']
+                row.pop('residual_word_edits', None)
+                errors -= 1
         report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'ASR disagreements are uncertain evidence. Recorded listening findings remain independent holds until the exact audio is accepted or replaced; a matching transcript cannot clear them.','rows':rows}
+        if name_observer is not None:
+            report['cast_name_observer'] = name_observer
         report['primary_profile']=observer.get('profile','whisper')
         report['device']=observer.get('device','cpu')
         report['compute_type']=observer.get('compute_type','int8')
