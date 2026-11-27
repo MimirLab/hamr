@@ -1,4 +1,6 @@
 from copy import deepcopy
+import json
+import sys
 import pytest
 from test_media import prepared
 from audiobook.core import writejson
@@ -40,3 +42,27 @@ def test_terminal_job_state_wins_over_stale_progress_without_rewriting_evidence(
         if code:assert progress['error']==j['error']['message']
     assert path.read_bytes()==checkpoint
     assert store.db.execute('SELECT payload FROM jobs WHERE id=?',(j['id'],)).fetchone()[0]==payload
+
+
+def test_status_uses_current_invocation_in_saved_qa_progress(tmp_path,monkeypatch,capsys):
+    from audiobook.cli import main
+    from audiobook.installation import shell_command
+
+    source = tmp_path/'manual.txt'
+    source.write_text('Keep the transcript and the review state.',encoding='utf-8')
+    store,job = prepared(tmp_path,source)
+    path = store.path(job)/'qa-progress.json'
+    writejson(path,{'plan_sha256':job['plan']['plan_sha256'],'phase':'interrupted_or_failed',
+                    'completed_unique_takes':1,'resume':f'hamr resume {job["id"]}'})
+    checkpoint = path.read_bytes()
+    launcher = tmp_path/'Current Hamr'/'hamr'
+    launcher.parent.mkdir()
+    launcher.touch()
+    monkeypatch.setattr(sys,'argv',[str(launcher)])
+
+    assert main(['--home',str(store.root),'status',job['id'],'--json'])==0
+    result = json.loads(capsys.readouterr().out)
+    assert result['resume']==result['qa_progress']['resume']==shell_command(
+        [str(launcher),'--home',str(store.root),'resume',job['id']])
+    assert result['qa_progress']['completed_unique_takes']==1
+    assert path.read_bytes()==checkpoint
