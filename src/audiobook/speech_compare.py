@@ -14,7 +14,7 @@ from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 
-POLICY='bounded-english-composed-scale-typed-v58'
+POLICY='bounded-english-composed-scale-typed-v59'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -213,7 +213,7 @@ def dialect_spelling_matches(reference, index, observed):
     return True
 
 
-def source_spelling_observation(expected, observed):
+def source_spelling_observation(expected, observed, name_roles=None):
     """Resolve known phonetic renderings only at their printed word sites."""
     from .dialogue_analysis import quotations
 
@@ -226,8 +226,10 @@ def source_spelling_observation(expected, observed):
     heard = list(map(surface, heard_words))
     if reference == heard:
         return observed
-    candidates = {i for i, other, _ in name_observation_spellings(expected)
-                  if i < len(heard) and heard[i] == other}
+    roles = name_roles or {}
+    candidates = {i for i, other, name in name_observation_spellings(expected)
+                  if i < len(heard) and heard[i] == other
+                  and not (name in roles and other in roles and roles[name]!=roles[other])}
     if DIALECT_FORMS.keys() & set(reference):
         for quote in quotations(expected).quotations:
             sites = [i for i, match in enumerate(expected_words)
@@ -247,13 +249,13 @@ def source_spelling_observation(expected, observed):
     return observed
 
 
-def name_observation(expected, observed):
+def name_observation(expected, observed, name_roles=None):
     contexts = {context for match in SYSTEM_NAME.finditer(expected)
                 if any(context := word_context(expected, *match.span()))}
     if contexts:
         observed = re.sub(r'\bsimpy\b', lambda match: 'SymPy' if
                           word_context(observed, *match.span()) in contexts else match[0], observed, flags=re.I)
-    return source_spelling_observation(expected, observed)
+    return source_spelling_observation(expected, observed, name_roles)
 
 
 def honorific_observation(expected, observed):
@@ -377,14 +379,14 @@ def contextual_clock_observation(expected, observed):
     return WRITTEN_CLOCK.sub(matching_time,observed)
 
 
-def notation_observation(expected, observed):
+def notation_observation(expected, observed, *, name_roles=None):
     """Resolve ASR formatting that represents the chosen spoken reading."""
     observed=spoken_currency_observation(expected,observed)
     observed=contextual_years(expected,observed)
     observed=domain_notation(expected,observed)
     observed=email_notation(expected,observed)
     observed=filename_notation(expected,observed)
-    observed=name_observation(expected,observed)
+    observed=name_observation(expected,observed,name_roles)
     observed=honorific_observation(expected,observed)
     observed=apostrophe_s_observation(expected,observed)
     observed=keyboard_observation(expected,observed,word_context)

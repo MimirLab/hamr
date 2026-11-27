@@ -420,7 +420,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     continue
                 if j['plan']['issues']:return source_hold()
                 progress('required_QA')
-                wait_writer(lambda:qa.check(store,jid,python,model,all_clips=True,require_review=True));j=current()
+                wait_writer(lambda:qa.check(store,jid,python,model,all_clips=True,require_review=True,
+                                            second_model=second_model));j=current()
                 if not j.get('audio_review'):
                     if engine_session is not None:
                         engine_session.release()

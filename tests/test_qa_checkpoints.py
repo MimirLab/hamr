@@ -37,6 +37,64 @@ def qa(case,**kwargs):
     s,jid,*_=case
     return check(s,jid,Path('/not-executed'),Path('/not-executed-model'),all_clips=True,**kwargs)
 
+
+def test_cast_name_spellings_keep_pcm_bound_evidence_and_other_word_holds(case, monkeypatch):
+    from audiobook import cast_name_qa
+
+    s, jid, primary, _, _, clips = case
+    job = s.get(jid)
+    old = job['plan']['utterances'][0]
+    samples = [('“Jon,”', 'John', 'John'), ('Mira said,', 'Mirror said', 'Mira said'),
+               ('Mira said she would return.', 'Mirror said she would retreat.', 'Mira said she would return.'),
+               ('Mira whispered.', 'Maria whispered.', 'Mira whispered.'),
+               ('Mira cried.', 'Mirror cried.', 'Mirror cried.')]
+    units = [{**old, 'id': f'u{i:05d}', 'text': printed, 'cast': {'speaker':'narrator','reading_parts':[{}]}}
+             for i, (printed, _, _) in enumerate(samples)]
+    job['plan']['utterances'] = units
+    job['plan']['full_cast'] = {'roles': [{'id': f'character:{name}', 'label': name} for name in ('Mira','Jon')]}
+    job['plan']['plan_sha256'] = key(job['plan'])
+    job['voice'].update(reference_sha256='test reference', transcript='read by a synthetic observer')
+    s.save(job)
+    clips()
+    second = {'model_files': {'model.bin': 'distinct test observer'}}
+    def raw(text):
+        return {'text':text, 'segments':[], 'seconds':3, 'timing_kind':'unavailable'}
+    for u, (_, first_text, second_text) in zip(units, samples):
+        k = clip_key(u,job)
+        receipt = valid_clip(s,k)
+        cache.write_observation(s,k,receipt,primary,raw(first_text))
+        cache.write_observation(s,k,receipt,second,raw(second_text))
+    monkeypatch.setattr(cast_name_qa,'observer_identity',lambda *args:second)
+    assert qa(case,require_review=True,second_model=Path('/control-second'))['flagged_passages'] == 3
+    report = loadjson(s.path(job)/'qa-r1.json')
+    jon, mira, *holds = report['rows']
+    assert jon['text'] == 'John' and jon['cast_name_resolution']['kind'] == 'same_dictionary_pronunciation'
+    assert mira['raw_word_errors'] == 1 and mira['word_errors'] == 0
+    assert mira['cast_name_resolution']['observation']['text'] == 'Mira said'
+    assert all(row['flags'] and 'cast_name_resolution' not in row for row in holds)
+    assert not s.get(jid).get('audio_acceptances')
+
+    def unavailable(*args, **kwargs):
+        pytest.fail('Recheck unexpectedly loaded an observer')
+    monkeypatch.setattr(cast_name_qa,'observer_identity',unavailable)
+    monkeypatch.setattr(cast_name_qa,'recognize',unavailable)
+    assert check(s,jid,None,None,recheck=True)['flagged_passages'] == 3
+
+
+def test_cast_name_spelling_does_not_merge_distinct_printed_roles():
+    from audiobook.cast_name_qa import spelling_candidate
+    from audiobook.speech_compare import notation_observation
+
+    unit = {'text':'“Jon,”', 'cast':{'reading_parts':[{}]}}
+    row = {'comparison_text':'John', 'word_errors':1, 'observation_warnings':[]}
+    assert spelling_candidate(unit,row,{'jon'})
+    assert spelling_candidate(unit,row,{'jon','john'}) is None
+    assert spelling_candidate({'text':'“Jon,”'},row,{'jon'}) is None
+    assert notation_observation('Jon asked for tea.', 'John asked for tea.',
+                                name_roles={'jon':{'character:a'}, 'john':{'character:b'}}) == 'John asked for tea.'
+    assert notation_observation('Jon asked for tea.', 'John asked for tea.',
+                                name_roles={'jon':{'character:a'}, 'john':{'character:a'}}) == 'Jon asked for tea.'
+
 def test_repeat_qa_reuses_only_raw_observations_and_rescores(case):
     s,jid,profile,calls,_,_=case;qa(case,require_review=True);first=len(calls);result=qa(case,require_review=True)
     assert len(calls)==first and result['flagged_passages']==0
