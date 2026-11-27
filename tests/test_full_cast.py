@@ -14,6 +14,53 @@ from audiobook.planner import plan
 from audiobook.source_projection import SpanProjection
 
 
+@pytest.mark.parametrize(('caption','expected'),[
+    ('A parent rests by the den.',[('Illustration caption. A parent rests by the den.','Narrator')]),
+    ('“Wait here,” said Mira.',[
+        ('Illustration caption.','Narrator'),('“Wait here,”','Mira'),('said Mira.','Narrator')]),
+])
+def test_deferred_caption_preserves_prepared_text_and_cast_ranges(caption,expected):
+    blocks = [
+        Block('earlier','The story continues.',{},chapter='First'),
+        Block('picture',caption,{},chapter='First'),
+        Block('later','The next chapter begins.',{},chapter='Second'),
+    ]
+    document = Document('Book','markdown','source',blocks)
+    policy = {'full_cast':True,'document':{'source_sha256':'source','blocks':{
+        'picture':{'action':'speak','verified':True,'reason':'The printed caption is separate.',
+                   'expected_source_sha256':digest(caption.encode()),'placement':'caption_after_paragraph'}}}}
+    result = plan(document,policy)
+    assert not result['issues']
+    units = [unit for unit in result['utterances'] if 'picture' in unit['sources']]
+    assert [(unit['text'],unit['cast']['label']) for unit in units]==expected
+    decision = next(row for row in result['decisions'] if row['block']=='picture')
+    assert decision['source']==caption
+    reading = decision['spoken_prefix']+decision['spoken']
+    for unit in units:
+        part, = unit['cast']['reading_parts']
+        assert part['block']=='picture' and reading[part['start']:part['end']]==unit['text']
+    selected = plan(document,{**policy,'chapters':[2]})
+    assert all('picture' not in unit['sources'] for unit in selected['utterances'])
+    assert not next(row for row in selected['decisions'] if row['block']=='picture').get('spoken_prefix')
+
+
+def test_full_cast_rejects_a_passage_split_that_leaves_prepared_words_unused(monkeypatch):
+    from audiobook import continuous
+
+    original = continuous.passages
+
+    def missing_end(text, **options):
+        pieces = list(original(text,**options))
+        pieces[-1] = {**pieces[-1],'text':pieces[-1]['text'].rsplit(' ',1)[0]}
+        return pieces
+
+    monkeypatch.setattr(continuous,'passages',missing_end)
+    document = Document('Book','markdown','source',[Block('words','An ordinary complete sentence.',{})])
+    with pytest.raises(Error) as error:
+        plan(document,{'full_cast':True})
+    assert error.value.code=='cast_coverage'
+
+
 def authored_document(tmp_path):
     source = tmp_path / 'harbor.tei'
     source.write_text('''<TEI xmlns="http://www.tei-c.org/ns/1.0"><teiHeader>

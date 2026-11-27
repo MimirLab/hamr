@@ -3,7 +3,7 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=81
+RULE_NUMBER=82
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -14,6 +14,7 @@ def rules_since(start):
 SHARED_SPEECH_RULES=rules_since(52)
 TOKEN_EXACT_REPEATS=rules_since(60)
 PLAIN_EMPHASIS_RULES=rules_since(62)
+CAPTION_READING_RULES=rules_since(82)
 CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49','faithful-50','faithful-51',*SHARED_SPEECH_RULES)
 TASK_LABEL_RULES=('faithful-28','faithful-29','faithful-30','faithful-31','faithful-32',*CONTINUITY_RULES)
 NUMBERING_RULES=('faithful-26','faithful-27',*TASK_LABEL_RULES)
@@ -32,6 +33,7 @@ BOUNDED=('faithful-4','faithful-5','faithful-6','faithful-7','faithful-8','faith
 KNOWN_RULES=('faithful-1','faithful-2',*ASIDES)
 PAUSE_ONLY=re.compile(r'''[\s.,…—–\-"'“”‘’!?;:]+''')
 SCENE_MARKER=re.compile(r'(?:\*\s*){3,}')
+CAPTION_ANNOUNCEMENT='Illustration caption. '
 SMALL=['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen']
 TENS=['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety']
 def count_words(n):
@@ -275,7 +277,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                 if bid in protected_readings:
                     spoken,edits=protected_readings[bid]
                     shift=len(fragment)-len(spoken)
-                    if fragment==spoken or fragment=='Illustration caption. '+spoken:
+                    if fragment==spoken or fragment==CAPTION_ANNOUNCEMENT+spoken:
                         protected.extend((position+shift+edit['output_start'],position+shift+edit['output_end']) for edit in edits)
                 position+=len(fragment)+1
             if hold_tail:
@@ -376,7 +378,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         nonlocal captions
         if captions:
             flush()
-            for caption,bid in captions:buffer.append('Illustration caption. '+caption);source_ids.append(bid)
+            for caption,bid in captions:buffer.append(CAPTION_ANNOUNCEMENT+caption);source_ids.append(bid)
             flush();captions=[]
     formula_blocks = set() if projected_source else None
     for b in doc.blocks:
@@ -545,9 +547,15 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                          literals=() if projection and projection.slots else literals,typed=b.role!='code' and not explicit_reading)
         if projection:
             spoken,context_spans=projection.finish(spoken,abbreviation_audit,normalization_audit)
+        placement=overrides.get(b.id,{}).get('placement')
+        prefix=(CAPTION_ANNOUNCEMENT if rule_revision in CAPTION_READING_RULES
+                and continuous and action=='speak' and placement=='caption_after_paragraph' else '')
         if casting and action=='speak':
-            casting.prepare(b,spoken,reading=prepared_text,audit=reading_projection,reactions=reactions.get(b.id,()))
+            casting.prepare(b,spoken,reading=prepared_text,audit=reading_projection,reactions=reactions.get(b.id,()),
+                            reading_offset=len(prefix))
         decisions.append({'block':b.id,'action':action,'reason':reason,'evidence':b.evidence,'rule':rule_revision,'destination':'source.html#'+b.id,'source':b.source,'spoken':spoken,'connector':connector,'section_policy':effective})
+        if prefix:
+            decisions[-1]['spoken_prefix']=prefix
         if rule_revision in SOURCE_STRUCTURE:decisions[-1].update(chapter=block_chapter,chapter_occurrence=block_chapter_id or block_chapter)
         if label_spans and action=='speak':decisions[-1]['source_numbering']=label_spans
         if normalization_audit:
@@ -590,7 +598,6 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                     hold = False
             flush(hold_tail=hold)
             flush_captions()
-        placement=overrides.get(b.id,{}).get('placement')
         if placement is not None and (placement not in ('caption_after_paragraph','standalone') or action!='speak'):
             raise Error('delivery_policy','Caption or standalone placement requires a verified speech reading.')
         if placement is None and action=='speak' and b.locator.get('standalone_passage'):

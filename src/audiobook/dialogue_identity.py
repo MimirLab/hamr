@@ -16,7 +16,7 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-64':14,'faithful-65':15,'faithful-66':16,'faithful-67':17,'faithful-68':18,
                   'faithful-69':19,'faithful-70':20,'faithful-71':21,'faithful-72':22,'faithful-73':23,'faithful-74':24,
                   'faithful-75':25,'faithful-76':26,'faithful-77':27,'faithful-78':28,'faithful-79':29,
-                  'faithful-80':30,'faithful-81':31}
+                  'faithful-80':30,'faithful-81':31,'faithful-82':31}
 
 
 def for_rules(rule_revision):

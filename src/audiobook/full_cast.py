@@ -309,13 +309,13 @@ class Analysis:
                                                    for item in explicit)),
                 *authored,*explicit]
 
-    def prepare(self, block, spoken, *, reading=None, audit=None, reactions=()):
+    def prepare(self, block, spoken, *, reading=None, audit=None, reactions=(), reading_offset=0):
         """Project ownership after all source and pronunciation changes finish."""
         spans = self.source_spans(block)
         reading = block.source if reading is None else reading
         semantic = SpanProjection(block.source, reading, edits=audit['edits'] if audit and 'edits' in audit else None)
         projection = SpanProjection(reading, spoken)
-        boundaries = {0, len(spoken)}
+        boundaries = {0, reading_offset, reading_offset+len(spoken)}
         projected = []
         viewpoint = self.viewpoint_at(block.id)
         for span in spans:
@@ -333,7 +333,7 @@ class Analysis:
                 # A partial attribution could steal a neighbor's words.
                 self.projected[block.id] = []
                 return
-            start, end = target
+            start, end = (value+reading_offset for value in target)
             boundaries.update((start, end))
             from .dialogue_analysis import source_turn_id
             part = {'block':block.id,'start':span['start'],'end':span['end']}
@@ -352,7 +352,7 @@ class Analysis:
                                         'sha256':digest(block.source[span['start']:span['end']].encode())}})
         for start,end in (audit or {}).get('narration',[]):
             if target:=projection.span(start,end):
-                first,last=target
+                first,last = (value+reading_offset for value in target)
                 boundaries.update((first,last))
                 projected.append({'start':first,'end':last,'speaker':NARRATOR,'basis':'source_companion',
                                   'source':{'block':block.id,'start':0,'end':len(block.source),
@@ -385,6 +385,7 @@ class Analysis:
             if original and (target:=projection.span(*original)):
                 first,last = target
                 stop = first+len(spoken[first:last].rstrip())
+                first,stop = first+reading_offset,stop+reading_offset
                 projected = {**reaction,'reading_parts':[{'block':block.id,'start':first,'end':stop}]}
                 self.reaction_stops.setdefault(block.id,{}).setdefault(stop,[]).append(projected)
 
@@ -541,6 +542,8 @@ class Analysis:
             if ''.join(''.join(row['text'].split()) for row in emitted) != ''.join(text.split()):
                 raise Error('cast_coverage', 'Cast projection did not preserve every prepared word.')
             yield from emitted
+        if cursor != len(source_words):
+            raise Error('cast_coverage', 'The passage split omitted prepared words before cast projection.')
 
     @cached_property
     def named_descriptions(self):
