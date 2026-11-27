@@ -37,6 +37,8 @@ def targets(job):
     """Yield independently addressable printed occurrences in source order."""
     cast = book(job)
     blocks = block_map(job)
+    redirects = {row['from_role']:row['role'] for row in cast.get('identity_links',())
+                 if row['kind']=='reader_merge'}
     discovered = []
     attribution = cast.get('analysis',{}).get('attribution_flags',())
     changed = {flag['fragment'] for flag in attribution if flag['verdict']=='witness_changed'}
@@ -79,9 +81,10 @@ def targets(job):
                     continue
                 parts = list(source_parts([{**span,'block':block_id}],blocks))
                 identity = span_id(parts)
-                additional[identity] = (parts,span['speaker'],span.get('basis','authored'))
+                speaker = redirects.get(span['speaker'],span['speaker'])
+                additional[identity] = (parts,speaker,span.get('basis','authored'))
                 if span.get('basis')=='manual':
-                    authoritative[identity].add(span['speaker'])
+                    authoritative[identity].add(speaker)
     discovered.extend((identity,*row,[]) for identity,row in additional.items() if identity not in quote_anchors)
     rank = {identifier:index for index,identifier in enumerate(blocks)}
     readings = {row['block']:(row['spoken'],len(row.get('spoken_prefix','')))
@@ -168,10 +171,11 @@ def edited_recipe(job, operation, *, store=None):
         raise Error('cast_operation','Supply a cast edit as a JSON object.')
     action = operation.get('action')
     role = operation.get('role')
+    available = {row['id'] for row in cast['roles']}-{NARRATOR}
     fields = {'label','voice','brief'}
     if action=='role':
         edits = {field:operation[field] for field in fields if field in operation}
-        if not isinstance(role,str) or role not in recipe['roles'] or not edits:
+        if not isinstance(role,str) or role not in available or not edits:
             raise Error('cast_operation','Choose a speaking role and enter a voice, label or brief.')
         if set(operation)-{'action','role',*fields}:
             raise Error('cast_operation','This role edit contains unsupported fields.')
@@ -186,10 +190,16 @@ def edited_recipe(job, operation, *, store=None):
 
         if store is None or set(operation)!={'action','role','from_job','from_role'} or not all(
             isinstance(operation[field],str) and operation[field] for field in ('role','from_job','from_role')
-        ) or role not in recipe['roles'] or operation['from_job']==job['id']:
+        ) or role not in available or operation['from_job']==job['id']:
             raise Error('cast_operation','Choose a role in this edition and a source role from another saved book.')
         source = store.get(operation['from_job'])
         recipe['roles'][role]['voice'] = pin(store,source,operation['from_role'])
+    elif action=='merge':
+        target = operation.get('into')
+        if (operation.keys()!={'action','role','into'} or not isinstance(role,str) or not isinstance(target,str)
+                or role==target or role not in available or target not in available):
+            raise Error('cast_operation','Choose two distinct speaking roles from this edition.')
+        recipe['role_merges'] = {**recipe.get('role_merges',{}),role:target}
     elif action in ('reassign','split'):
         allowed = {'action','role','occurrence','reason'} | (fields if action=='split' else set())
         if operation.keys()-allowed:
@@ -213,13 +223,13 @@ def edited_recipe(job, operation, *, store=None):
             recipe['roles'][speaker] = {'label':label,'voice':operation.get('voice',inherited)}
             if 'brief' in operation:
                 recipe['roles'][speaker]['brief'] = operation['brief']
-        elif isinstance(role,str) and role in (NARRATOR,*recipe['roles']):
+        elif isinstance(role,str) and (role==NARRATOR or role in available):
             speaker = role
         else:
             raise Error('cast_operation','Choose the corrected speaker.')
         recipe['spans'] = replace_spans(recipe.get('spans',[]),target['parts'],speaker,reason,block_map(job))
     else:
-        raise Error('cast_operation','Choose a role edit, source reassignment, role split, or series link.')
+        raise Error('cast_operation','Choose a role edit, source reassignment, role merge, role split, or series link.')
     return recipe
 
 

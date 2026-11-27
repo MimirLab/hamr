@@ -32,8 +32,14 @@ async function request(path, payload) {
   return result;
 }
 
+function roleLabel(role) {
+  const chapter = role.examples?.[0]?.chapter;
+  return role.scope_scene != null && chapter ? role.label + ' · ' + chapter : role.label;
+}
+
 function byId(role) {
-  return data.roles.find(row => row.id === role)?.label || 'Undecided';
+  const record = data.roles.find(row => row.id === role);
+  return record ? roleLabel(record) : 'Undecided';
 }
 
 function listen(container, passage) {
@@ -56,7 +62,7 @@ function castList() {
   panel.replaceChildren();
   for (const role of data.roles) {
     const card = add(panel, 'article', undefined, 'card');
-    add(card, 'h3', role.label);
+    add(card, 'h3', roleLabel(role));
     add(card, 'p', String(role.spoken_words || 0) + ' planned words', 'small');
     if (role.actor_binding?.status === 'series_locked') {
       add(card, 'p', role.actor_binding.name + ' · series voice', 'small');
@@ -75,6 +81,9 @@ function castList() {
     if (role.id !== 'narrator') {
       const edit = add(card, 'button', 'Edit role');
       edit.addEventListener('click', () => startEdit({role}));
+      const merge = add(card, 'button', 'Merge role');
+      merge.disabled = !data.roles.some(other => other.id !== 'narrator' && other.id !== role.id);
+      merge.addEventListener('click', () => startEdit({role, merge: true}));
       const link = add(card, 'button', 'Link series actor');
       link.addEventListener('click', () => startEdit({role, series: true}));
     }
@@ -146,16 +155,18 @@ async function refresh() {
 function changesToFields() {
   const role = Boolean(selected.role);
   const series = selected.series === true;
+  const merge = selected.merge === true;
   const split = element('operation').value === 'split';
   element('operation-row').hidden = role;
-  element('target-row').hidden = role || split;
-  element('name-row').hidden = series || (!role && !split);
-  element('voice-row').hidden = series || (!role && !split);
-  element('brief-row').hidden = series || (!role && !split);
+  element('target-row').hidden = !merge && (role || split);
+  element('target-label').textContent = merge ? 'Keep this role and voice' : 'Speaker';
+  element('name-row').hidden = series || merge || (!role && !split);
+  element('voice-row').hidden = series || merge || (!role && !split);
+  element('brief-row').hidden = series || merge || (!role && !split);
   element('reason-row').hidden = role;
   element('series-book-row').hidden = !series;
   element('series-role-row').hidden = !series;
-  element('preview').disabled = series && !element('series-role').value;
+  element('preview').disabled = (series && !element('series-role').value) || (merge && !element('target').value);
   draft = null;
   element('apply').disabled = true;
   element('impact').replaceChildren();
@@ -168,14 +179,17 @@ function startEdit(selection) {
   options(element('series-role'), []);
   element('operation').value = 'reassign';
   const actor = data.roles.find(role => role.id === selection.line?.speaker);
-  element('editor-title').textContent = selection.series ? 'Link a series actor for ' + selection.role.label
+  element('editor-title').textContent = selection.merge ? 'Merge ' + roleLabel(selection.role)
+    : selection.series ? 'Link a series actor for ' + selection.role.label
     : selection.role ? 'Edit ' + selection.role.label : 'Change speaker';
   element('selection').textContent = selection.line?.parts.map(part => part.text).join(' ') || '';
   element('name').value = selection.role?.label || '';
   element('brief').value = selection.role?.brief || '';
   element('reason').value = '';
   element('edit-status').textContent = '';
-  options(element('target'), data.roles.map(role => ({id: role.id, label: role.label})), selection.line?.speaker);
+  const targets = selection.merge
+    ? data.roles.filter(role => role.id !== 'narrator' && role.id !== selection.role.id) : data.roles;
+  options(element('target'), targets.map(role => ({id: role.id, label: roleLabel(role)})), selection.line?.speaker);
   const binding = selection.role?.actor_binding;
   const series = binding?.status === 'series_locked';
   const voices = [...data.inventory];
@@ -210,6 +224,7 @@ async function loadSeries(selection) {
 }
 
 function operation() {
+  if (selected.merge) return {action: 'merge', role: selected.role.id, into: element('target').value};
   if (selected.series) return {action: 'series', role: selected.role.id,
     from_job: element('series-book').value, from_role: element('series-role').value};
   const voice = element('voice').value;

@@ -86,6 +86,7 @@ def literal_ranges(block):
 def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False,
          authored_quotations=False, verify_ownership=False, verify_reporting=False):
     from .cast_analysis import weak_context
+    from .dialogue_identity import in_scene, scene_scope
     from .full_cast import NARRATOR
 
     roles = analysis.roles
@@ -186,7 +187,7 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
                     and mark['start']<match.end() and match.start()<mark['end'] for mark in markings):
                     continue
                 eligible = [role for role in by_name.get(match[0].casefold(),())
-                            if roles[role].get('scope_scene') in (None,scene)]
+                            if in_scene(scene_scope(roles[role]),scene)]
                 if len(eligible)==1:
                     mentions.append({'role':eligible[0],'start':match.start(),'end':match.end()})
             row = {'source':part,'chapter':block.locator.get('chapter_id') or block.chapter,
@@ -359,6 +360,7 @@ def named_windows(analysis, role, group, descriptions):
 
 def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     from .cast_claims import claim_scope_needed
+    from .dialogue_identity import in_scene, scene_scope
 
     facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
     labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
@@ -413,8 +415,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     continue
                 named = {mark['role'] for mark in row['mentions']}
                 spoken = {mark['speaker'] for mark in row['speech'] if mark['speaker'] in labels_by_role}
-                scope = analysis.roles[role].get('scope_scene')
-                if scope not in (None,row['scene']) or role not in (named|spoken) and (named|spoken)-{'narrator'}:
+                if (not in_scene(scene_scope(analysis.roles[role]),row['scene'])
+                        or role not in (named|spoken) and (named|spoken)-{'narrator'}):
                     continue
                 existing.add(row['id'])
                 evidence.append({**row,'retrieval':{

@@ -5,7 +5,7 @@ import re
 from .boundaries import sentence_spans
 from .cast_dossier import source_part
 from .dialogue_analysis import visible_source
-from .dialogue_identity import person_name
+from .dialogue_identity import in_scene, person_name, scene_scope
 
 
 PRESENTATION = {'woman':'feminine','girl':'feminine','lady':'feminine',
@@ -78,7 +78,7 @@ def named_descriptions(analysis, *, bodies=False, possessives=False):
             if not subject:
                 continue
             name = ' '.join(subject['name'].casefold().split())
-            eligible = [role for role in by_name[name] if analysis.roles[role].get('scope_scene') in (None,scene)]
+            eligible = [role for role in by_name[name] if in_scene(scene_scope(analysis.roles[role]),scene)]
             if len(eligible)!=1:
                 continue
             scope = 'named_narration'

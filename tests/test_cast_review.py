@@ -61,6 +61,90 @@ def test_reassignment_preserves_distinct_identical_lines_and_requires_exact_prev
         cast_review.apply(store,job['id'],1,operation,draft['preview_sha256'])
 
 
+def test_exported_role_settings_restore_two_identically_named_scoped_speakers(tmp_path):
+    from audiobook.full_cast import export_assignments
+
+    source = tmp_path/'ships.txt'
+    source.write_text('“Lower the sails,” said the captain.\n\n* * *\n\n'
+                      '“Start the engines,” said the captain.',encoding='utf-8')
+    doc = inspect_source(source)
+    original = plan(doc,{'full_cast':True})
+    recipe = export_assignments({'plan':original,'document':doc.json()})
+    first = original['full_cast']['quotation_fragments']
+    assert len({row['speaker'] for row in first})==2 and all(row['speaker'] for row in first)
+    restored = plan(doc,{'full_cast':recipe})
+    assert restored['full_cast']['quotation_fragments']==first
+    assert [(row['text'],row['cast']['speaker']) for row in restored['utterances']]==[
+        (row['text'],row['cast']['speaker']) for row in original['utterances']]
+
+
+def test_whole_role_merge_persists_the_destination_voice_and_source(saved_cast):
+    from audiobook.full_cast import effective_voice, export_assignments
+
+    store,job = saved_cast
+    roles = {row['label']:row['id'] for row in job['plan']['full_cast']['roles']}
+    ada,ben = (roles[name] for name in ('Ada','Ben'))
+    operation = {'action':'merge','role':ada,'into':ben}
+    draft = cast_review.preview(store,job['id'],1,operation)
+    assert store.get(job['id'])==job
+    assert {row['before']['speaker'] for row in draft['affected']}=={ada}
+    assert {row['after']['speaker'] for row in draft['affected']}=={ben}
+    assert all(row['before']['text']==row['after']['text'] for row in draft['affected'])
+    cast_review.apply(store,job['id'],1,operation,draft['preview_sha256'])
+    after = store.get(job['id'])
+    cast = after['plan']['full_cast']
+    assert ada not in {row['id'] for row in cast['roles']}
+    assert all(row['speaker']==ben for row in cast['dialogue_turns'])
+    assert [row['text'] for row in after['plan']['utterances']]==[row['text'] for row in job['plan']['utterances']]
+    assert {effective_voice(after,row)['name'] for row in after['plan']['utterances']
+            if row['cast']['speaker']==ben}=={job['cast_voices'][ben]['name']}
+    replay = plan(inspect_source(Path(after['snapshot'])),{'full_cast':export_assignments(after)})
+    assert replay['full_cast']['dialogue_turns']==cast['dialogue_turns']
+
+
+def test_merging_identically_named_roles_keeps_a_third_scene_separate(tmp_path):
+    source = tmp_path/'roles.txt'
+    source.write_text('“Take the lift,” said the guide.\n\n* * *\n\n'
+                      '“Use these stairs,” said the guide.\n\n* * *\n\n'
+                      '“Welcome to Mars,” said the guide.',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    job = store.get(create(store,source,policy={'full_cast':True})['job'])
+    old = job['plan']['full_cast']['quotation_fragments']
+    origin,survivor,other = (row['speaker'] for row in old)
+    operation = {'action':'merge','role':origin,'into':survivor}
+    draft = cast_review.preview(store,job['id'],1,operation)
+    current = plan(inspect_source(source),{'full_cast':draft['cast_file']},rule_revision='faithful-98')
+    cast = current['full_cast']
+    assert [row['speaker'] for row in cast['quotation_fragments']]==[survivor,survivor,other]
+    role = next(row for row in cast['roles'] if row['id']==survivor)
+    assert role['scope_scenes']==sorted(row['scene'] for row in old[:2])
+    assert cast['dossiers'][survivor]['owned_source_turns']==2
+
+
+def test_role_merge_preserves_an_explicit_shared_line_until_corrected(tmp_path):
+    source = tmp_path/'shared.txt'
+    source.write_text('“Ready,” Mira and Jon said together.\n\n“Then go,” Jon said.',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    with closing(store.db):
+        job = store.get(create(store,source,policy={'full_cast':True})['job'])
+        roles = {row['label']:row['id'] for row in job['plan']['full_cast']['roles']}
+        merge = {'action':'merge','role':roles['Jon'],'into':roles['Mira']}
+        with pytest.raises(Error,match='shared line as separate speakers'):
+            cast_review.preview(store,job['id'],1,merge)
+        assert store.get(job['id'])==job
+        ready = next(row for row in cast_review.targets(job) if row['parts'][0]['text']=='“Ready,”')
+        edit = {'action':'reassign','role':roles['Mira'],'occurrence':ready['id'],
+                'reason':'The adjacent editorial attribution identifies a solo line.'}
+        preview = cast_review.preview(store,job['id'],1,edit)
+        cast_review.apply(store,job['id'],1,edit,preview['preview_sha256'])
+        preview = cast_review.preview(store,job['id'],2,merge)
+        cast_review.apply(store,job['id'],2,merge,preview['preview_sha256'])
+        units = store.get(job['id'])['plan']['utterances']
+        assert [unit['text'] for unit in units if unit['cast']['speaker']==roles['Mira']]==[
+            '“Ready,”','“Then go,”']
+        assert all('shared_take_of' not in unit for unit in units)
+
+
 def test_cli_split_preview_exports_exact_cast_recipe(saved_cast,tmp_path,capsys):
     store,job = saved_cast
     target = next(row for row in cast_review.targets(job) if row['parts'][0]['text']=='“Wait,”')
@@ -195,6 +279,7 @@ def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):
         with urlopen(url+'series',timeout=5) as response:
             assert json.load(response)=={'books':[]}
         ada = next(row for row in data['roles'] if row['label']=='Ada')
+        ben = next(row for row in data['roles'] if row['label']=='Ben')
         edit = {'revision':data['revision'],'operation':{'action':'role','role':ada['id'],'brief':'A short brief.'}}
         origin = url[:url.index('/',7)]
 
@@ -214,6 +299,10 @@ def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):
             urlopen(url+data['passages'][0]['audio'],timeout=5)
         with pytest.raises(HTTPError):
             post('apply',{**edit,'preview_sha256':draft['preview_sha256']})
+        merge = {'revision':2,'operation':{'action':'merge','role':ada['id'],'into':ben['id']}}
+        preview = post('preview',merge)
+        assert {row['after']['speaker'] for row in preview['affected']}=={ben['id']}
+        assert post('apply',{**merge,'preview_sha256':preview['preview_sha256']})['revision']==3
     finally:
         httpd.shutdown()
         httpd.server_close()

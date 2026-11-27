@@ -9,6 +9,7 @@ import numpy as np
 
 from . import cast_evidence, embedding_setup
 from .core import Error, fault, key
+from .dialogue_identity import in_scene, scene_scope
 from .local_text import ContextLimit, LocalTextRuntime
 
 
@@ -26,6 +27,8 @@ def match_ranks(analysis, receipt):
     """Conserve source scope when a later identity pass merges names."""
     result = defaultdict(dict)
     forms = {role:role_forms(row) for role,row in analysis.roles.items()}
+    redirects = getattr(analysis,'role_redirects',{})
+    merged = set(redirects.values())
     viewpoints = {
         key([row['frame'],row['form'],row['evidence']]):analysis.discovery['viewpoints'][row['frame']]['speaker']
         for row in analysis.discovery['identity_links'] if row['kind']=='viewpoint'
@@ -36,10 +39,12 @@ def match_ranks(analysis, receipt):
         if source := entry.get('viewpoint'):
             role = viewpoints.get(key(source))
             eligible = [role] if role in forms else []
-        elif identifier in forms and analysis.roles[identifier].get('scope_scene')==scope:
+        elif identifier in redirects:
+            eligible = [redirects[identifier]]
+        elif identifier in forms and (scene_scope(analysis.roles[identifier])==scope or identifier in merged):
             eligible = [identifier]
         else:
-            eligible = [item for item,row in analysis.roles.items() if row.get('scope_scene')==scope
+            eligible = [item for item,row in analysis.roles.items() if scene_scope(row)==scope
                         and set(entry['forms']).intersection(forms[item])]
         if len(eligible)!=1:
             continue
@@ -59,7 +64,7 @@ def query_roles(analysis):
             continue
         label = actor['label']
         aliases = ', '.join(sorted(set(actor.get('aliases',()))-{label}))
-        yield {'role':role,'scene_scope':actor.get('scope_scene'),'forms':role_forms(actor)}, (
+        yield {'role':role,'scene_scope':scene_scope(actor),'forms':role_forms(actor)}, (
             f'{label} ({aliases})' if aliases else label)
     for row in analysis.discovery['identity_questions']:
         if row['kind']!='viewpoint':
@@ -118,7 +123,7 @@ def rank(db, corpus, linked, vectors, queries, frames):
             claims = {m['role'] for m in source['mentions']}
             claims.update(m['speaker'] for m in source['speech'] if m['speaker'] not in (None,'narrator'))
             for query_no,(role,_,_,scope,frame) in enumerate(queries):
-                if (scope not in (None,source['scene'])
+                if (not in_scene(scope,source['scene'])
                         or frame is not None and frames[source['scene']]!=frame
                         or frame is None and claims and role not in claims):
                     continue

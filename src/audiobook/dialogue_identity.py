@@ -7,7 +7,7 @@ import re
 from .core import key
 
 
-REVISION = 47
+REVISION = 48
 RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4,
                   'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,
                   'faithful-48':6,'faithful-49':7,'faithful-50':8,'faithful-51':8,
@@ -19,7 +19,8 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-80':30,'faithful-81':31,'faithful-82':31,'faithful-83':32,'faithful-84':33,
                   'faithful-85':34,'faithful-86':35,'faithful-87':36,'faithful-88':37,'faithful-89':38,
                   'faithful-90':39,'faithful-91':40,'faithful-92':41,'faithful-93':42,'faithful-94':43,
-                  'faithful-95':44,'faithful-96':45,'faithful-97':46,'faithful-98':47}
+                  'faithful-95':44,'faithful-96':45,'faithful-97':46,'faithful-98':47,
+                  'faithful-99':48}
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',
@@ -33,6 +34,18 @@ POSSESSIVE_KINSHIP = rf"(?:['’]s|(?<=s)['’])[ \t]+(?i:{KINSHIP_HEADS})(?![\w
 
 def for_rules(rule_revision):
     return RULE_REVISIONS.get(rule_revision,1)
+
+
+def scene_scope(role):
+    return role.get('scope_scenes',role.get('scope_scene'))
+
+
+def in_scene(scope, scene):
+    if isinstance(scope,list):
+        return scene in scope
+    return scope is None or scope==scene
+
+
 TITLES = frozenset(('mr','mrs','ms','miss','dr','prof','rev','capt','sgt','col','sir','lady'))
 NON_NAMES = frozenset(('a','an','the','my','his','her','we','i','you','he','she','they',
                        'no','yes','oh','then','now','what','when','why','how'))
@@ -134,7 +147,7 @@ def heading(block):
     return bool(re.fullmatch(r'\s*[.]?\s*',rest) or subtitle or block.role=='heading'), None
 
 
-def bind_names(names, roles, source_sha):
+def bind_names(names, roles, source_sha, *, replay_scoped=False):
     """Keep scoped roles separate and reject ambiguous short family names."""
     entries = defaultdict(set)
     for (surface,scope),label in names.items():
@@ -156,14 +169,21 @@ def bind_names(names, roles, source_sha):
         if scope is None and ' ' not in normalized and len(families.get(normalized,()))>1:
             ambiguities[normalized] = sorted(families[normalized])
             continue
+        labels = sorted(names[surface,scope] for surface in surfaces)
+        printed_role = 'character:'+key([source_sha,labels[0].casefold(),scope])[:24]
         ids = role_names.get((normalized,scope),set())
         # An authored role can be addressed by its exact label in any scene.
         if not ids and scope is not None:
-            ids = role_names.get((normalized,None),set())
+            if (replay_scoped and printed_role in roles
+                    and roles[printed_role].get('scope_scene',scope)==scope):
+                # Exported settings keep the source-derived ID. A second
+                # scene's identical display label cannot shadow this role.
+                ids = {printed_role}
+            else:
+                ids = role_names.get((normalized,None),set())
         if len(ids)>1:
             continue
-        labels = sorted(names[surface,scope] for surface in surfaces)
-        ident = next(iter(ids)) if ids else 'character:'+key([source_sha,labels[0].casefold(),scope])[:24]
+        ident = next(iter(ids)) if ids else printed_role
         role = roles.setdefault(ident,{'id':ident,'label':labels[0]})
         if role.get('label')==ident:
             role['label'] = labels[0]

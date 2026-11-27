@@ -118,6 +118,7 @@ def prepare(store, doc, policy, mode, checkpoint=None, rule_revision=None):
 def targets(analysis):
     """Identify uncertain occurrences with no overlap with source or user ownership."""
     from .full_cast import NARRATOR, authored_ownership
+    from .dialogue_identity import in_scene, scene_scope
 
     groups = {row['id']:len(row['fragments']) for row in analysis.discovery['dialogue_turns']}
     protected = {}
@@ -145,7 +146,7 @@ def targets(analysis):
             contrast = (contrasted_viewpoint(analysis,fragment,fragments[index-1] if index else None)
                         if analysis.discovery['identity_revision']>=29 else None)
             roles = [role_id for role_id,role in analysis.roles.items() if role_id!=NARRATOR
-                     and role.get('scope_scene') in (None,fragment['scene'])
+                     and in_scene(scene_scope(role),fragment['scene'])
                      and not (contrast and role_id==contrast['speaker'])]
             if roles:
                 yield {**fragment,'roles':sorted(roles),**({'viewpoint_contrast':contrast} if contrast else {}),'proof':[
@@ -535,7 +536,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         if partial.get('profile')!=profile:
             partial = {}
         identity = partial.get('identity',{})
-        analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech,identity_revision=identity_revision)
+        analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech,
+                            identity_revision=identity_revision,defer_role_merges=True)
         questions = [row for row in analysis.discovery['identity_questions'] if row['id'] not in identity]
         pending = list(targets(analysis))
         evidence_revision = partial.get('role_evidence_revision',0) if partial else (
@@ -636,7 +638,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                         save()
                         fault('after_cast_identity')
                     analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech,
-                                        identity_revision=identity_revision)
+                                        identity_revision=identity_revision,defer_role_merges=True)
                     pending = list(targets(analysis))
                 progress('proposals',len(pending))
                 acquire()
@@ -734,6 +736,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
 
             if not actors.get('complete') or not scenes.get('complete'):
                 apply(analysis,{**receipt,'sha256':key(receipt)})
+                analysis.apply_role_merges()
                 if staged_retrieval and embedding and current and 'retrieval' not in receipt:
                     runtime.release()
                     progress('source_retrieval')

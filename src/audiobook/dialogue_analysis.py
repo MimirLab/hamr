@@ -545,7 +545,8 @@ def collapses_pair(fact, redirected):
     return False
 
 
-def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None, shared_speech=False):
+def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None,
+             shared_speech=False, source_bound_roles=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import (acknowledged_replies, interrupted_reporting_subjects,
                                    narrated_reporting_subjects, policy, resolve_scene)
@@ -773,7 +774,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             introductions.update(self_introductions(text,context,locations,identity_reports))
         for label,_,_ in introductions.values():
             names.setdefault((label.casefold(),None),label)
-    bindings, ambiguous_names = bind_names(names,roles,document.source_sha256)
+    bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,
+                                           replay_scoped=identity_revision>=48 or source_bound_roles)
     family_names = {(label.casefold(),None):label for members in local_families.values() for label,_ in members}
     already_bound = set(roles)
     family_bindings,_ = bind_names(family_names,roles,document.source_sha256) if family_names else ({},{})

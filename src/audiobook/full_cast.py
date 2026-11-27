@@ -163,13 +163,17 @@ def export_assignments(job):
                                            or identifier in job.get('actor_references',{}))):
             fields.pop('voice',None)
         roles[identifier] = fields
+    prior = result.get('roles',{})
+    for identifier in result.get('role_merges',{}):
+        if identifier in prior:
+            roles[identifier] = prior[identifier]
     result.update(schema_version=1,source_sha256=job['document']['source_sha256'],roles=roles)
     return result
 
 
 class Analysis:
     def __init__(self, document, config, *, identity=None, identity_revision=None,
-                 source_voice_fit=0, shared_speech=False):
+                 source_voice_fit=0, shared_speech=False, defer_role_merges=False):
         if config is True:
             config = {}
         if not isinstance(config, dict):
@@ -188,6 +192,7 @@ class Analysis:
                     for member in span.get('joint_members',()):
                         self.roles.setdefault(member['id'],dict(member))
         self.manual = {}
+        self.role_redirects = {}
         self.fallbacks = []
         self.projected = {}
         self.reaction_stops = {}
@@ -221,7 +226,8 @@ class Analysis:
         if identity is None:
             identity = identity_results(self.config.get('analysis'),document.source_sha256)
         self.discovery = discover(document,self.roles,self.reporting_rules,identity,
-                                  identity_revision=identity_revision,shared_speech=shared_speech)
+                                  identity_revision=identity_revision,shared_speech=shared_speech,
+                                  source_bound_roles=bool(supplied) and 'source_sha256' in config)
         self.ambiguous_reports = {}
         if self.discovery['identity_revision']>=19:
             for fragment in self.discovery['quotation_fragments']:
@@ -233,6 +239,8 @@ class Analysis:
         if config.get('analysis') is not None:
             from .cast_analysis import apply
             self.enhanced = apply(self)
+        if not defer_role_merges:
+            self.apply_role_merges()
         self.spoken_forms = {row['turn'] or row['id']:row['spoken_form']
                              for row in self.discovery['quotation_fragments'] if 'spoken_form' in row}
         from .cast import characters
@@ -251,6 +259,16 @@ class Analysis:
                         or requires_direct_selection(config,role['id'],voice)):
                     role.pop('voice',None)
         self.palette = palette
+
+    def apply_role_merges(self):
+        if 'role_merges' not in self.config:
+            return
+        from .cast_role_merge import apply, resolve
+
+        self.role_redirects = resolve(self.config,self.roles,self.document.source_sha256)
+        if self.role_redirects:
+            self.source_roles = [dict(role) for role in self.roles.values()]
+            apply(self,self.role_redirects)
 
     def add_manual(self, span):
         if not isinstance(span, dict):
@@ -303,6 +321,14 @@ class Analysis:
                 row.update(speaker=members[0]['id'],basis='tei_who')
                 if not any(item['start']<end and start<item['end'] for item in explicit):
                     row['shared_dialogue'] = group
+            if self.role_redirects:
+                speaker = row.get('speaker')
+                if speaker in self.role_redirects:
+                    row['speaker'] = self.role_redirects[speaker]
+                if 'shared_dialogue' in row:
+                    from .cast_role_merge import shared_group
+
+                    row['shared_dialogue'] = shared_group(row['shared_dialogue'],self.role_redirects)
             authored.append(row)
         return [*(row for row in discovered_spans if 'shared_dialogue' not in row),*self.known_attribution(block),
                 *(row for row in shared if not any(item['start']<row['end'] and row['start']<item['end']
@@ -406,11 +432,13 @@ class Analysis:
         ):
             return []
         actor = match['actor'].casefold()
-        candidates = [role['id'] for role in self.roles.values() if actor in {
+        roles = self.source_roles if self.role_redirects else self.roles.values()
+        candidates = [role['id'] for role in roles if actor in {
             name.casefold() for name in [role['label'],*role.get('aliases',[])]}]
         if len(candidates) != 1:
             return []
-        spans = [{'start':match.start(field),'end':match.end(field),'speaker':candidates[0],
+        speaker, = candidates
+        spans = [{'start':match.start(field),'end':match.end(field),'speaker':self.role_redirects.get(speaker,speaker),
                  'basis':'explicit_reporting_clause','delivery':recipes.get(match['verb'])}
                 for field in ('quote','continuation')
                 if match.groupdict().get(field)]

@@ -1099,6 +1099,38 @@ def test_speaker_repair_refreshes_changed_dossiers_without_rerunning_attribution
                         for row in rows)
 
 
+def test_role_merge_reuses_source_attribution_and_refreshes_the_combined_dossier(tmp_path,local_model):
+    from audiobook import cast_review
+
+    source = tmp_path/'combined.txt'
+    source.write_text('Mira said, “Wait here.”\n\nJon said, “I have the rope.”\n\n'
+                      'Ada said, “The ferry is ready.”\n\nThe bell rang.\n\n“Come on.”',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    jid = jobs.create(store,source,'cast:james-burke',{'full_cast':{}},cast_analysis='auto')['job']
+    before = store.get(jid)
+    roles = {row['label']:row['id'] for row in before['plan']['full_cast']['roles']}
+    origin, survivor, other = (roles[label] for label in ('Mira','Jon','Ada'))
+    operation = {'action':'merge','role':origin,'into':survivor}
+    draft = cast_review.preview(store,jid,1,operation)
+    assert draft['cast_dossier_refresh']['roles']==[survivor]
+    cast_review.apply(store,jid,1,operation,draft['preview_sha256'])
+    local_model.clear()
+    jobs.finish_intake(store,jid)
+    after = store.get(jid)
+    prior = before['plan']['policy']['full_cast']['analysis']
+    result = after['plan']['policy']['full_cast']['analysis']
+    assert result['decisions']==prior['decisions'] and result['proposals']==prior['proposals']
+    assert not any('requested' in call for call in local_model if isinstance(call,dict))
+    prior_dossiers = before['plan']['full_cast']['dossiers']
+    dossiers = after['plan']['full_cast']['dossiers']
+    assert origin not in dossiers
+    assert dossiers[other]['biography']==prior_dossiers[other]['biography']
+    assert all(result['dossier']['packets'][identifier]==row
+               for identifier,row in prior['dossier']['packets'].items() if row['role']==other)
+    assert dossiers[survivor]['owned_source_turns']==sum(
+        prior_dossiers[role]['owned_source_turns'] for role in (origin,survivor))
+
+
 def test_an_unnamed_first_person_speaker_is_distinct_from_named_roles(source,tmp_path,local_model,monkeypatch):
     text = source.read_text(encoding='utf-8').replace('“Yes.”','“Yes,” I said.',1)
     source.write_text(text,encoding='utf-8')

@@ -9,7 +9,7 @@ import re
 
 from .cast_spoken_forms import WRITING_ACTION, WRITTEN_REPORT, writing_subject
 from .core import digest, loadjson
-from .dialogue_identity import PERSON_TOKEN, SELF_NAME, TITLES, address, normalize_name, source_at
+from .dialogue_identity import PERSON_TOKEN, SELF_NAME, TITLES, address, in_scene, normalize_name, scene_scope, source_at
 from .pdf_layout import adjacent_native_lines
 
 
@@ -101,7 +101,7 @@ def policy():
 def named_roles(roles, scene):
     labels = defaultdict(set)
     for speaker, role in roles.items():
-        if speaker == 'narrator' or role.get('scope_scene') not in (None, scene):
+        if speaker == 'narrator' or not in_scene(scene_scope(role),scene):
             continue
         for label in [role['label'], *role.get('aliases',[])]:
             labels[' '.join(label.split())].add(speaker)
