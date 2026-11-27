@@ -435,6 +435,8 @@ def summary(store,j):
         if recorded['plan_sha256']==j['plan']['plan_sha256']:
             qa_progress={**recorded,'resume':resume_command}
     except (OSError,ValueError,KeyError): pass
+    registered = set(j['clips'].values())
+    checked = {k:valid_clip(store,k) for k in registered}
     pipeline_progress=None
     try:
         recorded=loadjson(store.path(j)/'pipeline.json')
@@ -442,7 +444,14 @@ def summary(store,j):
             pipeline_progress={k:v for k,v in recorded.items() if k in ('phase','observer_profile','updated','elapsed_seconds_this_run','new_takes_this_run','total_unique_takes','remaining_unique_takes','observed_unique_takes','source_locations','speech_locations','error')}
             current_keys={clip_key(u,j) for u in j['plan']['utterances']}
             observations=recorded.get('observed_pcm',{})
-            pipeline_progress['observed_unique_takes']=len(current_keys&observations.keys())
+            # A long synthesis batch commits each take before the pipeline
+            # writes its next checkpoint. Read current audio without changing it.
+            for k in current_keys-checked.keys():
+                checked[k] = valid_clip(store,k)
+            current_pcm={k:checked[k]['sha256'] for k in current_keys if checked[k] is not None}
+            pipeline_progress['total_unique_takes']=len(current_keys)
+            pipeline_progress['remaining_unique_takes']=len(current_keys)-len(current_pcm)
+            pipeline_progress['observed_unique_takes']=sum(observations.get(k)==sha for k,sha in current_pcm.items())
             pipeline_progress['historical_observed_unique_takes']=len(observations)
             if j['status']=='paused' and (j.get('error') or {}).get('code') in ('worker_interrupted','pipeline_interrupted') and recorded['phase']!='complete':
                 pipeline_progress['last_recorded_phase']=recorded['phase'];pipeline_progress['phase']='interrupted'
@@ -471,8 +480,7 @@ def summary(store,j):
                 action='Free memory and resume, or switch to the lower-memory checker.\n' + action
             error={**error,'action':action}
     metrics = {**j.get('metrics', {}), 'semantic_qa':speech_check_status(j)}
-    checked = {k:valid_clip(store,k) for k in set(j['clips'].values())}
-    result={'schema_version':1,'job':j['id'],'status':j['status'],'revision':j['revision'],'title':j['document']['title'],'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'utterances':len(j['plan']['utterances']),'verified_clips':sum(r is not None for r in checked.values()),'needs_review':reviews,'listening_findings':j.get('listening_findings',[]),'error':error,'output':str(final) if j['status']=='ready' else None,'planned_output':str(final/'book.m4b'),'resume':resume_command,'metrics':metrics,'progress':j.get('progress',{}),'qa_progress':qa_progress,'pipeline_progress':pipeline_progress,'failed_take':j.get('failed_take')}
+    result={'schema_version':1,'job':j['id'],'status':j['status'],'revision':j['revision'],'title':j['document']['title'],'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'utterances':len(j['plan']['utterances']),'verified_clips':sum(checked[k] is not None for k in registered),'needs_review':reviews,'listening_findings':j.get('listening_findings',[]),'error':error,'output':str(final) if j['status']=='ready' else None,'planned_output':str(final/'book.m4b'),'resume':resume_command,'metrics':metrics,'progress':j.get('progress',{}),'qa_progress':qa_progress,'pipeline_progress':pipeline_progress,'failed_take':j.get('failed_take')}
     if j.get('audio_review'):
         jid=j['id']; rev=j['revision']
         first=[r['utterance'] for r in j['audio_review'][:3]]

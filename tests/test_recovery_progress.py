@@ -3,7 +3,7 @@ import json
 import sys
 import pytest
 from test_media import prepared
-from audiobook.core import writejson
+from audiobook.core import atomic,loadjson,writejson
 from audiobook.jobs import summary,clip_key,repair
 
 
@@ -12,12 +12,49 @@ def test_orphaned_pipeline_reports_interruption_and_counts_only_current_observat
     store,j=prepared(tmp_path,source);old=clip_key(j['plan']['utterances'][0],j)
     repair(store,j['id'],retake=j['plan']['utterances'][0]['id']);j=store.get(j['id']);j['status']='rendering';store.save(j)
     current=clip_key(j['plan']['utterances'][0],j)
-    writejson(store.path(j)/'pipeline.json',{'plan_sha256':j['plan']['plan_sha256'],'phase':'rendering','observed_unique_takes':3,'observed_pcm':{old:'prior-seed-recording',current:'current-seed-recording','unrelated':'another-old-recording'},'retakes':[]})
+    previous = store.root/'clips'/old
+    receipt = loadjson(previous/'receipt.json')
+    current_path = store.root/'clips'/current
+    atomic(current_path/'audio.pcm',(previous/'audio.pcm').read_bytes())
+    writejson(current_path/'receipt.json',{**receipt,'key':current})
+    writejson(store.path(j)/'pipeline.json',{'plan_sha256':j['plan']['plan_sha256'],'phase':'rendering','observed_unique_takes':3,'observed_pcm':{old:receipt['sha256'],current:receipt['sha256'],'unrelated':'another-old-recording'},'retakes':[]})
     before=deepcopy(j['plan']);result=summary(store,j)
     assert result['status']=='paused' and result['error']['code']=='worker_interrupted'
     assert result['pipeline_progress']['phase']=='interrupted' and result['pipeline_progress']['last_recorded_phase']=='rendering'
     assert result['pipeline_progress']['observed_unique_takes']==1 and result['pipeline_progress']['historical_observed_unique_takes']==3
     assert store.get(j['id'])['plan']==before
+
+
+def test_status_rechecks_committed_audio_during_a_live_batch(tmp_path,capsys):
+    from audiobook.cli import main
+
+    source = tmp_path/'source.md'
+    source.write_text('The first passage.\n\nA different second passage.\n\nA distinct final passage.')
+    store,job = prepared(tmp_path,source)
+    units = job['plan']['utterances']
+    assert len(units)==3
+    first,second,last = (clip_key(unit,job) for unit in units)
+    job['status'] = 'rendering'
+    job['clips'][units[0]['id']] = first
+    store.save(job)
+    # The second clip is durable and has not reached the job mapping yet.
+    # The last clip file is incomplete at its recorded location.
+    (store.root/'clips'/last/'audio.pcm').unlink()
+    checkpoint = store.path(job)/'pipeline.json'
+    receipt = loadjson(store.root/'clips'/first/'receipt.json')
+    writejson(checkpoint,{'plan_sha256':job['plan']['plan_sha256'],'phase':'rendering',
+        'total_unique_takes':3,'remaining_unique_takes':3,'observed_unique_takes':3,
+        'observed_pcm':{first:receipt['sha256'],second:'replaced-recording',last:receipt['sha256']}})
+    previous = checkpoint.read_bytes()
+    with store.lock():
+        assert main(['--home',str(store.root),'status',job['id'],'--json'])==0
+    result = json.loads(capsys.readouterr().out)
+    progress = result['pipeline_progress']
+    assert result['status']=='rendering'
+    assert progress['remaining_unique_takes']==1 and progress['total_unique_takes']==3
+    assert progress['observed_unique_takes']==1 and progress['historical_observed_unique_takes']==3
+    assert checkpoint.read_bytes()==previous
+    assert store.get(job['id'])['clips']==job['clips']
 
 
 @pytest.mark.parametrize('status,code,checkpoint_phase,expected_phase',[
