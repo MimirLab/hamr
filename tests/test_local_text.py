@@ -129,6 +129,14 @@ def test_native_progress_only_advances_the_current_bounded_task(tmp_path):
     progress = NativeTokenProgress(path,128,24)
     assert not progress()
     with path.open('a') as log:
+        log.write(line.format(12,'n_gen = 18, tg = 2.3 t/s')+'\n')
+        log.write('0.20.338.482 I slot   operator(): id  0 | task 12 | '
+                  'new prompt, n_ctx_slot = 256, n_keep = 0, task.n_tokens = 127\n')
+        log.write(line.format(12,'n_gen = 19, tg = 2.3 t/s')+'\n')
+        log.flush()
+        assert not progress()
+        log.write('0.20.338.482 I slot   operator(): id  0 | task 13 | '
+                  'new prompt, n_ctx_slot = 256, n_keep = 0, task.n_tokens = 128\n')
         log.write(line.format(13,'prompt processing, n_tokens = 42, progress = 0.33'))
         log.flush()
         assert not progress()
@@ -159,6 +167,8 @@ def test_advancing_inference_can_finish_after_the_idle_budget(monkeypatch,tmp_pa
             return {'tokens':list(range(32))}
         assert options['timeout'].read is None and payload['stream'] is False
         with runtime._native_log.open('a',buffering=1) as stream:
+            stream.write('0.25.236.410 I slot   operator(): id  0 | task 0 | '
+                         'new prompt, n_ctx_slot = 256, n_keep = 0, task.n_tokens = 32\n')
             for number in (8,16,24,32):
                 sleep(.09)
                 assert not stopped.is_set()

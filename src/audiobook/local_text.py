@@ -31,6 +31,9 @@ class DecisionTimeout(Error):
                          'Resume the saved job to continue from its completed decisions.')
 
 
+DECISION_START = re.compile(
+    rb'^[0-9.:]+ I slot\s+operator\(\): id\s+0 \| task\s+(\d{1,20}) \| '
+    rb'new prompt, n_ctx_slot = \d+, n_keep = -?\d+, task\.n_tokens = (\d{1,10})$')
 TOKEN_PROGRESS = re.compile(
     rb'^[0-9.:]+ I slot print_timing: id\s+0 \| task\s+(\d{1,20}) \| '
     rb'(?:(?:prompt processing, n_tokens\s*=\s*(\d{1,10}))|(?:n_gen\s*=\s*(\d{1,10}))),')
@@ -70,11 +73,16 @@ class NativeTokenProgress:
         self.position = start+len(complete)+1
         past = self.tokens
         for line in complete.splitlines():
+            if self.task is None:
+                started = DECISION_START.match(line)
+                if started and int(started[2])==self.prompt_tokens:
+                    self.task = started[1]
+                continue
             match = TOKEN_PROGRESS.match(line)
             if match is None:
                 continue
             task,prompt,generated = match.groups()
-            if self.task is not None and task!=self.task:
+            if task!=self.task:
                 continue
             if prompt is not None and 0<int(prompt)<=self.prompt_tokens:
                 tokens = int(prompt)
@@ -82,7 +90,6 @@ class NativeTokenProgress:
                 tokens = self.prompt_tokens+int(generated)
             else:
                 continue
-            self.task = task
             self.tokens = max(self.tokens,tokens)
         return self.tokens>past
 
