@@ -833,6 +833,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     context_roles = {role:value for role,value in roles.items() if role not in introduced|new_names|new_report_roles
                      and value.get('discovery')!='narrated_family_member'}
     antecedents = set()
+    narrated_subjects = {}
     for _,text,context,locations in scenes:
         ranked = resolve_scene(text,context,locations,context_roles,context_reports,
                                performer_context=identity_revision>=6,action_context=identity_revision>=8,
@@ -872,6 +873,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     remove_owned_span(fragment,observed)
                 attribute(fragment,owner,'cast_exchange',observed)
                 antecedents.add(turn)
+                if identity_revision>=35:
+                    narrated_subjects[turn] = owner
                 fragment['attribution_witness'] = {'kind':'exchange','parts':[
                     *evidence,*({**part,'visible_sha256':digest(visible[part['block']][
                         part['start']:part['end']].encode())}
@@ -1081,7 +1084,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved,
             'viewpoints':viewpoint_roles,
             'identity_questions':identity_questions,'identity_links':approved,
-            'frames_by_scene':frames_by_scene,
+            'frames_by_scene':frames_by_scene,'narrated_subjects':narrated_subjects,
             'block_scenes':block_scenes,
             'identity_revision':identity_revision,
             'context_revision':policy()['revision'],

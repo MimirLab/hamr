@@ -40,7 +40,7 @@ class Model:
 
 def test_durable_pronunciation_survives_recovery_and_cannot_change_in_acoustic_pass():
     role,biography = character()
-    analysis = SimpleNamespace(roles={'bea':role},discovery={'dialogue_turns':[]})
+    analysis = SimpleNamespace(roles={'bea':role},discovery={'dialogue_turns':[]},source_presentations={})
     ledger = {'revision':cast_actor.REVISION,'profiles':{}}
     model = Model([
         {'source':'f1','accent':'Light Polish influence in English'},
@@ -97,6 +97,30 @@ def test_previous_actor_ledger_keeps_binding():
         'input_sha256':key(projection),'design':acoustic_reply(1) | cast_actor.editorial_pronunciation(),
     }}}
     assert cast_actor.inspect(role,biography,ledger)['status']=='proposed'
+
+
+def test_verified_narrated_subject_constrains_the_model_and_respects_explicit_direction():
+    role,biography = character()
+    narrator = {'scope':'resolved_reporting_pronoun','value':'masculine',
+                'source':{'block':'narration','start':12,'end':14,'text':'he'}}
+    projection,_ = cast_actor.project(role,biography,narration=[narrator])
+
+    class VerifiedModel(Model):
+        def decide(self,messages,schema,limit):
+            assert schema['properties']['placement']=={'type':'string','enum':['masculine']}
+            return super().decide(messages,schema,limit)
+
+    model = VerifiedModel([acoustic_reply() | {'placement':'masculine'}])
+    profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
+    assert 'masculine speaking voice' in cast_actor.compile_direction(profile)
+    ledger = {'revision':cast_actor.REVISION,'profiles':{'bea':{'input_sha256':key(projection),'design':profile}}}
+    assert cast_actor.inspect(role,biography,ledger,narration=[narrator])['narrator_presentation']==[narrator]
+
+    conflicting = {**narrator,'value':'feminine','source':{**narrator['source'],'block':'later','text':'she'}}
+    unbound,_ = cast_actor.project(role,biography,narration=[narrator,conflicting])
+    assert 'placement' not in cast_actor.fixed_properties(unbound)
+    explicit,_ = cast_actor.project({**role,'brief':'Use a feminine speaking voice.'},biography,narration=[narrator])
+    assert cast_actor.fixed_properties(explicit)['placement']=={'value':'feminine','sources':['edition']}
 
 
 @pytest.mark.parametrize('cue,authority,source,expected',[

@@ -304,7 +304,7 @@ def repeated_pronunciation(reply, accent):
     return echoed
 
 
-def project(role, biography, revision=REVISION):
+def project(role, biography, revision=REVISION, *, narration=()):
     """Use accepted biography and claims, without copying excerpts or other dossiers."""
     claims = {row['id']:row for row in biography['claims']}
     durable = {}
@@ -361,6 +361,11 @@ def project(role, biography, revision=REVISION):
         observations = {identifier:row for identifier,row in claims.items() if row['scope'] in STABLE}
         if body:=actor_body(role,observations):
             result['body'] = body
+        if narration:
+            witnesses = {}
+            for row in narration:
+                witnesses.setdefault((row['scope'],row['value']),row)
+            result['narrator_presentation'] = list(witnesses.values())
     return result,scene
 
 
@@ -396,7 +401,12 @@ def fixed_properties(projection):
     edition = projection['edition_direction']
     sources = ({**evidence,'edition':edition} if independent else {'edition':edition}) if edition else evidence
     fixed = {}
-    for property_name,choices in (DESCRIBED_VOICE if independent else DESCRIBED).items():
+    descriptions = DESCRIBED_VOICE if independent else DESCRIBED
+    presentation = projection.get('narrator_presentation',())
+    if presentation:
+        descriptions = {**descriptions,'placement':{
+            value:rf'\b{value} (?:speaking )?(?:voice|vocal placement)\b' for value in OPTIONS['placement']}}
+    for property_name,choices in descriptions.items():
         matches = defaultdict(list)
         if property_name=='pitch' and (independent or not edition):
             for identifier,value in projection.get('narrated_register',{}).items():
@@ -410,6 +420,9 @@ def fixed_properties(projection):
         if independent and edition:
             explicit = {value:['edition'] for value,ids in matches.items() if 'edition' in ids}
             matches = explicit or matches
+        if property_name=='placement' and not matches:
+            for row in presentation:
+                matches[row['value']].append(key(row['source'])[:24])
         if len(matches)==1:
             value,claims = next(iter(matches.items()))
             fixed[property_name] = {'value':value,'sources':claims}
@@ -556,6 +569,8 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
             state['explicit_voice_properties'] = {name:item['value'] for name,item in fixed.items()}
         if body:
             state['established_vocal_body'] = {'type':projection['body']['name'],'properties':body}
+        if presentation:=projection.get('narrator_presentation'):
+            state['narrator_presentation'] = [{name:row[name] for name in ('scope','value')} for row in presentation]
         habits = documented_habits(projection)
     if original:
         state['acoustic_revision'] = {
@@ -705,7 +720,7 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
                               'portrayal_properties':properties}} if body else {})}
 
 
-PORTRAYAL_SCOPES = {'reported_subject','reported_title','possessive_action'}
+PORTRAYAL_SCOPES = {'reported_subject','reported_title','possessive_action','resolved_reporting_pronoun'}
 PORTRAYAL_RESONANCES = ('rounded and warm','clear and focused','bright and forward',
                        'light and airy','chest-centered','dry and textured')
 PORTRAYAL_GESTURES = ('connected sweep','weight the landing','lift important stresses',
@@ -762,7 +777,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
         if identifier not in analysis.roles or not biography['claims']:
             continue
         role = analysis.roles[identifier]
-        projection,_ = project(role,biography)
+        projection,_ = project(role,biography,narration=analysis.source_presentations.get(identifier,()))
         projections[identifier] = projection
         binding = key(projection)
         row = ledger['profiles'].get(identifier,{})
@@ -846,10 +861,10 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
         checkpoint('after_cast_actor_contrast')
 
 
-def inspect(role, biography, ledger, *, source_portrayal=False):
+def inspect(role, biography, ledger, *, source_portrayal=False, narration=()):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
-    projection,scene = project(role,biography,ledger['revision'])
+    projection,scene = project(role,biography,ledger['revision'],narration=narration)
     row = ledger['profiles'][role['id']]
     if row['input_sha256']!=key(projection):
         return {'status':'needs_refresh','scene_evidence':scene}
@@ -868,6 +883,8 @@ def inspect(role, biography, ledger, *, source_portrayal=False):
             **reference_direction(profile,shape,compile_direction(profile),guided=guided),
             'scene_evidence':scene,
             **({'explicit_voice_properties':fixed} if fixed else {}),
+            **({'narrator_presentation':projection['narrator_presentation']}
+               if 'narrator_presentation' in projection else {}),
             **({'embodiment':{**projection['body'],'portrayal_properties':body}}
                if 'body' in projection else {}),
             **({'pronunciation_evidence':{'claim':profile['accent_claims'][0],'witness':witness}}

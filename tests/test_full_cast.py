@@ -756,6 +756,26 @@ def test_conflicting_portrayal_does_not_change_a_named_role():
     assert 'actor_proposal' not in dossier
 
 
+def test_resolved_reporting_pronoun_reaches_code_cast_without_using_the_aside():
+    lines = [
+        '“Fabio is our courier. He will wait at the house,” said Eva.',
+        '“Do you intend to go alone?” asked Fabio of Mrs. Lane.',
+        '“No,” said Mrs. Lane.',
+        'The courier looked for a moment at Jasper—the latter thought he was smiling—and then, '
+        'solemnly, with a bow, “As the lady pleases!” he said.',
+    ]
+    doc = Document('The visitor','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    current = plan(doc,{'full_cast':True})
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-85')
+    role = next(row['id'] for row in current['full_cast']['roles'] if row['label']=='Fabio')
+    assert [unit['text'] for unit in current['utterances']]==[unit['text'] for unit in previous['utterances']]
+    assert current['full_cast']['dossiers'][role]['actor_proposal']['profile']['placement']=='masculine'
+    placement, = current['full_cast']['dossiers'][role]['voice_fit_evidence']
+    assert placement['scope']=='resolved_reporting_pronoun' and placement['source']['text']=='he'
+    assert placement['source']['start']==lines[-1].rfind('he said')
+    assert 'actor_proposal' not in previous['full_cast']['dossiers'][role]
+
+
 @pytest.mark.parametrize(('reply','linked'), [
     ('“Why, of course I do!” he wheezed. “It s Mr. Arthur Finch, the cartographer. Remember you!”', True),
     ('“Why, of course I do!” he said. “You are Arthur Finch.”', True),

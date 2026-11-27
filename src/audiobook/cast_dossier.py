@@ -34,6 +34,7 @@ DESCRIBED_SUBJECT = re.compile(
 TITLED_PRESENTATION = {'mr':'masculine','sir':'masculine','monsieur':'masculine',
                        'mrs':'feminine','ms':'feminine','miss':'feminine',
                        'lady':'feminine','madame':'feminine'}
+PRONOUN_PRESENTATION = {'he':'masculine','she':'feminine'}
 
 
 def source_part(blocks, part):
@@ -89,7 +90,7 @@ def recurring_traits(blocks, fragments, effective_turns):
     return evidence
 
 
-def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal=False):
+def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal=False, narrated_subjects=None):
     from .dialogue_analysis import visible_source
     from .dialogue_identity import person_name
 
@@ -106,8 +107,11 @@ def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal
     for fragment in fragments:
         part = fragment.get('mention')
         role = fragment.get('speaker')
+        direct = fragment.get('basis') in REPORT_OWNERS
+        linked = (fragment.get('basis')=='cast_exchange' and narrated_subjects
+                  and narrated_subjects.get(fragment['id'])==role)
         if (not part or owners.get(fragment.get('turn'))!={role}
-                or fragment.get('basis') not in REPORT_OWNERS):
+                or not (direct or linked)):
             continue
         block = blocks.get(part['block'])
         if block is None:
@@ -119,6 +123,10 @@ def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal
         # A projected or hidden label cannot supply an authored voice clue.
         label = text[start:end]
         if label != block.source[start:end]:
+            continue
+        if linked and (value:=PRONOUN_PRESENTATION.get(label.casefold())):
+            add(role,'presentation',value,'resolved_reporting_pronoun',part)
+        if not direct:
             continue
         if subject := DESCRIBED_SUBJECT.fullmatch(label):
             noun = subject['noun'].casefold()
@@ -143,6 +151,21 @@ def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal
                 if trait in PITCH:
                     add(role,'register',PITCH[trait],row['scope'],part)
     return evidence
+
+
+def source_presentation(analysis):
+    """Keep exact narrator cues separate from the model's interpretation of a role."""
+    discovery = analysis.discovery
+    if discovery['identity_revision']<35:
+        return {}
+    owners = {row['id']:{row['speaker']} for row in discovery['dialogue_turns']}
+    rows = voice_fit_evidence(analysis.blocks,discovery['quotation_fragments'],owners,{},
+                              titled_portrayal=True,narrated_subjects=discovery['narrated_subjects'])
+    from .cast_descriptions import named_descriptions
+
+    for role,descriptions in named_descriptions(analysis,possessives=True).items():
+        rows[role].extend(descriptions)
+    return {role:[row for row in evidence if row['dimension']=='presentation'] for role,evidence in rows.items()}
 
 
 def build(blocks, units, block_scenes, fragments, *, fit_sources=False):

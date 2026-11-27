@@ -557,6 +557,12 @@ class Analysis:
 
         return named_descriptions(self,bodies=True)
 
+    @cached_property
+    def source_presentations(self):
+        from .cast_dossier import source_presentation
+
+        return source_presentation(self)
+
     def report(self, utterances):
         from .cast import palette_profiles
         from .cast_allocator import assign
@@ -570,6 +576,10 @@ class Analysis:
             for role,descriptions in self.named_descriptions.items():
                 if role in dossiers:
                     dossiers[role].setdefault('voice_fit_evidence',[]).extend(descriptions)
+        for role,descriptions in self.source_presentations.items():
+            if role in dossiers and (reports:=[row for row in descriptions
+                                              if row['scope']=='resolved_reporting_pronoun']):
+                dossiers[role].setdefault('voice_fit_evidence',[]).extend(reports)
         receipt = self.config.get('analysis',{})
         scene_direction = None
         biographies = {}
@@ -584,7 +594,8 @@ class Analysis:
             for role,biography in biographies.items():
                 dossiers.setdefault(role,{})['biography'] = biography
                 if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{}),
-                                               source_portrayal=self.source_voice_fit>=3):
+                                               source_portrayal=self.source_voice_fit>=3,
+                                               narration=self.source_presentations.get(role,())):
                     dossiers[role]['actor_proposal'] = proposal
         source_reports = self.discovery['identity_revision']>=12
         scenes = receipt.get('scenes') if biographies else None
