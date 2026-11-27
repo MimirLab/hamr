@@ -748,7 +748,8 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
                               'portrayal_properties':properties}} if body else {})}
 
 
-PORTRAYAL_SCOPES = {'reported_subject','reported_title','possessive_action','resolved_reporting_pronoun'}
+PORTRAYAL_SCOPES = {'reported_subject','reported_title','possessive_action','resolved_reporting_pronoun',
+                    'reporting_action'}
 PORTRAYAL_RESONANCES = ('rounded and warm','clear and focused','bright and forward',
                        'light and airy','chest-centered','dry and textured')
 PORTRAYAL_GESTURES = ('connected sweep','weight the landing','lift important stresses',

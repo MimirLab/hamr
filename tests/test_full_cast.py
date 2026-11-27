@@ -38,6 +38,38 @@ def test_cast_keeps_caption_and_parenthetical_punctuation_with_speech():
         assert texts[int(part['block'])][part['start']:part['end']]==unit['text']
 
 
+@pytest.mark.parametrize(('continuation','expected'), [
+    (', putting his hands in his pockets and looking down at her.', 'masculine'),
+    (', nodding her head towards him.', 'feminine'),
+    (', putting her hands in his pockets.', None),
+    (' to Jane, putting her hands in her pockets.', None),
+    (', Jane putting her hands in her pockets.', None),
+])
+def test_cast_presentation_uses_only_the_reporting_subjects_action(continuation,expected):
+    from audiobook.cast_actor import fixed_properties, project
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+
+    source = '“Look here, Jane,” said the courier'+continuation
+    document = Document('Story','text','edition',[Block('body',source,{})])
+    current = plan(document,{'full_cast':{}})['full_cast']
+    prior = plan(document,{'full_cast':{}},rule_revision='faithful-105')['full_cast']
+    assert current['quotation_fragments']==prior['quotation_fragments']
+    courier, = [row for row in current['roles'] if row['label']=='the courier']
+    role = courier['id']
+    dossier = current['dossiers'][role]
+    rows = [row for row in dossier.get('voice_fit_evidence',[]) if row['scope']=='reporting_action']
+    assert [row['value'] for row in rows]==([expected] if expected else [])
+    if expected:
+        proof = rows[0]['source']
+        assert proof['text']==source[proof['start']:proof['end']]
+        assert proof['text'].startswith('the courier,')
+        assert dossier['actor_proposal']['profile']['placement']==expected
+        analysis = Analysis(document,{},identity_revision=for_rules('faithful-106'),source_voice_fit=10)
+        proposal,_ = project(courier,{'claims':[],'sections':[]},narration=analysis.source_presentations[role])
+        assert fixed_properties(proposal)['placement']['value']==expected
+
+
 @pytest.mark.parametrize(('caption','expected'),[
     ('A parent rests by the den.',[('Illustration caption. A parent rests by the den.','Narrator')]),
     ('“Wait here,” said Mira.',[

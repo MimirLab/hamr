@@ -4,6 +4,7 @@
 - Characters with identical voice directions get separate generation seeds. Preview, resume and full rendering use the same saved seed for each take.
 - Full Cast carries a narrator’s explicit childhood descriptions into the voice direction. A corroborated group description can inform several named characters, with source evidence retained in their dossiers.
 - Full Cast keeps standalone punctuation in the companion source and skips it in synthesis. A change of speaker inside a caption or aside no longer schedules a bare closing bracket as speech.
+- Full Cast can use a narrator’s description of a speaker’s own action to support casting. The dossier retains the printed cue.
 - Full Cast can use directly reported designations and titles to design original voices when the text gives few vocal details. The cast report records the source clue and the chosen acoustics. Reporting adverbs stay with the narrator.
 - Full Cast uses a printed self-introduction or direct answer to a request for recognition to keep one character’s voice across name variants. Nearby dialogue guesses stop counting an exchange between those variants as two speakers.
 - Full Cast recognizes a narrator who explicitly addresses themself by name. A name printed in an untagged introduction can become a speaker candidate for local review while existing dialogue ownership stays intact.

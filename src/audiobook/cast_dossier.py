@@ -35,6 +35,16 @@ TITLED_PRESENTATION = {'mr':'masculine','sir':'masculine','monsieur':'masculine'
                        'mrs':'feminine','ms':'feminine','miss':'feminine',
                        'lady':'feminine','madame':'feminine'}
 PRONOUN_PRESENTATION = {'he':'masculine','she':'feminine'}
+SUBJECT_PRONOUNS = {'he','she','they','it','i','we','you','him','her','them'}
+POSSESSIVE_PRESENTATION = {'his':'masculine','her':'feminine'}
+REPORTING_ACTION = re.compile(
+    r'\s*,\s*(?:(?:nodding|shaking|bowing)\s+(?P<head>his|her)\s+head'
+    r'|(?:closing|opening|rolling|blinking)\s+(?P<eyes>his|her)\s+eyes'
+    r'|(?:clenching|setting)\s+(?P<jaw>his|her)\s+jaw'
+    r'|gritting\s+(?P<teeth>his|her)\s+teeth'
+    r'|raising\s+(?P<brows>his|her)\s+eyebrows'
+    r'|(?:putting|thrusting|tucking|shoving)\s+(?P<hands>his|her)\s+hands?'
+    r'\s+(?:in|into)\s+(?P=hands)\s+pockets?)\b',re.I)
 
 
 def source_part(blocks, part):
@@ -90,7 +100,8 @@ def recurring_traits(blocks, fragments, effective_turns):
     return evidence
 
 
-def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal=False, narrated_subjects=None):
+def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal=False,
+                       narrated_subjects=None, reporting_actions=False):
     from .dialogue_analysis import visible_source
     from .dialogue_identity import KINSHIP_PRESENTATION, person_name
 
@@ -138,6 +149,13 @@ def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal
             title,_,surname = name.partition(' ')
             if surname and (value:=TITLED_PRESENTATION.get(title.casefold().rstrip('.'))):
                 add(role,'presentation',value,'reported_title',part)
+        if (reporting_actions and fragment['basis'] in ('explicit_reporting_clause','direct_attribution')
+                and label.strip().casefold() not in SUBJECT_PRONOUNS
+                and (action:=REPORTING_ACTION.match(text,end))
+                and text[start:action.end()]==block.source[start:action.end()]):
+            possessive = next(word for word in action.groups() if word)
+            add(role,'presentation',POSSESSIVE_PRESENTATION[possessive.casefold()],
+                'reporting_action',{**part,'end':action.end()})
         match = REPORT_TONE.match(text,end,end+100) or POSSESSIVE_TONE.match(text,end,end+100)
         if match and text[start:match.end()]==block.source[start:match.end()]:
             add(role,'register',PITCH[match['pitch'].casefold()],'reporting_clause',{**part,'end':match.end()})
@@ -162,7 +180,8 @@ def source_presentation(analysis):
         return {}
     owners = {row['id']:{row['speaker']} for row in discovery['dialogue_turns']}
     rows = voice_fit_evidence(analysis.blocks,discovery['quotation_fragments'],owners,{},
-                              titled_portrayal=True,narrated_subjects=discovery['narrated_subjects'])
+                              titled_portrayal=True,narrated_subjects=discovery['narrated_subjects'],
+                              reporting_actions=analysis.source_voice_fit>=10)
     from .cast_descriptions import named_descriptions
 
     for role,descriptions in named_descriptions(analysis,possessives=True).items():
