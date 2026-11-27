@@ -379,6 +379,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
         for role,rows in analysis.named_bodies.items():
             descriptions[role] = [*descriptions.get(role,()),*rows]
     role_ids = attached.keys() | ranked.keys() | descriptions.keys()
+    discovery = bool(semantic and semantic.get('purpose')=='additional_evidence')
     for role in sorted(role_ids):
         entries = attached.get(role,{})
         rows = sorted(entries.values(),key=lambda entry:(analysis.block_order[entry[0]['source']['block']],
@@ -402,6 +403,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             for hit in ranked.get(role,{}).get(group,()):
                 row = catalog.get(hit['id'])
                 if row is None or row['id'] in existing:
+                    continue
+                if discovery and (hit.get('channel')!='open' or entries.get(row['id'],(None,0))[1]):
                     continue
                 named = {mark['role'] for mark in row['mentions']}
                 spoken = {mark['speaker'] for mark in row['speech'] if mark['speaker'] in labels_by_role}

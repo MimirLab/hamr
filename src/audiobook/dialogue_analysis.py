@@ -277,7 +277,8 @@ def interrupted_beginnings(text, outer, found, actor_pattern):
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
-                    named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False):
+                    named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False,
+                    named_relatives=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -286,6 +287,12 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
 
         actor_pattern = rf'(?:{ATTRIBUTION}{POSSESSIVE_KINSHIP}|{actor_pattern})'
         relation = re.compile(rf'{ATTRIBUTION}{POSSESSIVE_KINSHIP}')
+    if named_relatives:
+        from .dialogue_identity import PERSON_TOKEN, person_name
+
+        title = r'(?:(?:Mr|Mrs|Ms|Miss|Dr|Sir|Lady)\.?[ \t]+)?'
+        appositive_name = re.compile(rf'(?:,\s+|[ \t]+)(?P<name>{title}{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+                                     r'(?=[ \t]*[,.;:!?—–]|\s*$)')
     speaker = r'(?P<actor>'+actor_pattern+r')'
     aux = r'(?:(?:had|has|have)\s+)?'
     continuous = r'(?:was|were|is|are)\s+(?:saying|asking|replying|answering|responding)'
@@ -421,7 +428,14 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             last = first+len(actor)
         report_first = min(match.start('actor'),match.start('verb'))
         report_last = max(last,match.end())
+        kinship = kinship_reports and relation.fullmatch(actor)
+        kinship_name = None
         if suffix_match:
+            if (named_relatives and kinship and match.start('verb')<first and last==report_last
+                    and (named:=appositive_name.match(suffix,last)) and person_name(named['name'])):
+                label = named['name']
+                kinship_name = {'label':label,'start':offset+named.start('name'),'end':offset+named.end('name')}
+                report_last = named.end()
             if voice_source and (location:=VOICE_LOCATION.match(suffix,report_last)):
                 report_last = location.end()
             if reporting_cues and last==report_last and match['actor'].casefold().startswith('the '):
@@ -443,7 +457,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
                       **({'standalone_report':True} if prior_paragraph else {}),
                       **({'voice_source':True} if voice_source else {}),
-                      **({'kinship_report':True} if kinship_reports and relation.fullmatch(actor) else {}),
+                      **({'kinship_report':True} if kinship else {}),
+                      **({'kinship_name':kinship_name} if kinship_name else {}),
                       **({'spoken_form':speaking_form} if speaking_form else {})})
     if named_onsets:
         found.extend(interrupted_beginnings(text,outer,found,actor_pattern))
@@ -616,7 +631,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  extended_reporting=identity_revision>=9,vocal_manners=identity_revision>=12,
                                  voice_sources=identity_revision>=13,named_onsets=identity_revision>=21,
                                  standalone_report=identity_revision>=25,reporting_names=identity_revision>=26,
-                                 kinship_reports=identity_revision>=36)
+                                 kinship_reports=identity_revision>=36,named_relatives=identity_revision>=37)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -651,6 +666,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if not parts or mention is None:
                 continue
             block,start = mention
+            if claim:=observed.pop('kinship_name',None):
+                phrase = source_parts(observed['mention_start'],claim['end'])
+                exact = text[observed['mention_start']:claim['end']]
+                if len(phrase)==1 and block.source[phrase[0]['start']:phrase[0]['end']]==exact:
+                    observed['kinship_name'] = {'label':claim['label'],'evidence':[{**phrase[0],
+                        'sha256':digest(exact.encode())}]}
             turn = turn_ids[quote.start,quote.end]
             if block_offsets and quote.start<=open_quote:
                 index = bisect_right(block_offsets,quote.start)-1
@@ -683,6 +704,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         nominal = label[:1].islower() or folded.startswith(('the ','a ','an ','my ','your ','his ','her ','our ','their '))
         scope = observed['scene'] if nominal or observed.get('kinship_report') else None
         names.setdefault((folded,scope),label)
+        if claim:=observed.get('kinship_name'):
+            full = claim['label']
+            names.setdefault((full.casefold(),None),full)
         if observed['verb']=='exclaimed':
             deferred_exclaim_names.add((folded,scope))
     for observed in shared:
@@ -824,6 +848,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             continue
         folded = observed['actor'].casefold()
         identifier = bindings.get((folded,None)) or bindings.get((folded,observed['scene']))
+        if identifier not in initial_roles and (claim:=observed.get('kinship_name')):
+            identifier = bindings.get((claim['label'].casefold(),None),identifier)
         if identifier is not None:
             if observed['verb']=='exclaimed':
                 deferred_exclaims[turn] = identifier
@@ -915,6 +941,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 preferred,alternate = (long,short) if basis=='addressed_full_name' else (short,long)
                 if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
                                      basis=basis,redirected=redirected):
+                    approved.append(link)
+        if identity_revision>=37:
+            from .character_review import merge_alias, witnessed_kinship_names
+
+            for label,relative,scope,evidence in witnessed_kinship_names(identity_reports,bindings):
+                if link:=merge_alias(bindings,roles,fixed,label,relative,evidence,
+                                     basis='kinship_apposition',redirected=redirected,scope=scope):
                     approved.append(link)
         visits = []
         if identity_revision>=18:

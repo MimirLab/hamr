@@ -31,10 +31,11 @@ def test_embedding_transport_rejects_truncation_and_keeps_input_order(tmp_path,m
     assert requests[-1][0]=='/tokenize'
 
 
-def test_embedding_accelerator_fit_and_placement_are_bound_to_the_recipe(tmp_path):
+def test_embedding_accelerator_fit_and_placement_are_bound_to_the_recipe(tmp_path,monkeypatch):
     from audiobook.hardware import GIB
 
     store = Store(tmp_path/'state')
+    monkeypatch.setattr(embedding_setup.shutil,'disk_usage',lambda _:SimpleNamespace(free=16*GIB))
     gpu = {'name':'RX 6800 XT','pci_bus':'0000:0a:00.0','rocm_kfd_access':True,
            'memory_kind':'dedicated','available_vram_bytes':12*GIB}
     host = {'system':'Linux','arch':'x86_64','gpus':[gpu],'ram_total_bytes':16*GIB,
@@ -90,6 +91,19 @@ def test_hybrid_packets_preserve_exact_anchors_and_mark_open_hits():
     src = indexed['e']['source']
     assert src['text']==doc.blocks[-2].source[src['start']:src['end']]
     assert src['sha256']==digest(src['text'].encode())
+
+    retrieval['purpose'] = 'additional_evidence'
+    hits = retrieval['roles'][0]['groups']['formation']
+    for hit in hits:
+        hit['channel'] = 'open'
+    hits.extend([
+        {'id':cast_evidence.occurrence_id(source['a']),'rank':3,'channel':'open'},
+        {'id':cast_evidence.occurrence_id(source['g']),'rank':4,'channel':'linked'},
+    ])
+    packet = next(row for row in cast_evidence.packets(analysis,2048,retrieval)
+                  if row['role']==role and row['group']=='formation')
+    supplemental = [row['source']['block'] for row in packet['evidence'] if row.get('retrieval')]
+    assert supplemental==['e']
 
 
 def test_edition_index_resume_reuses_commits_and_invalidates_changed_edition(tmp_path,monkeypatch):

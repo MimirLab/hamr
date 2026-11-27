@@ -799,6 +799,41 @@ def test_kinship_report_names_the_relative_and_keeps_the_full_narrator_tag(repor
     assert dossier.get('actor_proposal',{}).get('profile',{}).get('placement')==placement
 
 
+@pytest.mark.parametrize('tag,label',[
+    ("Jacob's son Billy",'Billy'),
+    ("Mrs Chiley's niece, Mary",'Mary'),
+    ('Daisy’s mamma, Mrs. Miller','Mrs. Miller'),
+])
+def test_explicit_apposition_links_kinship_and_personal_reporting_names(tag,label):
+    relative = tag.rsplit(' ',1)[0] if ', ' not in tag else tag.split(', ',1)[0]
+    lines = [f'“This way,” said {tag}, turning toward the gate.',
+             f'“The chain is loose,” said {relative}.', '***', f'“Come in,” said {label}.']
+    doc = Document('The gate','text','edition',[Block(str(i),text,{},role='scene_break' if text=='***' else 'body')
+                                              for i,text in enumerate(lines)])
+    reading = plan(doc,{'full_cast':True})
+    cast = reading['full_cast']
+    actors = {row['speaker'] for row in cast['quotation_fragments']}
+    assert len(actors)==1 and None not in actors
+    role, = [row for row in cast['roles'] if row['id'] in actors]
+    assert role['label']==label and relative in role['aliases']
+    link, = [row for row in cast['identity_links'] if row.get('basis')=='kinship_apposition']
+    source, = link['evidence']
+    assert lines[0][source['start']:source['end']]==tag
+    spoken_tag = tag.replace('Mrs.', 'Missus')
+    report, = [u for u in reading['utterances'] if u['sources']==['0'] and u['cast']['speaker']=='narrator']
+    assert report['text']==f'said {spoken_tag}, turning toward the gate.'
+
+
+def test_conflicting_named_relatives_keep_explicit_actors_and_scope_the_bare_tag():
+    lines = ['“Over here,” said Ben’s daughter Mira.', '“I see,” said Ben’s daughter Lia.',
+             '“Hurry,” said Ben’s daughter.']
+    doc = Document('The gate','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    assert [roles[row['speaker']] for row in cast['quotation_fragments']]==['Mira','Lia','Ben’s daughter']
+    assert not [row for row in cast.get('identity_links',[]) if row.get('basis')=='kinship_apposition']
+
+
 @pytest.mark.parametrize(('reply','linked'), [
     ('“Why, of course I do!” he wheezed. “It s Mr. Arthur Finch, the cartographer. Remember you!”', True),
     ('“Why, of course I do!” he said. “You are Arthur Finch.”', True),

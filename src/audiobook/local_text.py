@@ -94,6 +94,28 @@ class NativeTokenProgress:
         return self.tokens>past
 
 
+class NativeStartupProgress:
+    """Observe weight I/O from the owned child while its health endpoint waits."""
+    MIN_BYTES = 8*1024**2
+
+    def __init__(self, pid):
+        self.io = Path('/proc')/str(pid)/'io'
+        self.previous = 0,0
+
+    def __call__(self):
+        try:
+            counts = dict(line.split(':',1) for line in self.io.read_text().splitlines())
+            current = int(counts['read_bytes']),int(counts['rchar'])
+        except (OSError,ValueError,KeyError):
+            return False
+        # mmap page-ins and explicit reads are different counters and may
+        # overlap. Health probes alone cannot advance either this far.
+        if max(now-before for now,before in zip(current,self.previous,strict=True))<self.MIN_BYTES:
+            return False
+        self.previous = current
+        return True
+
+
 class DecisionSession:
     """Keep one worker resident and release a timed-out worker before retrying."""
     def __init__(self, stack, open_runtime):
@@ -106,6 +128,10 @@ class DecisionSession:
         if self.runtime is None:
             self.runtime = self.stack.enter_context(self.open_runtime())
 
+    def release(self):
+        self.stack.close()
+        self.runtime = None
+
     @property
     def exhausted(self):
         return self.consecutive_timeouts >= 3
@@ -117,8 +143,7 @@ class DecisionSession:
             try:
                 value, observed = self.runtime.decide(messages,schema,max_tokens)
             except DecisionTimeout as error:
-                self.stack.close()
-                self.runtime = None
+                self.release()
                 self.consecutive_timeouts += 1
                 if self.exhausted or previous is not None or not retry_timeout:
                     raise
@@ -247,6 +272,7 @@ def verify_model_buffers(device, allocation):
 
 class LocalTextRuntime:
     START_SECONDS = 120
+    START_MAX_SECONDS = 480
     REQUEST_SECONDS = 300
     RESPONSE_BYTES = 1_048_576
 
@@ -274,10 +300,10 @@ class LocalTextRuntime:
             self.client = httpx.Client(base_url=f'http://127.0.0.1:{address}',trust_env=False,
                                        follow_redirects=False,timeout=httpx.Timeout(self.REQUEST_SECONDS,connect=2),
                                        headers={'Accept-Encoding':'identity','Authorization':'Bearer '+token})
-            end = time.monotonic()+self.START_SECONDS
             with wall_budget(self.START_SECONDS,self._stop,'local_text_timeout',
-                             'Local text analysis exceeded its startup time.'):
-                while self.process.poll() is None and time.monotonic()<end:
+                             'The local model stopped loading or reached its startup limit.',
+                             progress=NativeStartupProgress(self.process.pid),max_seconds=self.START_MAX_SECONDS):
+                while self.process.poll() is None:
                     try:
                         ready = self.client.get('/health',timeout=1)
                         if ready.is_success and ready.json().get('status')=='ok':

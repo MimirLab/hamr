@@ -47,8 +47,8 @@ def witness(locations, offsets, text, start, end):
     return {**source,'sha256':digest(text[start:end].encode())} if source else None
 
 
-def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, redirected=None):
-    a,b = bindings[short,None],bindings[long,None]
+def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, redirected=None, scope=None):
+    a,b = bindings[short,None],bindings[long,scope]
     if b in fixed:
         a,b = b,a
     if a==b or b in fixed:
@@ -63,6 +63,22 @@ def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, re
         redirected[b] = a,roles[b]['label']
     del roles[b]
     return {'kind':'alias','role':a,'forms':forms,'evidence':evidence,**({'basis':basis} if basis else {})}
+
+
+def witnessed_kinship_names(reports, bindings):
+    """A verified apposition can bind an otherwise scoped report to a printed person."""
+    pairs = defaultdict(dict)
+    for row in reports.values():
+        if 'kinship_name' not in row:
+            continue
+        claim = row['kinship_name']
+        relative, scope = row['actor'].casefold(), row['scene']
+        if (relative,scope) in bindings and (claim['label'].casefold(),None) in bindings:
+            pairs[relative,scope].setdefault(claim['label'].casefold(),claim['evidence'])
+    for (relative,scope),names in pairs.items():
+        if len(names)==1:
+            (label,evidence), = names.items()
+            yield label,relative,scope,evidence
 
 
 def witnessed_aliases(scenes, reports, bindings):

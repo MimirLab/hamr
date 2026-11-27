@@ -6,7 +6,7 @@ from .core import Error
 
 
 @contextmanager
-def wall_budget(seconds,abort,code,message,*,progress=None):
+def wall_budget(seconds,abort,code,message,*,progress=None,max_seconds=None):
     expired=threading.Event()
     def finish():
         expired.set();abort()
@@ -21,6 +21,9 @@ def wall_budget(seconds,abort,code,message,*,progress=None):
             last=started
             while not done.wait(min(2,seconds/8)):
                 now=time.monotonic()
+                if max_seconds is not None and now-started>=max_seconds:
+                    finish()
+                    return
                 if progress():
                     last=now
                 elif now-last>=seconds:

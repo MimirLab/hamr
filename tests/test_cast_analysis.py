@@ -111,8 +111,9 @@ def actor_rows(result,text):
     return [u['cast']['label'] for u in result['utterances'] if u['text']==text]
 
 
-def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_model,monkeypatch):
-    from audiobook import cast_claims, cast_evidence
+@pytest.mark.parametrize('with_embedding',[False,True])
+def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_model,monkeypatch,with_embedding):
+    from audiobook import cast_claims, cast_embeddings, cast_evidence, embedding_setup
     from audiobook.full_cast import Analysis
 
     source = tmp_path/'witness.md'
@@ -149,11 +150,37 @@ def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_
                 answers[slot] = {'speaker':roles['Jon'],'witness':'none'}
         return answers,{}
 
+    def collect(store,analysis,record,checkpoint,*,discovery=False):
+        assert calls==['proposal','identification'] and local_model[-1]=='closed' and discovery
+        verified, = [row for row in analysis.discovery['quotation_fragments'] if row.get('basis')=='verified_cast_report']
+        assert analysis.roles[verified['speaker']]['label']=='Mira'
+        calls.append('embedding')
+        return {'profile':'fixture-encoder','purpose':'additional_evidence','roles':[],'chapters':{}}
+
+    if with_embedding:
+        monkeypatch.setattr(embedding_setup,'active',lambda _: {'identity':{'profile':'fixture-encoder'}})
+        monkeypatch.setattr(cast_embeddings,'collect',collect)
     monkeypatch.setattr(local_text.LocalTextRuntime,'decide',deliberate)
     doc = inspect_source(source)
-    policy = cast_analysis.prepare(Store(tmp_path/'store'),doc,{'full_cast':True},'auto')
+    store = Store(tmp_path/'store')
+    checkpoint = tmp_path/'cast.json'
+    if with_embedding:
+        def interrupt(point):
+            if point=='after_cast_embedding':
+                raise InterruptedError
+
+        with monkeypatch.context() as controls:
+            controls.setattr(cast_analysis,'fault',interrupt)
+            with pytest.raises(InterruptedError):
+                cast_analysis.prepare(store,doc,{'full_cast':True},'auto',checkpoint)
+        pending = loadjson(checkpoint)
+        assert pending['receipt']['retrieval']['purpose']=='additional_evidence'
+        assert not pending['complete'] and not pending['receipt']['dossier']['packets']
+    policy = cast_analysis.prepare(store,doc,{'full_cast':True},'auto',checkpoint)
     result = plan(doc,policy)
-    assert calls[:3]==['proposal','identification','dossier']
+    sequence = ['proposal','identification',*(['embedding'] if with_embedding else []),'dossier']
+    assert calls[:len(sequence)]==sequence
+    assert local_model.count('started')==local_model.count('closed')==(2 if with_embedding else 1)
     assert actor_rows(result,'“I keep the keys,”')==['Mira']
     assert len(result['full_cast']['analysis']['attribution_flags'])==1
     analysis = Analysis(doc,policy['full_cast'])

@@ -5,8 +5,9 @@ from time import sleep
 import pytest
 
 from audiobook.core import Error
+from audiobook.deadlines import wall_budget
 from audiobook.local_text import (
-    DecisionTimeout, LocalTextRecipe, LocalTextRuntime, NativeTokenProgress,
+    DecisionTimeout, LocalTextRecipe, LocalTextRuntime, NativeStartupProgress, NativeTokenProgress,
     buffer_report, placement, verify_model_buffers,
 )
 
@@ -21,6 +22,28 @@ def test_decision_launch_disables_auxiliary_host_prompt_cache():
         assert args[args.index('-c')+1]==str(recipe.context)
     encoder = LocalTextRecipe(*paths,2048,pooling='last')
     assert '--cache-ram' not in encoder.argv(9876)
+
+
+def test_loading_worker_progress_counts_weight_reads_and_ignores_small_reads(tmp_path):
+    progress = NativeStartupProgress(123)
+    progress.io = tmp_path/'io'
+    assert not progress()
+    progress.io.write_text('rchar: 468\nread_bytes: 16384\n')
+    assert not progress()
+    progress.io.write_text(f'rchar: 600\nread_bytes: {progress.MIN_BYTES}\n')
+    assert progress()
+    assert not progress()
+    progress.io.write_text(f'rchar: {600+progress.MIN_BYTES}\nread_bytes: {progress.MIN_BYTES}\n')
+    assert progress()
+
+
+def test_progress_budget_still_ends_at_absolute_startup_limit():
+    stopped = Event()
+    with pytest.raises(Error,match='Startup limit reached'):
+        with wall_budget(.04,stopped.set,'local_text_timeout','Startup limit reached',
+                         progress=lambda:True,max_seconds=.14):
+            assert not stopped.wait(.08)
+            assert stopped.wait(2)
 
 
 def test_placement_requires_target_draft_and_exact_context():

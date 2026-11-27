@@ -555,10 +555,11 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
             progress_state.update(phase=phase,total=total)
             save()
 
+        staged_retrieval = identity_revision>=38
         if embedding and current:
             if 'retrieval' in partial:
                 receipt['retrieval'] = partial['retrieval']
-            else:
+            elif not staged_retrieval:
                 progress('source_retrieval')
                 # The encoder stage also queries printed viewpoint clues. Its
                 # candidates are usable only after the text stage proves the link.
@@ -709,6 +710,11 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
 
             if not actors.get('complete') or not scenes.get('complete'):
                 apply(analysis,{**receipt,'sha256':key(receipt)})
+                if staged_retrieval and embedding and current and 'retrieval' not in receipt:
+                    runtime.release()
+                    progress('source_retrieval')
+                    receipt['retrieval'] = cast_embeddings.collect(store,analysis,embedding,checkpoint,discovery=True)
+                    save('after_cast_embedding')
                 complete_dossiers(acquire,analysis,list(dossier_packets(analysis,receipt)),receipt,save,progress=progress)
         save(complete=True)
         fault('after_cast_analysis')

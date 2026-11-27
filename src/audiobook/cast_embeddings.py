@@ -1,4 +1,4 @@
-"""Index a private edition, then collect character evidence before text inference."""
+"""Index a private edition and rank additional character evidence."""
 from collections import defaultdict
 from contextlib import closing
 import heapq
@@ -153,10 +153,15 @@ def query_batches(db, runtime, row, corpus, linked, queries, head, binding, fram
         yield from zip(batch,found,strict=True)
 
 
-def collect(store,analysis,record,checkpoint):
+def collect(store,analysis,record,checkpoint,*,discovery=False):
     """Return only source identifiers and coverage after the native worker exits."""
     recipe,row,head = embedding_setup.verified_recipe(store,record)
-    linked,corpus = cast_evidence.scan(analysis,whole_edition=True)
+    linked,corpus = cast_evidence.scan(analysis,whole_edition=True,viewpoint_evidence=discovery,
+        exact_named_subjects=discovery,authored_quotations=discovery,verify_ownership=discovery,verify_reporting=discovery)
+    if discovery:
+        # Adjacency alone is a search lead, not an already established link.
+        linked = {role:{identifier:entry for identifier,entry in entries.items() if entry[1]}
+                  for role,entries in linked.items()}
     keys = [cast_evidence.occurrence_id(entry) for entry in corpus]
     edition = analysis.document
     binding = key([INDEX_REVISION,record['identity'],edition.json()])
@@ -188,7 +193,8 @@ def collect(store,analysis,record,checkpoint):
                     # Speaker overrides can change rank eligibility without
                     # changing the vectors for this edition.
                     query_binding = key([REVISION,binding,[entry['id'] for entry in corpus],
-                                         {role:sorted(entries) for role,entries in linked.items()}])
+                                         {role:sorted(entries) for role,entries in linked.items()},
+                                         *(['discovery'] if discovery else [])])
                     for (role,group,_,_,_),hits in query_batches(
                         db,runtime,row,corpus,linked,queries,head,query_binding,analysis.discovery['frames_by_scene']
                     ):
@@ -205,4 +211,5 @@ def collect(store,analysis,record,checkpoint):
         raise Error('embedding_index','The saved character evidence index could not be read or committed.',
                     'Check free space and the job state before resuming.') from error
     return {'revision':REVISION,'profile':row['profile'],'binding':binding,
+            **({'purpose':'additional_evidence'} if discovery else {}),
             'source_sha256':edition.source_sha256,'chapters':dict(coverage),'roles':list(results.values())}
