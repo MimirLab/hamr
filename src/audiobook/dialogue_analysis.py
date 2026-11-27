@@ -1026,6 +1026,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if link:=merge_alias(bindings,roles,fixed,label,relative,evidence,
                                      basis='narrated_kinship_name',redirected=redirected,scope=scope):
                     approved.append(link)
+        if identity_revision>=52:
+            from .character_review import merge_alias, narrated_reporting_epithets
+
+            for name,description,scope,evidence in narrated_reporting_epithets(scenes,identity_reports,bindings):
+                if bindings[description,scope] in fixed:
+                    continue
+                if link:=merge_alias(bindings,roles,fixed,name,description,evidence,
+                                     basis='narrated_reporting_epithet',redirected=redirected,scope=scope):
+                    approved.append(link)
         visits = []
         if identity_revision>=18:
             from .dialogue_visits import exchanges, reconcile

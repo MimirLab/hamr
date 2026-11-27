@@ -806,6 +806,38 @@ def test_named_reaction_grounds_neuter_dialogue_before_and_after_semicolon():
         row['parts'] for row in current['quotation_fragments']]
 
 
+def test_reporting_description_keeps_the_named_character_voice():
+    lines = [
+        '“I saw it,” said Jane.',
+        '“Never mind,” said the hopeful Jane, “we’ll soon find him.”',
+        '“Wait,” said the younger Jane.',
+        '“Can you see?” said Robert.',
+        'Robert turned to the bloodthirsty Robert.',
+        '“We should leave,” said the bloodthirsty Robert.',
+        '“Even so,” said the hopeful Jane.',
+    ]
+    blocks = [Block(str(i),line,{'chapter_id':'two' if i==6 else 'one'})
+              for i,line in enumerate(lines)]
+    document = Document('A wish','text','edition',blocks)
+    old = plan(document,{'full_cast':True},rule_revision='faithful-102')['full_cast']
+    result = plan(document,{'full_cast':True})
+    cast = result['full_cast']
+    fragments = cast['quotation_fragments']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    assert [roles[row['speaker']] for row in fragments]==[
+        'Jane','Jane','Jane','the younger Jane','Robert','the bloodthirsty Robert','the hopeful Jane']
+    assert [row['parts'] for row in old['quotation_fragments']]==[row['parts'] for row in fragments]
+    assert all(row['cast']['speaker']=='narrator' for row in result['utterances']
+               if 'said the hopeful Jane' in row['text'])
+    link, = [row for row in cast['identity_links'] if row.get('basis')=='narrated_reporting_epithet']
+    assert link['role']==fragments[0]['speaker']
+    assert [blocks[int(row['block'])].source[row['start']:row['end']] for row in link['evidence']]==[
+        'Jane','the hopeful Jane']
+    prior_role = old['quotation_fragments'][1]['speaker']
+    supplied = plan(document,{'full_cast':{'roles':{prior_role:'cast:garak'}}})['full_cast']
+    assert supplied['quotation_fragments'][1]['speaker']==prior_role
+
+
 def test_code_cast_uses_witnessed_portrayals_and_distinguishes_neighbors():
     from audiobook.cast_reference import pending
 

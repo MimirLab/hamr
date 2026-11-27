@@ -39,6 +39,12 @@ NAMED_BEAT = re.compile(r'\s+(?:looked|turned|glanced|nodded|smiled|frowned|paus
 NARRATED_KINSHIP_NAME = re.compile(
     rf"(?<![\w'’])(?P<relative>(?i:my[ \t]+(?:{KINSHIP_HEADS})))[ \t]+"
     rf"(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})(?![\w'’-])")
+REPORTING_EPITHET = re.compile(
+    r'(?i:the)\s+(?:agoni[sz]ed|amused|angry|anxious|astonished|bloodthirsty|crafty|'
+    r'dismayed|exasperated|frightened|gloomy|hoarse|hopeful|indignant|irrepressible|'
+    r'martyred|motionless|obstinate|persevering|scandali[sz]ed|sleepy|staring|'
+    r'surprised|unsympathetic|vindictive|wary|worried)\s+'
+    rf'(?P<name>{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}})')
 
 
 def question(kind, pair, evidence, passages, **details):
@@ -83,6 +89,38 @@ def witnessed_kinship_names(reports, bindings):
         if len(names)==1:
             (label,evidence), = names.items()
             yield label,relative,scope,evidence
+
+
+def narrated_reporting_epithets(scenes, reports, bindings):
+    """Tie a reporting description to an independently reported name in that scene."""
+    from .dialogue_titles import OFFICES, interaction
+
+    for _,text,quotes,locations in scenes:
+        scope = quotes[0]['fragment']['scene']
+        plain, described = {}, {}
+        for quote in quotes:
+            report = reports.get(quote['fragment']['id'])
+            if not report or report['basis']!='explicit_reporting_clause' or report.get('voice_source'):
+                continue
+            label = report['actor']
+            if (label.casefold(),None) in bindings:
+                plain.setdefault(label.casefold(),report)
+            if (match:=REPORTING_EPITHET.fullmatch(label)) and (label.casefold(),scope) in bindings:
+                name = match['name']
+                if person_name(name) and name.casefold() not in OFFICES:
+                    described.setdefault(label.casefold(),(name.casefold(),report))
+        if not described:
+            continue
+        offsets = [start for _,start,_ in locations]
+        original = {block.id:block.source for block,_,_ in locations}
+        for label,(name,report) in described.items():
+            if name not in plain or interaction(text,name,label,{}):
+                continue
+            evidence = [witness(locations,offsets,text,*source['scene_mention'])
+                        for source in (plain[name],report)]
+            if all(row and digest(original[row['block']][row['start']:row['end']].encode())==row['sha256']
+                   for row in evidence):
+                yield name,label,scope,evidence
 
 
 def narrated_kinship_names(scenes, reports, bindings):
