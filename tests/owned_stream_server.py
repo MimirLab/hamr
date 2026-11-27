@@ -33,5 +33,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
 port=int(sys.argv[sys.argv.index('--port')+1]) if '--port' in sys.argv else 0
 server=http.server.HTTPServer(('127.0.0.1',port),Handler)
-Path(sys.argv[1]).write_text(str(server.server_address[1]))
+marker = Path(sys.argv[1])
+pending = marker.with_suffix('.pending')
+pending.write_text(str(server.server_address[1]))
+pending.replace(marker)
 server.serve_forever()
