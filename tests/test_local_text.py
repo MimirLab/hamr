@@ -1,11 +1,13 @@
 from pathlib import Path
 from threading import Event
+from time import sleep
 
 import pytest
 
 from audiobook.core import Error
 from audiobook.local_text import (
-    DecisionTimeout, LocalTextRecipe, LocalTextRuntime, buffer_report, placement, verify_model_buffers,
+    DecisionTimeout, LocalTextRecipe, LocalTextRuntime, NativeTokenProgress,
+    buffer_report, placement, verify_model_buffers,
 )
 
 
@@ -92,15 +94,22 @@ def test_runtime_cannot_silently_omit_prompt_tokens(monkeypatch,tmp_path):
     assert error.value.code=='local_text_context'
 
 
-def test_request_deadline_aborts_the_worker_and_reports_the_tokenized_input(monkeypatch,tmp_path):
+@pytest.mark.parametrize('native_log',[False,True])
+def test_request_deadline_aborts_the_worker_and_reports_the_tokenized_input(monkeypatch,tmp_path,native_log):
     runtime = LocalTextRuntime(LocalTextRecipe(Path('server'),Path('model'),256),tmp_path)
     stopped = Event()
+    if native_log:
+        runtime._native_log = tmp_path/'native.log'
+        runtime._native_log.touch()
 
-    def post(path,payload):
+    def post(path,payload,**options):
         if path=='/apply-template':
             return {'prompt':'formatted'}
         if path=='/tokenize':
             return {'tokens':[1,2]}
+        if native_log:
+            assert options['timeout'].read is None
+            runtime._native_log.write_text('200 OK, worker ready, received another response byte\n')
         assert stopped.wait(2)
         raise ValueError('The owned worker closed.')
 
@@ -111,3 +120,55 @@ def test_request_deadline_aborts_the_worker_and_reports_the_tokenized_input(monk
         runtime.decide([],{},24)
     assert error.value.code=='local_text_timeout'
     assert error.value.prompt_tokens==2 and stopped.is_set()
+
+
+def test_native_progress_only_advances_the_current_bounded_task(tmp_path):
+    path = tmp_path/'native.log'
+    line = '0.20.338.482 I slot print_timing: id  0 | task {} | {}'
+    path.write_text(line.format(12,'n_gen = 15, tg = 2.3 t/s')+'\n')
+    progress = NativeTokenProgress(path,128,24)
+    assert not progress()
+    with path.open('a') as log:
+        log.write(line.format(13,'prompt processing, n_tokens = 42, progress = 0.33'))
+        log.flush()
+        assert not progress()
+        log.write('\n')
+        log.flush()
+        assert progress() and progress.tokens==42
+        log.write(line.format(13,'prompt processing, n_tokens = 42, progress = 0.33')+'\n')
+        log.write(line.format(14,'n_gen = 22, tg = 2.3 t/s')+'\n')
+        log.write(line.format(13,'n_gen = 25, tg = 2.3 t/s')+'\n')
+        log.write('health check finished\n')
+        log.flush()
+        assert not progress()
+        log.write(line.format(13,'n_gen = 3, tg = 2.3 t/s')+'\n')
+        log.flush()
+        assert progress() and progress.tokens==131
+
+
+def test_advancing_inference_can_finish_after_the_idle_budget(monkeypatch,tmp_path):
+    runtime = LocalTextRuntime(LocalTextRecipe(Path('server'),Path('model'),256),tmp_path)
+    runtime._native_log = tmp_path/'native.log'
+    runtime._native_log.touch()
+    stopped = Event()
+
+    def post(path,payload,**options):
+        if path=='/apply-template':
+            return {'prompt':'formatted'}
+        if path=='/tokenize':
+            return {'tokens':list(range(32))}
+        assert options['timeout'].read is None and payload['stream'] is False
+        with runtime._native_log.open('a',buffering=1) as stream:
+            for number in (8,16,24,32):
+                sleep(.09)
+                assert not stopped.is_set()
+                stream.write('0.25.236.410 I slot print_timing: id  0 | task 0 | '
+                             f'prompt processing, n_tokens = {number}, progress = 0.01\n')
+        return {'choices':[{'finish_reason':'stop','message':{'content':'{"q1":"r1"}'}}],
+                'usage':{'prompt_tokens':32,'total_tokens':42}}
+
+    monkeypatch.setattr(runtime,'REQUEST_SECONDS',.30)
+    monkeypatch.setattr(runtime,'_post',post)
+    monkeypatch.setattr(runtime,'_stop',stopped.set)
+    result,observation = runtime.decide([],{},24)
+    assert result=={'q1':'r1'} and observation['preflight_tokens']==32 and not stopped.is_set()

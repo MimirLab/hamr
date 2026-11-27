@@ -25,10 +25,66 @@ class ContextLimit(Error):
 
 
 class DecisionTimeout(Error):
-    def __init__(self, prompt_tokens):
+    def __init__(self, prompt_tokens, message='Local text analysis exceeded its request time.'):
         self.prompt_tokens = prompt_tokens
-        super().__init__('local_text_timeout','Local text analysis exceeded its request time.',
+        super().__init__('local_text_timeout',message,
                          'Resume the saved job to continue from its completed decisions.')
+
+
+TOKEN_PROGRESS = re.compile(
+    rb'^[0-9.:]+ I slot print_timing: id\s+0 \| task\s+(\d{1,20}) \| '
+    rb'(?:(?:prompt processing, n_tokens\s*=\s*(\d{1,10}))|(?:n_gen\s*=\s*(\d{1,10}))),')
+
+
+class NativeTokenProgress:
+    """Trust only monotonic token counts from the owned, pinned single-slot worker."""
+    READ_BYTES = 64*1024
+
+    def __init__(self,path,prompt_tokens,completion_budget):
+        self.path = path
+        try:
+            self.position = path.stat().st_size
+        except OSError:
+            self.position = None
+        self.prompt_tokens = prompt_tokens
+        self.completion_budget = completion_budget
+        self.task = None
+        self.tokens = 0
+
+    def __call__(self):
+        if self.position is None:
+            return False
+        try:
+            with self.path.open('rb') as log:
+                end = log.seek(0,2)
+                if end<=self.position:
+                    return False
+                start = max(self.position,end-self.READ_BYTES)
+                log.seek(start)
+                data = log.read(end-start)
+        except OSError:
+            return False
+        complete,newline,_ = data.rpartition(b'\n')
+        if not newline:
+            return False
+        self.position = start+len(complete)+1
+        past = self.tokens
+        for line in complete.splitlines():
+            match = TOKEN_PROGRESS.match(line)
+            if match is None:
+                continue
+            task,prompt,generated = match.groups()
+            if self.task is not None and task!=self.task:
+                continue
+            if prompt is not None and 0<int(prompt)<=self.prompt_tokens:
+                tokens = int(prompt)
+            elif generated is not None and 0<int(generated)<=self.completion_budget:
+                tokens = self.prompt_tokens+int(generated)
+            else:
+                continue
+            self.task = task
+            self.tokens = max(self.tokens,tokens)
+        return self.tokens>past
 
 
 class DecisionSession:
@@ -190,7 +246,7 @@ class LocalTextRuntime:
     def __init__(self,recipe,state_runtime):
         self.recipe = recipe
         self.state_runtime = Path(state_runtime)
-        self.process = self._windows_job = self._directory = self.client = None
+        self.process = self._windows_job = self._directory = self._native_log = self.client = None
         self._lock = threading.Lock()
 
     def __enter__(self):
@@ -226,6 +282,7 @@ class LocalTextRuntime:
                             self.placement = placement(self.recipe,details)
                             self.allocation = buffer_report(details)
                             verify_model_buffers(self.recipe.device,self.allocation)
+                            self._native_log = log
                             return self
                     except httpx.TransportError:
                         pass
@@ -249,7 +306,7 @@ class LocalTextRuntime:
             if self._directory:
                 self._directory.cleanup()
 
-    def _post(self,path,payload):
+    def _post(self,path,payload,*,timeout=None):
         limit = self.RESPONSE_BYTES
         if path in ('/apply-template','/tokenize'):
             # Long prompts need room for the rendered template and the JSON
@@ -259,7 +316,8 @@ class LocalTextRuntime:
         elif path=='/v1/embeddings':
             limit = max(limit,len(payload['input'])*self.recipe.embedding_dimensions*32+4096)
         data = bytearray()
-        with self.client.stream('POST',path,json=payload) as response:
+        options = {'timeout':timeout} if timeout is not None else {}
+        with self.client.stream('POST',path,json=payload,**options) as response:
             response.raise_for_status()
             if response.headers.get('content-encoding','identity')!='identity':
                 raise ValueError('Unexpected response encoding.')
@@ -331,7 +389,16 @@ class LocalTextRuntime:
                 if required_context>self.recipe.context:
                     raise ContextLimit(f'This decision needs {required_context:,} context tokens '
                                        f'and the selected window provides {self.recipe.context:,}.')
-                reply = self._post('/v1/chat/completions',payload)
+            progress = None
+            options = {}
+            if self._native_log is not None:
+                progress = NativeTokenProgress(self._native_log,prompt_tokens,max_tokens)
+                # Nonstreaming chat still returns the same complete typed reply.
+                # A separate watchdog closes the owned worker when tokens stop advancing.
+                options['timeout'] = httpx.Timeout(self.REQUEST_SECONDS,connect=2,read=None)
+            with wall_budget(self.REQUEST_SECONDS,self._stop,'local_text_timeout',
+                             'Local text analysis stopped making progress.',progress=progress):
+                reply = self._post('/v1/chat/completions',payload,**options)
             choices = reply['choices']
             if len(choices)!=1 or choices[0]['finish_reason']!='stop':
                 raise ValueError('The source decision did not finish.')
@@ -348,7 +415,7 @@ class LocalTextRuntime:
         except Error as error:
             if error.code!='local_text_timeout':
                 raise
-            raise DecisionTimeout(prompt_tokens) from error
+            raise DecisionTimeout(prompt_tokens,error.message) from error
         except httpx.ReadTimeout as error:
             self._stop()
             raise DecisionTimeout(prompt_tokens) from error
