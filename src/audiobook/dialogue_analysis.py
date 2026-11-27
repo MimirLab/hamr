@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 from dataclasses import dataclass, field
-from itertools import pairwise
+from itertools import chain, pairwise
 import re
 
 from .core import digest, key
@@ -492,7 +492,7 @@ def collapses_pair(fact, redirected):
 
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None, shared_speech=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
-    from .dialogue_context import narrated_reporting_subjects, policy, resolve_scene
+    from .dialogue_context import interrupted_reporting_subjects, narrated_reporting_subjects, policy, resolve_scene
     from .dialogue_identity import (REVISION, SUPPLEMENT, bind_names, heading, narrated_family_members, normalize_name,
                                     printed_self_names, self_introductions, viewpoints)
     from .performance import CONTEXT_VERSION, attribution_actor
@@ -844,8 +844,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 attribute(fragment,best['speaker'],'cast_exchange' if exchange else 'contextual_speaker',observed)
         if identity_revision>=22:
             visible = {block.id:visible_source(block) for block,_,_ in locations}
-            for fragment,owner,narration in narrated_reporting_subjects(
-                    text,context,locations,context_roles,context_reports,block_order):
+            subjects = ((fragment,owner,[witness]) for fragment,owner,witness in narrated_reporting_subjects(
+                        text,context,locations,context_roles,context_reports,block_order))
+            if identity_revision>=30:
+                subjects = chain(subjects,interrupted_reporting_subjects(
+                    text,context,locations,context_roles,context_reports))
+            for fragment,owner,evidence in subjects:
                 turn = fragment['id']
                 observed = context_reports[turn]
                 if fragment['speaker']:
@@ -853,7 +857,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 attribute(fragment,owner,'cast_exchange',observed)
                 antecedents.add(turn)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':[
-                    narration,*({**part,'visible_sha256':digest(visible[part['block']][
+                    *evidence,*({**part,'visible_sha256':digest(visible[part['block']][
                         part['start']:part['end']].encode())}
                         for part in (*fragment['parts'],*observed['reporting_parts']))]}
     for turn,identifier in deferred_viewpoints.items():

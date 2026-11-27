@@ -159,6 +159,58 @@ def test_narrated_subject_resolves_a_pronoun_without_taking_the_reporting_words(
         '“and I can walk to the station.”']
 
 
+@pytest.mark.parametrize(('subject','separator','identity'),[
+    ('The courier','--','Eugenio s our courier.'),
+    ('The courier','—','Eugenio’s our courier.'),
+    ('Eugenio','—','No one is in danger.'),
+])
+def test_parenthetical_listener_does_not_take_over_the_reporting_subject(tmp_path,subject,separator,identity):
+    source = tmp_path/'courier.txt'
+    source.write_text(f'“{identity}”\n\n“Does mademoiselle propose to go alone?” asked Eugenio.\n\n'
+                      '“It is up to you,” said Winterbourne.\n\n'
+                      f'{subject} looked for a moment at Winterbourne{separator}the latter thought he\n'
+                      f'was smiling{separator}and then, solemnly, with a bow, '
+                      '“As mademoiselle pleases!”\n he said.',encoding='utf-8')
+    doc = inspect_source(source)
+    current = plan(doc,{'full_cast':True})
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-79')
+    fresh = next(row for row in current['utterances'] if 'As mademoiselle pleases' in row['text'])
+    old = next(row for row in previous['utterances'] if 'As mademoiselle pleases' in row['text'])
+    assert fresh['cast']['label']=='Eugenio'
+    assert old['cast']['label']!='Eugenio'
+    assert fresh['text']=='“As mademoiselle pleases!”'
+    assert ' '.join(row['text'] for row in current['utterances'])==(
+            ' '.join(row['text'] for row in previous['utterances']))
+    assert any(row['text']=='he said.' and row['cast']['speaker']=='narrator' for row in current['utterances'])
+    fragments = current['full_cast']['quotation_fragments']
+    fresh_part = next(row for row in fragments if row['speaker']==fresh['cast']['speaker']
+                      and row.get('attribution_witness'))
+    texts = {block.id:block.source for block in doc.blocks}
+    evidence = fresh_part['attribution_witness']['parts']
+    observed = [texts[item['block']][item['start']:item['end']].strip() for item in evidence]
+    assert observed[-2:]==['“As mademoiselle pleases!”','he said.']
+    assert observed[-3].startswith(f'{subject} looked')
+    if subject=='The courier':
+        assert observed[:2]==[identity,'asked Eugenio.']
+
+
+@pytest.mark.parametrize(('identity','prefix'),[
+    ('“Eugenio is our courier.”\n\n“Marco is our courier.”','and then, solemnly, with a bow, '),
+    ('“We saw Eugenio’s courier.”','and then, solemnly, with a bow, '),
+    ('“Eugenio is our courier.”','and then Winterbourne nodded, '),
+])
+def test_interrupted_subject_requires_an_unambiguous_identity_and_continuation(tmp_path,identity,prefix):
+    source = tmp_path/'courier.txt'
+    source.write_text(f'{identity}\n\n“Can we go?” asked Eugenio.\n\n'
+                      '“You may stay,” said Winterbourne.\n\n'
+                      'The courier looked for a moment at Winterbourne—the latter thought he was smiling—'
+                      f'{prefix}“As mademoiselle pleases!” he said.',encoding='utf-8')
+    doc = inspect_source(source)
+    result = plan(doc,{'full_cast':True})['full_cast']['quotation_fragments']
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-79')['full_cast']['quotation_fragments']
+    assert result==previous
+
+
 @pytest.mark.parametrize('prose', [
     'Alec handed her the keys.',
     'Nora closed her eyes while Beth looked away.',

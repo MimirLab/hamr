@@ -7,8 +7,8 @@ from pathlib import Path
 import re
 
 from .cast_spoken_forms import WRITING_ACTION, WRITTEN_REPORT, writing_subject
-from .core import loadjson
-from .dialogue_identity import SELF_NAME
+from .core import digest, loadjson
+from .dialogue_identity import PERSON_TOKEN, SELF_NAME, normalize_name, source_at
 from .pdf_layout import adjacent_native_lines
 
 
@@ -48,6 +48,16 @@ SELF_ACTION = re.compile(
     r'|(?:pulled|took|drew)\s+out\s+(?:his|her)\s+(?:watch|handkerchief|'
     r'notebook|spectacles|glasses|pipe|wallet)\b'
     r'|(?:turned|rolled|lay)\s+on\s+(?:his|her)\s+(?:side|face|back)\b)')
+PERSON_WORDS = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+DESCRIPTION_NAME = re.compile(
+    rf'(?P<name>{PERSON_WORDS})(?:\s+is|[’\x27]s|\s+s)\s+(?:our|the)\s+'
+    r'(?P<description>[a-z][a-z-]{2,})[.!](?=\s|$)')
+INTERRUPTED_ACTION = re.compile(
+    rf'\s*(?P<subject>[Tt]he\s+[a-z][a-z-]+|{PERSON_WORDS})\s+'
+    r'(?:looked|glanced|turned)\s+(?:(?:[a-z]+ly|for\s+a\s+(?:moment|second))\s+)?'
+    rf'(?:at|towards?|to)\s+(?P<recipient>{PERSON_WORDS})\s*(?P<dash>—|--)'
+    r'(?:(?!--)[^.!?;:“”‘"—]){1,140}(?P=dash)\s*and\s+then'
+    r'(?:,\s+(?:[a-z]+ly|with\s+a\s+(?:bow|nod|smile|grin|sigh|shrug))){0,2},\s*')
 
 
 @cache
@@ -134,6 +144,72 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
         if vocative(text[first+1:last-1],scene_names)!=owner:
             yield fragment,owner,{'block':block.id,'start':start+sentence['start']-block_start,
                 'end':end-block_start,'visible_sha256':digest(prose[sentence['start']:].encode())}
+
+
+def interrupted_reporting_subjects(text, quotes, locations, roles, reports):
+    """Recover a reporting subject when a parenthetical describes another person."""
+    if not quotes or not ('—' in text or '--' in text):
+        return
+    from .dialogue_identity import person_name
+
+    names = named_roles(roles,quotes[0]['fragment']['scene'])
+    labels = defaultdict(set)
+    for label,role in names.items():
+        if person_name(label):
+            labels[normalize_name(label)].add(role)
+    offsets = [start for _,start,_ in locations]
+    descriptions = defaultdict(dict)
+    previous_reports = {}
+
+    def source(start,end):
+        if part:=source_at(locations,offsets,start,end):
+            return {**part,'visible_sha256':digest(text[start:end].encode())}
+        return None
+
+    for row in quotes:
+        fragment = row['fragment']
+        first,last = row['start'],row['end']
+        form = fragment.get('spoken_form') or fragment.get('narrative_use') or fragment.get('continued')
+        if not form and (claim:=DESCRIPTION_NAME.match(text,first+1,last-1)):
+            if witness:=source(*claim.span()):
+                descriptions[claim['description']][normalize_name(claim['name'])] = witness
+        report = reports.get(fragment['id'])
+        if report and fragment.get('basis')=='explicit_reporting_clause':
+            previous_reports[fragment['speaker']] = report
+        if (form or fragment.get('mixed_delimiters') or fragment.get('ambiguous_name')
+                or fragment['speaker'] and fragment.get('basis')!='contextual_speaker'
+                or not report or report['actor'].casefold() not in ('he','she')
+                or report['reporting_start']<last
+                or not re.fullmatch(r'[\s,]*',text[last:report['reporting_start']])):
+            continue
+        _,start,stop = locations[bisect_left(offsets,first+1)-1]
+        if report['reporting_end']>stop or first-start>420:
+            continue
+        match = INTERRUPTED_ACTION.fullmatch(text,start,first)
+        if not match or not (narration:=source(start,first)):
+            continue
+        subject = normalize_name(match['subject'])
+        evidence = [narration]
+        if subject.startswith('the '):
+            declarations = descriptions.get(subject[4:],{})
+            if len(declarations)!=1:
+                continue
+            subject,identity = next(iter(declarations.items()))
+            evidence.insert(0,identity)
+        candidates = labels.get(subject,set())
+        if len(candidates)!=1:
+            continue
+        owner, = candidates
+        if len(evidence)>1:
+            settled = previous_reports.get(owner)
+            if (not settled or not 0<=first-settled['reporting_end']<=400
+                    or not (known:=source(settled['reporting_start'],settled['reporting_end']))):
+                continue
+            evidence.insert(1,known)
+        if (owner not in labels.get(normalize_name(match['recipient']),set())
+                and compatible(roles[owner],report['actor'].casefold())
+                and vocative(text[first+1:last-1],names)!=owner):
+            yield fragment,owner,evidence
 
 
 def narration_index(text, quotes, names):
