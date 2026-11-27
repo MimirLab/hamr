@@ -834,6 +834,23 @@ def test_conflicting_named_relatives_keep_explicit_actors_and_scope_the_bare_tag
     assert not [row for row in cast.get('identity_links',[]) if row.get('basis')=='kinship_apposition']
 
 
+@pytest.mark.parametrize('action,owner',[
+    ('Griffin put in.','Griffin'),
+    ('Griffin put in the last screw.',None),
+])
+def test_put_in_owns_the_quote_only_in_a_complete_reporting_clause(action,owner):
+    original = f'“Forty years!” {action}'
+    doc = Document('The frame','text','edition',[Block('line',original,{})])
+    reading = plan(doc,{'full_cast':True})
+    fragment, = reading['full_cast']['quotation_fragments']
+    speaker = next((row['label'] for row in reading['full_cast']['roles'] if row['id']==fragment['speaker']),None)
+    assert speaker==owner
+    if owner:
+        quotation,report = reading['utterances']
+        assert quotation['cast']['label']==owner and quotation['text']=='“Forty years!”'
+        assert report['cast']['speaker']=='narrator' and report['text']==action
+
+
 @pytest.mark.parametrize(('reply','linked'), [
     ('“Why, of course I do!” he wheezed. “It s Mr. Arthur Finch, the cartographer. Remember you!”', True),
     ('“Why, of course I do!” he said. “You are Arthur Finch.”', True),
