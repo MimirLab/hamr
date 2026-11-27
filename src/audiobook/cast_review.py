@@ -159,7 +159,7 @@ def replace_spans(existing, parts, speaker, reason, blocks):
     return existing
 
 
-def edited_recipe(store, job, operation):
+def edited_recipe(job, operation, *, store=None):
     cast = book(job)
     recipe = export_assignments(job)
     if not isinstance(operation,dict):
@@ -182,7 +182,7 @@ def edited_recipe(store, job, operation):
     elif action=='series':
         from .cast_series import pin
 
-        if set(operation)!={'action','role','from_job','from_role'} or not all(
+        if store is None or set(operation)!={'action','role','from_job','from_role'} or not all(
             isinstance(operation[field],str) and operation[field] for field in ('role','from_job','from_role')
         ) or role not in recipe['roles'] or operation['from_job']==job['id']:
             raise Error('cast_operation','Choose a role in this edition and a source role from another saved book.')
@@ -259,7 +259,7 @@ def preview(store, jid, revision, operation):
         raise Error('cast_operation','Supply the saved job revision.')
     job = store.get(jid)
     check_revision(job,revision)
-    recipe = edited_recipe(store,job,operation)
+    recipe = edited_recipe(job,operation,store=store)
     return repair(store,jid,cast_policy=recipe,expect_revision=revision,cast_preview=True)
 
 
@@ -268,5 +268,5 @@ def apply(store, jid, revision, operation, approval):
         raise Error('cast_operation','Preview the exact change before applying it.')
     job = store.get(jid)
     check_revision(job,revision)
-    recipe = edited_recipe(store,job,operation)
+    recipe = edited_recipe(job,operation,store=store)
     return repair(store,jid,cast_policy=recipe,expect_revision=revision,expected_cast_preview=approval)
