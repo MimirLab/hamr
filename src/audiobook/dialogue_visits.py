@@ -7,7 +7,8 @@ from .dialogue_identity import source_at
 
 
 GUEST = re.compile(r'(?:our|the) (?:visitor|guest|caller)')
-ENTRY = re.compile(r"(?m)(?:^|(?<=[.!?])[ \t]+)[ \t]*(?P<actor>[^\d\W][\w .’'\-]{0,70}?)\s+"
+ENTRY = re.compile(r"(?m)(?:^|(?<=[.!?])[ \t]+)[ \t]*(?P<actor>"
+                   r"(?:(?:Mr|Mrs|Ms|Dr|Prof)\.[ \t]+)?[^\d\W][\w ’'\-]{0,70}?)\s+"
                    r'(?i:entered|arrived|came in|stepped inside|was shown in)\b')
 GUEST_CHANGE = re.compile(r'\b(?:another|second|next|other|new) (?:visitor|guest|caller)\b',re.I)
 EXIT_ACTION = r'(?:left (?:the room|the house)|(?:walked|hurried|went|stepped) (?:away|out)|departed)'
@@ -46,6 +47,15 @@ def motifs(portrait, departure):
     return sorted({phrase for match in MOTIF.finditer(departure)
                    if (phrase:=' '.join(match[0].casefold().split())) in printed
                    and common-{phrase.split()[-1]}})
+
+
+def weak_owner(fragment, kinds):
+    if fragment['speaker'] is None:
+        return True
+    evidence = next((row['evidence'] for row in fragment.get('candidates',())
+                     if row['speaker']==fragment['speaker']),None)
+    return (fragment.get('basis')=='contextual_speaker' and evidence
+            and all(row['kind'] in kinds for row in evidence))
 
 
 def reconcile(scenes, reports, bindings, roles, fixed, redirected):
@@ -116,7 +126,7 @@ def exchanges(visits, reports):
         if (text[arrival:first['start']].strip() or not report
                 or report['actor'].casefold()!=pronoun.casefold()
                 or 'spoken_form' in report or not CLAIM.match(text[first['start']+1:first['end']-1])
-                or fragment['speaker'] not in (None,role)):
+                or fragment['speaker']!=role and not weak_owner(fragment,{'nearby_name','local_reported_turn'})):
             continue
         offsets = [start for _,start,_ in locations]
 
@@ -135,11 +145,7 @@ def exchanges(visits, reports):
         for quote in rest:
             reply = quote['fragment']
             question = previous['fragment']
-            prior = next((row['evidence'] for row in reply.get('candidates',())
-                          if row['speaker']==reply['speaker']),())
-            alternation = (reply.get('basis')=='contextual_speaker' and prior
-                           and all(row['kind']=='alternating_turn' for row in prior))
-            if ((reply['speaker'] is None or alternation) and quote['bare'] and reply['id'] not in reports
+            if (weak_owner(reply,{'alternating_turn'}) and quote['bare'] and reply['id'] not in reports
                     and not reply.get('narrative_use') and question['speaker'] not in (None,role)
                     and not question.get('spoken_form') and not text[previous['end']:quote['start']].strip()
                     and DIRECT_QUESTION.search(text[previous['start']+1:previous['end']-1])

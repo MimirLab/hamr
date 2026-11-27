@@ -666,10 +666,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 'reported_turns':[turn]})
         mentions.append({**mention,'entity':identifier})
 
-    def remove_owned_span(fragment):
+    def remove_owned_span(fragment, observed=None):
         turn = fragment['id']
         for block in {part['block'] for part in fragment['parts']}:
             spans[block] = [span for span in spans[block] if span.get('turn')!=turn]
+        if observed:
+            for block in {part['block'] for part in observed['reporting_parts']}:
+                spans[block] = [span for span in spans[block] if turn not in span.get('reported_turns',())]
+            if mention:=fragment.get('mention'):
+                former = {**mention,'entity':fragment['speaker']}
+                mentions[:] = [row for row in mentions if row!=former]
 
     deferred_viewpoints = {}
     deferred_exclaims = {}
@@ -795,7 +801,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if fragment['speaker']==role:
                     continue
                 if fragment['speaker'] is not None:
-                    remove_owned_span(fragment)
+                    remove_owned_span(fragment,observed)
                 attribute(fragment,role,'cast_exchange',observed)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':source}
     for observed in shared:

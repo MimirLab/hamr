@@ -479,7 +479,7 @@ def test_explicit_self_name_retains_individually_pinned_roles():
 ])
 def test_visiting_role_needs_a_repeated_portrait_in_the_same_scene(extra,ending,link_expected):
     lines = [
-        'Mrs. Bell entered the room. She wore a turban with a white feather.',
+        'Captain Holt was a tall man. Mrs. Bell entered the room. She wore a turban with a white feather.',
         '“I have come to you, Captain Holt,” she said.',
         '“I am listening,” said Captain Holt. “Is there something you wanted to ask?”',
         '“Yes. That is why I have come to you.”',
