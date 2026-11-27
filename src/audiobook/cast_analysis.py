@@ -103,12 +103,13 @@ def mode(store, policy, requested=None):
 def prepare(store, doc, policy, mode, checkpoint=None, rule_revision=None):
     from .dialogue_identity import for_rules
     from .local_text import DecisionTimeout
-    from .planner import RULES, SHARED_SPEECH_RULES
+    from .planner import CAST_SOURCE_VOICE_FIT, RULES, SHARED_SPEECH_RULES
 
     rules = rule_revision or RULES
     try:
         return enhanced_policy(store,doc,policy,checkpoint,
-                               shared_speech=rules in SHARED_SPEECH_RULES,identity_revision=for_rules(rules))
+                               shared_speech=rules in SHARED_SPEECH_RULES,identity_revision=for_rules(rules),
+                               source_voice_fit=CAST_SOURCE_VOICE_FIT.get(rules,0))
     except Error as error:
         if (mode!='auto' or checkpoint is not None and isinstance(error,DecisionTimeout)
                 or not error.code.startswith(('cast_analysis_','cast_cache_','local_text_'))):
@@ -461,6 +462,34 @@ def dossier_packets(analysis, receipt):
                    role_evidence_revision=receipt.get('role_evidence_revision',0))
 
 
+def missing_dossier_roles(packets, receipt):
+    saved = receipt['dossier']['packets']
+    return {row['role'] for row in packets if not saved.get(row['id'],{}).get('completed')}
+
+
+def refresh_dossier_work(packets, receipt, changed):
+    """Retain exact packets and invalidate the dependent work for changed roles."""
+    if not changed:
+        return
+    ledger = receipt['dossier']
+    current = {row['id'] for row in packets}
+    current.update(row['extraction_packet'] for row in packets if 'extraction_packet' in row)
+    ledger['packets'] = {identifier:row for identifier,row in ledger['packets'].items()
+                         if identifier in current}
+    for role in changed:
+        ledger['personas'].pop(role,None)
+    ledger['complete'] = False
+    if actors:=receipt.get('actors'):
+        actors['complete'] = False
+        contrasts = actors.get('contrasts',{})
+        affected = changed | {role for role,row in contrasts.items() if row.get('nearby_role') in changed}
+        for role in affected:
+            contrasts.pop(role,None)
+        actors['contrast_done'] = [role for role in actors.get('contrast_done',()) if role not in affected]
+    if scenes:=receipt.get('scenes'):
+        scenes['complete'] = False
+
+
 def complete_dossiers(acquire, analysis, packets, receipt, save, *, progress=None):
     from . import cast_actor, cast_claims, cast_persona, cast_scene
 
@@ -490,7 +519,8 @@ def complete_dossiers(acquire, analysis, packets, receipt, save, *, progress=Non
         scenes['complete'] = True
 
 
-def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,identity_revision=None):
+def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,identity_revision=None,
+                    source_voice_fit=0):
     """Acquire a stage-scoped runtime, checkpoint replies, then release it before synthesis."""
     from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_scene, embedding_setup
     from .cast_setup import active, verified_recipe, verify_cache
@@ -532,6 +562,15 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
     finished = (saved.get('complete') and prior_dossier.get('revision')==cast_claims.REVISION
                 and prior_actors.get('revision')==cast_actor.REVISION and prior_actors.get('complete')
                 and prior_scenes.get('revision')==cast_scene.REVISION and prior_scenes.get('complete'))
+    if finished and saved.get('source_voice_fit',0)!=source_voice_fit:
+        previous = saved['receipt']
+        approved = {**config,'analysis':{**previous,'sha256':saved['sha256']}}
+        projection = Analysis(doc,approved,shared_speech=shared_speech,
+                              identity_revision=identity_revision,source_voice_fit=source_voice_fit)
+        packets = list(dossier_packets(projection,previous))
+        if changed:=missing_dossier_roles(packets,previous):
+            refresh_dossier_work(packets,previous,changed)
+            finished = False
     receipt = saved.get('receipt') if finished else None
     if receipt is None:
         current = active(store)
@@ -541,7 +580,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
             partial = {}
         identity = partial.get('identity',{})
         analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech,
-                            identity_revision=identity_revision,defer_role_merges=True)
+                            identity_revision=identity_revision,source_voice_fit=source_voice_fit,
+                            defer_role_merges=True)
         questions = [row for row in analysis.discovery['identity_questions'] if row['id'] not in identity]
         pending = list(targets(analysis))
         evidence_revision = partial.get('role_evidence_revision',0) if partial else (
@@ -554,11 +594,15 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
             evidence_revision = cast_evidence.ROLE_EVIDENCE_REVISION
             ledger = {**ledger,'complete':False}
         actors = partial.get('actors',{})
-        if actors.get('revision')!=cast_actor.REVISION or not ledger.get('complete'):
+        if actors.get('revision')!=cast_actor.REVISION:
             actors = {'revision':cast_actor.REVISION,'profiles':{}}
+        elif not ledger.get('complete'):
+            actors = {**actors,'complete':False}
         scenes = partial.get('scenes',{})
-        if scenes.get('revision')!=cast_scene.REVISION or not ledger.get('complete'):
+        if scenes.get('revision')!=cast_scene.REVISION:
             scenes = {'revision':cast_scene.REVISION,'roles':{}}
+        elif not ledger.get('complete'):
+            scenes = {**scenes,'complete':False}
         receipt = {'revision':REVISION,'source_sha256':doc.source_sha256,'profile':profile,
                    'identity':identity,'decisions':partial.get('decisions',{}),
                    'runs':partial.get('runs',[]),'oversized':partial.get('oversized',[]),
@@ -577,7 +621,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         def save(stage=None, complete=False):
             if checkpoint:
                 writejson(checkpoint,{'binding':binding,'complete':complete,
-                                      'sha256':key(receipt),'receipt':receipt,'progress':progress_state})
+                                      'sha256':key(receipt),'receipt':receipt,'progress':progress_state,
+                                      'source_voice_fit':source_voice_fit})
             if stage:
                 fault(stage)
 
@@ -593,7 +638,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                 progress('source_retrieval')
                 # The encoder stage also queries printed viewpoint clues. Its
                 # candidates are usable only after the text stage proves the link.
-                seed = (Analysis(doc,config,identity={},shared_speech=shared_speech,identity_revision=identity_revision)
+                seed = (Analysis(doc,config,identity={},shared_speech=shared_speech,
+                                 identity_revision=identity_revision,source_voice_fit=source_voice_fit)
                         if identity else analysis)
                 receipt['retrieval'] = cast_embeddings.collect(store,seed,embedding,checkpoint)
                 save('after_cast_embedding')
@@ -642,7 +688,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                         save()
                         fault('after_cast_identity')
                     analysis = Analysis(doc,config,identity=identity,shared_speech=shared_speech,
-                                        identity_revision=identity_revision,defer_role_merges=True)
+                                        identity_revision=identity_revision,source_voice_fit=source_voice_fit,
+                                        defer_role_merges=True)
                     pending = list(targets(analysis))
                 progress('proposals',len(pending))
                 acquire()
@@ -746,7 +793,9 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                     progress('source_retrieval')
                     receipt['retrieval'] = cast_embeddings.collect(store,analysis,embedding,checkpoint,discovery=True)
                     save('after_cast_embedding')
-                complete_dossiers(acquire,analysis,list(dossier_packets(analysis,receipt)),receipt,save,progress=progress)
+                packets = list(dossier_packets(analysis,receipt))
+                refresh_dossier_work(packets,receipt,missing_dossier_roles(packets,receipt))
+                complete_dossiers(acquire,analysis,packets,receipt,save,progress=progress)
         save(complete=True)
         fault('after_cast_analysis')
     return {**policy,'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}}

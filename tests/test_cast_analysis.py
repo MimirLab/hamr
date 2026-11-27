@@ -1036,6 +1036,57 @@ def test_enhanced_reader_keeps_borrowed_words_out_of_own_evidence(source,tmp_pat
                 if 'spoken_form' in row)['basis']=='enhanced_cast'
 
 
+@pytest.mark.parametrize('stage',('fresh','old_preparation','old_refresh'))
+def test_dossiers_use_the_playback_plans_source_projection(tmp_path,local_model,monkeypatch,stage):
+    from audiobook import cast_dossier_repair
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import RULES
+
+    source = tmp_path/'witness.txt'
+    source.write_text('“We should move,” said Mira.\n\nMira gritted her teeth.\n\n'
+                      '“Wait for me,” said Jon.',encoding='utf-8')
+    doc = inspect_source(source)
+    store = Store(tmp_path/'state')
+    checkpoint = tmp_path/'projection.json'
+    requested = {'full_cast':{}}
+    original = local_text.LocalTextRuntime.decide
+
+    def model(self,messages,schema,budget):
+        payload = json.loads(messages[1]['content'])
+        if 'accepted_claims' in payload:
+            return {'sections':[]},{}
+        if 'durable_facts' in payload:
+            return {name:field['enum'][0] for name,field in schema['properties'].items()},{}
+        return original(self,messages,schema,budget)
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',model)
+    if stage != 'fresh':
+        old = cast_analysis.enhanced_policy(store,doc,requested,checkpoint,shared_speech=True,
+                                            identity_revision=for_rules(RULES))
+        before = old['full_cast']['analysis']
+        baseline = plan(doc,old)
+        changed, = cast_dossier_repair.pending_roles(baseline)
+        assert next(r['label'] for r in baseline['full_cast']['roles'] if r['id']==changed)=='Mira'
+        local_model.clear()
+    if stage=='old_refresh':
+        previous = loadjson(checkpoint)
+        config = old['full_cast']
+        binding = cast_dossier_repair.checkpoint_binding(doc.json(),config,RULES,before['profile'])
+        writejson(checkpoint,{**previous,'binding':binding})
+        result = {'full_cast':cast_dossier_repair.refresh(store,doc,config,RULES,checkpoint)}
+    else:
+        result = cast_analysis.prepare(store,doc,requested,'enhanced',checkpoint)
+    assert cast_dossier_repair.pending_roles(plan(doc,result))==[]
+    if stage!='fresh':
+        after = result['full_cast']['analysis']
+        known = {identifier:row for identifier,row in before['dossier']['packets'].items()
+                 if row['role']!=changed}
+        assert known and all(after['dossier']['packets'][identifier]==row for identifier,row in known.items())
+        assert before['proposals']==after['proposals'] and before['decisions']==after['decisions']
+        assert not any('requested' in event for event in local_model if isinstance(event,dict))
+        assert local_model.count('started')==1
+
+
 def test_speaker_repair_refreshes_changed_dossiers_without_rerunning_attribution(
     tmp_path,local_model,monkeypatch,capsys,
 ):

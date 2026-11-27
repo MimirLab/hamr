@@ -7,7 +7,7 @@ from .core import Error, fault, key, loadjson, writejson
 from .dialogue_identity import for_rules
 from .full_cast import Analysis
 from .local_text import DecisionSession
-from .planner import SHARED_SPEECH_RULES
+from .planner import CAST_SOURCE_VOICE_FIT, SHARED_SPEECH_RULES
 
 
 def pending_roles(plan):
@@ -39,11 +39,10 @@ def refresh(store, doc, config, rules, checkpoint):
 
     original = config['analysis']
     analysis = Analysis(doc,config,identity_revision=for_rules(rules),
-                        shared_speech=rules in SHARED_SPEECH_RULES)
+                        shared_speech=rules in SHARED_SPEECH_RULES,
+                        source_voice_fit=CAST_SOURCE_VOICE_FIT.get(rules,0))
     packets = list(cast_analysis.dossier_packets(analysis,original))
-    old_packets = original['dossier']['packets']
-    changed = {packet['role'] for packet in packets
-               if not old_packets.get(packet['id'],{}).get('completed')}
+    changed = cast_analysis.missing_dossier_roles(packets,original)
     if not changed:
         return config
     profile = (active(store) or {}).get('identity')
@@ -57,27 +56,14 @@ def refresh(store, doc, config, rules, checkpoint):
     if (isinstance(saved,dict) and saved.get('binding')==binding
             and isinstance(saved.get('receipt'),dict) and saved.get('sha256')==key(saved['receipt'])):
         receipt = saved['receipt']
-        if saved.get('complete'):
+        changed = cast_analysis.missing_dossier_roles(packets,receipt)
+        if saved.get('complete') and not changed:
             return {**config,'analysis':{**receipt,'sha256':saved['sha256']}}
     else:
         receipt = deepcopy({name:value for name,value in original.items() if name!='sha256'})
-        ledger = receipt['dossier']
-        current_ids = {packet['id'] for packet in packets}
-        ledger['packets'] = {identifier:row for identifier,row in ledger['packets'].items()
-                             if identifier in current_ids}
-        for role in changed:
-            ledger['personas'].pop(role,None)
-        ledger['complete'] = False
-        if actors:=receipt.get('actors'):
-            actors['complete'] = False
-            contrasts = actors.get('contrasts',{})
-            affected = changed | {role for role,row in contrasts.items() if row.get('nearby_role') in changed}
-            for role in affected:
-                contrasts.pop(role,None)
-            actors['contrast_done'] = [role for role in actors.get('contrast_done',()) if role not in affected]
-        if scenes:=receipt.get('scenes'):
-            scenes['complete'] = False
-        receipt['last_dossier_repair'] = {'roles':sorted(changed),'profile':profile}
+    cast_analysis.refresh_dossier_work(packets,receipt,changed)
+    prior = receipt.get('last_dossier_repair',{}).get('roles',())
+    receipt['last_dossier_repair'] = {'roles':sorted(changed|set(prior)),'profile':profile}
 
     progress_state = {}
 

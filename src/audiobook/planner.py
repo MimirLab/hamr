@@ -12,6 +12,12 @@ def rules_since(start):
 
 
 SHARED_SPEECH_RULES=rules_since(52)
+CAST_SOURCE_VOICE_FIT = {
+    f'faithful-{number}':level
+    for first,last,level in ((42,43,1),(44,54,2),(55,58,3),(59,60,4),
+                             (61,62,5),(63,64,6),(65,RULE_NUMBER,7))
+    for number in range(first,last+1)
+}
 TOKEN_EXACT_REPEATS=rules_since(60)
 PLAIN_EMPHASIS_RULES=rules_since(62)
 CAPTION_READING_RULES=rules_since(82)
@@ -186,9 +192,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         from .dialogue_identity import for_rules
 
         casting = Analysis(doc,selected['full_cast'],identity_revision=for_rules(rule_revision),
-                           source_voice_fit={'faithful-42':1,'faithful-43':1,'faithful-44':2,'faithful-45':2,
-                                             'faithful-46':2,'faithful-47':2,'faithful-48':2,'faithful-49':2,'faithful-50':2,'faithful-51':2,'faithful-52':2,'faithful-53':2,'faithful-54':2,'faithful-55':3,'faithful-56':3,'faithful-57':3,'faithful-58':3,'faithful-59':4,'faithful-60':4,'faithful-61':5,'faithful-62':5,'faithful-63':6,'faithful-64':6,
-                                             **dict.fromkeys(rules_since(65),7)}.get(rule_revision,0),
+                           source_voice_fit=CAST_SOURCE_VOICE_FIT.get(rule_revision,0),
                            shared_speech=rule_revision in SHARED_SPEECH_RULES)
     if selected.get('notes','after_paragraph') not in ('after_paragraph','inline','companion'):raise Error('note_policy','Notes must be after_paragraph, inline or companion.')
     policy={'mode':mode,'tables':'speak','code':'speak' if mode=='procedure' else 'companion','references':'speak' if mode=='study' else 'companion',**selected}
