@@ -6,6 +6,8 @@
 - Full Cast recognizes a narrator who explicitly addresses themself by name. A name printed in an untagged introduction can become a speaker candidate for local review while existing dialogue ownership stays intact.
 - When a third-person speech tag clearly refers to another person in a first-person scene, Full Cast excludes the narrator from the speaker choices and keeps the exact printed reason for review.
 - Full Cast can trace an interrupted reporting clause back to its printed subject. An earlier explicit role description and a nearby named report can identify a speaker such as “the courier.” The narrator reads the aside and reporting words.
+- Full Cast keeps the complete name in a speech tag such as “said Mrs. van der Luyden.” A distinct title can identify another person with the same surname.
+- A slow single-stream Breeze request can continue while the engine reports advancing audio and Hamr receives the corresponding samples. If verified progress stops, Hamr closes the worker and keeps completed takes for resume.
 - Plain text can use a legacy Project Gutenberg Latin-1 or Windows-1252 declaration automatically. The original file and exact decoded source positions remain available.
 - Project Gutenberg text with matched book markers keeps the publisher wrapper in the companion. Matched printed contents and chapter headings supply chapter navigation.
 - Full Cast can link a scene’s visiting role to a named character when the source repeats distinctive details at arrival and departure. It can recover a matching untagged reply and retain the printed evidence.
