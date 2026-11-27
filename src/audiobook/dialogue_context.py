@@ -8,7 +8,7 @@ import re
 
 from .cast_spoken_forms import WRITING_ACTION, WRITTEN_REPORT, writing_subject
 from .core import digest, loadjson
-from .dialogue_identity import PERSON_TOKEN, SELF_NAME, normalize_name, source_at
+from .dialogue_identity import PERSON_TOKEN, SELF_NAME, TITLES, address, normalize_name, source_at
 from .pdf_layout import adjacent_native_lines
 
 
@@ -48,6 +48,9 @@ SELF_ACTION = re.compile(
     r'|(?:pulled|took|drew)\s+out\s+(?:his|her)\s+(?:watch|handkerchief|'
     r'notebook|spectacles|glasses|pipe|wallet)\b'
     r'|(?:turned|rolled|lay)\s+on\s+(?:his|her)\s+(?:side|face|back)\b)')
+COMMUNICATION = re.compile(
+    r'\s+(?:(?:introduced|greeted|addressed|turned to)\s+[^,.;!?:“”"—]{1,64},?\s+and\s+)?'
+    r'(?:explained|clarified|described|told)\s+[^.;!?:“”"—]{1,150}\.\s*$')
 PERSON_WORDS = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
 DESCRIPTION_NAME = re.compile(
     rf'(?P<name>{PERSON_WORDS})(?:\s+is|[’\x27]s|\s+s)\s+(?:our|the)\s+'
@@ -75,7 +78,22 @@ def named_roles(roles, scene):
     return {label:next(iter(owners)) for label,owners in labels.items() if len(owners)==1}
 
 
-def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order):
+def addressed_role(line, names):
+    """Resolve a printed form when the complete or titled name has one owner."""
+    if not (named:=address(line)):
+        return None
+    spoken = normalize_name(named[0])
+    owners = set()
+    for label,role in names.items():
+        form = normalize_name(label)
+        title, _, surname = form.partition(' ')
+        if form==spoken or (' ' not in spoken and title in TITLES and surname==spoken):
+            owners.add(role)
+    return next(iter(owners)) if len(owners)==1 else None
+
+
+def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,
+                                communicative_report=False):
     """Find an attached pronoun tag whose preceding prose keeps one subject."""
     from .boundaries import sentence_spans
     from .core import digest
@@ -133,15 +151,21 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
         trail = prose[mention.end():]
         possessive = 'his' if pronoun=='he' else 'her'
         action = SELF_ACTION.match(trail)
+        line = text[first+1:last-1]
+        continuation = (communicative_report and report['verb'] in ('added','continued')
+                        and COMMUNICATION.fullmatch(trail)
+                        and re.search(r'\byou(?:r|rs|rself)?\b',line,re.I)
+                        and addressed_role(line,scene_names))
         if (fragment['speaker'] not in (None,owner) or not compatible(roles[owner],pronoun)
-                or not action or possessive not in action[0].split()
+                or not (continuation or action and possessive in action[0].split())
+                or continuation==owner
                 or SUBJECT_CHANGE.search(trail) or REPORTING_HANDOFF.search(trail) or ';' in trail
                 or any(any(char.isupper() for char in other[0])
                        and labels[' '.join(other[0].casefold().split())]!={owner}
                        and not PERSON_OBJECT.search(trail[:other.start()])
                        for other in names.finditer(trail))):
             continue
-        if vocative(text[first+1:last-1],scene_names)!=owner:
+        if vocative(line,scene_names)!=owner:
             yield fragment,owner,{'block':block.id,'start':start+sentence['start']-block_start,
                 'end':end-block_start,'visible_sha256':digest(prose[sentence['start']:].encode())}
 

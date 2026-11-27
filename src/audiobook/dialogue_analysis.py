@@ -709,6 +709,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     family_names = {(label.casefold(),None):label for members in local_families.values() for label,_ in members}
     already_bound = set(roles)
     family_bindings,_ = bind_names(family_names,roles,document.source_sha256) if family_names else ({},{})
+    block_order = {b.id:index for index,b in enumerate(document.blocks)}
     identity_questions = []
     approved = []
     source_aliases = {}
@@ -716,6 +717,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         from .character_review import witnessed_aliases
 
         source_aliases = witnessed_aliases(scenes,identity_reports,bindings)
+    if identity_revision>=32:
+        from .character_review import addressed_first_names
+
+        witnessed_forms = {name for pair in source_aliases for name in pair}
+        for pair,proof in addressed_first_names(scenes,identity_reports,bindings,block_order).items():
+            if witnessed_forms.isdisjoint(pair):
+                source_aliases[pair] = proof
     if identity is not None:
         from .character_review import name_questions, resolve, viewpoint_questions
 
@@ -731,7 +739,6 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 bindings.update(added)
     viewpoint_roles = {}
     explicit_names = {row['actor'].casefold() for row in observations}
-    block_order = {b.id:index for index,b in enumerate(document.blocks)}
     for frame,evidence in viewpoint_evidence.items():
         if identifier := bindings.get((evidence[0]['label'].casefold(),None)):
             viewpoint_roles[frame] = {'speaker':identifier,'evidence':evidence}
@@ -849,7 +856,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if identity_revision>=22:
             visible = {block.id:visible_source(block) for block,_,_ in locations}
             subjects = ((fragment,owner,[witness]) for fragment,owner,witness in narrated_reporting_subjects(
-                        text,context,locations,context_roles,context_reports,block_order))
+                        text,context,locations,context_roles,context_reports,block_order,
+                        communicative_report=identity_revision>=32))
             if identity_revision>=30:
                 subjects = chain(subjects,interrupted_reporting_subjects(
                     text,context,locations,context_roles,context_reports))
@@ -887,7 +895,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .character_review import merge_alias
 
             for (short,long),(evidence,basis) in source_aliases.items():
-                if link:=merge_alias(bindings,roles,fixed,short,long,evidence,basis=basis,redirected=redirected):
+                preferred,alternate = (long,short) if basis=='addressed_full_name' else (short,long)
+                if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
+                                     basis=basis,redirected=redirected):
                     approved.append(link)
         visits = []
         if identity_revision>=18:
@@ -922,7 +932,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             for span in owned:
                 if replacement:=redirected.get(span['speaker']):
                     span['speaker'],label = replacement
-                    span['presentation_label'] = turns.get(span.get('turn'),{}).get('surface_label',label)
+                    surface = turns.get(span.get('turn'),{}).get('surface_label',label)
+                    if identity_revision<32 or surface.casefold() not in pronouns:
+                        span['presentation_label'] = surface
         for mention in mentions:
             if replacement:=redirected.get(mention['entity']):
                 mention['entity'] = replacement[0]

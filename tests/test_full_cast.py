@@ -221,6 +221,47 @@ def test_narrated_subject_resolves_a_pronoun_without_taking_the_reporting_words(
         '“and I can walk to the station.”']
 
 
+def test_named_listener_and_continued_report_keep_one_full_name_actor():
+    blocks = [
+        '“I can join,” said Ada Mercer.', '“I can wait,” said Mr. Holt.',
+        'Ada Mercer looked at him.', '“You called it a ‘delay.’ You must tell me the truth, Ada Mercer.”',
+        '“What do you want me to say?” asked Ada.',
+        'Ada greeted us, and explained the reason for the delay.',
+        '“You will understand, Holt,” she added, “that we can only stay an hour.”',
+    ]
+    doc = Document('The meeting','text','edition',[Block(str(i),text,{}) for i,text in enumerate(blocks)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-82')
+    after = plan(doc,{'full_cast':True})
+    cast = after['full_cast']
+    role, = [row for row in cast['roles'] if row['label'].startswith('Ada')]
+    assert role['aliases']==['Ada Mercer','Ada']
+    link, = [row for row in cast['identity_links'] if row['basis']=='addressed_full_name']
+    assert link['role']==role['id']
+    assert [blocks[int(p['block'])][p['start']:p['end']] for p in link['evidence']]==[
+        'Ada Mercer','Ada Mercer','Ada']
+    assert [(row['text'],row['cast']['label']) for row in after['utterances'][-3:]]==[
+        ('“You will understand, Holt,”','Ada Mercer'),('she added,','Narrator'),
+        ('“that we can only stay an hour.”','Ada Mercer')]
+    first,second = cast['quotation_fragments'][-2:]
+    assert first['turn']==second['turn'] and first['basis']==second['basis']=='cast_exchange'
+    assert ' '.join(unit['text'] for unit in after['utterances'])==' '.join(
+        unit['text'] for unit in before['utterances'])
+
+
+@pytest.mark.parametrize(('extra','lead','address'),[
+    ('“So will I,” said Ada Fox.','Ada Mercer looked at him.','You must tell me the truth, Ada Mercer.'),
+    ('','Mr. Holt opened the door.','You must tell me the truth, Ada Mercer.'),
+    ('','Ada Mercer looked at him.','You should speak to your neighbor, Ada Mercer, tomorrow.'),
+])
+def test_first_name_link_requires_a_unique_full_person_in_the_printed_exchange(extra,lead,address):
+    blocks = ['“I can join,” said Ada Mercer.','“I can wait,” said Mr. Holt.']
+    blocks.extend([extra] if extra else [])
+    blocks.extend([lead,f'“{address}”','“What do you want me to say?” asked Ada.'])
+    doc = Document('The meeting','text','edition',[Block(str(i),text,{}) for i,text in enumerate(blocks)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    assert {row['label'] for row in cast['roles']} >= {'Ada','Ada Mercer'}
+
+
 @pytest.mark.parametrize(('subject','separator','identity'),[
     ('The courier','--','Eugenio s our courier.'),
     ('The courier','—','Eugenio’s our courier.'),

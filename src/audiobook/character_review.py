@@ -7,7 +7,7 @@ import json
 import re
 
 from .core import digest, key
-from .dialogue_identity import address, normalize_name, person_name, source_at
+from .dialogue_identity import TITLES, address, normalize_name, person_name, source_at
 
 
 SYSTEM = (
@@ -32,6 +32,9 @@ RECOGNITION_NAME = re.compile(
     r'(?:(?:Mr|Ms|Dr|Sir)\.?\s+)?(?P<name>[^,.!?;:\r\n]+?)(?=\s*[,!.?;:]|$)',re.I)
 RECOGNITION_FOLLOW_THROUGH = re.compile(r'\s*(?:,[^.!?;:]{1,100})?[.!]\s+Remember you\b',re.I)
 SELF_IDENTIFICATION = re.compile(r'My name is\s+(?P<name>[^,.!?;:\r\n]+?)(?=\s*[,!.?;:]|$)',re.I)
+REPLY_PERSON = re.compile(r'\b(?:I|me|my|myself)\b',re.I)
+DIRECT_ADDRESS = re.compile(r'''(?:^|[.!?]['’”"]?\s+)\s*you\s+[^.!?;:]*,\s*$''',re.I)
+NAMED_BEAT = re.compile(r'\s+(?:looked|turned|glanced|nodded|smiled|frowned|paused|waited)\b')
 
 
 def question(kind, pair, evidence, passages, **details):
@@ -112,6 +115,56 @@ def witnessed_aliases(scenes, reports, bindings):
                         for part in evidence)
             if exact:
                 found_pairs.setdefault((short,long),(evidence,basis))
+    return found_pairs
+
+
+def addressed_first_names(scenes, reports, bindings, block_order):
+    """Link a full name addressed in dialogue to the short form on its reply."""
+    full_forms = defaultdict(set)
+    for form,scope in bindings:
+        if scope is not None:
+            continue
+        words = normalize_name(form).split()
+        if words[0] in TITLES:
+            words = words[1:]
+        if len(words)>1:
+            full_forms[words[0]].add(' '.join(words))
+    found_pairs = {}
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for addressed,reply in pairwise(quotes):
+            report = reports.get(reply['fragment']['id'])
+            if (not report or report['basis']!='explicit_reporting_clause'
+                    or report['reporting_start']<reply['end']
+                    or report['verb'] not in ('asked','answered','replied','responded','said')
+                    or text[addressed['end']:reply['start']].strip()
+                    or addressed['fragment'].get('narrative_use') or reply['fragment'].get('narrative_use')
+                    or not REPLY_PERSON.search(text,reply['start']+1,reply['end']-1)):
+                continue
+            short = normalize_name(report['actor'])
+            if not (named:=address(text[addressed['start']+1:addressed['end']-1])):
+                continue
+            label,relative = named
+            long = normalize_name(label)
+            name_start = addressed['start']+1+relative
+            if (short not in full_forms or full_forms[short]!={long}
+                    or (short,None) not in bindings or (long,None) not in bindings
+                    or not DIRECT_ADDRESS.search(text[addressed['start']+1:name_start])):
+                continue
+            i = bisect_left(offsets,addressed['start']+1)-1
+            if i<1 or block_order[locations[i-1][0].id]+1!=block_order[locations[i][0].id]:
+                continue
+            _,start,end = locations[i-1]
+            lead = re.match(r'\s*(?P<name>'+re.escape(label)+')',text[start:end])
+            if not lead or not NAMED_BEAT.match(text,start+lead.end(),end):
+                continue
+            # Read the establishing name, direct address and reply tag as
+            # independent anchors in the actual printed text.
+            evidence = [witness(locations,offsets,text,start+lead.start('name'),start+lead.end()),
+                        witness(locations,offsets,text,name_start,name_start+len(label)),
+                        witness(locations,offsets,text,*report['scene_mention'])]
+            if all(evidence):
+                found_pairs.setdefault((short,long),(evidence,'addressed_full_name'))
     return found_pairs
 
 
