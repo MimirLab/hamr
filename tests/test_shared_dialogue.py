@@ -13,7 +13,8 @@ from audiobook.intake import inspect_source
 from audiobook.planner import plan
 
 
-def test_shared_words_cover_source_once_and_retain_named_actors(tmp_path):
+@pytest.mark.parametrize('revision', [None,'faithful-69','faithful-70'])
+def test_shared_words_cover_source_once_and_retain_named_actors(tmp_path,revision):
     source = tmp_path/'dialogue.txt'
     source.write_text(
         '“Ready,” Mira and Jon said together.\n\n'
@@ -26,7 +27,7 @@ def test_shared_words_cover_source_once_and_retain_named_actors(tmp_path):
         '“A sentence continues here,\n\nMira and Jon both said yes. I wrote that.”',
         encoding='utf-8')
     doc = inspect_source(source)
-    result = plan(doc,{'full_cast':{}})
+    result = plan(doc,{'full_cast':{}},**({'rule_revision':revision} if revision else {}))
     units = result['utterances']
     old = plan(doc,{'full_cast':{}},rule_revision='faithful-51')
     prepared = ''.join(''.join(unit['text'].split()) for unit in units if 'shared_take_of' not in unit)

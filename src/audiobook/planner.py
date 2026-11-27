@@ -3,10 +3,17 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULES='faithful-70'
-SHARED_SPEECH_RULES=('faithful-52','faithful-53','faithful-54','faithful-55','faithful-56','faithful-57','faithful-58','faithful-59','faithful-60','faithful-61','faithful-62','faithful-63','faithful-64','faithful-65','faithful-66','faithful-67','faithful-68',RULES)
-TOKEN_EXACT_REPEATS=('faithful-60','faithful-61','faithful-62','faithful-63','faithful-64','faithful-65','faithful-66','faithful-67','faithful-68',RULES)
-PLAIN_EMPHASIS_RULES=('faithful-62','faithful-63','faithful-64','faithful-65','faithful-66','faithful-67','faithful-68',RULES)
+RULE_NUMBER=70
+RULES=f'faithful-{RULE_NUMBER}'
+
+
+def rules_since(start):
+    return tuple(f'faithful-{number}' for number in range(start,RULE_NUMBER+1))
+
+
+SHARED_SPEECH_RULES=rules_since(52)
+TOKEN_EXACT_REPEATS=rules_since(60)
+PLAIN_EMPHASIS_RULES=rules_since(62)
 CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49','faithful-50','faithful-51',*SHARED_SPEECH_RULES)
 TASK_LABEL_RULES=('faithful-28','faithful-29','faithful-30','faithful-31','faithful-32',*CONTINUITY_RULES)
 NUMBERING_RULES=('faithful-26','faithful-27',*TASK_LABEL_RULES)
@@ -178,7 +185,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
 
         casting = Analysis(doc,selected['full_cast'],identity_revision=for_rules(rule_revision),
                            source_voice_fit={'faithful-42':1,'faithful-43':1,'faithful-44':2,'faithful-45':2,
-                                             'faithful-46':2,'faithful-47':2,'faithful-48':2,'faithful-49':2,'faithful-50':2,'faithful-51':2,'faithful-52':2,'faithful-53':2,'faithful-54':2,'faithful-55':3,'faithful-56':3,'faithful-57':3,'faithful-58':3,'faithful-59':4,'faithful-60':4,'faithful-61':5,'faithful-62':5,'faithful-63':6,'faithful-64':6,'faithful-65':7,'faithful-66':7,'faithful-67':7,'faithful-68':7,RULES:7}.get(rule_revision,0),
+                                             'faithful-46':2,'faithful-47':2,'faithful-48':2,'faithful-49':2,'faithful-50':2,'faithful-51':2,'faithful-52':2,'faithful-53':2,'faithful-54':2,'faithful-55':3,'faithful-56':3,'faithful-57':3,'faithful-58':3,'faithful-59':4,'faithful-60':4,'faithful-61':5,'faithful-62':5,'faithful-63':6,'faithful-64':6,
+                                             **dict.fromkeys(rules_since(65),7)}.get(rule_revision,0),
                            shared_speech=rule_revision in SHARED_SPEECH_RULES)
     if selected.get('notes','after_paragraph') not in ('after_paragraph','inline','companion'):raise Error('note_policy','Notes must be after_paragraph, inline or companion.')
     policy={'mode':mode,'tables':'speak','code':'speak' if mode=='procedure' else 'companion','references':'speak' if mode=='study' else 'companion',**selected}
