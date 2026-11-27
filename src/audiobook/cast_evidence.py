@@ -384,10 +384,17 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
         entries = attached.get(role,{})
         rows = sorted(entries.values(),key=lambda entry:(analysis.block_order[entry[0]['source']['block']],
                                                        entry[0]['source']['start']))
+        hits_by_group = ranked.get(role,{})
+        if discovery:
+            baseline = {occurrence_id(row) for row,weight in rows if weight}
+            hits_by_group = {group:[hit for hit in hits if hit.get('channel')=='open' and hit['id'] in catalog
+                                   and hit['id'] not in baseline]
+                             for group,hits in hits_by_group.items()}
+        expanded = any(hits_by_group.values()) if discovery else role in ranked
         # Large roles get separate topical passes. Smaller ones can share a
         # single pass while whole-book retrieval still looks beyond their first line.
         count = min(8,max(4,context//960))
-        groups = QUESTIONS if role in ranked or len(rows)>min(5,count) else {'character':(facets,None,
+        groups = QUESTIONS if expanded or len(rows)>min(5,count) else {'character':(facets,None,
             'What does the evidence establish about this person, their voice or their behavior with others?')}
         introduction = (introductory_context(rows,role,analysis.block_order,require_formation=role_evidence_revision<2)
                         if role_evidence_revision>=1 else None)
@@ -400,11 +407,9 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             evidence = retrieve(rows,cue,count,context_index=context_index,link_anchor=bool(link),
                                 prefer_owned=named_subjects and group in ('formation','voice_and_phases'))
             existing = {row['id'] for row in evidence}
-            for hit in ranked.get(role,{}).get(group,()):
+            for hit in hits_by_group.get(group,()):
                 row = catalog.get(hit['id'])
                 if row is None or row['id'] in existing:
-                    continue
-                if discovery and (hit.get('channel')!='open' or entries.get(row['id'],(None,0))[1]):
                     continue
                 named = {mark['role'] for mark in row['mentions']}
                 spoken = {mark['speaker'] for mark in row['speech'] if mark['speaker'] in labels_by_role}

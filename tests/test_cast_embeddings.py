@@ -18,6 +18,17 @@ def test_bidirectional_last_pooling_uses_one_complete_microbatch(tmp_path):
     assert args[args.index('--batch-size')+1]==args[args.index('--ubatch-size')+1]=='2048'
 
 
+def test_already_owned_embedding_hit_does_not_expand_a_minor_roles_dossier():
+    doc = Document('The gate','text','edition',[Block('a','“Come in,” said Mira.',{})])
+    analysis = Analysis(doc,{})
+    role, = [role for role,row in analysis.roles.items() if row['label']=='Mira']
+    _, windows = cast_evidence.scan(analysis,whole_edition=True)
+    hit = {'id':cast_evidence.occurrence_id(windows[0]),'rank':1,'channel':'open'}
+    report = {'purpose':'additional_evidence','roles':[{'role':role,'scene_scope':None,'forms':['mira'],
+                                                        'groups':{'formation':[hit]}}]}
+    assert list(cast_evidence.packets(analysis,2048,report))==list(cast_evidence.packets(analysis,2048))
+
+
 def test_embedding_transport_rejects_truncation_and_keeps_input_order(tmp_path,monkeypatch):
     recipe = LocalTextRecipe(tmp_path/'server',tmp_path/'model',8,pooling='cls',embedding_dimensions=2)
     runtime = LocalTextRuntime(recipe,tmp_path)
