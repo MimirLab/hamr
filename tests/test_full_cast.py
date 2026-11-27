@@ -894,6 +894,88 @@ def test_reporting_description_keeps_the_named_character_voice():
     assert supplied['quotation_fragments'][1]['speaker']==prior_role
 
 
+@pytest.mark.parametrize('evidence', ['complete', 'no_restoration', 'spoken_origin', 'spoken_return', 'two_people'])
+def test_same_characters_reported_name_follows_a_witnessed_temporary_portrayal(evidence):
+    lines = [
+        'The girls carried the Finch. He was the baby, and they called him that at home.',
+        '“I want to go,” said the Baby.',
+        '“Give it here,” said the Finch softly.',
+        'The Finch suddenly grew up. This, then, was the Finch—grown up!',
+        '“Allow me to offer a suggestion,” said the grown-up Finch.',
+        '“My hat will do,” said the new Finch airily.',
+        '“I will walk,” said the Finch.',
+        'The Finch was a baby again. The grown-up Finch was gone for good.',
+        '“Help me up,” said the Finch.',
+        '“Hold my hand,” said Alice.',
+    ]
+    if evidence=='spoken_origin':
+        lines[0] = '“'+lines[0]+'” said Alice.'
+    elif evidence=='no_restoration':
+        lines[7] = 'The grown-up Finch was gone for good.'
+    elif evidence=='spoken_return':
+        lines[7] = '“'+lines[7]+'” said Alice.'
+    elif evidence=='two_people':
+        lines[0] += ' The baby turned to the Finch.'
+    doc = Document('A wish','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-106')
+    new = plan(doc,{'full_cast':True})
+    before,after = old['full_cast'],new['full_cast']
+    links = [row for row in after.get('identity_links',[]) if row['kind']=='temporary_portrayal']
+    assert [row['source'] for row in old['decisions']]==[row['source'] for row in new['decisions']]
+    previous = {row['parts'][0]['block']:row for row in before['quotation_fragments']}
+    current = {row['parts'][0]['block']:row for row in after['quotation_fragments']}
+    assert all(row['parts']==previous[block]['parts'] for block,row in current.items())
+    if evidence not in ('complete','no_restoration'):
+        assert links==[]
+        assert after['quotation_fragments']==before['quotation_fragments']
+        return
+    link, = links
+    child,adult = previous['1']['speaker'],previous['4']['speaker']
+    assert (link['of_role'],link['role'])==(child,adult)
+    labels = {'Narrator','Alice','the grown-up Finch','the Baby'}
+    if evidence=='no_restoration':
+        labels.add('the Finch')
+    assert {row['label'] for row in after['roles']}==labels
+    assert next(row for row in after['roles'] if row['id']==adult)['portrayal_of']==child
+    end_voice = child if evidence=='complete' else previous['8']['speaker']
+    assert [current[str(i)]['speaker'] for i in (1,2,4,5,6,8)]==[child,child,adult,adult,adult,end_voice]
+    assert [current[str(i)]['surface_label'] for i in (2,5)]==['the Finch','the new Finch']
+    assert current['9']['speaker']==previous['9']['speaker']
+    for role,age in ((child,'very young child'), (adult,'adult')):
+        actor = after['dossiers'][role]['actor_proposal']
+        assert actor['explicit_voice_properties']['age']['value']==age
+        assert actor['reference_direction'].casefold().startswith(age)
+    assert all(digest(lines[int(part['block'])][part['start']:part['end']].encode())==part['sha256']
+               for part in link['evidence'])
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances']
+               if 'said the Finch softly' in unit['text'])
+    explicit = previous['6']['speaker']
+    chosen = plan(doc,{'full_cast':{'roles':{explicit:'cast:garak'}}})['full_cast']
+    assert next(row for row in chosen['quotation_fragments']
+                if row['parts']==previous['6']['parts'])['speaker']==explicit
+
+
+@pytest.mark.parametrize(('gesture','second','speaker'),[
+    ('stroking his beard.', '“I will go alone.”', 'Mira'),
+    ('fingering the little black mustache.', '“I will go alone.”', 'Mira'),
+    ('Jo stroked his beard.', '“I will go alone.”', None),
+    ('stroking his beard.', '“I will go alone,” said Jo.', 'Jo'),
+])
+def test_reporting_gesture_can_keep_a_same_paragraph_first_person_continuation(gesture,second,speaker):
+    line = f'“I can take my hat,” said Mira, {gesture} {second}'
+    doc = Document('The plan','text','edition',[Block('line',line,{})])
+    reading = plan(doc,{'full_cast':True})
+    cast = reading['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    prior = plan(doc,{'full_cast':True},rule_revision='faithful-106')['full_cast']
+    first,last = cast['quotation_fragments']
+    assert roles[first['speaker']]=='Mira'
+    assert roles.get(last['speaker'])==speaker
+    assert last['parts']==prior['quotation_fragments'][1]['parts']
+    assert any(row['cast']['speaker']=='narrator' and gesture in row['text']
+               for row in reading['utterances'])
+
+
 def test_code_cast_uses_witnessed_portrayals_and_distinguishes_neighbors():
     from audiobook.cast_reference import pending
 

@@ -26,6 +26,11 @@ REPORTING_HEAD = re.compile(
     r'father|mother|brother|sister|son|daughter|husband|wife|servant|maid|porter|clerk|detective|'
     r'guard|soldier|priest|officer|nurse|teacher|tutor|croupier|chaplain|innkeeper|landlord|'
     r'waiter|speaker|voice|baroness|count|countess|duke|duchess|prince|princess)$',re.I)
+REPORTING_GESTURE = re.compile(
+    r'\s+(?:fingering|stroking|twirling|smoothing|touching)\s+(?:the|his|her|their)\s+'
+    r'(?:(?:little|long|short|black|white|gr[ae]y|brown|curled)\s+){0,3}'
+    r'(?:mo?ustache|beard|chin|whiskers)\.\s*')
+FIRST_PERSON_WORD = re.compile(r'\bI\b')
 VOICE_LOCATION = re.compile(
     r"[ \t]+(?:from|through|over)\s+(?:(?!(?:and|or|but|while|as|before|after|until|when|who|that|"
     r"said|asked|replied|called)\b)[a-z]+(?:[ \t]+|(?=\.))){1,12}\.(?=[ \t]*$)")
@@ -529,7 +534,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     return found
 
 
-def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False):
+def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False,
+                           gestural_continuations=False):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     for _,text,context,_ in scenes:
         for index,(left,right) in enumerate(pairwise(context)):
@@ -551,11 +557,15 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             later = context[index+2]['start'] if index+2<len(context) else len(text)
             tail = text[right['end']:later].split('\n\n',1)[0].strip()
             punctuation = text[stop-1]
+            gesture = (gestural_continuations and not following and punctuation==','
+                       and FIRST_PERSON_WORD.search(text[left['start']+1:left['end']-1])
+                       and FIRST_PERSON_WORD.match(words)
+                       and REPORTING_GESTURE.fullmatch(text[stop:right['start']]))
             if (not left['end']<=report['reporting_start']<stop<=right['start']
-                    or '\n\n' in bridge or text[stop:right['start']].strip()
+                    or '\n\n' in bridge or not gesture and text[stop:right['start']].strip()
                     or text[left['start']]!=text[right['start']]
                     or not words or words[-1] not in '.!?'
-                    or not (punctuation=='.' and words[0].isupper()
+                    or not (gesture or punctuation=='.' and words[0].isupper()
                             or narrated and punctuation==',' and words[0].islower()
                             or semicolon_continuations and punctuation==';' and words[0].islower())
                     or tail not in ('','.','!','?')):
@@ -593,6 +603,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'
     roles = {identifier:dict(role) for identifier,role in initial_roles.items()}
     observations = []
+    portrayal_witnesses = []
     local_families = {}
     scenes = []
     turns = {}
@@ -710,6 +721,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         block_offsets = [start for _,start,_ in locations] if identity_revision>=19 else ()
         quote_ends = [quote.end for quote in scan.quotations if quote.depth==0] if block_offsets else ()
         open_quote = min((row['start'] for row in scan.unresolved),default=len(text))
+        if identity_revision>=53:
+            from .dialogue_portrayals import witnesses
+
+            portrayal_witnesses.extend(witnesses(text,context,locations,open_quote,scene))
         if identity_revision>=9:
             from .cast_quotation_use import witness
 
@@ -761,6 +776,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  'mention_start':observed['mention_start']-start,
                                  'mention_end':observed['mention_end']-start})
 
+    portrayals = []
+    if portrayal_witnesses:
+        from .dialogue_portrayals import reconcile as reconcile_portrayals
+
+        portrayals = reconcile_portrayals(observations,portrayal_witnesses,document.blocks,
+                                          initial_roles,document.source_sha256,REPORTING_ADVERB)
     names = {}
     deferred_exclaim_names = set()
     pronouns = {'he','she','they','i','we','you','it'}
@@ -770,7 +791,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if folded in pronouns or observed['turn'] in local_families:
             continue
         nominal = label[:1].islower() or folded.startswith(('the ','a ','an ','my ','your ','his ','her ','our ','their '))
-        scope = observed['scene'] if nominal or observed.get('kinship_report') else None
+        scope = observed.get('portrayal_scope',observed['scene'] if nominal or observed.get('kinship_report') else None)
         names.setdefault((folded,scope),label)
         if claim:=observed.get('kinship_name'):
             full = claim['label']
@@ -786,7 +807,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     context_reports = {turn:row for turn,row in reports.items() if row['verb'] not in ('began','exclaimed')} if identity_revision>=2 else reports
     for row in context_reports.values():
         name = row['actor'].casefold()
-        deferred_exclaim_names.difference_update(((name,None),(name,row['scene'])))
+        deferred_exclaim_names.difference_update(((name,None),(name,row.get('portrayal_scope',row['scene']))))
     def find_viewpoints(revision, source_reports):
         return {frame:evidence for group in work_frames for frame,evidence in viewpoints(
             [row for row in scenes if row[0] in group],source_reports,group,revision=revision).items()}
@@ -814,6 +835,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     block_order = {b.id:index for index,b in enumerate(document.blocks)}
     identity_questions = []
     approved = []
+    if portrayals:
+        from .dialogue_portrayals import bind as bind_portrayals
+
+        approved.extend(bind_portrayals(portrayals,bindings,roles,observations))
     source_aliases = {}
     if identity_revision>=16:
         from .character_review import witnessed_aliases
@@ -877,7 +902,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if not observed:
             return
         mention = {'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']}
-        fragment.update(surface_label=observed['actor'],mention=mention)
+        fragment.update(surface_label=observed.get('surface_actor',observed['actor']),mention=mention)
         if observed.get('kinship_report'):
             fragment['kinship_report'] = True
         for part in observed['reporting_parts']:
@@ -916,7 +941,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if turn in self_named or turn in local_families:
             continue
         folded = observed['actor'].casefold()
-        identifier = bindings.get((folded,None)) or bindings.get((folded,observed['scene']))
+        identifier = bindings.get((folded,None)) or bindings.get((folded,observed.get('portrayal_scope',observed['scene'])))
         if identifier not in initial_roles and (claim:=observed.get('kinship_name')):
             identifier = bindings.get((claim['label'].casefold(),None),identifier)
         if identifier is not None:
@@ -1134,6 +1159,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         blocks = {block.id:block for block in document.blocks}
         for fragment,anchor,report in reported_continuations(
             scenes,reports,blocks,antecedents,semicolon_continuations=identity_revision>=51,
+            gestural_continuations=identity_revision>=53,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if anchor['id'] in antecedents:

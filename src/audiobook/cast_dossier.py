@@ -186,7 +186,16 @@ def source_presentation(analysis):
 
     for role,descriptions in named_descriptions(analysis,possessives=True).items():
         rows[role].extend(descriptions)
-    return {role:[row for row in evidence if row['dimension']=='presentation'] for role,evidence in rows.items()}
+    for link in discovery['identity_links']:
+        if link['kind']!='temporary_portrayal':
+            continue
+        for role,age,anchor in ((link['of_role'],'very young child',link['evidence'][0]),
+                                (link['role'],'adult',link['evidence'][2])):
+            if proof:=source_part(analysis.blocks,anchor):
+                rows[role].append({'dimension':'age','value':age,'scope':'portrayal_age','source':proof})
+    return {role:[row for row in evidence
+                  if row['dimension']=='presentation' or row['scope']=='portrayal_age']
+            for role,evidence in rows.items()}
 
 
 def build(blocks, units, block_scenes, fragments, *, fit_sources=False):

@@ -362,13 +362,20 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
         observations = {identifier:row for identifier,row in claims.items() if row['scope'] in STABLE}
         if body:=actor_body(role,observations):
             result['body'] = body
-        if source_age and (ages:=grounded_ages(role,observations)):
-            result['narrated_ages'] = ages
+        if source_age:
+            phase_ages = defaultdict(list)
+            for row in narration:
+                if row['scope']=='portrayal_age':
+                    phase_ages[row['value']].append(key(row['source'])[:24])
+            if ages:=dict(phase_ages) or grounded_ages(role,observations):
+                result['narrated_ages'] = ages
         if narration:
             witnesses = {}
             for row in narration:
-                witnesses.setdefault((row['scope'],row['value']),row)
-            result['narrator_presentation'] = list(witnesses.values())
+                if row['scope']!='portrayal_age':
+                    witnesses.setdefault((row['scope'],row['value']),row)
+            if witnesses:
+                result['narrator_presentation'] = list(witnesses.values())
     return result,scene
 
 
@@ -694,7 +701,7 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
 
     for row in descriptions:
         dimension = row['dimension']
-        if row['scope']!='named_narration':
+        if row['scope'] not in ('named_narration','portrayal_age'):
             continue
         if dimension=='register':
             add('pitch', row['value'], row)
@@ -705,7 +712,8 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
             add('placement' if dimension=='presentation' else dimension,row['value'],row)
         elif dimension=='age':
             add('age',row['value'],row)
-    if set(observations.get('age',()))=={'adult'}:
+    phase_age = any(row['scope']=='portrayal_age' for row in descriptions)
+    if not phase_age and set(observations.get('age',()))=={'adult'}:
         del observations['age']
     for row in recurring:
         for trait in row['traits']:
@@ -768,8 +776,10 @@ def complete_source_portrayals(dossiers, roles):
         row = speaking[role]
         proposal = row.get('actor_proposal',{})
         prior = proposal.get('profile',{})
-        youth_only = prior.keys()=={'age'} and prior['age'] in AGE_VALUES-{'adult'}
-        if role=='narrator' or (proposal and not youth_only) or roles[role].get('voice'):
+        age_only = prior.keys()=={'age'} and (prior['age'] in AGE_VALUES-{'adult'}
+                                             or any(item['scope']=='portrayal_age'
+                                                    for item in row.get('voice_fit_evidence',())))
+        if role=='narrator' or (proposal and not age_only) or roles[role].get('voice'):
             continue
         observations = [item for item in row.get('voice_fit_evidence',())
                         if item['dimension']=='presentation']

@@ -606,7 +606,8 @@ class Analysis:
                     dossiers[role].setdefault('voice_fit_evidence',[]).extend(descriptions)
         for role,descriptions in self.source_presentations.items():
             if role in dossiers and (reports:=[row for row in descriptions
-                                              if row['scope'] in ('resolved_reporting_pronoun','reporting_action')]):
+                                              if row['scope'] in ('resolved_reporting_pronoun','reporting_action',
+                                                                  'portrayal_age')]):
                 dossiers[role].setdefault('voice_fit_evidence',[]).extend(reports)
         receipt = self.config.get('analysis',{})
         scene_direction = None
