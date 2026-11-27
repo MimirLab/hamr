@@ -7,7 +7,7 @@ import re
 from .core import key
 
 
-REVISION = 46
+REVISION = 47
 RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4,
                   'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,
                   'faithful-48':6,'faithful-49':7,'faithful-50':8,'faithful-51':8,
@@ -19,7 +19,7 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-80':30,'faithful-81':31,'faithful-82':31,'faithful-83':32,'faithful-84':33,
                   'faithful-85':34,'faithful-86':35,'faithful-87':36,'faithful-88':37,'faithful-89':38,
                   'faithful-90':39,'faithful-91':40,'faithful-92':41,'faithful-93':42,'faithful-94':43,
-                  'faithful-95':44,'faithful-96':45,'faithful-97':46}
+                  'faithful-95':44,'faithful-96':45,'faithful-97':46,'faithful-98':47}
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',

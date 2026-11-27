@@ -54,6 +54,22 @@ def test_dialect_apostrophes_do_not_swallow_later_double_quotes():
     assert not quotations(source).unresolved
 
 
+def test_elided_recipient_leaves_adjacent_dialogue_and_quoted_names_intact():
+    source = '''"It worked!" he whispered to 'Becca. The tent was quiet.
+
+"Do we go home?" asked Robert.
+
+Bill spoke to 'Becca. "At once," said Cyril.
+
+The letter was addressed to 'Becca.' The record said 'Wait...' at the end.
+She addressed the parcel to 'Mr.
+Hareton Earnshaw,' and tied the string.'''
+    scan = quotations(source,elided_recipients=True)
+    assert not scan.unresolved
+    assert [source[q.start:q.end] for q in scan.quotations] == [
+        '"It worked!"','"Do we go home?"','"At once,"',"'Becca.'","'Wait...'","'Mr.\nHareton Earnshaw,'"]
+
+
 def test_escaped_literal_quotes_and_nested_straight_quotes():
     source = 'The string \\"literal\\" stays outside. “He said "Go!" today.”'
     assert outer(source)==['“He said "Go!" today.”']

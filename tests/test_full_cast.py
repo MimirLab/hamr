@@ -952,6 +952,21 @@ def test_contextual_report_uses_the_complete_registered_titled_name():
     assert lines[0][evidence['source']['start']:evidence['source']['end']]=='Mrs. Griffin'
 
 
+def test_elided_recipient_cannot_swallow_multiple_printed_speaker_turns():
+    middle = '"I will--if I am the same size then," said Robert truthfully.'
+    lines = ['"It worked!" he whispered to \'Becca. The tent was quiet.',middle,
+             'Bill was talking in a low voice to \'Becca. "We must hurry," said Cyril.']
+    doc = Document('The tent','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    older = plan(doc,{'full_cast':True},rule_revision='faithful-97')['full_cast']
+    current = plan(doc,{'full_cast':True})
+    cast = current['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    assert any(len(row['parts'])>1 for row in older['quotation_fragments'])
+    assert all(len(row['parts'])==1 for row in cast['quotation_fragments'])
+    quotes = [(u['text'],u['cast']['label']) for u in current['utterances'] if u['cast']['label']!='Narrator']
+    assert quotes == [('"I will--if I am the same size then,"','Robert'),('"We must hurry,"','Cyril')]
+
+
 @pytest.mark.parametrize(('lines','speaker'),[
     (['At last the door opened. Mr. Whittington spoke\nagain:', '“Please come in.”'],'Mr. Whittington'),
     (['Mr. Winkle rose to say with great\nelegance, “I move that we adjourn.”'],'Mr. Winkle'),

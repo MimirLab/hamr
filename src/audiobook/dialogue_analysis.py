@@ -6,10 +6,13 @@ from itertools import chain, pairwise
 import re
 
 from .core import digest, key
+from .dialogue_identity import TITLES
 
 
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
 SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
+RECIPIENT_PREFIX = re.compile(r'\bto[ \t]+$',re.I)
+ELIDED_RECIPIENT = re.compile(r"[A-Z][^\W\d_]*(?:-[A-Z][^\W\d_]*)*(?=[.!?]+(?![.!?'’]))")
 CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
 NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*[,.!?;:—–]|[ \t]*$)')
 VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintly)\s*[,.;:!?…—–]*\s*$')
@@ -63,7 +66,7 @@ class QuoteScan:
     unresolved: list[dict] = field(default_factory=list)
 
 
-def quotations(text):
+def quotations(text, *, elided_recipients=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -89,6 +92,11 @@ def quotations(text):
             if before.isalnum() and after.isalnum():
                 continue
             if character == "'" and before.isspace() and SPACED_CONTRACTION.match(text, position+1):
+                continue
+            if (elided_recipients and not stack and character=="'" and before.isspace()
+                    and RECIPIENT_PREFIX.search(text,max(0,position-12),position)
+                    and (recipient:=ELIDED_RECIPIENT.match(text,position+1))
+                    and recipient[0].casefold() not in TITLES):
                 continue
         # A dialect apostrophe may have looked like a nested single quote.
         # Close its enclosing double quotation at the real printed delimiter.
@@ -604,7 +612,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for block in blocks:
             locations.append((block,position,position+len(block.source)))
             position += len(block.source)+2
-        scan = quotations(text)
+        scan = quotations(text,elided_recipients=identity_revision>=47)
         context = []
         def source_parts(first,last):
             return [{'block':block.id,'start':max(start,first)-start,'end':min(end,last)-start}
