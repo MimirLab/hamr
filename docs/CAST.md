@@ -105,6 +105,8 @@ A book can establish a character's physical form in a single line of narration. 
 
 Breeze records a short reference, then the offline speech checker verifies its script. Characters with identical voice directions get separate generation seeds, so Hamr can keep different recordings while respecting the same vocal traits. When two independent checkers agree on a single determiner substitution in that reference, Hamr preserves the recorded words in the reference transcript. Hamr keeps the verified voice with the job and reuses it for later chapters, previews and retakes. When an original voice is unavailable, the narrator can read the dialogue. The cast report records which roles are narrated and any failed voice verification.
 
+Full Cast can carry a stated childhood age into the voice direction, including a named group that the narration describes together. The dossier gives the source passages for the age. A specific voice direction in the cast brief takes priority.
+
 Hamr can carry a temporary delivery change through the supported turn or scene. A source-supported recovery returns the affected parts of the delivery to the actor’s ordinary voice. Use the cast report to see which scenes were scored and the passage plan to see the effective direction. An explicit passage instruction takes priority.
 
 A voice change regenerates that role's affected requests. Other checked recordings remain reusable. A label or brief change keeps the same conditioning audio. `hamr preview JOB --utterance ID --play` auditions a planned passage with its selected actor. The companion records who spoke each segment and which voice reference was used.

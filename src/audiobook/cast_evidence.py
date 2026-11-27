@@ -341,20 +341,29 @@ def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False,
 
 def named_windows(analysis, role, group, descriptions):
     """Retain compact exact descriptions even in a crowded retrieval window."""
-    dimensions = {'formation':{'presentation','body'},'voice_and_phases':{'register'},
-                  'character':{'presentation','register','body'}}
+    dimensions = {'formation':{'presentation','body','age'},'voice_and_phases':{'register'},
+                  'character':{'presentation','register','body','age'}}
     chosen = set()
+
+    def card(source, mentions):
+        block = analysis.blocks[source['block']]
+        return {'source':source,'chapter':block.locator.get('chapter_id') or block.chapter,
+                'scene':analysis.discovery['block_scenes'][block.id],'speech':[],'mentions':mentions}
+
     for clue in descriptions:
         dimension,value = clue['dimension'],clue['value']
         if dimension not in dimensions.get(group,()) or (dimension,value) in chosen:
             continue
         chosen.add((dimension,value))
         source = clue['source']
-        block = analysis.blocks[source['block']]
-        row = {'source':source,'chapter':block.locator.get('chapter_id') or block.chapter,
-               'scene':analysis.discovery['block_scenes'][block.id],'speech':[],
-               'mentions':[{'role':role,'start':0,'end':len(source['text'])}],
-               'named_description':{field:clue[field] for field in ('dimension','value','description')}}
+        row = card(source,[{'role':role,'start':0,'end':len(source['text'])}])
+        fact = {field:clue[field] for field in ('dimension','value','description')}
+        if related := clue.get('related_sources'):
+            proof = [card(span,[]) for span in related]
+            fact['support'] = [key(span)[:24] for span in proof]
+            for related_row,identifier in zip(proof,fact['support'],strict=True):
+                yield {**related_row,'id':identifier}
+        row['named_description'] = fact
         yield {**row,'id':key(row)[:24]}
 
 

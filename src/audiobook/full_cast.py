@@ -577,7 +577,7 @@ class Analysis:
     def named_descriptions(self):
         from .cast_descriptions import named_descriptions
 
-        return named_descriptions(self,possessives=self.source_voice_fit>=4)
+        return named_descriptions(self,possessives=self.source_voice_fit>=4,ages=self.source_voice_fit>=9)
 
     @cached_property
     def named_bodies(self):
@@ -623,7 +623,8 @@ class Analysis:
                 dossiers.setdefault(role,{})['biography'] = biography
                 if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{}),
                                                source_portrayal=self.source_voice_fit>=3,
-                                               narration=self.source_presentations.get(role,())):
+                                               narration=self.source_presentations.get(role,()),
+                                               source_age=self.source_voice_fit>=9):
                     dossiers[role]['actor_proposal'] = proposal
         source_reports = self.discovery['identity_revision']>=12
         scenes = receipt.get('scenes') if biographies else None

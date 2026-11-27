@@ -4,6 +4,7 @@ from itertools import pairwise
 import json
 import re
 
+from .cast_age import AGE_VALUES, grounded_ages
 from .cast_claims import enumeration
 from .cast_embodiment import PROFILES as BODY_PROFILES, actor_body
 from .core import Error, key
@@ -304,7 +305,7 @@ def repeated_pronunciation(reply, accent):
     return echoed
 
 
-def project(role, biography, revision=REVISION, *, narration=()):
+def project(role, biography, revision=REVISION, *, narration=(), source_age=False):
     """Use accepted biography and claims, without copying excerpts or other dossiers."""
     claims = {row['id']:row for row in biography['claims']}
     durable = {}
@@ -361,6 +362,8 @@ def project(role, biography, revision=REVISION, *, narration=()):
         observations = {identifier:row for identifier,row in claims.items() if row['scope'] in STABLE}
         if body:=actor_body(role,observations):
             result['body'] = body
+        if source_age and (ages:=grounded_ages(role,observations)):
+            result['narrated_ages'] = ages
         if narration:
             witnesses = {}
             for row in narration:
@@ -402,6 +405,13 @@ def fixed_properties(projection):
     sources = ({**evidence,'edition':edition} if independent else {'edition':edition}) if edition else evidence
     fixed = {}
     descriptions = DESCRIBED_VOICE if independent else DESCRIBED
+    ages = projection.get('narrated_ages',{})
+    if ages:
+        direction_ages = {'adult':r'\b(?<!young )adult (?:speaking )?voice\b',
+                          **{value:rf'\b{value} (?:speaking )?voice\b'
+                             for value in sorted(AGE_VALUES-{'adult'}) if value!='child'},
+                          'child':r'\b(?<!very young )child (?:speaking )?voice\b'}
+        descriptions = {**descriptions,'age':{**descriptions['age'],**direction_ages}}
     presentation = projection.get('narrator_presentation',())
     if presentation:
         descriptions = {**descriptions,'placement':{
@@ -411,6 +421,9 @@ def fixed_properties(projection):
         if property_name=='pitch' and (independent or not edition):
             for identifier,value in projection.get('narrated_register',{}).items():
                 matches[value].append(identifier)
+        if property_name=='age':
+            for value,identifiers in ages.items():
+                matches[value].extend(identifiers)
         for value,pattern in choices.items():
             for identifier,text in sources.items():
                 if (match := re.search(pattern,text,re.I)) and not NEGATED.search(
@@ -420,6 +433,11 @@ def fixed_properties(projection):
         if independent and edition:
             explicit = {value:['edition'] for value,ids in matches.items() if 'edition' in ids}
             matches = explicit or matches
+        if property_name=='age' and matches.keys()<=AGE_VALUES-{'adult'}:
+            for specific in ('toddler','very young child'):
+                if specific in matches:
+                    matches = {specific:[identifier for ids in matches.values() for identifier in ids]}
+                    break
         if property_name=='placement' and not matches:
             for row in presentation:
                 matches[row['value']].append(key(row['source'])[:24])
@@ -437,9 +455,11 @@ def body_properties(projection, fixed):
 
 def validate(reply, projection):
     typed = projection['revision']>=4
+    fixed = fixed_properties(projection) if typed else {}
+    options = {**OPTIONS,'age':(fixed['age']['value'],)} if 'age' in fixed else OPTIONS
     fields = {*OPTIONS,'accent','accent_authority','accent_claims',
               *(('texture','gesture','habits') if typed else ('character_sound','signature'))}
-    if reply.keys()!=fields or any(reply[field] not in values for field,values in OPTIONS.items()):
+    if reply.keys()!=fields or any(reply[field] not in values for field,values in options.items()):
         raise Error('local_text_reply','A casting reply had invalid acoustic properties.')
     authority = reply['accent_authority']
     citations = reply['accent_claims']
@@ -456,7 +476,6 @@ def validate(reply, projection):
         if (reply['texture'] not in TEXTURES or reply['gesture'] not in GESTURES
                 or reply['habits']!=documented_habits(projection)):
             raise Error('local_text_reply','A casting reply had an invalid voice texture, gesture or habit.')
-        fixed = fixed_properties(projection)
         if any(reply[field]!=item['value'] for field,item in fixed.items()):
             raise Error('local_text_reply','A casting reply changed an explicit voice description.')
         if any(reply[field]!=value for field,value in body_properties(projection,fixed).items()):
@@ -579,7 +598,11 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
             'open_properties':list(avoid)}
     observed = None
     for attempt in range(2):
-        messages = [{'role':'system','content':NEUTRAL_ACTOR if typed else ACTOR},
+        guidance = NEUTRAL_ACTOR if typed else ACTOR
+        if typed and 'age' in fixed and projection.get('narrated_ages'):
+            guidance += (' Fit the open acoustic properties to the specified speaking age. '
+                         'Keep any independently established vocal traits.')
+        messages = [{'role':'system','content':guidance},
                     {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
         if attempt and not typed:
             messages[0]['content'] += (' Write the two sound directions as short complete sentences '
@@ -663,11 +686,11 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
     witnesses = {}
 
     def add(property_name, value, row):
-        source = row['source']
-        identifier = key(source)[:24]
-        witnesses[identifier] = source
-        if identifier not in observations[property_name][value]:
-            observations[property_name][value].append(identifier)
+        for source in (row['source'],*row.get('related_sources',())):
+            identifier = key(source)[:24]
+            witnesses[identifier] = source
+            if identifier not in observations[property_name][value]:
+                observations[property_name][value].append(identifier)
 
     for row in descriptions:
         dimension = row['dimension']
@@ -680,6 +703,10 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
                     add('texture', value, row)
         elif dimension in ('body','presentation'):
             add('placement' if dimension=='presentation' else dimension,row['value'],row)
+        elif dimension=='age':
+            add('age',row['value'],row)
+    if set(observations.get('age',()))=={'adult'}:
+        del observations['age']
     for row in recurring:
         for trait in row['traits']:
             for dimension,mapping in SOURCE_TRAITS.items():
@@ -690,7 +717,8 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
              if len(options)==1 for value,sources in options.items()}
     body = fixed.pop('body',None)
     edition = fixed_properties({'revision':REVISION,'character':role['label'],
-                                'edition_direction':role.get('brief',''),'durable_facts':{}})
+                                'edition_direction':role.get('brief',''),'durable_facts':{},
+                                'narrated_ages':observations.get('age',{})})
     fixed.update(edition)
     if not body and not (fixed if allow_placement else fixed.keys()-{'placement'}):
         return None
@@ -737,7 +765,10 @@ def complete_source_portrayals(dossiers, roles):
     order = sorted(speaking,key=lambda role:(-speaking[role]['spoken_words'],role))
     for role in order:
         row = speaking[role]
-        if role=='narrator' or 'actor_proposal' in row or roles[role].get('voice'):
+        proposal = row.get('actor_proposal',{})
+        prior = proposal.get('profile',{})
+        youth_only = prior.keys()=={'age'} and prior['age'] in AGE_VALUES-{'adult'}
+        if role=='narrator' or (proposal and not youth_only) or roles[role].get('voice'):
             continue
         observations = [item for item in row.get('voice_fit_evidence',())
                         if item['dimension']=='presentation']
@@ -764,12 +795,22 @@ def complete_source_portrayals(dossiers, roles):
                                  for sound in PORTRAYAL_RESONANCES),key=fit)
         variant = counts[placement,resonance,gesture]
         counts[placement,resonance,gesture] += 1
-        profile = profiles[role] = {'placement':placement,'resonance':resonance,'gesture':gesture}
-        direction = f'{placement.capitalize()} speaking voice with {resonance} resonance. {GESTURES[gesture]}'
-        row['actor_proposal'] = {'status':'proposed','method':'source_portrayal','profile':profile,
-            'input_sha256':key([role,profile,witnesses,variant]),'reference_direction':direction,
+        profile = profiles[role] = {**prior,'placement':placement,'resonance':resonance,'gesture':gesture}
+        voice = ' '.join(profile[field] for field in ('age','placement') if field in profile)
+        direction = f'{voice.capitalize()} speaking voice with {resonance} resonance. {GESTURES[gesture]}'
+        row['actor_proposal'] = {**proposal,'status':'proposed','method':'source_portrayal','profile':profile,
+            'input_sha256':key([role,profile,witnesses,variant,*([proposal['input_sha256']] if proposal else [])]),
+            'reference_direction':direction,
             'source_portrayal':witnesses,'editorial_acoustics':['resonance','gesture'],
             **({'reference_seed_offset':2*variant} if variant else {})}
+
+
+def refresh_contrasts(ledger, changed):
+    contrasts = ledger.get('contrasts',{})
+    affected = changed | {role for role,row in contrasts.items() if row.get('nearby_role') in changed}
+    for role in affected:
+        contrasts.pop(role,None)
+    ledger['contrast_done'] = [role for role in ledger.get('contrast_done',()) if role not in affected]
 
 
 def complete(acquire, biographies, analysis, ledger, checkpoint):
@@ -778,12 +819,18 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
         if identifier not in analysis.roles or not biography['claims']:
             continue
         role = analysis.roles[identifier]
-        projection,_ = project(role,biography,narration=analysis.source_presentations.get(identifier,()))
+        projection,_ = project(role,biography,narration=analysis.source_presentations.get(identifier,()),
+                               source_age=getattr(analysis,'source_voice_fit',0)>=9)
         projections[identifier] = projection
         binding = key(projection)
         row = ledger['profiles'].get(identifier,{})
         if row.get('input_sha256')!=binding:
-            row = {'input_sha256':binding}
+            if row:
+                refresh_contrasts(ledger,{identifier})
+            same_pronunciation = ('narrated_ages' in projection and row.get('input_sha256')==key(
+                {name:value for name,value in projection.items() if name!='narrated_ages'}))
+            pronunciation_fields = ('pronunciation','pronunciation_observation') if same_pronunciation else ()
+            row = {'input_sha256':binding,**{name:row[name] for name in pronunciation_fields if name in row}}
         if 'design' in row or 'error' in row:
             continue
         try:
@@ -862,10 +909,10 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
         checkpoint('after_cast_actor_contrast')
 
 
-def inspect(role, biography, ledger, *, source_portrayal=False, narration=()):
+def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), source_age=False):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
-    projection,scene = project(role,biography,ledger['revision'],narration=narration)
+    projection,scene = project(role,biography,ledger['revision'],narration=narration,source_age=source_age)
     row = ledger['profiles'][role['id']]
     if row['input_sha256']!=key(projection):
         return {'status':'needs_refresh','scene_evidence':scene}

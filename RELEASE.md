@@ -2,6 +2,7 @@
 
 - Full Cast designs original character voices. Saved and built-in clones are selected directly for a narrator or a specific role. The cast report identifies any dialogue delivered by the narrator.
 - Characters with identical voice directions get separate generation seeds. Preview, resume and full rendering use the same saved seed for each take.
+- Full Cast carries a narrator’s explicit childhood descriptions into the voice direction. A corroborated group description can inform several named characters, with source evidence retained in their dossiers.
 - Full Cast can use directly reported designations and titles to design original voices when the text gives few vocal details. The cast report records the source clue and the chosen acoustics. Reporting adverbs stay with the narrator.
 - Full Cast uses a printed self-introduction or direct answer to a request for recognition to keep one character’s voice across name variants. Nearby dialogue guesses stop counting an exchange between those variants as two speakers.
 - Full Cast recognizes a narrator who explicitly addresses themself by name. A name printed in an untagged introduction can become a speaker candidate for local review while existing dialogue ownership stays intact.

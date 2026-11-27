@@ -689,6 +689,7 @@ def linked_portrayals(packet,dossier):
 
 
 def named_portrayals(packet,dossier):
+    evidence = {row['id']:row for row in packet['evidence']}
     for row in packet['evidence']:
         if not (fact:=row.get('named_description')):
             continue
@@ -696,16 +697,18 @@ def named_portrayals(packet,dossier):
         voice = fact['dimension']=='register'
         words = ' '.join(fact['description'].split())
         portrait = f'having {words}' if voice else words
+        support = {identifier:evidence[identifier] for identifier in (row['id'],*fact.get('support',()))}
         claim = {'role':packet['role'],'facet':'speech_behavior' if voice else 'embodiment',
                  'scope':'recurring_habit' if voice else 'identity',
                  'basis':'narrator_assertion','stance':'asserted',
-                 'statement':f'The narrator describes {name} as {portrait}.',
-                 'support':[row['id']],'related_role':None,
+                 'statement':f'The narrator describes {name} as {portrait}.','support':list(support),
+                 'related_role':None,
                  'source_observation':{fact['dimension']:fact['value']}}
         identifier = key(claim)[:24]
         dossier['claims'][identifier] = {**claim,'id':identifier,
-            'witnesses':[{'evidence':row['id'],'start':0,'end':len(row['source']['text'])}]}
-        dossier['evidence'][row['id']] = row
+            'witnesses':[{'evidence':item,'start':0,'end':len(card['source']['text'])}
+                         for item,card in support.items()]}
+        dossier['evidence'].update(support)
 
 
 def accepted(packets, ledger):

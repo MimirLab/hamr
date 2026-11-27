@@ -480,12 +480,10 @@ def refresh_dossier_work(packets, receipt, changed):
         ledger['personas'].pop(role,None)
     ledger['complete'] = False
     if actors:=receipt.get('actors'):
+        from .cast_actor import refresh_contrasts
+
         actors['complete'] = False
-        contrasts = actors.get('contrasts',{})
-        affected = changed | {role for role,row in contrasts.items() if row.get('nearby_role') in changed}
-        for role in affected:
-            contrasts.pop(role,None)
-        actors['contrast_done'] = [role for role in actors.get('contrast_done',()) if role not in affected]
+        refresh_contrasts(actors,changed)
     if scenes:=receipt.get('scenes'):
         scenes['complete'] = False
 
@@ -570,6 +568,10 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         packets = list(dossier_packets(projection,previous))
         if changed:=missing_dossier_roles(packets,previous):
             refresh_dossier_work(packets,previous,changed)
+            finished = False
+        if saved.get('source_voice_fit',0)<9<=source_voice_fit:
+            # An age already verified in an unchanged dossier can alter its voice.
+            prior_actors['complete'] = False
             finished = False
     receipt = saved.get('receipt') if finished else None
     if receipt is None:

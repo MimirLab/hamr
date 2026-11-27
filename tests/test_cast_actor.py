@@ -91,6 +91,107 @@ def test_pronunciation_declines_adult_language_as_an_accent_and_clears_generic_c
     assert output==cast_actor.editorial_pronunciation()
 
 
+def test_supported_age_survives_actor_design_and_respects_the_edition():
+    role = {'id':'baby','label':'The Baby'}
+    claim = {'id':'age','statement':'The Baby was a baby.','scope':'identity',
+             'facet':'social_formation','basis':'narrator_assertion','stance':'asserted',
+             'witnesses':[{'text':'He was the baby, and they called him that because'}]}
+    biography = {'claims':[claim],'sections':[]}
+    projection,_ = cast_actor.project(role,biography,source_age=True)
+    locked = {'age':{'value':'very young child','sources':['age']}}
+    assert cast_actor.fixed_properties(projection)==locked
+    model = Model([{**acoustic_reply(),'age':'very young child'}])
+    profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
+    assert model.calls[0]['explicit_voice_properties']=={'age':'very young child'}
+    assert cast_actor.compile_direction(profile).startswith('Very young child ')
+    overridden,_ = cast_actor.project({**role,'brief':'Use an adult voice.'},biography,source_age=True)
+    assert cast_actor.fixed_properties(overridden)=={'age':{'value':'adult','sources':['edition']}}
+    earlier,_ = cast_actor.project(role,biography)
+    assert 'age' not in cast_actor.fixed_properties(earlier)
+
+    ledger = {'revision':cast_actor.REVISION,'profiles':{'baby':{
+        'input_sha256':key(earlier),
+        'pronunciation':cast_actor.editorial_pronunciation(),
+        'design':{**acoustic_reply(),'age':'adult',**cast_actor.editorial_pronunciation(),'habits':[]}}},
+        'contrasts':{'baby':{'nearby_role':'other'}},'contrast_done':['baby']}
+    graph = SimpleNamespace(roles={'baby':role},source_presentations={},source_voice_fit=9,
+                            discovery={'dialogue_turns':[]})
+    retry = Model([{**acoustic_reply(),'age':'very young child'}])
+    cast_actor.complete(lambda:retry,[('baby',biography)],graph,ledger,lambda point:None)
+    rebuilt = cast_actor.inspect(role,biography,ledger,source_age=True)
+    assert rebuilt['explicit_voice_properties']==locked
+    assert rebuilt['profile']['age']=='very young child'
+    assert len(retry.calls)==1
+    assert not ledger['contrasts'] and not ledger['contrast_done']
+
+    for invalid in ('His brother was the baby.', 'He owned a baby goat.','He was a child of old age.'):
+        dubious = {'claims':[{**claim,'witnesses':[{'text':invalid}]}],'sections':[]}
+        projected,_ = cast_actor.project(role,dubious,source_age=True)
+        assert 'age' not in cast_actor.fixed_properties(projected)
+
+
+@pytest.mark.parametrize(('narration','expected'), [
+    ('Ada and Ruth were children.', {'Ada','Ruth'}),
+    ('They asked whether Ada and Ruth were children.', set()),
+    ('“Ada and Ruth were children,” he said.', set()),
+    ('Ada and Ruth will find the key. But the children themselves had no idea.', set()),
+    ('The boys despaired, but Ada was always a hopeful child.\n\n'
+     'Ada and Ruth will find the key.\n\nBut the children themselves had no idea.', {'Ada','Ruth'}),
+    ('Ada was a child. Ruth was an adult.\n\n'
+     'Ada and Ruth will find the key.\n\nBut the children themselves had no idea.', {'Ada'}),
+    ('Ada was a child. Ada is now an adult.', set()),
+])
+def test_default_plan_uses_literal_source_age_with_group_and_phase_controls(tmp_path,narration,expected):
+    from audiobook.full_cast import Analysis
+    from audiobook.intake import inspect_source
+    from audiobook.planner import plan
+
+    source=tmp_path/'keys.txt'
+    source.write_text('“Bring the lantern,” Ada said.\n\n“Keep it high,” Ruth replied.\n\n'+narration)
+    document=inspect_source(source)
+    result=plan(document,{'full_cast':{}})['full_cast']
+    roles = {row['id']:row['label'] for row in result['roles']}
+    ages = {roles[role] for role,dossier in result['dossiers'].items()
+            if dossier.get('actor_proposal',{}).get('profile',{}).get('age')=='child'}
+    assert ages==expected
+    prior=plan(document,{'full_cast':{}},rule_revision='faithful-104')['full_cast']
+    assert all('age' not in row.get('actor_proposal',{}).get('profile',{})
+               for row in prior['dossiers'].values())
+    if 'had no idea' in narration and 'Ruth' in ages:
+        from audiobook.cast_claims import named_portrayals
+        from audiobook.cast_evidence import named_windows
+        from audiobook.dialogue_identity import for_rules
+
+        graph=Analysis(document,{},identity_revision=for_rules('faithful-105'),source_voice_fit=9)
+        ruth=next(role for role,label in roles.items() if label=='Ruth')
+        packet={'role':ruth,'labels':roles,
+                'evidence':list(named_windows(graph,ruth,'formation',graph.named_descriptions[ruth]))}
+        dossier={'claims':{},'evidence':{}}
+        named_portrayals(packet,dossier)
+        claim,=dossier['claims'].values()
+        assert claim['source_observation']=={'age':'child'}
+        assert {dossier['evidence'][key]['source']['text'] for key in claim['support']}=={
+            'Ada and Ruth','But the children themselves','Ada was always a hopeful child'}
+
+
+def test_source_age_retains_an_independently_supported_portrayal():
+    age = {'scope':'named_narration','dimension':'age','value':'child','description':'a child',
+           'source':{'block':'b1','start':0,'end':16,'text':'Omar was a child'}}
+    presentation = {'scope':'possessive_action','dimension':'presentation','value':'masculine',
+                    'source':{'block':'b2','start':0,'end':21,'text':'Omar shook his head'}}
+    role = {'id':'omar','label':'Omar'}
+    base = {'spoken_words':5,'nearby_roles':[],'voice_fit_evidence':[presentation]}
+    ledger = {'omar':dict(base)}
+    cast_actor.complete_source_portrayals(ledger,{'omar':role})
+    prior = ledger['omar']['actor_proposal']['profile']
+    candidate = {'omar':{**base,'actor_proposal':cast_actor.source_proposal(role,[age],[])}}
+    cast_actor.complete_source_portrayals(candidate,{'omar':role})
+    approved = candidate['omar']['actor_proposal']
+    assert approved['profile']=={**prior,'age':'child'}
+    assert approved['reference_direction'].startswith('Child masculine speaking voice')
+    assert approved['explicit_voice_properties']['age']['value']=='child'
+
+
 def test_previous_actor_ledger_keeps_binding():
     role,biography = character()
     projection,_ = cast_actor.project(role,biography,revision=1)
