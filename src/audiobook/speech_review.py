@@ -2,13 +2,15 @@
 from collections import defaultdict
 from io import BytesIO
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import wave
 
-from .core import Error, RATE, digest, loadjson
+from .core import Error, RATE, digest, key, loadjson
 from .installation import command
 from .jobs import clip_key, final_path, valid_clip
+from .qa_cache import saved_transcript
 from .speech_compare import comparison_tokens
 
 
@@ -55,18 +57,37 @@ def category(flags, findings, edits, intended, row):
     return 'words'
 
 
+def second_observer(directory, jid, plan, primary):
+    path = directory / 'pipeline.json'
+    try:
+        if path.is_symlink():
+            return None
+        state = loadjson(path)
+        secondary = state['second_observer_sha256']
+        if (state['job']==jid and state['plan_sha256']==plan
+                and state['observer_sha256']==key(primary)
+                and secondary!=state['observer_sha256']
+                and re.fullmatch(r'[0-9a-f]{64}',secondary)):
+            return secondary
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
 def snapshot(store, job):
     jid, rev = job['id'], job['revision']
     directory = store.path(job)
     report_path = directory / f'qa-r{rev}.json'
     reports = {}
     verifier = None
+    secondary = None
     try:
         if not report_path.is_symlink():
             report = loadjson(report_path)
             if (report['job'], report['revision'], report['plan_sha256']) == (jid, rev, job['plan']['plan_sha256']):
                 reports = {row['utterance']: row for row in report['rows']}
                 verifier = report.get('primary_profile')
+                if isinstance(report.get('observer'),dict):
+                    secondary = second_observer(directory,jid,report['plan_sha256'],report['observer'])
     except (OSError, ValueError, TypeError, KeyError):
         pass
     blocks = {block['id']: block for block in job['document']['blocks']}
@@ -124,6 +145,11 @@ def snapshot(store, job):
                 pattern = (' '.join(edit['expected']) or 'No planned words') + ' → ' + (' '.join(edit['observed']) or 'Omitted')
         elif reason == 'meaning':
             pattern = pending['flags'][0]
+        second = (row.get('challenger_observation') or {}).get('text')
+        if second is None and row and secondary and clip_key(u,job)==clip:
+            receipt = valid_clip(store,clip)
+            if receipt and receipt['sha256']==pcm:
+                second = saved_transcript(store,clip,pcm,secondary)
         groups[reason].append({
             'utterance': uid, 'clip_key': clip, 'pcm_sha256': pcm, 'chapter': chapter,
             'source': [{'id': b['id'], 'text': b['source']} for b in source],
@@ -131,7 +157,7 @@ def snapshot(store, job):
             'play': command(store.root, 'review', jid, '--play', uid),
             'pattern': pattern,
             'comparison_text': row.get('comparison_text'), 'listen_for': listen_for,
-            'second_transcript': (row.get('challenger_observation') or {}).get('text'),
+            'second_transcript': second,
             'flags': pending['flags'], 'warnings': row.get('observation_warnings', []),
             'export': export, 'repair': repair,
         })

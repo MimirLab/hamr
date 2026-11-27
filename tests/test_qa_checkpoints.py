@@ -239,6 +239,44 @@ def test_planned_reading_and_recording_findings_are_independent(case):
     repair(s, jid, retake=second)
 
 
+def test_review_shows_cached_secondary_for_current_take(case, capsys):
+    from audiobook.cli import main
+    from audiobook.qa import flag
+
+    s, jid, primary, calls, _, _ = case
+    qa(case, require_review=True)
+    job = s.get(jid)
+    unit = job['plan']['utterances'][0]
+    flag(s, jid, unit['id'], 'Check the final words.')
+    clip = clip_key(unit, job)
+    receipt = valid_clip(s, clip)
+    secondary = {'model_files': {'model.bin': 'distinct verifier'}}
+    observation = {'text': 'The second verifier heard this.', 'segments': [],
+                   'seconds': 0.1, 'timing_kind': 'unavailable'}
+    cache.write_observation(s, clip, {**receipt, 'sha256': '1'*64}, secondary,
+                            {**observation, 'text': 'Text from another recording.'})
+    cache.write_observation(s, clip, receipt, {'model_files': {}},
+                            {**observation, 'text': 'Text from another verifier.'})
+    checkpoint = s.path(job)/'pipeline.json'
+    state = {'job': jid, 'plan_sha256': job['plan']['plan_sha256'],
+             'observer_sha256': key(primary), 'second_observer_sha256': key(secondary)}
+    writejson(checkpoint, state)
+
+    def review():
+        assert main(['--home', str(s.root), 'review', jid, '--json']) == 0
+        data = json.loads(capsys.readouterr().out)
+        assert data['count'] == 1
+        return data['groups'][0]['passages'][0]
+
+    assert review()['second_transcript'] is None
+    cache.write_observation(s, clip, receipt, secondary, observation)
+    row = review()
+    assert row['second_transcript'] == observation['text'] and row['pcm_sha256'] == receipt['sha256']
+    writejson(checkpoint, {**state, 'plan_sha256': '2'*64})
+    assert review()['second_transcript'] is None
+    assert len(calls) == 1 and not s.get(jid).get('audio_acceptances')
+
+
 def test_local_review_exact_audio_and_decision_history(case):
     from hashlib import sha256
     from http.client import HTTPConnection

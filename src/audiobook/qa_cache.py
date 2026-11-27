@@ -96,14 +96,29 @@ def observation_path(store,k,pcm_sha256,identity):
 def read_observation(store,k,receipt,identity):
     p=observation_path(store,k,receipt['sha256'],identity)
     if p.is_symlink(): raise Error('unsafe_path','ASR observation cannot be a symlink.')
+    return _read_saved_observation(p,receipt['sha256'],key(identity))
+
+def _read_saved_observation(path,pcm_sha256,observer_sha256):
     try:
-        if p.stat().st_size>1024*1024: return None
-        r=loadjson(p)
-        if r['schema_version']!=1 or r['observer_sha256']!=key(identity) or r['pcm_sha256']!=receipt['sha256']: return None
+        if path.stat().st_size>1024*1024: return None
+        r=loadjson(path)
+        if r['schema_version']!=1 or r['observer_sha256']!=observer_sha256 or r['pcm_sha256']!=pcm_sha256: return None
+        if not isinstance(r['observation'],dict): return None
         raw=raw_observation(r['observation'])
         if key(raw)!=r['observation_sha256']: return None
         return raw
     except (OSError,ValueError,KeyError,TypeError): return None
+
+def saved_transcript(store,k,pcm_sha256,observer_sha256):
+    """Find the recorded observer's raw text without loading its installation."""
+    folder=store.root/'clips'/k
+    transcripts=set()
+    for p in folder.glob('asr-*.json'):
+        if p.is_symlink() or not p.is_file():
+            continue
+        if (raw:=_read_saved_observation(p,pcm_sha256,observer_sha256)) is not None:
+            transcripts.add(raw['text'])
+    return next(iter(transcripts)) if len(transcripts)==1 else None
 
 def write_observation(store,k,receipt,identity,row,provenance='fresh unprompted ASR'):
     p=observation_path(store,k,receipt['sha256'],identity)
