@@ -729,13 +729,14 @@ PORTRAYAL_GESTURES = ('connected sweep','weight the landing','lift important str
 
 def complete_source_portrayals(dossiers, roles):
     """Give source-bound roles a connected baseline when acoustic traits are sparse."""
-    profiles = {role:row['actor_proposal']['profile'] for role,row in dossiers.items()
+    speaking = {role:row for role,row in dossiers.items() if row.get('spoken_words')}
+    profiles = {role:row['actor_proposal']['profile'] for role,row in speaking.items()
                 if 'actor_proposal' in row}
     counts = Counter((row.get('placement'),row.get('resonance'),row.get('gesture'))
                      for row in profiles.values())
-    order = sorted(dossiers,key=lambda role:(-dossiers[role]['spoken_words'],role))
+    order = sorted(speaking,key=lambda role:(-speaking[role]['spoken_words'],role))
     for role in order:
-        row = dossiers[role]
+        row = speaking[role]
         if role=='narrator' or role in profiles or roles[role].get('voice'):
             continue
         observations = [item for item in row.get('voice_fit_evidence',())

@@ -1099,6 +1099,30 @@ def test_speaker_repair_refreshes_changed_dossiers_without_rerunning_attribution
                         for row in rows)
 
 
+def test_source_only_character_dossier_survives_the_handoff_to_speech(tmp_path,local_model):
+    from audiobook.cast_reference import pending
+
+    source = tmp_path/'diary.md'
+    source.write_text('# Opening\n\nThe sailor was named Ada.\n\n“Wait here,” Ada said.\n\n'
+                      '“The boat is ready,” Jon said.',encoding='utf-8')
+    document = inspect_source(source)
+    block = next(row for row in document.blocks if row.source.startswith('“Wait here,”'))
+    policy = {'full_cast':{},'document':{'source_sha256':document.source_sha256,'blocks':{
+        block.id:{'action':'companion','verified':True,'reason':'Keep the diary’s marginal quote in the companion.'}
+    }}}
+    store = Store(tmp_path/'state')
+    jid = jobs.create(store,source,'cast:james-burke',policy,cast_analysis='auto')['job']
+    job = store.get(jid)
+    result = job['plan']
+    cast = result['full_cast']
+    ada = next(row['id'] for row in cast['roles'] if row['label']=='Ada')
+    assert 'biography' in cast['dossiers'][ada]
+    assert {row['cast']['speaker'] for row in result['utterances']}.isdisjoint({ada})
+    assert actor_rows(result,'“The boat is ready,”')==['Jon']
+    assert ada not in pending(job)
+    assert job['intake']['state']=='complete'
+
+
 def test_role_merge_reuses_source_attribution_and_refreshes_the_combined_dossier(tmp_path,local_model):
     from audiobook import cast_review
 
