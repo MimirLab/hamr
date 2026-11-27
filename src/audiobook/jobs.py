@@ -510,10 +510,13 @@ def summary(store,j):
         if intake['state']=='pending' and intake.get('cast_analysis'):
             from .cast_analysis import saved_progress
             result['cast_progress'] = saved_progress(store.path(j)/'cast-analysis.json',j['document']['source_sha256'])
-            if profile := (j.get('backend') or {}).get('profile'):
-                result['cast_progress']['breeze_profile'] = profile
     if refresh:=j.get('cast_dossier_refresh'):
+        from .cast_dossier_repair import saved_progress
         result['cast_dossier_refresh'] = {**refresh,'resume':resume_command}
+        result['cast_progress'] = saved_progress(store,j)
+    if cast_progress:=result.get('cast_progress'):
+        if profile := (j.get('backend') or {}).get('profile'):
+            cast_progress['breeze_profile'] = profile
     if delivery:=performance.status(j):
         def selection(utterance):
             receipt = checked.get(j['clips'].get(utterance)) or {}

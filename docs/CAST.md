@@ -144,6 +144,8 @@ When a named subject in the previous paragraph leads into an attached pronoun ta
 
 Run `hamr status JOB` during this preparation to see the last saved Full Cast stage and its counts. `hamr status JOB --json` includes a `cast_progress` record with speaker proposals, speaker reviews and completed dossier packets. Earlier checkpoints can show saved counts before a phase or total is available.
 
+After a speaker edit or reading-rule upgrade, the same command shows how many roles need refreshed character evidence and the latest saved preparation stage. Use the printed resume command after an interruption.
+
 When a reporting clause uses a shared surname, Hamr checks the surrounding passage against the possible speakers with that name. The cast editor shows the shared tag and the possible speakers. A contextual choice can guide the reading while the dossier continues to require source-confirmed evidence for facts.
 
 A reporting tag can describe the speaker’s condition between two parts of the same turn. When the surrounding text supports that continuation, Hamr gives both parts to the same actor and reads the tag with the narrator. The complete turn can then inform that character’s dossier.

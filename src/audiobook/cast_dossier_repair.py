@@ -16,6 +16,22 @@ def pending_roles(plan):
         issue['reason']=='evidence_changed' for issue in row.get('biography',{}).get('unresolved',())))
 
 
+def checkpoint_binding(doc, config, rules, profile):
+    return key([doc,rules,config,profile])
+
+
+def saved_progress(store, job):
+    from .cast_setup import active
+
+    plan = job['plan']
+    profile = (active(store) or {}).get('identity')
+    binding = checkpoint_binding(job['document'],plan['policy']['full_cast'],plan['rule_revision'],profile)
+    progress = cast_analysis.saved_progress(store.path(job)/'cast-dossier-repair.json',
+                                            job['document']['source_sha256'],binding=binding)
+    progress['roles_to_refresh'] = len(job['cast_dossier_refresh']['roles'])
+    return progress
+
+
 def refresh(store, doc, config, rules, checkpoint):
     """Reuse exact approved attribution and all unchanged evidence packets."""
     from .cast_setup import active, verified_recipe, verify_cache
@@ -31,7 +47,7 @@ def refresh(store, doc, config, rules, checkpoint):
     if not changed:
         return config
     profile = (active(store) or {}).get('identity')
-    binding = key([doc.json(),rules,config,profile])
+    binding = checkpoint_binding(doc.json(),config,rules,profile)
     if checkpoint.is_symlink() or checkpoint.is_junction():
         raise Error('unsafe_path','Cast repair needs an owned checkpoint.')
     try:
@@ -63,10 +79,17 @@ def refresh(store, doc, config, rules, checkpoint):
             scenes['complete'] = False
         receipt['last_dossier_repair'] = {'roles':sorted(changed),'profile':profile}
 
+    progress_state = {}
+
     def save(stage=None, *, complete=False):
-        writejson(checkpoint,{'binding':binding,'complete':complete,'receipt':receipt,'sha256':key(receipt)})
+        writejson(checkpoint,{'binding':binding,'complete':complete,'receipt':receipt,
+                              'sha256':key(receipt),'progress':progress_state})
         if stage:
             fault(stage)
+
+    def progress(phase,total=None):
+        progress_state.update(phase=phase,total=total)
+        save()
 
     @contextmanager
     def open_runtime():
@@ -86,7 +109,7 @@ def refresh(store, doc, config, rules, checkpoint):
             runtime.start()
             return runtime
 
-        cast_analysis.complete_dossiers(acquire,analysis,packets,receipt,save)
+        cast_analysis.complete_dossiers(acquire,analysis,packets,receipt,save,progress=progress)
     save(complete=True)
     fault('after_cast_dossier_repair')
     return {**config,'analysis':{**receipt,'sha256':key(receipt)}}

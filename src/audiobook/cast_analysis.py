@@ -33,17 +33,18 @@ PROGRESS_PHASES = {
 }
 
 
-def saved_progress(path, source_sha256):
+def saved_progress(path, source_sha256, *, binding=None):
     """Read the latest committed analysis from the exact source, without a model."""
     initial = {'phase':'starting','label':'Preparing Full Cast'}
-    if path.is_symlink():
+    if path.is_symlink() or path.is_junction():
         return initial
     try:
         with path.open() as stream:
             saved = json.load(stream)
             recorded_at = os.fstat(stream.fileno()).st_mtime
         receipt = saved['receipt']
-        if receipt['source_sha256']!=source_sha256 or saved['sha256']!=key(receipt):
+        if (receipt['source_sha256']!=source_sha256 or saved['sha256']!=key(receipt)
+                or binding is not None and saved.get('binding')!=binding):
             return initial
         recorded = saved.get('progress',{})
         phase = recorded.get('phase')
@@ -61,6 +62,9 @@ def saved_progress(path, source_sha256):
             progress['embedding_profile'] = retrieval['profile']
         if saved.get('complete'):
             return {**progress,'phase':'complete','label':'Full Cast analysis saved'}
+        if phase is None and binding is not None and receipt.get('last_dossier_repair'):
+            if not receipt.get('dossier',{}).get('complete'):
+                phase = 'dossiers'
         if phase not in PROGRESS_PHASES:
             return {**progress,'phase':'saved','label':'Full Cast checkpoint saved'}
         progress.update(phase=phase,label=PROGRESS_PHASES[phase])

@@ -1037,7 +1037,7 @@ def test_enhanced_reader_keeps_borrowed_words_out_of_own_evidence(source,tmp_pat
 
 
 def test_speaker_repair_refreshes_changed_dossiers_without_rerunning_attribution(
-    tmp_path,local_model,monkeypatch,
+    tmp_path,local_model,monkeypatch,capsys,
 ):
     from audiobook import cast_dossier_repair, cast_review
     from audiobook.full_cast import Analysis
@@ -1061,6 +1061,11 @@ def test_speaker_repair_refreshes_changed_dossiers_without_rerunning_attribution
     edited = store.get(jid)
     assert 'cast_dossier_refresh' in edited
     assert actor_rows(edited['plan'],'“Leave the lantern on.”')==['Mira']
+    command = ['--home',str(store.root),'status',jid]
+    assert cli.main([*command,'--json'])==0
+    status = json.loads(capsys.readouterr().out)
+    assert status['cast_progress']['phase']=='starting'
+    assert status['cast_progress']['roles_to_refresh']==1
     local_model.clear()
 
     def interrupt(point):
@@ -1072,7 +1077,26 @@ def test_speaker_repair_refreshes_changed_dossiers_without_rerunning_attribution
         with pytest.raises(InterruptedError):
             jobs.finish_intake(store,jid)
     assert store.get(jid)==edited
-    assert not loadjson(store.path(edited)/'cast-dossier-repair.json')['complete']
+    checkpoint = store.path(edited)/'cast-dossier-repair.json'
+    saved = loadjson(checkpoint)
+    assert not saved['complete']
+    assert cli.main([*command,'--json'])==0
+    status = json.loads(capsys.readouterr().out)
+    progress = status['cast_progress']
+    assert progress['phase']=='dossiers'
+    assert 0<progress['completed']<=progress['total']
+    assert progress['roles_to_refresh']==1
+    assert cli.main(command)==0
+    text = capsys.readouterr().out
+    assert 'Character evidence refresh · 1 affected role' in text
+    assert f'Building character dossiers · {progress["completed"]} of {progress["total"]} saved' in text
+    assert store.get(jid)==edited and loadjson(checkpoint)==saved
+    writejson(checkpoint,{**saved,'binding':'a prior edit'})
+    assert jobs.summary(store,edited)['cast_progress']['phase']=='starting'
+    writejson(checkpoint,{name:value for name,value in saved.items() if name!='progress'})
+    legacy = jobs.summary(store,edited)['cast_progress']
+    assert legacy['phase']=='dossiers' and legacy['dossier_packets']==progress['completed']
+    writejson(checkpoint,saved)
     first_extraction, = [row for row in local_model if isinstance(row,dict)]
     completed = jobs.finish_intake(store,jid)
     after = store.get(jid)

@@ -45,10 +45,15 @@ def emit(value,json_mode=False):
             status={'speech_qa_pending':'Speech check pending', 'speech_qa_review':'Listening review needed',
                     'listening_review':'Listening review needed', 'source_review':'Source review needed'}.get(error.get('code'),'Needs review')
         print(f'{value["job"]} · {status} · {value.get("title","")}')
+        if cast_progress and 'roles_to_refresh' in cast_progress:
+            count = cast_progress['roles_to_refresh']
+            print(f'Character evidence refresh · {count:,} affected {"role" if count==1 else "roles"}')
         if cast_progress and cast_progress['phase']!='starting':
             label=cast_progress['label']
             if 'total' in cast_progress:
                 label+=f' · {cast_progress["completed"]:,} of {cast_progress["total"]:,} saved'
+            elif 'roles_to_refresh' in cast_progress and cast_progress['phase'] in ('saved','dossiers'):
+                label+=f' · {cast_progress["dossier_packets"]:,} dossier packets saved'
             elif cast_progress['phase']=='saved':
                 label+=f' · {cast_progress["speaker_proposals"]:,} proposals · {cast_progress["speaker_reviews"]:,} speaker checks'
             print(label)
@@ -77,7 +82,7 @@ def emit(value,json_mode=False):
             print(f'Current audiobook publication is on hold. Planned file: {value["planned_output"]}')
         if error.get('action'): print(error['action'])
         if (refresh:=value.get('cast_dossier_refresh')) and not error.get('action'):
-            print('Resume to refresh character evidence and finish the book.')
+            print('If interrupted, resume the saved book.')
             print(refresh['resume'])
         if detail:=value.get('speech_review'):
             names=', '.join(detail['first_passages'])
