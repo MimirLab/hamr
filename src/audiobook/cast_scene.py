@@ -81,6 +81,7 @@ INTERPRET = (
 
 def inputs(analysis, biography, quoted):
     """An audible change needs an exact, narrated witness in the right book."""
+    described = set()
     for claim in biography['claims']:
         if (claim['facet'] not in FACETS or claim['scope'] not in SCOPES
                 or claim['basis'] not in ('narrator_assertion','observed_behavior')
@@ -100,7 +101,11 @@ def inputs(analysis, biography, quoted):
             if part:=anchor(analysis,span):
                 witnesses.setdefault(key(part),{**part,'text':span['text'],
                                                 **({'target_turn':action_turn} if action_turn else {})})
+        if claim.get('narrated_action') and witnesses.keys()<=described:
+            continue
         if witnesses:
+            if claim.get('source_observation',{}).get('narrated_action'):
+                described.update(witnesses)
             yield claim,list(sorted(witnesses.values(),key=lambda span:position(analysis,span)))
 
 

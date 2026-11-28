@@ -356,16 +356,36 @@ def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False,
     return [rows[index][0] for index in sorted(chosen)]
 
 
+def source_card(analysis, source, mentions=()):
+    block = analysis.blocks[source['block']]
+    return {'source':source,'chapter':block.locator.get('chapter_id') or block.chapter,
+            'scene':analysis.discovery['block_scenes'][block.id],'speech':[],'mentions':list(mentions)}
+
+
+def described_actions(analysis):
+    """Retain the exact observed action when the interrupted speaker is known."""
+    groups = analysis.discovery.get('narrated_action_groups')
+    if not groups:
+        return {}
+    found = defaultdict(list)
+    for fragment in analysis.discovery['quotation_fragments']:
+        role = fragment['speaker']
+        if role not in analysis.roles or fragment.get('basis') not in DIRECT:
+            continue
+        for parts in groups.get(fragment['id'],()):
+            if any(part['start']<row['end'] and row['start']<part['end']
+                   for part in parts for row in analysis.manual.get(part['block'],())):
+                continue
+            cards = [source_card(analysis,source_part(analysis.blocks,part)) for part in parts]
+            found[role].append([{**row,'id':key(row)[:24]} for row in cards])
+    return found
+
+
 def named_windows(analysis, role, group, descriptions):
     """Retain compact exact descriptions even in a crowded retrieval window."""
     dimensions = {'formation':{'presentation','body','age','age_years'},'voice_and_phases':{'register'},
                   'character':{'presentation','register','body','age','age_years'}}
     chosen = set()
-
-    def card(source, mentions):
-        block = analysis.blocks[source['block']]
-        return {'source':source,'chapter':block.locator.get('chapter_id') or block.chapter,
-                'scene':analysis.discovery['block_scenes'][block.id],'speech':[],'mentions':mentions}
 
     for clue in descriptions:
         if analysis.source_voice_fit>=11 and clue['scope']=='possessive_action':
@@ -377,10 +397,10 @@ def named_windows(analysis, role, group, descriptions):
             continue
         chosen.add((dimension,value))
         source = clue['source']
-        row = card(source,[{'role':role,'start':0,'end':len(source['text'])}])
+        row = source_card(analysis,source,[{'role':role,'start':0,'end':len(source['text'])}])
         fact = {field:clue[field] for field in ('dimension','value','description')}
         if related := clue.get('related_sources'):
-            proof = [card(span,[]) for span in related]
+            proof = [source_card(analysis,span) for span in related]
             fact['support'] = [key(span)[:24] for span in proof]
             for related_row,identifier in zip(proof,fact['support'],strict=True):
                 yield {**related_row,'id':identifier}
@@ -396,6 +416,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
     # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
     named_subjects = role_evidence_revision>=3
+    actions = described_actions(analysis) if role_evidence_revision>=10 else {}
     attached,corpus = scan(analysis, bool(semantic),
                            viewpoint_evidence=named_subjects or bool(semantic and semantic.get('revision',0)>=3),
                            exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4,
@@ -472,7 +493,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     mark['basis'] in NON_FACTUAL_SPEECH or mark['basis']==EXCHANGE_SPEECH
                     for mark in row['speech']) for row in evidence):
                     boundary['source_role_witnesses'] = True
-                packet_binding = [role,group,wanted,prompt,evidence,labels]
+                observed = actions.pop(role,())
+                packet_binding = [role,group,wanted,prompt,evidence,labels,*([observed] if observed else [])]
                 previous = {}
                 if role_evidence_revision>=7 and any(claim_scope_needed(row,role) for row in evidence):
                     previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
@@ -484,4 +506,5 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     previous['check_viewpoint_subject'] = True
                 yield {'id':key([*packet_binding,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
-                       'labels':labels,**boundary,**previous}
+                       'labels':labels,**boundary,**previous,
+                       **({'described_actions':observed} if observed else {})}

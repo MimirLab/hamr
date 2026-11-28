@@ -378,10 +378,11 @@ def test_a_narrated_action_supports_the_resumed_turn_without_inventing_a_habit(t
                     for card,mark in [*action,continuation]]
     durable_proof = [*action_proof,{'evidence':durable['id'],'start':0,'end':len(durable['source']['text'])}]
 
-    claims = {}
+    claims = []
     witnesses = {}
     for scope,facet,statement,proof in (
         ('identity','public_mask','Vera says that she is generally dependent on others’ approval.',action_proof),
+        ('identity','social_formation','Vera has a good-humoured dependence on others’ approval.',action_proof),
         ('event','public_mask','Vera looks around good-humouredly for agreement.',action_proof),
         ('recurring_habit','speech_behavior','Vera habitually speaks in short measured phrases.',durable_proof),
     ):
@@ -389,24 +390,25 @@ def test_a_narrated_action_supports_the_resumed_turn_without_inventing_a_habit(t
                  'basis':'observed_behavior','stance':'asserted','related_role':None,
                  'support':list(dict.fromkeys(part['evidence'] for part in proof))}
         identifier = key(claim)[:24]
-        claims[scope] = {**claim,'id':identifier}
+        claims.append({**claim,'id':identifier})
         witnesses[identifier] = proof
 
-    window = {'evidence':list(evidence),'claims':list(claims.values()),'witnesses':witnesses,
+    wrong,misclassified,_,habit = claims
+    window = {'evidence':list(evidence),'claims':claims,'witnesses':witnesses,
               'verdicts':dict.fromkeys(witnesses,'supported')}
     ledger = {'revision':cast_claims.REVISION,'personas':{},
               'packets':{packet['id']:{'windows':{'proof':window}}}}
     dossier = cast_claims.accepted([packet],ledger)
     role, = dossier
-    assert [row['claim']['id'] for row in dossier[role]['unresolved']]==[claims['identity']['id']]
+    assert [row['claim']['id'] for row in dossier[role]['unresolved']]==[wrong['id'],misclassified['id']]
     assert {row['scope'] for row in dossier[role]['claims'].values()}=={'event','recurring_habit'}
 
     biography = dict(cast_persona.biographies(dossier,ledger))[role]
-    locally, = [row for row in biography['claims'] if row['scope']=='event']
+    locally, = [row for row in biography['claims'] if row.get('source_observation',{}).get('narrated_action')]
     assert locally['narrated_action']
     biography['sections']=[{'topic':'public_mask','text':locally['statement'],'claims':[locally['id']]}]
     actor,_ = cast_actor.project(graph.roles[role],biography)
-    assert list(actor['durable_facts'])==[claims['recurring_habit']['id']]
+    assert list(actor['durable_facts'])==[habit['id']]
     assert not actor['portrayal']
     quoted = {part['block']:[(part['start'],part['end'])]
               for fragment in graph.discovery['quotation_fragments'] for part in fragment['parts']}

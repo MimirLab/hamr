@@ -358,10 +358,7 @@ def witness_supports_actor(claim, proof, evidence, *, source_roles=False):
     if source_roles and any(crosses_unverified_evidence(evidence[part['evidence']],part['start'],part['end'])
                             for part in proof):
         return False
-    scope = claim.get('scope')
-    durable = (scope in ('recurring_habit','narrative_phase') or scope=='identity'
-               and claim.get('facet') in ('public_mask','speech_behavior','wants_and_costs','knowledge'))
-    if durable and action_bound(proof,evidence):
+    if claim.get('scope') in ('identity','recurring_habit','narrative_phase') and action_bound(proof,evidence):
         return False
     exchanges = {mark['speaker'] for part in proof for mark in evidence[part['evidence']]['speech']
                  if mark['basis']==EXCHANGE_SPEECH and mark['start']<part['end'] and part['start']<mark['end']}
@@ -745,6 +742,22 @@ def named_portrayals(packet,dossier):
         dossier['evidence'].update(support)
 
 
+def retain_actions(packet,dossier):
+    for cards in packet.get('described_actions',()):
+        support = {row['id']:row for row in cards}
+        words = ' '.join(' '.join(row['source']['text'].split()) for row in cards).strip('(),. ')
+        role = packet['role']
+        name = packet['labels'][role]
+        claim = {'role':role,'facet':'narrative_change','scope':'event','basis':'observed_behavior',
+                 'stance':'asserted','statement':f'The narrator describes {name} {words}.',
+                 'support':list(support),'related_role':None,'narrated_action':True,
+                 'source_observation':{'narrated_action':True}}
+        identifier = key(claim)[:24]
+        dossier['claims'][identifier] = {**claim,'id':identifier,'witnesses':[
+            {'evidence':row['id'],'start':0,'end':len(row['source']['text'])} for row in cards]}
+        dossier['evidence'].update(support)
+
+
 def accepted(packets, ledger):
     """Replay only judgments whose exact packet, stance and proof still match the source."""
     results = defaultdict(lambda:{'claims':{},'evidence':{},'review':{},'unresolved':[]})
@@ -752,6 +765,7 @@ def accepted(packets, ledger):
         dossier = results[packet['role']]
         linked_portrayals(packet,dossier)
         named_portrayals(packet,dossier)
+        retain_actions(packet,dossier)
         entry = ledger['packets'].get(packet['id'])
         if not entry:
             dossier['unresolved'].append({'packet':packet['id'],'reason':'evidence_changed'})
