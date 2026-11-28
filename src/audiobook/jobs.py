@@ -609,7 +609,8 @@ def publish(store,j,*,record_run_metrics=None):
             edits=master_report.get('take_levels',{}).get('continuity',{}).get('edits',{})
     elif mode=='natural':
         try:
-            input_reading,diagnostics,reused=mastering.analyze(store.path(j)/'mastering-analysis.json',j,takes,receipts)
+            input_reading,diagnostics,reused=mastering.analyze(
+                store.path(j)/'mastering-analysis.json',j,takes,receipts,store=store)
         except Error as exc:
             raise Error(exc.code,exc.message+' Checked narration is retained.',recover) from exc
         edits=diagnostics.get('continuity',{}).get('edits',{})

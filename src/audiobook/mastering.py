@@ -10,6 +10,7 @@ import tempfile
 import numpy as np
 
 from .core import RATE, Error, key, loadjson, run, writejson
+from . import mastering_bursts
 from . import mastering_continuity as continuity
 
 
@@ -211,7 +212,7 @@ def _assess(job, receipts, readings):
     return {'meter': TAKE_METER, 'offset_threshold_db': OFFSET_DB, 'takes': levels, 'findings': findings}
 
 
-def analyze(cache_path, job, takes, receipts):
+def analyze(cache_path, job, takes, receipts, *, store=None):
     try:
         cache = loadjson(cache_path)
     except (OSError, ValueError):
@@ -233,7 +234,7 @@ def analyze(cache_path, job, takes, receipts):
     edits = {}
     source = rendered_pcm
     pcm_input = PCM_INPUT
-    if job.get('mastering_contract', 1) >= 2:
+    if job.get('mastering_contract', 1) >= 2 or job.get('mastering') == 'natural':
         margins = {}
         saved = cache.get('edges') if cache.get('edge_meter') == continuity.EDGE_METER else None
         for (path, _), receipt in zip(takes, receipts, strict=True):
@@ -244,6 +245,20 @@ def analyze(cache_path, job, takes, receipts):
             margins[sha] = margin if continuity.valid_edges(margin, receipt['samples']) else continuity.observe_edges(path, receipt['samples'])
         updated.update(edge_meter=continuity.EDGE_METER, edges=margins)
         edits = continuity.plan(job, receipts, diagnostics['takes'], margins)
+        restoration = mastering_bursts.plan(units, takes, receipts) if job.get('mastering') == 'natural' else {}
+        if restoration and store is not None:
+            old_checks = cache.get('burst_speech_checks')
+            if not isinstance(old_checks, dict):
+                old_checks = {}
+            restoration, checks, used = mastering_bursts.check(
+                store, job, takes, receipts, restoration, old_checks,
+                checkpoint=lambda rows: writejson(cache_path, {**cache, **updated,
+                    'burst_speech_checks': {**old_checks, **rows}}))
+            updated['burst_speech_checks'] = used
+            if checks:
+                diagnostics['burst_speech_checks'] = checks
+        for uid, treatment in restoration.items():
+            edits.setdefault(uid, {})['burst_restoration'] = treatment
         edit_identity = continuity.identity(receipts, units, edits)
         diagnostics['continuity'] = {'recipe': continuity.RECIPE, 'identity': edit_identity, 'edits': edits}
         if edits:

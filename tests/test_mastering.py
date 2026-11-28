@@ -234,3 +234,82 @@ def test_mastering_protects_single_quote_dialogue_without_treating_apostrophes_a
     assert _protected_form({'text': "'Stay here,' she said."})
     assert _protected_form({'text': '‘Stay here,’ she said.'})
     assert not _protected_form({'text': "The fox's tail is long, isn't it?"})
+
+
+def test_default_mastering_restores_local_burst_across_stream_blocks(tmp_path):
+    from audiobook import mastering_bursts, mastering_continuity
+    from audiobook.backend import validate_pcm
+    from audiobook.core import atomic, writejson
+    from audiobook.jobs import clip_key
+    from audiobook.media import verify_audio_decode
+
+    source = tmp_path / 'sentence.txt'
+    source.write_text('Come closer. There is something you ought to hear.')
+    store, job = prepared(tmp_path, source)
+    unit, = job['plan']['utterances']
+    clip = clip_key(unit, job)
+    path = store.root / 'clips' / clip / 'audio.pcm'
+    t = np.arange(2 * RATE) / RATE
+    speech = 3200 * np.sin(2 * np.pi * 380 * t)
+    injected = slice(RATE - 250, RATE + 270)
+    speech[injected] += 12900 * np.sin(2 * np.pi * 10100 * t[injected])
+    original = speech.astype('<i2')
+    raw, receipt = validate_pcm(original.tobytes(), unit['text'])
+    atomic(path, raw)
+    writejson(path.with_name('receipt.json'), {**receipt, 'key': clip})
+
+    exported = cli(store, 'resume', job['id'], '--no-synthesis')
+    assert exported.returncode == 0, exported.stdout + exported.stderr
+    result = json.loads(exported.stdout)
+    assert result['mastering'] == 'natural' and result['metrics']['clips_rendered'] == 0
+    out = Path(result['output'])
+    report = json.loads((out / 'report.json').read_text())
+    companion = json.loads((out / 'companion.json').read_text())
+    edits = report['mastering']['take_levels']['continuity']['edits']
+    edit = {'burst_restoration': edits[unit['id']]['burst_restoration']}
+    restoration = edit['burst_restoration']
+    assert restoration['source_pcm_sha256'] == filehash(path) == receipt['sha256']
+    (first, last), = restoration['regions']
+    assert first < RATE < last
+    finished = np.frombuffer(b''.join(mastering_continuity.render_take(path, edit)), '<f4')
+    assert np.array_equal(finished[:first], original[:first] / 32768)
+    assert np.array_equal(finished[last:], original[last:] / 32768)
+    assert np.max(np.abs(finished[injected])) < np.max(np.abs(original[injected])) / 65536
+    center = slice(RATE - 120, RATE + 120)
+    assert np.sqrt(np.mean((finished[center] - original[center] / 32768) ** 2)) > .20
+    assert companion['segments'][0]['end_sample'] == len(original) == len(finished)
+    assert verify_audio_decode(out / 'book.m4b', companion['samples'])['difference_from_timeline'] == 0
+    authored = {**unit, 'performance': {'event': {'kind': 'laugh'}}}
+    assert mastering_bursts.plan([authored], [(path, 0)], [receipt]) == {}
+
+
+def test_burst_restoration_keeps_original_if_checked_word_changes(tmp_path, monkeypatch):
+    from audiobook import checks_setup, mastering_bursts, qa_cache
+    from audiobook.core import Store
+
+    store = Store(tmp_path / 'state')
+    unit = {'id': 'u1', 'text': "I thought you couldn't last."}
+    job = {'id': 'restoration', 'plan': {'utterances': [unit]}, 'audio_gate': True}
+    raw = tmp_path / 'take.pcm'
+    raw.write_bytes(bytes(RATE * 2))
+    receipt = {'sha256': filehash(raw), 'samples': RATE}
+    treatment = {'recipe': mastering_bursts.RECIPE, 'source_pcm_sha256':receipt['sha256'],
+                 'regions': [[1200, 2400]]}
+    monkeypatch.setattr(checks_setup, 'observer', lambda *args, **kwargs:(None,None,None))
+    monkeypatch.setattr(qa_cache, 'observer_identity', lambda *args:{'model_sha256':'test'})
+    baseline = {'text':"I thought you couldn't last.", 'timing_kind':'unavailable'}
+    monkeypatch.setattr(qa_cache, 'read_observation', lambda *args:baseline)
+    calls = []
+
+    def recognize(python, model, requests):
+        calls.extend(request['utterance'] for request in requests)
+        return [{'text':"I thought you couldn't laugh.", 'timing_kind':'unavailable'}]
+
+    monkeypatch.setattr(qa_cache, 'recognize', recognize)
+    restored, decisions, cache = mastering_bursts.check(
+        store, job, [(raw, 0)], [receipt], {'u1':treatment}, {})
+    assert restored == {} and decisions == {'u1':'new_word_discrepancy'}
+    assert filehash(raw) == receipt['sha256']
+    repeated = mastering_bursts.check(store, job, [(raw, 0)], [receipt], {'u1':treatment}, cache)
+    assert repeated == (restored, decisions, cache)
+    assert calls == ['u1-restored']

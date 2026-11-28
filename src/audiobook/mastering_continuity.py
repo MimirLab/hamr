@@ -4,6 +4,7 @@ from statistics import median
 
 import numpy as np
 
+from . import mastering_bursts
 from .core import RATE, key
 from .performance import QUOTATION
 
@@ -129,32 +130,39 @@ def identity(receipts, units, edits):
                           for u, r in zip(units, receipts, strict=True)]})
 
 
+def render_take(path, edit):
+    gain = 10 ** (edit.get('gain_db', 0) / 20) / 32768
+    first = edit.get('fade_in_samples', 0)
+    last = edit.get('fade_out_samples', 0)
+    restoration = edit.get('burst_restoration', {}).get('regions', ())
+    with path.open('rb') as stream:
+        size = remaining = path.stat().st_size // 2
+        while remaining:
+            chunk = stream.read(min(remaining, RATE) * 2)
+            samples = np.frombuffer(chunk, dtype='<i2').astype('<f4')
+            if samples.size == 0:
+                raise OSError(f'Unexpected EOF in accepted take: {path}')
+            if restoration:
+                mastering_bursts.apply(stream, samples, size - remaining, restoration)
+            samples *= gain
+            if first:
+                samples[:first] *= np.linspace(0, 1, first)
+                first = 0
+            remaining -= samples.size
+            if last and remaining < last:
+                # The final block can be shorter than the fade. Start in
+                # the preceding block when necessary and finish at EOF.
+                fade = np.linspace(1, 0, last)
+                edge = min(last - remaining, samples.size)
+                samples[-edge:] *= fade[last - remaining - edge:last - remaining]
+            yield samples.tobytes()
+
+
 def render(takes, units, edits):
     """Apply the plan in floating point so per-take gain never clips intermediate PCM."""
     for (path, pause), unit in zip(takes, units, strict=True):
         edit = edits.get(unit['id'], {})
-        gain = 10 ** (edit.get('gain_db', 0) / 20) / 32768
-        first = edit.get('fade_in_samples', 0)
-        last = edit.get('fade_out_samples', 0)
-        with path.open('rb') as stream:
-            remaining = path.stat().st_size // 2
-            while remaining:
-                chunk = stream.read(min(remaining, RATE) * 2)
-                samples = np.frombuffer(chunk, dtype='<i2').astype('<f4')
-                if samples.size == 0:
-                    raise OSError(f'Unexpected EOF in accepted take: {path}')
-                samples *= gain
-                if first:
-                    samples[:first] *= np.linspace(0, 1, first)
-                    first = 0
-                remaining -= samples.size
-                if last and remaining < last:
-                    # The final block can be shorter than the fade. Start in
-                    # the preceding block when necessary and finish at EOF.
-                    fade = np.linspace(1, 0, last)
-                    edge = min(last - remaining, samples.size)
-                    samples[-edge:] *= fade[last - remaining - edge:last - remaining]
-                yield samples.tobytes()
+        yield from render_take(path, edit)
         pause = edit.get('pause_samples', pause)
         while pause:
             size = min(pause, RATE)
