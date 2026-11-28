@@ -62,6 +62,18 @@ def test_known_orthographic_compounds_do_not_permit_arbitrary_merges():
     assert c('nowhere')!=c('now here')
 
 
+def test_spaced_everybody_keeps_recorded_insertions_and_omissions_visible():
+    from audiobook.speech_compare import residual_edits
+
+    expected = "(looking round with the most good-humoured dependence on every body's assent)"
+    heard = 'Looking round with the most good-humoured dependence on everybody’s assent.'
+    assert c('Every body was quiet.') == c('Everybody was quiet.')
+    assert c(expected) == c(heard)
+    edits = residual_edits(c(expected), c(heard + ' He.'))
+    assert [(row['operation'],row['observed']) for row in edits] == [('insert',['he'])]
+    assert c(expected) != c(heard.replace('everybody’s','every'))
+
+
 def test_pence_compounds_preserve_the_price_and_unit_for_both_observers():
     from audiobook.pipeline import corroborated, critical
 

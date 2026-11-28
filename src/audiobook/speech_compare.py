@@ -14,7 +14,7 @@ from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 
-POLICY='bounded-english-composed-scale-typed-v60'
+POLICY='bounded-english-composed-scale-typed-v61'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -42,7 +42,8 @@ COMPOUND_SPELLINGS={'dustbowl':('dust','bowl'),'mathml':('math','ml'),'dtbook':(
                     'wordstar':('word','star'),'touchtypable':('touch','typable'),
                     'filename':('file','name'),'dockhand':('dock','hand'),
                     'dockhands':('dock','hands'),'stonemason':('stone','mason'),
-                    'stonemasons':('stone','masons')}
+                    'stonemasons':('stone','masons'),
+                    'everybody':('every','body'),"everybody's":('every',"body's")}
 ORDINALS={word:i for i,word in enumerate(['zeroth','first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth','thirteenth','fourteenth','fifteenth','sixteenth','seventeenth','eighteenth','nineteenth','twentieth'])}
 ORDINALS.update(thirtieth=30,fortieth=40,fiftieth=50,sixtieth=60,seventieth=70,eightieth=80,ninetieth=90)
 SCALES={'thousand':1000,'million':10**6,'billion':10**9}
