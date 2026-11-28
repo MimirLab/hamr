@@ -923,6 +923,23 @@ def test_neuter_reply_can_keep_a_properly_named_actor(lines):
     assert reply['turn']==tail['turn']
 
 
+@pytest.mark.parametrize('join_reply',[False,True])
+def test_neuter_reply_survives_ocr_combining_complete_source_lines(join_reply):
+    lead = ('“I know the way,” said the owl.\n'
+            'The owl sat up and shook the dust out of its fur.\n'
+            '“How’s your eye today?” said Rob.')
+    answer = '“Nothing to boast of,” said it; “it is much better. Thank you for asking.”'
+    sources = [lead+'\n'+answer] if join_reply else [lead,answer]
+    doc = Document('The crossing','pdf','source',[Block(str(i),part,{}) for i,part in enumerate(sources)])
+    result = plan(doc,{'full_cast':True})
+    owl,rob,reply,tail = result['full_cast']['quotation_fragments']
+    assert owl['speaker'] and owl['speaker']==reply['speaker']==tail['speaker']!=rob['speaker']
+    evidence = reply['attribution_witness']['parts'][0]
+    assert evidence['block']=='0'
+    assert sources[0][evidence['start']:evidence['end']]=='The owl sat up and shook the dust out of its fur.\n'
+    assert reply['turn']==tail['turn']
+
+
 @pytest.mark.parametrize(('action_indent','reply_indent','expected'),[
     (40,40,(True,True)),
     (72,40,(False,False)),

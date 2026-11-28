@@ -55,7 +55,7 @@ NEUTER_SUBJECT_CHANGE = re.compile(
     r'\b(?:while|as|when|before|after|but)\b|\band\s+(?:(?:now|then)\s+)?'
     r'(?:he|she|they|we|I|the|a|an|someone|somebody|another|[A-Z][a-z]+)\b')
 NEUTER_BODY_BEAT = re.compile(
-    rf'\s*(?P<subject>{NEUTER_ACTOR})\s+'
+    rf'(?:^|(?<=[.!?]))\s*(?P<subject>{NEUTER_ACTOR})\s+'
     r'(?:sat|stood|got|turned|looked)\s+(?:up|down|round|around|back)\s+and\s+'
     r'(?:shook|brushed|wiped|rubbed)(?:\s+(?:the|some|an?)\s+[a-z-]+'
     r'(?:\s+[a-z-]+){0,3}\s+(?:off|out\s+of|from))?\s+its\s+'
@@ -209,7 +209,7 @@ def acknowledged_neuter_replies(text, quotes, locations, roles, reports, block_o
     """Resolve a neuter answer that explicitly acknowledges the preceding question."""
     names = {label.casefold():role for label,role in named_roles(roles,quotes[0]['fragment']['scene']).items()}
     positions = {block.id:i for i,(block,_,_) in enumerate(locations)}
-    for call,reply,continuation in zip(quotes,quotes[1:],quotes[2:]):
+    for index,(call,reply,continuation) in enumerate(zip(quotes,quotes[1:],quotes[2:])):
         question,answer,tail = (row['fragment'] for row in (call,reply,continuation))
         before,after = reports.get(question['id']),reports.get(answer['id'])
         if (question.get('basis')!='explicit_reporting_clause' or not before or before.get('voice_source')
@@ -219,14 +219,14 @@ def acknowledged_neuter_replies(text, quotes, locations, roles, reports, block_o
                        or row.get('narrative_use') or row.get('spoken_form') for row in (question,answer,tail))):
             continue
         i = positions[question['parts'][0]['block']]
-        if not 0<i<len(locations)-1 or answer['parts'][0]['block']!=tail['parts'][0]['block']:
+        j = positions[answer['parts'][0]['block']]
+        if j not in (i,i+1) or answer['parts'][0]['block']!=tail['parts'][0]['block']:
             continue
-        beat,first,last = locations[i-1]
-        caller,_,call_end = locations[i]
-        response,_,_ = locations[i+1]
+        caller,call_start,call_end = locations[i]
+        response,response_start,_ = locations[j]
         stop = after['reporting_end']
-        if (answer['parts'][0]['block']!=response.id or block_order[beat.id]+1!=block_order[caller.id]
-                or block_order[caller.id]+1!=block_order[response.id]
+        call_end = min(call_end,reply['start'])
+        if (block_order[response.id]-block_order[caller.id]!=j-i
                 or not call['end']<=before['reporting_start']<before['reporting_end']<=call_end
                 or text[before['reporting_end']:call_end].strip()
                 or not reply['end']<=after['reporting_start']<stop<=continuation['start']
@@ -235,13 +235,19 @@ def acknowledged_neuter_replies(text, quotes, locations, roles, reports, block_o
                 or not PERSONAL_WELLBEING.fullmatch(text,call['start']+1,call['end']-1)
                 or not THANKS_FOR_ASKING.search(text,continuation['start']+1,continuation['end']-1)):
             continue
-        action = NEUTER_BODY_BEAT.fullmatch(text,first,last)
+        beat,beat_start,last = caller,call_start,call['start']
+        if not text[beat_start:last].strip():
+            if not i or block_order[locations[i-1][0].id]+1!=block_order[caller.id]:
+                continue
+            beat,beat_start,last = locations[i-1]
+        first = max(beat_start,quotes[index-1]['end']) if index else beat_start
+        action = NEUTER_BODY_BEAT.search(text[first:last])
         owner = names.get(' '.join(action['subject'].casefold().split())) if action else None
         if not owner or owner==question['speaker'] or answer['speaker'] not in (None,owner):
             continue
-        spans = [(beat,first,first,last),
-                 (caller,locations[i][1],call['start'],before['reporting_end']),
-                 (response,locations[i+1][1],continuation['start'],continuation['end'])]
+        spans = [(beat,beat_start,first+action.start('subject'),last),
+                 (caller,call_start,call['start'],before['reporting_end']),
+                 (response,response_start,continuation['start'],continuation['end'])]
         yield answer,owner,[{'block':block.id,'start':start-offset,'end':end-offset,
                              'visible_sha256':digest(text[start:end].encode())}
                             for block,offset,start,end in spans]
