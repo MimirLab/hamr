@@ -576,6 +576,85 @@ def test_coordinated_voice_manner_keeps_the_grammatical_speaker(tag,owner):
     assert all(u['cast']['speaker']=='narrator' for u in book['utterances'][1:])
 
 
+@pytest.mark.parametrize(('opening','following','role'),[
+    ('“Boh!” cried the voice of John Reed; then he paused: he found the room empty.',
+     '“Where is she!” he continued. “Lizzy! Georgy!”','John Reed'),
+    ('“I am sure,” said Mrs. Cosham, rather tartly.',
+     '“My sister,” she continued, “has a different story, so far--”','Mrs. Cosham'),
+    ('“Try,” said Mr. Bruff, after a moment’s consideration.',
+     '“You may find him,” he continued, rising, “before it gets dark.”','Mr. Bruff'),
+    ('“Open it,” said the deep and rather sarcastic voice of Mr. Rochester, proceeding from the chair.',
+     '“And mind,” he continued, “pay attention to the label.”','Mr. Rochester'),
+])
+def test_resumed_report_keeps_same_speaker_and_source_witness(opening,following,role):
+    across = 'then he paused' in opening
+    blocks = ([Block('opening',opening,{}),Block('return',following,{})] if across
+              else [Block('exchange',opening+' '+following,{})])
+    doc = Document('The visit','text','edition',blocks)
+    previous,current = (plan(doc,{'full_cast':True},rule_revision=rules)
+                        for rules in ('faithful-122','faithful-123'))
+    before,after = (book['full_cast']['quotation_fragments'] for book in (previous,current))
+    assert [r['parts'] for r in before]==[r['parts'] for r in after]
+    assert ' '.join(u['text'] for u in previous['utterances'])==' '.join(u['text'] for u in current['utterances'])
+    labels = {r['id']:r['label'] for r in current['full_cast']['roles']}
+    assert all(labels[part['speaker']]==role for part in after)
+    assert after[1]['turn']==after[2]['turn']!=after[0]['turn']
+    evidence = after[1]['attribution_witness']['parts']
+    print_by_block = {block.id:block.source for block in blocks}
+    witness = [print_by_block[p['block']][p['start']:p['end']] for p in evidence]
+    assert witness[-1].rstrip().casefold().endswith('continued'+('.' if across else ','))
+    assert role in witness[1]
+    if 'rising' in following:
+        assert any('rising' in row['text'] and row['cast']['speaker']=='narrator'
+                   for row in current['utterances'])
+
+
+@pytest.mark.parametrize(('opening','gap','tag','blocks'),[
+    ('“Go on,” Katharine observed,',' as he paused.','he continued.',True),
+    ('“Wait, John Reed,” said Ben;',' then he paused.','he continued.',True),
+    ('“Try,” said Mr. Bruff.',' Mrs. Elton nodded.','he continued.',True),
+    ('“Try,” said Mr. Bruff,',' after a moment’s consideration.','she continued.',False),
+    ('“Wait,” said Ben;',' then he paused: she looked at the door.','he continued.',True),
+    ('“Do you know?” asked Ben;',' then he paused.','he continued.',True),
+    ('“Really, do ye?” said Gabriel,',' gravely.','she continued, with reckless frankness;',False),
+])
+def test_resumed_report_leaves_role_changes_for_separate_source_evidence(opening,gap,tag,blocks):
+    first = opening+gap
+    words = '“No.”' if opening.startswith('“Do you know?') else '“I have decided.”'
+    final = f'{words} {tag}'
+    document = Document('The visit','text','edition',[
+        *([Block('first',first,{}),Block('second',final,{})] if blocks
+          else [Block('passage',first+' '+final,{})]),
+        Block('third','“Now,” said John Reed.',{}),
+    ])
+    before,after = (plan(document,{'full_cast':True},rule_revision=rules)['full_cast']['quotation_fragments']
+                    for rules in ('faithful-122','faithful-123'))
+    assert [p['speaker'] for p in after]==[p['speaker'] for p in before]
+
+
+@pytest.mark.parametrize(('x','expected'),[(44,True),(70,False)])
+def test_resumed_report_preserves_speech_across_native_pdf_lines(tmp_path,x,expected):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'departing.pdf'
+    pdf = Canvas(str(path),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(44,720,'“I am not surprised,” said Leslie, musingly.')
+    pdf.drawString(x,701,'“Well, I suppose,” he continued, after a pause, “there is no')
+    pdf.drawString(x,682,'use in speculating now. The hour is late.”')
+    pdf.save()
+    doc = inspect_source(path)
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-122')
+    new = plan(doc,{'full_cast':True})
+    assert ' '.join(u['text'] for u in new['utterances'])==' '.join(u['text'] for u in old['utterances'])
+    opening,first,last = new['full_cast']['quotation_fragments']
+    assert first['speaker']==last['speaker']==(opening['speaker'] if expected else None)
+    if expected:
+        assert first['turn']==last['turn']
+        assert any('after a pause' in u['text'] and u['cast']['speaker']=='narrator'
+                   for u in new['utterances'])
+
+
 @pytest.mark.parametrize('source,owners',[
     ('“What a racket!” The kettle hissed. “It is ready,” Mira said.', [None,'Mira']),
     ('“The window.” Mira hissed, “Stay low.”', [None,'Mira']),

@@ -26,6 +26,16 @@ REPORT_MODIFIER = re.compile(
     r"relieved|startled|surprised|thoughtful|worried|frowning|smiling|shivering|trembling|"
     r"(?:leaning|settling|sitting|standing)\s+(?:near|beside|by|against)\s+(?:a|the)\s+"
     r"[a-z-]+(?:\s+[a-z-]+){0,2})\.\s*")
+CONTINUATION_MANNER = re.compile(
+    r"\s*(?:(?:(?:rather|quite|very|still|more|most|less)\s+)?[a-z-]+ly"
+    r"|after\s+a\s+(?:(?:moment|instant)['’]s|brief|short)\s+consideration"
+    r"|in\s+(?:a|an|his|her)\s+(?:[a-z-]+\s+){0,4}(?:tone|tones|voice)"
+    r"(?:\s+of\s+(?:[a-z-]+\s+){0,2}[a-z-]+)?)\s*\.\s*")
+CONTINUATION_VOICE_LOCATION = re.compile(
+    r'\s*(?:coming|proceeding|issuing)\s+from\s+(?:the|a|an)\s+[^,.!?;:]{1,160}\.\s*')
+CONTINUATION_PAUSE = re.compile(
+    r'\s*then\s+(?P<subject>he|she|they)\s+paused'
+    r'(?:\s*:\s*(?P=subject)\s+(?:found|noticed|saw)\s+[^,.!?;:]{1,110})?\.\s*')
 PERSONAL_APPOSITION = re.compile(r'\s*(?:my|our)\s+[a-z-]+(?:\s+[a-z-]+){0,3}\.\s+')
 POSSESSIVE_DESCRIPTION = re.compile(
     r'\s*(?:(?:Sweat|Tears|Blood)\s+[a-z\s-]+?\s+)?'
@@ -275,6 +285,84 @@ def continued_speech_subject(prose, sentences, names, pronoun):
                 and NARRATED_TURN.fullmatch(prose,mention.end(),end)):
             return mention,start
     return None
+
+
+def protected_ownership(block, part):
+    return block.locator.get('speech_owner') or any(
+        span['kind'] in ('hidden','speech_owner') and span['source_start']<part['end']
+        and part['start']<span['source_end'] for span in block.locator.get('inline_semantics',()))
+
+
+def resumed_report_subjects(text, quotes, locations, roles, reports, block_order):
+    """Link a continuation through prose that retains the independently named subject."""
+    from .dialogue_identity import person_name
+
+    if len(quotes)<2:
+        return
+    names = named_roles(roles,quotes[0]['fragment']['scene'])
+    offsets = [start for _,start,_ in locations]
+    by_block = {block.id:(block,start) for block,start,_ in locations}
+
+    def addressee(line):
+        return vocative(line.rstrip().removesuffix(','),names) or addressed_role(line,names)
+
+    for left,right in pairwise(quotes):
+        anchor,fragment = left['fragment'],right['fragment']
+        owner = anchor['speaker']
+        before,after = reports.get(anchor['id']),reports.get(fragment['id'])
+        if (owner not in roles or anchor.get('basis')!='explicit_reporting_clause'
+                or not before or not after or fragment['speaker'] or fragment.get('narrative_use')
+                or after['verb'] not in ('continued','resumed')
+                or after['actor'].casefold() not in ('he','she','they')
+                or any(row.get('spoken_form') or row.get('mixed_delimiters') or row.get('continued')
+                       for row in (anchor,fragment))
+                or not person_name(before['actor']) or before.get('kinship_report')
+                or not left['end']<=before['reporting_start']<before['reporting_end']<=right['start']
+                or after['reporting_start']<right['end']
+                or not re.fullmatch(r'[\s,]*',text[right['end']:after['reporting_start']])):
+            continue
+        pronoun = after['actor'].casefold()
+        first,last = before['reporting_start'],right['start']
+        stop = before['reporting_end']
+        gap = text[stop:last]
+        if len(gap)>240 or not gap.strip() or not compatible(roles[owner],pronoun):
+            continue
+        prior = text[left['start']+1:left['end']-1]
+        line = text[last+1:right['end']-1]
+        if (SELF_NAME.search(line) or addressee(line)==owner or prior.rstrip().endswith('?')
+                or REPORTING_HANDOFF.search(gap) or HANDOFF.search(gap)):
+            continue
+        index = bisect_left(offsets,first+1)-1
+        end = bisect_left(offsets,last+1)
+        between = locations[index:end]
+        if any(block_order[a.id]+1!=block_order[b.id] for (a,_,_),(b,_,_) in pairwise(between)):
+            continue
+        paragraph_breaks = sum(not adjacent_native_lines(a,b) for (a,_,_),(b,_,_) in pairwise(between))
+        punctuation = text[stop-1]
+        if punctuation==';':
+            pause = CONTINUATION_PAUSE.fullmatch(gap)
+            if (not pause or pause['subject']!=pronoun or paragraph_breaks>1
+                    or addressee(prior) or OTHER_SUBJECT.search(gap)
+                    or any(word.casefold()!=pronoun for word in ANOTHER_PERSON.findall(gap))):
+                continue
+        elif (punctuation!=',' or paragraph_breaks
+              or not (CONTINUATION_MANNER.fullmatch(gap)
+                      or before.get('voice_source') and CONTINUATION_VOICE_LOCATION.fullmatch(gap)
+                      and not ANOTHER_PERSON.search(gap) and not OTHER_SUBJECT.search(gap))):
+            continue
+        parts = []
+        for part in anchor['parts']:
+            _,base = by_block[part['block']]
+            reading = text[base+part['start']:base+part['end']]
+            parts.append({**part,'visible_sha256':digest(reading.encode())})
+        for block,start,stop in between:
+            a,b = max(start,first),min(stop,last)
+            if a<b:
+                parts.append({'block':block.id,'start':a-start,'end':b-start,
+                              'visible_sha256':digest(text[a:b].encode())})
+        checked = (*parts,*fragment['parts'],*after['reporting_parts'])
+        if not any(protected_ownership(by_block[part['block']][0],part) for part in checked):
+            yield fragment,owner,parts
 
 
 def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,

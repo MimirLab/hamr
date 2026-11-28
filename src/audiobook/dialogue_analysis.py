@@ -34,6 +34,8 @@ REPORTING_GESTURE = re.compile(
     r'\s+(?:fingering|stroking|twirling|smoothing|touching)\s+(?:the|his|her|their)\s+'
     r'(?:(?:little|long|short|black|white|gr[ae]y|brown|curled)\s+){0,3}'
     r'(?:mo?ustache|beard|chin|whiskers)\.\s*')
+RESUMED_REPORT_ASIDE = re.compile(
+    r"\s*(?:rising|standing|sitting|smiling|nodding|sighing|after\s+a\s+(?:brief\s+)?pause),\s*")
 FIRST_PERSON_WORD = re.compile(r'\bI\b')
 SPEECH_SOUND_ASIDE = re.compile(
     r'\s*(?:every|each)\s+(?:word|syllable)\s+(?:was\s+)?(?:a|an)\s+'
@@ -592,15 +594,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
 
 
 def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False,
-                           gestural_continuations=False, neuter_native_order=None, viewpoint_asides=False):
+                           gestural_continuations=False, native_order=None, viewpoint_asides=False,
+                           resumed_asides=False):
     """Fill an unowned final quote after a same-paragraph postposed report."""
-    from .dialogue_context import HANDOFF, REPORTING_HANDOFF, continues_native_paragraph
-
-    def protected(part):
-        locator = blocks[part['block']].locator
-        return locator.get('speech_owner') or any(
-            row['kind'] in ('hidden','speech_owner') and row['source_start']<part['end']
-            and part['start']<row['source_end'] for row in locator.get('inline_semantics',()))
+    from .dialogue_context import HANDOFF, REPORTING_HANDOFF, continues_native_paragraph, protected_ownership
+    from .pdf_layout import adjacent_native_lines
 
     for _,text,context,_ in scenes:
         for index,(left,right) in enumerate(pairwise(context)):
@@ -614,17 +612,26 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     or second['speaker'] is not None
                     or not report or report.get('voice_source') or report.get('kinship_report')
                     or second.get('narrative_use') or 'spoken_form' in second
-                    or any(f['continued'] or f['mixed_delimiters'] for f in (first,second))
-                    or len(first['parts'])!=1
-                    or first['parts'][0]['block']!=second['parts'][0]['block']):
+                    or any(f['continued'] or f['mixed_delimiters'] for f in (first,second))):
                 continue
-            if len(second['parts'])!=1:
-                if not (neuter_native_order and narrated and report['actor'].casefold()=='it'):
+            resumed = resumed_asides and narrated and report['verb'] in ('continued','resumed')
+            native_resume = False
+            if resumed and native_order:
+                line_ids = dict.fromkeys(p['block'] for p in (
+                    *first['parts'],*report['reporting_parts'],*second['parts']))
+                lines = [blocks[block] for block in line_ids]
+                native_resume = len(lines)>1 and all(native_order[a.id]+1==native_order[b.id]
+                    and adjacent_native_lines(a,b) for a,b in pairwise(lines))
+            if not native_resume:
+                if len(first['parts'])!=1 or first['parts'][0]['block']!=second['parts'][0]['block']:
                     continue
-                lines = [blocks[part['block']] for part in second['parts']]
-                if any(neuter_native_order[a.id]+1!=neuter_native_order[b.id]
-                       or not continues_native_paragraph(a,b) for a,b in pairwise(lines)):
-                    continue
+                if len(second['parts'])!=1:
+                    if not (native_order and narrated and report['actor'].casefold()=='it'):
+                        continue
+                    lines = [blocks[part['block']] for part in second['parts']]
+                    if any(native_order[a.id]+1!=native_order[b.id]
+                           or not continues_native_paragraph(a,b) for a,b in pairwise(lines)):
+                        continue
             if following and (not narrated or following['scene_mention']!=report['scene_mention']):
                 continue
             stop = report['reporting_end']
@@ -634,6 +641,8 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             tail = text[right['end']:later].split('\n\n',1)[0].strip()
             punctuation = text[stop-1]
             gap = text[stop:right['start']]
+            resumed = resumed and punctuation==','
+            resumed_aside = resumed and RESUMED_REPORT_ASIDE.fullmatch(gap)
             gesture = (gestural_continuations and not following and punctuation==','
                        and FIRST_PERSON_WORD.search(text[left['start']+1:left['end']-1])
                        and FIRST_PERSON_WORD.match(words) and REPORTING_GESTURE.fullmatch(gap))
@@ -646,15 +655,17 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     aside = not (ASIDE_OTHER_ACTOR.search(action) or ASIDE_TURN_CUE.search(action)
                                  or HANDOFF.search(action) or REPORTING_HANDOFF.search(action))
             if (not left['end']<=report['reporting_start']<stop<=right['start']
-                    or '\n\n' in bridge or not (gesture or aside) and gap.strip()
+                    or '\n\n' in bridge and not native_resume
+                    or not (gesture or aside or resumed_aside) and gap.strip()
                     or text[left['start']]!=text[right['start']]
-                    or not words or words[-1] not in '.!?'
+                    or not words or (words[-1] not in '.!?' and not (
+                        resumed and words.endswith(('—','–','--','…'))))
                     or not (gesture or (aside or punctuation=='.') and words[0].isupper()
                             or narrated and punctuation==',' and words[0].islower()
                             or semicolon_continuations and punctuation==';' and words[0].islower())
                     or tail not in ('','.','!','?')):
                 continue
-            if any(protected(part) for part in second['parts']):
+            if any(protected_ownership(blocks[part['block']],part) for part in second['parts']):
                 continue
             yield second,first,report
 
@@ -670,7 +681,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
              shared_speech=False, source_bound_roles=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import (acknowledged_neuter_replies, acknowledged_replies, continues_native_paragraph,
-                                   interrupted_reporting_subjects, narrated_reporting_subjects, policy, resolve_scene)
+                                   interrupted_reporting_subjects, narrated_reporting_subjects, policy, resolve_scene,
+                                   resumed_report_subjects)
     from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
                                     narrated_family_members, normalize_name, printed_self_names,
                                     self_introductions, viewpoints)
@@ -1126,6 +1138,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if identity_revision>=57:
                 subjects = chain(subjects,acknowledged_neuter_replies(
                     text,context,locations,context_roles,context_reports,block_order))
+            if identity_revision>=66:
+                subjects = chain(subjects,resumed_report_subjects(
+                    text,context,locations,context_roles,context_reports,block_order))
             for fragment,owner,evidence in subjects:
                 turn = fragment['id']
                 observed = context_reports[turn]
@@ -1284,8 +1299,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for fragment,anchor,report in reported_continuations(
             scenes,reports,blocks,antecedents,semicolon_continuations=identity_revision>=51,
             gestural_continuations=identity_revision>=53,
-            neuter_native_order=block_order if identity_revision>=57 else None,
+            native_order=block_order if identity_revision>=57 else None,
             viewpoint_asides=identity_revision>=59,
+            resumed_asides=identity_revision>=66,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if 'viewpoint' in anchor:
