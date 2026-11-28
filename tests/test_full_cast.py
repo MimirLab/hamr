@@ -2566,6 +2566,22 @@ def test_first_person_dialogue_uses_its_section_name_while_prose_stays_with_narr
     assert any(u['text']=='“Keep close,”' and u['cast']['delivery']=='whisper' for u in plan_result['utterances'])
 
 
+@pytest.mark.parametrize('policy',[{}, {'full_cast':{}}])
+def test_printed_viewpoint_heading_is_read_separately_from_first_person_prose(tmp_path,policy):
+    source = tmp_path/'lantern.txt'
+    source.write_text('The sun had gone down.\n\nChapter One · Rose\n\n'
+                      'I set the lantern on the step.\n\n“I’ll be here,” I said.',encoding='utf-8')
+    document = inspect_source(source)
+    previous = plan(document,policy,rule_revision='faithful-116')['utterances']
+    current = plan(document,policy)['utterances']
+    assert any('Rose I set' in row['text'] for row in previous)
+    header = next(row for row in current if row['text']=='Chapter One · Rose')
+    assert current[current.index(header)+1]['text'].startswith('I set the lantern on the step.')
+    assert header['sources']==[document.blocks[1].id]
+    assert header['pause_samples']==14400
+    assert ' '.join(row['text'] for row in previous)==' '.join(row['text'] for row in current)
+
+
 @pytest.mark.parametrize(('report','last','owners'),[
     ('I boomed, every syllable a note of triumph.', '“Keep the light.”', ('Leena','Leena')),
     ('I admitted. I’d taken a careless turn at the gate.', '“Where do I go?”', ('Leena','Leena')),
@@ -2630,6 +2646,39 @@ def test_unnamed_first_person_tags_can_anchor_a_named_reply(tmp_path):
     assert [roles.get(row['speaker']) for row in fragments]==['Nell',None,'Nell',None]
     assert not current['viewpoints']
     assert [row['parts'] for row in fragments]==[row['parts'] for row in previous['quotation_fragments']]
+
+
+@pytest.mark.parametrize(('source','target'),[
+    ('“Your plan is neat,” said Nell; “but I would wait by the door.”\n\n'
+     '“How would that help us?”\n\n“We could listen in the hall,” said I.',2),
+    ('“I have reached the fort,” said Nell.\n\n“I can guide you into town.”\n\n'
+     '“Then please lead us,” I said.\n\n“We will all walk together.”\n\n'
+     '“I will get my bag,” I replied.',3),
+])
+def test_unnamed_narrator_does_not_supply_a_missing_named_turn(tmp_path,source,target):
+    path = tmp_path/'arrival.txt'
+    path.write_text(source,encoding='utf-8')
+    document = inspect_source(path)
+    previous = plan(document,{'full_cast':{}},rule_revision='faithful-116')['full_cast']
+    current = plan(document,{'full_cast':{}})['full_cast']
+    old,new = previous['quotation_fragments'],current['quotation_fragments']
+    labels = {row['id']:row['label'] for row in previous['roles']}
+    assert labels[old[target]['speaker']]=='Nell'
+    assert new[target]['speaker'] is None
+    assert [row['parts'] for row in old]==[row['parts'] for row in new]
+
+
+def test_fronted_object_stays_in_the_report_instead_of_the_actor_name(tmp_path):
+    path = tmp_path/'decline.txt'
+    path.write_text('“To please their relatives, you suppose!” This he said with intense scorn.',encoding='utf-8')
+    document = inspect_source(path)
+    previous = plan(document,{'full_cast':{}},rule_revision='faithful-116')['full_cast']
+    result = plan(document,{'full_cast':{}})
+    current = result['full_cast']
+    assert any(row['label']=='This he' for row in previous['roles'])
+    assert {row['label'] for row in current['roles']}=={'Narrator'}
+    assert current['quotation_fragments'][0]['parts']==previous['quotation_fragments'][0]['parts']
+    assert ' '.join(row['text'] for row in result['utterances'])==document.blocks[0].source
 
 
 def test_first_person_vocatives_require_independent_evidence_and_never_recast_prose(tmp_path):

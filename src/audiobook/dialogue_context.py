@@ -552,7 +552,7 @@ def continues_native_paragraph(left, right):
 def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=False,
                   action_context=False, description_roles=None, report_modifiers=False,
                   trace_alternation=False, count_report_continuations=False, protect_titles=False,
-                  anonymous_viewpoint=False):
+                  anonymous_viewpoint=False, corroborate_anonymous=False, semicolon_continuations=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -618,7 +618,8 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                 and SHORT_REPLY.fullmatch(interior)):
             return False
         between = (text[stop-1:stop]+gap).strip()
-        return between=='.' or between==',' and interior[:1].islower()
+        joined = between==',' or semicolon_continuations and between==';'
+        return between=='.' or joined and interior[:1].islower()
 
     def same_report_paragraph(left, right, report):
         return report.get('wrapped_reporting_manner') or '\n\n' not in text[left['end']:right['start']]
@@ -718,7 +719,11 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         if not observed and row['bare']:
             pair = {speaker for _,speaker,_ in neighbors}
             anonymous_pair = False
-            if anonymous_viewpoint and len(pair)==1:
+            # An unnamed narrator only corroborates a close, independently
+            # reported turn by the candidate. Distant reports can belong to
+            # another participant in a larger conversation.
+            if (anonymous_viewpoint and len(pair)==1
+                    and (not corroborate_anonymous or any(distance==2 for _,_,distance in neighbors))):
                 # A printed first-person tag can establish the other side of a
                 # local exchange even when the narrator's name is unknown.
                 for near in (index-1,index+1):

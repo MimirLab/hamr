@@ -21,6 +21,7 @@ COMPARATIVE_REPORTING_MANNER = re.compile(
     r'\s*,\s+(?:(?:still|even|much|rather)\s+)?(?:more|less)\s+[a-z]+ly\.\s*')
 PARAGRAPH_SEPARATOR = re.compile(r'(?:\r?\n){2}')
 REPORTING_CONNECTIVE = re.compile(r'(?:And|But|Now|Presently|Then)[ \t]+')
+FRONTED_REPORT_SUBJECT = re.compile(r'(?:this|that)[ \t]+(?P<subject>he|she|they|i|we)',re.I)
 REPORTING_NAME_END = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 CONTINUATION_ARTIFACT = re.compile(r'\b(?:chant|song|voice|message|recitation|refrain|letter|speech|story)$',re.I)
 TEMPORARY_NAME_MODIFIER = re.compile(r'(?i:the now)\s+[a-z-]+\s+')
@@ -320,7 +321,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_relatives=False, interjection_reports=False, complete_reporting=False,
                     reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False,
                     comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False,
-                    attached_speech_verbs=False):
+                    attached_speech_verbs=False, fronted_report=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -502,6 +503,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         offset = quote.end if suffix_match else quote.start-len(prefix)
         first,last = match.span('actor')
         actor = match['actor']
+        if fronted_report and suffix_match and (fronted:=FRONTED_REPORT_SUBJECT.fullmatch(actor)):
+            first += fronted.start('subject')
+            actor = fronted['subject']
         if (continued_turn_reports and ' '.join(match['verb'].split())=='went on'
                 and (modifier:=TEMPORARY_NAME_MODIFIER.match(actor)) and person_name(actor[modifier.end():])):
             first += modifier.end()
@@ -784,7 +788,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  comparative_reporting_manner=identity_revision>=55,
                                  native_report_wraps=native_report_wraps,
                                  extended_neuter=identity_revision>=57,
-                                 attached_speech_verbs=identity_revision>=59)
+                                 attached_speech_verbs=identity_revision>=59,
+                                 fronted_report=identity_revision>=62)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -1048,7 +1053,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                description_roles=roles if identity_revision>=10 else None,
                                report_modifiers=identity_revision>=11,trace_alternation=identity_revision>=17,
                                count_report_continuations=identity_revision>=27,protect_titles=identity_revision>=42,
-                               anonymous_viewpoint=identity_revision>=61 and frame not in viewpoint_roles)
+                               anonymous_viewpoint=identity_revision>=61 and frame not in viewpoint_roles,
+                               corroborate_anonymous=identity_revision>=62,semicolon_continuations=identity_revision>=62)
         for turn,candidates in ranked.items():
             if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims or turn in local_families:
                 continue
