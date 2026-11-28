@@ -1501,6 +1501,40 @@ def test_named_narration_feeds_both_palette_and_small_context_dossiers():
     assert pitch['value']=='low' and len(pitch['sources'])==1
 
 
+@pytest.mark.parametrize('explicit', [False,True])
+def test_dossier_keeps_the_possessor_without_promoting_the_action(explicit):
+    from audiobook.cast_actor import fixed_properties, project
+    from audiobook.cast_claims import REVISION, accepted
+    from audiobook.cast_evidence import packets
+    from audiobook.cast_persona import biographies
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT, RULES
+
+    source = ['Mira opened her eyes.','“Is it morning?” asked Mira.']
+    if explicit:
+        source.append('Mira was a tall woman.')
+    doc = Document('The window','text','edition',[Block(str(i),text,{}) for i,text in enumerate(source)])
+    ledger = {'revision':REVISION,'packets':{},'personas':{}}
+    old_analysis,current = [Analysis(doc,{},identity_revision=for_rules(rules),
+        source_voice_fit=CAST_SOURCE_VOICE_FIT[rules]) for rules in ('faithful-118',RULES)]
+    old,new = [accepted(list(packets(graph,2048,role_evidence_revision=9)),ledger)
+               for graph in (old_analysis,current)]
+    role, = [r for r in current.roles if current.roles[r]['label']=='Mira']
+    assert [r['statement'] for r in old[role]['claims'].values()]==[
+        'The narrator describes Mira as opened her eyes.']
+    assert [r['statement'] for r in new[role]['claims'].values()]==(
+        ['The narrator describes Mira as a tall woman.'] if explicit else [])
+    assert current.source_presentations[role][0]['source']['text']=='Mira opened her eyes'
+    biography = dict(biographies(new,ledger)).get(role,{'claims':[],'sections':[]})
+    projection,_ = project(current.roles[role],biography,narration=current.source_presentations[role])
+    assert fixed_properties(projection)['placement']['value']=='feminine'
+    for rules in ('faithful-118',RULES):
+        line = next(row for row in plan(doc,{'full_cast':{}},rule_revision=rules)['utterances']
+                    if row['text']=='Mira opened her eyes.')
+        assert line['cast']['kind']=='narration'
+
+
 def test_descriptions_exclude_quotes_hidden_text_temporary_voices_and_ambiguous_subjects():
     from audiobook.full_cast import Analysis
 

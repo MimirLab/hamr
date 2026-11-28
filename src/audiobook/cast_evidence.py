@@ -351,6 +351,10 @@ def named_windows(analysis, role, group, descriptions):
                 'scene':analysis.discovery['block_scenes'][block.id],'speech':[],'mentions':mentions}
 
     for clue in descriptions:
+        if analysis.source_voice_fit>=11 and clue['scope']=='possessive_action':
+            # The possessor helps establish vocal presentation. Its action is
+            # already available in the narrative and supplies no lasting trait.
+            continue
         dimension,value = clue['dimension'],clue['value']
         if dimension not in dimensions.get(group,()) or (dimension,value) in chosen:
             continue
