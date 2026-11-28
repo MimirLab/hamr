@@ -1043,7 +1043,7 @@ def test_dossiers_use_the_playback_plans_source_projection(tmp_path,local_model,
     from audiobook.planner import RULES
 
     source = tmp_path/'witness.txt'
-    source.write_text('“We should move,” said Mira.\n\nMira gritted her teeth.\n\n'
+    source.write_text('“We should move,” said Mira.\n\nMira was a thoughtful child.\n\n'
                       '“Wait for me,” said Jon.',encoding='utf-8')
     doc = inspect_source(source)
     store = Store(tmp_path/'state')
