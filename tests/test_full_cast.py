@@ -909,6 +909,20 @@ def test_neuter_reply_references_the_adjacent_question_and_its_source_target(act
         assert [part['block'] for part in reply['attribution_witness']['parts']][:3]==['action','question','answer']
 
 
+@pytest.mark.parametrize('lines',[
+    ('Orbit had stretched itself out, and now it leaned back.',),
+    ('Orbit sat up and shook its head.', '“How’s your eye today?” said Rob.'),
+])
+def test_neuter_reply_can_keep_a_properly_named_actor(lines):
+    sources = ['“I know the way,” said Orbit.',*lines,
+               '“Better now,” said it; “it is much better. Thank you for asking.”']
+    doc = Document('The crossing','text','source',[Block(str(i),line,{}) for i,line in enumerate(sources)])
+    result = plan(doc,{'full_cast':True})
+    first,*_,reply,tail = result['full_cast']['quotation_fragments']
+    assert first['speaker'] and first['speaker']==reply['speaker']==tail['speaker']
+    assert reply['turn']==tail['turn']
+
+
 @pytest.mark.parametrize(('action_indent','reply_indent','expected'),[
     (40,40,(True,True)),
     (72,40,(False,False)),

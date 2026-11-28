@@ -45,8 +45,9 @@ NEUTER_REFUSAL = re.compile(
 NEUTER_REACTION = re.compile(
     r'(?:^|\bwhen)\s*(?P<subject>[^,.!?;:“”"]{1,72})\s+'
     r'(?:shuddered|shivered|nodded|shrugged|flinched|sighed|leaped\s+back|stepped\s+back)\.\s*$',re.I)
+NEUTER_ACTOR = rf'(?:the(?:\s+[a-z][a-z-]*){{1,4}}?|(?-i:{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}}))'
 NEUTER_SELF_ACTION = re.compile(
-    r'(?:^|(?<=[.!?]))\s*(?P<subject>the(?:\s+[a-z][a-z-]*){1,4}?)\s+(?:(?:had|has)\s+)?'
+    rf'(?:^|(?<=[.!?]))\s*(?P<subject>{NEUTER_ACTOR})\s+(?:(?:had|has)\s+)?'
     r'(?:blown|braced|curled|drew|drawn|gathered|lifted|pulled|raised|rolled|shook|shaken|'
     r'straightened|stretched|turned)\s+itself\b(?P<rest>[^.!?;:“”"]{0,350})\.\s*$',re.I)
 NEUTER_SELF_CONTINUATION = re.compile(r'\band\s+(?:(?:now|then)\s+)?it\s+[a-z]+\b',re.I)
@@ -54,7 +55,7 @@ NEUTER_SUBJECT_CHANGE = re.compile(
     r'\b(?:while|as|when|before|after|but)\b|\band\s+(?:(?:now|then)\s+)?'
     r'(?:he|she|they|we|I|the|a|an|someone|somebody|another|[A-Z][a-z]+)\b')
 NEUTER_BODY_BEAT = re.compile(
-    r'\s*(?P<subject>the(?:\s+[a-z][a-z-]*){1,4}?)\s+'
+    rf'\s*(?P<subject>{NEUTER_ACTOR})\s+'
     r'(?:sat|stood|got|turned|looked)\s+(?:up|down|round|around|back)\s+and\s+'
     r'(?:shook|brushed|wiped|rubbed)(?:\s+(?:the|some|an?)\s+[a-z-]+'
     r'(?:\s+[a-z-]+){0,3}\s+(?:off|out\s+of|from))?\s+its\s+'
@@ -376,11 +377,12 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
         possessive = 'his' if pronoun=='he' else 'her'
         action = SELF_ACTION.match(trail)
         line = text[first+1:last-1]
+        witness = [{'block':block.id,'start':start+witness_start-block_start,
+                    'end':end-block_start,'visible_sha256':digest(prose[witness_start:].encode())}]
         if supported:
             if addressed_role(line,scene_names)==owner:
                 continue
-            yield fragment,owner,{'block':block.id,'start':start+witness_start-block_start,
-                'end':end-block_start,'visible_sha256':digest(prose[witness_start:].encode())}
+            yield fragment,owner,witness
             continue
         continuation = (communicative_report and report['verb'] in ('added','continued')
                         and COMMUNICATION.fullmatch(trail)
@@ -395,8 +397,7 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
                        for other in names.finditer(trail))):
             continue
         if vocative(line,scene_names)!=owner:
-            yield fragment,owner,[{'block':block.id,'start':start+witness_start-block_start,
-                'end':end-block_start,'visible_sha256':digest(prose[witness_start:].encode())}]
+            yield fragment,owner,witness
 
 
 def interrupted_reporting_subjects(text, quotes, locations, roles, reports):
