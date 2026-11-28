@@ -26,11 +26,8 @@ def suspect_characters(text):
     return {'count': count, 'samples': samples} if count else None
 
 
-def repeated_mail_headers(blocks, overrides):
-    """Restore only the closing punctuation of a corroborated mail field."""
-    if not any('\ufffd' in block.source for block in blocks):
-        return {}
-    intact, damaged = defaultdict(dict), []
+def mail_headers(blocks, overrides=()):
+    """Read the printed display name and its locally attached mailbox."""
     for index, block in enumerate(blocks):
         if block.role!='body' or block.issue or block.id in overrides:
             continue
@@ -52,13 +49,23 @@ def repeated_mail_headers(blocks, overrides):
             if not address_match:
                 continue
             address = address_match['address']
+        closing = MAIL_CLOSING_QUOTE[match['opening']]
+        if match['ending']==closing or match['ending'].startswith('\ufffd'):
+            yield block, match, address_block, address, closing
+
+
+def repeated_mail_headers(blocks, overrides):
+    """Restore only the closing punctuation of a corroborated mail field."""
+    if not any('\ufffd' in block.source for block in blocks):
+        return {}
+    intact, damaged = defaultdict(dict), []
+    for block, match, address_block, address, closing in mail_headers(blocks,overrides):
         key = match['field'].casefold(), address
         witness = {'block':block.id, 'sha256':digest(block.source.encode()),
                    'address_block':address_block.id, 'address_sha256':digest(address_block.source.encode())}
-        closing = MAIL_CLOSING_QUOTE[match['opening']]
         if match['ending']==closing:
             intact[key].setdefault(match['name'], witness)
-        elif match['ending'].startswith('\ufffd'):
+        else:
             damaged.append((key, match, witness, closing))
     repairs = {}
     for key, match, witness, closing in damaged:

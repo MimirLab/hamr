@@ -278,10 +278,11 @@ def test_repeated_email_header_repairs_only_missing_closing_punctuation(policy):
         book.writestr('a.xhtml','<html><body><h1>First</h1><p><b>From:</b> “Nora Page”</p>'
                       '<p>&lt;nora@example.test&gt;</p><p>The first letter.</p></body></html>')
         book.writestr('b.xhtml','<html><body><h1>Second</h1><p><b>From:</b> “Nora Page��</p>'
-                      '<p>&lt;nora@example.test&gt;</p><p>The next letter.</p></body></html>')
+                      '<p>&lt;nora@example.test&gt;</p><p>“Read the letter,” said Mira.</p></body></html>')
     document = epub(source.getvalue())
     raw = {block.id:block.source for block in document.blocks}
     result = plan(document,policy)
+    assert '“Read the letter,” said Mira.' in raw.values()
     assert not result['issues']
     repaired, = [row for row in result['decisions'] if row.get('source_character_repair')]
     repair = repaired['source_character_repair']
@@ -294,8 +295,14 @@ def test_repeated_email_header_repairs_only_missing_closing_punctuation(policy):
         assert evidence['address_sha256']==digest(raw[evidence['address_block']].encode())
     assert repaired['spoken'] in speech(result)
     if policy:
-        assert all(unit['cast']['speaker']=='narrator' for unit in result['utterances']
-                   if repaired['block'] in unit['sources'])
+        dialogue = result['full_cast']['quotation_fragments']
+        excluded = {repair['target']['block'],repair['witness']['block']}
+        assert not any(part['block'] in excluded for quote in dialogue for part in quote['parts'])
+        header_takes = [unit for unit in result['utterances'] if any(
+            part['block']==repaired['block'] for part in unit['cast']['reading_parts'])]
+        assert header_takes and all(unit['cast']['speaker']=='narrator' for unit in header_takes)
+        assert any(unit['cast']['label']=='Mira' and 'Read the letter' in unit['text']
+                   for unit in result['utterances'])
     assert plan(document,policy,rule_revision='faithful-111')['issues'][0]['block']==repaired['block']
     assert {block.id:block.source for block in document.blocks}==raw
 

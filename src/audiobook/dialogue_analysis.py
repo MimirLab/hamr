@@ -629,6 +629,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     from .performance import CONTEXT_VERSION, attribution_actor
 
     identity_revision = REVISION if identity_revision is None else identity_revision
+    mail_quotes = {}
+    if identity_revision>=58:
+        from .text_evidence import mail_headers
+
+        mail_quotes = {block.id:(match.start('opening'),*match.span('ending'))
+                       for block,match,_,_,_ in mail_headers(document.blocks)}
     recipes,cue_pattern,_ = reporting_rules
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
@@ -681,6 +687,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         groups.append((scene,pending))
     for scene,blocks in groups:
         visible = {block.id:visible_source(block) for block in blocks}
+        for block_id in visible.keys() & mail_quotes.keys():
+            first,start,end = mail_quotes[block_id]
+            reading = visible[block_id]
+            visible[block_id] = reading[:first]+' '+reading[first+1:start]+' '*(end-start)+reading[end:]
         text = '\n\n'.join(visible[block.id] for block in blocks)
         locations = []
         position = 0

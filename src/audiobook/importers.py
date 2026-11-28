@@ -4,6 +4,7 @@ from collections import Counter
 from pathlib import Path,PurePosixPath
 from urllib.parse import urlsplit,unquote
 from bs4 import BeautifulSoup
+from bs4.dammit import EncodingDetector
 from lxml import etree
 from markdown_it import MarkdownIt
 from mdit_py_plugins.dollarmath.index import math_inline_dollar
@@ -327,8 +328,14 @@ def epub(data:bytes|Path)->Document:
     def soup(path):
         if path in fonts:raise Error('protected_epub','EPUB references an obfuscated font as a text resource.')
         if path not in soups:
-            try: soups[path]=BeautifulSoup(z.read(path),'xml')
+            try: raw=z.read(path)
             except KeyError: raise Error('unreadable_epub','Missing EPUB spine/note resource.')
+            # XML defaults to UTF-8 when the member has no encoding declaration
+            # or UTF-16/32 signature. Decode valid bytes before charset guessing.
+            if b'\0' not in raw[:4] and not EncodingDetector.find_declared_encoding(raw):
+                try: raw=raw.decode('utf-8-sig')
+                except UnicodeDecodeError: pass
+            soups[path]=BeautifulSoup(raw,'xml')
             from .epub_styles import apply
             def css(href):
                 target,_=document_reference(path,href)
