@@ -382,7 +382,7 @@ The default planner keeps complete paragraphs and sentences together within its 
 
 Natural mastering is automatic, including unfinished saved jobs resumed with natural mastering enabled. After speech verification, Hamr measures ordinary speech for each voice, brings the actors to a shared baseline, then regulates explicit quiet or forceful delivery relative to it. Whisper phonation and audible volume are separate: Breeze supplies the performance and Hamr controls its level. Other emotional readings keep their natural relationship to that voice's baseline. This works for solo and full-cast books on the CPU. Headings, technical readings, verse and brief replies retain their source pacing while receiving ordinary volume control.
 
-Hamr also reduces short, unusually loud high-frequency bursts during export. It treats the affected samples in the high band and protects authored vocal events such as laughter and sighs. The verified source takes and the book's timing remain available for a fresh export. Exact treatment ranges appear in the mastering report.
+Hamr also reduces short, unusually loud high-frequency bursts during export. It treats the affected samples in the high band and protects authored vocal events such as laughter and sighs. If the speech checker reports a new word discrepancy after treatment, Hamr keeps the original take for that passage. Exact treatment ranges and decisions appear in the mastering report.
 
 Repeated use of one recording counts once when estimating a voice's ordinary level. When a voice has no standalone ordinary take, Hamr can use verified reporting speech around dialogue. Each verified region gets its own peak headroom. The report records any gain that peak or safety limits prevented.
 

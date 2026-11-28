@@ -270,6 +270,16 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
         edits = continuity.plan(job, receipts, diagnostics['takes'], margins, cast_edges,
                                 calibrated=calibrated, tail_repairs=tail_repairs)
         restoration = mastering_bursts.plan(units, takes, receipts) if job.get('mastering') == 'natural' else {}
+        if restoration and store is not None:
+            old_checks = cache.get('burst_speech_checks')
+            if not isinstance(old_checks, dict):
+                old_checks = {}
+            restoration, checks, used = mastering_bursts.check(store,job,takes,receipts,restoration,old_checks,
+                checkpoint=lambda rows:writejson(cache_path,{**cache,**updated,
+                    'burst_speech_checks':{**old_checks,**rows}}))
+            updated['burst_speech_checks'] = used
+            if checks:
+                diagnostics['burst_speech_checks'] = checks
         for uid, treatment in restoration.items():
             edits.setdefault(uid, {})['burst_restoration'] = treatment
         if calibrated:

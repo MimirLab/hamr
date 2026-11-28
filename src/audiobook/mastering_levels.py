@@ -386,7 +386,7 @@ def preview_wav(store, job, unit, data, receipt, destination):
     from .core import Error, atomic, digest, writejson
     from .mastering import GALLERY, FLOAT_INPUT, _assess, _take_reading, meter, run_audio
     from .mastering_continuity import render
-    from .mastering_bursts import plan as burst_plan
+    from . import mastering_bursts
 
     with tempfile.TemporaryDirectory(prefix='preview-levels-',dir=store.path(job)) as scratch:
         path = Path(scratch)/'audio.pcm'
@@ -401,7 +401,7 @@ def preview_wav(store, job, unit, data, receipt, destination):
             except (OSError,ValueError):
                 continue
             if isinstance(saved,dict):
-                for field in ('speech_loudness','reference_loudness','delivery_scopes'):
+                for field in ('speech_loudness','reference_loudness','delivery_scopes','burst_speech_checks'):
                     if isinstance(saved.get(field),dict):
                         cache.setdefault(field,{}).update(saved[field])
         from .mastering_scopes import prepare
@@ -414,12 +414,14 @@ def preview_wav(store, job, unit, data, receipt, destination):
                 calibration = published['mastering']['take_levels']['level_control']
         except (OSError,ValueError,KeyError,TypeError):
             pass
-        restoration = {uid:{'burst_restoration':treatment}
-            for uid,treatment in burst_plan([unit],[(path,0)],analyzed).items()}
+        candidates = mastering_bursts.plan([unit],[(path,0)],analyzed)
+        checked,_,used = mastering_bursts.check(store,preview_job,[(path,0)],analyzed,candidates,
+                                               cache.get('burst_speech_checks'))
+        restoration = {uid:{'burst_restoration':treatment} for uid,treatment in checked.items()}
         gains,report,observations = plan(preview_job,[(path,0)],analyzed,rows,restoration,cache,
                                         calibration=calibration)
         edits = {uid:{**restoration.get(uid,{}),**gain} for uid,gain in gains.items()}
-        writejson(cache_path,{**observations,'delivery_scopes':scopes})
+        writejson(cache_path,{**observations,'delivery_scopes':scopes,'burst_speech_checks':used})
         input_reading = meter(chunks=render([(path,0)],[unit],edits),pcm_input=FLOAT_INPUT)
         gain = min(18,GALLERY['target_lufs']-report['nominal_speech_lufs'])
         if input_reading['true_peak_dbtp'] is not None:

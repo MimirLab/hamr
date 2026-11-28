@@ -1,8 +1,12 @@
 """Reduce isolated high-frequency overload in accepted speech during export."""
 
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
 import numpy as np
 
-from .core import RATE
+from .core import Error, RATE, key
 
 
 RECIPE = 'high-band-burst-1'
@@ -94,6 +98,78 @@ def plan(units, takes, receipts):
                                  'crossover_hz': CROSSOVER, 'attenuation_db': ATTENUATION_DB,
                                  'regions': seen[sha]}
     return edits
+
+
+def check(store, job, takes, receipts, treatments, cache, *, checkpoint=None):
+    """Keep a treated take only while its words fare at least as well as the original."""
+    if not treatments or not job.get('audio_gate', True):
+        return treatments, {}, {}
+    from . import qa_cache
+    from .checks_setup import observer
+    from .mastering_continuity import render_take
+    from .speech_compare import comparison_tokens, notation_observation, residual_edits
+
+    failures = (Error, OSError, ValueError, subprocess.SubprocessError)
+    try:
+        python, model, _ = observer(store, use_second=False)
+        identity = qa_cache.observer_identity(python, model, Path(qa_cache.__file__).with_name('qa_worker.py'))
+    except failures:
+        return {}, {uid:'checker_unavailable' for uid in treatments}, {}
+    fingerprint = key(identity)
+    decisions, observations, pending = {}, {}, []
+    for unit, (path, _), receipt in zip(job['plan']['utterances'], takes, receipts, strict=True):
+        uid = unit['id']
+        if uid not in treatments:
+            continue
+        treatment = treatments[uid]
+        signature = key([treatment, unit['text'], fingerprint])
+        saved = cache.get(signature) if isinstance(cache, dict) else None
+        if type(saved) is bool:
+            observations[signature] = saved
+            decisions[uid] = 'preserved' if saved else 'new_word_discrepancy'
+        else:
+            pending.append((uid, signature, unit['text'], path, receipt))
+
+    def errors(text, result, seconds):
+        heard = notation_observation(text, qa_cache.audible_text(result, seconds))
+        return {(tuple(edit['expected_token_range']), tuple(edit['observed']))
+                for edit in residual_edits(comparison_tokens(text), comparison_tokens(heard))}
+
+    width = qa_cache.BATCH_SIZE // 2
+    scratch = store.path(job) / 'scratch'
+    for start in range(0, len(pending), width):
+        batch = pending[start:start + width]
+        with TemporaryDirectory(prefix='burst-check-', dir=scratch if scratch.is_dir() else None) as directory:
+            requests, prior = [], {}
+            for uid, _, _, path, receipt in batch:
+                saved = qa_cache.read_observation(store, path.parent.name, receipt, identity)
+                if saved is None:
+                    requests.append({'utterance': uid + '-raw', 'path': str(path)})
+                else:
+                    prior[uid + '-raw'] = saved
+                target = Path(directory) / f'{uid}.pcm'
+                with target.open('wb') as output:
+                    for block in render_take(path, {'burst_restoration':treatments[uid]}):
+                        signal = np.frombuffer(block, '<f4')
+                        output.write(np.rint(signal * 32768).clip(-32768,32767).astype('<i2').tobytes())
+                requests.append({'utterance': uid + '-restored', 'path': str(target)})
+            try:
+                heard = {request['utterance']:row for request,row in
+                         zip(requests, qa_cache.recognize(python, model, requests), strict=True)}
+            except failures:
+                decisions.update({uid:'checker_unavailable' for uid, *_ in batch})
+                continue
+        for uid, signature, text, _, receipt in batch:
+            raw = prior.get(uid + '-raw') or heard[uid + '-raw']
+            restored = heard[uid + '-restored']
+            seconds = receipt['samples'] / RATE
+            preserved = errors(text, restored, seconds) <= errors(text, raw, seconds)
+            observations[signature] = preserved
+            decisions[uid] = 'preserved' if preserved else 'new_word_discrepancy'
+        if checkpoint:
+            checkpoint(observations)
+    retained = {uid: treatments[uid] for uid, result in decisions.items() if result=='preserved'}
+    return retained, decisions, observations
 
 
 def apply(stream, samples, offset, regions):

@@ -275,6 +275,38 @@ def test_default_mastering_restores_local_burst_across_stream_blocks(tmp_path):
     assert mastering_bursts.plan([authored], [(path, 0)], [receipt]) == {}
 
 
+def test_burst_restoration_keeps_original_if_checked_word_changes(tmp_path, monkeypatch):
+    from audiobook import checks_setup, mastering_bursts, qa_cache
+    from audiobook.core import Store
+
+    store = Store(tmp_path / 'state')
+    unit = {'id': 'u1', 'text': "I thought you couldn't last."}
+    job = {'id': 'restoration', 'plan': {'utterances': [unit]}, 'audio_gate': True}
+    raw = tmp_path / 'take.pcm'
+    raw.write_bytes(bytes(RATE * 2))
+    receipt = {'sha256': filehash(raw), 'samples': RATE}
+    treatment = {'recipe': mastering_bursts.RECIPE, 'source_pcm_sha256':receipt['sha256'],
+                 'regions': [[1200, 2400]]}
+    monkeypatch.setattr(checks_setup, 'observer', lambda *args, **kwargs:(None,None,None))
+    monkeypatch.setattr(qa_cache, 'observer_identity', lambda *args:{'model_sha256':'test'})
+    baseline = {'text':"I thought you couldn't last.", 'timing_kind':'unavailable'}
+    monkeypatch.setattr(qa_cache, 'read_observation', lambda *args:baseline)
+    calls = []
+
+    def recognize(python, model, requests):
+        calls.extend(request['utterance'] for request in requests)
+        return [{'text':"I thought you couldn't laugh.", 'timing_kind':'unavailable'}]
+
+    monkeypatch.setattr(qa_cache, 'recognize', recognize)
+    restored, decisions, cache = mastering_bursts.check(
+        store, job, [(raw, 0)], [receipt], {'u1':treatment}, {})
+    assert restored == {} and decisions == {'u1':'new_word_discrepancy'}
+    assert filehash(raw) == receipt['sha256']
+    repeated = mastering_bursts.check(store, job, [(raw, 0)], [receipt], {'u1':treatment}, cache)
+    assert repeated == (restored, decisions, cache)
+    assert calls == ['u1-restored']
+
+
 def test_mastering_protects_single_quote_dialogue_without_treating_apostrophes_as_quotes():
     from audiobook.mastering_continuity import _protected_form
 
