@@ -588,6 +588,35 @@ def test_stable_body_conflict_and_a_known_actor_from_a_neighbor():
     assert changes[0]['claim']=='form2'
 
 
+@pytest.mark.parametrize('body',['sand-fairy','sand fairy','sand\u2011fairy'])
+def test_sand_fairy_profile_keeps_voice_identity_and_qualified_phrasing(body):
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT, RULES
+
+    role = {'id':'sand-spirit','label':'Sira'}
+    evidence = {'scope':'identity','stance':'asserted','basis':'narrator_assertion'}
+    biography = {'sections':[],'claims':[
+        {**evidence,'id':'body','facet':'embodiment','statement':f'Sira is an ancient {body}.'},
+        {**evidence,'id':'spoken','facet':'speech_behavior','statement':'Sira has a high voice.'},
+    ]}
+    fit = CAST_SOURCE_VOICE_FIT[RULES]
+    design = {**acoustic_reply(),'pitch':'high','texture':'weathered grain','gesture':'compact turns'}
+    model = Model([design])
+    analysis = SimpleNamespace(roles={role['id']:role}, source_voice_fit=fit,
+                               source_presentations={},discovery={'dialogue_turns':[]})
+    ledger = {'revision':cast_actor.REVISION,'profiles':{}}
+    cast_actor.complete(lambda:model,[(role['id'],biography)],analysis,ledger,lambda _:None)
+    result = cast_actor.inspect(role,biography,ledger,source_voice_fit=fit)
+    assert result['embodiment']=={'name':'sand-fairy','sources':['body'],
+                                  'portrayal_properties':{'texture':'weathered grain','gesture':'compact turns'}}
+    assert result['profile']['pitch']=='high'
+    assert 'weathered grain' in result['reference_direction'] and 'short groups' in result['reference_direction']
+    old,_ = cast_actor.project(role,biography,source_voice_fit=CAST_SOURCE_VOICE_FIT['faithful-124'])
+    assert 'body' not in old
+    biography['claims'][0].update(scope='event',observed_at=[])
+    scoped,events = cast_actor.project(role,biography,source_voice_fit=fit)
+    assert 'body' not in scoped and events[0]['claim']=='body'
+
+
 @pytest.mark.parametrize('statement,brief,expected',[
     ('Bea spoke Polish at home before learning English.','','speech_history'),
     ('Bea learned Polish from their grandmother before learning English.','Use clear articulation.','speech_history'),

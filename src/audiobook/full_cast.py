@@ -634,7 +634,8 @@ class Analysis:
                 if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{}),
                                                source_portrayal=self.source_voice_fit>=3,
                                                narration=self.source_presentations.get(role,()),
-                                               source_age=self.source_voice_fit>=9):
+                                               source_age=self.source_voice_fit>=9,
+                                               source_voice_fit=self.source_voice_fit):
                     dossiers[role]['actor_proposal'] = proposal
         source_reports = self.discovery['identity_revision']>=12
         scenes = receipt.get('scenes') if biographies else None

@@ -305,7 +305,7 @@ def repeated_pronunciation(reply, accent):
     return echoed
 
 
-def project(role, biography, revision=REVISION, *, narration=(), source_age=False):
+def project(role, biography, revision=REVISION, *, narration=(), source_age=False, source_voice_fit=0):
     """Use accepted biography and claims, without copying excerpts or other dossiers."""
     claims = {row['id']:row for row in biography['claims']}
     durable = {}
@@ -361,7 +361,7 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
         ]
     if revision>=5:
         observations = {identifier:row for identifier,row in claims.items() if row['scope'] in STABLE}
-        if body:=actor_body(role,observations):
+        if body:=actor_body(role,observations,source_voice_fit):
             result['body'] = body
         if source_age:
             phase_ages = defaultdict(list)
@@ -827,12 +827,13 @@ def refresh_contrasts(ledger, changed):
 
 def complete(acquire, biographies, analysis, ledger, checkpoint):
     projections = {}
+    fit = getattr(analysis,'source_voice_fit',0)
     for identifier,biography in biographies:
         if identifier not in analysis.roles or not biography['claims']:
             continue
         role = analysis.roles[identifier]
         projection,_ = project(role,biography,narration=analysis.source_presentations.get(identifier,()),
-                               source_age=getattr(analysis,'source_voice_fit',0)>=9)
+                               source_age=fit>=9,source_voice_fit=fit)
         projections[identifier] = projection
         binding = key(projection)
         row = ledger['profiles'].get(identifier,{})
@@ -921,10 +922,12 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
         checkpoint('after_cast_actor_contrast')
 
 
-def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), source_age=False):
+def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), source_age=False,
+            source_voice_fit=0):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
-    projection,scene = project(role,biography,ledger['revision'],narration=narration,source_age=source_age)
+    projection,scene = project(role,biography,ledger['revision'],narration=narration,source_age=source_age,
+                               source_voice_fit=source_voice_fit)
     row = ledger['profiles'][role['id']]
     if row['input_sha256']!=key(projection):
         return {'status':'needs_refresh','scene_evidence':scene}

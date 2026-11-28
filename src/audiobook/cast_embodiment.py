@@ -12,8 +12,9 @@ PROFILES = {
     'oni': {'resonance':'chest-centered','articulation':'deliberate vowel shaping'},
     'vampire': {'articulation':'precisely placed consonants','gesture':'measured emphasis'},
     'golem': {'resonance':'dry and textured','articulation':'deliberate vowel shaping'},
+    'sand-fairy': {'texture':'weathered grain','gesture':'compact turns'},
 }
-BODY = r'(?:'+'|'.join(PROFILES)+r')'
+BODY = r'(?:'+'|'.join(r'sand[-\u2011 ]fairy' if name=='sand-fairy' else name for name in PROFILES)+r')'
 DESCRIPTION = re.compile(
     r'\s+(?:is|was)\s+(?P<description>an?\s+'
     r'(?:(?:old|older|young|ancient|enormous|large|small|tall|stocky|burly|slender|'
@@ -26,7 +27,7 @@ LIMITED_BODY = re.compile(
     r"turned (?:back )?into|transformed|no longer)\b",re.I)
 
 
-def actor_body(role, claims):
+def actor_body(role, claims, source_voice_fit=0):
     """Use unambiguous, sustained body evidence belonging to this role."""
     names = [re.escape(name) for name in dict.fromkeys((role['label'],*role.get('aliases',()))) if name]
     subject = re.compile(r'\s*(?:'+'|'.join(names)+r')\b',re.I) if names else None
@@ -39,8 +40,8 @@ def actor_body(role, claims):
         body = row.get('source_observation',{}).get('body')
         if body not in PROFILES and subject and (named:=subject.match(text)):
             if (match:=DESCRIPTION.match(text,named.end())) and not LIMITED_BODY.search(text,match.end()):
-                body = match['body'].casefold()
-        if body in PROFILES:
+                body = match['body'].casefold().replace(' ','-').replace('\u2011','-')
+        if body in PROFILES and (body!='sand-fairy' or source_voice_fit>=13):
             found.setdefault(body,[]).append(identifier)
     if len(found)==1:
         name,sources = next(iter(found.items()))
