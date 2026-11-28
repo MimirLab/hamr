@@ -2595,6 +2595,25 @@ def test_attached_reporting_verbs_and_owned_asides_preserve_the_viewpoint(tmp_pa
         assert fragments[0]['turn']==fragments[1]['turn']
 
 
+@pytest.mark.parametrize('address',["Ma'am",'Ma’am','Madam'])
+def test_courtesy_address_does_not_give_a_narrator_a_name(tmp_path,address):
+    path = tmp_path/'departure.txt'
+    path.write_text(f'Chapter One\n\nI went to the door and waited. He bowed and said to me, '
+                    f'“Come here, {address}.”\n\n'
+                    '“Very well,” I admitted. I’d almost missed the train. “Can we go now?”\n\n'
+                    f'He looked up and said to me, “Listen, {address}.”\n\n'
+                    '“I see,” I said.',encoding='utf-8')
+    doc = inspect_source(path)
+    previous = plan(doc,{'full_cast':{}},rule_revision='faithful-114')['full_cast']
+    current = plan(doc,{'full_cast':{}})['full_cast']
+    old_roles = {row['id']:row['label'] for row in previous['roles']}
+    assert any(old_roles[row['speaker']]==address for row in previous['viewpoints'].values())
+    assert not current['viewpoints']
+    assert not any(row['label']==address for row in current['roles'])
+    assert [row['parts'] for row in current['quotation_fragments']]==[
+        row['parts'] for row in previous['quotation_fragments']]
+
+
 def test_first_person_vocatives_require_independent_evidence_and_never_recast_prose(tmp_path):
     source = tmp_path / 'story.txt'
     scene = ('I walked to the doorway.\n\n“Come along, Clara,” Neri said.\n\n“I will,” I said.\n\n'

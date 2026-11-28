@@ -7,7 +7,7 @@ import re
 from .core import key
 
 
-REVISION = 59
+REVISION = 60
 RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4,
                   'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,
                   'faithful-48':6,'faithful-49':7,'faithful-50':8,'faithful-51':8,
@@ -23,7 +23,7 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-99':48,'faithful-100':49,'faithful-101':50,'faithful-102':51,
                   'faithful-103':52,'faithful-104':52,'faithful-105':52,'faithful-106':52,'faithful-107':53,
                   'faithful-108':54,'faithful-109':55,'faithful-110':56,'faithful-111':57,
-                  'faithful-112':57,'faithful-113':58,'faithful-114':59}
+                  'faithful-112':57,'faithful-113':58,'faithful-114':59,'faithful-115':60}
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',
@@ -52,6 +52,8 @@ def in_scene(scope, scene):
 TITLES = frozenset(('mr','mrs','ms','miss','dr','prof','rev','capt','sgt','col','sir','lady'))
 NON_NAMES = frozenset(('a','an','the','my','his','her','we','i','you','he','she','they',
                        'no','yes','oh','then','now','what','when','why','how'))
+COURTESY_ADDRESSES = frozenset(("ma'am","maam","madam","madame","sir","miss","mister",
+                               "monsieur","mademoiselle","your grace","your highness"))
 CHAPTER = re.compile(r'(?i:chapter|book|part)\s+(?:\d+|[IVXLCDMivxlcdm]+|'
     r'(?i:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|'
     r'fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:[- ]\w+)?|thirty(?:[- ]\w+)?))(?!\w)')
@@ -95,6 +97,10 @@ def normalize_name(label):
     if words and words[0].rstrip('.') in TITLES:
         words[0] = words[0].rstrip('.')
     return ' '.join(words)
+
+
+def courtesy_address(label):
+    return normalize_name(label).replace('’',"'").removeprefix('dear ') in COURTESY_ADDRESSES
 
 
 def person_name(label):
@@ -413,7 +419,7 @@ def viewpoints(scenes, reports, frames, *, revision=REVISION):
                 if (not text[last:reply['start']].strip() and re.fullmatch(
                         r"(?i)(?:it['’]s|that['’]s|there['’]s) [^.!?]{1,45} (?:calling|asking for) me[,.!?]?",response)):
                     calls = summons(line)
-                    if calls:
+                    if calls and not (revision>=60 and any(courtesy_address(label) for label,_,_ in calls)):
                         label,start,end = calls[0]
                         call = add(exact,label,first+1+start,first+1+end,'narrator_answers_name_call')
                         aliases = []
@@ -423,7 +429,7 @@ def viewpoints(scenes, reports, frames, *, revision=REVISION):
                         if call:
                             call['aliases'] = aliases
             named = address(line) or (clause_address(line) if revision>=2 else None)
-            if not named:
+            if not named or revision>=60 and courtesy_address(named[0]):
                 continue
             label,relative = named
             start = first+1+relative
