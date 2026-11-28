@@ -6,11 +6,13 @@ Never cache expected text, review decisions or a speech-quality pass.
 from __future__ import annotations
 import contextlib,json,math,shutil,subprocess,sys,time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from .asr_fluid import Recipe, observe_many
-from .core import Error,filehash,key,loadjson,writejson,fault
+from .core import Error,RATE,digest,filehash,key,loadjson,writejson,fault
 from .jobs import clip_key,valid_clip
 
 BATCH_SIZE=32
+ENDING_PAD_SAMPLES=RATE*240//1000
 
 def observer_identity(python,model,worker):
     if isinstance(model,Recipe):
@@ -156,6 +158,37 @@ def recognize(python, model, clips):
         except (ValueError,KeyError,TypeError) as e:
             raise Error('asr_contract','ASR returned an invalid observation.') from e
     return checked
+
+
+def ending_padding(store,j,selected,python,model,identity):
+    """Measure decoder sensitivity without changing or approving saved audio."""
+    worker=Path(__file__).with_name('qa_worker.py')
+    if observer_identity(python,model,worker)!=identity:
+        raise Error('asr_environment_changed','The speech checker changed before the ending probe.')
+    results = {}
+    for start in range(0,len(selected),BATCH_SIZE):
+        with TemporaryDirectory(dir=store.root/'runtime',prefix='ending-check-') as folder:
+            inputs = []
+            for unit,original in selected[start:start+BATCH_SIZE]:
+                clip = clip_key(unit,j)
+                receipt = valid_clip(store,clip)
+                if not receipt or receipt['sha256']!=original:
+                    raise Error('qa_clip_changed','The saved speech changed before the ending probe.')
+                data = (store.root/'clips'/clip/'audio.pcm').read_bytes()
+                if digest(data)!=original:
+                    raise Error('qa_clip_changed','The saved speech changed during the ending probe.')
+                data += bytes(ENDING_PAD_SAMPLES*2)
+                path = Path(folder)/str(len(inputs))
+                path.write_bytes(data)
+                padded = {'samples':len(data)//2,'sha256':digest(data)}
+                inputs.append({'utterance':unit['id'],'path':str(path),'receipt':padded})
+            for item,raw in zip(inputs,recognize(python,model,inputs),strict=True):
+                receipt = item['receipt']
+                results[item['utterance']] = {
+                    'pad_samples':ENDING_PAD_SAMPLES,'padded_pcm_sha256':receipt['sha256'],
+                    'observed':audible_text(raw,receipt['samples']/RATE),
+                }
+    return results
 
 def observe(store,j,utterances,python,model,*,saved_observer=None):
     from .installation import command

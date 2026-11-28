@@ -121,17 +121,21 @@ def test_open_uses_automatically_selected_fluid_for_publication(tmp_path,capsys,
     source.write_text('A quiet bird waited on an old oak branch.')
     store,job=prepared(tmp_path,source)
     (store.root/'settings.json').write_text('{}')
-    whisper=tmp_path/'whisper'
-    whisper.mkdir()
-    for name in ('model.bin','config.json','tokenizer.json','vocabulary.txt'):
-        (whisper/name).touch()
+    whisper,confirming=(tmp_path/'whisper',tmp_path/'confirming')
+    for model in (whisper,confirming):
+        model.mkdir()
+        for name in ('model.bin','config.json','tokenizer.json','vocabulary.txt'):
+            (model/name).touch()
     writejson(store.root/'speech-checks.json',{
         'schema_version':1,'requested_profile':'auto','python':sys.executable,
-        'model':str(whisper),'second_model':str(whisper),'fluid':{
+        'model':str(whisper),'second_model':str(confirming),'fluid':{
             'profile':'fluid-int8','python':sys.executable,'model':str(tmp_path),
             'lock_sha256':filehash(asr_fluid.LOCK)}})
     monkeypatch.setattr(asr_fluid,'memory_available',lambda:8*1024**3)
     monkeypatch.setattr('audiobook.pipeline.memory_available',lambda:8*1024**3)
+    from audiobook.checks_setup import observer
+    assert observer(store)[2]==confirming
+    assert observer(store,use_second=False)[2] is None
     monkeypatch.setattr(cli,'create',lambda *args,**kwargs:jobs.summary(store,job))
     monkeypatch.setattr(asr_fluid.Recipe,'identity',lambda self:{'profile':'fluid-int8',
         'model_files':{},'model_sha256':'fluid-weights','device':'cpu','compute_type':'int8-weights'})

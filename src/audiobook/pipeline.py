@@ -73,6 +73,14 @@ def substitution_sites(expected, observed):
     return isolated_substitutions(aligned_substitutions(expected,observed))
 
 
+def extra_final_word(reference, observed):
+    if reference and len(observed)==len(reference)+1 and observed[:-1]==reference:
+        word = observed[-1]
+        if any(letter.isalpha() for letter in word):
+            return word
+    return None
+
+
 def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,prepare_clear=False,max_new_takes=None,resident=False,batch_rest_seconds=0,overlap_batch_rest=False,report_progress=False):
     if type(batch_takes) is not int or not 1<=batch_takes<=4096 or not 0<=max_retakes<=32:raise Error('pipeline_budget','Invalid batch or retake budget.')
     if max_new_takes is not None and (type(max_new_takes) is not int or max_new_takes<1):raise Error('pipeline_budget','The run take limit must be positive.')
@@ -135,6 +143,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
         def progress(phase,**fields):
             nonlocal last_phase
             labels = {'observing': 'Checking rendered speech', 'required_QA': 'Checking the full narration',
+                      'checking_disputed_endings': 'Checking disputed passage endings',
                       'assembling': 'Assembling the audiobook'}
             if report_progress and phase != last_phase and phase in labels:
                 import sys
@@ -217,12 +226,13 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     # Check optional sounds after complete speech QA so they
                     # never take retake budget from source-word faults.
                     if final and comparison_tokens(first):
-                        candidates.append((row,None,False))
+                        candidates.append((row,None,False,False))
                     continue
                 if len(state['retakes'])>=max_retakes or sum(t['identity']==identity for t in state['retakes'])>=2:
                     continue
                 mismatch=critical(u['text'],first,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
                 alignment = None
+                check_ending = False
                 flags = row.get('flags')
                 residual = flags==[qa.RESIDUAL_WORD_REVIEW]
                 if residual or flags==[qa.WORD_ERROR_REVIEW]:
@@ -232,9 +242,12 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         residual = False
                     else:
                         alignment = aligned_substitutions(u['text'],first)
-                if mismatch or alignment or residual:
-                    candidates.append((row,alignment,residual))
+                        check_ending = final and bool(extra_final_word(
+                            comparison_tokens(u['text']),comparison_tokens(first)))
+                if mismatch or alignment or residual or check_ending:
+                    candidates.append((row,alignment,residual,check_ending))
             confirmed=[]
+            endings=[]
             if second_model and candidates:
                 if confirming_observer is None:
                     primary=qa_cache.model_fingerprint(observer)
@@ -251,7 +264,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 if not confirming_observer:return confirmed
                 progress('second_observer',candidates=len(candidates))
                 try:
-                    others,observed_identity=observe([byid[row['utterance']] for row,_,_ in candidates],second_model)
+                    others,observed_identity=observe([byid[row['utterance']] for row,_,_,_ in candidates],second_model)
                 except (FileNotFoundError,Error) as exc:
                     if isinstance(exc,Error) and exc.code not in ('asr_environment','asr_failed','asr_contract'):raise
                     confirming_observer=False
@@ -261,7 +274,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     confirming_observer=False
                     state['second_observer_status']='changed_model'
                     return confirmed
-                for (row,alignment,residual),other in zip(candidates,others):
+                for (row,alignment,residual,check_ending),other in zip(candidates,others):
                     u=byid[row['utterance']]
                     if other['utterance']!=row['utterance'] or other['pcm_sha256']!=row['pcm_sha256']:
                         raise Error('qa_clip_changed','Speech changed between independent observations.',
@@ -283,12 +296,46 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         if adjacent:=shared_adjacent_substitutions(alignment,confirmation):
                             shared.add('adjacent_word_substitution')
                             sites.update(adjacent)
+                    if check_ending and not shared:
+                        expected = comparison_tokens(u['text'])
+                        added = extra_final_word(expected,comparison_tokens(first))
+                        alternative = comparison_tokens(notation_observation(u['text'],second))
+                        if added and extra_final_word(expected,alternative)==added:
+                            shared.add('terminal_word_insertion')
+                            sites.add((len(expected),len(expected),(added,)))
+                        elif added and alternative==expected and not any(
+                            retake['identity']==jobs.take_selection(u)
+                            and 'unstable_ending_observation' in retake.get('reasons',())
+                            for retake in state['retakes']
+                        ):
+                            endings.append((u,row['pcm_sha256'],expected,added))
                     witness = None
                     if sites:
                         witness = {'pcm_sha256':row['pcm_sha256'],
                                    'observer_sha256':[key(observer),key(confirming_observer)],
                                    'sites':[[start,end,list(words)] for start,end,words in sorted(sites)]}
                     if shared:confirmed.append((u,shared,witness))
+            if endings and len(confirmed)+len(state['retakes'])<max_retakes:
+                progress('checking_disputed_endings',candidates=len(endings))
+                try:
+                    with writer():
+                        probes = qa_cache.ending_padding(store,current(),
+                            [(unit,pcm) for unit,pcm,_,_ in endings],python,model,observer)
+                except Error as exc:
+                    if exc.code not in ('asr_environment','asr_failed','asr_contract',
+                                        'asr_diagnostic_memory','asr_diagnostic_failed'):
+                        raise
+                    state['ending_probe_error'] = exc.code
+                else:
+                    for unit,pcm,expected,added in endings:
+                        probe = probes[unit['id']]
+                        padded = comparison_tokens(notation_observation(unit['text'],probe['observed']))
+                        alternate = extra_final_word(expected,padded)
+                        if padded==expected or alternate and alternate!=added:
+                            witness = {'pcm_sha256':pcm,'observer_sha256':[key(observer),key(confirming_observer)],
+                                       'ending_probe':{**probe,'original_extra_word':added,
+                                                       'padded_extra_word':alternate}}
+                            confirmed.append((unit,{'unstable_ending_observation'},witness))
             return confirmed
         def recover(confirmed):
             nonlocal owner

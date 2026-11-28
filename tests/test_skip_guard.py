@@ -280,6 +280,79 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
         assert not state.get('audio_gate_approved_takes')
 
 
+@pytest.mark.parametrize('first,second,padded,retry',[
+    (' he','',' I','unstable_ending_observation'),
+    (' he','','','unstable_ending_observation'),
+    (' yes','',' yes',None),
+    (' yes',' yes',None,'terminal_word_insertion'),
+    (' yes','',' yes again',None),
+])
+def test_disputed_final_word_uses_padding_only_to_authorize_a_fresh_take(
+        tmp_path,monkeypatch,first,second,padded,retry):
+    from audiobook.core import digest
+
+    source = tmp_path/'scene.txt'
+    source.write_text('The window stayed open while the rain fell on the floor.')
+    store,job = prepared(tmp_path,source)
+    unit, = job['plan']['utterances']
+    clip = jobs.clip_key(unit,job)
+    original = (store.root/'clips'/clip/'audio.pcm').read_bytes()
+    primary,secondary = Path('/primary'),Path('/secondary')
+    calls = []
+    probes = []
+
+    def identity(python,model,worker):
+        return {'model_files':{'model.bin':model.name}}
+
+    def observe(store,job,utterances,python,model):
+        speech, = utterances
+        key = jobs.clip_key(speech,job)
+        receipt = jobs.valid_clip(store,key)
+        extra = (first if model==primary else second) if key==clip else ''
+        spoken = speech['text']+extra
+        return [{'utterance':speech['id'],'text':spoken,'audio_seconds':receipt['seconds'],
+                 'pcm_sha256':receipt['sha256'],'audio_samples':receipt['samples'],
+                 'segments':[{'text':spoken,'start':0,'end':receipt['seconds']}]}],identity(python,model,None),{}
+
+    def decode_padding(python,model,clips):
+        item, = clips
+        data = Path(item['path']).read_bytes()
+        assert padded is not None and model==primary
+        assert data==original+bytes(pipeline.qa_cache.ENDING_PAD_SAMPLES*2)
+        assert item['receipt']=={'samples':len(data)//2,'sha256':digest(data)}
+        probes.append(item['receipt'])
+        return [{'text':unit['text']+padded,'timing_kind':'unavailable','segments':[],'seconds':0}]
+
+    class Engine:
+        def __init__(self,*a): pass
+        def __enter__(self): return self
+        def __exit__(self,*a): pass
+        def speech(self,text,voice,seed=42):
+            calls.append((text,seed))
+            return validate_pcm((np.sin(np.arange(6000)*2*np.pi*(440+seed)/24000)*10000).astype('<i2').tobytes())
+
+    monkeypatch.setattr(pipeline.qa_cache,'observer_identity',identity)
+    monkeypatch.setattr(pipeline.qa_cache,'observe',observe)
+    monkeypatch.setattr(pipeline.qa_cache,'recognize',decode_padding)
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    result = pipeline.run(store,job['id'],Path('/unused'),primary,second_model=secondary)
+    final = store.get(job['id'])
+    assert result['status']==('ready' if retry else 'needs_review')
+    assert bool(probes)==(padded is not None)
+    assert (store.root/'clips'/clip/'audio.pcm').read_bytes()==original
+    assert not final.get('audio_acceptances')
+    if retry:
+        record, = final['automatic_retakes']
+        assert calls==[(unit['text'],record['seed'])]
+        assert record['reasons']==[retry] and record['previous_clip']==clip
+        assert record['word_disagreement']['pcm_sha256']==digest(original)
+        assert final['audio_gate_approved_takes']==jobs.take_signature(store,final)
+        if probes:
+            assert record['word_disagreement']['ending_probe']['padded_pcm_sha256']==probes[0]['sha256']
+    else:
+        assert not calls and not final.get('automatic_retakes') and not final.get('audio_gate_approved_takes')
+
+
 def test_copied_model_cannot_confirm_its_own_disagreement(tmp_path,monkeypatch):
     source=tmp_path/'book.md'
     source.write_text('Fill this vessel with exactly five liters of clean water before final inspection.')
