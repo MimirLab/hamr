@@ -552,7 +552,8 @@ def continues_native_paragraph(left, right):
 def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=False,
                   action_context=False, description_roles=None, report_modifiers=False,
                   trace_alternation=False, count_report_continuations=False, protect_titles=False,
-                  anonymous_viewpoint=False, corroborate_anonymous=False, semicolon_continuations=False):
+                  anonymous_viewpoint=False, corroborate_anonymous=False, semicolon_continuations=False,
+                  anonymous_continuations=()):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -646,6 +647,14 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         logical_positions.append(position)
         prior_anchor = anchor
 
+    anonymous_positions = logical_positions
+    if anonymous_continuations:
+        anonymous_positions = []
+        merged = 0
+        for row,position in zip(quotes,logical_positions,strict=True):
+            merged += row['fragment']['id'] in anonymous_continuations
+            anonymous_positions.append(position-merged)
+
     for index,row in enumerate(quotes):
         if confirmed[index] or row['fragment'].get('narrative_use'):
             continue
@@ -722,22 +731,22 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
             # An unnamed narrator only corroborates a close, independently
             # reported turn by the candidate. Distant reports can belong to
             # another participant in a larger conversation.
-            if (anonymous_viewpoint and len(pair)==1
-                    and (not corroborate_anonymous or any(distance==2 for _,_,distance in neighbors))):
-                # A printed first-person tag can establish the other side of a
-                # local exchange even when the narrator's name is unknown.
-                for near in (index-1,index+1):
-                    if not 0<=near<len(quotes) or not links[min(index,near)] or confirmed[near]:
-                        continue
-                    nearby = quotes[near]['fragment']
-                    report = reports.get(nearby['id'])
-                    if (report and report['actor'].casefold()=='i' and 'spoken_form' not in report
-                            and not nearby.get('narrative_use')):
-                        distance = abs(logical_positions[near]-logical_positions[index])
-                        neighbors.append((near,'narrator',distance))
-                        anonymous_pair = True
-                if anonymous_pair:
-                    pair.add('narrator')
+            if anonymous_viewpoint and len(pair)==1:
+                origin = anonymous_positions[index]
+                local = [(near,role,abs(anonymous_positions[near]-origin)) for near,role,_ in neighbors]
+                if not corroborate_anonymous or any(distance==2 for _,_,distance in local):
+                    for near in (index-1,index+1):
+                        if not 0<=near<len(quotes) or not links[min(index,near)] or confirmed[near]:
+                            continue
+                        nearby = quotes[near]['fragment']
+                        report = reports.get(nearby['id'])
+                        if (report and report['actor'].casefold()=='i' and 'spoken_form' not in report
+                                and not nearby.get('narrative_use')):
+                            local.append((near,'narrator',abs(anonymous_positions[near]-origin)))
+                            anonymous_pair = True
+                    if anonymous_pair:
+                        neighbors = local
+                        pair.add('narrator')
             if len(pair)==2:
                 # A proposal must have support on both sides or corroboration
                 # from two confirmed relatives in the same local exchange.
