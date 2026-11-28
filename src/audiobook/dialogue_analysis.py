@@ -17,6 +17,8 @@ CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
 NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*[,.!?;:—–]|[ \t]*$)')
 VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintly)\s*[,.;:!?…—–]*\s*$')
 REPORTING_ADVERB = re.compile(r'\s+(?:[a-z]+ly|right now|now)(?:\s+(?:[a-z]+ly|now))*$')
+COMPARATIVE_REPORTING_MANNER = re.compile(
+    r'\s*,\s+(?:(?:still|even|much|rather)\s+)?(?:more|less)\s+[a-z]+ly\.\s*')
 REPORTING_CONNECTIVE = re.compile(r'(?:And|But|Now|Presently|Then)[ \t]+')
 REPORTING_NAME_END = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 CONTINUATION_ARTIFACT = re.compile(r'\b(?:chant|song|voice|message|recitation|refrain|letter|speech|story)$',re.I)
@@ -306,7 +308,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
                     named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False,
                     named_relatives=False, interjection_reports=False, complete_reporting=False,
-                    reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False):
+                    reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False,
+                    comparative_reporting_manner=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -510,11 +513,13 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 if head:=NOMINAL_HEAD.match(suffix,last):
                     # Keep the established actor label and finish the narrator's tag.
                     report_last = head.end()
-            apposition = None
+            attachment = None
             if reporting_cues and index+1<len(outer) and '\n\n' not in text[quote.end:following]:
-                apposition = VOICE_APPOSITION.fullmatch(suffix,report_last)
-            if apposition:
-                report_last += len(apposition[0].rstrip())
+                attachment = VOICE_APPOSITION.fullmatch(suffix,report_last)
+                if comparative_reporting_manner and not (attachment or voice_source or speaking_form):
+                    attachment = COMPARATIVE_REPORTING_MANNER.fullmatch(suffix,report_last)
+            if attachment:
+                report_last += len(attachment[0].rstrip())
             else:
                 report_last += len(re.match(r'\s*[,.;:!?—–]*',suffix[report_last:])[0])
             if voice_source:
@@ -710,7 +715,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  kinship_reports=identity_revision>=36,named_relatives=identity_revision>=37,
                                  interjection_reports=identity_revision>=40,complete_reporting=identity_revision>=41,
                                  reported_turn_onset=identity_revision>=43,named_speech_opening=identity_revision>=44,
-                                 continued_turn_reports=identity_revision>=50)
+                                 continued_turn_reports=identity_revision>=50,
+                                 comparative_reporting_manner=identity_revision>=55)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):

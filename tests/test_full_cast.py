@@ -1846,6 +1846,37 @@ def test_report_continuation_preserves_existing_and_independent_quotes(tmp_path,
     assert [(q['parts'],q['speaker']) for q in new]==[(q['parts'],q['speaker']) for q in old]
 
 
+@pytest.mark.parametrize('manner',['still more\r\ndisagreeably','less sharply','even more quietly'])
+def test_comparative_reporting_manner_keeps_the_source_turn(tmp_path,manner):
+    source = tmp_path/'story.txt'
+    source.write_bytes(('“Don’t you remember yesterday?” said the Sand-fairy, '+manner+
+                        '. “You asked me to let you have your wishes.”').encode())
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-108')['full_cast']['quotation_fragments']
+    result = plan(doc,{'full_cast':{}})
+    first,second = result['full_cast']['quotation_fragments']
+    assert old[1]['speaker'] is None
+    assert first['speaker']==second['speaker'] and first['speaker'] is not None
+    assert first['turn']==second['turn']
+    assert [row['parts'] for row in (first,second)]==[row['parts'] for row in old]
+    assert [unit['cast']['label'] for unit in result['utterances']]==['the Sand-fairy','Narrator','the Sand-fairy']
+    assert ' '.join(manner.split()) in result['utterances'][1]['text']
+
+
+@pytest.mark.parametrize('second',[
+    '\n\n“Let me think about it.”',
+    ' “Let me think about it,” said Robert.',
+])
+def test_comparative_manner_cannot_take_an_independent_reply(tmp_path,second):
+    source = tmp_path/'story.txt'
+    source.write_text('“Don’t you remember yesterday?” said the Sand-fairy, much less sharply.'+second)
+    doc = inspect_source(source)
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-108')
+    after = plan(doc,{'full_cast':{}})
+    select = lambda result: [(q['parts'],q['speaker']) for q in result['full_cast']['quotation_fragments']]
+    assert select(after)==select(before)
+
+
 def test_plain_text_italics_preserve_literal_context_and_technical_words(tmp_path):
     source = tmp_path/'manual.txt'
     source.write_text('Read the variable _current_ and run `print(_mode_)` next.\n\n'
