@@ -551,7 +551,8 @@ def continues_native_paragraph(left, right):
 
 def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=False,
                   action_context=False, description_roles=None, report_modifiers=False,
-                  trace_alternation=False, count_report_continuations=False, protect_titles=False):
+                  trace_alternation=False, count_report_continuations=False, protect_titles=False,
+                  anonymous_viewpoint=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -716,6 +717,22 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
 
         if not observed and row['bare']:
             pair = {speaker for _,speaker,_ in neighbors}
+            anonymous_pair = False
+            if anonymous_viewpoint and len(pair)==1:
+                # A printed first-person tag can establish the other side of a
+                # local exchange even when the narrator's name is unknown.
+                for near in (index-1,index+1):
+                    if not 0<=near<len(quotes) or not links[min(index,near)] or confirmed[near]:
+                        continue
+                    nearby = quotes[near]['fragment']
+                    report = reports.get(nearby['id'])
+                    if (report and report['actor'].casefold()=='i' and 'spoken_form' not in report
+                            and not nearby.get('narrative_use')):
+                        distance = abs(logical_positions[near]-logical_positions[index])
+                        neighbors.append((near,'narrator',distance))
+                        anonymous_pair = True
+                if anonymous_pair:
+                    pair.add('narrator')
             if len(pair)==2:
                 # A proposal must have support on both sides or corroboration
                 # from two confirmed relatives in the same local exchange.
@@ -724,7 +741,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                     expected = next(iter(pair-{speaker})) if distance%2 else speaker
                     edge = 'before' if near<index else 'after'
                     evidence = {'turn':quotes[near]['fragment']['id'],'side':edge}
-                    if expected==addressee:
+                    if expected==addressee or anonymous_pair and expected=='narrator':
                         continue
                     by_side = votes[expected].setdefault('alternation',{})
                     score = max(1,weights['alternating_turn']-int(distance>2))

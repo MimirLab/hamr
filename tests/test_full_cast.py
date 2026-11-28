@@ -2614,6 +2614,24 @@ def test_courtesy_address_does_not_give_a_narrator_a_name(tmp_path,address):
         row['parts'] for row in previous['quotation_fragments']]
 
 
+def test_unnamed_first_person_tags_can_anchor_a_named_reply(tmp_path):
+    path = tmp_path/'door.txt'
+    path.write_text('I walked to the door.\n\n'
+                    '“May I come in?” asked Nell.\n\n'
+                    '“Give me a moment,” I said.\n\n'
+                    '“I can wait by the door.”\n\n'
+                    '“Please do,” I answered.',encoding='utf-8')
+    doc = inspect_source(path)
+    previous = plan(doc,{'full_cast':{}},rule_revision='faithful-115')['full_cast']
+    current = plan(doc,{'full_cast':{}})['full_cast']
+    roles = {row['id']:row['label'] for row in current['roles']}
+    fragments = current['quotation_fragments']
+    assert [row['speaker'] for row in previous['quotation_fragments']][1:]==[None,None,None]
+    assert [roles.get(row['speaker']) for row in fragments]==['Nell',None,'Nell',None]
+    assert not current['viewpoints']
+    assert [row['parts'] for row in fragments]==[row['parts'] for row in previous['quotation_fragments']]
+
+
 def test_first_person_vocatives_require_independent_evidence_and_never_recast_prose(tmp_path):
     source = tmp_path / 'story.txt'
     scene = ('I walked to the doorway.\n\n“Come along, Clara,” Neri said.\n\n“I will,” I said.\n\n'
