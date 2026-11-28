@@ -3,7 +3,7 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=111
+RULE_NUMBER=112
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -21,6 +21,7 @@ CAST_SOURCE_VOICE_FIT = {
 TOKEN_EXACT_REPEATS=rules_since(60)
 PLAIN_EMPHASIS_RULES=rules_since(62)
 CAPTION_READING_RULES=rules_since(82)
+CORROBORATED_CHARACTER_RULES=rules_since(112)
 CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49','faithful-50','faithful-51',*SHARED_SPEECH_RULES)
 TASK_LABEL_RULES=('faithful-28','faithful-29','faithful-30','faithful-31','faithful-32',*CONTINUITY_RULES)
 NUMBERING_RULES=('faithful-26','faithful-27',*TASK_LABEL_RULES)
@@ -267,6 +268,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     from .source_numbering import collect as source_numbering, split_numbered
 
     numbered = source_numbering(doc) if rule_revision in NUMBERING_RULES else {}
+    from .text_evidence import repeated_mail_headers, suspect_characters
+
+    character_repairs = repeated_mail_headers(doc.blocks, overrides) if rule_revision in CORROBORATED_CHARACTER_RULES else {}
     original_by_id={b.id:b.source for b in doc.blocks}
     authored_lines={b.id for b in doc.blocks if b.locator.get('authored_line_breaks')}
     verse_links = authored_verse_links(doc.blocks) if continuous and rule_revision in ('faithful-48','faithful-49','faithful-50','faithful-51',*SHARED_SPEECH_RULES) else {}
@@ -516,14 +520,18 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             from .epub_semantics import note_issues
             hints=unresolved(b)+note_issues(b,note_policy)
             if hints:action='unreadable';reason=' '.join(hints);text=''
-        damaged=None
+        damaged=character_repair=None
         if rule_revision in NORMALIZATION_TRACE and text:
-            from .text_evidence import suspect_characters
             damaged=suspect_characters(text)
             if damaged:
                 damaged['input_basis']='block_source' if text==b.source else 'prepared_reading'
                 if text!=b.source:damaged['input']=text
-                action='unreadable';reason='Source reading has an unmapped, private-use or control character. Check the original and supply a verified reading.';text=''
+                if action=='speak' and text==b.source and (repair:=character_repairs.get(b.id)):
+                    text=text[:repair['start']]+repair['replacement']+text[repair['end']:]
+                    character_repair=repair
+                    reason='Restore closing punctuation from an intact mail header with the same field, printed name and address.'
+                else:
+                    action='unreadable';reason='Source reading has an unmapped, private-use or control character. Check the original and supply a verified reading.';text=''
         if rule_revision in ('faithful-10','faithful-11',*SOURCE_STRUCTURE):
             if chapter!=block_chapter or chapter_id!=block_chapter_id:after_source_gap=False
             placement=overrides.get(b.id,{}).get('placement')
@@ -577,6 +585,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                 b,cells,table_fragments if action=='companion' else (),source_readings)):
             decisions[-1]['context_structure']=structure
         if damaged:decisions[-1]['source_characters']=damaged
+        if character_repair:decisions[-1]['source_character_repair']=character_repair
         if (optional_reference or continuous and b.role=='furniture') and b.issue:decisions[-1]['source_warning']=b.issue
         if rule_revision in ('faithful-5','faithful-6','faithful-7','faithful-8','faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE):decisions[-1]['abbreviations']=abbreviation_audit
         if rule_revision in MODERN:

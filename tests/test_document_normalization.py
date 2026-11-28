@@ -4,7 +4,7 @@ import zipfile
 import pytest
 from reportlab.pdfgen.canvas import Canvas
 
-from audiobook.core import Error, digest
+from audiobook.core import Block, Document, Error, digest
 from audiobook.importers import cached_inspect, epub, inspect, markdown, pdf
 from audiobook.planner import normalize, plan
 from audiobook.speech_compare import comparison_tokens, mathematical_markers
@@ -265,6 +265,56 @@ def test_unknown_character_is_localized_and_can_be_repaired():
     policy = {'source_sha256':doc.source_sha256,'blocks':{bad['block']:{'verified':True,'action':'speak',
               'reason':'Checked the original visual reading.', 'expected_source_sha256':digest(bad['source'].encode()),'spoken':'Value 0.93 is uncertain.'}}}
     assert 'Value 0.93' in speech(plan(doc,{'document':policy}))
+
+
+@pytest.mark.parametrize('policy', [{}, {'full_cast':{}}])
+def test_repeated_email_header_repairs_only_missing_closing_punctuation(policy):
+    source = io.BytesIO()
+    with zipfile.ZipFile(source,'w') as book:
+        book.writestr('META-INF/container.xml','<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>')
+        book.writestr('book.opf','<package><manifest><item id="a" href="a.xhtml"/>'
+                      '<item id="b" href="b.xhtml"/></manifest><spine><itemref idref="a"/>'
+                      '<itemref idref="b"/></spine></package>')
+        book.writestr('a.xhtml','<html><body><h1>First</h1><p><b>From:</b> “Nora Page”</p>'
+                      '<p>&lt;nora@example.test&gt;</p><p>The first letter.</p></body></html>')
+        book.writestr('b.xhtml','<html><body><h1>Second</h1><p><b>From:</b> “Nora Page��</p>'
+                      '<p>&lt;nora@example.test&gt;</p><p>The next letter.</p></body></html>')
+    document = epub(source.getvalue())
+    raw = {block.id:block.source for block in document.blocks}
+    result = plan(document,policy)
+    assert not result['issues']
+    repaired, = [row for row in result['decisions'] if row.get('source_character_repair')]
+    repair = repaired['source_character_repair']
+    assert repaired['action']=='speak' and repaired['spoken']=='From: “Nora Page”'
+    assert repaired['source']==raw[repaired['block']]=='From: “Nora Page��'
+    assert repaired['source'][repair['start']:repair['end']]=='��'
+    assert repaired['source_characters']['count']==2 and repair['replacement']=='”'
+    for evidence in (repair['target'],repair['witness']):
+        assert evidence['sha256']==digest(raw[evidence['block']].encode())
+        assert evidence['address_sha256']==digest(raw[evidence['address_block']].encode())
+    assert repaired['spoken'] in speech(result)
+    if policy:
+        assert all(unit['cast']['speaker']=='narrator' for unit in result['utterances']
+                   if repaired['block'] in unit['sources'])
+    assert plan(document,policy,rule_revision='faithful-111')['issues'][0]['block']==repaired['block']
+    assert {block.id:block.source for block in document.blocks}==raw
+
+
+@pytest.mark.parametrize('damaged,extra,separate_scope', [
+    ('From: “Nora Pa�� <nora@example.test>', (), False),
+    ('From: “Nora Page�� <different@example.test>', (), False),
+    ('To: “Nora Page�� <nora@example.test>', (), False),
+    ('From: “Nora Page�� and then she laughed.', (), False),
+    ('From: “Nora Page��', ('<nora@example.test>',), True),
+    ('From: “Nora Page�� <nora@example.test>', ('From: “Eli Gray” <nora@example.test>',), False),
+    ('From: “Nora Page��\x1c <nora@example.test>', (), False),
+])
+def test_email_punctuation_repair_requires_exact_source_corroboration(damaged,extra,separate_scope):
+    source = ['From: “Nora Page” <nora@example.test>',damaged,*extra]
+    blocks = [Block(str(index), text, {'format':'epub','occurrence':2 if separate_scope and index==2 else 1})
+              for index,text in enumerate(source)]
+    decision = plan(Document('Mail','epub','hash',blocks))['decisions'][1]
+    assert decision['action']=='unreadable' and 'source_character_repair' not in decision
 
 
 def test_nonpainting_pdf_text_admits_an_independent_visual_reading(monkeypatch):
