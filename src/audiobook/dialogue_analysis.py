@@ -321,7 +321,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_relatives=False, interjection_reports=False, complete_reporting=False,
                     reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False,
                     comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False,
-                    attached_speech_verbs=False, fronted_report=False, voice_origins=False):
+                    attached_speech_verbs=False, fronted_report=False, voice_origins=False,
+                    coordinated_voice_origins=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -407,7 +408,13 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     if voice_origins:
         origin_verb = r'(?P<verb>said|cried|asked|replied|answered|called|shouted|whispered|murmured|hissed|exclaimed)'
         origin_end = r'(?=\s*(?:[,.!?;:—–]|(?:to|from|through|over|who|whom|whose)\b|$))'
-        origin_report = re.compile(rf'\s*,?\s*{origin_verb}\s+the\s+(?:[a-z-]+,?\s+){{0,3}}voice\s+of\s+'
+        voice_modifier = r'(?:[a-z-]+,?\s+){0,3}'
+        if coordinated_voice_origins:
+            # Keep a single modified noun. A comma can instead separate an
+            # already printed speaker from an adjoining manner of speech.
+            coordinated = r'[a-z-]+\s+(?:and|but)\s+(?:rather|very|quite|almost|slightly|still)\s+[a-z-]+\s+'
+            voice_modifier = rf'(?:{voice_modifier}|{coordinated})'
+        origin_report = re.compile(rf'\s*,?\s*{origin_verb}\s+the\s+{voice_modifier}voice\s+of\s+'
                                    rf'{speaker}{origin_end}')
     indirect = re.compile(
         r'\s+(?:that(?!\s+(?:day|morning|afternoon|evening|night|week|month|year|time|moment)\b)'
@@ -802,7 +809,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  extended_neuter=identity_revision>=57,
                                  attached_speech_verbs=identity_revision>=59,
                                  fronted_report=identity_revision>=62,
-                                 voice_origins=identity_revision>=64)
+                                 voice_origins=identity_revision>=64,
+                                 coordinated_voice_origins=identity_revision>=65)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):

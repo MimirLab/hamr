@@ -559,6 +559,23 @@ def test_voice_origin_honorific_uses_the_established_speaker_identity():
     assert actor['label']=='Syed Mohammed' and 'Mr. Syed Mohammed' in actor['aliases']
 
 
+@pytest.mark.parametrize(('tag','owner'),[
+    ('said the deep and rather sarcastic voice of Mr. Rochester, proceeding from the chair.', 'Mr. Rochester'),
+    ('replied the quiet but still familiar voice of Mira from the next room.', 'Mira'),
+    ('said the girl, in the low voice of alarm.', 'the girl'),
+    ('said the girl, in the quiet but very distinct voice of the watchman.', 'the girl'),
+])
+def test_coordinated_voice_manner_keeps_the_grammatical_speaker(tag,owner):
+    quote='“Come in,”'
+    doc=Document('At the door','text','edition',[Block('scene',f'{quote} {tag}',{})])
+    old,book=(plan(doc,{'full_cast':{}},rule_revision=rules) for rules in ('faithful-121','faithful-122'))
+    assert ' '.join(u['text'] for u in book['utterances'])==' '.join(u['text'] for u in old['utterances'])
+    witness,=book['full_cast']['quotation_fragments']
+    roles={role['id']:role['label'] for role in book['full_cast']['roles']}
+    assert roles[witness['speaker']]==owner
+    assert all(u['cast']['speaker']=='narrator' for u in book['utterances'][1:])
+
+
 @pytest.mark.parametrize('source,owners',[
     ('“What a racket!” The kettle hissed. “It is ready,” Mira said.', [None,'Mira']),
     ('“The window.” Mira hissed, “Stay low.”', [None,'Mira']),
