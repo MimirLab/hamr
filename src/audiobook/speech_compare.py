@@ -14,7 +14,7 @@ from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 
-POLICY='bounded-english-composed-scale-typed-v61'
+POLICY='bounded-english-composed-scale-typed-v62'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -33,6 +33,8 @@ SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored
                    'maximise':'maximize','recognise':'recognize',
                    'traveller':'traveler','travellers':'travelers',
                    'travelled':'traveled','travelling':'traveling',
+                   'syphon':'siphon','syphons':'siphons','syphoned':'siphoned','syphoning':'siphoning',
+                   'gipsy':'gypsy','gipsies':'gypsies','moustache':'mustache','armour':'armor',
                    # CMUdict gives both surname spellings the phones R IY1 D.
                    'reid':'reed'}
 COMPOUND_SPELLINGS={'dustbowl':('dust','bowl'),'mathml':('math','ml'),'dtbook':('dt','book'),
@@ -43,7 +45,11 @@ COMPOUND_SPELLINGS={'dustbowl':('dust','bowl'),'mathml':('math','ml'),'dtbook':(
                     'filename':('file','name'),'dockhand':('dock','hand'),
                     'dockhands':('dock','hands'),'stonemason':('stone','mason'),
                     'stonemasons':('stone','masons'),
-                    'everybody':('every','body'),"everybody's":('every',"body's")}
+                    'everybody':('every','body'),"everybody's":('every',"body's"),
+                    'today':('to','day'),'tomorrow':('to','morrow'),'forever':('for','ever'),
+                    'daresay':('dare','say'),'onto':('on','to'),'someday':('some','day'),
+                    'goodbye':('good','bye'),'goldfish':('gold','fish'),
+                    'sandpit':('sand','pit'),'gatehouse':('gate','house')}
 ORDINALS={word:i for i,word in enumerate(['zeroth','first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth','thirteenth','fourteenth','fifteenth','sixteenth','seventeenth','eighteenth','nineteenth','twentieth'])}
 ORDINALS.update(thirtieth=30,fortieth=40,fiftieth=50,sixtieth=60,seventieth=70,eightieth=80,ninetieth=90)
 SCALES={'thousand':1000,'million':10**6,'billion':10**9}

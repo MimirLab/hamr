@@ -79,6 +79,7 @@
 - Full Cast follows quoted speech reported by tags such as “hissed the dockhand” and “came the voice of Mira.” A supported continuation keeps the character’s voice across an intervening description, which the narrator reads in full.
 - Full Cast can keep a character’s voice through two spoken lines separated by a single action in the same paragraph. The narrator reads the action, and the cast report records the exact source evidence for the continuation.
 - Speech QA accepts standard spellings such as “traveling” and “travelling,” and spoken compounds such as “stonemason” and “stone mason.”
+- Speech QA matches common historical spellings such as “syphon” and “siphon” or “to-morrow” and “tomorrow.” Run `hamr qa JOB --recheck` to recheck saved recordings. Reports retain the original transcript and flag remaining speech differences.
 - TEI verse follows marked running lines in one speech request, preserving the original line breaks and each line’s source location. Full Cast keeps separate actors at a change of speaker.
 - Speech QA can retry a short line when two independent recognizers agree on the same substituted word inside a longer mismatch. The repair history retains the original take and the exact word position.
 - Speech QA accounts for known alternate name spellings and source-supported phonetic spellings in dialogue. Reports keep the raw transcript and flag remaining differences.

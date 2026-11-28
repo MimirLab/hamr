@@ -74,6 +74,20 @@ def test_spaced_everybody_keeps_recorded_insertions_and_omissions_visible():
     assert c(expected) != c(heard.replace('everybody’s','every'))
 
 
+def test_historical_compounds_compare_without_hiding_spoken_word_changes():
+    from audiobook.speech_compare import residual_edits
+
+    expected = 'I daresay we can go to the sand-pit to-morrow.'
+    observed = 'I dare say we can go to the sandpit tomorrow.'
+    assert c(expected) == c(observed)
+    edits = residual_edits(c(expected), c(observed + ' Now.'))
+    assert [(row['operation'], row['observed']) for row in edits] == [('insert', ['now'])]
+    assert c(expected) != c(observed.replace('tomorrow', 'today'))
+    assert c(expected) != c(observed.replace('sandpit', 'pit'))
+    assert c('Good-bye to the gold-fish for ever.') == c('Goodbye to the goldfish forever.')
+    assert c('Some day we can get on to the gate-house.') == c('Someday we can get onto the gatehouse.')
+
+
 def test_pence_compounds_preserve_the_price_and_unit_for_both_observers():
     from audiobook.pipeline import corroborated, critical
 
@@ -363,6 +377,11 @@ def test_common_english_spelling_variants_preserve_changed_words():
     assert c('Two travellers favour the new defences.') != c('Two travellers fear the new offences.')
     assert c('Descent from a common ancestor.') != c('Dissent from a common ancestor.')
     assert c('The fox caches food.') != c('The fox catches food.')
+    assert c('A syphon, armour and a moustache.') == c('A siphon, armor and a mustache.')
+    assert c('A syphon, armour and a moustache.') != c('A siphon, arm and a mustache.')
+    assert c('The gipsy walked over to the gipsies.') == c('The gypsy walked over to the gypsies.')
+    assert c('Bring two syphons to-day.') != c('Bring three siphons today.')
+    assert c('Do not bring the syphon to-day.') != c('Do bring the siphon today.')
 
 
 def test_equivalent_name_spellings_preserve_adjacent_words_and_changed_sounds():
