@@ -174,6 +174,83 @@ def test_default_plan_uses_literal_source_age_with_group_and_phase_controls(tmp_
             'Ada and Ruth','But the children themselves','Ada was always a hopeful child'}
 
 
+@pytest.mark.parametrize(('description','later','years','age'),[
+    ('John Reed was a schoolboy of fourteen years old; four years older than I.', '',14,'teenage'),
+    ('Fifteen-year-old John Reed watched the door.', '',15,'teenage'),
+    ('John Reed was already twelve years old.', '',12,'child'),
+    ('John Reed was a lively, soft-spoken boy of thirteen, with a steady voice.', '',13,'teenage'),
+    ('John Reed, the eldest of the four, was sixteen, and tall.', '',16,'teenage'),
+    ('John Reed was only 2 years old.', '',2,'very young child'),
+    ('John Reed was seventy-two years old.', '',72,None),
+    ('John Reed was 4 years old when his uncle first visited.', '',4,None),
+    ('John Reed was five years old.', '* * *\n\n“Come in,” said John Reed.',5,None),
+    ('John Reed was six years old.', 'Years later, he returned.\n\n“Come in,” said John Reed.',6,None),
+    ('John Reed was eight years old.', 'John Reed was twenty years old.\n\n“Come in,” said John Reed.',8,None),
+    ('I remembered when John Reed was ten years old.', '',None,None),
+    ('“John Reed was nine years old,” said Mary.', '',None,None),
+    ('John Reed was twelve.', '',None,None),
+    ('John Reed was a man of thirteen talents.', '',None,None),
+    ('John Reed was fourteen years older than Mary.', '',None,None),
+])
+def test_numeric_age_keeps_the_source_and_only_constrains_the_witnessed_portrayal(
+    tmp_path,description,later,years,age,
+):
+    from audiobook import cast_claims, cast_evidence
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.intake import inspect_source
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT, plan, RULES
+
+    source=tmp_path/'bookshelf.txt'
+    source.write_text(f'{description}\n\n“Please pass the book,” said John Reed.\n\n{later}')
+    doc=inspect_source(source)
+    old,new=(plan(doc,{'full_cast':{}},rule_revision=rule) for rule in ('faithful-119',RULES))
+    assert [(u['text'],u['cast'],u['sources']) for u in old['utterances']]==[
+        (u['text'],u['cast'],u['sources']) for u in new['utterances']]
+    role, = [r['id'] for r in new['full_cast']['roles'] if r['label']=='John Reed']
+    dossier = new['full_cast']['dossiers'][role]
+    profile = dossier.get('actor_proposal',{}).get('profile',{})
+    assert profile.get('age')==age
+    graph=Analysis(doc,{},identity_revision=for_rules(RULES),source_voice_fit=CAST_SOURCE_VOICE_FIT[RULES])
+    packets = list(cast_evidence.packets(graph,2048,role_evidence_revision=9))
+    recorded=cast_claims.accepted(packets,{'revision':cast_claims.REVISION,'packets':{}})[role]
+    observations=[row for row in recorded['claims'].values() if 'age_years' in row.get('source_observation',{})]
+    if years is None:
+        assert not observations
+    else:
+        row=next(item for item in observations if item['source_observation']['age_years']==years)
+        witness=recorded['evidence'][row['witnesses'][0]['evidence']]['source']
+        assert row['scope']=='narrative_phase' and witness['text'] in description
+    if age:
+        witness, = [row['source']['text'] for row in graph.source_presentations[role]
+                    if row['scope']=='portrayal_age']
+        assert witness in description
+        if 'schoolboy' in description or 'soft-spoken boy' in description:
+            assert profile['placement']=='masculine'
+
+
+def test_an_edited_speech_span_cannot_inherit_a_younger_actors_age():
+    from audiobook.core import Block, Document, digest
+    from audiobook.planner import plan
+
+    later = 'Come inside now.'
+    doc = Document('Book','text','edition',[
+        Block('age','Rhea was fourteen years old.',{}),
+        Block('first','“It is open,” said Rhea.',{}),
+        Block('boundary','* * *',{},role='scene_break'),
+        Block('second',later,{}),
+    ])
+    baseline = plan(doc,{'full_cast':{}})['full_cast']
+    role, = [r['id'] for r in baseline['roles'] if r['label']=='Rhea']
+    assert baseline['dossiers'][role]['actor_proposal']['profile']['age']=='teenage'
+    edit = {'block':'second','start':0,'end':len(later),'speaker':role,
+            'reason':'Printed script ownership confirmed.', 'expected_source_sha256':digest(later.encode())}
+    result = plan(doc,{'full_cast':{'roles':{role:{'label':'Rhea'}},'spans':[edit]}})
+    new = result['full_cast']['dossiers'][role]
+    assert 'age' not in new.get('actor_proposal',{}).get('profile',{})
+    assert any(unit['text']==later and unit['cast']['speaker']==role for unit in result['utterances'])
+
+
 def test_source_age_retains_an_independently_supported_portrayal():
     age = {'scope':'named_narration','dimension':'age','value':'child','description':'a child',
            'source':{'block':'b1','start':0,'end':16,'text':'Omar was a child'}}

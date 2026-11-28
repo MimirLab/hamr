@@ -84,7 +84,7 @@ def inputs(analysis, biography, quoted):
     for claim in biography['claims']:
         if (claim['facet'] not in FACETS or claim['scope'] not in SCOPES
                 or claim['basis'] not in ('narrator_assertion','observed_behavior')
-                or claim['stance']!='asserted'):
+                or claim['stance']!='asserted' or 'age_years' in claim.get('source_observation',{})):
             continue
         witnesses = {}
         for span in claim.get('witnesses',()):

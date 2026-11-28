@@ -577,7 +577,8 @@ class Analysis:
     def named_descriptions(self):
         from .cast_descriptions import named_descriptions
 
-        return named_descriptions(self,possessives=self.source_voice_fit>=4,ages=self.source_voice_fit>=9)
+        return named_descriptions(self,possessives=self.source_voice_fit>=4,
+                                  ages=self.source_voice_fit>=9,numerical_ages=self.source_voice_fit>=12)
 
     @cached_property
     def named_bodies(self):

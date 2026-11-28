@@ -695,13 +695,16 @@ def named_portrayals(packet,dossier):
             continue
         name = packet['labels'][packet['role']]
         voice = fact['dimension']=='register'
+        age = fact['dimension']=='age_years'
         words = ' '.join(fact['description'].split())
         portrait = f'having {words}' if voice else words
         support = {identifier:evidence[identifier] for identifier in (row['id'],*fact.get('support',()))}
+        statement = (f"The narrator gives {name}’s age as {fact['value']} in this passage."
+                     if age else f'The narrator describes {name} as {portrait}.')
         claim = {'role':packet['role'],'facet':'speech_behavior' if voice else 'embodiment',
-                 'scope':'recurring_habit' if voice else 'identity',
+                 'scope':'recurring_habit' if voice else 'narrative_phase' if age else 'identity',
                  'basis':'narrator_assertion','stance':'asserted',
-                 'statement':f'The narrator describes {name} as {portrait}.','support':list(support),
+                 'statement':statement,'support':list(support),
                  'related_role':None,
                  'source_observation':{fact['dimension']:fact['value']}}
         identifier = key(claim)[:24]

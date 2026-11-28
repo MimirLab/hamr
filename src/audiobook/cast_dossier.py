@@ -193,6 +193,11 @@ def source_presentation(analysis):
                                 (link['role'],'adult',link['evidence'][2])):
             if proof:=source_part(analysis.blocks,anchor):
                 rows[role].append({'dimension':'age','value':age,'scope':'portrayal_age','source':proof})
+    if analysis.source_voice_fit>=12:
+        from .cast_age import scoped_numeric_ages
+
+        for role,observation in scoped_numeric_ages(analysis):
+            rows[role].append(observation)
     return {role:[row for row in evidence
                   if row['dimension']=='presentation' or row['scope']=='portrayal_age']
             for role,evidence in rows.items()}

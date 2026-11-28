@@ -4,7 +4,8 @@ from itertools import pairwise
 import re
 
 from .boundaries import sentence_spans
-from .cast_age import AGES, DESCRIPTION as AGE_DESCRIPTION
+from .cast_age import AGE_BEFORE_NAME, AGE_ELSEWHERE, AGES, age_after_name, years_old
+from .cast_age import DESCRIPTION as AGE_DESCRIPTION
 from .cast_dossier import source_part
 from .dialogue_analysis import visible_source
 from .dialogue_identity import in_scene, person_name, scene_scope
@@ -12,6 +13,7 @@ from .dialogue_identity import in_scene, person_name, scene_scope
 
 PRESENTATION = {'woman':'feminine','girl':'feminine','lady':'feminine',
                 'man':'masculine','boy':'masculine','gentleman':'masculine'}
+AGED_PRESENTATION = {**PRESENTATION,'schoolboy':'masculine','schoolgirl':'feminine'}
 DESCRIPTORS = ('enormous|small|tall|short|large|slight|stout|slim|slender|stocky|broad-shouldered|'
                'elderly|older|old|young|middle-aged|matronly|striking|graceful|frail|robust|burly|'
                'pale|ruddy|bald|bearded|well-dressed|dignified|quiet|unassuming')
@@ -44,7 +46,7 @@ GROUP_SUBJECT = re.compile(r'\s+(?:are|were|will|would|had|have|did|shall|should
 GROUP_START = re.compile(r'\s*(?:(?:and|but)\s+)?',re.I)
 
 
-def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False):
+def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False, numerical_ages=False):
     """Collect exact subject and description spans for uniquely named speakers."""
     from .cast_embodiment import DESCRIPTION as BODY_DESCRIPTION, LIMITED_BODY
     from .full_cast import authored_ownership
@@ -98,7 +100,8 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False)
                  for start in (line['start'],*(match.end() for match in
                      (COORDINATED_CLAUSE.finditer(text,line['start'],line['end']) if ages else ()))))
         for start,end,initial in spans:
-            subject = name_pattern.match(text,start,end)
+            prefix = AGE_BEFORE_NAME.match(text,start,end) if numerical_ages else None
+            subject = name_pattern.match(text,prefix.end() if prefix else start,end)
             if not subject:
                 continue
             name = ' '.join(subject['name'].casefold().split())
@@ -106,7 +109,12 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False)
             if len(eligible)!=1:
                 continue
             scope = 'named_narration'
-            if ages and (match:=AGE_DESCRIPTION.match(text,subject.end(),end)):
+            numeric = (prefix or age_after_name(text,subject.end(),end)) if numerical_ages else None
+            if numeric:
+                match = numeric if not prefix else subject
+                dimension,value = 'age_years',years_old(numeric)
+                scope = 'numeric_narration'
+            elif ages and (match:=AGE_DESCRIPTION.match(text,subject.end(),end)):
                 dimension,value = 'age',AGES[match['noun'].casefold()]
             elif not initial:
                 continue
@@ -125,7 +133,7 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False)
                 dimension,value = 'presentation','feminine' if possessive.casefold()=='her' else 'masculine'
             else:
                 continue
-            first,last = subject.start('name'),match.end()
+            first,last = prefix.start('years') if prefix else subject.start('name'),match.end()
             if scene in unclosed and (analysis.block_order[block.id],last)>unclosed[scene]:
                 continue
             if (text[first:last]!=block.source[first:last] or LIMITED.match(text,last,end)
@@ -134,8 +142,21 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False)
                 continue
             proof = source_part(analysis.blocks,{'block':block.id,'start':first,'end':last})
             description = match.groupdict().get('description',match[0].strip())
-            results[eligible[0]].append({'scope':scope,'dimension':dimension,'value':value,
-                'description':description,'source':proof})
+            row = {'scope':scope,'dimension':dimension,'value':value,'description':description,'source':proof}
+            if numeric:
+                row.update(description=' '.join(text[first:last].split()),
+                           elsewhere=bool(AGE_ELSEWHERE.match(text,last,end)))
+                noun = (numeric.groupdict().get('noun') or '').casefold()
+                if not row['elsewhere'] and (presentation:=AGED_PRESENTATION.get(noun)):
+                    if literal:=PORTRAYAL.match(text,subject.end(),end):
+                        detail = source_part(analysis.blocks,{'block':block.id,'start':first,'end':literal.end()})
+                        words = literal['description']
+                    else:
+                        detail = proof
+                        words = f'a {noun}'
+                    results[eligible[0]].append({'scope':'named_narration','dimension':'presentation',
+                                                 'value':presentation,'description':words,'source':detail})
+            results[eligible[0]].append(row)
     if narrative:
         for role,observation in described_groups(analysis,by_name,names,narrative,results):
             results[role].append(observation)

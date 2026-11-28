@@ -341,8 +341,8 @@ def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False,
 
 def named_windows(analysis, role, group, descriptions):
     """Retain compact exact descriptions even in a crowded retrieval window."""
-    dimensions = {'formation':{'presentation','body','age'},'voice_and_phases':{'register'},
-                  'character':{'presentation','register','body','age'}}
+    dimensions = {'formation':{'presentation','body','age','age_years'},'voice_and_phases':{'register'},
+                  'character':{'presentation','register','body','age','age_years'}}
     chosen = set()
 
     def card(source, mentions):
