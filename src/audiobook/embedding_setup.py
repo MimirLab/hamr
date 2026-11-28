@@ -16,9 +16,10 @@ from .local_text import LocalTextRecipe, LocalTextRuntime
 
 SETTINGS = 'cast-embedding.json'
 REGISTRY = CATALOG.with_name('embedding_assets.json')
-# Start with a compact general encoder. Downshift to verified lower-memory
-# transports when the machine cannot fit it. Literary quality is measured separately.
+# Keep the tested encoder order and prefer native acceleration within each
+# model. Its CPU transport remains available when the accelerator fails setup.
 AUTO = ('harrier270_q8', 'f2llm80_q8', 'gist_small_q8', 'leaf_ir_q8_with_head')
+TRANSPORT_ORDER = {'rocm':0, 'vulkan':1, 'cpu':2}
 CONTROL_DOCUMENTS = [
     'Mara whispered so quietly that the guard on the other side of the door could not hear her.',
     'Professor Elias Rowan is called Professor Rowan by students and Elias by his sister.',
@@ -82,13 +83,19 @@ def active(store):
     return None
 
 
+def automatic_profiles(rows):
+    for model in AUTO:
+        matching = [name for name in rows if name==model or name.startswith(model+'-')]
+        yield from sorted(matching,key=lambda name:TRANSPORT_ORDER[rows[name]['backend']])
+
+
 def advise(store,host):
     rows = profiles(store,host)
-    selected = next((name for name in AUTO if rows[name]['fits']),None)
+    selected = next((name for name in automatic_profiles(rows) if rows[name]['fits']),None)
     installed = active(store)
     return {'active':installed,'recommended':selected,'profiles':rows,
-            'reason':('The recommendation uses the pinned encoder, available system memory and disk. '
-                      'Setup checks native passage ranking before activation.'),
+            'reason':('The recommendation prefers a fitting accelerator for the same encoder. '
+                      'Setup checks the actual device and passage ranking before activating a route.'),
             'setup_command':command(store.root,'setup','--cast-analysis') if selected else None}
 
 
@@ -195,7 +202,7 @@ def provision(store,progress,cache=None,selected=None):
     if selected and selected not in rows:
         raise Error('embedding_profile',f'Unknown embedding profile {selected!r}.',command(store.root,'doctor','--json'))
     failures = []
-    for name in (selected,) if selected else AUTO:
+    for name in (selected,) if selected else automatic_profiles(rows):
         row = rows[name]
         if not row['fits']:
             failures.append(row['reason'])
@@ -226,7 +233,9 @@ def provision(store,progress,cache=None,selected=None):
         except Error as error:
             if selected or (error.code!='cast_device' and not error.code.startswith(('local_text_','embedding_'))):
                 raise
-            failures.append(error.message)
+            failures.append(f'{name}: {error.message}')
+            if progress:
+                progress.stage(f'{name} failed its device or ranking check. Trying the next fitting route.')
             continue
         outcome = {'identity':identity(row),'executable':str(executable),
                    'runtime_tree_sha256':key(runtime_tree(tree)),'measurement':measurement}

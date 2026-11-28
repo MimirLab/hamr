@@ -132,11 +132,11 @@ hamr plan "My book.epub" --full-cast --json
 hamr open "My book.epub" --full-cast --voice cast:nigel-thornberry
 ```
 
-Setup selects and checks a compatible embedding model, then considers the pinned Ternary Bonsai 2 profiles that fit the current host. It checks the selected device, complete context and attribution of two identical lines before saving the runtime recipe. This check qualifies installation and execution. Broader editorial accuracy is measured separately.
+Setup tries a fitting GPU route for the recommended embedding model and checks the actual device and passage ranking. It can fall back to CPU with the same weights. It then considers the pinned Ternary Bonsai 2 profiles that fit the current host and checks context and attribution of two identical lines before saving that recipe. These checks verify installation and execution. Broader editorial accuracy is measured separately.
 
 Linux can use an eligible AMD ROCm device, Vulkan or CPU. When a matched casting comparison covers the detected hardware and context, `doctor` explains which backend it favors and why.
 
-Use `hamr doctor --json` to see each fitting profile, its cache format, memory estimate and download size. Setup accepts `--embedding-profile PROFILE` and `--cast-profile PROFILE` for exact choices, and `--cast-context TOKENS` for a required biography and analysis context. Ordinary decoding is the automatic choice while DFlash2 quality and speed are being qualified across workloads. Explicit DFlash2 profiles use their trained matching head and check that the runtime actually verified draft tokens.
+Use `hamr doctor --json` to see each fitting profile, its cache format, memory estimate and download size. Setup accepts `--embedding-profile PROFILE` and `--cast-profile PROFILE` for exact choices, and `--cast-context TOKENS` for a required biography and analysis context. To put retrieval on CPU, run `hamr setup --cast-analysis --embedding-profile harrier270_q8`. Text analysis still chooses its own route. Ordinary decoding is the automatic choice while DFlash2 quality and speed are being qualified across workloads. Explicit DFlash2 profiles use their trained matching head and check that the runtime actually verified draft tokens.
 
 Jina v5 Nano and Small are available as `jina5_nano_q8` and `jina5_small_q8` for character evidence retrieval. They use about 233 MB and 639 MB respectively for the model download. Both have been checked on Linux CPU and AMD ROCm. On a compatible accelerator, choose the device-specific ID listed by `doctor`. Setup runs a passage-ranking check before activating the selected model.
 

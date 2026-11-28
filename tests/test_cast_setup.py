@@ -1,6 +1,8 @@
+from contextlib import nullcontext
 import json
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from audiobook import cast_profiles, cast_setup, cli, embedding_setup, hardware
@@ -34,6 +36,53 @@ def test_shared_device_counts_both_allocations_against_one_pool():
     gpu = {'memory_kind':'shared','available_vram_bytes':2*hardware.GIB,'name':'test integrated GPU'}
     assert 'system memory' in cast_profiles.fit(data,gpu,budget)
     assert cast_profiles.fit(data,{**gpu,'memory_kind':'dedicated'},budget) is None
+
+
+def embedding_host():
+    gpu = {'name':'AMD card','pci_bus':'0000:0a:00.0','memory_kind':'dedicated',
+           'available_vram_bytes':8*hardware.GIB,'vulkan_device':True,'rocm_kfd_access':True}
+    return {**cpu_host(8*hardware.GIB),'ram_total_bytes':16*hardware.GIB,
+            'gpus':[gpu],'vulkan':{'status':'available'}}
+
+
+def test_embedding_recommendation_prefers_the_same_encoder_on_supported_hardware(tmp_path,monkeypatch):
+    store = Store(tmp_path/'state')
+    monkeypatch.setattr(embedding_setup.shutil,'disk_usage',lambda _:SimpleNamespace(free=40*hardware.GIB))
+    host = embedding_host()
+    result = embedding_setup.advise(store,host)
+    assert result['recommended']=='harrier270_q8-rocm'
+    assert result['profiles']['harrier270_q8-rocm']['target']==result['profiles']['harrier270_q8']['target']
+    host['gpus'][0]['rocm_kfd_access'] = False
+    assert embedding_setup.advise(store,host)['recommended']=='harrier270_q8-vulkan'
+    host['gpus'][0]['available_vram_bytes'] = 128*cast_profiles.MIB
+    assert embedding_setup.advise(store,host)['recommended']=='harrier270_q8'
+    assert embedding_setup.advise(store,cpu_host(3*hardware.GIB))['recommended']=='harrier270_q8'
+
+
+def test_embedding_setup_rejects_gpu_checks_and_uses_the_same_cpu_encoder(tmp_path,monkeypatch):
+    store = Store(tmp_path/'state')
+    monkeypatch.setattr(embedding_setup,'inspect_host',embedding_host)
+    monkeypatch.setattr(embedding_setup.shutil,'disk_usage',lambda _:SimpleNamespace(free=40*hardware.GIB))
+    monkeypatch.setattr(embedding_setup,'remaining_bytes',lambda *args:0)
+    monkeypatch.setattr(embedding_setup,'get_asset',lambda store,pin,cache,progress:tmp_path/pin['path'])
+    monkeypatch.setattr(embedding_setup,'check_archive',lambda *args:None)
+    monkeypatch.setattr(embedding_setup,'verified_runtime',lambda *args,**kwargs:(tmp_path,tmp_path/'llama-server'))
+    monkeypatch.setattr(embedding_setup,'runtime_tree',lambda _:[])
+    tried = []
+    def device(row,executable):
+        tried.append(row['profile'])
+        if row['backend']!='cpu':
+            raise Error('cast_device','The selected accelerator could not be verified.')
+        assert embedding_setup.active(store) is None
+        return None
+    runtime = SimpleNamespace(placement={'device':'CPU'},allocation={},process=SimpleNamespace(pid=-1))
+    monkeypatch.setattr(embedding_setup,'device_name',device)
+    monkeypatch.setattr(embedding_setup,'LocalTextRuntime',lambda *args:nullcontext(runtime))
+    monkeypatch.setattr(embedding_setup,'embed',lambda *args,**kwargs:(np.eye(2),{}))
+    result = embedding_setup.provision(store,None)
+    assert tried==['harrier270_q8-rocm','harrier270_q8-vulkan','harrier270_q8']
+    assert result['identity']['profile']=='harrier270_q8'
+    assert result['measurement']['ranks']==[0,1] and embedding_setup.active(store)==result
 
 
 def test_backend_preference_uses_exact_measured_device_driver_and_context(tmp_path,monkeypatch):
