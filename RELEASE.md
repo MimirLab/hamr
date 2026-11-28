@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Natural mastering reduces short, unusually loud high-frequency bursts in solo and full-cast books. It keeps authored vocal sounds, the verified takes, and the book's timing. [Audio mastering](docs/USAGE.md#audio-mastering)
 - Full Cast designs original character voices. Saved and built-in clones are selected directly for a narrator or a specific role. The cast report identifies any dialogue delivered by the narrator.
 - Characters with identical voice directions get separate generation seeds. Preview, resume and full rendering use the same saved seed for each take.
 - Full Cast carries a narrator’s explicit childhood descriptions into the voice direction. A corroborated group description can inform several named characters, with source evidence retained in their dossiers.
