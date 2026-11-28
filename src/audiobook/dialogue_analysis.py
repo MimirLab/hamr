@@ -19,6 +19,7 @@ VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintl
 REPORTING_ADVERB = re.compile(r'\s+(?:[a-z]+ly|right now|now)(?:\s+(?:[a-z]+ly|now))*$')
 COMPARATIVE_REPORTING_MANNER = re.compile(
     r'\s*,\s+(?:(?:still|even|much|rather)\s+)?(?:more|less)\s+[a-z]+ly\.\s*')
+PARAGRAPH_SEPARATOR = re.compile(r'(?:\r?\n){2}')
 REPORTING_CONNECTIVE = re.compile(r'(?:And|But|Now|Presently|Then)[ \t]+')
 REPORTING_NAME_END = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 CONTINUATION_ARTIFACT = re.compile(r'\b(?:chant|song|voice|message|recitation|refrain|letter|speech|story)$',re.I)
@@ -309,7 +310,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False,
                     named_relatives=False, interjection_reports=False, complete_reporting=False,
                     reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False,
-                    comparative_reporting_manner=False):
+                    comparative_reporting_manner=False, native_report_wraps=()):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -501,6 +502,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         report_last = max(last,match.end())
         kinship = kinship_reports and relation.fullmatch(actor)
         kinship_name = None
+        wrapped_manner = False
         if suffix_match:
             if (named_relatives and kinship and match.start('verb')<first and last==report_last
                     and (named:=appositive_name.match(suffix,last)) and person_name(named['name'])):
@@ -514,10 +516,16 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     # Keep the established actor label and finish the narrator's tag.
                     report_last = head.end()
             attachment = None
-            if reporting_cues and index+1<len(outer) and '\n\n' not in text[quote.end:following]:
-                attachment = VOICE_APPOSITION.fullmatch(suffix,report_last)
+            if reporting_cues and index+1<len(outer):
+                if '\n\n' not in text[quote.end:following]:
+                    attachment = VOICE_APPOSITION.fullmatch(suffix,report_last)
                 if comparative_reporting_manner and not (attachment or voice_source or speaking_form):
-                    attachment = COMPARATIVE_REPORTING_MANNER.fullmatch(suffix,report_last)
+                    start = offset+report_last
+                    if manner_attachment:=COMPARATIVE_REPORTING_MANNER.fullmatch(text,start,following):
+                        separators = [match.start() for match in PARAGRAPH_SEPARATOR.finditer(text,start,following)]
+                        if all(boundary in native_report_wraps for boundary in separators):
+                            attachment = manner_attachment
+                            wrapped_manner = bool(separators)
             if attachment:
                 report_last += len(attachment[0].rstrip())
             else:
@@ -528,6 +536,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       'mention_start':offset+first, 'mention_end':offset+last,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
+                      **({'wrapped_reporting_manner':True} if wrapped_manner else {}),
                       **({'standalone_report':True} if prior_paragraph else {}),
                       **({'voice_source':True} if voice_source else {}),
                       **({'kinship_report':True} if kinship else {}),
@@ -594,7 +603,7 @@ def collapses_pair(fact, redirected):
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None,
              shared_speech=False, source_bound_roles=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
-    from .dialogue_context import (acknowledged_replies, interrupted_reporting_subjects,
+    from .dialogue_context import (acknowledged_replies, continues_native_paragraph, interrupted_reporting_subjects,
                                    narrated_reporting_subjects, policy, resolve_scene)
     from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
                                     narrated_family_members, normalize_name, printed_self_names,
@@ -706,6 +715,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if start<=issue['start']<end:
                     unresolved.append({'block':block.id,'start':issue['start']-start,'end':len(block.source),
                                        'reason':issue['reason']})
+        native_report_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
+                               if identity_revision>=56 and source_positions[left.id]+1==source_positions[right.id]
+                               and continues_native_paragraph(left,right)}
         direct = direct_evidence(text,scan.quotations,cue_pattern,actor_pattern,
                                  quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
@@ -716,7 +728,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  interjection_reports=identity_revision>=40,complete_reporting=identity_revision>=41,
                                  reported_turn_onset=identity_revision>=43,named_speech_opening=identity_revision>=44,
                                  continued_turn_reports=identity_revision>=50,
-                                 comparative_reporting_manner=identity_revision>=55)
+                                 comparative_reporting_manner=identity_revision>=55,
+                                 native_report_wraps=native_report_wraps)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):

@@ -529,6 +529,9 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         between = (text[stop-1:stop]+gap).strip()
         return between=='.' or between==',' and interior[:1].islower()
 
+    def same_report_paragraph(left, right, report):
+        return report.get('wrapped_reporting_manner') or '\n\n' not in text[left['end']:right['start']]
+
     logical_positions = []
     prior_anchor = None
     position = -1
@@ -540,7 +543,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
             prior = reports.get(left['fragment']['id'])
             if (prior and confirmed[index-1] and left['fragment'].get('basis')=='explicit_reporting_clause'
                     and left['end']<=prior['reporting_start']<prior['reporting_end']<=row['start']
-                    and links[index-1] and '\n\n' not in text[left['end']:row['start']]
+                    and links[index-1] and same_report_paragraph(left,row,prior)
                     and continues_report(left,row,prior)):
                 # The reporting clause connects both quotations to a single turn.
                 logical_positions.append(position)
@@ -666,7 +669,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                             and (proof:=action_source(anchor['end'],first,modifier_start,
                                                       modifier_start+len(modifier.rstrip())))):
                         add(confirmed[previous],'continued_after_report',{**witness,**proof[1]})
-                if links[previous] and '\n\n' not in text[anchor['end']:first]:
+                if links[previous] and same_report_paragraph(anchor,row,previous_report):
                     if continues_report(anchor,row,previous_report):
                         add(confirmed[previous],'continued_after_report',witness)
                 elif (action_context and gap.strip() and not votes

@@ -1877,6 +1877,32 @@ def test_comparative_manner_cannot_take_an_independent_reply(tmp_path,second):
     assert select(after)==select(before)
 
 
+@pytest.mark.parametrize(('x','y','wrap'),[(40,701,True),(65,701,False),(40,685,False)])
+def test_comparative_reporting_manner_uses_native_pdf_line_geometry(tmp_path,x,y,wrap):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'an earlier wish.pdf'
+    pdf = Canvas(str(path),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(40,720,'“Don’t you remember yesterday?” said the Sand-fairy, still more')
+    pdf.drawString(x,y,'disagreeably. “You asked me to let you have your wishes')
+    pdf.drawString(x,y-19,'wherever you happened to be.”')
+    pdf.save()
+    doc = inspect_source(path)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-109')['full_cast']['quotation_fragments']
+    result = plan(doc,{'full_cast':{}})
+    first,second = result['full_cast']['quotation_fragments']
+    assert old[1]['speaker'] is None
+    assert [row['parts'] for row in (first,second)]==[row['parts'] for row in old]
+    assert second['speaker']==(first['speaker'] if wrap else None)
+    if wrap:
+        assert first['turn']==second['turn']
+        _,report,_ = result['utterances']
+        assert report['cast']['speaker']=='narrator'
+        assert report['cast']['kind']=='reporting_clause'
+        assert report['text']=='said the Sand-fairy, still more disagreeably.'
+
+
 def test_plain_text_italics_preserve_literal_context_and_technical_words(tmp_path):
     source = tmp_path/'manual.txt'
     source.write_text('Read the variable _current_ and run `print(_mode_)` next.\n\n'
