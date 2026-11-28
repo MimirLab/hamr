@@ -1315,6 +1315,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         separate_reporting_manner(turns,roles,spans,mentions,bindings,blocks,
                                   set(initial_roles)|replaced_roles,document.source_sha256,
                                   household_roles=identity_revision>=49,known_forms=identity_revision>=51)
+    if identity_revision>=67:
+        from .dialogue_actions import observe
+
+        for fragment,parts in observe(scenes,block_order):
+            fragment.setdefault('narrated_actions',[]).extend(parts)
     if replaced_roles:
         used_roles = {fragment['speaker'] for fragment in turns.values()}
         for role in replaced_roles-used_roles-initial_roles.keys():

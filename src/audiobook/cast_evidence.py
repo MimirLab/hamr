@@ -154,7 +154,9 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
         speech = []
         for left,right in zip(edges,edges[1:]):
             owner = next((row for row in reversed(spans) if row['start']<=left<right<=row['end']
-                          and (row.get('speaker')!=NARRATOR or row.get('basis')=='manual')),None)
+                          and (row.get('speaker')!=NARRATOR or row.get('basis') in ('manual','narrated_action'))),None)
+            if owner and owner.get('basis')=='narrated_action':
+                continue
             quoted = any(row['start']<=left<right<=row['end'] for row in performed)
             if owner is not None or quoted:
                 speaker = owner.get('speaker') if owner else None

@@ -241,6 +241,12 @@ class Analysis:
             self.enhanced = apply(self)
         if not defer_role_merges:
             self.apply_role_merges()
+        self.narrated_actions = {}
+        for fragment in self.discovery['quotation_fragments']:
+            for part in fragment.get('narrated_actions',()):
+                span = {'start':part['start'],'end':part['end'],'speaker':NARRATOR,'basis':'narrated_action',
+                        'reported_turns':[fragment['turn']] if fragment['turn'] else []}
+                self.narrated_actions.setdefault(part['block'],[]).append(span)
         self.spoken_forms = {row['turn'] or row['id']:row['spoken_form']
                              for row in self.discovery['quotation_fragments'] if 'spoken_form' in row}
         from .cast import characters
@@ -333,7 +339,7 @@ class Analysis:
         return [*(row for row in discovered_spans if 'shared_dialogue' not in row),*self.known_attribution(block),
                 *(row for row in shared if not any(item['start']<row['end'] and row['start']<item['end']
                                                    for item in explicit)),
-                *authored,*explicit]
+                *self.narrated_actions.get(block.id,()),*authored,*explicit]
 
     def prepare(self, block, spoken, *, reading=None, audit=None, reactions=(), reading_offset=0):
         """Project ownership after all source and pronunciation changes finish."""
@@ -396,7 +402,7 @@ class Analysis:
                 delivery = next((span['delivery'] for span in reversed(projected)
                                  if span['start']<=start and end<=span['end'] and span.get('delivery')),None)
             kind = ('dialogue' if speaker!=NARRATOR else 'speaker_label' if basis=='tei_speaker'
-                    else 'reporting_clause' if basis=='reporting_clause' else block.role if block.role!='body'
+                    else 'reporting_clause' if basis in ('reporting_clause','narrated_action') else block.role if block.role!='body'
                     else 'narration')
             rows.append({'start':start, 'end':end, 'speaker':speaker, 'kind':kind,
                          'evidence':[owner['source']] if owner else [], 'basis':owner['basis'] if owner else 'narration',

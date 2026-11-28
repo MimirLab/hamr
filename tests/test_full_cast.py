@@ -655,6 +655,94 @@ def test_resumed_report_preserves_speech_across_native_pdf_lines(tmp_path,x,expe
                    for u in new['utterances'])
 
 
+@pytest.mark.parametrize(('source','aside','actor'),[
+    ('“Lizzy! Georgy! (calling to his sisters) Tell mother I am coming!” said John Reed.',
+     '(calling to his sisters)','John Reed'),
+    ('“You saw her, (turning to Mr. Knightley,) and I did too,” said Emma.',
+     '(turning to Mr. Knightley,)','Emma'),
+    ("“Shan’t I? (looking round with the expectation of everybody's assent)—Do not you all think I shall?” said Miss Bates.",
+     "(looking round with the expectation of everybody's assent)",'Miss Bates'),
+])
+def test_embedded_action_keeps_the_narrator_and_spoken_ownership(source,aside,actor):
+    from audiobook.cast_evidence import scan
+    from audiobook.full_cast import Analysis
+
+    doc = Document('The exchange','text','edition',[Block('exchange',source,{})])
+    previous,current = (plan(doc,{'full_cast':True},rule_revision=rules)
+                        for rules in ('faithful-123','faithful-124'))
+    old, = previous['full_cast']['quotation_fragments']
+    new, = current['full_cast']['quotation_fragments']
+    assert (new['parts'],new['speaker'],new['turn'])==(old['parts'],old['speaker'],old['turn'])
+    spoken = lambda book: re.findall(r"\w+(?:['’]\w+)?|[^\w\s]",' '.join(u['text'] for u in book['utterances']))
+    assert spoken(current)==spoken(previous)
+    head,narration,tail,report = current['utterances']
+    assert [u['cast']['label'] for u in (head,narration,tail,report)]==[actor,'Narrator',actor,'Narrator']
+    assert head['cast']['source_turns']==tail['cast']['source_turns']==[new['turn']]
+    assert all(u['cadence']['kind']=='reporting_clause' for u in (head,narration))
+    part, = new['narrated_actions']
+    assert source[part['start']:part['end']]==aside
+    graph = Analysis(doc,{},shared_speech=True)
+    _,windows = scan(graph,whole_edition=True)
+    marked = [mark for row in windows for mark in row['speech'] if mark['speaker']==new['speaker']]
+    assert len(marked)==2
+    assert all(mark['end']<=part['start'] or part['end']<=mark['start'] for mark in marked)
+
+
+@pytest.mark.parametrize('source',[
+    '“His worst habit, (calling to his sisters), was the reason the neighbors left,” said Mira.',
+    '“She started, (turning to Emma) and left,” said Mira.',
+    '“Keep going, (turning to his notes), and look for the map.” said Mira.',
+    '“I have changed my mind (and I hope you will too),” said Mira.',
+])
+def test_embedded_action_preserves_spoken_parentheses(source):
+    doc = Document('The exchange','text','edition',[Block('exchange',source,{})])
+    previous,current = (plan(doc,{'full_cast':True},rule_revision=rules)
+                        for rules in ('faithful-123','faithful-124'))
+    assert [(u['text'],u['cast']) for u in previous['utterances']]==[
+        (u['text'],u['cast']) for u in current['utterances']]
+    assert all('narrated_actions' not in row for row in current['full_cast']['quotation_fragments'])
+
+
+@pytest.mark.parametrize('ownership',['authored','manual'])
+def test_embedded_action_respects_explicit_speech_ownership(ownership):
+    text = '“You saw her, (turning to Mr. Knightley,) and I did too,” said Emma.'
+    aside = '(turning to Mr. Knightley,)'
+    first = text.index(aside)
+    end = first+len(aside)
+    locator = {}
+    policy = {'roles':{'stage':{'label':'Author-selected actor'}}}
+    if ownership=='authored':
+        locator['inline_semantics'] = [{'kind':'speech_owner','source_start':first,'source_end':end,
+                                       'speaker':'stage','source':aside}]
+    else:
+        policy['spans'] = [{'block':'exchange','start':first,'end':end,'speaker':'stage',
+                           'reason':'Reviewed ownership','expected_source_sha256':digest(aside.encode())}]
+    doc = Document('The exchange','text','edition',[Block('exchange',text,locator)])
+    new = plan(doc,{'full_cast':policy})
+    selected, = [u for u in new['utterances'] if 'turning to Mister Knightley' in u['text']]
+    assert selected['cast']['speaker']=='stage'
+
+
+def test_embedded_action_can_wrap_across_native_pdf_lines(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'calling.pdf'
+    pdf = Canvas(str(path),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(44,720,'“Lizzy! Georgy! (calling to')
+    pdf.drawString(44,701,'his sisters) Tell mother I am coming!” said John Reed.')
+    pdf.save()
+    doc = inspect_source(path)
+    new = plan(doc,{'full_cast':True})
+    head,narrator,tail,report = new['utterances']
+    assert narrator['text']=='(calling to his sisters)'
+    assert [u['cast']['label'] for u in (head,narrator,tail,report)]==['John Reed','Narrator','John Reed','Narrator']
+    owner, = new['full_cast']['quotation_fragments']
+    assert len(owner['narrated_actions'])==2
+    assert [n['block'] for n in owner['narrated_actions']]==narrator['sources']
+    assert narrator['cast']['reported_turns']==[owner['turn']]
+
+
 @pytest.mark.parametrize('source,owners',[
     ('“What a racket!” The kettle hissed. “It is ready,” Mira said.', [None,'Mira']),
     ('“The window.” Mira hissed, “Stay low.”', [None,'Mira']),
