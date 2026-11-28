@@ -2566,6 +2566,35 @@ def test_first_person_dialogue_uses_its_section_name_while_prose_stays_with_narr
     assert any(u['text']=='“Keep close,”' and u['cast']['delivery']=='whisper' for u in plan_result['utterances'])
 
 
+@pytest.mark.parametrize(('report','last','owners'),[
+    ('I boomed, every syllable a note of triumph.', '“Keep the light.”', ('Leena','Leena')),
+    ('I admitted. I’d taken a careless turn at the gate.', '“Where do I go?”', ('Leena','Leena')),
+    ('I hazarded.', '“Keep the light.”', ('Leena','Leena')),
+    ('I admitted Vera to the room.', '“Where do I go?”', (None,None)),
+    ('I admitted. I waited for her reply.', '“Where do I go?”', ('Leena',None)),
+    ('I admitted. I looked up as Vera approached.', '“Where do I go?”', ('Leena',None)),
+    ('I boomed, every syllable a note of triumph.', '“Keep the light,” said Vera.', ('Leena','Vera')),
+    ('I boomed, every syllable a note of triumph.', '\n\n“Keep the light.”', ('Leena',None)),
+])
+def test_attached_reporting_verbs_and_owned_asides_preserve_the_viewpoint(tmp_path,report,last,owners):
+    source = tmp_path/'lantern.txt'
+    source.write_text(f'Chapter One · Leena\n\nI put down my bag. “Very well,” {report} {last}',encoding='utf-8')
+    doc = inspect_source(source)
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-113')
+    after = plan(doc,{'full_cast':{}})
+    roles = {row['id']:row['label'] for row in after['full_cast']['roles']}
+    fragments = after['full_cast']['quotation_fragments']
+    assert tuple(roles.get(item['speaker']) for item in fragments)==owners
+    assert [item['parts'] for item in fragments]==[
+        item['parts'] for item in before['full_cast']['quotation_fragments']]
+    assert [word for unit in after['utterances'] for word in unit['text'].split()]==[
+        word for unit in before['utterances'] for word in unit['text'].split()]
+    narrated = ' '.join(unit['text'] for unit in after['utterances'] if unit['cast']['speaker']=='narrator')
+    assert report in narrated
+    if owners==('Leena','Leena'):
+        assert fragments[0]['turn']==fragments[1]['turn']
+
+
 def test_first_person_vocatives_require_independent_evidence_and_never_recast_prose(tmp_path):
     source = tmp_path / 'story.txt'
     scene = ('I walked to the doorway.\n\n“Come along, Clara,” Neri said.\n\n“I will,” I said.\n\n'

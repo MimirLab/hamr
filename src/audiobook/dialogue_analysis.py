@@ -34,6 +34,15 @@ REPORTING_GESTURE = re.compile(
     r'(?:(?:little|long|short|black|white|gr[ae]y|brown|curled)\s+){0,3}'
     r'(?:mo?ustache|beard|chin|whiskers)\.\s*')
 FIRST_PERSON_WORD = re.compile(r'\bI\b')
+SPEECH_SOUND_ASIDE = re.compile(
+    r'\s*(?:every|each)\s+(?:word|syllable)\s+(?:was\s+)?(?:a|an)\s+'
+    r'[a-z][a-z -]{1,110}\.\s*')
+VIEWPOINT_ASIDE = re.compile(
+    r"\s*I(?:['’](?:d|m|ve))?\s+(?P<action>[^.!?;:“”\"\n]{1,180})\.\s*")
+ASIDE_OTHER_ACTOR = re.compile(
+    r"\b(?:[A-Z][a-z]+|he|she|they|we|him|her|them|his|their|another|someone|anyone)\b")
+ASIDE_TURN_CUE = re.compile(
+    r"\b(?:wait(?:ed|ing)?|listen(?:ed|ing)?|silent|silence|reply|replies|answer|uttered|spoke)\b",re.I)
 VOICE_LOCATION = re.compile(
     r"[ \t]+(?:from|through|over)\s+(?:(?!(?:and|or|but|while|as|before|after|until|when|who|that|"
     r"said|asked|replied|called)\b)[a-z]+(?:[ \t]+|(?=\.))){1,12}\.(?=[ \t]*$)")
@@ -310,7 +319,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False,
                     named_relatives=False, interjection_reports=False, complete_reporting=False,
                     reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False,
-                    comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False):
+                    comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False,
+                    attached_speech_verbs=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -379,6 +389,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         cue = r'(?P<verb>demanded|intimated)'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{closing}')
                              for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
+    if attached_speech_verbs:
+        complete_tags.append(re.compile(
+            rf'\s*,?\s*{speaker}\s+(?P<verb>admitted|hazarded|boomed){adverb}'
+            r'(?=[ \t]*[,.;:!?—–]|\s*$)'))
     voice_of = re.compile(rf'\s*,?\s*(?P<verb>came\s+the\s+voice\s+of)\s+{speaker}') if reporting_cues else None
     if voice_sources:
         from .performance import ATTRIBUTION
@@ -555,9 +569,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
 
 
 def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False,
-                           gestural_continuations=False, neuter_native_order=None):
+                           gestural_continuations=False, neuter_native_order=None, viewpoint_asides=False):
     """Fill an unowned final quote after a same-paragraph postposed report."""
-    from .dialogue_context import continues_native_paragraph
+    from .dialogue_context import HANDOFF, REPORTING_HANDOFF, continues_native_paragraph
 
     def protected(part):
         locator = blocks[part['block']].locator
@@ -571,7 +585,10 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             narrated = first['id'] in antecedents
             report = reports.get(first['id'])
             following = reports.get(second['id'])
-            if (not (first.get('basis')=='explicit_reporting_clause' or narrated) or second['speaker'] is not None
+            viewpoint = (viewpoint_asides and first.get('basis')=='first_person_viewpoint'
+                         and report and report['actor']=='I')
+            if (not (first.get('basis')=='explicit_reporting_clause' or narrated or viewpoint)
+                    or second['speaker'] is not None
                     or not report or report.get('voice_source') or report.get('kinship_report')
                     or second.get('narrative_use') or 'spoken_form' in second
                     or any(f['continued'] or f['mixed_delimiters'] for f in (first,second))
@@ -593,15 +610,23 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             later = context[index+2]['start'] if index+2<len(context) else len(text)
             tail = text[right['end']:later].split('\n\n',1)[0].strip()
             punctuation = text[stop-1]
+            gap = text[stop:right['start']]
             gesture = (gestural_continuations and not following and punctuation==','
                        and FIRST_PERSON_WORD.search(text[left['start']+1:left['end']-1])
-                       and FIRST_PERSON_WORD.match(words)
-                       and REPORTING_GESTURE.fullmatch(text[stop:right['start']]))
+                       and FIRST_PERSON_WORD.match(words) and REPORTING_GESTURE.fullmatch(gap))
+            aside = False
+            if viewpoint and not following:
+                if punctuation==',':
+                    aside = bool(SPEECH_SOUND_ASIDE.fullmatch(gap))
+                elif punctuation=='.' and (owned := VIEWPOINT_ASIDE.fullmatch(gap)):
+                    action = owned['action']
+                    aside = not (ASIDE_OTHER_ACTOR.search(action) or ASIDE_TURN_CUE.search(action)
+                                 or HANDOFF.search(action) or REPORTING_HANDOFF.search(action))
             if (not left['end']<=report['reporting_start']<stop<=right['start']
-                    or '\n\n' in bridge or not gesture and text[stop:right['start']].strip()
+                    or '\n\n' in bridge or not (gesture or aside) and gap.strip()
                     or text[left['start']]!=text[right['start']]
                     or not words or words[-1] not in '.!?'
-                    or not (gesture or punctuation=='.' and words[0].isupper()
+                    or not (gesture or (aside or punctuation=='.') and words[0].isupper()
                             or narrated and punctuation==',' and words[0].islower()
                             or semicolon_continuations and punctuation==';' and words[0].islower())
                     or tail not in ('','.','!','?')):
@@ -758,7 +783,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  continued_turn_reports=identity_revision>=50,
                                  comparative_reporting_manner=identity_revision>=55,
                                  native_report_wraps=native_report_wraps,
-                                 extended_neuter=identity_revision>=57)
+                                 extended_neuter=identity_revision>=57,
+                                 attached_speech_verbs=identity_revision>=59)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -1211,8 +1237,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             scenes,reports,blocks,antecedents,semicolon_continuations=identity_revision>=51,
             gestural_continuations=identity_revision>=53,
             neuter_native_order=block_order if identity_revision>=57 else None,
+            viewpoint_asides=identity_revision>=59,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
+            if 'viewpoint' in anchor:
+                fragment['viewpoint'] = anchor['viewpoint']
             if anchor['id'] in antecedents:
                 fragment['attribution_witness'] = {'kind':'exchange','parts':[
                     *anchor['attribution_witness']['parts'],*(
