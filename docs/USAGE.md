@@ -139,7 +139,7 @@ If the same quotation is whispered, Hamr can keep the whisper and the authored s
 
 An attribution can specify both delivery and emotion. “She whispered eagerly” asks for a whisper with a little anticipation. “She whispered angrily” keeps the line quiet and gives it restrained anger. Hamr can connect longer speaker descriptions such as “the tall man with a scar” to the same reporting clause. If the attribution interrupts one continuous turn, both quoted parts share the delivery and the attribution uses the usual narrator voice.
 
-In Full Cast, the narrator also reads a clearly described action printed inside a quotation, such as “Lizzy! Georgy! (calling to his sisters) Tell mother I am coming!” The same actor speaks on both sides, and parentheses that belong to the spoken line stay with the actor. Source coordinates in the companion preserve the original text and the action's location.
+In Full Cast, the narrator also reads a clearly described action printed inside a quotation, such as “Lizzy! Georgy! (calling to his sisters) Tell mother I am coming!” The same actor speaks on both sides, and parentheses that belong to the spoken line stay with the actor. The action can inform how the character resumes speaking. A lasting trait needs supporting evidence beyond that exchange. Source coordinates in the companion preserve the original text and the action's location.
 
 Authored sounds are available in the ordinary workflow. Listening evidence includes leading sighs for Nigel Thornberry and Cave Johnson on Linux CPU Q8, trailing sighs on Linux Vulkan Q8, and Nigel's opening chuckle on Vulkan Q8 and F16. The plan records the direction that ran. Delivery varies with the voice, engine and passage.
 

@@ -89,10 +89,17 @@ def inputs(analysis, biography, quoted):
         witnesses = {}
         for span in claim.get('witnesses',()):
             block,start,end = span['block'],span['start'],span['end']
-            if any(start<b and a<end for a,b in quoted.get(block,())):
+            action_turn = None
+            if claim.get('narrated_action'):
+                action_turn = next((mark['action_turn'] for mark in analysis.narrated_actions.get(block,())
+                                    if mark['action_actor']==claim['role'] and mark['start']<=start<end<=mark['end']),None)
+                if action_turn is None:
+                    continue
+            elif any(start<b and a<end for a,b in quoted.get(block,())):
                 continue
             if part:=anchor(analysis,span):
-                witnesses.setdefault(key(part),{**part,'text':span['text']})
+                witnesses.setdefault(key(part),{**part,'text':span['text'],
+                                                **({'target_turn':action_turn} if action_turn else {})})
         if witnesses:
             yield claim,list(sorted(witnesses.values(),key=lambda span:position(analysis,span)))
 
@@ -138,10 +145,12 @@ def request(runtime, role, entries, analysis):
                             'scene':analysis.discovery['block_scenes'][span['block']]}
                   for num,span in enumerate(witnesses,1)}
         catalogue[slot]={'observation':claim['statement'],'scope':claim['scope'],'witnesses':provided}
-        fields={'witness':enumeration(provided),'extent':enumeration(EXTENTS),
+        extents = ('none','turn') if claim.get('narrated_action') else EXTENTS
+        clears = 0 if claim.get('narrated_action') else len(AXES)
+        fields={'witness':enumeration(provided),'extent':enumeration(extents),
                 'action':enumeration(('none',*ACTIONS)),
                 'changes':{'type':'array','maxItems':3,'items':enumeration(CHANGES)},
-                'clears':{'type':'array','maxItems':len(AXES),'items':enumeration(AXES)}}
+                'clears':{'type':'array','maxItems':clears,'items':enumeration(AXES)}}
         shapes[slot]={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
     schema={'type':'object','properties':shapes,'required':list(shapes),'additionalProperties':False}
     messages=[{'role':'system','content':INTERPRET},{'role':'user','content':json.dumps(
@@ -168,6 +177,8 @@ def request(runtime, role, entries, analysis):
         extent,action=value['extent'],value['action']
         witness=witnesses[int(value['witness'][1:])-1]
         if extent=='none' or not changes and not clears and action=='none':
+            if claim.get('narrated_action'):
+                continue
             # The typed interpreter can skip a clear endpoint. A verified
             # affirmative recovery still ends the affected delivery.
             known=next(((span,axes) for span in witnesses
@@ -176,9 +187,11 @@ def request(runtime, role, entries, analysis):
                 continue
             witness,clears=known
             extent,action,changes='scene','none',{}
-        part={name:part_value for name,part_value in witness.items() if name!='text'}
+        part={name:part_value for name,part_value in witness.items() if name not in ('text','target_turn')}
         event={'claim':claim['id'],'anchor':part,'extent':extent,'action':action,
                'changes':changes,'clears':clears}
+        if turn:=witness.get('target_turn'):
+            event.update(target_turn=turn,narrated_action=True)
         if (extent in ('scene','continuing') and changes and not clears
                 and (duration:=vocal_duration(witness['text']))):
             event['changes']=duration.pop('changes',changes)
@@ -318,12 +331,32 @@ def projected(analysis, utterances, ledger, biographies, *, source_reports=False
         return time_of(event['turn_start']) if 'turn_start' in event else time_of(event['anchor'],'end')
 
     grouped=defaultdict(list)
+    action_events=defaultdict(list)
+    action_ends={}
+    for events in roles.values():
+        for event in events:
+            if event.get('narrated_action'):
+                action_events[event['anchor']['block']].append(event)
     for unit in utterances:
         cast=unit['cast']
         role=cast['speaker']
+        if action_events and role=='narrator' and cast.get('reported_turns'):
+            for part in cast['evidence']:
+                for event in action_events.get(part['block'],()):
+                    turn,witness = event['target_turn'],event['anchor']
+                    if (turn in cast['reported_turns']
+                            and part['start']<=witness['start']<witness['end']<=part['end']):
+                        end = {'block':witness['block'],'start':witness['end']}
+                        action_ends[turn] = max((action_ends.get(turn,end),end),
+                                                key=lambda point:position(analysis,point))
         if role not in roles or not cast['evidence']:
             continue
         quote=min(cast['evidence'],key=lambda part:position(analysis,part))
+        # The original quote range can include its parenthesis. Only a passage
+        # after the emitted narrator's action can inherit the resulting cue.
+        if action_ends:
+            starts = (action_ends[turn] for turn in cast['source_turns'] if turn in action_ends)
+            quote=max((quote,*starts),key=lambda part:position(analysis,part))
         frame=frames.get(quote['block'],ordinary)
         grouped[role,frame.sequence].append((quote,cast,frame))
     transitions_by_role=defaultdict(list)

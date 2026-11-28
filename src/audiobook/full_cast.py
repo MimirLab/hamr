@@ -245,6 +245,8 @@ class Analysis:
         for fragment in self.discovery['quotation_fragments']:
             for part in fragment.get('narrated_actions',()):
                 span = {'start':part['start'],'end':part['end'],'speaker':NARRATOR,'basis':'narrated_action',
+                        'action_turn':fragment['turn'] or fragment['id'],
+                        'action_actor':fragment['speaker'],
                         'reported_turns':[fragment['turn']] if fragment['turn'] else []}
                 self.narrated_actions.setdefault(part['block'],[]).append(span)
         self.spoken_forms = {row['turn'] or row['id']:row['spoken_form']

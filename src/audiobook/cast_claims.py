@@ -96,6 +96,11 @@ SOURCE_ROLE_GUIDANCE = (
     'for the character’s own words spoken as their own account, never a quotation that the character '
     'reads from another source. Treat ordinary reporting words as narration.'
 )
+ACTION_GUIDANCE = (
+    ' The narrated_actions field quotes the narrator’s description of this exchange. '
+    'Use event for the action or manner observed here. Cite a separate source for a standing '
+    'disposition or habitual voice. Attribute a self-report to the words in the speech field.'
+)
 VIEWPOINT_GUIDANCE = (
     ' A narrative viewpoint identifies who says I, me, my or we in the unquoted account. '
     'When another character is telling the story, cite a line that identifies the dossier character '
@@ -149,6 +154,10 @@ def evidence_state(packet, evidence):
             excerpts[slot]['unresolved_reports'] = (
                 'An omitted reporting clause has an unidentified speaker. A named listener does not establish '
                 'who spoke or a relationship between specific people.')
+        if actions := row.get('narrated_actions'):
+            excerpts[slot]['narrated_actions'] = [
+                {'words':source[mark['start']:mark['end']], 'subject':labels.get(mark['actor'])}
+                for mark in actions]
         if any(mark['basis']==EXCHANGE_SPEECH for mark in row['speech']):
             excerpts[slot]['exchange_dialogue'] = ('Surrounding turns suggest this speaker. These words support only '
                                                    'speech behavior in this exchange.')
@@ -188,6 +197,8 @@ def extract(runtime, packet, evidence):
     schema = {'type':'object','properties':{'claims':{'type':'array','maxItems':4,'items':fields_schema}},
               'required':['claims'],'additionalProperties':False}
     instruction = EXTRACT + SOURCE_ROLE_GUIDANCE if packet.get('source_role_witnesses') else EXTRACT
+    if any(row.get('narrated_actions') for row in evidence):
+        instruction += ACTION_GUIDANCE
     messages = [{'role':'system','content':instruction},{'role':'user','content':json.dumps({
         **state,'question_to_investigate':packet['question'],'permitted_facets':packet['facets']},ensure_ascii=False)}]
     for attempt in range(2):
@@ -261,6 +272,7 @@ def witness_spans(row, *, source_roles=False):
                       for edge in ('start','end')}
         # Keep a report's trailing phrase with the tag it qualifies.
         boundaries.update(mark['start'] for mark in reports)
+    boundaries.update(mark[edge] for mark in row.get('narrated_actions',()) for edge in ('start','end'))
     for sentence in sentence_spans(source):
         start,end = sentence['start'],sentence['end']
         interior = {cut for cut in boundaries if start<cut<end}
@@ -329,10 +341,27 @@ def borrowed_comparison(row, start, text, named, statement):
     return False
 
 
+def action_bound(proof, evidence):
+    """Check whether the selected words depend on one or more marked exchanges."""
+    def turns(part, field):
+        return {row['turn'] for row in evidence[part['evidence']].get(field,())
+                if row['start']<part['end'] and part['start']<row['end']}
+
+    actions = {turn for part in proof for turn in turns(part,'narrated_actions')}
+    return bool(actions) and all(actions & turns(part,'action_context')
+                                 or not re.search(r'\w',evidence[part['evidence']]['source']['text'][
+                                     part['start']:part['end']]) for part in proof)
+
+
 def witness_supports_actor(claim, proof, evidence, *, source_roles=False):
     """Check the owner and basis of the exact lines selected by the reviewer."""
     if source_roles and any(crosses_unverified_evidence(evidence[part['evidence']],part['start'],part['end'])
                             for part in proof):
+        return False
+    scope = claim.get('scope')
+    durable = (scope in ('recurring_habit','narrative_phase') or scope=='identity'
+               and claim.get('facet') in ('public_mask','speech_behavior','wants_and_costs','knowledge'))
+    if durable and action_bound(proof,evidence):
         return False
     exchanges = {mark['speaker'] for part in proof for mark in evidence[part['evidence']]['speech']
                  if mark['basis']==EXCHANGE_SPEECH and mark['start']<part['end'] and part['start']<mark['end']}
@@ -564,6 +593,8 @@ def review(acquire, packet, evidence, claims):
             slot:{'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
             for slot,fields in shape.items()},'required':list(eligible),'additionalProperties':False}
         instruction = REVIEW + VIEWPOINT_GUIDANCE if packet.get('check_viewpoint_subject') else REVIEW
+        if any(row.get('narrated_actions') for row in evidence):
+            instruction += ACTION_GUIDANCE
         messages = [{'role':'system','content':instruction},{'role':'user','content':json.dumps(
             {**state,'verdict_definitions':VERDICTS,'scope_definitions':scopes},ensure_ascii=False)}]
         reply,observed = acquire().decide(messages,schema,62*len(eligible)+24)
@@ -763,6 +794,8 @@ def accepted(packets, ledger):
                     dossier['evidence'].update((item,evidence[item]) for item in claim['support'])
                 if verdict=='supported':
                     resolved = {name:value for name,value in claim.items() if name!='id'} | {'scope':scope}
+                    if scope in ('event','temporary_state') and action_bound(proof,evidence):
+                        resolved['narrated_action'] = True
                     identifier = key(resolved)[:24]
                     dossier['claims'][identifier] = {**resolved,'id':identifier,
                                                     **({'witnesses':proof} if proof else {})}

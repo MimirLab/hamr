@@ -324,7 +324,8 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
 
     def temporary(identifier):
         claim = claims[identifier]
-        return (identifier in changes or claim['scope'] in ('temporary_state','narrative_phase')
+        return (claim.get('narrated_action') or identifier in changes
+                or claim['scope'] in ('temporary_state','narrative_phase')
                 or any(span['block']==change['block'] and span['start']<change['end']
                        and change['start']<span['end']
                        for span in claim.get('witnesses',()) for change in change_witnesses))

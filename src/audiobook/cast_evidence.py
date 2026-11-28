@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 9
+ROLE_EVIDENCE_REVISION = 10
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -84,7 +84,7 @@ def literal_ranges(block):
 
 
 def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False,
-         authored_quotations=False, verify_ownership=False, verify_reporting=False):
+         authored_quotations=False, verify_ownership=False, verify_reporting=False, scope_actions=False):
     from .cast_analysis import weak_context
     from .dialogue_identity import in_scene, scene_scope
     from .full_cast import NARRATOR
@@ -111,9 +111,16 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
 
     quotes = defaultdict(list)
     unresolved_reports = defaultdict(set)
-    for fragment in discovery['quotation_fragments']:
+    action_context = defaultdict(list)
+    fragments = discovery['quotation_fragments']
+    action_turns = {row['turn'] or row['id'] for row in fragments if row.get('narrated_actions')} if scope_actions else set()
+    for fragment in fragments:
         if fragment.get('narrative_use'):
             continue
+        turn = fragment['turn'] or fragment['id']
+        if turn in action_turns:
+            for part in (*fragment['parts'],*fragment.get('reporting_parts',())):
+                action_context[part['block']].append({'start':part['start'],'end':part['end'],'turn':turn})
         basis = ('performed_text' if 'spoken_form' in fragment else
                  'unverified_dialogue' if verify_ownership else 'unassigned_quotation')
         for part in fragment['parts']:
@@ -152,10 +159,14 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
         # clauses may overlap unknown quotation ranges but cannot turn them into facts.
         edges = sorted({value for row in (*spans,*citations) for value in (row['start'],row['end'])})
         speech = []
+        actions = []
         for left,right in zip(edges,edges[1:]):
             owner = next((row for row in reversed(spans) if row['start']<=left<right<=row['end']
                           and (row.get('speaker')!=NARRATOR or row.get('basis') in ('manual','narrated_action'))),None)
             if owner and owner.get('basis')=='narrated_action':
+                if scope_actions:
+                    actions.append({'start':left,'end':right,'turn':owner['action_turn'],
+                                    'actor':owner['action_actor']})
                 continue
             quoted = any(row['start']<=left<right<=row['end'] for row in performed)
             if owner is not None or quoted:
@@ -194,6 +205,10 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
                     mentions.append({'role':eligible[0],'start':match.start(),'end':match.end()})
             row = {'source':part,'chapter':block.locator.get('chapter_id') or block.chapter,
                    'scene':scene,'mentions':mentions,'speech':markings}
+            for name,spans_in_block in (('narrated_actions',actions),('action_context',action_context.get(block.id,()))):
+                if scoped := [{**mark,'start':max(start,mark['start'])-start,'end':min(end,mark['end'])-start}
+                              for mark in spans_in_block if mark['start']<end and start<mark['end']]:
+                    row[name] = scoped
             reports = [{'start':max(first,start)-start,'end':min(last,end)-start}
                        for first,last in sorted(unresolved_reports.get(block.id,()))
                        if first<end and start<last]
@@ -384,7 +399,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     attached,corpus = scan(analysis, bool(semantic),
                            viewpoint_evidence=named_subjects or bool(semantic and semantic.get('revision',0)>=3),
                            exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4,
-                           verify_ownership=role_evidence_revision>=5,verify_reporting=role_evidence_revision>=6)
+                           verify_ownership=role_evidence_revision>=5,verify_reporting=role_evidence_revision>=6,
+                           scope_actions=role_evidence_revision>=10)
     catalog = {occurrence_id(row):row for row in corpus}
     if semantic:
         from .cast_embeddings import match_ranks

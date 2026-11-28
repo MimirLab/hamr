@@ -347,6 +347,91 @@ def test_a_narrated_turn_toward_the_voice_keeps_the_reporting_witness():
     assert viewpoint_scope({'role':'somebody-else'},[witness],{'line':row},{})==(False,[witness])
 
 
+def test_a_narrated_action_supports_the_resumed_turn_without_inventing_a_habit(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+
+    from audiobook import cast_claims, cast_persona, cast_scene
+    from audiobook.cast_evidence import ROLE_EVIDENCE_REVISION, packets
+    from audiobook.full_cast import Analysis
+
+    path = tmp_path/'exchange.pdf'
+    pdf = Canvas(str(path),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(44,720,'“That will do for me, will it not? (looking round with the')
+    pdf.drawString(44,701,"most good-humoured dependence on every body's assent)--Do")
+    pdf.drawString(44,682,'not you all agree?” said Vera.')
+    pdf.drawString(44,642,'Vera habitually spoke in short measured phrases.')
+    pdf.drawString(44,602,'“It is time to go,” said Vera.')
+    pdf.save()
+    doc = inspect_source(path)
+    graph = Analysis(doc,{},shared_speech=True)
+    packet = next(row for row in packets(graph,8192,role_evidence_revision=ROLE_EVIDENCE_REVISION)
+                  if any(card.get('narrated_actions') for card in row['evidence']))
+    evidence = {card['id']:card for card in packet['evidence']}
+    action = [(card,mark) for card in evidence.values() for mark in card.get('narrated_actions',())]
+    assert len(action)==2
+    assert all(mark['actor']==packet['role'] for _,mark in action)
+    continuation = next((card,mark) for card in evidence.values() for mark in card['speech']
+                        if card['source']['text'].startswith('not you all'))
+    durable = next(card for card in evidence.values() if 'Vera habitually' in card['source']['text'])
+    action_proof = [{'evidence':card['id'],'start':mark['start'],'end':mark['end']}
+                    for card,mark in [*action,continuation]]
+    durable_proof = [*action_proof,{'evidence':durable['id'],'start':0,'end':len(durable['source']['text'])}]
+
+    claims = {}
+    witnesses = {}
+    for scope,facet,statement,proof in (
+        ('identity','public_mask','Vera says that she is generally dependent on others’ approval.',action_proof),
+        ('event','public_mask','Vera looks around good-humouredly for agreement.',action_proof),
+        ('recurring_habit','speech_behavior','Vera habitually speaks in short measured phrases.',durable_proof),
+    ):
+        claim = {'role':packet['role'],'scope':scope,'facet':facet,'statement':statement,
+                 'basis':'observed_behavior','stance':'asserted','related_role':None,
+                 'support':list(dict.fromkeys(part['evidence'] for part in proof))}
+        identifier = key(claim)[:24]
+        claims[scope] = {**claim,'id':identifier}
+        witnesses[identifier] = proof
+
+    window = {'evidence':list(evidence),'claims':list(claims.values()),'witnesses':witnesses,
+              'verdicts':dict.fromkeys(witnesses,'supported')}
+    ledger = {'revision':cast_claims.REVISION,'personas':{},
+              'packets':{packet['id']:{'windows':{'proof':window}}}}
+    dossier = cast_claims.accepted([packet],ledger)
+    role, = dossier
+    assert [row['claim']['id'] for row in dossier[role]['unresolved']]==[claims['identity']['id']]
+    assert {row['scope'] for row in dossier[role]['claims'].values()}=={'event','recurring_habit'}
+
+    biography = dict(cast_persona.biographies(dossier,ledger))[role]
+    locally, = [row for row in biography['claims'] if row['scope']=='event']
+    assert locally['narrated_action']
+    biography['sections']=[{'topic':'public_mask','text':locally['statement'],'claims':[locally['id']]}]
+    actor,_ = cast_actor.project(graph.roles[role],biography)
+    assert list(actor['durable_facts'])==[claims['recurring_habit']['id']]
+    assert not actor['portrayal']
+    quoted = {part['block']:[(part['start'],part['end'])]
+              for fragment in graph.discovery['quotation_fragments'] for part in fragment['parts']}
+    episode, = cast_scene.inputs(graph,biography,quoted)
+    assert [row['text'] for row in episode[1]]==[
+        card['source']['text'][mark['start']:mark['end']] for card,mark in action]
+
+    class Director:
+        def decide(self,messages,schema,budget):
+            fields = schema['properties']['c1']['properties']
+            assert fields['extent']['enum']==['none','turn']
+            assert fields['clears']['maxItems']==0
+            return {'c1':{'witness':'w2','extent':'turn','action':'none',
+                          'changes':['deliberate_pace'],'clears':[]}},{}
+
+    events,_ = cast_scene.request(Director(),'Vera',[episode],graph)
+    event, = events
+    assert event['target_turn']==action[0][1]['turn']==action[1][1]['turn']
+    scene = {'revision':cast_scene.REVISION,'roles':{role:{'example':{'events':events}}}}
+    book = plan(doc,{'full_cast':True})
+    cast_scene.projected(graph,book['utterances'],scene,{role:biography})
+    directed = [row['text'] for row in book['utterances'] if row['cast'].get('scene_score')]
+    assert directed==['--Do not you all agree?”']
+
+
 def test_shared_surname_checks_the_review_without_turning_a_guess_into_a_fact(
     tmp_path,local_model,monkeypatch,
 ):
