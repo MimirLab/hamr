@@ -83,7 +83,7 @@ def interaction(text, title_form, short_form, by_label):
     return False
 
 
-def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None):
+def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, origin_roles=frozenset()):
     """Use the exact name in title compounds and limit bare offices to one scene."""
     forms = defaultdict(set)
     families = defaultdict(set)
@@ -155,7 +155,8 @@ def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None):
                 continue
             if any(interaction(prose,full,name,spoken) for prose,spoken in spoken_scenes):
                 continue
-            old,new,label = (full_role,short_role,full) if short_role in fixed else (short_role,full_role,name)
+            keep_short = short_role in fixed or (full_role in origin_roles and short_role not in origin_roles)
+            old,new,label = (full_role,short_role,full) if keep_short else (short_role,full_role,name)
             bind(old,new,label,printings_for_name[0],by_label[label][0],text,'titled_alias')
 
     # A bare office is usable only here, with one printed candidate and

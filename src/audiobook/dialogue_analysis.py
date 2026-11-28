@@ -923,12 +923,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             names.setdefault((label.casefold(),None),label)
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,
                                            replay_scoped=identity_revision>=48 or source_bound_roles)
+    origin_roles = set()
     if new_voices:={form:label for form,label in voice_names.items() if form not in names}:
         # A newly heard title can name this speaker without making an independently
         # printed earlier short name ambiguous elsewhere in the edition.
+        known_roles = set(roles)
         heard,_ = bind_names(new_voices,roles,document.source_sha256,replay_scoped=True)
         bindings.update(heard)
         known_names.update(heard)
+        origin_roles = set(heard.values())-known_roles
     from .shared_dialogue import distinct_speakers, visible_event
 
     distinct = distinct_speakers(shared,bindings) if identity_revision>=54 and shared else None
@@ -1145,7 +1148,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         fixed = (set(initial_roles)|replaced_roles|{row['speaker'] for row in viewpoint_roles.values()}
                  |{row['role'] for row in approved if 'role' in row})
-        titled,redirected = reconcile_titles(scenes,reports,bindings,roles,fixed,distinct=distinct)
+        titled,redirected = reconcile_titles(scenes,reports,bindings,roles,fixed,distinct=distinct,
+                                             origin_roles=origin_roles)
         approved.extend(titled)
         if source_aliases:
             from .character_review import merge_alias

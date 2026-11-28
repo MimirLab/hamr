@@ -545,6 +545,20 @@ def test_hearing_a_new_title_keeps_an_independently_reported_short_name():
     assert names[last['speaker']]=='Lord Lowborough'
 
 
+def test_voice_origin_honorific_uses_the_established_speaker_identity():
+    doc=Document('The visit','text','edition',[
+        Block('early','“I saw him yesterday,” said Syed Mohammed.',{}),
+        Block('later','“I think he is well,” said the voice of Mr. Syed Mohammed.',{}),
+    ])
+    old,new=(plan(doc,{'full_cast':{}},rule_revision=rules)['full_cast']
+             for rules in ('faithful-120','faithful-121'))
+    previous=old['quotation_fragments'][0]['speaker']
+    assert previous is not None
+    assert [row['speaker'] for row in new['quotation_fragments']]==[previous,previous]
+    actor=next(row for row in new['roles'] if row['id']==previous)
+    assert actor['label']=='Syed Mohammed' and 'Mr. Syed Mohammed' in actor['aliases']
+
+
 @pytest.mark.parametrize('source,owners',[
     ('“What a racket!” The kettle hissed. “It is ready,” Mira said.', [None,'Mira']),
     ('“The window.” Mira hissed, “Stay low.”', [None,'Mira']),
