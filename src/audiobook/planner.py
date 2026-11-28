@@ -3,7 +3,7 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=125
+RULE_NUMBER=126
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -22,6 +22,7 @@ CAST_SOURCE_VOICE_FIT = {
 TOKEN_EXACT_REPEATS=rules_since(60)
 PLAIN_EMPHASIS_RULES=rules_since(62)
 CAPTION_READING_RULES=rules_since(82)
+PUBLISHER_CAPTION_RULES=rules_since(126)
 CORROBORATED_CHARACTER_RULES=rules_since(112)
 VIEWPOINT_HEADING_RULES=rules_since(117)
 CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49','faithful-50','faithful-51',*SHARED_SPEECH_RULES)
@@ -188,6 +189,10 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         return reviewed_plan(doc,policy,aliases,rule_revision,context_reviewer,automatic_prose=automatic_prose,
                              delivery_context=delivery_context)
     if rule_revision not in KNOWN_RULES:raise Error('newer_rules','This narration rule revision is not supported by this build.','Use the matching or newer application; the saved job and approved plan are retained.')
+    if rule_revision in PUBLISHER_CAPTION_RULES:
+        from .text_source import project_illustrations
+
+        doc = project_illustrations(doc)
     selected=policy or {}; mode=selected.get('mode','listen')
     casting = None
     if selected.get('full_cast') is not None and selected.get('full_cast') is not False:
@@ -410,6 +415,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if 'mode' in section:
             effective={**section_defaults,'code':'speak' if section['mode']=='procedure' else 'companion','references':'speak' if section['mode']=='study' else 'companion',**section}
         action='speak'; reason='Preserve authored content and qualifiers.'; connector=False;force_pause=False;cells=()
+        publisher_caption=b.locator.get('publisher_caption') and b.id not in overrides
+        if publisher_caption:
+            reason=b.evidence[-1]
         source_readings = SourceReadings(b)
         source_issue = b.issue
         if rule_revision in CONTINUITY_RULES and (flow := b.locator.get('flow_review')):
@@ -542,7 +550,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if rule_revision in ('faithful-10','faithful-11',*SOURCE_STRUCTURE):
             if chapter!=block_chapter or chapter_id!=block_chapter_id:after_source_gap=False
             placement=overrides.get(b.id,{}).get('placement')
-            independent_caption=placement=='caption_after_paragraph'
+            independent_caption=publisher_caption or placement=='caption_after_paragraph'
             prose=bool(text) and not (PAUSE_ONLY.fullmatch(text) or SCENE_MARKER.fullmatch(text))
             if action=='speak' and after_source_gap and prose and not independent_caption and b.role!='heading' and b.id not in heading_ids and placement!='standalone' and re.match(r'^[\s"“‘(\[]*[a-z]',text):
                 action='unreadable';reason='A source continuation follows an unresolved body region. Verify its missing prefix before narration.';text=''
@@ -571,8 +579,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if projection:
             spoken,context_spans=projection.finish(spoken,abbreviation_audit,normalization_audit)
         placement=overrides.get(b.id,{}).get('placement')
-        prefix=(CAPTION_ANNOUNCEMENT if rule_revision in CAPTION_READING_RULES
-                and continuous and action=='speak' and placement=='caption_after_paragraph' else '')
+        prefix=(CAPTION_ANNOUNCEMENT if action=='speak' and (publisher_caption or
+                rule_revision in CAPTION_READING_RULES and continuous and placement=='caption_after_paragraph') else '')
         if casting and action=='speak':
             casting.prepare(b,spoken,reading=prepared_text,audit=reading_projection,reactions=reactions.get(b.id,()),
                             reading_offset=len(prefix))
@@ -624,6 +632,11 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             flush_captions()
         if placement is not None and (placement not in ('caption_after_paragraph','standalone') or action!='speak'):
             raise Error('delivery_policy','Caption or standalone placement requires a verified speech reading.')
+        if publisher_caption and action=='speak':
+            captions.append((spoken,b.id))
+            if not continuous or not buffer:
+                flush_captions()
+            continue
         if placement is None and action=='speak' and b.locator.get('standalone_passage'):
             placement = 'standalone'
         if continuous and placement=='caption_after_paragraph':

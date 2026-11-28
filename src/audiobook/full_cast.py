@@ -180,6 +180,11 @@ class Analysis:
             raise Error('cast_policy', 'Full-cast settings must be a JSON object.')
         if config.get('source_sha256', document.source_sha256) != document.source_sha256:
             raise Error('cast_source_changed', 'The cast file belongs to different source bytes.')
+        from .dialogue_identity import REVISION as identity_current
+        from .text_source import project_illustrations
+
+        if (identity_revision if identity_revision is not None else identity_current)>=68:
+            document = project_illustrations(document)
         self.document = document
         self.config = config
         self.source_voice_fit = source_voice_fit

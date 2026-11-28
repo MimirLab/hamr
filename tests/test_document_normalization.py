@@ -206,6 +206,41 @@ def test_gutenberg_mismatched_wrappers_do_not_hide_source_text(tmp_path):
     assert 'The story begins.' in speech(plan(document))
 
 
+@pytest.mark.parametrize('policy',[{}, {'full_cast':True}, {'delivery':{'flow':'segmented'}}])
+def test_gutenberg_illustration_caption_has_its_own_reading_and_preserves_print(tmp_path,policy):
+    path = tmp_path/'illustrated.txt'
+    original = ('The Project Gutenberg EBook of Example\nTitle: Example\n\n'
+                '*** START OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\n\n'
+                '“Come here,” said Nora.\n\n'
+                '[Illustration: “Who goes there?” said Miriam at\n'
+                'the old gate.]\n\n'
+                '[Illustration]\n\n'
+                'Nora closed the door.\n\n'
+                'She copied [Illustration: a tree] onto the card.\n\n'
+                '*** END OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\n')
+    path.write_text(original,encoding='utf-8')
+    document = inspect(path)
+    saved = document.json()
+    reading = plan(document,policy)
+    block = next(item for item in document.blocks if 'said Miriam' in item.source)
+    decision = next(row for row in reading['decisions'] if row['block']==block.id)
+    assert decision['source']==block.source and decision['spoken_prefix']=='Illustration caption. '
+    assert original[block.locator['start']:block.locator['end']]==block.locator['exact']
+    caption = [u for u in reading['utterances'] if block.id in u['sources']]
+    assert caption and all(u['sources']==[block.id] for u in caption)
+    assert 'Illustration caption.' in caption[0]['text']
+    assert '[Illustration:' not in ' '.join(u['text'] for u in caption)
+    assert 'said Miriam at the old gate.' in ' '.join(u['text'] for u in caption)
+    if policy.get('full_cast'):
+        assert all(u['cast']['speaker']=='narrator' for u in caption)
+        assert 'Miriam' not in {role['label'] for role in reading['full_cast']['roles']}
+    empty = next(row for row in reading['decisions'] if row['source']=='[Illustration]')
+    assert empty['action']=='companion' and empty['spoken']==''
+    assert 'copied [Illustration: a tree] onto the card.' in speech(reading)
+    assert document.json()==saved
+    assert '[Illustration:' in speech(plan(document,policy,rule_revision='faithful-125'))
+
+
 def test_typed_readings_preserve_distinct_repeated_ranges_and_unknown_forms():
     text = 'Room 007 costs $12.50. Departure 08:05. Record 0.080 and 0.080. Use 1,234.500 mL at 20 °C. Dates 03/04 and v1.090 stay literal.'
     decision = plan(markdown(text.encode()))['decisions'][0]

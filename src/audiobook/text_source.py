@@ -1,5 +1,6 @@
 """Decode plain text without guessing legacy encodings or inventing structure."""
 import codecs
+from dataclasses import replace
 import re
 
 from .core import Document, Error, digest
@@ -11,6 +12,7 @@ PUBLISHER_MARKER = re.compile(
 PUBLISHER_CLOSING = re.compile(r'End of (?:the )?Project Gutenberg eBook of [^\r\n]+',re.I)
 CONTENTS_ROW = re.compile(r'\s*([IVXLCDM]+)\s+([^\r\n]+?)\s{2,}(\d+)\s*')
 EDITORIAL_NOTE = re.compile(r'(?:Page\s+\d+\b|Varied\s+hyphenation\b)',re.I)
+ILLUSTRATION = re.compile(r'\s*\[Illustration(?::[ \t]*(?P<caption>[^\[\]]+))?\]\s*',re.I)
 
 
 def publisher_encoding(data):
@@ -144,6 +146,36 @@ def publisher_layout(text,blocks,markers):
     title = re.search(r'^Title:[ \t]*([^\r\n]+)',text[:start.start()],re.I|re.M)
     return (title[1].strip() if title else 'Text document'),{'kind':'publisher_layout','publisher':'Project Gutenberg',
                'chapter_count':chapters,'body_start':body_start,'body_end':end.start()}
+
+
+def project_illustrations(document):
+    """Expose a Gutenberg caption's original words and keep its wrapper in source."""
+    if document.format!='text' or not any(row.get('kind')=='publisher_layout' and
+            row.get('publisher')=='Project Gutenberg' for row in document.inventory):
+        return document
+    blocks = []
+    for block in document.blocks:
+        match = ILLUSTRATION.fullmatch(block.source) if block.role=='body' and not block.issue else None
+        if not match:
+            blocks.append(block)
+            continue
+        if match['caption'] is None:
+            blocks.append(replace(block,role='placeholder'))
+            continue
+        if not any(char.isalnum() for char in match['caption']):
+            blocks.append(block)
+            continue
+        first,last = match.span('caption')
+        last = first+len(match['caption'].rstrip())
+        ending = ' ' if block.source[first:last].rstrip('’”"\'').endswith(('.', '!', '?')) else '.'
+        spans = [{'kind':'layout_reading','source_start':start,'source_end':end,
+                  'source':block.source[start:end],'reading':reading}
+                 for start,end,reading in ((0,first,' '),(last,len(block.source),ending))]
+        blocks.append(replace(block,role='caption',
+            locator={**block.locator,'publisher_caption':True,
+                     'inline_semantics':[*block.locator.get('inline_semantics',()),*spans]},
+            evidence=[*block.evidence,'The whole block matches the publisher’s plain-text illustration caption convention.']))
+    return replace(document,blocks=blocks)
 
 
 def plain(data,encoding=None,*,fallback='utf-8'):
