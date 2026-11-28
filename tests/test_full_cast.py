@@ -862,6 +862,86 @@ def test_named_reaction_grounds_neuter_dialogue_before_and_after_semicolon():
         row['parts'] for row in current['quotation_fragments']]
 
 
+@pytest.mark.parametrize(('action','tag','supported'),[
+    ('The owl had stretched itself out, and now it leaned back.', 'it said in a weak voice', True),
+    ('The owl had stretched itself out, and now it leaned back.', 'said it', True),
+    ('The owl had stretched itself out while the fox crept back.', 'it said in a weak voice', False),
+    ('The owl had stretched itself out, and then the fox crept back.', 'it said in a weak voice', False),
+    ('The owl had stretched itself out, and now it leaned back.', 'said it was going away', False),
+])
+def test_neuter_speech_uses_the_actual_subject_of_the_preceding_action(action,tag,supported):
+    blocks = [Block('owl','“I know the way,” said the owl.',{}),
+              Block('action',action,{}),
+              Block('answer',f'“There!” {tag}; “it took all I had.”',{})]
+    doc = Document('The crossing','text','source',blocks)
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-110')['full_cast']
+    new = plan(doc,{'full_cast':True})
+    first,reply,tail = new['full_cast']['quotation_fragments']
+    assert old['quotation_fragments'][1]['speaker'] is None
+    assert [row['parts'] for row in old['quotation_fragments']]==[row['parts'] for row in (first,reply,tail)]
+    assert bool(reply.get('attribution_witness')) is supported
+    if supported:
+        assert first['speaker']==reply['speaker']==tail['speaker']
+        assert reply['turn']==tail['turn']
+        assert reply['attribution_witness']['parts'][0]['block']=='action'
+        assert any(unit['cast']['speaker']=='narrator' and tag in unit['text'] for unit in new['utterances'])
+
+
+@pytest.mark.parametrize(('action','question','tail','supported'),[
+    ('The owl sat up and shook its head.','How’s your left eye today?','it is much better. Thank you for asking.',True),
+    ('The owl sat up and shook the dust out of its fur.','How’s your eye today?','it is much better. Thank you for asking.',True),
+    ('The owl sat up and shook as a dog turned its head.','How’s your eye today?','it is much better. Thank you for asking.',False),
+    ('The owl sat up and shook its head.','How’s your eye, Alice?','it is much better. Thank you for asking.',False),
+    ('The owl sat up and shook its head.','How’s your eye today?','it is foggy here at this hour.',False),
+])
+def test_neuter_reply_references_the_adjacent_question_and_its_source_target(action,question,tail,supported):
+    blocks = [Block('owl','“I know the way,” said the owl.',{}),
+              Block('action',action,{}),
+              Block('question',f'“{question}” said Rob.',{}),
+              Block('answer',f'“Nothing to boast of,” said it; “{tail}”',{})]
+    doc = Document('The crossing','text','source',blocks)
+    result = plan(doc,{'full_cast':True})
+    owl,rob,reply,continuation = result['full_cast']['quotation_fragments']
+    assert bool(reply.get('attribution_witness')) is supported
+    if supported:
+        assert owl['speaker']==reply['speaker']==continuation['speaker']!=rob['speaker']
+        assert reply['turn']==continuation['turn']
+        assert [part['block'] for part in reply['attribution_witness']['parts']][:3]==['action','question','answer']
+
+
+@pytest.mark.parametrize(('action_indent','reply_indent','expected'),[
+    (40,40,(True,True)),
+    (72,40,(False,False)),
+    (40,72,(True,False)),
+])
+def test_neuter_action_and_continuation_follow_verified_pdf_wraps(tmp_path,action_indent,reply_indent,expected):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'the crossing.pdf'
+    pdf = Canvas(str(path),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(40,750,'“I know the way,” said the owl.')
+    pdf.drawString(40,704,'The owl had stretched itself out,')
+    pdf.drawString(action_indent,685,'and now it leaned back.')
+    pdf.drawString(40,641,'“There!” it said in a weak voice; “it took all I had,')
+    pdf.drawString(reply_indent,622,'and I can rest at last.”')
+    pdf.save()
+    doc = inspect_source(path)
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-110')['full_cast']['quotation_fragments']
+    result = plan(doc,{'full_cast':True})
+    first,reply,tail = result['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in old]==[row['parts'] for row in (first,reply,tail)]
+    assert (reply['speaker']==first['speaker'],tail['speaker']==first['speaker'])==expected
+    if expected==(True,True):
+        assert reply['turn']==tail['turn']
+        blocks = {block.id:block.source for block in doc.blocks}
+        witness = reply['attribution_witness']['parts']
+        assert [blocks[part['block']][part['start']:part['end']] for part in witness[:2]]==[
+            'The owl had stretched itself out,','and now it leaned back.']
+        assert any(unit['cast']['speaker']=='narrator' and unit['text']=='it said in a weak voice;'
+                   for unit in result['utterances'])
+
+
 def test_reporting_description_keeps_the_named_character_voice():
     lines = [
         '“I saw it,” said Jane.',

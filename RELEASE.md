@@ -18,6 +18,7 @@
 - Full Cast retains character evidence from companion-only material. Actor preparation limits its work to characters who have lines in the audiobook.
 - Reporting words such as “kindly” stay with the narrator when the speaker is described as “her mistress” or “the station-master.” Updating the reading rules refreshes character evidence affected by the change.
 - Full Cast can recognize a named speaker in a speech tag such as “the Psammead went on.” A nearby source passage can then identify who speaks in an attached “it said” report.
+- Full Cast can ground “said it” and “it said in a weak voice” in a named action or an explicitly acknowledged reply. It follows verified native PDF wraps and keeps the speech tag with the narrator.
 - Full Cast keeps a character’s interrupted reply together when a reporting clause ends with a semicolon. It can use nearby named reactions to resolve “it said,” including when the reaction wraps across a printed line break.
 - Full Cast keeps a same-paragraph continuation with its speaker when the printed dialogue tag ends with a phrase such as “still more quietly.” It follows verified line wraps in native PDFs, and the narrator reads the full tag.
 - A reporting tag such as “said the hopeful Jane” keeps Jane’s voice when the scene also establishes her by name. The narrator still reads the full printed tag.

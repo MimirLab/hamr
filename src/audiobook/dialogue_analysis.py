@@ -310,7 +310,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False,
                     named_relatives=False, interjection_reports=False, complete_reporting=False,
                     reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False,
-                    comparative_reporting_manner=False, native_report_wraps=()):
+                    comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -364,8 +364,12 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     inverted = re.compile(rf'\s*,?\s*{reverse}')
     if continued_turn_reports:
         boundary = r'(?=[ \t]*[,.;!?…:—–]|\s*$)'
-        neuter = re.compile(r'\s*,?\s*(?P<actor>[Ii]t)\s+'
-                            rf'(?P<verb>said|asked|answered|replied|continued)\b{adverb}{boundary}')
+        neuter_actor = r'(?P<actor>[Ii]t)\b'
+        neuter_verb = r'(?P<verb>said|asked|answered|replied|continued)\b'
+        neuter_tail = adverb + (manner if extended_neuter else '') + boundary
+        neuter = re.compile(rf'\s*,?\s*{neuter_actor}\s+{neuter_verb}{neuter_tail}')
+        if extended_neuter:
+            neuter_inverted = re.compile(rf'\s*,?\s*{neuter_verb}\s+{neuter_actor}{neuter_tail}')
         went_on = re.compile(rf'\s*,?\s*{speaker}\s+(?P<verb>went[ \t]+on){adverb}{boundary}')
     complete_tags = []
     closing = r'(?=[ \t]*[.!?;:]|\s*$)'
@@ -422,6 +426,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                                      if (candidate:=reporting_actor(pattern.match(suffix)))),None)
                 if suffix_match is None and continued_turn_reports:
                     suffix_match = neuter.match(suffix)
+                    if suffix_match is None and extended_neuter:
+                        suffix_match = neuter_inverted.match(suffix)
                     if suffix_match is None and quote_words.endswith(',') and (continuation:=went_on.match(suffix)):
                         subject = continuation['actor']
                         if (subject.casefold() not in ('i','we','he','she','they','it')
@@ -549,8 +555,16 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
 
 
 def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False,
-                           gestural_continuations=False):
+                           gestural_continuations=False, neuter_native_order=None):
     """Fill an unowned final quote after a same-paragraph postposed report."""
+    from .dialogue_context import continues_native_paragraph
+
+    def protected(part):
+        locator = blocks[part['block']].locator
+        return locator.get('speech_owner') or any(
+            row['kind'] in ('hidden','speech_owner') and row['source_start']<part['end']
+            and part['start']<row['source_end'] for row in locator.get('inline_semantics',()))
+
     for _,text,context,_ in scenes:
         for index,(left,right) in enumerate(pairwise(context)):
             first,second = left['fragment'],right['fragment']
@@ -560,9 +574,17 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             if (not (first.get('basis')=='explicit_reporting_clause' or narrated) or second['speaker'] is not None
                     or not report or report.get('voice_source') or report.get('kinship_report')
                     or second.get('narrative_use') or 'spoken_form' in second
-                    or any(f['continued'] or f['mixed_delimiters'] or len(f['parts'])!=1 for f in (first,second))
+                    or any(f['continued'] or f['mixed_delimiters'] for f in (first,second))
+                    or len(first['parts'])!=1
                     or first['parts'][0]['block']!=second['parts'][0]['block']):
                 continue
+            if len(second['parts'])!=1:
+                if not (neuter_native_order and narrated and report['actor'].casefold()=='it'):
+                    continue
+                lines = [blocks[part['block']] for part in second['parts']]
+                if any(neuter_native_order[a.id]+1!=neuter_native_order[b.id]
+                       or not continues_native_paragraph(a,b) for a,b in pairwise(lines)):
+                    continue
             if following and (not narrated or following['scene_mention']!=report['scene_mention']):
                 continue
             stop = report['reporting_end']
@@ -584,11 +606,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                             or semicolon_continuations and punctuation==';' and words[0].islower())
                     or tail not in ('','.','!','?')):
                 continue
-            part = second['parts'][0]
-            locator = blocks[part['block']].locator
-            if locator.get('speech_owner') or any(
-                    row['kind'] in ('hidden','speech_owner') and row['source_start']<part['end']
-                    and part['start']<row['source_end'] for row in locator.get('inline_semantics',())):
+            if any(protected(part) for part in second['parts']):
                 continue
             yield second,first,report
 
@@ -603,8 +621,8 @@ def collapses_pair(fact, redirected):
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None,
              shared_speech=False, source_bound_roles=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
-    from .dialogue_context import (acknowledged_replies, continues_native_paragraph, interrupted_reporting_subjects,
-                                   narrated_reporting_subjects, policy, resolve_scene)
+    from .dialogue_context import (acknowledged_neuter_replies, acknowledged_replies, continues_native_paragraph,
+                                   interrupted_reporting_subjects, narrated_reporting_subjects, policy, resolve_scene)
     from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
                                     narrated_family_members, normalize_name, printed_self_names,
                                     self_introductions, viewpoints)
@@ -729,7 +747,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  reported_turn_onset=identity_revision>=43,named_speech_opening=identity_revision>=44,
                                  continued_turn_reports=identity_revision>=50,
                                  comparative_reporting_manner=identity_revision>=55,
-                                 native_report_wraps=native_report_wraps)
+                                 native_report_wraps=native_report_wraps,
+                                 extended_neuter=identity_revision>=57)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -1010,15 +1029,19 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 attribute(fragment,best['speaker'],'cast_exchange' if exchange else 'contextual_speaker',observed)
         if identity_revision>=22:
             visible = {block.id:visible_source(block) for block,_,_ in locations}
-            subjects = ((fragment,owner,[witness]) for fragment,owner,witness in narrated_reporting_subjects(
+            subjects = narrated_reporting_subjects(
                         text,context,locations,context_roles,context_reports,block_order,
                         communicative_report=identity_revision>=32,continued_speech=identity_revision>=33,
-                        neuter_context=identity_revision>=50,neuter_reactions=identity_revision>=51))
+                        neuter_context=identity_revision>=50,neuter_reactions=identity_revision>=51,
+                        neuter_self_actions=identity_revision>=57)
             if identity_revision>=30:
                 subjects = chain(subjects,interrupted_reporting_subjects(
                     text,context,locations,context_roles,context_reports))
             if identity_revision>=34:
                 subjects = chain(subjects,acknowledged_replies(
+                    text,context,locations,context_roles,context_reports,block_order))
+            if identity_revision>=57:
+                subjects = chain(subjects,acknowledged_neuter_replies(
                     text,context,locations,context_roles,context_reports,block_order))
             for fragment,owner,evidence in subjects:
                 turn = fragment['id']
@@ -1177,6 +1200,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for fragment,anchor,report in reported_continuations(
             scenes,reports,blocks,antecedents,semicolon_continuations=identity_revision>=51,
             gestural_continuations=identity_revision>=53,
+            neuter_native_order=block_order if identity_revision>=57 else None,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if anchor['id'] in antecedents:

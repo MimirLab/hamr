@@ -45,6 +45,25 @@ NEUTER_REFUSAL = re.compile(
 NEUTER_REACTION = re.compile(
     r'(?:^|\bwhen)\s*(?P<subject>[^,.!?;:“”"]{1,72})\s+'
     r'(?:shuddered|shivered|nodded|shrugged|flinched|sighed|leaped\s+back|stepped\s+back)\.\s*$',re.I)
+NEUTER_SELF_ACTION = re.compile(
+    r'(?:^|(?<=[.!?]))\s*(?P<subject>the(?:\s+[a-z][a-z-]*){1,4}?)\s+(?:(?:had|has)\s+)?'
+    r'(?:blown|braced|curled|drew|drawn|gathered|lifted|pulled|raised|rolled|shook|shaken|'
+    r'straightened|stretched|turned)\s+itself\b(?P<rest>[^.!?;:“”"]{0,350})\.\s*$',re.I)
+NEUTER_SELF_CONTINUATION = re.compile(r'\band\s+(?:(?:now|then)\s+)?it\s+[a-z]+\b',re.I)
+NEUTER_SUBJECT_CHANGE = re.compile(
+    r'\b(?:while|as|when|before|after|but)\b|\band\s+(?:(?:now|then)\s+)?'
+    r'(?:he|she|they|we|I|the|a|an|someone|somebody|another|[A-Z][a-z]+)\b')
+NEUTER_BODY_BEAT = re.compile(
+    r'\s*(?P<subject>the(?:\s+[a-z][a-z-]*){1,4}?)\s+'
+    r'(?:sat|stood|got|turned|looked)\s+(?:up|down|round|around|back)\s+and\s+'
+    r'(?:shook|brushed|wiped|rubbed)(?:\s+(?:the|some|an?)\s+[a-z-]+'
+    r'(?:\s+[a-z-]+){0,3}\s+(?:off|out\s+of|from))?\s+its\s+'
+    r'(?:fur|coat|tail|whiskers?|face|ears?|eyes?|head)\.\s*',re.I)
+PERSONAL_WELLBEING = re.compile(
+    r"\s*how(?:[’']s| (?:is|are))\s+your\s+(?:[a-z-]+\s+){0,3}"
+    r"(?:fur|coat|tail|whiskers?|face|ears?|eyes?|head|hands?|feet|legs?|arms?|nose)\b"
+    r"[^,.!?;:“”\"]{0,50}\?\s*",re.I)
+THANKS_FOR_ASKING = re.compile(r"\bthank(?:s|\s+you)\s+for\s+asking\b",re.I)
 SUBJECT_CHANGE = re.compile(r'\b(?:and|but|while|when|then)\s+(?:[A-Z][\w’-]*|he|she|they|I)\b')
 REPORTING_HANDOFF = re.compile(r'\b(?:said|asked|answered|replied|shouted|whispered|interrupted)\b',re.I)
 PERSON_OBJECT = re.compile(r'\b(?:at|to|with|before|towards?|about|behind|beside)\s*$',re.I)
@@ -185,6 +204,48 @@ def acknowledged_replies(text, quotes, locations, roles, reports, block_order):
                            for block,origin,start,end in parts]
 
 
+def acknowledged_neuter_replies(text, quotes, locations, roles, reports, block_order):
+    """Resolve a neuter answer that explicitly acknowledges the preceding question."""
+    names = {label.casefold():role for label,role in named_roles(roles,quotes[0]['fragment']['scene']).items()}
+    positions = {block.id:i for i,(block,_,_) in enumerate(locations)}
+    for call,reply,continuation in zip(quotes,quotes[1:],quotes[2:]):
+        question,answer,tail = (row['fragment'] for row in (call,reply,continuation))
+        before,after = reports.get(question['id']),reports.get(answer['id'])
+        if (question.get('basis')!='explicit_reporting_clause' or not before or before.get('voice_source')
+                or not after or after['actor'].casefold()!='it' or tail['id'] in reports
+                or tail['speaker'] is not None or answer.get('basis') not in (None,'contextual_speaker')
+                or any(len(row['parts'])!=1 or row['continued'] or row['mixed_delimiters']
+                       or row.get('narrative_use') or row.get('spoken_form') for row in (question,answer,tail))):
+            continue
+        i = positions[question['parts'][0]['block']]
+        if not 0<i<len(locations)-1 or answer['parts'][0]['block']!=tail['parts'][0]['block']:
+            continue
+        beat,first,last = locations[i-1]
+        caller,_,call_end = locations[i]
+        response,_,_ = locations[i+1]
+        stop = after['reporting_end']
+        if (answer['parts'][0]['block']!=response.id or block_order[beat.id]+1!=block_order[caller.id]
+                or block_order[caller.id]+1!=block_order[response.id]
+                or not call['end']<=before['reporting_start']<before['reporting_end']<=call_end
+                or text[before['reporting_end']:call_end].strip()
+                or not reply['end']<=after['reporting_start']<stop<=continuation['start']
+                or text[stop-1]!=';' or text[stop:continuation['start']].strip()
+                or not text[continuation['start']+1:continuation['start']+2].islower()
+                or not PERSONAL_WELLBEING.fullmatch(text,call['start']+1,call['end']-1)
+                or not THANKS_FOR_ASKING.search(text,continuation['start']+1,continuation['end']-1)):
+            continue
+        action = NEUTER_BODY_BEAT.fullmatch(text,first,last)
+        owner = names.get(' '.join(action['subject'].casefold().split())) if action else None
+        if not owner or owner==question['speaker'] or answer['speaker'] not in (None,owner):
+            continue
+        spans = [(beat,first,first,last),
+                 (caller,locations[i][1],call['start'],before['reporting_end']),
+                 (response,locations[i+1][1],continuation['start'],continuation['end'])]
+        yield answer,owner,[{'block':block.id,'start':start-offset,'end':end-offset,
+                             'visible_sha256':digest(text[start:end].encode())}
+                            for block,offset,start,end in spans]
+
+
 def continued_speech_subject(prose, sentences, names, pronoun):
     """Read a named voice onset or a narrated turn continued by its speaker."""
     last = sentences[-1]
@@ -211,7 +272,7 @@ def continued_speech_subject(prose, sentences, names, pronoun):
 
 def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,
                                 communicative_report=False, continued_speech=False, neuter_context=False,
-                                neuter_reactions=False):
+                                neuter_reactions=False, neuter_self_actions=False):
     """Find an attached pronoun tag whose preceding prose keeps one subject."""
     from .boundaries import sentence_spans
     from .core import digest
@@ -248,10 +309,11 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
             previous,start,end = locations[block_index-1]
             if block_order[previous.id]+1!=block_order[block.id]:
                 continue
+            block_index -= 1
             block = previous
         block_start = start
-        if index:
-            start = max(start,quotes[index-1]['end'])
+        lower = quotes[index-1]['end'] if index else 0
+        start = max(start,lower)
         if end<=start or end-start>900 or not text[start:end].rstrip().endswith('.'):
             continue
         prose = text[start:end]
@@ -259,14 +321,35 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
             anchor = NEUTER_REFUSAL.search(prose)
             if anchor is None and neuter_reactions:
                 anchor = NEUTER_REACTION.search(prose)
+            earliest = block_index
+            if anchor is None and neuter_self_actions:
+                while earliest:
+                    previous,begin,_ = locations[earliest-1]
+                    current = locations[earliest][0]
+                    if (begin<lower or end-begin>900 or block_order[previous.id]+1!=block_order[current.id]
+                            or not continues_native_paragraph(previous,current)):
+                        break
+                    start = begin
+                    earliest -= 1
+                if action:=NEUTER_SELF_ACTION.search(text[start:end]):
+                    trail = action['rest']
+                    if (NEUTER_SELF_CONTINUATION.search(trail) and not NEUTER_SUBJECT_CHANGE.search(trail)
+                            and not REPORTING_HANDOFF.search(trail) and not (names and names.search(trail))):
+                        anchor = action
             if anchor:
                 name = ' '.join(anchor['subject'].casefold().split())
                 owners = {role for label,role in scene_names.items() if label.casefold()==name}
                 if len(owners)==1:
                     owner, = owners
                     if addressed_role(text[first+1:last-1],scene_names)!=owner:
-                        yield fragment,owner,{'block':block.id,'start':start+anchor.start()-block_start,
-                            'end':end-block_start,'visible_sha256':digest(prose[anchor.start():].encode())}
+                        first_source = start+anchor.start()
+                        parts = []
+                        for item,begin,last_source in locations[earliest:block_index+1]:
+                            left,right = max(begin,first_source),min(last_source,end)
+                            if left<right:
+                                parts.append({'block':item.id,'start':left-begin,'end':right-begin,
+                                              'visible_sha256':digest(text[left:right].encode())})
+                        yield fragment,owner,parts
             continue
         if names is None:
             continue
@@ -312,8 +395,8 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
                        for other in names.finditer(trail))):
             continue
         if vocative(line,scene_names)!=owner:
-            yield fragment,owner,{'block':block.id,'start':start+witness_start-block_start,
-                'end':end-block_start,'visible_sha256':digest(prose[witness_start:].encode())}
+            yield fragment,owner,[{'block':block.id,'start':start+witness_start-block_start,
+                'end':end-block_start,'visible_sha256':digest(prose[witness_start:].encode())}]
 
 
 def interrupted_reporting_subjects(text, quotes, locations, roles, reports):
