@@ -617,6 +617,27 @@ def test_sand_fairy_profile_keeps_voice_identity_and_qualified_phrasing(body):
     assert 'body' not in scoped and events[0]['claim']=='body'
 
 
+def test_sand_fairy_in_named_narration_uses_the_current_rules_only():
+    from audiobook.core import Block, Document
+    from audiobook.planner import plan
+
+    text = ['Sira was an ancient sand fairy.', '“Come back tomorrow,” said Sira.']
+    doc = Document('The pit','text','edition',[Block(str(i),line,{}) for i,line in enumerate(text)])
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-124')
+    current = plan(doc,{'full_cast':True})
+    before,after = [row['full_cast'] for row in (previous,current)]
+    assert before['quotation_fragments']==after['quotation_fragments']
+    assert [(row['text'],row['sources']) for row in previous['utterances']]==[
+        (row['text'],row['sources']) for row in current['utterances']]
+    role, = [row['id'] for row in after['roles'] if row['label']=='Sira']
+    assert 'actor_proposal' not in before['dossiers'][role]
+    result = after['dossiers'][role]['actor_proposal']
+    assert result['profile']=={'texture':'weathered grain','gesture':'compact turns'}
+    assert result['embodiment']['name']=='sand-fairy'
+    witness, = result['source_evidence'].values()
+    assert witness['text']=='Sira was an ancient sand fairy'
+
+
 @pytest.mark.parametrize('statement,brief,expected',[
     ('Bea spoke Polish at home before learning English.','','speech_history'),
     ('Bea learned Polish from their grandmother before learning English.','Use clear articulation.','speech_history'),

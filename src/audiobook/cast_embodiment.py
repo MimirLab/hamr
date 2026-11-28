@@ -27,6 +27,11 @@ LIMITED_BODY = re.compile(
     r"turned (?:back )?into|transformed|no longer)\b",re.I)
 
 
+def body_name(value, source_voice_fit):
+    name = value.casefold().replace(' ','-').replace('\u2011','-') if isinstance(value,str) else None
+    return name if name in PROFILES and (name!='sand-fairy' or source_voice_fit>=13) else None
+
+
 def actor_body(role, claims, source_voice_fit=0):
     """Use unambiguous, sustained body evidence belonging to this role."""
     names = [re.escape(name) for name in dict.fromkeys((role['label'],*role.get('aliases',()))) if name]
@@ -37,11 +42,11 @@ def actor_body(role, claims, source_voice_fit=0):
                 or row['stance']!='asserted'):
             continue
         text = row['statement']
-        body = row.get('source_observation',{}).get('body')
-        if body not in PROFILES and subject and (named:=subject.match(text)):
+        body = body_name(row.get('source_observation',{}).get('body'),source_voice_fit)
+        if body is None and subject and (named:=subject.match(text)):
             if (match:=DESCRIPTION.match(text,named.end())) and not LIMITED_BODY.search(text,match.end()):
-                body = match['body'].casefold().replace(' ','-').replace('\u2011','-')
-        if body in PROFILES and (body!='sand-fairy' or source_voice_fit>=13):
+                body = body_name(match['body'],source_voice_fit)
+        if body:
             found.setdefault(body,[]).append(identifier)
     if len(found)==1:
         name,sources = next(iter(found.items()))

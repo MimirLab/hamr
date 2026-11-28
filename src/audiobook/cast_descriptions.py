@@ -48,7 +48,7 @@ GROUP_START = re.compile(r'\s*(?:(?:and|but)\s+)?',re.I)
 
 def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False, numerical_ages=False):
     """Collect exact subject and description spans for uniquely named speakers."""
-    from .cast_embodiment import DESCRIPTION as BODY_DESCRIPTION, LIMITED_BODY
+    from .cast_embodiment import DESCRIPTION as BODY_DESCRIPTION, LIMITED_BODY, body_name
     from .full_cast import authored_ownership
 
     by_name = defaultdict(set)
@@ -120,9 +120,10 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
                 continue
             elif bodies:
                 match = BODY_DESCRIPTION.match(text,subject.end(),end)
-                if not match or LIMITED_BODY.search(text,match.end(),end):
+                if (not match or LIMITED_BODY.search(text,match.end(),end)
+                        or not (value := body_name(match['body'],analysis.source_voice_fit))):
                     continue
-                dimension,value = 'body',match['body'].casefold()
+                dimension = 'body'
             elif match := PORTRAYAL.match(text,subject.end(),end):
                 dimension,value = 'presentation',PRESENTATION[match['noun'].casefold()]
             elif match := VOICE.match(text,subject.end(),end):
