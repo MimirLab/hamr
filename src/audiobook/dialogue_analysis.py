@@ -321,7 +321,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_relatives=False, interjection_reports=False, complete_reporting=False,
                     reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False,
                     comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False,
-                    attached_speech_verbs=False, fronted_report=False):
+                    attached_speech_verbs=False, fronted_report=False, voice_origins=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -404,6 +404,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                                       rf'{voice_quality}voice\b{boundary}')
         modified_voice_of = re.compile(rf'\s*,?\s*(?P<verb>came\s+the\s+{voice_quality}voice\s+of)'
                                        rf'\s+(?P<actor>{ATTRIBUTION}){boundary}')
+    if voice_origins:
+        origin_verb = r'(?P<verb>said|cried|asked|replied|answered|called|shouted|whispered|murmured|hissed|exclaimed)'
+        origin_end = r'(?=\s*(?:[,.!?;:—–]|(?:to|from|through|over|who|whom|whose)\b|$))'
+        origin_report = re.compile(rf'\s*,?\s*{origin_verb}\s+the\s+(?:[a-z-]+,?\s+){{0,3}}voice\s+of\s+'
+                                   rf'{speaker}{origin_end}')
     indirect = re.compile(
         r'\s+(?:that(?!\s+(?:day|morning|afternoon|evening|night|week|month|year|time|moment)\b)'
         r'|whether|if)\s+',re.IGNORECASE)
@@ -433,7 +438,13 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             quote_words = text[quote.start+1:quote.end-1].rstrip()
             attached = re.search(r'\w',quote_words) and (
                 quote_words.endswith((',', '?', '!', '…')) or suffix.lstrip().startswith(','))
-            if suffix_match and suffix_match['verb']=='hissed':
+            if (voice_origins and attached and (origin:=reporting_actor(origin_report.match(suffix)))
+                    and not origin['actor'].casefold().startswith('its ')):
+                # The voice is the grammatical subject. Its printed owner is
+                # the speaking character and the reporting prose stays with the narrator.
+                suffix_match = origin
+                voice_source = True
+            elif suffix_match and suffix_match['verb']=='hissed':
                 if not attached or CAPITALIZED_DETERMINER.match(suffix_match['actor']):
                     suffix_match = None
             if suffix_match is None and attached:
@@ -563,6 +574,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       **({'wrapped_reporting_manner':True} if wrapped_manner else {}),
                       **({'standalone_report':True} if prior_paragraph else {}),
                       **({'voice_source':True} if voice_source else {}),
+                      **({'voice_origin':True} if voice_origins and match.re is origin_report else {}),
                       **({'kinship_report':True} if kinship else {}),
                       **({'kinship_name':kinship_name} if kinship_name else {}),
                       **({'spoken_form':speaking_form} if speaking_form else {})})
@@ -789,7 +801,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  native_report_wraps=native_report_wraps,
                                  extended_neuter=identity_revision>=57,
                                  attached_speech_verbs=identity_revision>=59,
-                                 fronted_report=identity_revision>=62)
+                                 fronted_report=identity_revision>=62,
+                                 voice_origins=identity_revision>=64)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -862,6 +875,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         portrayals = reconcile_portrayals(observations,portrayal_witnesses,document.blocks,
                                           initial_roles,document.source_sha256,REPORTING_ADVERB)
     names = {}
+    voice_names = {}
     deferred_exclaim_names = set()
     pronouns = {'he','she','they','i','we','you','it'}
     for observed in observations:
@@ -871,7 +885,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             continue
         nominal = label[:1].islower() or folded.startswith(('the ','a ','an ','my ','your ','his ','her ','our ','their '))
         scope = observed.get('portrayal_scope',observed['scene'] if nominal or observed.get('kinship_report') else None)
-        names.setdefault((folded,scope),label)
+        discovered_names = voice_names if 'voice_origin' in observed else names
+        discovered_names.setdefault((folded,scope),label)
         if claim:=observed.get('kinship_name'):
             full = claim['label']
             names.setdefault((full.casefold(),None),full)
@@ -908,6 +923,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             names.setdefault((label.casefold(),None),label)
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,
                                            replay_scoped=identity_revision>=48 or source_bound_roles)
+    if new_voices:={form:label for form,label in voice_names.items() if form not in names}:
+        # A newly heard title can name this speaker without making an independently
+        # printed earlier short name ambiguous elsewhere in the edition.
+        heard,_ = bind_names(new_voices,roles,document.source_sha256,replay_scoped=True)
+        bindings.update(heard)
+        known_names.update(heard)
     from .shared_dialogue import distinct_speakers, visible_event
 
     distinct = distinct_speakers(shared,bindings) if identity_revision>=54 and shared else None

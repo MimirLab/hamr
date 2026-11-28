@@ -491,6 +491,60 @@ def test_reporting_forms_keep_the_actor_and_the_complete_narrator_clause():
     assert ' '.join(u['text'] for u in units)==' '.join(lines)
 
 
+@pytest.mark.parametrize(('quote','tag','owner'),[
+    ('“Boh! Madam Mope!”','cried the voice of John Reed; then he paused.','John Reed'),
+    ('“So, cousin,”','said the cheerful voice of Richard to Ada behind me.','Richard'),
+    ('“Duncan!”','said the tremulous voice of Cora, when he reached the door.','Cora'),
+    ('“To humour me!”','cried the voice of the girl whom he had followed.','the girl'),
+    ('“Me!”','replied the voice of the Dodger, through the key-hole.','the Dodger'),
+    ('“Who is there?”','said the voice of\nBathsheba.','Bathsheba'),
+    ('“Who is there?”','said the voice\nof Bathsheba.','Bathsheba'),
+])
+def test_voice_origin_report_keeps_the_owner_and_printed_clause(quote,tag,owner):
+    source=f'{quote} {tag}'
+    doc=Document('A voice in the hall','text','edition',[Block('scene',source,{})])
+    current,previous=(plan(doc,{'full_cast':{}},rule_revision=rules)
+                      for rules in ('faithful-121','faithful-120'))
+    witness,=current['full_cast']['quotation_fragments']
+    assert witness['parts']==previous['full_cast']['quotation_fragments'][0]['parts']
+    roles={r['id']:r['label'] for r in current['full_cast']['roles']}
+    assert roles[witness['speaker']]==owner
+    mention=witness['mention']
+    assert source[mention['start']:mention['end']]==owner
+    assert ' '.join(row['text'] for row in current['utterances'])==' '.join(source.split())
+    narration=[row['text'] for row in current['utterances'] if row['cast']['speaker']=='narrator']
+    assert ' '.join(narration)==' '.join(tag.split())
+
+
+@pytest.mark.parametrize('source',[
+    '“It is late.” The voice of John came from the radio.',
+    '“It is late!” He heard the voice of John in the passage.',
+    '“It is late!” cried the voice of someone in the passage.',
+    '“It is late!” cried the low voice of its owner, who stood in shadow.',
+])
+def test_voice_origin_requires_a_report_with_a_printed_owner(source):
+    doc=Document('A voice in the hall','text','edition',[Block('scene',source,{})])
+    old,new=(plan(doc,{'full_cast':{}},rule_revision=rules)
+             for rules in ('faithful-120','faithful-121'))
+    assert old['full_cast']['quotation_fragments']==new['full_cast']['quotation_fragments']
+
+
+def test_hearing_a_new_title_keeps_an_independently_reported_short_name():
+    doc=Document('At the door','text','edition',[
+        Block('first','“Give me a candle,” said Lowborough.',{}),
+        Block('aside','“It is in the hall,” said Lady Lowborough.',{}),
+        Block('change','* * *',{},role='scene_break'),
+        Block('last','“Now,” answered the low voice of Lord Lowborough.',{}),
+    ])
+    old,new=(plan(doc,{'full_cast':{}},rule_revision=rules)['full_cast']
+             for rules in ('faithful-120','faithful-121'))
+    first,lady,last=new['quotation_fragments']
+    assert first['speaker']==old['quotation_fragments'][0]['speaker'] is not None
+    assert lady['speaker']==old['quotation_fragments'][1]['speaker'] is not None
+    names={row['id']:row['label'] for row in new['roles']}
+    assert names[last['speaker']]=='Lord Lowborough'
+
+
 @pytest.mark.parametrize('source,owners',[
     ('“What a racket!” The kettle hissed. “It is ready,” Mira said.', [None,'Mira']),
     ('“The window.” Mira hissed, “Stay low.”', [None,'Mira']),
