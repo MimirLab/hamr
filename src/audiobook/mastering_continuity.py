@@ -4,7 +4,7 @@ from statistics import median
 
 import numpy as np
 
-from . import cast_mix
+from . import cast_mix, mastering_bursts
 from .core import Error, RATE, key
 from .performance import QUOTATION
 
@@ -313,6 +313,7 @@ def render_take(path, edit):
     gain = 10 ** (edit.get('gain_db', 0) / 20) / 32768
     first = edit.get('fade_in_samples', 0)
     last = edit.get('fade_out_samples', 0)
+    restoration = edit.get('burst_restoration', {}).get('regions', ())
     with path.open('rb') as stream:
         start_sample,end_sample = sample_bounds(path.stat().st_size//2,edit)
         stream.seek(start_sample*2)
@@ -322,6 +323,8 @@ def render_take(path, edit):
             samples = np.frombuffer(chunk, dtype='<i2').astype('<f4')
             if samples.size == 0:
                 raise OSError(f'Unexpected EOF in accepted take: {path}')
+            if restoration:
+                mastering_bursts.apply(stream, samples, end_sample-remaining, restoration)
             samples *= gain
             _region_gain(samples,end_sample-remaining,edit.get('gain_regions',[]))
             if first:

@@ -10,6 +10,7 @@ import tempfile
 import numpy as np
 
 from .core import RATE, Error, key, loadjson, run, writejson
+from . import mastering_bursts
 from . import mastering_continuity as continuity
 
 
@@ -268,6 +269,9 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
                 store, job, takes, receipts, cache.get('reporting_tail_checks'))
         edits = continuity.plan(job, receipts, diagnostics['takes'], margins, cast_edges,
                                 calibrated=calibrated, tail_repairs=tail_repairs)
+        restoration = mastering_bursts.plan(units, takes, receipts) if job.get('mastering') == 'natural' else {}
+        for uid, treatment in restoration.items():
+            edits.setdefault(uid, {})['burst_restoration'] = treatment
         if calibrated:
             from .mastering_levels import plan as level_plan
             if store is not None:
@@ -287,6 +291,8 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
                 if mix_delays:
                     edits = continuity.plan(job, receipts, diagnostics['takes'], margins, cast_edges,
                                             calibrated=True, tail_repairs=tail_repairs, mix_delays=mix_delays)
+                    for uid,treatment in restoration.items():
+                        edits.setdefault(uid, {})['burst_restoration'] = treatment
                     for uid,correction in gains.items():
                         edits.setdefault(uid,{}).update(correction)
                 if checks:

@@ -35,20 +35,20 @@ def _reading(cache, identity, measure):
     return result
 
 
-def observe_chunks(source, samples):
+def observe_chunks(source, samples, *, floating=False):
     """Estimate very brief speech energy without inventing a longer recording.
 
     Below the 400ms integration window, pad only the meter's input with zeros
     and account for that dilution. No padding or gain touches the source PCM.
     This is a labeled short-region estimate, not programme integrated loudness.
     """
-    from .mastering import meter
+    from .mastering import FLOAT_INPUT, PCM_INPUT, meter
     window = RATE * 2 // 5
     def chunks():
         yield from source
         if samples<window:
-            yield bytes((window-samples)*2)
-    reading = meter(chunks=chunks())
+            yield bytes((window-samples)*(4 if floating else 2))
+    reading = meter(chunks=chunks(),pcm_input=FLOAT_INPUT if floating else PCM_INPUT)
     if samples<window and reading['integrated_lufs'] is not None:
         reading = {**reading,'integrated_lufs':round(reading['integrated_lufs']+10*math.log10(window/samples),3)}
     return reading
@@ -140,7 +140,7 @@ def _local_targets(scopes, first, last, band, ordinary_band):
 
 def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibration=None):
     from .mastering import METER, meter
-    from .mastering_continuity import sample_bounds
+    from .mastering_continuity import render_take, sample_bounds
 
     policy = loadjson(POLICY_FILE)
     observations = dict(cache.get('speech_loudness',{}))
@@ -157,10 +157,17 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
         by_voice[actor] = voice
         if unit.get('cast',{}).get('speaker','narrator')=='narrator':
             narrator_actor = actor
-        first,last = sample_bounds(receipt['samples'],edits.get(unit['id'],{}))
+        edit = edits.get(unit['id'],{})
+        first,last = sample_bounds(receipt['samples'],edit)
         def measure(start,end):
-            identity = key([SPEECH_METER,receipt['sha256'],start,end,RATE])
-            return _reading(observations,identity,lambda:observe_region(path,start,end))
+            factors = [SPEECH_METER,receipt['sha256'],start,end,RATE]
+            repair = edit.get('burst_restoration')
+            if repair and any(lo<end and hi>start for lo,hi in repair['regions']):
+                region = {'trim_leading_samples':start,'trim_trailing_samples':receipt['samples']-end,
+                          'burst_restoration':repair}
+                return _reading(observations,key([*factors,repair]),
+                    lambda:observe_chunks(render_take(path,region),end-start,floating=True))
+            return _reading(observations,key(factors),lambda:observe_region(path,start,end))
         reading = measure(first,last)
         band = policy['delivery_bands_lu'].get(delivery_recipe(unit,receipt))
         scopes = _edges(unit,receipt) if band else []
@@ -379,6 +386,7 @@ def preview_wav(store, job, unit, data, receipt, destination):
     from .core import Error, atomic, digest, writejson
     from .mastering import GALLERY, FLOAT_INPUT, _assess, _take_reading, meter, run_audio
     from .mastering_continuity import render
+    from .mastering_bursts import plan as burst_plan
 
     with tempfile.TemporaryDirectory(prefix='preview-levels-',dir=store.path(job)) as scratch:
         path = Path(scratch)/'audio.pcm'
@@ -406,7 +414,11 @@ def preview_wav(store, job, unit, data, receipt, destination):
                 calibration = published['mastering']['take_levels']['level_control']
         except (OSError,ValueError,KeyError,TypeError):
             pass
-        edits,report,observations = plan(preview_job,[(path,0)],analyzed,rows,{},cache,calibration=calibration)
+        restoration = {uid:{'burst_restoration':treatment}
+            for uid,treatment in burst_plan([unit],[(path,0)],analyzed).items()}
+        gains,report,observations = plan(preview_job,[(path,0)],analyzed,rows,restoration,cache,
+                                        calibration=calibration)
+        edits = {uid:{**restoration.get(uid,{}),**gain} for uid,gain in gains.items()}
         writejson(cache_path,{**observations,'delivery_scopes':scopes})
         input_reading = meter(chunks=render([(path,0)],[unit],edits),pcm_input=FLOAT_INPUT)
         gain = min(18,GALLERY['target_lufs']-report['nominal_speech_lufs'])
