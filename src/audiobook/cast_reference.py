@@ -43,6 +43,21 @@ def proposed(job, role):
     return proposal if proposal.get('status')=='proposed' else None
 
 
+def discard_edited_references(job, prior_cast):
+    """Release only automatic bindings explicitly redirected by a role brief."""
+    previous = {role['id']:role.get('brief','') for role in prior_cast.get('roles',())}
+    refreshed = set()
+    for role in job['plan'].get('full_cast',{}).get('roles',()):
+        identifier = role['id']
+        if (identifier in previous and previous[identifier]!=role.get('brief','')
+                and automatic(job,identifier) and proposed(job,identifier)):
+            job.get('actor_references',{}).pop(identifier,None)
+            job.get('cast_voices',{}).pop(identifier,None)
+            job.get('cast_voice_selections',{}).pop(identifier,None)
+            refreshed.add(identifier)
+    return refreshed
+
+
 def pending(job, only=None):
     from .full_cast import requires_direct_selection
 

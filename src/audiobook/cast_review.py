@@ -233,7 +233,7 @@ def edited_recipe(job, operation, *, store=None):
     return recipe
 
 
-def changes(before, after, recipe):
+def changes(before, after, recipe, *, reference_refresh=()):
     def describe(job, unit):
         voice = effective_voice(job,unit)
         return {'utterance':unit['id'],'speaker':unit['cast']['speaker'],'label':unit['cast']['label'],
@@ -250,6 +250,8 @@ def changes(before, after, recipe):
         identity = key(unit['cast'].get('reading_parts') or unit['sources'])
         previous = prior[identity].popleft() if prior[identity] else None
         current = describe(after,unit)
+        if current['speaker'] in reference_refresh:
+            current.update(voice=current['label'],request=None,reference_pending=True)
         if previous is not None:
             same = previous['request']==current['request']
             reused += same

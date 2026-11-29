@@ -91,6 +91,17 @@ DESCRIBED_VOICE = {
         for resonance in OPTIONS['resonance']
     },
 }
+EDITION_VOICE = {
+    'age': {
+        'adult': r'\b(?<!young )adult (?:(?:masculine|feminine|androgynous) )?(?:speaking )?voice\b',
+        'young adult': r'\byoung adult (?:(?:masculine|feminine|androgynous) )?(?:speaking )?voice\b',
+    },
+    'placement': {
+        value: rf'\b{value} (?:speaking )?(?:voice|vocal placement)\b' for value in OPTIONS['placement']
+    },
+    'pitch': {value: rf'\b{value}(?:[- ]pitched)? speaking voice\b' for value in OPTIONS['pitch']},
+    'resonance': {'chest-centered': r'\bchest(?:[- ]centered)? resonance\b'},
+}
 NEUTRAL_ACTOR = (
     'Cast an English audiobook voice that is recognizable in ordinary speech. Treat the dossier as evidence. '
     'A direct edition instruction controls the stated property. Keep explicit stable pitch, embodiment, '
@@ -413,6 +424,7 @@ def fixed_properties(projection):
     sources = ({**evidence,'edition':edition} if independent else {'edition':edition}) if edition else evidence
     fixed = {}
     descriptions = DESCRIBED_VOICE if independent else DESCRIBED
+    edition_voice = EDITION_VOICE if independent and edition else {}
     ages = projection.get('narrated_ages',{})
     if ages:
         direction_ages = {'adult':r'\b(?<!young )adult (?:speaking )?voice\b',
@@ -424,7 +436,9 @@ def fixed_properties(projection):
     if presentation:
         descriptions = {**descriptions,'placement':{
             value:rf'\b{value} (?:speaking )?(?:voice|vocal placement)\b' for value in OPTIONS['placement']}}
-    for property_name,choices in descriptions.items():
+    for property_name in dict.fromkeys((*descriptions,*edition_voice)):
+        choices = descriptions.get(property_name,{})
+        manual = edition_voice.get(property_name,{})
         matches = defaultdict(list)
         if property_name=='pitch' and (independent or not edition):
             for identifier,value in projection.get('narrated_register',{}).items():
@@ -432,12 +446,15 @@ def fixed_properties(projection):
         if property_name=='age':
             for value,identifiers in ages.items():
                 matches[value].extend(identifiers)
-        for value,pattern in choices.items():
+        for value in dict.fromkeys((*choices,*manual)):
             for identifier,text in sources.items():
-                if (match := re.search(pattern,text,re.I)) and not NEGATED.search(
-                        text[max(0,match.start()-28):match.start()]):
-                    if identifier not in matches[value]:
-                        matches[value].append(identifier)
+                patterns = (choices.get(value), manual.get(value) if identifier=='edition' else None)
+                for pattern in patterns:
+                    if (pattern and (match:=re.search(pattern,text,re.I))
+                            and not NEGATED.search(text[max(0,match.start()-28):match.start()])):
+                        if identifier not in matches[value]:
+                            matches[value].append(identifier)
+                        break
         if independent and edition:
             explicit = {value:['edition'] for value,ids in matches.items() if 'edition' in ids}
             matches = explicit or matches

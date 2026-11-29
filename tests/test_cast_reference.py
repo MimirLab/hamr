@@ -7,7 +7,7 @@ import pytest
 
 from audiobook import cast_reference, cli, full_cast, jobs
 from audiobook.core import Store, key
-from audiobook.cast_review import edited_recipe
+from audiobook.cast_review import apply, edited_recipe, preview
 
 
 def prepared(tmp_path):
@@ -143,6 +143,49 @@ def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeyp
     assert cli.main([*dossier,'Mira','--json'])==0
     record, = json.loads(capsys.readouterr().out)['roles']
     assert record['reference_request']=={'status':'unavailable'}
+
+
+def test_explicit_brief_refreshes_only_its_automatic_actor(tmp_path,monkeypatch):
+    store,job,roles=prepared(tmp_path)
+    events,factory=fake_transport(monkeypatch)
+    assert cast_reference.prepare(store,job,'python','asr',None,factory)
+    full_cast.bind(store,job)
+    store.save(job)
+    affected = roles['Mira']
+    other = roles['Jon']
+    brief = 'Adult masculine voice with low pitch and chest resonance.'
+    operation = {'action':'role','role':affected,'brief':brief}
+    proposal = preview(store,job['id'],job['revision'],operation)
+    assert proposal['affected'] and proposal['same_requests']<proposal['total_requests']
+    assert all(row['after']['speaker']==affected and row['after']['reference_pending']
+               and row['after']['request'] is None for row in proposal['affected'])
+    assert store.get(job['id'])['actor_references']==job['actor_references']
+
+    apply(store,job['id'],job['revision'],operation,proposal['preview_sha256'])
+    revised = store.get(job['id'])
+    assert revised['actor_references']=={other:job['actor_references'][other]}
+    assert list(cast_reference.pending(revised))==[affected]
+    expected = 'Adult masculine speaking voice. Use low pitch. Use chest-centered resonance.'
+    assert cast_reference.proposed(revised,affected)['reference_direction']==expected
+    assert cast_reference.prepare(store,revised,'python','asr',None,factory)
+    full_cast.bind(store,revised)
+    assert revised['actor_references'][affected]['take']['request']['fields']['instruction']==expected
+    assert revised['cast_voices'][other]==job['cast_voices'][other]
+    assert any(event[:2]==('take',expected) for event in events if isinstance(event,tuple))
+    store.save(revised)
+
+    choose = {**operation,'voice':'cast:garak'}
+    explicit = preview(store,job['id'],revised['revision'],choose)
+    assert all(row['after'].get('reference_pending') is None for row in explicit['affected'])
+    apply(store,job['id'],revised['revision'],choose,explicit['preview_sha256'])
+    pinned = store.get(job['id'])
+    updated_brief = {**operation,'brief':'Use a high-pitched speaking voice.'}
+    locked = preview(store,job['id'],pinned['revision'],updated_brief)
+    assert locked['same_requests']==locked['total_requests'] and not locked['affected']
+    apply(store,job['id'],pinned['revision'],updated_brief,locked['preview_sha256'])
+    edited = store.get(job['id'])
+    assert edited['cast_voices'][affected]==pinned['cast_voices'][affected]
+    assert not cast_reference.pending(edited,{affected})
 
 
 @pytest.mark.parametrize('issue',['changed_direction','missing_direction','missing_receipt','changed_digest'])

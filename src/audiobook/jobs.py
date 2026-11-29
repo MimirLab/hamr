@@ -1299,11 +1299,17 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                 j['repairs'].append({'kind':'full_cast','policy_sha256':key(cast_policy),'source_sha256':doc.source_sha256})
         replan=(reimport or upgrade_rules or any(value is not None for value in (
             alias,block_id,voice,retake,document_policy,chapters,context,context_review,context_reviewer,performance_mode,cast_policy)))
+        reference_refresh=set()
         if replan:
             bind_verified_readings(selected_policy,j['repairs'],doc.source_sha256,block_id)
+            prior_cast = j['plan'].get('full_cast',{})
             j['document']=doc.json(); j['plan']=plan(doc,selected_policy,aliases,rule_revision=revision,
                                                    context_reviewer=context_reviewer,automatic_prose=automatic_prose,
                                                    delivery_context=delivery_context)
+            if cast_policy is not None and _dossier_refresh_from is None:
+                from .cast_reference import discard_edited_references
+
+                reference_refresh = discard_edited_references(j,prior_cast)
             full_cast.bind(store,j,preserve_choices=cast_policy is None or _dossier_refresh_from is not None)
             if cast_policy is not None or upgrade_rules or j.get('cast_dossier_refresh'):
                 from .cast_dossier_repair import pending_roles
@@ -1379,7 +1385,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                         + command(store.root,'show',jid,'--content'))
         if cast_preview or expected_cast_preview is not None:
             from .cast_review import changes
-            checked = changes(cast_before,j,cast_policy)
+            checked = changes(cast_before,j,cast_policy,reference_refresh=reference_refresh)
             if cast_preview:
                 return checked
             if checked['preview_sha256']!=expected_cast_preview:

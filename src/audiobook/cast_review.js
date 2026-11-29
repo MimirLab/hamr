@@ -253,6 +253,7 @@ element('edit').addEventListener('submit', async event => {
         if (!passage) continue;
         const parts = [change, passage.label];
         if (passage.voice && passage.voice !== passage.label) parts.push(passage.voice);
+        if (passage.reference_pending) parts.push('New voice reference on resume');
         add(card, 'p', [...parts, passage.text].join(' · '));
       }
     }
