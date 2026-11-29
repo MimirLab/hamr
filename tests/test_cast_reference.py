@@ -169,6 +169,85 @@ def test_actor_reference_rejects_a_different_transport_direction(tmp_path,monkey
     assert evidence['expected']['instruction']!=evidence['actual']['fields']['instruction']
 
 
+@pytest.mark.parametrize('complete',[True,False])
+def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypatch,complete):
+    from audiobook import cast_register
+    from audiobook.core import RATE, digest
+
+    names = 'Alice Beth Claire Diane Emma Fiona Grace Helen Isla'.split()
+    source = tmp_path/'scene.txt'
+    source.write_text('\n\n'.join(f'{name} said, “The lamp is still burning.”' for name in names),encoding='utf-8')
+    store = Store(tmp_path/'state')
+    jid = jobs.create(store,source,'cast:nigel-thornberry',{'full_cast':{}})['job']
+    job = store.get(jid)
+    roles = {row['label']:row['id'] for row in job['plan']['full_cast']['roles'] if row['id']!='narrator'}
+    for name,role in roles.items():
+        job['plan']['full_cast']['dossiers'][role]['actor_proposal'] = {
+            'status':'proposed','input_sha256':key(name),'reference_direction':name,
+            'profile':{'pitch':'low','placement':'feminine','gesture':'lift important stresses'},
+        }
+    job['backend'] = {'test':'Breeze'}
+    store.save(job)
+    heard, pitches, calls, active = {}, {}, [], []
+
+    class Engine:
+        def __init__(self,*_):
+            pass
+
+        def __enter__(self):
+            active.append(self)
+            return self
+
+        def __exit__(self,*_):
+            active.pop()
+
+        def speech(self,text,voice=None,instruction=None,seed=42,*,cfg_scale=1):
+            if voice:
+                hz, prior = pitches[voice['reference_sha256']]
+                words = 'The lamp is.' if prior==43 and not complete else text
+            else:
+                hz = (193 if seed==42 else 113) if instruction=='Alice' else 102+3*names.index(instruction)
+                words = text
+            frames = np.arange((3 if voice else 5)*RATE)
+            pcm = (np.sin(frames*hz*2*np.pi/RATE)*12000).astype('<i2').tobytes()
+            heard[digest(pcm)] = words
+            pitches[digest(cast_reference.wav_bytes(pcm))] = (hz,seed)
+            fields = {'text':text,'seed':str(seed),'cfg_scale':format(cfg_scale,'g')}
+            if voice:
+                fields['ref_text'] = voice['transcript']
+            else:
+                fields['instruction'] = instruction
+            request = {'fields':fields,'reference_audio_sha256':voice['reference_sha256'] if voice else None}
+            calls.append((text,seed))
+            return pcm,{'request':request,'request_sha256':key(request)}
+
+    def recognize(python,model,clips):
+        assert not active
+        return [{'text':heard[digest(Path(clip['path']).read_bytes())],'timing_kind':'unavailable'} for clip in clips]
+
+    monkeypatch.setattr(cast_reference.qa_cache,'recognize',recognize)
+    monkeypatch.setattr(cast_reference.qa_cache,'observer_identity',lambda *args:{'test':args[1]})
+    def break_after_comparison(_):
+        raise RuntimeError('stopped after saving the voice comparison')
+
+    monkeypatch.setattr(cast_register,'fault',break_after_comparison)
+    with pytest.raises(RuntimeError,match='stopped after saving'):
+        cast_reference.prepare(store,job,'python','one','two',Engine)
+    assert len(calls)==12
+    monkeypatch.setattr(cast_register,'fault',lambda _:None)
+    recovered = store.get(jid)
+    assert cast_reference.prepare(store,recovered,'python','one','two',Engine)
+    assert len(calls)==12
+    actors = recovered['actor_references']
+    alice = actors[roles['Alice']]
+    assert alice['take']['seed']==(43 if complete else 42)
+    assert alice['register_comparison']['status']==('retry_selected' if complete else 'original_retained')
+    proof, = alice['register_comparison']['actual_lines']
+    assert proof['text']=='“The lamp is still burning.”'
+    assert proof['lower_register'] and proof['complete_retry_reading']==complete
+    assert all('register_comparison' not in actors[role] for name,role in roles.items() if name!='Alice')
+
+
 def test_equal_printed_voice_directions_use_distinct_recoverable_seeds(tmp_path,monkeypatch):
     from audiobook.intake import inspect_source
     from audiobook.planner import plan

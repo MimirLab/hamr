@@ -179,7 +179,7 @@ def saved_take(directory, seed):
     return receipt,path
 
 
-def candidate(directory, seed, synthesize):
+def candidate(directory, seed, synthesize, *, text=SCRIPT, minimum=2):
     try:
         return saved_take(directory,seed)
     except (FileNotFoundError, ValueError, TypeError, KeyError, wave.Error, EOFError):
@@ -189,9 +189,9 @@ def candidate(directory, seed, synthesize):
     stamp = owned_file(directory/f'{seed}.json')
     try:
         data,synthesis = synthesize()
-        data,check = validate_pcm(data,SCRIPT)
-        if not 2 <= check['seconds'] <= 30:
-            raise Error('cast_reference_duration','Designed conditioning audio must be 2 to 30 seconds long.')
+        data,check = validate_pcm(data,text)
+        if not minimum <= check['seconds'] <= 30:
+            raise Error('cast_reference_duration','Casting audio has a duration outside the expected range.')
     except Error as error:
         if error.code not in SIGNAL_REJECTIONS:
             raise
@@ -228,6 +228,30 @@ def verify(python, model, roles, takes, scratch):
             checked[role] = {'observer_sha256':identity,'text':heard,
                              'matched':comparison_tokens(heard)==comparison_tokens(SCRIPT)}
     return checked
+
+
+def reference_observations(store, python, model, second_model, takes):
+    roles = [role for role,(_,path) in takes.items() if path is not None]
+    if not roles:
+        return {}
+    with TemporaryDirectory(dir=store.root/'runtime',prefix='cast-reference-check-') as folder:
+        primary = verify(python,model,roles,takes,Path(folder))
+        disputed = [role for role in roles if not primary[role]['matched']]
+        secondary = verify(python,second_model,disputed,takes,Path(folder)) if second_model is not None else {}
+    return {role:[primary[role]]+([secondary[role]] if role in secondary else []) for role in roles}
+
+
+def require_request(directory, trace, seed, expected, reference_sha256=None):
+    if not (request:=trace.get('request')):
+        return
+    fields = request.get('fields',{})
+    if (request.get('reference_audio_sha256')!=reference_sha256
+            or any(fields.get(field)!=value for field,value in expected.items())):
+        report = directory/f'{seed}-request-mismatch.json'
+        writejson(report,{'expected':expected,'expected_reference_sha256':reference_sha256,
+                         'actual':request,'request_sha256':trace.get('request_sha256')})
+        raise Error('cast_reference_request','Breeze sent a different request during actor preparation.',
+                    f'Inspect {report}, then resume.')
 
 
 def verified_transcript(evidence):
@@ -319,6 +343,7 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
     labels = {role['id']:role['label'] for role in job['plan']['full_cast']['roles']}
     records = job.setdefault('actor_references',{})
     backend = job['backend']
+    eligible = dict(designs)
     serial,reference_settings,recipes = reference_recipes(backend,designs)
     cache = {role:owned_dir(root/recipe) for role,recipe in recipes.items()}
     used = {row['voice']['reference_sha256'] for row in records.values() if row['status']=='verified'}
@@ -332,6 +357,21 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
         records[role]=row
         del designs[role]
 
+    def backend_groups(roles):
+        if serial is backend:
+            return [(backend,list(roles))]
+        return [(backend,[role for role in roles if role not in reference_settings]),
+                (serial,[role for role in roles if role in reference_settings])]
+
+    def synthesize(engine, role, take_seed):
+        style = eligible[role]['reference_direction']
+        controls = {'cfg_scale':reference_settings[role]['cfg_scale']} if role in reference_settings else {}
+        data,trace = engine.speech(SCRIPT,instruction=style,seed=take_seed,**controls)
+        expected = {'instruction':style,'text':SCRIPT,'seed':str(take_seed),
+                    'cfg_scale':format(controls.get('cfg_scale',1),'g')}
+        require_request(cache[role],trace,take_seed,expected)
+        return data,trace
+
     history={role:[] for role in designs}
     for seed in SEEDS:
         if not designs:
@@ -339,46 +379,21 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
         takes={}
         # Stronger guidance needs one stream. Switch engines only when the
         # book's usual stream count differs, and release each before the next.
-        groups = [(backend,list(designs))]
-        if serial is not backend:
-            groups = [(backend,[role for role in designs if role not in reference_settings]),
-                      (serial,[role for role in designs if role in reference_settings])]
-        for effective,roles in groups:
+        for effective,roles in backend_groups(designs):
             with ExitStack() as stack:
                 engine=None
-                def synthesize(role, take_seed):
+                def generate(role, take_seed):
                     nonlocal engine
                     if engine is None:
                         engine=stack.enter_context(engine_factory(store,effective))
-                    style=designs[role]['reference_direction']
-                    controls = {'cfg_scale':reference_settings[role]['cfg_scale']} if role in reference_settings else {}
-                    data,trace = engine.speech(SCRIPT,instruction=style,seed=take_seed,**controls)
-                    if request:=trace.get('request'):
-                        expected = {'instruction':style,'text':SCRIPT,'seed':str(take_seed),
-                                    'cfg_scale':format(controls.get('cfg_scale',1),'g')}
-                        fields = request.get('fields',{})
-                        if (request.get('reference_audio_sha256') is not None
-                                or any(fields.get(field)!=value for field,value in expected.items())):
-                            report = cache[role]/f'{take_seed}-request-mismatch.json'
-                            writejson(report,{'expected':expected,'actual':request,
-                                             'request_sha256':trace.get('request_sha256')})
-                            raise Error('cast_reference_request','Breeze sent a different actor reference request.',
-                                        f'Inspect {report}, then resume.')
-                    return data,trace
+                    return synthesize(engine,role,take_seed)
                 for role in roles:
                     guard()
                     take_seed = seed+designs[role].get('reference_seed_offset',0)
-                    takes[role]=candidate(cache[role],take_seed,lambda: synthesize(role,take_seed))
+                    takes[role]=candidate(cache[role],take_seed,lambda: generate(role,take_seed))
         guard()
-        observations={}
-        roles=[role for role,(receipt,path) in takes.items() if path is not None]
-        if roles:
-            # The engine is closed while the independent speech workers hold memory.
-            with TemporaryDirectory(dir=store.root/'runtime',prefix='cast-reference-check-') as folder:
-                primary=verify(python,model,roles,takes,Path(folder))
-                disputed=[role for role in roles if not primary[role]['matched']]
-                secondary=verify(python,second_model,disputed,takes,Path(folder)) if second_model is not None else {}
-            observations={role:[primary[role]]+([secondary[role]] if role in secondary else []) for role in roles}
+        # The engine is closed while the independent speech workers hold memory.
+        observations = reference_observations(store,python,model,second_model,takes)
         guard()
         for role,(receipt,path) in takes.items():
             evidence=observations.get(role,[])
@@ -407,6 +422,13 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
              'attempts':history[role]}
         writejson(cache[role]/'verified.json',row)
         records[role]=row
+    from .planner import CAST_SOURCE_VOICE_FIT
+
+    if CAST_SOURCE_VOICE_FIT.get(job['plan']['rule_revision'],0)>=15:
+        from . import cast_register
+
+        cast_register.qualify(store,job,records,eligible,cache,recipes,engine_factory,backend_groups,synthesize,
+                              python,model,second_model,guard)
     return True
 
 

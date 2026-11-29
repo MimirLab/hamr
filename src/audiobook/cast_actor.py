@@ -947,7 +947,7 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), so
     history = row.get('pronunciation_observation')
     witness = history[-1].get('source_witness') if isinstance(history,list) and history else None
     reference = reference_direction(profile,shape,compile_direction(profile),guided=guided)
-    if (source_voice_fit>=14 and profile['pitch']=='low'
+    if (source_voice_fit==14 and profile['pitch']=='low'
             and profile.get('gesture')=='lift important stresses'):
         # A pitch-lift cue in the conditioning reference can overrule the role's baseline.
         reference['reference_direction'] = reference['reference_direction'].replace(

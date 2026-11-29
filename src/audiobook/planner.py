@@ -3,7 +3,7 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=130
+RULE_NUMBER=131
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -16,7 +16,7 @@ CAST_SOURCE_VOICE_FIT = {
     f'faithful-{number}':level
     for first,last,level in ((42,43,1),(44,54,2),(55,58,3),(59,60,4),
                              (61,62,5),(63,64,6),(65,103,7),(104,104,8),(105,105,9),(106,118,10),
-                             (119,119,11),(120,124,12),(125,129,13),(130,RULE_NUMBER,14))
+                             (119,119,11),(120,124,12),(125,129,13),(130,130,14),(131,RULE_NUMBER,15))
     for number in range(first,last+1)
 }
 TOKEN_EXACT_REPEATS=rules_since(60)
