@@ -4,6 +4,7 @@ from collections import defaultdict
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import wave
 
 import numpy as np
 
@@ -82,7 +83,7 @@ def dialogue(job, role, *, same_chapter=False):
 
 
 def shortlist(job, records, eligible, recipes, *, sparse=False):
-    from .cast_reference import SEEDS, read_take, saved_take
+    from .cast_reference import SEEDS, read_take, reference_fields, saved_take
 
     groups = defaultdict(dict)
     for role,row in records.items():
@@ -96,7 +97,11 @@ def shortlist(job, records, eligible, recipes, *, sparse=False):
         take = row['take']
         if row.get('register_comparison',{}).get('status')=='retry_selected':
             # Use the same original cohort after an interruption between actors.
-            take,path = saved_take(path.parent,SEEDS[0]+proposal.get('reference_seed_offset',0))
+            seed = SEEDS[0]+proposal.get('reference_seed_offset',0)
+            try:
+                take,path = saved_take(path.parent,seed,reference_fields(proposal,seed))
+            except (FileNotFoundError,ValueError,TypeError,KeyError,wave.Error,EOFError):
+                continue
         if path is not None and (measured:=pitch(read_take(path,take))) is not None:
             groups[(profile['placement'],proposal.get('reference_guidance',1))][role] = measured
     result = {}
@@ -161,7 +166,7 @@ def observe_dialogue(store, python, model, second_model, probes, expected):
 def qualify(store, job, records, eligible, cache, recipes, engine_factory, backend_groups, synthesize,
             python, model, second_model, guard, *, sparse=False):
     from .cast_reference import (SCRIPT, SEEDS, candidate, owned_dir, read_take, reference_observations,
-                                 require_request, verified_transcript)
+                                 reference_fields, verified_transcript)
 
     flagged = shortlist(job,records,eligible,recipes,sparse=sparse)
     if not flagged:
@@ -181,7 +186,8 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
             for role in roles:
                 guard()
                 seed = SEEDS[1]+eligible[role].get('reference_seed_offset',0)
-                take,path = candidate(cache[role],seed,lambda: synthesize(active(),role,seed))
+                take,path = candidate(cache[role],seed,lambda: synthesize(active(),role,seed),
+                                      reference_fields(eligible[role],seed))
                 if path is None or take['wav_sha256'] in used:
                     continue
                 hz = pitch(read_take(path,take))
@@ -199,13 +205,11 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
                         identity = key([voice['reference_sha256'],voice['transcript'],text,options])
                         folder = owned_dir(owned_dir(cache[role]/'register-comparison')/identity)
 
-                        def audition():
-                            pcm,receipt = active().speech(text,voice=voice,**options)
-                            require_request(folder,receipt,options['seed'],{'text':text,'seed':str(options['seed']),
-                                            'ref_text':voice['transcript']},voice['reference_sha256'])
-                            return pcm,receipt
-
-                        probes[role,unit['id'],name] = candidate(folder,options['seed'],audition,text=text,minimum=.2)
+                        expected = {'text':text,'seed':str(options['seed']),'ref_text':voice['transcript'],
+                                    'cfg_scale':format(options.get('cfg_scale',1),'g')}
+                        probes[role,unit['id'],name] = candidate(
+                            folder,options['seed'],lambda: active().speech(text,voice=voice,**options),
+                            expected,reference_sha256=voice['reference_sha256'],minimum=.2)
     guard()
     observe = reference_observations(store,python,model,second_model,{role:item[:2] for role,item in taken.items()})
     expected = {(role,unit['id']):comparison_tokens(unit['text'])

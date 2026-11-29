@@ -171,20 +171,27 @@ def read_take(path, receipt):
     return data
 
 
-def saved_take(directory, seed):
+def reference_fields(proposal, seed):
+    return {'instruction':proposal['reference_direction'],'text':SCRIPT,'seed':str(seed),
+            'cfg_scale':format(proposal.get('reference_guidance',1),'g')}
+
+
+def saved_take(directory, seed, expected, reference_sha256=None):
     path = owned_file(directory/f'{seed}.wav')
     receipt = loadjson(owned_file(directory/f'{seed}.json'))
     if receipt['seed']!=seed:
         raise ValueError('Wrong reference seed')
     if receipt.get('error'):
         return receipt,None
+    if not request_matches(receipt,expected,reference_sha256):
+        raise ValueError('Saved actor audio was generated with a different or unrecorded request')
     read_take(path,receipt)
     return receipt,path
 
 
-def candidate(directory, seed, synthesize, *, text=SCRIPT, minimum=2):
+def candidate(directory, seed, synthesize, expected, *, reference_sha256=None, minimum=2):
     try:
-        return saved_take(directory,seed)
+        return saved_take(directory,seed,expected,reference_sha256)
     except (FileNotFoundError, ValueError, TypeError, KeyError, wave.Error, EOFError):
         pass
 
@@ -192,7 +199,8 @@ def candidate(directory, seed, synthesize, *, text=SCRIPT, minimum=2):
     stamp = owned_file(directory/f'{seed}.json')
     try:
         data,synthesis = synthesize()
-        data,check = validate_pcm(data,text)
+        require_request(directory,synthesis,seed,expected,reference_sha256)
+        data,check = validate_pcm(data,expected['text'])
         if not minimum <= check['seconds'] <= 30:
             raise Error('cast_reference_duration','Casting audio has a duration outside the expected range.')
     except Error as error:
@@ -244,17 +252,20 @@ def reference_observations(store, python, model, second_model, takes):
     return {role:[primary[role]]+([secondary[role]] if role in secondary else []) for role in roles}
 
 
-def require_request(directory, trace, seed, expected, reference_sha256=None):
+def request_matches(trace, expected, reference_sha256):
     request = trace.get('request')
-    request_sha256 = trace.get('request_sha256')
     fields = request.get('fields') if isinstance(request,dict) else None
-    if (isinstance(fields,dict) and request_sha256==key(request)
+    return (isinstance(fields,dict) and trace.get('request_sha256')==key(request)
             and request.get('reference_audio_sha256')==reference_sha256
-            and all(fields.get(field)==value for field,value in expected.items())):
+            and all(fields.get(field)==value for field,value in expected.items()))
+
+
+def require_request(directory, trace, seed, expected, reference_sha256):
+    if request_matches(trace,expected,reference_sha256):
         return
     report = directory/f'{seed}-request-mismatch.json'
     writejson(report,{'expected':expected,'expected_reference_sha256':reference_sha256,
-                      'actual':request,'request_sha256':request_sha256})
+                      'actual':trace.get('request'),'request_sha256':trace.get('request_sha256')})
     raise Error('cast_reference_request','The Breeze receipt did not confirm the request used during actor preparation.',
                 f'Inspect {report}, then resume.')
 
@@ -278,18 +289,22 @@ def verified_transcript(evidence):
     return ' '.join(evidence[0]['text'].split()),'consensus_determiner'
 
 
-def read_reference(directory, role, recipe, settings):
+def read_reference(directory, role, recipe, settings, proposal):
     row = loadjson(owned_file(directory/'verified.json'))
     if (row['recipe_sha256']!=recipe or row['role']!=role or row.get('reference_settings')!=settings):
         raise ValueError('Wrong casting recipe')
     if row['status']=='verified':
         voice = row['voice']
-        take = directory/f'{row["take"]["seed"]}.wav'
+        receipt = row['take']
+        seed = receipt['seed']
+        take = directory/f'{seed}.wav'
         verified = verified_transcript(row['observations'])
-        if (row['take']['wav_sha256']!=voice['reference_sha256'] or str(take)!=voice['reference']
+        seeds = {choice+proposal.get('reference_seed_offset',0) for choice in SEEDS}
+        if (seed not in seeds or not request_matches(receipt,reference_fields(proposal,seed),None)
+                or receipt['wav_sha256']!=voice['reference_sha256'] or str(take)!=voice['reference']
                 or verified!=(voice['transcript'],row.get('transcript_verification','script'))):
             raise ValueError('Incomplete voice provenance')
-        read_take(take,row['take'])
+        read_take(take,receipt)
     elif row['status']!='palette_fallback' or row.get('transcript_review')!=TRANSCRIPT_REVIEW:
         raise ValueError('Unknown or outdated casting result')
     return row
@@ -313,7 +328,7 @@ def saved_progress(store, job):
             continue
         found = True
         try:
-            saved = read_reference(directory,role,recipe,settings.get(role))
+            saved = read_reference(directory,role,recipe,settings.get(role),designs[role])
         except unusable:
             saved = None
         if saved and saved['status']=='verified':
@@ -324,9 +339,10 @@ def saved_progress(store, job):
         if saved:
             fallbacks += 1
         committed = []
-        for seed in SEEDS:
+        for choice in SEEDS:
+            seed = choice+designs[role].get('reference_seed_offset',0)
             try:
-                _,path = saved_take(directory,seed+designs[role].get('reference_seed_offset',0))
+                _,path = saved_take(directory,seed,reference_fields(designs[role],seed))
                 committed.append(path is not None)
             except unusable:
                 pass
@@ -354,7 +370,7 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
     used = {row['voice']['reference_sha256'] for row in records.values() if row['status']=='verified'}
     for role in tuple(designs):
         try:
-            row=read_reference(cache[role],role,recipes[role],reference_settings.get(role))
+            row=read_reference(cache[role],role,recipes[role],reference_settings.get(role),eligible[role])
             if row['status']=='verified':
                 used.add(row['voice']['reference_sha256'])
         except (FileNotFoundError, ValueError, TypeError, KeyError, wave.Error, EOFError):
@@ -371,11 +387,7 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
     def synthesize(engine, role, take_seed):
         style = eligible[role]['reference_direction']
         controls = {'cfg_scale':reference_settings[role]['cfg_scale']} if role in reference_settings else {}
-        data,trace = engine.speech(SCRIPT,instruction=style,seed=take_seed,**controls)
-        expected = {'instruction':style,'text':SCRIPT,'seed':str(take_seed),
-                    'cfg_scale':format(controls.get('cfg_scale',1),'g')}
-        require_request(cache[role],trace,take_seed,expected)
-        return data,trace
+        return engine.speech(SCRIPT,instruction=style,seed=take_seed,**controls)
 
     history={role:[] for role in designs}
     for seed in SEEDS:
@@ -395,7 +407,8 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
                 for role in roles:
                     guard()
                     take_seed = seed+designs[role].get('reference_seed_offset',0)
-                    takes[role]=candidate(cache[role],take_seed,lambda: generate(role,take_seed))
+                    takes[role]=candidate(cache[role],take_seed,lambda: generate(role,take_seed),
+                                          reference_fields(designs[role],take_seed))
         guard()
         # The engine is closed while the independent speech workers hold memory.
         observations = reference_observations(store,python,model,second_model,takes)

@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Full Cast checks a saved but unbound character reference against its current Breeze request before reusing it. If the saved direction, seed, script or guidance cannot be confirmed, Hamr regenerates that reference when the job resumes.
 - Full Cast recovers short exchanges where named reports establish both participants and a reply tagged “it said” echoes the preceding question. The narrator keeps the printed reporting clauses.
 - Full Cast keeps two printed descriptions with one actor when the narrator repeatedly identifies them as equivalent and the scene supports the same speaker. It preserves both descriptions in the text and keeps separate actors where the scene distinguishes them.
 - Full Cast keeps a monologue with its speaker when a reporting tag and a named pause support the assignment. It follows verified native PDF line wraps, and the narrator reads the intervening gesture.

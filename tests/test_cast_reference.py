@@ -183,6 +183,46 @@ def test_actor_reference_requires_a_matching_transport_receipt(tmp_path,monkeypa
         assert evidence['expected']['instruction']!=evidence['actual']['fields'].get('instruction')
 
 
+@pytest.mark.parametrize('checkpoint',['after_cast_reference_take','after_cast_reference_verified'])
+@pytest.mark.parametrize('issue',['changed_direction','missing_receipt'])
+def test_resume_rebuilds_a_cached_actor_take_with_the_wrong_request(tmp_path,monkeypatch,checkpoint,issue):
+    from audiobook.core import loadjson, writejson
+
+    store,job,roles = prepared(tmp_path)
+    events,factory = fake_transport(monkeypatch)
+
+    def interrupt(point):
+        if point==checkpoint:
+            raise InterruptedError(point)
+
+    with monkeypatch.context() as stopped:
+        stopped.setattr(cast_reference,'fault',interrupt)
+        with pytest.raises(InterruptedError):
+            cast_reference.prepare(store,job,'python','asr',None,factory,only={roles['Mira']})
+
+    stamp, = (store.path(job)/'actor-references').glob('*/42.json')
+    receipt = loadjson(stamp)
+    original = receipt['request'].copy()
+    if issue=='missing_receipt':
+        del receipt['request'], receipt['request_sha256']
+    else:
+        receipt['request'] = {**original,'fields':{**original['fields'],'instruction':'Another actor.'}}
+        receipt['request_sha256'] = key(receipt['request'])
+    writejson(stamp,receipt)
+    verified = stamp.with_name('verified.json')
+    if verified.is_file():
+        writejson(verified,{**loadjson(verified),'take':receipt})
+
+    recovered = store.get(job['id'])
+    assert cast_reference.saved_progress(store,recovered)['recorded_roles']==0
+    assert cast_reference.prepare(store,recovered,'python','asr',None,factory,only={roles['Mira']})
+    assert [event[1] for event in events if isinstance(event,tuple) and event[0]=='take']==[
+        original['fields']['instruction']]*2
+    assert recovered['actor_references'][roles['Mira']]['take']['request']==original
+    full_cast.bind(store,recovered)
+    assert recovered['cast_voices'][roles['Mira']]['origin']=='book_actor'
+
+
 @pytest.mark.parametrize('complete',[True,False])
 @pytest.mark.parametrize('peer_count',[0,8])
 def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypatch,capsys,complete,peer_count):
