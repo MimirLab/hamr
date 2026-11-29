@@ -163,6 +163,15 @@ def test_negative_contractions_and_elongated_no_preserve_polarity():
     assert quantities(c('faculty, four'))==['4']
 
 
+def test_have_contractions_preserve_subjects_and_modals():
+    source = 'I’ve a very important message for Superintendent Falmouth.'
+    assert c(source)==c('I have a very important message for Superintendent Falmouth.')
+    assert c(source)!=c('Have a very important message for Superintendent Falmouth.')
+    assert c("They've said he should've called.")==c('They have said he should have called.')
+    assert c("They've said he should've called.")!=c('They have said he could have called.')
+    assert c("I’d leave.")!=c('I had leave.')
+
+
 def test_uncertainty_and_fraction_drops_are_not_hidden_by_matching_numbers():
     assert quantities(c('3.69 plus or minus 0.29'))==quantities(c('3.69 minus 0.29'))
     assert math('3.69 plus or minus 0.29')!=math('3.69 minus 0.29')

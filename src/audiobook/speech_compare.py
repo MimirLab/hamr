@@ -14,12 +14,14 @@ from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 
-POLICY='bounded-english-composed-scale-typed-v62'
+POLICY='bounded-english-composed-scale-typed-v63'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
 PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',re.I)
 SPECIAL_NEGATIVES={"can't":'can',"won't":'will',"shan't":'shall'}
+HAVE_CONTRACTIONS = {word+"'ve":(word,'have') for word in
+                     ('i','you','we','they','could','should','would','might','must')}
 SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored','harbouring':'harboring',
                    'café':'cafe','cafés':'cafes','fulfilment':'fulfillment','fulfilments':'fulfillments',
                    'colour':'color','colours':'colors','coloured':'colored','colouring':'coloring',
@@ -698,6 +700,7 @@ def comparison_tokens(text):
         elif t=='cannot':out.extend(['can','not'])
         elif t.endswith("n't") and t!="ain't":out.extend([t[:-3],'not'])
         elif t=="ain't":out.append(t)
+        elif t in HAVE_CONTRACTIONS:out.extend(HAVE_CONTRACTIONS[t])
         elif t=="it's":out.append('its')
         elif t=='alright':out.extend(('all','right'))
         elif t in COMPOUND_SPELLINGS:out.extend(COMPOUND_SPELLINGS[t])
