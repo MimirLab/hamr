@@ -1233,6 +1233,10 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             j['repairs'].append({'kind':'verified_reading','block':block_id,'original':old,
                                  'replacement':text,'source_sha256':doc.source_sha256})
         if voice: j['voice']=resolve_voice(store,voice)
+        reading_changed = reimport or upgrade_rules or any(value is not None for value in (
+            alias,block_id,voice,document_policy,chapters,context,context_review,context_reviewer,performance_mode,cast_policy))
+        # Older cast plans need occurrence-scoped identities before one repeated request can change.
+        seed_only = target is not None and legacy_target is None and restore_reaction is None and not reading_changed
         if target:
             identity=take_selection(target)
             seed=target.get('seed',42)+1
@@ -1268,6 +1272,10 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                 **({'performance':target['performance']} if target.get('performance') else {})}
                 history.append(retake_record)
             j['repairs'].append({'kind':'retake','utterance':retake,'seed':seed})
+            if seed_only:
+                for unit in j['plan']['utterances']:
+                    if take_selection(unit)==identity:
+                        unit['seed']=seed
         j['retakes']=takes
         refresh=upgrade_rules or performance_mode is not None or context is not None or (context_review is not None or context_reviewer is not None) and j['plan']['rule_revision']!=RULES
         revision=RULES if refresh else j['plan']['rule_revision']
@@ -1297,8 +1305,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             selected_policy['full_cast'] = cast_policy
             if _dossier_refresh_from is None:
                 j['repairs'].append({'kind':'full_cast','policy_sha256':key(cast_policy),'source_sha256':doc.source_sha256})
-        replan=(reimport or upgrade_rules or any(value is not None for value in (
-            alias,block_id,voice,retake,document_policy,chapters,context,context_review,context_reviewer,performance_mode,cast_policy)))
+        replan = reading_changed or (retake is not None and not seed_only)
         reference_refresh=set()
         if replan:
             bind_verified_readings(selected_policy,j['repairs'],doc.source_sha256,block_id)
@@ -1376,6 +1383,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                 if seed is None and 'reading_parts' in u.get('cast',{}):
                     seed=takes.get(take_selection(u,scoped=False))
                 if seed: u['seed']=seed
+        if replan or seed_only:
             j['plan'].pop('plan_sha256',None)
             j['plan']['plan_sha256']=key(j['plan'])
         if blocked_reading and any(reading_identity(j,u)==blocked_reading for u in j['plan']['utterances']):

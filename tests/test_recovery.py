@@ -244,6 +244,24 @@ def test_explicit_reimport_preserves_saved_verified_edit(job):
     saved=s.get(j['id']); assert any(x['source']=='Keep the verified zero point zero eight milligrams.' for x in saved['document']['blocks']); assert saved['voice']==j['voice']
 
 
+def test_retake_keeps_the_saved_plan_even_when_its_context_reader_changed(job):
+    from copy import deepcopy
+    from audiobook.core import key
+
+    store,original,_ = job
+    original['plan']['policy']['context_implementation'] = 'previous-context-reader'
+    original['plan']['plan_sha256'] = key({k:v for k,v in original['plan'].items() if k!='plan_sha256'})
+    store.save(original)
+    selected = original['plan']['utterances'][0]
+    repair(store,original['id'],retake=selected['id'],expect_revision=original['revision'])
+    revised = store.get(original['id'])
+    expected = deepcopy(original['plan'])
+    expected['utterances'][0]['seed'] = selected.get('seed',42)+1
+    expected['plan_sha256'] = key({k:v for k,v in expected.items() if k!='plan_sha256'})
+    assert revised['plan']==expected and revised['document']==original['document']
+    assert revised['backend']==original['backend'] and revised['voice']==original['voice']
+
+
 def test_reimport_rebases_retaken_source_and_cleanup_keeps_the_new_audio_pin(job,monkeypatch):
     from copy import deepcopy
     from audiobook import jobs
