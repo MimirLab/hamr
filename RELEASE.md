@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Hamr can retake a passage when two speech checkers locate the same missing ending, even if one reports a couple of stray words. Confirmed omissions get priority within the existing retry limit.
 - An edited casting brief refreshes the affected automatic actor on resume. The preview lists its affected passages, and explicit voice selections take priority. Hamr carries plain descriptions such as “adult masculine voice with low pitch and chest resonance” into the planned Breeze direction.
 - Full Cast can corroborate multiple character names on the same recording when the speech checkers disagree only at those names. The review shows which printed names to listen for and still flags other missing or changed speech.
 - Breeze requests now send the exact reference audio bytes that Hamr verified. A missing or changed reference produces an error naming the affected file before speech synthesis starts.

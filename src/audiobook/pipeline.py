@@ -14,6 +14,10 @@ from .speech_compare import (aligned_substitutions, comparison_tokens, isolated_
 from .full_cast import effective_voice
 
 
+SOURCE_LOSSES = {'tail','internal_gap','measurement_instruction'}
+EARLY_RETAKES = SOURCE_LOSSES | {'negation','negation_scope','reference_leakage'}
+
+
 def binding(job):
     from .full_cast import voice_identity
     speech=[{k:v for k,v in u.items() if k!='id'} for u in job['plan']['utterances']]
@@ -39,7 +43,7 @@ def critical(expected,observed,protected=None,reference=None):
 
 
 def corroborated(expected,first,second,protected=None,reference=None):
-    """Both observers must dispute the same expected quantity/marker site."""
+    """Both observations must support the same source disagreement."""
     first,second=(notation_observation(expected,observed) for observed in (first,second))
     shared=critical(expected,first,protected,reference)&critical(expected,second,protected,reference)
     if not shared:return shared
@@ -65,7 +69,16 @@ def corroborated(expected,first,second,protected=None,reference=None):
     if 'internal_gap' in shared:
         sites['internal_gap']={tuple(gap['expected_token_range']) for gap in qa.content_gaps(expected,first)} & {
             tuple(gap['expected_token_range']) for gap in qa.content_gaps(expected,second)}
+    if 'tail' in shared:
+        sites['tail'] = shared_cutoff(ref,a,b)
     return {kind for kind in shared if sites.get(kind)}
+
+
+def shared_cutoff(expected,first,second):
+    left,right = (qa.final_word_cut(expected,heard) for heard in (first,second))
+    if left is not None and right is not None and abs(left-right)<=2:
+        return max(left,right),len(expected),()
+    return None
 
 
 def substitution_sites(expected, observed):
@@ -205,7 +218,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
         def spoken_observation(row,unit):
             observed=qa_cache.audible_text(row,row['audio_seconds'])
             return performance.lexical_observation(unit,observed)
-        def retake_candidates(rows,j,*,final=False):
+        def retake_candidates(rows,j,*,final=False,incomplete=False):
             from .cast_reactions import shared_speech
 
             nonlocal confirming_observer
@@ -231,6 +244,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 if len(state['retakes'])>=max_retakes or sum(t['identity']==identity for t in state['retakes'])>=2:
                     continue
                 mismatch=critical(u['text'],first,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
+                if incomplete and mismatch.isdisjoint(EARLY_RETAKES):
+                    continue
                 alignment = None
                 check_ending = False
                 flags = row.get('flags')
@@ -290,6 +305,12 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     sites = shared_residual_sites(u['text'],first,second) if residual else set()
                     if sites:
                         shared.add('residual_word_disagreement')
+                    if 'tail' in shared:
+                        ref = comparison_tokens(u['text'])
+                        first_tokens,second_tokens = (
+                            comparison_tokens(notation_observation(u['text'],text)) for text in (first,second))
+                        if cutoff:=shared_cutoff(ref,first_tokens,second_tokens):
+                            sites.add(cutoff)
                     if alignment and not sites and (confirmation:=aligned_substitutions(u['text'],second)):
                         if not residual and isolated_substitutions(alignment) & isolated_substitutions(confirmation):
                             shared.add('word_substitution')
@@ -337,13 +358,19 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                                                        'padded_extra_word':alternate}}
                             confirmed.append((unit,{'unstable_ending_observation'},witness))
             return confirmed
-        def recover(confirmed):
+        def recover(confirmed, *, incomplete=False):
             nonlocal owner
             omitted = []
             changed = False
-            for u,reasons,witness in sorted(confirmed,key=lambda item:bool(item[0].get('reaction'))):
+            # Keep one attempt for the full comparison, where every passage can compete.
+            limit = max_retakes - int(incomplete)
+            def priority(item):
+                unit,reasons,_ = item
+                return bool(unit.get('reaction')), reasons.isdisjoint(SOURCE_LOSSES)
+
+            for u,reasons,witness in sorted(confirmed,key=priority):
                 identity=jobs.take_selection(u)
-                if len(state['retakes'])>=max_retakes or sum(r['identity']==identity for r in state['retakes'])>=2:
+                if len(state['retakes'])>=limit or sum(r['identity']==identity for r in state['retakes'])>=2:
                     if u.get('reaction'):
                         omitted.append((u['id'],witness))
                     continue
@@ -439,8 +466,10 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     # still partial evidence and never publication approval.
                     early=[{'utterance':r['utterance'],'pcm_sha256':r['pcm_sha256'],
                             'comparison_text':spoken_observation(r,u)} for r,u in zip(rows,selected)]
-                    confirmed=retake_candidates(early,current())
-                    recover(confirmed)
+                    early_capacity = unrendered and len(state['retakes'])<max_retakes-1
+                    if early_capacity or len(selected)==len(required):
+                        confirmed=retake_candidates(early,current(),incomplete=unrendered)
+                        recover(confirmed,incomplete=unrendered)
                 j=current()
                 required={jobs.clip_key(u,j):u for u in j['plan']['utterances']}
                 remaining=[k for k,u in required.items() if not jobs.valid_take(store,j,u,k)]
@@ -480,7 +509,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     return jobs.summary(store,current())
                 pending={r['utterance'] for r in j['audio_review']};report=loadjson(store.path(j)/f'qa-r{j["revision"]}.json')
                 flagged=[r for r in report['rows'] if r['utterance'] in pending]
-                confirmed=retake_candidates(flagged,j,final=True)
+                losses = [r for r in flagged if not qa.SOURCE_LOSS_REVIEWS.isdisjoint(r['flags'])]
+                confirmed=retake_candidates(losses,j,final=True) or retake_candidates(flagged,j,final=True)
                 if not recover(confirmed):
                     progress('speech_review',speech_locations=len(j['audio_review']),acceptances_added=0);return finish_without_publication()
         except BaseException as exc:

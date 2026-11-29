@@ -48,15 +48,28 @@ def missing_final_words(expected,observed):
     A recovered authored ending or repeated ending abstains. Like other ASR
     findings this is a review lead; bounded retakes require a second observer.
     """
-    ref=comparison_tokens(expected);hyp=comparison_tokens(observed)
-    if len(hyp)<12 or len(ref)-len(hyp)<4:return False
-    n=min(6,len(hyp))
-    if distance(ref[-n:],hyp[-n:])<n-1:return False
-    for end in range(max(12,len(hyp)-2),min(len(ref)-4,len(hyp)+2)+1):
-        prefix=ref[:end]
-        if distance(prefix,hyp)<=max(1,int(len(prefix)*.06)) and distance(prefix[-n:],hyp[-n:])<=1:
-            return True
-    return False
+    return final_word_cut(comparison_tokens(expected), comparison_tokens(observed)) is not None
+
+
+def final_word_cut(reference, heard):
+    """Locate a recovered prefix even with up to two stray words at the cutoff."""
+    if len(heard)<12 or len(reference)-len(heard)<4:
+        return None
+    if distance(reference[-6:], heard[-6:])<5:
+        return None
+    matches = []
+    for noise in range(min(2,len(heard)-12)+1):
+        observed = heard[:len(heard)-noise]
+        for end in range(max(12,len(observed)-2),min(len(reference)-4,len(observed)+2)+1):
+            prefix = reference[:end]
+            if distance(prefix[-6:], observed[-6:])>1:
+                continue
+            errors = distance(prefix,observed)
+            if errors==0:
+                return end
+            if errors<=max(1,int(end*.06)):
+                matches.append((errors,noise,end))
+    return min(matches)[2] if matches else None
 
 def content_gaps(expected,observed):
     """Review multiword internal losses bracketed by recovered source anchors."""
@@ -147,6 +160,11 @@ def missing_parenthetical_counts(expected,observed,protected=None):
 
 WORD_ERROR_REVIEW = 'WER above 20%; inspect this passage for drops/insertions.'
 RESIDUAL_WORD_REVIEW = 'ASR differs at a spoken-word site; verify the words before publication.'
+GAP_REVIEW = 'ASR misses an internal source phrase between recovered anchors; inspect possible missing speech.'
+MEASUREMENT_REVIEW = 'ASR loses the opening verb of a measurement instruction; inspect the sentence boundary.'
+CLAUSE_REVIEW = 'ASR stops near an earlier clause boundary; inspect a possibly missing final clause.'
+TAIL_REVIEW = 'ASR recovers a source prefix but misses its ending; inspect possible mid-sentence truncation.'
+SOURCE_LOSS_REVIEWS = {GAP_REVIEW, MEASUREMENT_REVIEW, CLAUSE_REVIEW, TAIL_REVIEW}
 
 
 def previous_report(store,j):
@@ -242,16 +260,16 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             if negations(ref)!=negations(hyp): flags.append('Negation disagreement requires listening.')
             if misplaced_negation(u['text'],comparison_text):flags.append('Negation is associated with different neighboring words; inspect its scope.')
             gaps=content_gaps(u['text'],comparison_text)
-            if gaps:flags.append('ASR misses an internal source phrase between recovered anchors; inspect possible missing speech.')
-            if missing_measurement_instruction(u['text'],comparison_text):flags.append('ASR loses the opening verb of a measurement instruction; inspect the sentence boundary.')
+            if gaps:flags.append(GAP_REVIEW)
+            if missing_measurement_instruction(u['text'],comparison_text):flags.append(MEASUREMENT_REVIEW)
             if reference_leakage(u['text'],comparison_text,(effective_voice(j,u) or {}).get('transcript')):flags.append('ASR contains a reference-only phrase; inspect possible conditioning-audio leakage.')
             if [t for t in ref if t in ('checked','unchecked')]!=[t for t in hyp if t in ('checked','unchecked')]:flags.append('Checklist status disagreement requires listening.')
             if mathematical_markers(u['text'])!=mathematical_markers(comparison_text):flags.append('Fraction, mathematical operator or physical-unit disagreement requires inspection.')
             if u.get('reaction') and hyp:
                 flags.append('ASR reports extra words in a planned wordless reaction.')
             elif not sound and edits/max(1,len(ref))>.2: flags.append(WORD_ERROR_REVIEW)
-            if missing_final_clause(u['text'],comparison_text):flags.append('ASR stops near an earlier clause boundary; inspect a possibly missing final clause.')
-            if missing_final_words(u['text'],comparison_text):flags.append('ASR recovers a source prefix but misses its ending; inspect possible mid-sentence truncation.')
+            if missing_final_clause(u['text'],comparison_text):flags.append(CLAUSE_REVIEW)
+            if missing_final_words(u['text'],comparison_text):flags.append(TAIL_REVIEW)
             missing_counts=missing_parenthetical_counts(u['text'],comparison_text,u.get('protected_counts'))
             if missing_counts:flags.append('Parenthetical count not recovered by ASR; inspect the source and take: '+', '.join(missing_counts))
             residual = residual_edits(ref,hyp) if edits and not sound else []

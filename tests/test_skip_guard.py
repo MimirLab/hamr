@@ -71,7 +71,7 @@ def test_tail_review_abstains_for_recovered_endings_short_losses_and_unrelated_a
     assert not missing_final_words('The same few words repeat here. '*6,'The same few words repeat here. '*4)
 
 
-@pytest.mark.parametrize('corroborated',[False,True])
+@pytest.mark.parametrize('corroborated',[False,True,'stray ending'])
 def test_low_wer_truncation_stays_held_and_automatic_retakes_need_corroboration_and_stop_at_budget(tmp_path,monkeypatch,corroborated):
     prefix='The observer followed the animals through the forest during a quiet summer afternoon and watched their progress from a sheltered station beside the familiar clearing. '+PREFIX
     expected=prefix+' '+ENDING
@@ -84,6 +84,8 @@ def test_low_wer_truncation_stays_held_and_automatic_retakes_need_corroboration_
         for u in utterances:
             receipt=jobs.valid_clip(store,jobs.clip_key(u,job))
             text=u['text'] if model.name=='second' and not corroborated else prefix
+            if model.name=='second' and corroborated=='stray ending':
+                text=prefix+' done so.'
             rows.append({'utterance':u['id'],'text':text,'segments':[{'start':0,'end':receipt['seconds'],'text':text}],'audio_seconds':receipt['seconds'],'audio_samples':receipt['samples'],'pcm_sha256':receipt['sha256']})
         return rows,{'model_files':{'model.bin':str(model)}},{}
     monkeypatch.setattr('audiobook.qa_cache.observe',observe)
@@ -100,8 +102,62 @@ def test_low_wer_truncation_stays_held_and_automatic_retakes_need_corroboration_
     state=json.loads((s.path(j)/'pipeline.json').read_text())
     assert result['status']=='needs_review' and state['phase']=='speech_review'
     assert len(state['retakes'])==(2 if corroborated else 0)
+    if corroborated:
+        assert state['retakes'][0]['word_disagreement']['sites']==[[len(prefix.split()),len(expected.split()),[]]]
+        assert state['retakes'][0]['previous_clip']==original
     assert not jobs.final_path(s.get(j['id'])).exists()
     assert jobs.valid_clip(s,original) and not s.get(j['id']).get('audio_acceptances')
+
+
+def test_global_retake_budget_prioritizes_missing_source_words(tmp_path, monkeypatch):
+    quantity = 'There were five lanterns on the far side of the old landing.'
+    source = tmp_path/'book.md'
+    source.write_text(quantity+'\n\n'+PREFIX+' '+ENDING+'\n\n'
+        'The next chapter begins with a new scene in the empty house.\n\n'
+        'The caretaker looked out the window and closed the shutters.')
+    store,job = prepared(tmp_path,source)
+    first,second,third,fourth = job['plan']['utterances']
+    for unit in (third,fourth):
+        store.safe_remove(store.root/'clips'/jobs.clip_key(unit,job))
+    rendered = []
+
+    def observe(store, job, utterances, python, model):
+        rows = []
+        for unit in utterances:
+            receipt = jobs.valid_clip(store,jobs.clip_key(unit,job))
+            text = unit['text']
+            if unit['id']==first['id']:
+                text = text.replace('five','nine')
+            elif unit['id']==second['id'] and unit.get('seed',42)==42:
+                text = PREFIX if model.name=='first' else PREFIX+' done so.'
+            rows.append({'utterance':unit['id'],'text':text,'audio_seconds':receipt['seconds'],
+                         'audio_samples':receipt['samples'],'pcm_sha256':receipt['sha256'],
+                         'segments':[{'text':text,'start':0,'end':receipt['seconds']}]})
+        return rows,{'model_files':{'model.bin':str(model)}},{}
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,text,voice,seed=42):
+            rendered.append((text,seed))
+            tone = (np.sin(np.arange(6000)*2*np.pi*(440+seed)/24000)*10000).astype('<i2').tobytes()
+            return validate_pcm(tone)
+
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    monkeypatch.setattr(pipeline.qa_cache,'observe',observe)
+    monkeypatch.setattr(pipeline.qa_cache,'observer_identity',lambda _,model,*a:{'model_files':{'model.bin':str(model)}})
+    args = (store,job['id'],Path('/unused'),Path('/first'))
+    options = {'second_model':Path('/second'),'max_retakes':1}
+    pipeline.run(*args,max_new_takes=1,**options)
+    assert rendered==[(third['text'],42)] and not store.get(job['id'])['automatic_retakes']
+    result = pipeline.run(*args,**options)
+    saved = store.get(job['id'])
+    assert result['status']=='needs_review'
+    assert rendered==[(third['text'],42),(fourth['text'],42),(second['text'],43)]
+    retake, = saved['automatic_retakes']
+    assert retake['utterance']==second['id'] and 'tail' in retake['reasons']
+    assert [row['utterance'] for row in saved['audio_review']]==[first['id']]
 
 
 @pytest.mark.parametrize('expected,observed,flag',[
