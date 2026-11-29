@@ -68,7 +68,9 @@ def fake_transport(monkeypatch, heard=None):
             hz=220 if 'Mira' in instruction else 240
             frames=np.arange(5*cast_reference.RATE)
             data=(np.sin(frames*(hz+seed)*2*np.pi/cast_reference.RATE)*12000).astype('<i2').tobytes()
-            return data,{}
+            request = {'transport':'simulated-speech','fields':{'text':text,'instruction':instruction,
+                       'seed':str(seed),'cfg_scale':format(cfg_scale,'g')}}
+            return data,{'request':request,'request_sha256':key(request),'actual_device':'test'}
 
     def recognize(python,model,clips):
         assert events[-1]!='start'
@@ -118,9 +120,36 @@ def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeyp
         voice=resumed['cast_voices'][role]
         assert voice['origin']=='book_actor' and Path(voice['reference']).is_file()
         assert resumed['plan']['full_cast']['actor_bindings'][role]['name']==label
+        take = resumed['actor_references'][role]['take']
+        assert take['request_sha256']==key(take['request']) and take['actual_device']=='test'
+        assert take['request']['fields']['instruction']==cast_reference.proposed(resumed,role)['reference_direction']
         unit=next(unit for unit in resumed['plan']['utterances'] if unit['cast']['speaker']==role)
         assert full_cast.effective_voice(resumed,unit)==voice
     assert not cast_reference.pending(resumed)
+
+
+def test_actor_reference_rejects_a_different_transport_direction(tmp_path,monkeypatch):
+    from audiobook.core import Error
+
+    store,job,_=prepared(tmp_path)
+    _,factory=fake_transport(monkeypatch)
+
+    class DifferentDirection(factory):
+        def speech(self,*args,**kwargs):
+            data,receipt=super().speech(*args,**kwargs)
+            request=receipt['request']
+            request['fields']['instruction']='A different reference direction.'
+            receipt['request_sha256']=key(request)
+            return data,receipt
+
+    with pytest.raises(Error) as caught:
+        cast_reference.prepare(store,job,'python','asr',None,DifferentDirection)
+    assert caught.value.code=='cast_reference_request'
+    directory = store.path(job)/'actor-references'
+    assert not list(directory.glob('*/*.wav'))
+    report, = directory.glob('*/*-request-mismatch.json')
+    evidence = json.loads(report.read_text())
+    assert evidence['expected']['instruction']!=evidence['actual']['fields']['instruction']
 
 
 def test_equal_printed_voice_directions_use_distinct_recoverable_seeds(tmp_path,monkeypatch):

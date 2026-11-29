@@ -133,6 +133,10 @@ def wav_bytes(pcm):
 
 def read_take(path, receipt):
     owned_file(path)
+    if (('request' in receipt or 'request_sha256' in receipt)
+            and (not isinstance(receipt.get('request'),dict)
+                 or key(receipt['request'])!=receipt.get('request_sha256'))):
+        raise ValueError('Actor reference synthesis request digest mismatch')
     if path.stat().st_size>60*RATE+256:
         raise ValueError('Oversized reference WAV')
     content = path.read_bytes()
@@ -167,7 +171,7 @@ def candidate(directory, seed, synthesize):
     path = owned_file(directory/f'{seed}.wav')
     stamp = owned_file(directory/f'{seed}.json')
     try:
-        data,_ = synthesize()
+        data,synthesis = synthesize()
         data,check = validate_pcm(data,SCRIPT)
         if not 2 <= check['seconds'] <= 30:
             raise Error('cast_reference_duration','Designed conditioning audio must be 2 to 30 seconds long.')
@@ -180,6 +184,8 @@ def candidate(directory, seed, synthesize):
     wav = wav_bytes(data)
     receipt = {'seed':seed,'seconds':check['seconds'],'samples':check['samples'],
                'wav_sha256':digest(wav),'pcm_sha256':check['sha256']}
+    receipt.update({field:synthesis[field] for field in
+                    ('request','request_sha256','actual_device','completion') if field in synthesis})
     atomic(path,wav)
     writejson(stamp,receipt)
     fault('after_cast_reference_take')
@@ -329,7 +335,19 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
                         engine=stack.enter_context(engine_factory(store,effective))
                     style=designs[role]['reference_direction']
                     controls = {'cfg_scale':reference_settings[role]['cfg_scale']} if role in reference_settings else {}
-                    return engine.speech(SCRIPT,instruction=style,seed=take_seed,**controls)
+                    data,trace = engine.speech(SCRIPT,instruction=style,seed=take_seed,**controls)
+                    if request:=trace.get('request'):
+                        expected = {'instruction':style,'text':SCRIPT,'seed':str(take_seed),
+                                    'cfg_scale':format(controls.get('cfg_scale',1),'g')}
+                        fields = request.get('fields',{})
+                        if (request.get('reference_audio_sha256') is not None
+                                or any(fields.get(field)!=value for field,value in expected.items())):
+                            report = cache[role]/f'{take_seed}-request-mismatch.json'
+                            writejson(report,{'expected':expected,'actual':request,
+                                             'request_sha256':trace.get('request_sha256')})
+                            raise Error('cast_reference_request','Breeze sent a different actor reference request.',
+                                        f'Inspect {report}, then resume.')
+                    return data,trace
                 for role in roles:
                     guard()
                     take_seed = seed+designs[role].get('reference_seed_offset',0)
