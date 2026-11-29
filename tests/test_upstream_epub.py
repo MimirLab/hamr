@@ -84,6 +84,46 @@ def test_heading_group_titles_keep_one_chapter_and_leave_the_opening_prose_separ
     assert next(b for b in doc.blocks if b.source=='HIDDEN_TITLE').role=='hidden'
 
 
+def test_epub_marks_roman_ordinals_as_spoken_headings_and_keeps_printed_labels():
+    body = ('<section id="one" epub:type="chapter"><hgroup>'
+            '<h2 epub:type="z3998:ordinal z3998:roman">I</h2><p>Arrival</p></hgroup>'
+            '<p>I see <span epub:type="z3998:roman ordinal">IV</span>.</p></section>'
+            '<section id="two" epub:type="chapter">'
+            '<h5><span epub:type="label">Stave</span> <span epub:type="ordinal z3998:roman">II</span></h5>'
+            '<p>They waited.</p></section>'
+            '<section id="three" epub:type="chapter">'
+            '<h2 epub:type="ordinal z3998:roman">I<em hidden="hidden">V</em></h2><p>He stopped.</p></section>'
+            '<section id="part" epub:type="part">'
+            '<h2><span epub:type="label">Book</span> <span epub:type="ordinal z3998:roman">III</span></h2>'
+            '<p>We heard a noise.</p></section>')
+    nav = ('<a href="c.xhtml#one">I: Arrival</a><a href="c.xhtml#two">Stave II</a>'
+           '<a href="c.xhtml#three">I</a><a href="c.xhtml#part">Book III</a>')
+    document = epub(book({'c':body},['c'],nav))
+    for policy in ({},{'full_cast':{}}):
+        result = plan(document,policy)
+        assert result['chapters']==['I: Arrival','Stave II','I','Book III']
+        assert [row['text'] for row in result['utterances']]==[
+            'Chapter one','Arrival','I see IV.','Stave two','They waited.','I','He stopped.',
+            'Book three','We heard a noise.']
+        assert [row['source'] for row in result['decisions'] if row['spoken'] in
+                ('Chapter one','Stave two','Book three')]==['I','Stave II','Book III']
+        assert [row['performance_candidate']['recipe'] for row in result['utterances']
+                if row['text'] in ('Chapter one','Stave two','Book three')]==['heading']*3
+
+
+def test_xhtml_export_keeps_the_authored_roman_chapter_reading(tmp_path):
+    path = tmp_path/'chapter.xhtml'
+    path.write_text('<html xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                    '<section epub:type="chapter"><h2 epub:type="ordinal z3998:roman">IV</h2>'
+                    '<p>I kept going.</p></section></body></html>')
+    result = subprocess.run([sys.executable,'-m','audiobook','--home',str(tmp_path/'state'),
+                             'plan',str(path),'--full-cast','--json'],check=True,capture_output=True,text=True)
+    result = json.loads(result.stdout)
+    assert result['chapters']==['IV']
+    assert [row['text'] for row in result['utterances']]==['Chapter four','I kept going.']
+    assert [row['source'] for row in result['decisions']]==['IV','I kept going.']
+
+
 def test_nested_wrapper_text_and_lists_are_not_visited_twice():
     p=plan(epub(book({'c':'<div>BEFORE <p>MIDDLE.</p> AFTER.</div><ul><li>OUTER <ul><li>INNER.</li></ul> TAIL.</li></ul>'},['c'])))
     assert speech(p)=='BEFORE MIDDLE. AFTER. OUTER INNER. TAIL.'

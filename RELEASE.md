@@ -1,6 +1,7 @@
 # hamr 0.4.9.dev90
 
 - EPUB titles and subtitles in heading groups get heading delivery and a clear break before the prose begins.
+- Hamr reads Roman numerals marked as EPUB chapter numbers aloud. The chapter list and companion keep the printed numerals.
 - Speech checks recognize the English spelling “Cadiz” for “Cádiz” in verifier transcripts. The book keeps the printed spelling.
 - Speech checks treat “I’ve” and “I have” as equivalent while still detecting a missing subject.
 - Full Cast can compare a second take when a low-register voice lands unusually high against comparable voices in the same book. It checks actual lines before replacing the reference.

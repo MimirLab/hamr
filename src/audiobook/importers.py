@@ -367,7 +367,7 @@ def epub(data:bytes|Path)->Document:
                 if src and label:
                     target,anchor=archive_path(posixpath.dirname(path),src[0]); chapter_labels[(target,anchor)]=label[0]
                     navigation.append({'path':target,'anchor':anchor,'label':label[0],'origin':path})
-    from .epub_semantics import AUDIT_SPANS,EMBEDDED,NON_TEXT,describe,language,uncertainty,hidden,accessible_label,decorative_image,note_container,table_headers,heading_groups
+    from .epub_semantics import AUDIT_SPANS,EMBEDDED,HEADING_ORDINAL,NON_TEXT,describe,language,uncertainty,hidden,accessible_label,decorative_image,note_container,table_headers,heading_groups
     from .epub_notes import EpubNotes
     from .epub_semantics import noteref
     from .source_numbering import bind_ordered, html_ordered_items
@@ -558,6 +558,12 @@ def epub(data:bytes|Path)->Document:
                 b=block(text,loc,role,initial_chapter,['Independent DOM text-occurrence coverage audit','Recovered inline leaves with original whitespace'])
                 if role=='body' and id(container) in grouped:
                     loc['heading_group'] = grouped[id(container)]
+                if role=='body' and container.name in ('h5','h6'):
+                    heading,spans = describe(container)
+                    ordinals = [s for s in spans if s['kind']==HEADING_ORDINAL]
+                    if ordinals and heading==text:
+                        loc['inline_semantics'] = ordinals
+                        b.role = 'heading'
                 bind_ordered(b,container,ordered_items)
                 if leaves and role=='body':loc['text_leaves']=leaves
                 out.append(b); positions[b.id]=first_rank; fallback_ids.add(b.id); found+=1

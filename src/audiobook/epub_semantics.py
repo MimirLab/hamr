@@ -6,7 +6,10 @@ from .source_math import MATH_SPANS, mathml, speak as speak_math
 
 EMBEDDED = ('audio', 'canvas', 'embed', 'iframe', 'object', 'video')
 NON_TEXT = (Comment, Declaration, Doctype, ProcessingInstruction)
-AUDIT_SPANS={'hyperlink','title_style','emphasis','display_case','font_style','math_script','math_vector','abbreviation_label'}
+HEADING_TAGS=('h1','h2','h3','h4','h5','h6')
+HEADING_ORDINAL='heading_ordinal'
+AUDIT_SPANS={'hyperlink','title_style','emphasis','display_case','font_style','math_script','math_vector',
+             'abbreviation_label',HEADING_ORDINAL}
 HAN_NAMES=('CJK UNIFIED IDEOGRAPH','CJK COMPATIBILITY IDEOGRAPH')
 KANA_NAMES=('HIRAGANA LETTER','KATAKANA LETTER')
 KANA_MARKS={'KATAKANA-HIRAGANA PROLONGED SOUND MARK','HIRAGANA ITERATION MARK','HIRAGANA VOICED ITERATION MARK',
@@ -16,7 +19,7 @@ def heading_groups(body, ranks):
     """Relate direct title paragraphs to their authored heading."""
     result = {}
     for group in body.find_all('hgroup'):
-        headings = group.find_all(['h1','h2','h3','h4','h5','h6'],recursive=False)
+        headings = group.find_all(HEADING_TAGS,recursive=False)
         if len(headings)!=1:
             continue
         heading, = headings
@@ -25,6 +28,40 @@ def heading_groups(body, ranks):
         for paragraph in group.find_all('p',recursive=False):
             result[id(paragraph)] = {'rank':rank,'part':'subtitle'}
     return result
+
+
+def heading_ordinal(node, start, value):
+    """Bind a numeral to the publisher's explicit ordinal markup."""
+    from .spoken_forms import roman
+    from .typed_readings import decimal
+
+    tags = set(node.get('epub:type','').split())
+    if 'z3998:roman' not in tags or not tags.intersection(('ordinal','z3998:ordinal')):
+        return None
+    numeral = value.strip()
+    number = roman(numeral)
+    if number is None:
+        return None
+    start += len(value)-len(value.lstrip())
+    return {'kind':HEADING_ORDINAL,'source_start':start,'source_end':start+len(numeral),
+            'reading':decimal(str(number)),'value':number,'origin':'Explicit EPUB Roman heading ordinal'}
+
+
+def qualify_heading_ordinals(node, source, spans):
+    section = node.find_parent(('section','article'))
+    chapter = section is not None and 'chapter' in section.get('epub:type','').split()
+    authored_label = any(s['kind']=='generated_label' for s in spans)
+    blockers = [s for s in spans if s['kind'] in ('hidden','literal','note_reference','pronunciation_hint')]
+    retained = []
+    for span in spans:
+        if span['kind']==HEADING_ORDINAL:
+            start,end = span['source_start'],span['source_end']
+            if any(s['source_start']<end and start<s['source_end'] for s in blockers):
+                continue
+            name = 'Chapter ' if chapter and span['source']==source and not authored_label else ''
+            span['reading'] = name+span['reading']
+        retained.append(span)
+    return retained
 
 
 def noteref(node):
@@ -198,6 +235,9 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         if projected and (semantic:=projected.get(id(n))) and semantic['kind'] in ('speech_owner','tei_quotation'):
             spans.append({**semantic,**data})
         if n.get('id'):spans.append({**data,'kind':'anchor','id':n['id']})
+        if node.name in HEADING_TAGS and n.get('epub:type'):
+            if ordinal:=heading_ordinal(n,start,''.join(pieces[first_piece:])):
+                spans.append(ordinal)
         if hidden(n):spans.append({**data,'kind':'hidden','disposition':'companion','evidence':'Explicit hidden attribute or inline visibility declaration'})
         if (note_body and n.get('role')=='doc-backlink') or (note_markup and id(n) in note_markup.backlinks):
             spans.append({**data,'kind':'hidden','disposition':'companion','evidence':'Authored return link to note reference'})
@@ -293,6 +333,8 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         span['source_start']=max(0,span['source_start']-left)
         span['source_end']=max(0,min(len(source),span['source_end']-left))
         span['source']=source[span['source_start']:span['source_end']]
+    if any(span['kind']==HEADING_ORDINAL for span in spans):
+        spans = qualify_heading_ordinals(node,source,spans)
     from .source_scripts import prepare
 
     return source,prepare(source,spans)
@@ -326,7 +368,7 @@ def reading(block,note_policy='after_paragraph', *, with_spans=False, extra_span
         elif kind=='task_status' and span.get('checked') is not None:edits.append((a,a,'Checked. ' if span['checked'] else 'Unchecked. '))
         elif kind=='lexicon_hint' and span.get('reading') and not span.get('shadowed_by_inline') and not span.get('protected_overlap'):
             edits.append((a,b,span['reading']))
-        elif kind in MATH_SPANS or kind in ('typed_reading','layout_reading'):
+        elif kind in MATH_SPANS or kind in ('typed_reading','layout_reading',HEADING_ORDINAL):
             if span.get('reading'):
                 edit = (a,b,span['reading'])
                 edits.append(edit)
