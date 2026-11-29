@@ -247,7 +247,7 @@ def verified_reaction_disagreement(store,job,unit,witness):
     from .qa import reading_identity
 
     clip = clip_key(unit,job)
-    receipt = valid_clip(store,clip)
+    receipt = valid_take(store,job,unit,clip)
     reading = reading_identity(job,unit)
     listening = any(row['status']=='open' and (row['clip_key']==clip or row.get('reading_sha256')==reading)
                     for row in job.get('listening_findings',()))
@@ -309,10 +309,19 @@ def valid_clip(store,k,*,voice_sha256=None):
         return r
     except (OSError,ValueError,KeyError): return None
 
+
+def valid_take(store,job,unit,clip):
+    """Validate a current take against the cast voice required by the render plan."""
+    fingerprint = (key(full_cast.voice_identity(full_cast.effective_voice(job,unit)))
+                   if 'cast' in unit else None)
+    return valid_clip(store,clip,voice_sha256=fingerprint)
+
+
 def take_signature(store,j):
     rows=[]
-    for k in sorted({clip_key(u,j) for u in j['plan']['utterances']}):
-        receipt=valid_clip(store,k)
+    requests={clip_key(u,j):u for u in j['plan']['utterances']}
+    for k in sorted(requests):
+        receipt=valid_take(store,j,requests[k],k)
         if not receipt:return None
         rows.append((k,receipt['sha256'],receipt['samples']))
     return key(rows)
@@ -450,8 +459,7 @@ def summary(store,j):
             take = clip_key(unit,j)
             take_by_utterance[unit['id']] = take
             if take not in checked:
-                fingerprint = key(full_cast.voice_identity(voice)) if 'cast' in unit else None
-                checked[take] = valid_clip(store,take,voice_sha256=fingerprint)
+                checked[take] = valid_take(store,j,unit,take)
     # Take directories are committed before position mappings and survive replanning.
     current_pcm = {k:receipt['sha256'] for k,receipt in checked.items() if receipt is not None}
     total_unique_takes = len(checked) if len(take_by_utterance)==len(units) else None
@@ -659,8 +667,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
             for u in j['plan']['utterances']:
                 k=clip_key(u,j); occurrences.setdefault(k,[]).append(u['id'])
                 if k not in checked:
-                    fingerprint = key(full_cast.voice_identity(full_cast.effective_voice(j,u))) if 'cast' in u else None
-                    checked[k]=valid_clip(store,k,voice_sha256=fingerprint)
+                    checked[k]=valid_take(store,j,u,k)
                 if checked[k]: j['clips'][u['id']]=k; reused+=1
                 else: j['clips'].pop(u['id'],None); todo.setdefault(k,u)
             parallel=j['backend'].get('settings',{}).get('parallel',1)
@@ -805,7 +812,7 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
         for p in stage.iterdir(): p.unlink()
         stage.rmdir()
     stage.mkdir(mode=0o700); writejson(stage/'owner.json',{'job':j['id'],'revision':j['revision']})
-    receipts=[valid_clip(store,j['clips'][u['id']]) for u in j['plan']['utterances']]
+    receipts=[valid_take(store,j,u,j['clips'][u['id']]) for u in j['plan']['utterances']]
     if not receipts or any(r is None for r in receipts): raise Error('clips_missing','Verified clips are missing.','Resume to rerender missing takes.')
     from .installation import command
     from .media import tag_publication,verify_container,verify_audio_decode,packet_hash
@@ -1486,7 +1493,7 @@ def excerpt(store,jid,start,count,output):
     receipts={};missing=[]
     for u in selected:
         k=clip_key(u,j)
-        if k not in receipts:receipts[k]=valid_clip(store,k)
+        if k not in receipts:receipts[k]=valid_take(store,j,u,k)
         if not receipts[k]:missing.append(u['id'])
     if missing:raise Error('excerpt_pending','Excerpt awaits committed takes: '+', '.join(missing),'Choose completed consecutive passages or wait for rendering. No passage is skipped.')
     dest=Path(output).absolute()

@@ -9,7 +9,7 @@ import wave
 
 from .core import Error, RATE, digest, key, loadjson
 from .installation import command
-from .jobs import clip_key, final_path, valid_clip
+from .jobs import clip_key, final_path, valid_clip, valid_take
 from .qa_cache import saved_transcript
 from .speech_compare import comparison_tokens
 
@@ -147,7 +147,7 @@ def snapshot(store, job):
             pattern = pending['flags'][0]
         second = (row.get('challenger_observation') or {}).get('text')
         if second is None and row and secondary and clip_key(u,job)==clip:
-            receipt = valid_clip(store,clip)
+            receipt = valid_take(store,job,u,clip)
             if receipt and receipt['sha256']==pcm:
                 second = saved_transcript(store,clip,pcm,secondary)
         groups[reason].append({
@@ -251,7 +251,7 @@ def play(store, job, uid):
         raise Error('unknown_utterance', 'That passage is outside the current reading plan.')
     clip = clip_key(unit, job)
     row = next((r for r in job.get('audio_review', []) if r['utterance']==uid), None)
-    receipt = valid_clip(store, clip)
+    receipt = valid_take(store, job, unit, clip)
     if not receipt:
         raise Error('review_missing_clip', 'This passage has no verified recording.')
     pcm = (row or {}).get('pcm_sha256', receipt['sha256'])

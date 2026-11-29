@@ -7,7 +7,7 @@ from .importers import inspect,cached_inspect
 from .planner import plan
 from .backend import Engine,doctor,save_voice,setup
 from .cast import preference
-from .jobs import bind_speech,clip_key,cleanup,create,render,repair,speak,summary,excerpt,valid_clip
+from .jobs import bind_speech,clip_key,cleanup,create,render,repair,speak,summary,excerpt,valid_take
 from .installation import command, shell_command
 
 
@@ -1030,10 +1030,10 @@ def dispatch(argv=None):
                     from .preview_compare import audition, read_controls
                     comparison = audition(s, j, u, read_controls(a.compare))
                 else:
-                    from .full_cast import effective_voice,voice_identity
+                    from .full_cast import effective_voice
                     selected_voice = effective_voice(j,u)
                     k=clip_key(u,j)
-                    receipt=valid_clip(s,k,voice_sha256=key(voice_identity(selected_voice)) if 'cast' in u else None)
+                    receipt=valid_take(s,j,u,k)
                     cached = receipt is not None
                     if cached:
                         data=(s.root/'clips'/k/'audio.pcm').read_bytes()

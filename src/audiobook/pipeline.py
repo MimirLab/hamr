@@ -236,7 +236,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 flags = row.get('flags')
                 residual = flags==[qa.RESIDUAL_WORD_REVIEW]
                 if residual or flags==[qa.WORD_ERROR_REVIEW]:
-                    receipt = jobs.valid_clip(store,clip)
+                    receipt = jobs.valid_take(store,j,u,clip)
                     timed = (receipt or {}).get('quote_timing',{})
                     if timed.get('selected')=='directed':
                         residual = False
@@ -396,10 +396,10 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 batch_completed=None
                 j=current()
                 if j['plan']['issues'] and not prepare_clear:return source_hold()
-                required={jobs.clip_key(u,j) for u in j['plan']['utterances']}
-                missing={k for k in required if not jobs.valid_clip(store,k)}
+                required={jobs.clip_key(u,j):u for u in j['plan']['utterances']}
+                missing={k for k,u in required.items() if not jobs.valid_take(store,j,u,k)}
                 if existing_clips is None:
-                    existing_clips = required - missing
+                    existing_clips = required.keys() - missing
                 progress('rendering' if missing else 'observing',total_unique_takes=len(required),remaining_unique_takes=len(missing))
                 if missing:
                     budget=batch_takes if max_new_takes is None else min(batch_takes,max_new_takes-generated)
@@ -417,7 +417,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 for u in j['plan']['utterances']:
                     k=jobs.clip_key(u,j)
                     if k in seen:continue
-                    seen.add(k);receipt=jobs.valid_clip(store,k)
+                    seen.add(k);receipt=jobs.valid_take(store,j,u,k)
                     if not receipt:unrendered=True
                     if receipt and state['observed_pcm'].get(k)!=receipt['sha256']:selected.append(u)
                 if isinstance(model,Recipe) and engine_session is not None:
@@ -442,8 +442,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     confirmed=retake_candidates(early,current())
                     recover(confirmed)
                 j=current()
-                required={jobs.clip_key(u,j) for u in j['plan']['utterances']}
-                remaining=[k for k in required if not jobs.valid_clip(store,k)]
+                required={jobs.clip_key(u,j):u for u in j['plan']['utterances']}
+                remaining=[k for k,u in required.items() if not jobs.valid_take(store,j,u,k)]
                 progress(state['phase'],remaining_unique_takes=len(remaining))
                 if remaining:
                     if max_new_takes is not None and generated>=max_new_takes:

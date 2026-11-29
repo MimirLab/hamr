@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from .core import Error, key
-from .jobs import clip_key, valid_clip
+from .jobs import clip_key, valid_take
 from .pronunciation import SOURCE_WORD, name_observation_spellings, words
 from .qa_cache import (BATCH_SIZE, audible_text, model_fingerprint, observer_identity,
                        read_observation, recognize, write_observation)
@@ -78,24 +78,24 @@ def check_spellings(store, job, disputes, role_names, primary, python, model, *,
     observations, pending, targets = {}, {}, []
     for unit, row, candidate in needs_observation:
         k = clip_key(unit, job)
-        receipt = valid_clip(store, k)
+        receipt = valid_take(store, job, unit, k)
         if not receipt or receipt['sha256'] != row['pcm_sha256']:
             raise Error('qa_clip_changed', 'PCM changed during cast name confirmation.')
         if k not in observations and k not in pending:
             if raw := read_observation(store, k, receipt, identity):
                 observations[k] = raw
             elif not recheck:
-                pending[k] = ({'utterance': unit['id'], 'path': str(store.root/'clips'/k/'audio.pcm')}, receipt)
+                pending[k] = ({'utterance': unit['id'], 'path': str(store.root/'clips'/k/'audio.pcm')}, receipt, unit)
         targets.append((k, unit, row, candidate))
     work = list(pending.items())
     for offset in range(0, len(work), BATCH_SIZE):
         batch = work[offset:offset+BATCH_SIZE]
         try:
-            recognized = recognize(python, model, [clip for _,(clip,_) in batch])
+            recognized = recognize(python, model, [clip for _,(clip,_,_) in batch])
         except Error:
             break
-        for (k, (_, receipt)), raw in zip(batch, recognized, strict=True):
-            latest = valid_clip(store, k)
+        for (k, (_, receipt, unit)), raw in zip(batch, recognized, strict=True):
+            latest = valid_take(store, job, unit, k)
             if not latest or latest['sha256'] != receipt['sha256']:
                 raise Error('qa_clip_changed', 'PCM changed during cast name confirmation.')
             write_observation(store, k, latest, identity, raw)

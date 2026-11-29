@@ -207,7 +207,7 @@ def screen(store, job, rows):
     for row in selected:
         unit = units[row['utterance']]
         clip = jobs.clip_key(unit,job)
-        receipt = jobs.valid_clip(store,clip)
+        receipt = jobs.valid_take(store,job,unit,clip)
         if not receipt or receipt['sha256']!=row['pcm_sha256']:
             raise Error('qa_clip_changed','Speech changed during diagnostics.')
         directory = store.root/'clips'/clip

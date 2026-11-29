@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .asr_fluid import Recipe, observe_many
 from .core import Error,RATE,digest,filehash,key,loadjson,writejson,fault
-from .jobs import clip_key,valid_clip
+from .jobs import clip_key,valid_take
 
 BATCH_SIZE=32
 ENDING_PAD_SAMPLES=RATE*240//1000
@@ -171,7 +171,7 @@ def ending_padding(store,j,selected,python,model,identity):
             inputs = []
             for unit,original in selected[start:start+BATCH_SIZE]:
                 clip = clip_key(unit,j)
-                receipt = valid_clip(store,clip)
+                receipt = valid_take(store,j,unit,clip)
                 if not receipt or receipt['sha256']!=original:
                     raise Error('qa_clip_changed','The saved speech changed before the ending probe.')
                 data = (store.root/'clips'/clip/'audio.pcm').read_bytes()
@@ -201,9 +201,9 @@ def observe(store,j,utterances,python,model,*,saved_observer=None):
     for u in utterances:
         k=clip_key(u,j); mapping[u['id']]=k
         if k in takes: continue
-        receipt=valid_clip(store,k)
+        receipt=valid_take(store,j,u,k)
         if not receipt: raise Error('qa_missing_clip','Speech QA requires verified PCM.','Render the job first, then run qa.')
-        takes[k]={'receipt':receipt,'utterance':u['id'],'path':str(store.root/'clips'/k/'audio.pcm')}
+        takes[k]={'receipt':receipt,'unit':u,'path':str(store.root/'clips'/k/'audio.pcm')}
         old=read_observation(store,k,receipt,identity)
         if old is not None: raw[k]=old;reused+=1
     todo=[k for k in takes if k not in raw]
@@ -227,12 +227,12 @@ def observe(store,j,utterances,python,model,*,saved_observer=None):
     try:
         for offset in range(0,len(todo),BATCH_SIZE):
             batch=todo[offset:offset+BATCH_SIZE]
-            clips=[{'utterance':takes[k]['utterance'],'path':takes[k]['path']} for k in batch]
+            clips=[{'utterance':takes[k]['unit']['id'],'path':takes[k]['path']} for k in batch]
             if isinstance(model,Recipe):
                 for clip,k in zip(clips,batch):clip['receipt']=takes[k]['receipt']
             for k,row in zip(batch,recognize(python,model,clips)):
                 # Revalidate the actual PCM before attaching an observation to it.
-                receipt=valid_clip(store,k)
+                receipt=valid_take(store,j,takes[k]['unit'],k)
                 if not receipt or receipt['sha256']!=takes[k]['receipt']['sha256']: raise Error('qa_clip_changed','Speech changed during ASR; run QA on the current verified take.')
                 write_observation(store,k,receipt,identity,row)
                 raw[k]=row;recognized+=1

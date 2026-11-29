@@ -4,7 +4,7 @@ import re
 
 from . import cast_review, local_review, speech_review
 from .core import Error, check_revision
-from .jobs import clip_key, valid_clip
+from .jobs import clip_key, valid_take
 
 
 def server(store, jid):
@@ -37,7 +37,7 @@ def server(store, jid):
                     check_revision(job,int(audio[1]))
                     unit = next((u for u in job['plan']['utterances'] if u['id']==audio[2]),None)
                     clip = clip_key(unit,job) if unit else None
-                    receipt = valid_clip(self.store,clip) if clip else None
+                    receipt = valid_take(self.store,job,unit,clip) if clip else None
                     if not receipt:
                         raise Error('review_audio','No saved recording matches this passage.')
                     self.reply(200,speech_review.read_audio(self.store,clip,receipt['sha256']),'audio/wav')

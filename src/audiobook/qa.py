@@ -2,7 +2,7 @@ from __future__ import annotations
 import re,time,unicodedata
 from difflib import SequenceMatcher
 from .core import Error,loadjson,writejson,key,check_revision
-from .jobs import clip_key,valid_clip,summary,final_path,verify_publication,take_signature
+from .jobs import clip_key,valid_take,summary,final_path,verify_publication,take_signature
 from .installation import command
 from .full_cast import effective_voice
 from .planner import count_words,SMALL,TENS,COUNT_RE
@@ -363,7 +363,7 @@ def accept(store,jid,utterance,reason,*,expect_revision=None,expected_take=None,
         review=next((r for r in j.get('audio_review',[]) if r['utterance']==utterance),None)
         if not u or not review: raise Error('unknown_review','No pending speech review for that utterance.')
         k=clip_key(u,j)
-        receipt=valid_clip(store,k)
+        receipt=valid_take(store,j,u,k)
         if k!=review['clip_key'] or not receipt or review.get('pcm_sha256')!=receipt['sha256']: raise Error('review_changed','The reviewed take changed; run QA on the current plan before accepting it.')
         exact_take(expected_take,k,receipt)
         take=(k,receipt['sha256'])
@@ -404,7 +404,7 @@ def flag(store,jid,utterance,reason,*,expect_revision=None,expected_take=None,
         check_revision(j,expect_revision)
         u=next((u for u in j['plan']['utterances'] if u['id']==utterance),None)
         if u is None:raise Error('unknown_utterance','Listening finding names no current source occurrence.')
-        k=clip_key(u,j);receipt=valid_clip(store,k)
+        k=clip_key(u,j);receipt=valid_take(store,j,u,k)
         if not receipt:raise Error('review_missing_clip','A listening finding requires a committed verified take.')
         exact_take(expected_take,k,receipt)
         finding={'kind':kind,'utterance':utterance,'revision':j['revision'],'clip_key':k,'pcm_sha256':receipt['sha256'],'source_sha256':j['document']['source_sha256'],'sources':u['sources'],'reason':reason.strip(),'status':'open','created':time.time()}

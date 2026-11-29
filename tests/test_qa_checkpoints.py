@@ -5,6 +5,7 @@ import numpy as np,pytest
 from audiobook.core import Store,Error,RATE,atomic,writejson,loadjson,key
 from audiobook.jobs import create,clip_key,valid_clip,repair,cleanup,render
 from audiobook.backend import validate_pcm
+from audiobook.full_cast import effective_voice,voice_identity
 from audiobook.qa import check,missing_parenthetical_counts,accept
 import audiobook.qa_cache as cache
 
@@ -20,7 +21,10 @@ def case(tmp_path,monkeypatch):
         for u in j['plan']['utterances']:
             k=clip_key(u,j);p=s.root/'clips'/k;p.mkdir(exist_ok=True)
             data=(np.sin(np.arange(RATE*3)*2*np.pi*200/RATE)*10000).astype('<i2').tobytes()
-            _,receipt=validate_pcm(data);receipt['key']=k;atomic(p/'audio.pcm',data);writejson(p/'receipt.json',receipt)
+            _,receipt=validate_pcm(data);receipt['key']=k
+            if 'cast' in u:
+                receipt['voice_sha256']=key(voice_identity(effective_voice(j,u)))
+            atomic(p/'audio.pcm',data);writejson(p/'receipt.json',receipt)
     jid=j['id'];clips();profile={'model_files':{'model.bin':'fake control'},'worker':'control; no real speech'}
     monkeypatch.setattr(cache,'observer_identity',lambda *args:dict(profile))
     calls=[]
