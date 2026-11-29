@@ -1842,6 +1842,57 @@ def test_narrated_personal_sign_binds_existing_names_and_resumes_owned_speech(ge
         assert continuation['cast']['speaker']=='narrator'
 
 
+@pytest.mark.parametrize('case',['confirmed','different_caller','third_actor','echo_mismatch','different_tag',
+                                'new_scene','authored_owner','new_paragraph'])
+def test_echoed_neuter_exchange_keeps_both_reported_replies(case):
+    rows = [
+        '“I want to know,” Ada went on, “because the choice matters to us.”',
+        'Ada had meant to say that. It is one thing to ask and another to speak.',
+        '“Child,” said the lantern, “I can only advise you to think first”--',
+        '“But I thought you never gave advice.”',
+        '“That piece doesn’t count,” it said. “You’ll never take it!”',
+        '“Would you say wings would be a silly wish?”',
+        '“Wings?” it said. “I should think you might do worse.”',
+        '“Tell me,” said Ada, “could you explain why?”',
+    ]
+    if case=='different_caller':
+        rows[-1] = rows[-1].replace('Ada','Jane')
+    if case=='third_actor':
+        rows[1] = 'Ada had meant to say that. A stranger joined them.'
+    if case=='echo_mismatch':
+        rows[6] = rows[6].replace('Wings?','Farms?')
+    if case=='different_tag':
+        rows[4] = rows[4].replace('it said','he said')
+    if case=='new_scene':
+        rows.insert(5,'* * *')
+    if case=='new_paragraph':
+        rows[6:7] = rows[6].split(' “I should')
+        rows[7] = '“I should'+rows[7]
+    locators = [{'speech_owner':{'speaker':'ada'}} if case=='authored_owner' and i==5 else {}
+                for i in range(len(rows))]
+    doc = Document('Story','text','edition',[Block(str(i),line,locators[i]) for i,line in enumerate(rows)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-136')
+    after = plan(doc,{'full_cast':True})
+    old,new = (p['full_cast']['quotation_fragments'] for p in (before,after))
+    assert [quote['parts'] for quote in old]==[quote['parts'] for quote in new]
+    assert [row['source'] for row in before['decisions']]==[row['source'] for row in after['decisions']]
+    def words(p):
+        return re.findall(r"[\w]+(?:[’'][\w]+)?",' '.join(u['text'] for u in p['utterances']))
+    assert words(before)==words(after)
+    changed = [q for p,q in zip(old,new,strict=True) if p['speaker']!=q['speaker']]
+    if case!='confirmed':
+        assert not changed
+        return
+    assert len(changed)==6
+    labels = {r['id']:r['label'] for r in after['full_cast']['roles']}
+    assert [labels[q['speaker']] for q in changed]==[
+        'Ada','the lantern','the lantern','Ada','the lantern','the lantern']
+    assert all(q['basis']=='cast_exchange' for q in changed)
+    for part in changed[0]['attribution_witness']['parts']:
+        assert part['visible_sha256']==digest(rows[int(part['block'])][part['start']:part['end']].encode())
+    assert all(u['cast']['speaker']=='narrator' for u in after['utterances'] if 'it said.' in u['text'])
+
+
 @pytest.mark.parametrize('case',['confirmed','one_gloss','in_dialogue','distinct','another','either','explicit'])
 def test_narrated_gloss_merges_only_the_two_reports_in_its_scene(case):
     story = ['The children had found a Psammead, or Sand-fairy.',
