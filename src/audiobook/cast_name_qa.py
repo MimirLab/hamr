@@ -14,6 +14,7 @@ from .speech_compare import comparison_tokens, notation_observation
 # CMUdict 74790861: M IH1 R AH0 / M IH1 R ER0. The distinct endings
 # require a matching second transcription of the same audio.
 NEAR_SPELLINGS = {('mira', 'mirror')}
+ARTICLES = {'a','an','the'}
 
 
 def name_roles(job):
@@ -56,10 +57,10 @@ def pronunciation_forms(job, role_names):
     forms = defaultdict(list)
     for name,roles in role_names.items():
         tokens = comparison_tokens(name)
-        if len(roles)==1 and tokens:
+        if tokens:
             forms[tuple(tokens)].append((name,name,roles))
-            if len(tokens)==1:
-                forms[(tokens[0]+"'s",)].append((name+"'s",name+"'s",roles))
+            possessive = name+"'s"
+            forms[tuple(comparison_tokens(possessive))].append((possessive,possessive,roles))
     for source,spoken in job['plan'].get('aliases',{}).items():
         name = source.casefold().replace('’',"'")
         roles = role_names.get(name.removesuffix("'s"),())
@@ -73,43 +74,70 @@ def name_pattern(form):
     return re.compile(r"(?<![\w'’])"+surface+r"(?![\w'’])",re.I)
 
 
-def name_site(site, text, tokens, parts, forms):
-    planned,heard = (tuple(site[key]) for key in ('expected','observed'))
-    start,end = site['expected_token_range']
-    forms_seen = {}
-    for source,spoken,roles in forms.get(planned,()):
-        authored = name_pattern(source)
-        uses_override = source.casefold()!=spoken.casefold()
-        occurrences = list(name_pattern(spoken).finditer(text))
-        witnesses = [m for part in parts for m in authored.finditer(part) if m[0][0].isupper()]
-        if uses_override and len(witnesses)!=len(occurrences):
-            continue
-        for index,match in enumerate(occurrences):
-            if not uses_override and not match[0][0].isupper():
-                continue
-            if (comparison_tokens(text[:match.start()])!=tokens[:start]
-                    or comparison_tokens(text[match.end():])!=tokens[end:]):
-                continue
-            for witness in witnesses[index:index+1] if uses_override else witnesses:
-                forms_seen[witness[0]] = roles
-    if len(forms_seen)!=1:
+def name_capitalized(surface):
+    return any(word[0].isupper() and word.casefold() not in ARTICLES for word in surface.split())
+
+
+def printed_name(source, spoken, text, prefix, suffix, parts):
+    authored = name_pattern(source)
+    uses_override = source.casefold()!=spoken.casefold()
+    occurrences = list(name_pattern(spoken).finditer(text))
+    witnesses = [m[0] for part in parts for m in authored.finditer(part) if name_capitalized(m[0])]
+    if not witnesses or (uses_override and len(witnesses)!=len(occurrences)):
         return None
-    name,roles = next(iter(forms_seen.items()))
-    competing = any(other!=roles for _,_,other in forms.get(heard,()))
-    return {'printed':name,'recognized':' '.join(heard),'different_cast_name':competing}
+    for index,match in enumerate(occurrences):
+        if not uses_override and not name_capitalized(match[0]):
+            continue
+        if (comparison_tokens(text[:match.start()])==prefix
+                and comparison_tokens(text[match.end():])==suffix):
+            if uses_override:
+                return witnesses[index]
+            return next((source for source in witnesses if source==match[0]),witnesses[0])
+    return None
+
+
+def name_site(site, text, tokens, observed, parts, forms, width):
+    start,end = site['expected_token_range']
+    first,last = site['observed_token_range']
+    heard = tuple(observed[first:last])
+    matches = {}
+    # A verifier can change one word of a printed name while transcribing
+    # its title or other components correctly. Require those same neighbors.
+    for left in range(max(0,end-width),start+1):
+        for right in range(end,min(len(tokens),left+width)+1):
+            entries = forms.get(tuple(tokens[left:right]))
+            if not entries or first<start-left:
+                continue
+            full_heard = tuple(tokens[left:start])+heard+tuple(tokens[end:right])
+            if tokens[left] in ARTICLES and full_heard[:1]!=(tokens[left],):
+                continue
+            if tuple(observed[first-(start-left):last+(right-end)])!=full_heard:
+                continue
+            for source,spoken,roles in entries:
+                name = printed_name(source,spoken,text,tokens[:left],tokens[right:],parts)
+                if name is None:
+                    continue
+                competing = any(other!=roles for form in (heard,full_heard) for _,_,other in forms.get(form,()))
+                matches.setdefault(right-left,{})[name.casefold()] = {
+                    'printed':name,'recognized':' '.join(full_heard),'different_cast_name':competing}
+    if not matches or len(names:=matches[max(matches)])!=1:
+        return None
+    return next(iter(names.values()))
 
 
 def name_dispute(unit, row, forms, blocks):
     """Bind every differing word site to the corresponding planned and printed name."""
     edits = row.get('residual_word_edits',[])
-    if (not edits or row.get('observation_warnings') or row.get('expected_intentional_event')
-            or any(site['operation']!='replace' or tuple(site['expected']) not in forms for site in edits)):
+    if (not edits or not forms or row.get('observation_warnings') or row.get('expected_intentional_event')
+            or any(site['operation']!='replace' for site in edits)):
         return None
     text = unit['text']
     tokens = comparison_tokens(text)
     parts = [blocks[part['block']][part['start']:part['end']]
              for part in (unit.get('cast') or {}).get('reading_parts',[]) if part.get('block') in blocks]
-    sites = [name_site(site,text,tokens,parts,forms) for site in edits]
+    observed = comparison_tokens(row['comparison_text'])
+    width = max(map(len,forms))
+    sites = [name_site(site,text,tokens,observed,parts,forms,width) for site in edits]
     if None in sites:
         return None
     if len(sites)==1:

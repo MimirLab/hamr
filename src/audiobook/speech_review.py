@@ -113,6 +113,7 @@ def snapshot(store, job):
                 by_take[clip, pcm].append(row)
 
     groups = defaultdict(list)
+    name_patterns = {}
     for pending in job.get('audio_review', []):
         uid = pending['utterance']
         if uid not in passages or not pending.get('pcm_sha256'):
@@ -150,7 +151,8 @@ def snapshot(store, job):
             pattern = pending['flags'][0]
         name = row.get('cast_name_dispute',{})
         if reason=='name':
-            pattern = name['printed']
+            printed = name['printed']
+            pattern = name_patterns.setdefault(printed.casefold(),printed)
             listen_for = list(dict.fromkeys(site['printed'] for site in name.get('sites',[name])))
         comparison = name.get('second_observation') or {}
         second = comparison.get('text')

@@ -190,6 +190,33 @@ def test_name_corroboration_checks_exact_audio_and_retains_real_conflicts(case,m
     assert restored['rows']==saved['rows']
 
 
+def test_name_dispute_checks_the_complete_printed_name_around_the_changed_word():
+    from audiobook.cast_name_qa import name_dispute, pronunciation_forms
+    from audiobook.speech_compare import comparison_tokens, residual_edits
+
+    forms = pronunciation_forms({'plan':{}},{
+        'the psammead':{'character:first','character:second'},
+        'the visitor':{'character:visitor'}, 'the artist':{'character:artist'},
+    })
+
+    def dispute(expected, heard, printed=None):
+        source = printed if printed is not None else expected
+        unit = {'text':expected,'cast':{'reading_parts':[{'block':'source','start':0,'end':len(source)}]}}
+        review = {'comparison_text':heard,'residual_word_edits':residual_edits(
+            comparison_tokens(expected),comparison_tokens(heard))}
+        return name_dispute(unit,review,forms,{'source':source})
+
+    assert dispute('I heard the Psammead at the door.','I heard the Samoyed at the door.')=={
+        'printed':'the Psammead','recognized':'the samoyed','different_cast_name':False}
+    assert dispute("I heard the Psammead's voice.","I heard the Samoyed's voice.")['printed']=="the Psammead's"
+    assert dispute('I heard the Psammead at the door.','I heard the Visitor at the door.')['different_cast_name']
+    assert dispute('I heard the Psammead at the door.','I heard a Samoyed at the door.') is None
+    assert dispute('I heard the Psammead at the door.','I heard the Samoyed by the door.') is None
+    assert dispute('I heard the Psammead at the door.','I heard the Samoyed at the door.',
+                   'A voice came from the door.') is None
+    assert dispute('The artist waited at the door.','The painter waited at the door.') is None
+
+
 def test_repeat_qa_reuses_only_raw_observations_and_rescores(case):
     s,jid,profile,calls,_,_=case;qa(case,require_review=True);first=len(calls);result=qa(case,require_review=True)
     assert len(calls)==first and result['flagged_passages']==0
