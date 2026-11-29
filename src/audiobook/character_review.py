@@ -86,13 +86,16 @@ def witness(locations, offsets, text, start, end):
 
 
 def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, redirected=None, scope=None,
-                distinct=None, preferred_scope=None):
+                distinct=None, preferred_scope=None, join_scopes=False):
     a,b = bindings[short,preferred_scope],bindings[long,scope]
     if b in fixed:
         a,b = b,a
     if a==b or b in fixed or distinct and distinct(a,b):
         return None
     forms = [roles[a]['label'],roles[b]['label']]
+    if join_scopes:
+        roles[a]['scope_scenes'] = sorted({scene for role in (a,b)
+            for scene in roles[role].get('scope_scenes',[roles[role]['scope_scene']])})
     roles[a]['aliases'] = list(dict.fromkeys([*roles[a].get('aliases',[]),*roles[b].get('aliases',[])]))
     for form in bindings:
         if bindings[form]==b:
@@ -104,10 +107,10 @@ def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, re
     return {'kind':'alias','role':a,'forms':forms,'evidence':evidence,**({'basis':basis} if basis else {})}
 
 
-def narrated_descriptor_glosses(scenes, reports, bindings):
-    """Use a repeated author gloss to link two scoped reports in the gloss's scene."""
-    from .dialogue_titles import interaction
+def descriptor_glosses(scenes, *, native_wraps=False):
+    """Collect exact narrator glosses outside quoted or uncertain alternatives."""
     from .dialogue_visits import narrative
+    from .pdf_layout import adjacent_native_lines
 
     glosses = defaultdict(dict)
     local = {}
@@ -116,23 +119,46 @@ def narrated_descriptor_glosses(scenes, reports, bindings):
         prose = narrative(text,quotes,0,len(text))
         offsets = [start for _,start,_ in locations]
         for match in DESCRIPTOR_GLOSS.finditer(prose):
-            if (part:=witness(locations,offsets,text,*match.span())) is None:
+            position = bisect_right(offsets,match.start())-1
+            block,start,end = locations[position]
+            if part:=witness(locations,offsets,text,*match.span()):
+                parts = [part]
+            elif native_wraps and position+1<len(locations):
+                following,seam,last = locations[position+1]
+                if (match.end()>last or match.start('description')!=seam
+                        or not prose[match.start():end].endswith(' or')
+                        or not adjacent_native_lines(block,following)):
+                    continue
+                parts = [witness(locations,offsets,text,match.start(),end),
+                         witness(locations,offsets,text,seam,match.end())]
+                end = last
+            else:
                 continue
-            _,start,end = locations[bisect_right(offsets,match.start())-1]
             before = GLOSS_SENTENCE_BREAK.split(prose[start:match.start()])[-1]
             after = GLOSS_SENTENCE_BREAK.split(prose[match.end():end],maxsplit=1)[0]
             if GLOSS_UNCERTAINTY.search(before+' '+after):
                 continue
             names = tuple('the '+match[field].casefold() for field in ('name','description'))
             if names[0]!=names[1]:
-                glosses[names].setdefault(scope,part)
+                glosses[names].setdefault(scope,parts)
                 local[scope] = text,quotes,prose
+    return glosses,local
 
-    for (name,description), evidence in glosses.items():
+
+def descriptor_multiplicity(forms):
+    alternatives = '|'.join(re.escape(label.removeprefix('the ')) for label in dict.fromkeys(forms))
+    return re.compile(rf"\b(?:another|(?:the|a) (?:other|second|new))\s+(?:{alternatives})(?![\w'’-])",re.I)
+
+
+def narrated_descriptor_glosses(glosses, reports, bindings):
+    """Use a repeated author gloss to link two scoped reports in the gloss's scene."""
+    from .dialogue_titles import interaction
+
+    pairs,local = glosses
+    for (name,description), evidence in pairs.items():
         if len(evidence)<2:
             continue
-        alternatives = '|'.join(re.escape(label.removeprefix('the ')) for label in (name,description))
-        multiple = re.compile(rf"\b(?:another|(?:the|a) (?:other|second|new))\s+(?:{alternatives})(?![\w'’-])",re.I)
+        multiple = descriptor_multiplicity((name,description))
         for scope,proof in evidence.items():
             if (name,scope) not in bindings or (description,scope) not in bindings:
                 continue
@@ -145,7 +171,7 @@ def narrated_descriptor_glosses(scenes, reports, bindings):
                     or interaction(text,name,description,by_label)):
                 continue
             second = next(part for scene,part in evidence.items() if scene!=scope)
-            yield name,description,scope,[proof,second]
+            yield name,description,scope,[*proof,*second]
 
 
 def witnessed_kinship_names(reports, bindings):

@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Full Cast can keep the same voice across chapters when a named character is reminded of a specific agreement in the text. It uses the original exchange and corroborating narrator descriptions, including physically wrapped passages in native PDFs.
 - Full Cast checks a saved but unbound character reference against its current Breeze request before reusing it. If the saved direction, seed, script or guidance cannot be confirmed, Hamr regenerates that reference when the job resumes.
 - Full Cast recovers short exchanges where named reports establish both participants and a reply tagged “it said” echoes the preceding question. The narrator keeps the printed reporting clauses.
 - Full Cast keeps two printed descriptions with one actor when the narrator repeatedly identifies them as equivalent and the scene supports the same speaker. It preserves both descriptions in the text and keeps separate actors where the scene distinguishes them.

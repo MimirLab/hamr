@@ -1948,6 +1948,73 @@ def test_narrated_gloss_merges_only_the_two_reports_in_its_scene(case):
         assert after[0]['speaker']!=after[2]['speaker']
 
 
+@pytest.mark.parametrize('case',['confirmed','same_title','different_caller','different_request',
+                                'refusal','different_paragraph','ambiguous','distinct','one_gloss','explicit',
+                                'pdf_wrap','pdf_report_column','pdf_gloss_column'])
+def test_recalled_agreement_keeps_one_actor_in_the_exact_two_chapters(case):
+    request = '“Won’t you let us have our wish just when we think of it, and just where we happen to be?” said Cyril.'
+    response = '“It’ll only end in trouble,” said the Psammead, stretching its arms. “Have it your own way.”'
+    recall = ('“Don’t you remember yesterday?” said the Sand-fairy, still more disagreeably. '
+              '“You asked me to let you have your wishes wherever you happened to be, and you’ve got it.”')
+    caller = '“I didn’t know it,” said Robert.' if case=='different_caller' else '“I didn’t know it,” said Cyril.'
+    if case=='same_title':
+        recall = recall.replace('the Sand-fairy','the Psammead')
+    if case=='different_request':
+        recall = recall.replace('wherever you happened to be','at the castle when the garrison sleeps')
+    if case=='refusal':
+        response = response.replace('Have it your own way','I refuse to grant it')
+    responses = response.split(' “Have') if case=='different_paragraph' else [response]
+    if case=='different_paragraph':
+        responses[1] = '“Have'+responses[1]
+    story = ['Chapter III','They found a Psammead, or Sand-fairy.','“Look,” said Anthea.',
+             'Chapter VIII','“I am here,” said the Psammead.',
+             'Chapter IX',request,*responses,'“Good-bye,” said Cyril.',
+             'Chapter X',caller,recall,'“Thank you,” said Cyril.',
+             'Chapter XI','They saw their old acquaintance.' if case=='one_gloss' else
+             'They remembered the Psammead, or Sand-fairy.','“Look again,” said Anthea.']
+    if case=='ambiguous':
+        story[8:8] = [request,response,'“Good-bye,” said Cyril.']
+    if case=='distinct':
+        story.insert(story.index(recall),'The Psammead turned to the Sand-fairy.')
+    blocks = []
+    for i,line in enumerate(story):
+        parts = [line]
+        cut = (line.find(' Psammead, stretching') if line==response else
+               line.find(' Sand-fairy') if line.startswith('They found ') else -1)
+        native = case.startswith('pdf_')
+        if native and cut>=0:
+            parts = [line[:cut],line[cut+1:]]
+        separate = (line==response and case=='pdf_report_column'
+                    or line.startswith('They found ') and case=='pdf_gloss_column')
+        for index,text in enumerate(parts):
+            x = 250 if index and separate else 50
+            rect = [x,700-index*15,520,712-index*15]
+            locator = {'format':'pdf','page':i+1,'line':index,'rect':rect} if native else {}
+            blocks.append(Block(str(len(blocks)),text,locator))
+    document = Document('The wish','pdf' if native else 'text','edition',blocks)
+    before = plan(document,{'full_cast':{}},rule_revision='faithful-138')
+    owner = before['full_cast']['quotation_fragments']
+    original = owner[3]['speaker']
+    settings = {'roles':{original:{'label':'the Psammead','voice':'cast:nigel-thornberry'}}} if case=='explicit' else {}
+    updated = plan(document,{'full_cast':settings})
+    result = updated['full_cast']
+    fragments = result['quotation_fragments']
+    assert [quote['parts'] for quote in fragments]==[quote['parts'] for quote in owner]
+    links = [row for row in result.get('identity_links',()) if row.get('basis')=='recalled_agreement']
+    if case not in ('confirmed','same_title','pdf_wrap'):
+        assert not links
+        return
+    link, = links
+    if case!='pdf_wrap':
+        assert link['role']==original
+    assert [quotation['speaker'] for quotation in (fragments[3:5]+fragments[7:9])]==[link['role']]*4
+    assert fragments[1]['speaker']==owner[1]['speaker']!=link['role']
+    role, = [role for role in result['roles'] if role['id']==link['role']]
+    assert role['scope_scenes']==link['scenes']
+    for part in link['evidence']:
+        assert part['sha256']==digest(blocks[int(part['block'])].source[part['start']:part['end']].encode())
+
+
 @pytest.mark.parametrize(('case','resolved'), [
     ('described',True), ('named',True), ('different_pause',False), ('different_gesture',False),
     ('written_pause',False), ('shared_surname',False), ('explicit_choice',False),

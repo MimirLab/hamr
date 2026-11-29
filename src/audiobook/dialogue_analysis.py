@@ -328,7 +328,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False,
                     attached_speech_verbs=False, fronted_report=False, voice_origins=False,
                     coordinated_voice_origins=False, leading_reporting_manner=False,
-                    wrapped_leading_manner=False):
+                    wrapped_leading_manner=False, native_label_wraps=()):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -443,6 +443,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         intervening = text[previous:quote.start]
         prefix = intervening.rsplit('\n\n',1)[-1]
         suffix = text[quote.end:following].split('\n\n',1)[0]
+        seam = quote.end+len(suffix)
+        if seam in native_label_wraps and seam<following and re.fullmatch(
+                r'\s*(?:said|asked|replied|answered) the',suffix):
+            # Spaces retain the two source offsets across the checked PDF wrap.
+            suffix += '  '+text[seam+2:following].split('\n\n',1)[0]
         prefix_match = before.search(prefix) or before_inverted.search(prefix) or before_relative.search(prefix)
         if prefix_match is None and turn_onset is not None:
             prefix_match = turn_onset.search(prefix)
@@ -874,6 +879,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         native_report_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
                                if identity_revision>=56 and source_positions[left.id]+1==source_positions[right.id]
                                and continues_native_paragraph(left,right)}
+        native_label_wraps = ()
+        if identity_revision>=77 and document.format=='pdf':
+            from .dialogue_callbacks import wrapped_report_label
+
+            native_label_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
+                                  if source_positions[right.id]==source_positions[left.id]+1
+                                  and wrapped_report_label(left,right)}
         direct = direct_evidence(text,scan.quotations,cue_pattern,actor_pattern,
                                  quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
@@ -892,7 +904,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  voice_origins=identity_revision>=64,
                                  coordinated_voice_origins=identity_revision>=65,
                                  leading_reporting_manner=identity_revision>=69,
-                                 wrapped_leading_manner=identity_revision>=70)
+                                 wrapped_leading_manner=identity_revision>=70,
+                                 native_label_wraps=native_label_wraps)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -926,8 +939,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for observed in direct:
             quote = observed['quote']
             parts = source_parts(quote.start,quote.end)
+            mention_start,mention_end = observed['mention_start'],observed['mention_end']
             mention = next(((block,start) for block,start,end in locations
-                            if start<=observed['mention_start'] and observed['mention_end']<=end),None)
+                            if start<=mention_start and mention_end<=end),None)
+            if mention is None and mention_start+3 in native_label_wraps and text[mention_start:mention_start+3]=='the':
+                # Anchor the entity on the printed label. The report below
+                # retains the article and label as two exact source spans.
+                mention_start += 5
+                mention = next(((block,start) for block,start,end in locations
+                                if start==mention_start and mention_end<=end),None)
             if not parts or mention is None:
                 continue
             block,start = mention
@@ -955,8 +975,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  'turn':turn,'reporting_parts':report,
                                  'actor':' '.join(observed['actor'].split()),
                                  'scene_mention':(observed['mention_start'],observed['mention_end']),
-                                 'mention_start':observed['mention_start']-start,
-                                 'mention_end':observed['mention_end']-start})
+                                 'mention_start':mention_start-start,'mention_end':mention_end-start})
 
     portrayals = []
     if portrayal_witnesses:
@@ -1333,13 +1352,35 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         {**{key:value for key,value in part.items() if key!='sha256'},
                          'visible_sha256':part['sha256']} for part in evidence]}
         if identity_revision>=74:
-            from .character_review import merge_alias, narrated_descriptor_glosses
+            from .character_review import descriptor_glosses, merge_alias, narrated_descriptor_glosses
 
-            for name,description,scope,evidence in narrated_descriptor_glosses(scenes,identity_reports,bindings):
+            glosses = descriptor_glosses(scenes,native_wraps=identity_revision>=77)
+            for name,description,scope,evidence in narrated_descriptor_glosses(glosses,identity_reports,bindings):
                 if link:=merge_alias(bindings,roles,fixed,name,description,evidence,
                                      basis='narrated_descriptor_gloss',redirected=redirected,
                                      scope=scope,preferred_scope=scope,distinct=distinct):
                     approved.append({**link,'scene':scope})
+        if identity_revision>=77:
+            from .dialogue_callbacks import recalled_agreements
+
+            for earlier,later,evidence in recalled_agreements(
+                    scenes,identity_reports,bindings,roles,block_order,glosses[0],fixed):
+                retired = bindings[later.form,later.scene]
+                if link:=merge_alias(bindings,roles,fixed,earlier.form,later.form,evidence,
+                                     basis='recalled_agreement',redirected=redirected,
+                                     scope=later.scene,preferred_scope=earlier.scene,distinct=distinct,
+                                     join_scopes=True):
+                    approved.append({**link,'scenes':[earlier.scene,later.scene]})
+                    for turn,speaker in narrated_subjects.items():
+                        if speaker==retired:
+                            narrated_subjects[turn] = link['role']
+                    if earlier.assent:
+                        fragment,report = earlier.assent
+                        attribute(fragment,link['role'],'verified_cast_report',report)
+                        fragment.pop('candidates',None)
+                        fragment['attribution_witness'] = {'kind':'exchange','parts':[
+                            {**{key:value for key,value in part.items() if key!='sha256'},
+                             'visible_sha256':part['sha256']} for part in evidence]}
         visits = []
         if identity_revision>=18:
             from .dialogue_visits import exchanges, reconcile
