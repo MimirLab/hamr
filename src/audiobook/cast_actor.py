@@ -765,7 +765,7 @@ PORTRAYAL_GESTURES = ('connected sweep','weight the landing','lift important str
                      'compact turns','ease into emphasis')
 
 
-def complete_source_portrayals(dossiers, roles):
+def complete_source_portrayals(dossiers, roles, *, editorial_baseline=False):
     """Give source-bound roles a connected baseline when acoustic traits are sparse."""
     speaking = {role:row for role,row in dossiers.items() if row.get('spoken_words')}
     profiles = {role:proposal['profile'] for role,row in speaking.items()
@@ -785,14 +785,15 @@ def complete_source_portrayals(dossiers, roles):
         observations = [item for item in row.get('voice_fit_evidence',())
                         if item['dimension']=='presentation']
         values = {item['value'] for item in observations}
-        if len(values)!=1:
-            continue
-        placement, = values
         witnesses = {}
-        for item in observations:
-            if item['scope'] in PORTRAYAL_SCOPES:
-                witnesses.setdefault(item['scope'],item['source'])
-        if not witnesses:
+        placement = None
+        if len(values)==1:
+            for item in observations:
+                if item['scope'] in PORTRAYAL_SCOPES:
+                    witnesses.setdefault(item['scope'],item['source'])
+            if witnesses:
+                placement, = values
+        if placement is None and not editorial_baseline:
             continue
         neighbors = [(profiles[other['role']],other['nearby_dialogue_count'])
                      for other in row['nearby_roles'] if other['role'] in profiles]
@@ -807,13 +808,16 @@ def complete_source_portrayals(dossiers, roles):
                                  for sound in PORTRAYAL_RESONANCES),key=fit)
         variant = counts[placement,resonance,gesture]
         counts[placement,resonance,gesture] += 1
-        profile = profiles[role] = {**prior,'placement':placement,'resonance':resonance,'gesture':gesture}
+        profile = profiles[role] = {**prior,
+            **({'placement':placement} if placement else {}),'resonance':resonance,'gesture':gesture}
         voice = ' '.join(profile[field] for field in ('age','placement') if field in profile)
-        direction = f'{voice.capitalize()} speaking voice with {resonance} resonance. {GESTURES[gesture]}'
-        row['actor_proposal'] = {**proposal,'status':'proposed','method':'source_portrayal','profile':profile,
+        header = voice.capitalize() if voice else 'Natural'
+        direction = f'{header} speaking voice with {resonance} resonance. {GESTURES[gesture]}'
+        method = 'source_portrayal' if witnesses else 'editorial_baseline'
+        row['actor_proposal'] = {**proposal,'status':'proposed','method':method,'profile':profile,
             'input_sha256':key([role,profile,witnesses,variant,*([proposal['input_sha256']] if proposal else [])]),
             'reference_direction':direction,
-            'source_portrayal':witnesses,'editorial_acoustics':['resonance','gesture'],
+            **({'source_portrayal':witnesses} if witnesses else {}),'editorial_acoustics':['resonance','gesture'],
             **({'reference_seed_offset':2*variant} if variant else {})}
 
 

@@ -55,6 +55,9 @@ def pending(job, only=None):
         policy = job['plan']['policy'].get('full_cast',{})
         recorded = {role for role in recorded if not requires_direct_selection(
             policy,role,job.get('cast_voice_selections',{}).get(role),job.get('cast_voices',{}).get(role))}
+        recorded = {role for role in recorded if not (
+            job.get('cast_voice_selections',{}).get(role)=='narrator'
+            and (proposed(job,role) or {}).get('method')=='editorial_baseline')}
     return {role:proposal for role in sorted(roles-recorded-existing)
             if (only is None or role in only) and automatic(job,role)
             and (proposal:=proposed(job, role))}

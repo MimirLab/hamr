@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Full Cast designs an original voice for an identified speaking role when the book gives few acoustic clues. The cast dossier identifies the creative choices, and explicit voice assignments still take priority.
 - Full Cast can link a character's given name and surname when the text gives both names and attributes the same personal gesture to them. It uses that identity to carry a continuing quote through a narrator's comment about the speaker's sincerity.
 - EPUB titles and subtitles in heading groups get heading delivery and a clear break before the prose begins.
 - Hamr reads Roman numerals marked as EPUB chapter numbers aloud. The chapter list and companion keep the printed numerals.

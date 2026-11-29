@@ -269,6 +269,23 @@ def test_source_age_retains_an_independently_supported_portrayal():
     assert approved['explicit_voice_properties']['age']['value']=='child'
 
 
+def test_editorial_baseline_does_not_invent_character_facts_or_replace_voice_pins():
+    roles = {'a':{'label':'A'},'b':{'label':'B'},'pinned':{'label':'P','voice':'narrator'}}
+    dossiers = {
+        role:{'spoken_words':8,'nearby_roles':[]} for role in roles
+    }
+    dossiers['b']['nearby_roles'] = [{'role':'a','nearby_dialogue_count':1}]
+    cast_actor.complete_source_portrayals(dossiers,roles,editorial_baseline=True)
+    first,second = (dossiers[role]['actor_proposal'] for role in ('a','b'))
+    assert first['profile']!=second['profile']
+    for proposal in (first,second):
+        assert proposal['method']=='editorial_baseline'
+        assert set(proposal['profile'])=={'resonance','gesture'}
+        assert set(proposal['editorial_acoustics'])==set(proposal['profile'])
+        assert 'source_portrayal' not in proposal
+    assert 'actor_proposal' not in dossiers['pinned']
+
+
 def test_previous_actor_ledger_keeps_binding():
     role,biography = character()
     projection,_ = cast_actor.project(role,biography,revision=1)

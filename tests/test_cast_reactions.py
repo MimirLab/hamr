@@ -277,8 +277,10 @@ def test_pipeline_recovers_real_word_disagreement_without_replacing_source_speec
     source,_=book(tmp_path,'txt',OPENING,'Mira gave him a dry laugh and Jon chuckled.','The lamp went out.')
     store=Store(tmp_path/'state')
     writejson(store.root/'settings.json',backend())
+    cast = plan(inspect_source(source),{'full_cast':{}})['full_cast']
+    voices = {role['id']:'narrator' for role in cast['roles'] if role['id']!='narrator'}
     job=store.get(jobs.create(store,source,voice='cast:james-burke',output=tmp_path,
-                             policy={'full_cast':{}})['job'])
+                             policy={'full_cast':{'roles':voices}})['job'])
     mira,jon=[u for u in job['plan']['utterances'] if u.get('reaction')]
     spoken={u['id']:jobs.clip_key(u,job) for u in job['plan']['utterances'] if not u.get('reaction')}
     original_ending={field:jon[field] for field in ('cadence','pause_samples','authored_pause_samples') if field in jon}

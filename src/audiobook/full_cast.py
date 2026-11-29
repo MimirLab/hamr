@@ -674,7 +674,7 @@ class Analysis:
         if self.source_voice_fit>=7:
             from .cast_actor import complete_source_portrayals
 
-            complete_source_portrayals(dossiers,self.roles)
+            complete_source_portrayals(dossiers,self.roles,editorial_baseline=self.source_voice_fit>=16)
         if self.source_voice_fit>=8:
             from .cast_reference import separate_identical_directions
 

@@ -1354,9 +1354,12 @@ def test_code_cast_uses_witnessed_portrayals_and_distinguishes_neighbors():
     reading = plan(doc,{'full_cast':True})
     old = plan(doc,{'full_cast':True},rule_revision='faithful-64')
     assert not pending({'plan':old,'document':{'metadata':{}}})
-    proposals = pending({'plan':reading,'document':{'metadata':{}}})
     names = {row['id']:row['label'] for row in reading['full_cast']['roles']}
-    assert {names[role] for role in proposals} == {'the young woman','Mrs. Bell'}
+    proposals = {names[role]:proposal for role,proposal in
+                 pending({'plan':reading,'document':{'metadata':{}}}).items()}
+    ordinary = proposals.pop('Rowan')
+    assert ordinary['method']=='editorial_baseline' and 'placement' not in ordinary['profile']
+    assert set(proposals)=={'the young woman','Mrs. Bell'}
     assert {row['profile']['placement'] for row in proposals.values()}=={'feminine'}
     assert len({row['profile']['resonance'] for row in proposals.values()})==2
     assert [unit['text'] for unit in reading['utterances']]==[unit['text'] for unit in old['utterances']]
@@ -1374,7 +1377,8 @@ def test_conflicting_portrayal_does_not_change_a_named_role():
     role = next(row['id'] for row in cast['roles'] if row['label']=='Mrs. Bell')
     dossier = cast['dossiers'][role]
     assert {row['value'] for row in dossier['voice_fit_evidence']}=={'feminine','masculine'}
-    assert 'actor_proposal' not in dossier
+    assert dossier['actor_proposal']['method']=='editorial_baseline'
+    assert 'placement' not in dossier['actor_proposal']['profile']
 
 
 def test_resolved_reporting_pronoun_reaches_code_cast_without_using_the_aside():
@@ -2041,9 +2045,12 @@ def test_code_cast_keeps_stable_body_and_voice_properties_without_rewriting_text
                               'pitch':'high','pace':'measured'}
     assert actor['embodiment']['name']=='orc'
     assert {w['block'] for w in actor['source_evidence'].values()}=={'body','voice','line'}
-    assert cast_reference.pending({'plan':new,'document':{'metadata':{}}})=={role:actor}
+    pending = cast_reference.pending({'plan':new,'document':{'metadata':{}}})
+    assert pending.pop(role)==actor
+    other, = pending
+    assert new['full_cast']['dossiers'][other]['actor_proposal']['method']=='editorial_baseline'
     pinned = plan(source,{'full_cast':{'roles':{role:{'voice':'narrator'}}}})
-    assert not cast_reference.pending({'plan':pinned,'document':{'metadata':{}}})
+    assert set(cast_reference.pending({'plan':pinned,'document':{'metadata':{}}}))=={other}
 
 
 def test_code_cast_uses_edition_per_property_and_keeps_conflicting_body_visible():
@@ -2072,7 +2079,9 @@ def test_code_cast_does_not_use_hidden_recurring_voice_description():
     source = Document('Sea trial','epub','edition',[block])
     cast = plan(source,{'full_cast':True})['full_cast']
     role = next(row['id'] for row in cast['roles'] if row['label']=='Mira')
-    assert 'actor_proposal' not in cast['dossiers'][role]
+    proposal = cast['dossiers'][role]['actor_proposal']
+    assert proposal['method']=='editorial_baseline'
+    assert 'pitch' not in proposal['profile']
 
 
 def test_siren_uses_reviewed_direction_and_retains_an_independent_voice_trait():

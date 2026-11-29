@@ -371,6 +371,19 @@ def test_legacy_automatic_clone_binding_requires_a_direct_choice(tmp_path,miras_
     assert job['plan']['full_cast']['voice_allocation']['narrated_roles']==[mira]
 
 
+def test_recorded_narrator_fallback_does_not_prevent_preparing_a_new_original_actor(tmp_path):
+    _,job,roles = prepared(tmp_path)
+    role = roles['Mira']
+    job['plan']['policy']['full_cast'].pop('palette',None)
+    job['cast_voice_selections'][role] = 'narrator'
+    job['plan']['full_cast']['dossiers'][role]['actor_proposal']['method'] = 'editorial_baseline'
+    unit = next(unit for unit in job['plan']['utterances'] if unit['cast']['speaker']==role)
+    job['clips'][unit['id']] = jobs.clip_key(unit,job)
+    assert role in cast_reference.pending(job)
+    job['plan']['policy']['full_cast']['roles'] = {role:'narrator'}
+    assert role not in cast_reference.pending(job)
+
+
 def test_consensus_repairs_a_reference_determiner_only(tmp_path,monkeypatch):
     store,job,roles=prepared(tmp_path)
     text=cast_reference.SCRIPT.replace('Bring the small','Bring this small')
