@@ -2024,6 +2024,86 @@ def test_recalled_agreement_keeps_one_actor_in_the_exact_two_chapters(case):
                    for row in reimported['full_cast']['roles'] if row['id']==link['role'])
 
 
+@pytest.mark.parametrize('case',['same_subject','new_subject','separate_paragraph','no_first_person'])
+def test_started_action_keeps_the_same_paragraph_warning_with_its_actor(case):
+    tag = 'beginning to burrow' if case!='new_subject' else 'while Alice began to burrow'
+    warning = '“Never mind. And I wish you joy of it!”' if case!='no_first_person' else '“Never mind.”'
+    report = f'“So you’ve forgotten?” said the Psammead, {tag}.'
+    parts = [report,warning] if case=='separate_paragraph' else [report+' '+warning]
+    document = Document('The warning','text','edition',[Block(str(i),part,{}) for i,part in enumerate(parts)])
+    before = plan(document,{'full_cast':{}},rule_revision='faithful-139')['full_cast']
+    current = plan(document,{'full_cast':{}})['full_cast']
+    old_first,old_last = before['quotation_fragments']
+    first,last = current['quotation_fragments']
+    assert first['parts']==old_first['parts'] and last['parts']==old_last['parts']
+    assert old_last['speaker'] is None
+    if case=='same_subject':
+        assert first['speaker']==last['speaker'] and first['turn']==last['turn']
+        assert last['basis']=='explicit_reporting_clause'
+    else:
+        assert last['speaker'] is None
+
+
+@pytest.mark.parametrize('case',['printed','another_actor','missing_mark','wrapped','column'])
+def test_descriptive_speech_onset_across_a_paragraph(case):
+    lead = 'They found out then. For the Psammead, which was very cross and sleepy,'
+    verb = 'said--' if case!='missing_mark' else 'said.'
+    if case=='another_actor':
+        lead = 'They found out then. For the Psammead, which Robert had followed,'
+    native = case in ('wrapped','column')
+    paragraphs = [lead,verb] if native else [lead+' '+verb]
+    paragraphs.append('“Oh, don’t bother me. You’ve had your wish.”')
+    locator = lambda i: {'format':'pdf','page':1,'line':i,
+                         'rect':[280 if case=='column' and i==1 else 52,720-i*18,510,732-i*18]}
+    blocks = [Block(str(i),text,locator(i) if native else {}) for i,text in enumerate(paragraphs)]
+    document = Document('The wish','pdf' if native else 'text','edition',blocks)
+    current = plan(document,{'full_cast':{}})
+    quote, = current['full_cast']['quotation_fragments']
+    spoken = [u for u in current['utterances'] if u.get('cast',{}).get('speaker')==quote['speaker']]
+    if case in ('printed','wrapped'):
+        assert {role['label'] for role in current['full_cast']['roles'] if role['id']==quote['speaker']}=={'the Psammead'}
+        assert quote['basis']=='explicit_reporting_clause'
+        assert [row['text'] for row in spoken]==[paragraphs[-1]]
+    else:
+        assert quote['speaker'] is None
+
+
+@pytest.mark.parametrize('case',['supported','another_result','different_closer','explicit_voice'])
+def test_outcome_exchange_reconciles_the_same_actor_on_both_sides(case):
+    result = 'request' if case=='another_result' else 'wish'
+    closer = 'Mira' if case=='different_closer' else 'the Psammead'
+    story = [
+        'Chapter III','They found a Psammead, or Sand-fairy.','“Look,” said Ann.',
+        'Chapter IX',
+        '“Won’t you let us have our wish just where we happen to be?” asked Cyril.',
+        '“You may,” said the Psammead. “Have it your own way.”',
+        '“Thank you,” said Cyril.',
+        'Chapter X', 'For the Psammead, which was still sleepy, said--',
+        f'“You’ve had your {result}.”','“I didn’t know it,” said Cyril.',
+        '“Don’t you remember yesterday?” said the Sand-fairy, still more disagreeably. '
+        '“You asked me to let you have your wishes wherever you happened to be, and you’ve got it.”',
+        '“Oh, have we?” said Robert. “What is it?”',
+        f'“So you’ve forgotten?” said {closer}, beginning to burrow. “Never mind. I wish you joy of it!”',
+        'Chapter XI','They remembered the Psammead, or Sand-fairy.','“Look again,” said Ann.',
+    ]
+    document = Document('A wish','text','edition',[Block(str(i),text,{}) for i,text in enumerate(story)])
+    discovered = plan(document,{'full_cast':{}},rule_revision='faithful-139')['full_cast']
+    kept = next(row['role'] for row in discovered['identity_links'] if row['basis']=='recalled_agreement')
+    retired = next(quote['speaker'] for quote in discovered['quotation_fragments']
+                   if quote['parts'][0]['block']=='13' and quote['speaker'] is not None)
+    config = {'source_sha256':document.source_sha256,
+              'roles':{retired:{'label':'the Psammead','voice':'cast:nigel-thornberry'}}} if case=='explicit_voice' else {}
+    result = plan(document,{'full_cast':config})['full_cast']
+    witnesses = [row for row in result['identity_links'] if row['basis']=='restated_agreement_outcome']
+    if case=='supported':
+        witness, = witnesses
+        assert witness['from_role']==retired and witness['role']==kept
+        for part in witness['evidence']:
+            assert part['sha256']==digest(story[int(part['block'])][part['start']:part['end']].encode())
+    else:
+        assert not witnesses
+
+
 @pytest.mark.parametrize(('case','resolved'), [
     ('described',True), ('named',True), ('different_pause',False), ('different_gesture',False),
     ('written_pause',False), ('shared_surname',False), ('explicit_choice',False),

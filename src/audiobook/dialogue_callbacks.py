@@ -22,6 +22,11 @@ POINT_OF_VIEW = frozenset(('you','your','we','us','our','just'))
 WORD_FORMS = {'wishes':'wish','happened':'happen','wherever':'where'}
 REPORT_LABEL_HEAD = re.compile(r'\b(?:said|asked|replied|answered) the$')
 REPORT_LABEL_TAIL = re.compile(rf'{PERSON_TOKEN}(?=[,.;:])')
+GIVEN_RESULT = re.compile(r"\byou(?:'ve| have) (?:had|received) your ([a-z-]{3,36})[.!]$",re.I)
+RECALL_RESULT = re.compile(r"\band you(?:'ve| have) (?:got|received) it[.!]$",re.I)
+REQUESTER_SURPRISE = re.compile(r"i (?:didn't|did not) know (?:it|that)[,.!]",re.I)
+RECIPIENT_SURPRISE = re.compile(r"(?:oh,\s+)?(?:have|did) (?:we|i)\?",re.I)
+FORGOTTEN = re.compile(r"(?:so[, ]+)?you(?:'ve| have) forgotten\?",re.I)
 
 
 @dataclass(frozen=True)
@@ -34,6 +39,7 @@ class Exchange:
     evidence: list
     accepted: bool
     assent: tuple | None
+    reply: str
 
 
 def words(text):
@@ -86,7 +92,7 @@ def spoken(text, quote):
     return ' '.join(text[quote['start']+1:quote['end']-1].split()).replace('’',"'")
 
 
-def attested_continuation(first, following, report, text, locations, order, *, gesture=False):
+def attested_continuation(first, following, report, text, locations, order, *, gesture=None):
     original,continuation = first['fragment'],following['fragment']
     if (any(q['mixed_delimiters'] or q['continued'] or q.get('narrative_use') or 'spoken_form' in q
             for q in (original,continuation))
@@ -94,7 +100,7 @@ def attested_continuation(first, following, report, text, locations, order, *, g
             or text[first['start']]!=text[following['start']]):
         return False
     gap = text[report['reporting_end']:following['start']]
-    return (not gap.strip() or gesture and GESTURE.fullmatch(gap)) and adjacent_blocks(
+    return (not gap.strip() or gesture and gesture.fullmatch(gap)) and adjacent_blocks(
         (first,following),report,locations,order)
 
 
@@ -131,7 +137,7 @@ def exchanges(scenes, reports, bindings, roles, order):
                 next_answer = (not accepted and tail['fragment']['id'] not in reports
                                and tail['fragment']['speaker'] in (None,answer['fragment']['speaker'])
                                and ASSENT.search(spoken(text,tail))
-                               and attested_continuation(answer,tail,answering,text,locations,order,gesture=True))
+                               and attested_continuation(answer,tail,answering,text,locations,order,gesture=GESTURE))
                 accepted = accepted or bool(next_answer)
                 if next_answer and tail['fragment']['speaker'] is None:
                     assent = tail['fragment'],answering
@@ -147,17 +153,52 @@ def exchanges(scenes, reports, bindings, roles, order):
             origin = (min(first['start'],asking['reporting_start']),
                       tail['end'] if next_answer else max(answer['end'],answering['reporting_end']))
             yield not request,Exchange(
-                frame,scene,caller,form,body,source_parts(text,locations,origin),accepted,assent)
+                frame,scene,caller,form,body,source_parts(text,locations,origin),accepted,assent,
+                answer['fragment']['id'])
 
 
-def recalled_agreements(scenes, reports, bindings, roles, order, glosses, fixed, *, exported):
+def repeated_result(scene, original, recall, reports, bindings):
+    """Use both sides of a single outcome exchange to recognize its returning speaker."""
+    text,quotes,locations = scene[1:]
+    index = next(i for i,quote in enumerate(quotes) if quote['fragment']['id']==recall.reply)
+    if index<2 or index+4>=len(quotes):
+        return []
+    opening,caller,_,statement,surprise,question,closing = quotes[index-2:index+5]
+    # Two directly printed reports surround the recollection. Both other
+    # participants react to the result. Keep a separate or new speaker distinct.
+    head,tail = (reports.get(row['fragment']['id']) for row in (opening,closing))
+    hearer = own_report(surprise,reports)
+    if (not head or not tail or not hearer
+            or any(row.get('voice_source') or row['basis']!='explicit_reporting_clause' for row in (head,tail))
+            or any(normalize_name(row['actor'])!=original.form for row in (head,tail))
+            or head['scene']!=tail['scene']):
+        return []
+    role = bindings.get((original.form,recall.scene))
+    if (not role or role in (recall.caller,surprise['fragment']['speaker'])
+            or surprise['fragment']['speaker']!=question['fragment']['speaker']
+            or surprise['fragment'].get('mention')!=question['fragment'].get('mention')):
+        return []
+    result = GIVEN_RESULT.search(spoken(text,opening))
+    if (not result or not (label:=words(result[1])) or not set(label)<=set(recall.words)
+            or not REQUESTER_SURPRISE.fullmatch(spoken(text,caller))
+            or not RECALL_RESULT.search(spoken(text,statement))
+            or not RECIPIENT_SURPRISE.fullmatch(spoken(text,surprise))
+            or spoken(text,question).casefold()!='what is it?'
+            or not FORGOTTEN.fullmatch(spoken(text,closing))):
+        return []
+    return source_parts(text,locations,
+        (min(opening['start'],head['reporting_start']),max(opening['end'],head['reporting_end'])),
+        (surprise['start'],max(closing['end'],tail['reporting_end'])))
+
+
+def recalled_agreements(scenes, reports, bindings, roles, order, glosses, fixed, *, exported, link_outcome=False):
     """Require a unique prior request and an independent witness for different labels."""
     from .character_review import descriptor_multiplicity
     from .dialogue_titles import interaction
     from .dialogue_visits import narrative
 
     requests = defaultdict(list)
-    scene_text = {quotes[0]['fragment']['scene']:(text,quotes) for _,text,quotes,_ in scenes}
+    by_scene = {scene[2][0]['fragment']['scene']:scene for scene in scenes}
     gloss_pairs = {frozenset(forms):parts for forms,parts in glosses.items() if len(parts)>=2}
     for is_recall,event in exchanges(scenes,reports,bindings,roles,order):
         if not is_recall:
@@ -185,7 +226,7 @@ def recalled_agreements(scenes, reports, bindings, roles, order, glosses, fixed,
         multiple = descriptor_multiplicity(forms)
         separate = False
         for scope in (prior.scene,event.scene):
-            text,quotes = scene_text[scope]
+            _,text,quotes,_ = by_scene[scope]
             prose = narrative(text,quotes,0,len(text))
             by_label = defaultdict(list)
             for quote in quotes:
@@ -196,4 +237,5 @@ def recalled_agreements(scenes, reports, bindings, roles, order, glosses, fixed,
                 break
         if not separate:
             yield prior,event,[*prior.evidence,*event.evidence,
-                               *(part for parts in independent.values() for part in parts)]
+                               *(part for parts in independent.values() for part in parts)],(
+                repeated_result(by_scene[event.scene],prior,event,reports,bindings) if link_outcome else [])

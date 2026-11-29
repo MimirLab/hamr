@@ -34,6 +34,8 @@ REPORTING_GESTURE = re.compile(
     r'\s+(?:fingering|stroking|twirling|smoothing|touching)\s+(?:the|his|her|their)\s+'
     r'(?:(?:little|long|short|black|white|gr[ae]y|brown|curled)\s+){0,3}'
     r'(?:mo?ustache|beard|chin|whiskers)\.\s*')
+CONTINUING_ACTION = re.compile(
+    r'\s*(?:beginning|starting)\s+to\s+(?:burrow|pace|nod|shrug|smile|walk|yawn)\.\s*')
 RESUMED_REPORT_ASIDE = re.compile(
     r"\s*(?:rising|standing|sitting|smiling|nodding|sighing|after\s+a\s+(?:brief\s+)?pause),\s*")
 FIRST_PERSON_WORD = re.compile(r'\bI\b')
@@ -328,7 +330,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False,
                     attached_speech_verbs=False, fronted_report=False, voice_origins=False,
                     coordinated_voice_origins=False, leading_reporting_manner=False,
-                    wrapped_leading_manner=False, native_label_wraps=()):
+                    wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -378,6 +380,16 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                                   r'(?:,[ \t]+[^,.!?;:\r\n]{1,140},)?\s+'
                                   r'(?P<verb>resumed|continued|replied|answered|asked|added|said|explained)'
                                   r'(?:[ \t]+[a-z]+ly)?\s*:\s*')
+    if descriptive_onsets:
+        from .performance import ATTRIBUTION
+
+        adjective = r"[a-z]+(?:[-’\x27][a-z]+)?"
+        descriptive_report = re.compile(
+            rf'(?:^|(?<=[.!?]))\s*(?:(?:For|And|But|Then|Now)\s+)?'
+            rf'(?P<actor>(?:the\s+)?{ATTRIBUTION}),\s+(?:who|which)\s+'
+            rf'(?:was|were|had been)\s+{adjective}(?:\s+{adjective}){{0,9}},\s+'
+            r'(?P<verb>resumed|continued|replied|answered|asked|added|said|explained)'
+            r'(?:\s+[a-z]+ly)?\s*(?::|--|[—–])\s*$')
     after = re.compile(rf'\s*,?\s*{forward}')
     inverted = re.compile(rf'\s*,?\s*{reverse}')
     if continued_turn_reports:
@@ -517,7 +529,19 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             candidate = colon_report.fullmatch(previous_paragraph)
             if candidate is None and named_speech_opening:
                 candidate = opens_turn.search(previous_paragraph)
-            if candidate and person_name(candidate['actor']):
+            named = candidate and person_name(candidate['actor'])
+            if not named and descriptive_onsets:
+                beginning = quote.start-len(prefix)-2-len(previous_paragraph)
+                for _ in range(2):
+                    wrap = beginning-2
+                    if wrap not in native_report_wraps or wrap<previous:
+                        break
+                    prior = text.rfind('\n\n',previous,wrap)
+                    beginning = previous if prior<0 else prior+2
+                    previous_paragraph = text[beginning:wrap]+'  '+previous_paragraph
+                candidate = descriptive_report.search(previous_paragraph)
+                named = candidate and person_name(candidate['actor'].removeprefix('the '))
+            if named:
                 prior_paragraph = True
                 prefix_match = candidate
                 prefix = previous_paragraph+'\n\n'+prefix
@@ -622,12 +646,13 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
 
 def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False,
                            gestural_continuations=False, native_order=None, viewpoint_asides=False,
-                           resumed_asides=False):
+                           resumed_asides=False, action_continuations=False):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     from .dialogue_context import HANDOFF, REPORTING_HANDOFF, continues_native_paragraph, protected_ownership
+    from .dialogue_callbacks import attested_continuation
     from .pdf_layout import adjacent_native_lines
 
-    for _,text,context,_ in scenes:
+    for _,text,context,locations in scenes:
         for index,(left,right) in enumerate(pairwise(context)):
             first,second = left['fragment'],right['fragment']
             narrated = first['id'] in antecedents
@@ -642,6 +667,14 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     or any(f['continued'] or f['mixed_delimiters'] for f in (first,second))):
                 continue
             resumed = resumed_asides and narrated and report['verb'] in ('continued','resumed')
+            stop = report['reporting_end']
+            words = text[right['start']+1:right['end']-1].strip()
+            gap = text[stop:right['start']]
+            action = (action_continuations and native_order and first.get('basis')=='explicit_reporting_clause'
+                      and not following and text[stop-1]==',' and FIRST_PERSON_WORD.search(words)
+                      and CONTINUING_ACTION.fullmatch(gap)
+                      and attested_continuation(left,right,report,text,locations,native_order,
+                                                gesture=CONTINUING_ACTION))
             native_resume = False
             if resumed and native_order:
                 line_ids = dict.fromkeys(p['block'] for p in (
@@ -649,7 +682,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                 lines = [blocks[block] for block in line_ids]
                 native_resume = len(lines)>1 and all(native_order[a.id]+1==native_order[b.id]
                     and adjacent_native_lines(a,b) for a,b in pairwise(lines))
-            if not native_resume:
+            if not (native_resume or action):
                 if len(first['parts'])!=1 or first['parts'][0]['block']!=second['parts'][0]['block']:
                     continue
                 if len(second['parts'])!=1:
@@ -661,13 +694,10 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                         continue
             if following and (not narrated or following['scene_mention']!=report['scene_mention']):
                 continue
-            stop = report['reporting_end']
             bridge = text[left['end']:right['start']]
-            words = text[right['start']+1:right['end']-1].strip()
             later = context[index+2]['start'] if index+2<len(context) else len(text)
             tail = text[right['end']:later].split('\n\n',1)[0].strip()
             punctuation = text[stop-1]
-            gap = text[stop:right['start']]
             ordered_aside = (report.get('ordered_subject') and punctuation in ',;'
                              and text[left['end']-2]==',')
             resumed = resumed and punctuation==','
@@ -684,12 +714,12 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     aside = not (ASIDE_OTHER_ACTOR.search(action) or ASIDE_TURN_CUE.search(action)
                                  or HANDOFF.search(action) or REPORTING_HANDOFF.search(action))
             if (not left['end']<=report['reporting_start']<stop<=right['start']
-                    or '\n\n' in bridge and not native_resume
-                    or not (gesture or aside or resumed_aside) and gap.strip()
+                    or '\n\n' in bridge and not (native_resume or action)
+                    or not (gesture or aside or resumed_aside or action) and gap.strip()
                     or text[left['start']]!=text[right['start']]
                     or not words or (words[-1] not in '.!?' and not (
                         (resumed or ordered_aside) and words.endswith(('—','–','--','…'))))
-                    or not (gesture or ordered_aside or (aside or punctuation=='.') and words[0].isupper()
+                    or not (gesture or ordered_aside or (aside or action or punctuation=='.') and words[0].isupper()
                             or narrated and punctuation==',' and words[0].islower()
                             or semicolon_continuations and punctuation==';' and words[0].islower())
                     or tail not in ('','.','!','?')):
@@ -905,11 +935,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  coordinated_voice_origins=identity_revision>=65,
                                  leading_reporting_manner=identity_revision>=69,
                                  wrapped_leading_manner=identity_revision>=70,
-                                 native_label_wraps=native_label_wraps)
+                                 native_label_wraps=native_label_wraps,descriptive_onsets=identity_revision>=78)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
-                    tagged, = source_parts(observed['mention_start'],observed['mention_end'])
+                    anchor = (observed['reporting_end']-1 if identity_revision>=78 else
+                              observed['mention_start'])
+                    tagged, = source_parts(anchor,anchor+1)
                     opened = source_parts(observed['quote'].start,observed['quote'].end)[0]
                     if source_positions[opened['block']]!=source_positions[tagged['block']]+1:
                         direct.remove(observed)
@@ -1364,17 +1396,27 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if identity_revision>=77:
             from .dialogue_callbacks import recalled_agreements
 
-            for earlier,later,evidence in recalled_agreements(
+            for earlier,later,evidence,local_proof in recalled_agreements(
                     scenes,identity_reports,bindings,roles,block_order,glosses[0],fixed,
-                    exported=initial_roles if source_bound_roles else {}):
+                    exported=initial_roles if source_bound_roles else {},link_outcome=identity_revision>=78):
                 retired = bindings[later.form,later.scene]
                 if link:=merge_alias(bindings,roles,fixed,earlier.form,later.form,evidence,
                                      basis='recalled_agreement',redirected=redirected,
                                      scope=later.scene,preferred_scope=earlier.scene,distinct=distinct,
                                      join_scopes=True):
                     approved.append({**link,'scenes':[earlier.scene,later.scene]})
+                    replaced = {retired}
+                    local_role = bindings.get((earlier.form,later.scene))
+                    if local_proof and local_role not in fixed:
+                        local = merge_alias(
+                            bindings,roles,fixed,earlier.form,earlier.form,[*evidence,*local_proof],
+                            basis='restated_agreement_outcome',redirected=redirected,scope=later.scene,
+                            preferred_scope=earlier.scene,distinct=distinct,join_scopes=True)
+                        if local:
+                            approved.append({**local,'from_role':local_role,'scene':later.scene})
+                            replaced.add(local_role)
                     for turn,speaker in narrated_subjects.items():
-                        if speaker==retired:
+                        if speaker in replaced:
                             narrated_subjects[turn] = link['role']
                     if earlier.assent:
                         fragment,report = earlier.assent
@@ -1480,6 +1522,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             native_order=block_order if identity_revision>=57 else None,
             viewpoint_asides=identity_revision>=59,
             resumed_asides=identity_revision>=66,
+            action_continuations=identity_revision>=78,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if 'viewpoint' in anchor:
