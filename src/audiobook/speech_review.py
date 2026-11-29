@@ -151,7 +151,7 @@ def snapshot(store, job):
         name = row.get('cast_name_dispute',{})
         if reason=='name':
             pattern = name['printed']
-            listen_for = [name['printed']]
+            listen_for = list(dict.fromkeys(site['printed'] for site in name.get('sites',[name])))
         comparison = name.get('second_observation') or {}
         second = comparison.get('text')
         if second is None:

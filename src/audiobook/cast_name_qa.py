@@ -1,4 +1,4 @@
-"""Resolve a lone spelling discrepancy at a printed cast name."""
+"""Verify speech when the only discrepancies are at printed cast names."""
 from collections import defaultdict
 from pathlib import Path
 import re
@@ -68,35 +68,55 @@ def pronunciation_forms(job, role_names):
     return forms
 
 
-def name_dispute(unit, row, forms, blocks):
-    """Find a single replacement at a planned and printed name site."""
-    edits = row.get('residual_word_edits',[])
-    if (len(edits)!=1 or row.get('observation_warnings') or row.get('expected_intentional_event')
-            or edits[0]['operation']!='replace'):
-        return None
-    site, = edits
+def name_pattern(form):
+    surface = re.escape(form.replace('’',"'")).replace("'","['’]")
+    return re.compile(r"(?<![\w'’])"+surface+r"(?![\w'’])",re.I)
+
+
+def name_site(site, text, tokens, parts, forms):
     planned,heard = (tuple(site[key]) for key in ('expected','observed'))
-    candidates = forms.get(planned,())
-    if not candidates:
-        return None
-    parts = [blocks[part['block']][part['start']:part['end']]
-             for part in (unit.get('cast') or {}).get('reading_parts',[]) if part.get('block') in blocks]
+    start,end = site['expected_token_range']
     forms_seen = {}
-    for source,spoken,roles in candidates:
-        source_form = re.escape(source.replace('’',"'")).replace("'","['’]")
-        spoken_form = re.escape(spoken.replace('’',"'")).replace("'","['’]")
-        authored = re.compile(r"(?<![\w'’])"+source_form+r"(?![\w'’])",re.I)
-        if not re.search(r"(?<![\w'’])"+spoken_form+r"(?![\w'’])",unit['text'],re.I):
+    for source,spoken,roles in forms.get(planned,()):
+        authored = name_pattern(source)
+        uses_override = source.casefold()!=spoken.casefold()
+        occurrences = list(name_pattern(spoken).finditer(text))
+        witnesses = [m for part in parts for m in authored.finditer(part) if m[0][0].isupper()]
+        if uses_override and len(witnesses)!=len(occurrences):
             continue
-        for part in parts:
-            for match in authored.finditer(part):
-                if match[0][0].isupper():
-                    forms_seen[match[0]] = roles
+        for index,match in enumerate(occurrences):
+            if not uses_override and not match[0][0].isupper():
+                continue
+            if (comparison_tokens(text[:match.start()])!=tokens[:start]
+                    or comparison_tokens(text[match.end():])!=tokens[end:]):
+                continue
+            for witness in witnesses[index:index+1] if uses_override else witnesses:
+                forms_seen[witness[0]] = roles
     if len(forms_seen)!=1:
         return None
     name,roles = next(iter(forms_seen.items()))
     competing = any(other!=roles for _,_,other in forms.get(heard,()))
     return {'printed':name,'recognized':' '.join(heard),'different_cast_name':competing}
+
+
+def name_dispute(unit, row, forms, blocks):
+    """Bind every differing word site to the corresponding planned and printed name."""
+    edits = row.get('residual_word_edits',[])
+    if (not edits or row.get('observation_warnings') or row.get('expected_intentional_event')
+            or any(site['operation']!='replace' or tuple(site['expected']) not in forms for site in edits)):
+        return None
+    text = unit['text']
+    tokens = comparison_tokens(text)
+    parts = [blocks[part['block']][part['start']:part['end']]
+             for part in (unit.get('cast') or {}).get('reading_parts',[]) if part.get('block') in blocks]
+    sites = [name_site(site,text,tokens,parts,forms) for site in edits]
+    if None in sites:
+        return None
+    if len(sites)==1:
+        return sites[0]
+    return {'printed':', '.join(dict.fromkeys(site['printed'] for site in sites)),
+            'recognized':', '.join(site['recognized'] for site in sites),
+            'different_cast_name':any(site['different_cast_name'] for site in sites),'sites':sites}
 
 
 def observe_disputes(store,job,targets,python,model,existing,*,saved=None,recheck=False):
@@ -205,4 +225,6 @@ def check_spellings(store, job, disputes, role_names, primary, python, model, *,
         if result['matches_reading']:
             row['cast_name_resolution'] = {'kind':'corroborated_name_reading','expected':detail['printed'],
                 'observed':detail['recognized'],'readings':[detail['second_observation'],result]}
+            if sites:=detail.get('sites'):
+                row['cast_name_resolution']['sites'] = sites
     return identity,challenger

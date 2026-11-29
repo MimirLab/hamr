@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Full Cast can corroborate multiple character names on the same recording when the speech checkers disagree only at those names. The review shows which printed names to listen for and still flags other missing or changed speech.
 - Breeze requests now send the exact reference audio bytes that Hamr verified. A missing or changed reference produces an error naming the affected file before speech synthesis starts.
 - Full Cast carries confirmed descriptions from the narrator into the resolved character’s dossier and voice design. A source-backed Sand-fairy voice keeps its weathered texture and uses connected phrasing for its reference recording.
 - Full Cast follows a named speech introduction into the next quoted paragraph and keeps first-person dialogue together across a short action by the speaker. When the source confirms that one speaker announces and restates the same result, that voice can carry the whole exchange.

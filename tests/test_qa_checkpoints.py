@@ -114,6 +114,13 @@ def test_name_corroboration_checks_exact_audio_and_retains_real_conflicts(case,m
         ('Robert came home.','Robert came home.','Robot came home.','Robert came later.','Robert came home.'),
         ('Robert asked us to bring it home.','Robert asked us to bring it home.','Robert asked us.','',''),
         ('Poiccart stopped.','Pwah-cart stopped.','Paw card stopped.','Pockart stopped.','Pockart stopped.'),
+        ('Anthea saw Anthea.','Anthea saw Anthea.','And Thea saw And Thea.','Anthea saw Anthea.','Anthea saw Anthea.'),
+        ('Falmouth told Ramon.','Falmouth told Ramon.','Fulmouth told Ramone.','Falmouth told Ramon.','Fulmouth told Ramon.'),
+        ('Robert called Ramon.','Robert called Ramon.','Robot called Raymond.','Robert called Ramon.','Robert called Ramon.'),
+        ('Will will see Ramon.','Will will see Ramon.','Will wheel see Ramone.','Will will see Ramon.','Will will see Ramon.'),
+        ('Robert went to Falmouth.','Robert went to Falmouth.','Robot went to Fulmouth.','Robert went to Falmouth.','Robert went to Falmouth.'),
+        ('Robert asked that Ramon would come early.','Robert asked that Ramon would come early.',
+         'Robot asked that Ramone would come.','Robert asked that Ramon would come early.','Robert asked that Ramon would come early.'),
     ]
     job = store.get(jid)
     template = job['plan']['utterances'][0]
@@ -127,7 +134,7 @@ def test_name_corroboration_checks_exact_audio_and_retains_real_conflicts(case,m
     job['document']['blocks'] = blocks
     job['plan']['utterances'] = units
     job['plan']['full_cast'] = {'roles':[{'id':f'character:{name}','label':name}
-        for name in ('Anthea','Falmouth','Ramon','Raymond','Robert','Poiccart')]}
+        for name in ('Anthea','Falmouth','Ramon','Raymond','Robert','Poiccart','Will')]}
     job['plan']['aliases'] = {'Poiccart':'Pwah-cart'}
     job['plan']['plan_sha256'] = key(job['plan'])
     job['voice'].update(reference_sha256='test reference',transcript='Neutral recording.')
@@ -144,9 +151,9 @@ def test_name_corroboration_checks_exact_audio_and_retains_real_conflicts(case,m
     monkeypatch.setattr(checks_setup,'configured',lambda store:{'model':'base'})
 
     report = qa(case,require_review=True,second_model=Path('small'))
-    assert report['flagged_passages']==5
+    assert report['flagged_passages']==9
     saved = loadjson(store.path(job)/'qa-r1.json')
-    valid,other,competing,single,missing,pronounced = saved['rows']
+    valid,other,competing,single,missing,pronounced,repeated,multi,changed,modal,corroborated,clipped = saved['rows']
     assert valid['raw_word_errors']==2 and valid['word_errors']==0
     assert valid['cast_name_resolution']['kind']=='corroborated_name_reading'
     assert saved['word_errors']==sum(row['word_errors'] for row in saved['rows'])
@@ -157,18 +164,27 @@ def test_name_corroboration_checks_exact_audio_and_retains_real_conflicts(case,m
     assert 'third_observation' not in competing['cast_name_dispute']
     assert 'cast_name_dispute' not in missing
     assert pronounced['cast_name_dispute']['printed']=='Poiccart'
+    assert repeated['flags']==[] and [site['printed'] for site in repeated['cast_name_resolution']['sites']]==['Anthea','Anthea']
+    assert multi['cast_name_dispute']['printed']=='Falmouth, Ramon' and multi['flags']
+    assert changed['cast_name_dispute']['different_cast_name'] and changed['flags']
+    assert 'third_observation' not in changed['cast_name_dispute']
+    assert 'cast_name_dispute' not in modal and modal['flags']
+    assert corroborated['flags']==[] and len(corroborated['cast_name_resolution']['sites'])==2
+    assert 'cast_name_dispute' not in clipped and clipped['flags']
     current = snapshot(store,store.get(jid))
     group, = [g for g in current['groups'] if g['reason']=='name']
-    assert {p['pattern'] for p in group['passages']}=={'Falmouth','Robert','Poiccart'}
+    assert {p['pattern'] for p in group['passages']}=={'Falmouth','Robert','Poiccart','Falmouth, Ramon'}
     read, = [p for p in group['passages'] if p['pattern']=='Poiccart']
     assert read['second_transcript']=='Pockart stopped.'
+    two_names, = [p for p in group['passages'] if p['pattern']=='Falmouth, Ramon']
+    assert two_names['listen_for']==['Falmouth','Ramon']
 
     def unavailable(*args):
         pytest.fail('Comparison-only recheck should use the existing receipts')
     monkeypatch.setattr(cast_name_qa,'observer_identity',unavailable)
     monkeypatch.setattr(cast_name_qa,'recognize',unavailable)
     after = qa(case,recheck=True)
-    assert after['flagged_passages']==5
+    assert after['flagged_passages']==9
     assert after['observation_checkpoints']['recognized_unique_takes']==0
     restored = loadjson(store.path(job)/'qa-r1.json')
     assert restored['rows']==saved['rows']
