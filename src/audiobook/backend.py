@@ -534,11 +534,23 @@ class Engine:
         fields.update(guidance_fields)
         if sampling:
             fields.update({name:str(value) for name,value in validated_sampling(sampling).items()})
-        files=None; fh=None
+        files = reference_sha256 = None
         if voice:
-            ref=Path(voice['reference'])
-            if filehash(ref)!=voice['reference_sha256']: raise Error('voice_changed','Saved voice reference changed.')
-            fh=ref.open('rb'); files={'ref_audio':('reference.wav',fh,'audio/wav')}; fields['ref_text']=voice['transcript']
+            from .cast import MAX_AUDIO_BYTES
+
+            ref = Path(voice['reference'])
+            try:
+                with ref.open('rb') as source:
+                    reference = source.read(MAX_AUDIO_BYTES + 1)
+            except FileNotFoundError as exc:
+                raise Error('voice_missing', f'Saved voice reference is missing at {ref}.',
+                            'Restore the saved reference or choose a replacement voice.') from exc
+            reference_sha256 = digest(reference)
+            if len(reference) > MAX_AUDIO_BYTES or reference_sha256 != voice['reference_sha256']:
+                raise Error('voice_changed', f'Saved voice reference changed at {ref}.',
+                            'Restore the saved reference or choose a replacement voice.')
+            files = {'ref_audio': ('reference.wav', reference, 'audio/wav')}
+            fields['ref_text'] = voice['transcript']
             if instruction:fields['instruction']=instruction
         else: fields['instruction']=instruction or 'A calm, clear English audiobook narrator.'
         data=bytearray()
@@ -591,7 +603,7 @@ class Engine:
                     receipt['frame_guidance'] = {**frame_guidance, 'generated_frames':frames,
                                                  'chunk_frames':FRAME_GUIDANCE_CAPABILITY['chunk_frames']}
                 request={'transport':'hoppou-http','endpoint':'/v1/audio/speech','fields':dict(fields),
-                         'reference_audio_sha256':voice['reference_sha256'] if voice else None,
+                         'reference_audio_sha256':reference_sha256,
                          'scope':'Exact logical request fields; encoding is checked independently, not a raw wire capture.'}
                 receipt['request']=request;receipt['request_sha256']=key(request)
                 receipt['completion']={'HTTP_stream_finished':True,'backend_generation_error_reported':False,'backend_log_from_byte':log_offset,'policy':'Reject newly logged pinned-server generation exceptions, including a clean HTTP EOF; content still requires unprompted verification.'}
@@ -599,8 +611,6 @@ class Engine:
                     receipt['completion']['verified_progress_ms'] = progress.verified_tenths*100
                 return data,receipt
         except httpx.TransportError as e: raise Error('truncated_stream','Breeze stream did not finish successfully.','Resume to retry this take.') from e
-        finally:
-            if fh: fh.close()
 
 def validate_pcm(data,text=''):
     if not data or len(data)%2: raise Error('invalid_pcm','PCM must have positive even byte length.')

@@ -1272,13 +1272,16 @@ def test_saved_041_plan_binds_its_original_directions_after_setup(tmp_path,monke
 def test_native_transport_forwards_clone_instruction_and_hashes_exact_fields(tmp_path):
     received=[]
     reference=tmp_path/'voice.wav'
-    reference.write_bytes(b'fixture waveform identity')
-    voice={'reference':str(reference),'reference_sha256':digest(reference.read_bytes()),'transcript':'Fixture.'}
+    original=b'fixture waveform identity'
+    reference.write_bytes(original)
+    voice={'reference':str(reference),'reference_sha256':digest(original),'transcript':'Fixture.'}
 
     class Client:
         @contextmanager
         def stream(self,method,endpoint,*,data,files):
-            received.append((dict(data),files['ref_audio'][1].read()))
+            if 'instruction' in data:
+                reference.write_bytes(b'reference changed before multipart serialization')
+            received.append((dict(data),files['ref_audio'][1]))
             yield self
         status_code=200
         headers={'x-sample-rate':str(RATE),'x-sample-format':'s16le'}
@@ -1292,10 +1295,17 @@ def test_native_transport_forwards_clone_instruction_and_hashes_exact_fields(tmp
     _,base=engine.speech('A short control.',voice)
     _,directed=engine.speech('A short control.',voice,instruction='Use a quiet voice.')
     assert 'instruction' not in received[0][0] and received[1][0]['instruction']=='Use a quiet voice.'
-    assert received[0][1]==received[1][1]==reference.read_bytes()
+    assert received[0][1]==received[1][1]==original
     assert received[0][0]['ref_text']==received[1][0]['ref_text']==voice['transcript']
     assert received[1][0]['cfg_scale']=='1' and directed['request_sha256']!=base['request_sha256']
     assert directed['request_sha256']==key(directed['request'])
+    assert directed['request']['reference_audio_sha256']==digest(received[1][1])
+    with pytest.raises(backend.Error,match='Saved voice reference changed'):
+        engine.speech('A short control.',voice)
+    reference.unlink()
+    with pytest.raises(backend.Error,match='Saved voice reference is missing'):
+        engine.speech('A short control.',voice)
+    assert len(received)==2
 
 
 class FakeEngine:
