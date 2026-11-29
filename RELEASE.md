@@ -1,5 +1,8 @@
 # hamr 0.4.9.dev90
 
+- Export verifies the M4B audio track's declared sample count and the actual decoded samples separately. It accounts for the bounded AAC end padding emitted by some FFmpeg versions.
+- A compatible 24 kHz mono PCM WAV imported with `--wash off` keeps its exact bytes, so existing takes using that approved voice reference can be reused.
+- Restore a printed pronunciation with `hamr repair JOB --pronounce 'SOURCE='`. Hamr reuses the exact earlier take when it still matches.
 - Print and ebook clocks such as “4:30 o’clock” and “4:40 p.m.” now read as times. The speech checker keeps the exact minute, seconds and AM/PM values when a transcript writes them as digits.
 - A passage retake keeps the saved reading, performance directions and cast bindings. A job created with older contextual rules can generate a new seed without upgrading its plan.
 - Hamr can retake a passage when two speech checkers locate the same missing ending, even if one reports a couple of stray words. Confirmed omissions get priority within the existing retry limit.

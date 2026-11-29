@@ -270,7 +270,9 @@ def test_default_mastering_restores_local_burst_across_stream_blocks(tmp_path):
     center = slice(RATE - 120, RATE + 120)
     assert np.sqrt(np.mean((finished[center] - original[center] / 32768) ** 2)) > .20
     assert companion['segments'][0]['end_sample'] == len(original) == len(finished)
-    assert verify_audio_decode(out / 'book.m4b', companion['samples'])['difference_from_timeline'] == 0
+    decoded = verify_audio_decode(out/'book.m4b',companion['samples'])
+    assert decoded['track_samples']==companion['samples']
+    assert decoded['samples'] in {decoded['track_samples'],(decoded['track_samples']+1023)//1024*1024}
     authored = {**unit, 'performance': {'event': {'kind': 'laugh'}}}
     assert mastering_bursts.plan([authored], [(path, 0)], [receipt]) == {}
 
