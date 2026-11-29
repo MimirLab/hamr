@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Full Cast recognizes reporting tags such as “indignantly demanded Billy.” It gives the quotation to the named speaker and keeps the reporting prose with the narrator.
 - Full Cast checks the saved actor binding before using a recording for speech verification or assembly. An ordinary resume restores a mismatched take and reuses the rest.
 - Job status counts saved audio that matches the current plan, including verified takes kept across a repair or reading-rules upgrade.
 - Hamr reads Project Gutenberg plain-text captions separately from the story. Empty illustration markers stay in the companion, and dialogue quoted in a caption is read by the narrator.

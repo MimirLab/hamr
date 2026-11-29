@@ -324,7 +324,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False,
                     comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False,
                     attached_speech_verbs=False, fronted_report=False, voice_origins=False,
-                    coordinated_voice_origins=False):
+                    coordinated_voice_origins=False, leading_reporting_manner=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -393,6 +393,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         cue = r'(?P<verb>demanded|intimated)'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{closing}')
                              for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
+    if leading_reporting_manner:
+        manner_verb = r'(?P<verb>said|asked|answered|replied|demanded|cried|exclaimed|whispered|murmured)'
+        manner_boundary = r'(?=[ \t]*(?:[,.;!?…:—–]|(?:from|through|over)\b|$))'
+        manner_inversion = re.compile(rf'\s*,?\s*(?P<manner>[a-z]+ly)[ \t]+'
+                                      rf'{manner_verb}[ \t]+{speaker}{manner_boundary}')
     if attached_speech_verbs:
         complete_tags.append(re.compile(
             rf'\s*,?\s*{speaker}\s+(?P<verb>admitted|hazarded|boomed){adverb}'
@@ -459,6 +464,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             if suffix_match is None and attached:
                 suffix_match = next((candidate for pattern in complete_tags
                                      if (candidate:=reporting_actor(pattern.match(suffix)))),None)
+                if (suffix_match is None and leading_reporting_manner
+                        and (candidate:=reporting_actor(manner_inversion.match(suffix)))
+                        and vocal_inversion(candidate['actor'])):
+                    suffix_match = candidate
                 if suffix_match is None and continued_turn_reports:
                     suffix_match = neuter.match(suffix)
                     if suffix_match is None and extended_neuter:
@@ -543,6 +552,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             actor = actor[:manner_cue.start()]
             last = first+len(actor)
         report_first = min(match.start('actor'),match.start('verb'))
+        if leading_reporting_manner and match.re is manner_inversion:
+            report_first = match.start('manner')
         report_last = max(last,match.end())
         kinship = kinship_reports and relation.fullmatch(actor)
         kinship_name = None
@@ -822,7 +833,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  attached_speech_verbs=identity_revision>=59,
                                  fronted_report=identity_revision>=62,
                                  voice_origins=identity_revision>=64,
-                                 coordinated_voice_origins=identity_revision>=65)
+                                 coordinated_voice_origins=identity_revision>=65,
+                                 leading_reporting_manner=identity_revision>=69)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):

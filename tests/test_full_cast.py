@@ -1517,6 +1517,31 @@ def test_demanded_speech_report_is_distinct_from_narrated_action(tag,owned):
             ('the saloon-keeper','“How much did the other mug get?”'),('Narrator',tag)]
 
 
+@pytest.mark.parametrize('tag,owner',[
+    ('indignantly demanded Billy through the grating of his cell.', 'Billy'),
+    ('quietly asked Ada from the window.', 'Ada'),
+    ('coldly replied Sir Philip.', 'Sir Philip'),
+    ('urgently demanded the money.', None),
+    ('suddenly demanded Billy’s badge.', None),
+])
+def test_leading_manner_in_an_inverted_report_preserves_speech_ownership(tag,owner):
+    quote = '“What do we pay rates and taxes for?”'
+    doc = Document('The cell','text','edition',[Block('line',f'{quote} {tag}',{})])
+    reading = plan(doc,{'full_cast':True})
+    fragment, = reading['full_cast']['quotation_fragments']
+    if owner is None:
+        assert fragment['speaker'] is None
+        return
+    assert fragment['basis']=='explicit_reporting_clause'
+    assert reading['utterances'][0]['cast']['label']==owner
+    assert reading['utterances'][0]['text']==quote
+    tags = reading['utterances'][1:]
+    assert tags and all(unit['cast']['speaker']=='narrator' for unit in tags)
+    assert ' '.join(unit['text'] for unit in tags)==tag
+    legacy = plan(doc,{'full_cast':True},rule_revision='faithful-126')
+    assert legacy['full_cast']['quotation_fragments'][0]['speaker'] is None
+
+
 def test_inverted_first_person_report_is_locked_before_model_attribution():
     from audiobook.cast_analysis import targets
     from audiobook.full_cast import Analysis
