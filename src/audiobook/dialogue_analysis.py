@@ -1558,10 +1558,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                   set(initial_roles)|replaced_roles,document.source_sha256,
                                   household_roles=identity_revision>=49,known_forms=identity_revision>=51)
     if identity_revision>=75:
-        from .dialogue_exchange import echoed_neuter_exchanges
+        from .dialogue_exchange import bodily_replies, echoed_neuter_exchanges
 
         basis = 'verified_cast_report' if identity_revision>=76 else 'cast_exchange'
-        for exchange,evidence in echoed_neuter_exchanges(scenes,reports,block_order):
+        exchanges = echoed_neuter_exchanges(scenes,reports,block_order)
+        if identity_revision>=80:
+            exchanges = chain(exchanges,bodily_replies(scenes,reports,roles,block_order))
+        for exchange,evidence in exchanges:
             for quote,owner in exchange:
                 fragment = quote['fragment']
                 report = reports.get(fragment['id'])
