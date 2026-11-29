@@ -7,6 +7,29 @@ import copy
 from .core import Block,key,Error
 
 
+def heading_group_passages(blocks, entries):
+    """Keep title parts out of prose while retaining authored navigation."""
+    groups = {}
+    for block in blocks:
+        loc = block.locator
+        if (member:=loc.get('heading_group')) and block.role in ('body','heading'):
+            groups.setdefault((loc['occurrence'],loc['path'],member['rank']),[]).append(block)
+    targets = {(item['path'],item['rank']) for item in entries if item['status']=='resolved'}
+    for group in groups.values():
+        primary = next((part for part in group if part.locator['heading_group']['part']=='heading'),None)
+        if primary is None:
+            continue
+        first = group.index(primary)
+        for index,part in enumerate(group):
+            part.role = 'heading'
+            part.evidence.append('Authored EPUB heading group')
+            loc = part.locator
+            rank = loc.get('dom_rank',loc.get('text_node_rank',-1))
+            if index<first and 'source_range' not in loc and (loc['path'],rank) not in targets:
+                part.chapter = primary.chapter
+                loc['chapter_id'] = primary.locator['chapter_id']
+
+
 def route(blocks,entries,soup):
     records=[];warnings=[]
     for index,entry in enumerate(entries):

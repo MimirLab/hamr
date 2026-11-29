@@ -66,6 +66,24 @@ def test_equal_adjacent_titles_remain_distinct_source_intervals():
     assert len({u['chapter_id'] for u in p['utterances']})==2
 
 
+def test_heading_group_titles_keep_one_chapter_and_leave_the_opening_prose_separate():
+    body = ('<section id="one"><hgroup><h2>I</h2><p epub:type="title">Thery’s Trade</p>'
+            '<p hidden="hidden">HIDDEN_TITLE</p></hgroup><p>Four men sat about a table.</p></section>'
+            '<section><hgroup><p>Part Two</p><h2 id="two">The Chase</h2></hgroup>'
+            '<p>They left the room.</p></section>')
+    nav = '<a href="c.xhtml#one">I: Thery’s Trade</a><a href="c.xhtml#two">II: The Chase</a>'
+    doc = epub(book({'c':body},['c'],nav))
+    for policy in ({},{'full_cast':{}}):
+        p = plan(doc,policy)
+        assert p['chapters']==['I: Thery’s Trade','II: The Chase']
+        assert [u['text'] for u in p['utterances']]==[
+            'I','Thery’s Trade','Four men sat about a table.','Part Two','The Chase','They left the room.']
+        assert len({u['chapter_id'] for u in p['utterances'][:3]})==1
+        assert len({u['chapter_id'] for u in p['utterances'][3:]})==1
+        assert all(p['utterances'][i]['performance_candidate']['recipe']=='heading' for i in (0,1,3,4))
+    assert next(b for b in doc.blocks if b.source=='HIDDEN_TITLE').role=='hidden'
+
+
 def test_nested_wrapper_text_and_lists_are_not_visited_twice():
     p=plan(epub(book({'c':'<div>BEFORE <p>MIDDLE.</p> AFTER.</div><ul><li>OUTER <ul><li>INNER.</li></ul> TAIL.</li></ul>'},['c'])))
     assert speech(p)=='BEFORE MIDDLE. AFTER. OUTER INNER. TAIL.'

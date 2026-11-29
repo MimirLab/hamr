@@ -14,7 +14,7 @@ from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 
-POLICY='bounded-english-composed-scale-typed-v63'
+POLICY='bounded-english-composed-scale-typed-v64'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -23,7 +23,8 @@ SPECIAL_NEGATIVES={"can't":'can',"won't":'will',"shan't":'shall'}
 HAVE_CONTRACTIONS = {word+"'ve":(word,'have') for word in
                      ('i','you','we','they','could','should','would','might','must')}
 SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored','harbouring':'harboring',
-                   'café':'cafe','cafés':'cafes','fulfilment':'fulfillment','fulfilments':'fulfillments',
+                   'café':'cafe','cafés':'cafes','cádiz':'cadiz',
+                   'fulfilment':'fulfillment','fulfilments':'fulfillments',
                    'colour':'color','colours':'colors','coloured':'colored','colouring':'coloring',
                    'dialogue':'dialog','dialogues':'dialogs',
                    'behaviour':'behavior','behaviours':'behaviors',

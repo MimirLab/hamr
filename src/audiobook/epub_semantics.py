@@ -12,6 +12,21 @@ KANA_NAMES=('HIRAGANA LETTER','KATAKANA LETTER')
 KANA_MARKS={'KATAKANA-HIRAGANA PROLONGED SOUND MARK','HIRAGANA ITERATION MARK','HIRAGANA VOICED ITERATION MARK',
             'KATAKANA ITERATION MARK','KATAKANA VOICED ITERATION MARK'}
 
+def heading_groups(body, ranks):
+    """Relate direct title paragraphs to their authored heading."""
+    result = {}
+    for group in body.find_all('hgroup'):
+        headings = group.find_all(['h1','h2','h3','h4','h5','h6'],recursive=False)
+        if len(headings)!=1:
+            continue
+        heading, = headings
+        rank = ranks[id(group)]
+        result[id(heading)] = {'rank':rank,'part':'heading'}
+        for paragraph in group.find_all('p',recursive=False):
+            result[id(paragraph)] = {'rank':rank,'part':'subtitle'}
+    return result
+
+
 def noteref(node):
     return getattr(node,'attrs',None) is not None and ('noteref' in str(node.get('epub:type','')) or node.get('role')=='doc-noteref')
 
