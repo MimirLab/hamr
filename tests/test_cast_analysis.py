@@ -11,6 +11,26 @@ from audiobook.intake import inspect_source
 from audiobook.planner import plan
 
 
+@pytest.mark.parametrize('register', ['low', 'mid', 'high'])
+def test_reference_direction_keeps_a_low_register_clear_of_a_pitch_lift(register):
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT
+
+    role = {'id':'character:actor','label':'Manfred'}
+    biography = {'claims':[],'sections':[]}
+    profile = {name:options[0] for name,options in cast_actor.OPTIONS.items()}
+    profile.update(pitch=register,accent=cast_actor.EDITORIAL_ACCENT,accent_authority='editorial',accent_claims=[],
+                   texture='dry fine edge',gesture='lift important stresses',habits=[])
+    projection,_ = cast_actor.project(role,biography)
+    ledger = {'revision':cast_actor.REVISION,'profiles':{role['id']:{
+        'input_sha256':key(projection),'design':profile}}}
+    old,new = (cast_actor.inspect(role,biography,ledger,source_voice_fit=CAST_SOURCE_VOICE_FIT[revision])
+               for revision in ('faithful-129','faithful-130'))
+    lift = cast_actor.GESTURES['lift important stresses']
+    assert old['profile']==new['profile']==profile and lift in old['reference_direction']
+    expected = old['reference_direction'].removesuffix(' '+lift) if register=='low' else old['reference_direction']
+    assert new['reference_direction']==expected
+
+
 @pytest.fixture
 def source(tmp_path):
     path = tmp_path/'beacon.txt'

@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- When a character calls for a low speaking register, Full Cast keeps pitch-raising emphasis out of the neutral voice reference.
 - New automatic cast references retain the exact Breeze instruction, generation settings and execution device alongside the audio and speech checks.
 - Full Cast resolves “the former” and “the latter” when the preceding prose identifies an ordered pair of speakers. Other such tags stay available to speaker analysis without creating a character named “the latter.”
 - Full Cast recognizes reporting tags such as “indignantly demanded Billy,” including when the tag wraps onto a second line in a native PDF. It gives the quotation to the named speaker and keeps the reporting prose with the narrator.

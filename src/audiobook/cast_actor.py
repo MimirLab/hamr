@@ -946,8 +946,14 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), so
     shape = projection.get('body',{}).get('name') if source_portrayal else None
     history = row.get('pronunciation_observation')
     witness = history[-1].get('source_witness') if isinstance(history,list) and history else None
+    reference = reference_direction(profile,shape,compile_direction(profile),guided=guided)
+    if (source_voice_fit>=14 and profile['pitch']=='low'
+            and profile.get('gesture')=='lift important stresses'):
+        # A pitch-lift cue in the conditioning reference can overrule the role's baseline.
+        reference['reference_direction'] = reference['reference_direction'].replace(
+            ' '+GESTURES['lift important stresses'],'',1)
     return {'status':'proposed','input_sha256':row['input_sha256'],'profile':profile,
-            **reference_direction(profile,shape,compile_direction(profile),guided=guided),
+            **reference,
             'scene_evidence':scene,
             **({'explicit_voice_properties':fixed} if fixed else {}),
             **({'narrator_presentation':projection['narrator_presentation']}
