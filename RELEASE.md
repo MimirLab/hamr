@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Full Cast speech review groups name differences when the verifier gets the surrounding title right, including a printed name shared by multiple cast roles. It still checks the complete spoken line and flags a different known cast name.
 - Plain-text Gutenberg editions read through paired italics around dates, names, and wrapped passages. The companion retains the original typography, and identifiers keep their underscores.
 - Speech review recognizes matching compact or dotted clock transcripts, named dates, and spacing inside edition revision IDs. A changed day, time, AM/PM, or revision still raises a flag.
 - Export verifies the M4B audio track's declared sample count and the actual decoded samples separately. It accounts for the bounded AAC end padding emitted by some FFmpeg versions.
