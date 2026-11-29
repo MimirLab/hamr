@@ -241,6 +241,37 @@ def test_gutenberg_illustration_caption_has_its_own_reading_and_preserves_print(
     assert '[Illustration:' in speech(plan(document,policy,rule_revision='faithful-125'))
 
 
+@pytest.mark.parametrize('policy',[{}, {'full_cast':True}])
+def test_gutenberg_plain_text_italics_preserve_words_and_literal_underscores(tmp_path,policy):
+    path = tmp_path/'edition.txt'
+    body = ('_Published October, 1905_\r\n\r\n'
+            '“Follow the _Old\r\nNorth Road_,” said Nora.\r\n\r\n'
+            '[Illustration: A _19th Century_ engraving.]\r\n\r\n'
+            'He read _Ti--aras_ aloud.\r\n\r\n'
+            'Keep `code _name_`, variable _count_, item_key, _123_, and _unmatched.\r\n\r\n')
+    source = ('The Project Gutenberg EBook of Example\r\nTitle: Example\r\n\r\n'
+              '*** START OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\r\n\r\n'
+              +body+'*** END OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\r\n')
+    path.write_bytes(source.encode())
+    document = inspect(path)
+    saved = document.json()
+    current = plan(document,policy)
+    decisions = {row['source']:row['spoken'] for row in current['decisions']}
+    for marker in ('Published October, 1905','Old\r\nNorth Road','19th Century','Ti--aras'):
+        spoken, = [value for original,value in decisions.items() if f'_{marker}_' in original]
+        assert spoken and '_' not in spoken
+    assert 'Old North Road' in speech(current)
+    for literal in ('_name_','_count_','item_key','_123_','_unmatched'):
+        assert literal in speech(current)
+    if policy.get('full_cast'):
+        assert any(row['cast']['label']=='Nora' and 'Old North Road' in row['text'] for row in current['utterances'])
+    assert all(source[item.locator['start']:item.locator['end']]==item.locator['exact'] for item in document.blocks)
+    assert document.json()==saved
+    assert '_Published October, 1905_' in speech(plan(document,policy,rule_revision='faithful-142'))
+    path.write_bytes(body.encode())
+    assert '_Published October, 1905_' in speech(plan(inspect(path),policy))
+
+
 def test_typed_readings_preserve_distinct_repeated_ranges_and_unknown_forms():
     text = 'Room 007 costs $12.50. Departure 08:05. Record 0.080 and 0.080. Use 1,234.500 mL at 20 °C. Dates 03/04 and v1.090 stay literal.'
     decision = plan(markdown(text.encode()))['decisions'][0]
