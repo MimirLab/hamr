@@ -595,9 +595,12 @@ class Analysis:
 
     @cached_property
     def named_bodies(self):
-        from .cast_descriptions import named_descriptions
+        from .cast_descriptions import linked_bodies, named_descriptions
 
-        return named_descriptions(self,bodies=True)
+        result = named_descriptions(self,bodies=True)
+        for role,clues in linked_bodies(self).items():
+            result.setdefault(role,[]).extend(clues)
+        return result
 
     @cached_property
     def source_presentations(self):

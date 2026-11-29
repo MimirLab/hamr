@@ -702,7 +702,7 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
 
     for row in descriptions:
         dimension = row['dimension']
-        if row['scope'] not in ('named_narration','portrayal_age'):
+        if row['scope'] not in ('named_narration','portrayal_age','narrated_descriptor'):
             continue
         if dimension=='register':
             add('pitch', row['value'], row)
@@ -734,6 +734,9 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
     embodiment = body['value'] if body else None
     properties = {name:value for name,value in BODY_PROFILES.get(embodiment,{}).items()
                   if name not in observations and name not in fixed}
+    if (embodiment=='sand-fairy' and 'gesture' in properties
+            and any(row['scope']=='narrated_descriptor' and row['value']==embodiment for row in descriptions)):
+        properties['gesture'] = 'connected sweep'
     profile = {**properties,**{name:item['value'] for name,item in fixed.items()}}
     placement = ' '.join(profile[name] for name in ('age','placement') if name in profile)
     voice = ' '.join(part for part in (placement,embodiment,'speaking voice') if part)

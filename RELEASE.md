@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Full Cast carries confirmed descriptions from the narrator into the resolved character’s dossier and voice design. A source-backed Sand-fairy voice keeps its weathered texture and uses connected phrasing for its reference recording.
 - Full Cast follows a named speech introduction into the next quoted paragraph and keeps first-person dialogue together across a short action by the speaker. When the source confirms that one speaker announces and restates the same result, that voice can carry the whole exchange.
 - Full Cast can keep the same voice across chapters when a named character is reminded of a specific agreement in the text. It uses the original exchange and corroborating narrator descriptions, including physically wrapped passages in native PDFs.
 - Full Cast checks a saved but unbound character reference against its current Breeze request before reusing it. If the saved direction, seed, script or guidance cannot be confirmed, Hamr regenerates that reference when the job resumes.

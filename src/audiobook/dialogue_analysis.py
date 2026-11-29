@@ -1385,14 +1385,22 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         {**{key:value for key,value in part.items() if key!='sha256'},
                          'visible_sha256':part['sha256']} for part in evidence]}
         if identity_revision>=74:
-            from .character_review import descriptor_glosses, merge_alias, narrated_descriptor_glosses
+            from .character_review import (confirmed_descriptor, descriptor_glosses, merge_alias,
+                                           narrated_descriptor_glosses)
 
-            glosses = descriptor_glosses(scenes,native_wraps=identity_revision>=77)
+            glosses = descriptor_glosses(scenes,native_wraps=identity_revision>=77,
+                                         lasting_descriptions=identity_revision>=79)
+
+            def record_descriptor(link, forms):
+                if descriptor:=confirmed_descriptor(glosses[2],forms):
+                    link['narrated_descriptor'] = descriptor
+                approved.append(link)
+
             for name,description,scope,evidence in narrated_descriptor_glosses(glosses,identity_reports,bindings):
                 if link:=merge_alias(bindings,roles,fixed,name,description,evidence,
                                      basis='narrated_descriptor_gloss',redirected=redirected,
                                      scope=scope,preferred_scope=scope,distinct=distinct):
-                    approved.append({**link,'scene':scope})
+                    record_descriptor({**link,'scene':scope},(name,description))
         if identity_revision>=77:
             from .dialogue_callbacks import recalled_agreements
 
@@ -1404,7 +1412,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                      basis='recalled_agreement',redirected=redirected,
                                      scope=later.scene,preferred_scope=earlier.scene,distinct=distinct,
                                      join_scopes=True):
-                    approved.append({**link,'scenes':[earlier.scene,later.scene]})
+                    record_descriptor({**link,'scenes':[earlier.scene,later.scene]},(earlier.form,later.form))
                     replaced = {retired}
                     local_role = bindings.get((earlier.form,later.scene))
                     if local_proof and local_role not in fixed:

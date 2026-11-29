@@ -73,6 +73,8 @@ GLOSS_UNCERTAINTY = re.compile(
     r"\b(?:whether|either|whichever|perhaps|maybe|possibly|unsure|uncertain|"
     r"wonder(?:ed|ing|s)?|guess(?:ed|ing|es)?|might|could be|not sure|rather than)\b",re.I)
 GLOSS_SENTENCE_BREAK = re.compile(r'[.!?;]+')
+TEMPORARY_GLOSS = re.compile(
+    r'\b(?:costume|disguis(?:e[ds]?|ing)|dream(?:s|ed|ing)?|pretend\w*|on stage)\b',re.I)
 
 
 def question(kind, pair, evidence, passages, **details):
@@ -107,13 +109,15 @@ def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, re
     return {'kind':'alias','role':a,'forms':forms,'evidence':evidence,**({'basis':basis} if basis else {})}
 
 
-def descriptor_glosses(scenes, *, native_wraps=False):
+def descriptor_glosses(scenes, *, native_wraps=False, lasting_descriptions=False):
     """Collect exact narrator glosses outside quoted or uncertain alternatives."""
     from .dialogue_visits import narrative
     from .pdf_layout import adjacent_native_lines
+    from .cast_embodiment import LIMITED_BODY
 
     glosses = defaultdict(dict)
     local = {}
+    lasting = defaultdict(dict)
     for _,text,quotes,locations in scenes:
         scope = quotes[0]['fragment']['scene']
         prose = narrative(text,quotes,0,len(text))
@@ -142,7 +146,24 @@ def descriptor_glosses(scenes, *, native_wraps=False):
             if names[0]!=names[1]:
                 glosses[names].setdefault(scope,parts)
                 local[scope] = text,quotes,prose
-    return glosses,local
+                context = before+' '+after
+                if (lasting_descriptions and not LIMITED_BODY.search(context)
+                        and not TEMPORARY_GLOSS.search(context)):
+                    category = match[0].split(maxsplit=1)[0].casefold() in ('a','an')
+                    if scope not in lasting[names] or category:
+                        lasting[names][scope] = (parts,category)
+    return glosses,local,lasting
+
+
+def confirmed_descriptor(glosses, forms):
+    """Distinguish an introduced category from a repeated title or codename."""
+    matches = [(labels[1],scenes) for labels,scenes in glosses.items()
+               if len(scenes)>=2 and set(labels)==set(forms)
+               and any(category for _,category in scenes.values())]
+    if len(matches)==1:
+        (label,scenes), = matches
+        return {'form':label.removeprefix('the '),'witnesses':[parts for parts,_ in scenes.values()]}
+    return None
 
 
 def descriptor_multiplicity(forms):
@@ -154,7 +175,7 @@ def narrated_descriptor_glosses(glosses, reports, bindings):
     """Use a repeated author gloss to link two scoped reports in the gloss's scene."""
     from .dialogue_titles import interaction
 
-    pairs,local = glosses
+    pairs,local,_ = glosses
     for (name,description), evidence in pairs.items():
         if len(evidence)<2:
             continue

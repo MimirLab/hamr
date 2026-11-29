@@ -46,6 +46,33 @@ GROUP_SUBJECT = re.compile(r'\s+(?:are|were|will|would|had|have|did|shall|should
 GROUP_START = re.compile(r'\s*(?:(?:and|but)\s+)?',re.I)
 
 
+def linked_bodies(analysis):
+    """Use the narrator's lasting descriptor only for the actor proven to own it."""
+    from .cast_embodiment import body_name
+
+    results = defaultdict(list)
+    for link in analysis.discovery['identity_links']:
+        if not (descriptor:=link.get('narrated_descriptor')):
+            continue
+        role = analysis.role_redirects.get(link['role'],link['role'])
+        body = body_name(descriptor['form'],analysis.source_voice_fit)
+        if not body or role not in analysis.roles:
+            continue
+        parts = [part for group in descriptor['witnesses'] for part in group]
+        if any(part['start']<row['end'] and row['start']<part['end']
+               for part in parts for row in analysis.manual.get(part['block'],())):
+            continue
+        sources = [source_part(analysis.blocks,part) for part in parts]
+        if not sources or None in sources:
+            continue
+        # The end of the gloss names the descriptor, including in a wrapped PDF.
+        primary = sources.pop()
+        article = 'an' if body[0] in 'aeiou' else 'a'
+        results[role].append({'scope':'narrated_descriptor','dimension':'body','value':body,
+                              'description':f'{article} {body}','source':primary,'related_sources':sources})
+    return results
+
+
 def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False, numerical_ages=False):
     """Collect exact subject and description spans for uniquely named speakers."""
     from .cast_embodiment import DESCRIPTION as BODY_DESCRIPTION, LIMITED_BODY, body_name

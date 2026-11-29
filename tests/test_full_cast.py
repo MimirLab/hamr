@@ -1948,6 +1948,52 @@ def test_narrated_gloss_merges_only_the_two_reports_in_its_scene(case):
         assert after[0]['speaker']!=after[2]['speaker']
 
 
+@pytest.mark.parametrize('case',['stable','titles_only','dream','costume','uncertain','speech_only'])
+def test_narrator_gloss_supplies_body_evidence_to_the_resolved_actor(case):
+    from audiobook import cast_claims, cast_evidence
+    from audiobook.full_cast import Analysis
+
+    line = {
+        'stable':'They remembered the Psammead, or Sand-fairy, that evening.',
+        'titles_only':'They remembered the Psammead, or Sand-fairy, that evening.',
+        'dream':'In a dream they remembered the Psammead, or Sand-fairy.',
+        'costume':'In that costume the Psammead, or Sand-fairy, stood very still.',
+        'uncertain':'They wondered whether to call the Psammead, or Sand-fairy.',
+        'speech_only':'“Did you see the Psammead, or Sand-fairy?” asked Ann.',
+    }[case]
+    introduction = 'They found the Psammead, or Sand-fairy.' if case=='titles_only' else 'They found a Psammead, or Sand-fairy.'
+    paragraphs = [introduction,
+                  '“I can help,” said the Psammead.',
+                  '“Take your time,” said Ann.',
+                  '“Bring it closer,” said the Sand-fairy.',
+                  '* * *',line,'“I remember too,” said Ann.']
+    doc = Document('The guardian','text','edition',[Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-140')['full_cast']
+    new = plan(doc,{'full_cast':{}})['full_cast']
+    assert [q['speaker'] for q in new['quotation_fragments']]==[q['speaker'] for q in old['quotation_fragments']]
+    role = new['quotation_fragments'][0]['speaker']
+    assert 'embodiment' not in old['dossiers'][role]['actor_proposal']
+    assert all('embodiment' not in row.get('actor_proposal',{})
+               for identifier,row in new['dossiers'].items() if identifier!=role)
+    analysis = Analysis(doc,{},source_voice_fit=16)
+    bodies = analysis.named_bodies.get(role,[])
+    if case!='stable':
+        assert not bodies and 'embodiment' not in new['dossiers'][role]['actor_proposal']
+        return
+    proof, = bodies
+    assert proof['value']=='sand-fairy'
+    assert {row['block'] for row in (proof['source'],*proof['related_sources'])}=={'0','5'}
+    role_packet, = [packet for packet in cast_evidence.packets(analysis,2048,role_evidence_revision=8)
+                    if packet['role']==role and packet['group']=='character']
+    dossier = {'claims':{},'evidence':{}}
+    cast_claims.named_portrayals(role_packet,dossier)
+    claim, = dossier['claims'].values()
+    assert claim['source_observation']=={'body':'sand-fairy'} and len(claim['support'])==2
+    proposal = new['dossiers'][role]['actor_proposal']
+    assert proposal['embodiment']['name']=='sand-fairy'
+    assert proposal['profile']=={'texture':'weathered grain','gesture':'connected sweep'}
+
+
 @pytest.mark.parametrize('case',['confirmed','same_title','different_caller','different_request',
                                 'refusal','different_paragraph','ambiguous','distinct','one_gloss','explicit',
                                 'pdf_wrap','pdf_report_column','pdf_gloss_column'])
