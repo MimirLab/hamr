@@ -7,6 +7,7 @@
 - Speech checks recognize the English spelling “Cadiz” for “Cádiz” in verifier transcripts. The book keeps the printed spelling.
 - Speech checks treat “I’ve” and “I have” as equivalent while still detecting a missing subject.
 - Full Cast can compare a second take when a low-register voice lands unusually high against comparable voices in the same book. It checks actual lines before replacing the reference.
+- The same audio check can catch a pronounced mismatch for a low, chest-centered adult masculine voice in a small cast or a single-character preview.
 - New automatic cast references retain the exact Breeze instruction, generation settings and execution device alongside the audio and speech checks.
 - Full Cast resolves “the former” and “the latter” when the preceding prose identifies an ordered pair of speakers. Other such tags stay available to speaker analysis without creating a character named “the latter.”
 - Full Cast recognizes reporting tags such as “indignantly demanded Billy,” including when the tag wraps onto a second line in a native PDF. It gives the quotation to the named speaker and keeps the reporting prose with the narrator.

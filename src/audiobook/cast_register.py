@@ -12,6 +12,12 @@ from .core import RATE, atomic, digest, fault, key, writejson
 from .speech_compare import comparison_tokens
 
 
+# A retry trigger for an explicitly low adult voice with too few peers. It is
+# deliberately above the highest unflagged comparable reference in the replay.
+SPARSE_TRIGGER_HZ = 190
+SPARSE_MIN_DROP = 2**(2/12)
+
+
 def pitch(pcm):
     """Estimate a median F0 from voiced PCM using a fixed-window difference function."""
     samples = np.frombuffer(pcm,dtype='<i2').astype(np.float64) / 32768
@@ -43,7 +49,7 @@ def pitch(pcm):
     return round(float(np.median(values)),1) if len(values)>=24 else None
 
 
-def dialogue(job, role):
+def dialogue(job, role, *, same_chapter=False):
     blocks = {block['id']:block['source'] for block in job['document']['blocks']}
     lines = []
     for unit in job['plan']['utterances']:
@@ -69,11 +75,13 @@ def dialogue(job, role):
         return []
     first, kind = lines[0]
     later = [(unit,end) for unit,end in lines[1:] if unit['chapter']!=first['chapter']]
+    if not later and same_chapter:
+        later = [(unit,end) for unit,end in lines[1:] if unit['text']!=first['text']]
     second = next((unit for unit,end in later if end!=kind),later[0][0] if later else None)
     return [first,second] if second else [first]
 
 
-def shortlist(job, records, eligible, recipes):
+def shortlist(job, records, eligible, recipes, *, sparse=False):
     from .cast_reference import SEEDS, read_take, saved_take
 
     groups = defaultdict(dict)
@@ -93,7 +101,7 @@ def shortlist(job, records, eligible, recipes):
             groups[(profile['placement'],proposal.get('reference_guidance',1))][role] = measured
     result = {}
     for values in groups.values():
-        if len(values)<9:
+        if len(values)<9 and not sparse:
             continue
         for role,measured in values.items():
             row = records[role]
@@ -101,12 +109,24 @@ def shortlist(job, records, eligible, recipes):
             if row.get('register_comparison') or row['take']['seed']!=SEEDS[0]+offset:
                 continue
             peers = [hz for peer,hz in values.items() if peer!=role]
-            q1,q3 = np.percentile(peers,[25,75])
-            width = 1.5*(q3-q1)
-            if measured<=q3+width or not (units:=dialogue(job,role)):
+            if len(peers)>=8:
+                q1,q3 = np.percentile(peers,[25,75])
+                width = 1.5*(q3-q1)
+                bounds = [round(float(q1-width),1),round(float(q3+width),1)]
+                basis = 'comparable_cast'
+                if measured<=q3+width:
+                    continue
+            else:
+                profile = eligible[role]['profile']
+                if (profile['placement']!='masculine' or profile.get('age')!='adult'
+                        or profile.get('resonance')!='chest-centered' or measured<SPARSE_TRIGGER_HZ):
+                    continue
+                basis = 'low_adult_reference'
+                bounds = [65,round(measured/SPARSE_MIN_DROP,1)]
+            if not (units:=dialogue(job,role,same_chapter=sparse)):
                 continue
             result[role] = {'baseline_hz':measured,'peer_count':len(peers),
-                            'peer_range_hz':[round(float(q1-width),1),round(float(q3+width),1)],
+                            'candidate_range_hz':bounds,'basis':basis,
                             'units':units}
     return result
 
@@ -139,11 +159,11 @@ def observe_dialogue(store, python, model, second_model, probes, expected):
 
 
 def qualify(store, job, records, eligible, cache, recipes, engine_factory, backend_groups, synthesize,
-            python, model, second_model, guard):
+            python, model, second_model, guard, *, sparse=False):
     from .cast_reference import (SCRIPT, SEEDS, candidate, owned_dir, read_take, reference_observations,
                                  require_request, verified_transcript)
 
-    flagged = shortlist(job,records,eligible,recipes)
+    flagged = shortlist(job,records,eligible,recipes,sparse=sparse)
     if not flagged:
         return
     taken, probes = {}, {}
@@ -165,7 +185,7 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
                 if path is None or take['wav_sha256'] in used:
                     continue
                 hz = pitch(read_take(path,take))
-                lower,upper = flagged[role]['peer_range_hz']
+                lower,upper = flagged[role]['candidate_range_hz']
                 if hz is None or not lower<=hz<=upper:
                     continue
                 taken[role] = take,path,hz
@@ -202,13 +222,16 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
             retry, base = checks['retry'],checks['baseline']
             complete = bool(retry and expected[role,unit['id']] in map(comparison_tokens,retry['heard']))
             comparable = bool(base and retry and base['pitch_hz'] and retry['pitch_hz'])
-            lower = bool(comparable and retry['pitch_hz']<base['pitch_hz'])
+            ratio = SPARSE_MIN_DROP if entry['basis']=='low_adult_reference' else 1
+            lower = bool(comparable and retry['pitch_hz']<base['pitch_hz']/ratio)
             spoken.append({'utterance':unit['id'],'source':unit['cast']['reading_parts'],'text':unit['text'],
                            'complete_retry_reading':complete,'lower_register':lower,**checks})
         replace = (alternate and verified_transcript(observe.get(role,[]))==(SCRIPT,'script')
                    and alternate[0]['wav_sha256'] not in used
                    and all(item['lower_register'] and item['complete_retry_reading'] for item in spoken))
         summary = {name:value for name,value in entry.items() if name!='units'}
+        if entry['basis']=='comparable_cast':
+            summary['peer_range_hz'] = entry['candidate_range_hz']
         summary.update(status='retry_selected' if replace else 'original_retained',
                        original_reference_sha256=original_sha,actual_lines=spoken)
         if alternate:

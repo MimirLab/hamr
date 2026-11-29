@@ -825,6 +825,12 @@ def dispatch(argv=None):
                                 print('  This older reference predates saved Breeze requests.')
                             else:
                                 print('  The saved Breeze request could not be verified for this reference.')
+                        if register:=role.get('reference_register_check'):
+                            if register['status']=='retry_selected':
+                                print(f'  Register check · Selected a checked retake at {register["retry_hz"]:g} Hz '
+                                      f'(original {register["baseline_hz"]:g} Hz).')
+                            else:
+                                print('  Register check · No checked retake met the selection criteria.')
                         if biography:=role.get('biography'):
                             if biography['sections']:
                                 print('  Character biography')

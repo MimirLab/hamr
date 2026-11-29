@@ -170,11 +170,12 @@ def test_actor_reference_rejects_a_different_transport_direction(tmp_path,monkey
 
 
 @pytest.mark.parametrize('complete',[True,False])
-def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypatch,complete):
+@pytest.mark.parametrize('peer_count',[0,8])
+def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypatch,capsys,complete,peer_count):
     from audiobook import cast_register
     from audiobook.core import RATE, digest
 
-    names = 'Alice Beth Claire Diane Emma Fiona Grace Helen Isla'.split()
+    names = 'Alice Beth Claire Diane Emma Fiona Grace Helen Isla'.split()[:peer_count+1]
     source = tmp_path/'scene.txt'
     source.write_text('\n\n'.join(f'{name} said, “The lamp is still burning.”' for name in names),encoding='utf-8')
     store = Store(tmp_path/'state')
@@ -184,7 +185,7 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypa
     for name,role in roles.items():
         job['plan']['full_cast']['dossiers'][role]['actor_proposal'] = {
             'status':'proposed','input_sha256':key(name),'reference_direction':name,
-            'profile':{'pitch':'low','placement':'feminine','gesture':'lift important stresses'},
+            'profile':{'pitch':'low','placement':'masculine','age':'adult','resonance':'chest-centered'},
         }
     job['backend'] = {'test':'Breeze'}
     store.save(job)
@@ -231,13 +232,20 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypa
         raise RuntimeError('stopped after saving the voice comparison')
 
     monkeypatch.setattr(cast_register,'fault',break_after_comparison)
+    if not peer_count:
+        original_plan_rule = job['plan']['rule_revision']
+        job['plan']['rule_revision'] = 'faithful-133'
+        cast_reference.prepare(store,job,'python','one','two',Engine)
+        assert len(calls)==1 and 'register_comparison' not in job['actor_references'][roles['Alice']]
+        job = store.get(jid)
+        assert job['plan']['rule_revision']==original_plan_rule
     with pytest.raises(RuntimeError,match='stopped after saving'):
         cast_reference.prepare(store,job,'python','one','two',Engine)
-    assert len(calls)==12
+    assert len(calls)==len(names)+3
     monkeypatch.setattr(cast_register,'fault',lambda _:None)
     recovered = store.get(jid)
     assert cast_reference.prepare(store,recovered,'python','one','two',Engine)
-    assert len(calls)==12
+    assert len(calls)==len(names)+3
     actors = recovered['actor_references']
     alice = actors[roles['Alice']]
     assert alice['take']['seed']==(43 if complete else 42)
@@ -245,7 +253,14 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypa
     proof, = alice['register_comparison']['actual_lines']
     assert proof['text']=='“The lamp is still burning.”'
     assert proof['lower_register'] and proof['complete_retry_reading']==complete
+    assert alice['register_comparison']['basis']==('comparable_cast' if peer_count else 'low_adult_reference')
     assert all('register_comparison' not in actors[role] for name,role in roles.items() if name!='Alice')
+    full_cast.bind(store,recovered)
+    store.save(recovered)
+    assert cli.main(['--home',str(store.root),'cast','dossier',jid,'--role','Alice','--json'])==0
+    report, = json.loads(capsys.readouterr().out)['roles']
+    assert report['reference_register_check']['status']==alice['register_comparison']['status']
+    assert report['reference_request']['seed']==str(alice['take']['seed'])
 
 
 def test_equal_printed_voice_directions_use_distinct_recoverable_seeds(tmp_path,monkeypatch):

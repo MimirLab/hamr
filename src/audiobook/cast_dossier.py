@@ -360,6 +360,12 @@ def inspect(job, name, preview):
         if actor and actor['status']=='verified':
             record = job.get('actor_references',{}).get(identifier,{})
             row['reference_request'] = request_report(record,actor.get('reference_sha256'))
+            comparison = record.get('register_comparison',{})
+            if (comparison and record.get('take',{}).get('wav_sha256')==actor.get('reference_sha256')):
+                row['reference_register_check'] = {
+                    field:comparison[field] for field in
+                    ('status','basis','baseline_hz','retry_hz','peer_count') if field in comparison
+                }
         if stats:
             row['examples'] = [current_example(example) for example in stats.get('examples',())]
             row['nearby_roles'] = [{**relation,'label':names[relation['role']],

@@ -3,7 +3,7 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=133
+RULE_NUMBER=134
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -25,6 +25,7 @@ PLAIN_EMPHASIS_RULES=rules_since(62)
 CAPTION_READING_RULES=rules_since(82)
 PUBLISHER_CAPTION_RULES=rules_since(126)
 CORROBORATED_CHARACTER_RULES=rules_since(112)
+SPARSE_REGISTER_SCREEN_RULES=rules_since(134)
 VIEWPOINT_HEADING_RULES=rules_since(117)
 CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49','faithful-50','faithful-51',*SHARED_SPEECH_RULES)
 TASK_LABEL_RULES=('faithful-28','faithful-29','faithful-30','faithful-31','faithful-32',*CONTINUITY_RULES)

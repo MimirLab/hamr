@@ -425,13 +425,14 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
              'attempts':history[role]}
         writejson(cache[role]/'verified.json',row)
         records[role]=row
-    from .planner import CAST_SOURCE_VOICE_FIT
+    from .planner import CAST_SOURCE_VOICE_FIT, SPARSE_REGISTER_SCREEN_RULES
 
-    if CAST_SOURCE_VOICE_FIT.get(job['plan']['rule_revision'],0)>=15:
+    rules = job['plan']['rule_revision']
+    if CAST_SOURCE_VOICE_FIT.get(rules,0)>=15:
         from . import cast_register
 
         cast_register.qualify(store,job,records,eligible,cache,recipes,engine_factory,backend_groups,synthesize,
-                              python,model,second_model,guard)
+                              python,model,second_model,guard,sparse=rules in SPARSE_REGISTER_SCREEN_RULES)
     return True
 
 
