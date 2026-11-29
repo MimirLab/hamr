@@ -60,7 +60,7 @@ def pronunciation_forms(job, role_names):
             forms[tuple(tokens)].append((name,name,roles))
             if len(tokens)==1:
                 forms[(tokens[0]+"'s",)].append((name+"'s",name+"'s",roles))
-    for source,spoken in job.get('aliases',{}).items():
+    for source,spoken in job['plan'].get('aliases',{}).items():
         name = source.casefold().replace('’',"'")
         roles = role_names.get(name.removesuffix("'s"),())
         if len(roles)==1 and (tokens:=comparison_tokens(spoken)):

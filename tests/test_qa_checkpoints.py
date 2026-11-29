@@ -128,8 +128,8 @@ def test_name_corroboration_checks_exact_audio_and_retains_real_conflicts(case,m
     job['plan']['utterances'] = units
     job['plan']['full_cast'] = {'roles':[{'id':f'character:{name}','label':name}
         for name in ('Anthea','Falmouth','Ramon','Raymond','Robert','Poiccart')]}
+    job['plan']['aliases'] = {'Poiccart':'Pwah-cart'}
     job['plan']['plan_sha256'] = key(job['plan'])
-    job['aliases'] = {'Poiccart':'Pwah-cart'}
     job['voice'].update(reference_sha256='test reference',transcript='Neutral recording.')
     store.save(job)
     add_clips()
