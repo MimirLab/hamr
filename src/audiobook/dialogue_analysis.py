@@ -324,7 +324,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False,
                     comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False,
                     attached_speech_verbs=False, fronted_report=False, voice_origins=False,
-                    coordinated_voice_origins=False, leading_reporting_manner=False):
+                    coordinated_voice_origins=False, leading_reporting_manner=False,
+                    wrapped_leading_manner=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -448,6 +449,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 prefix_match = candidate
         suffix_match = after.match(suffix) or inverted.match(suffix)
         voice_source = False
+        wrapped_manner = False
         if reporting_cues:
             quote_words = text[quote.start+1:quote.end-1].rstrip()
             attached = re.search(r'\w',quote_words) and (
@@ -464,10 +466,17 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             if suffix_match is None and attached:
                 suffix_match = next((candidate for pattern in complete_tags
                                      if (candidate:=reporting_actor(pattern.match(suffix)))),None)
-                if (suffix_match is None and leading_reporting_manner
-                        and (candidate:=reporting_actor(manner_inversion.match(suffix)))
-                        and vocal_inversion(candidate['actor'])):
-                    suffix_match = candidate
+                if suffix_match is None and leading_reporting_manner:
+                    manner_suffix = suffix
+                    seam = quote.end+len(suffix)
+                    if wrapped_leading_manner and seam in native_report_wraps and seam<following:
+                        # Preserve source offsets across a verified native line wrap.
+                        manner_suffix += '  '+text[seam+2:following].split('\n\n',1)[0]
+                    if ((candidate:=reporting_actor(manner_inversion.match(manner_suffix)))
+                            and vocal_inversion(candidate['actor'])):
+                        suffix_match = candidate
+                        wrapped_manner = candidate.end()>len(suffix)
+                        suffix = manner_suffix
                 if suffix_match is None and continued_turn_reports:
                     suffix_match = neuter.match(suffix)
                     if suffix_match is None and extended_neuter:
@@ -557,7 +566,6 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         report_last = max(last,match.end())
         kinship = kinship_reports and relation.fullmatch(actor)
         kinship_name = None
-        wrapped_manner = False
         if suffix_match:
             if (named_relatives and kinship and match.start('verb')<first and last==report_last
                     and (named:=appositive_name.match(suffix,last)) and person_name(named['name'])):
@@ -580,7 +588,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                         separators = [match.start() for match in PARAGRAPH_SEPARATOR.finditer(text,start,following)]
                         if all(boundary in native_report_wraps for boundary in separators):
                             attachment = manner_attachment
-                            wrapped_manner = bool(separators)
+                            wrapped_manner = wrapped_manner or bool(separators)
             if attachment:
                 report_last += len(attachment[0].rstrip())
             else:
@@ -834,7 +842,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  fronted_report=identity_revision>=62,
                                  voice_origins=identity_revision>=64,
                                  coordinated_voice_origins=identity_revision>=65,
-                                 leading_reporting_manner=identity_revision>=69)
+                                 leading_reporting_manner=identity_revision>=69,
+                                 wrapped_leading_manner=identity_revision>=70)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):

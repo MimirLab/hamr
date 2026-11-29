@@ -1542,6 +1542,40 @@ def test_leading_manner_in_an_inverted_report_preserves_speech_ownership(tag,own
     assert legacy['full_cast']['quotation_fragments'][0]['speaker'] is None
 
 
+@pytest.mark.parametrize('x,y,tail,owned',[
+    (40,701,'demanded Billy through the grating of his cell.',True),
+    (65,701,'demanded Billy through the grating of his cell.',False),
+    (40,685,'demanded Billy through the grating of his cell.',False),
+    (40,701,'demanded the money before sunset.',False),
+])
+def test_leading_reporting_manner_respects_native_pdf_line_geometry(tmp_path,x,y,tail,owned):
+    from reportlab.pdfgen.canvas import Canvas
+
+    source = tmp_path/'Cell.pdf'
+    pdf = Canvas(str(source),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    sentence = '“What do we pay rates and taxes for?”'
+    pdf.drawString(40,720,f'{sentence} indignantly')
+    pdf.drawString(x,y,tail)
+    pdf.save()
+    document = inspect_source(source)
+    before = plan(document,{'full_cast':True},rule_revision='faithful-127')
+    after = plan(document,{'full_cast':True})
+    old, = before['full_cast']['quotation_fragments']
+    quote, = after['full_cast']['quotation_fragments']
+    assert old['speaker'] is None
+    assert quote['parts']==old['parts']
+    assert ' '.join(u['text'] for u in after['utterances'])==' '.join(u['text'] for u in before['utterances'])
+    if owned:
+        speech,*reports = after['utterances']
+        assert speech['text']==sentence and speech['cast']['label']=='Billy'
+        assert quote['basis']=='explicit_reporting_clause'
+        assert all(u['cast']['speaker']=='narrator' for u in reports)
+        assert ' '.join(u['text'] for u in reports)=='indignantly '+tail
+    else:
+        assert quote['speaker'] is None
+
+
 def test_inverted_first_person_report_is_locked_before_model_attribution():
     from audiobook.cast_analysis import targets
     from audiobook.full_cast import Analysis
