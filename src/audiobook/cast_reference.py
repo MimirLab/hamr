@@ -110,6 +110,23 @@ def actor_report(record):
     return {'status':'palette_fallback','reason':record['reason']}
 
 
+def request_report(record, reference_sha256):
+    take = record.get('take',{})
+    if not isinstance(take,dict) or not reference_sha256 or take.get('wav_sha256')!=reference_sha256:
+        return {'status':'unavailable'}
+    if 'request' not in take and 'request_sha256' not in take:
+        return {'status':'not_recorded'}
+    request = take.get('request')
+    if not isinstance(request,dict) or key(request)!=take.get('request_sha256'):
+        return {'status':'unavailable'}
+    fields = request.get('fields')
+    if not isinstance(fields,dict) or not isinstance(fields.get('instruction'),str):
+        return {'status':'unavailable'}
+    return {'status':'recorded','instruction':fields['instruction'],
+            'seed':fields.get('seed'),'guidance':fields.get('cfg_scale'),
+            'device':take.get('actual_device'),'request_sha256':take['request_sha256']}
+
+
 def owned_dir(path):
     if path.is_symlink() or path.is_junction() or path.exists() and not path.is_dir():
         raise Error('unsafe_path','An actor reference must have an owned job directory.')

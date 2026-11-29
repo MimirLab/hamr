@@ -126,6 +126,23 @@ def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeyp
         unit=next(unit for unit in resumed['plan']['utterances'] if unit['cast']['speaker']==role)
         assert full_cast.effective_voice(resumed,unit)==voice
     assert not cast_reference.pending(resumed)
+    mira = resumed['actor_references'][roles['Mira']]['take']
+    jon = resumed['actor_references'][roles['Jon']]['take']
+    jon.pop('request')
+    jon.pop('request_sha256')
+    store.save(resumed)
+    dossier = ['--home',str(store.root),'cast','dossier',resumed['id'],'--role']
+    assert cli.main([*dossier,'Mira','--json'])==0
+    record, = json.loads(capsys.readouterr().out)['roles']
+    assert record['reference_request']=={'status':'recorded','instruction':'An expressive, natural delivery for Mira.',
+        'seed':'42','guidance':'1','device':'test','request_sha256':mira['request_sha256']}
+    assert cli.main([*dossier,'Jon'])==0
+    assert 'This older reference predates saved Breeze requests.' in capsys.readouterr().out
+    mira['request']['fields']['instruction'] = 'A different voice entirely.'
+    store.save(resumed)
+    assert cli.main([*dossier,'Mira','--json'])==0
+    record, = json.loads(capsys.readouterr().out)['roles']
+    assert record['reference_request']=={'status':'unavailable'}
 
 
 def test_actor_reference_rejects_a_different_transport_direction(tmp_path,monkeypatch):

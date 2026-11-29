@@ -318,6 +318,7 @@ def suggested_brief(role, evidence, names):
 
 
 def inspect(job, name, preview):
+    from .cast_reference import request_report
     from .core import Block
 
     cast = job['plan']['full_cast']
@@ -356,6 +357,9 @@ def inspect(job, name, preview):
         actor = cast.get('actor_bindings',{}).get(identifier)
         row = {**role,**stats,'voice':voice,'suggested_brief':suggested_brief(identifier,stats,names),
                **({'actor_binding':actor} if actor else {})}
+        if actor and actor['status']=='verified':
+            record = job.get('actor_references',{}).get(identifier,{})
+            row['reference_request'] = request_report(record,actor.get('reference_sha256'))
         if stats:
             row['examples'] = [current_example(example) for example in stats.get('examples',())]
             row['nearby_roles'] = [{**relation,'label':names[relation['role']],

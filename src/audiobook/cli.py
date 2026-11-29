@@ -817,6 +817,14 @@ def dispatch(argv=None):
                                 print(f'  Proposed actor direction\n  {direction}')
                             else:
                                 print(f'  Actor direction · {proposal["status"].replace("_"," ")}')
+                        if request:=role.get('reference_request'):
+                            if request['status']=='recorded':
+                                print(f'  Recorded Breeze instruction\n  {request["instruction"]}')
+                                print(f'  {request["device"]} · Seed {request["seed"]} · Guidance {request["guidance"]}')
+                            elif request['status']=='not_recorded':
+                                print('  This older reference predates saved Breeze requests.')
+                            else:
+                                print('  The saved Breeze request could not be verified for this reference.')
                         if biography:=role.get('biography'):
                             if biography['sections']:
                                 print('  Character biography')
