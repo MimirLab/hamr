@@ -1887,10 +1887,18 @@ def test_echoed_neuter_exchange_keeps_both_reported_replies(case):
     labels = {r['id']:r['label'] for r in after['full_cast']['roles']}
     assert [labels[q['speaker']] for q in changed]==[
         'Ada','the lantern','the lantern','Ada','the lantern','the lantern']
-    assert all(q['basis']=='cast_exchange' for q in changed)
+    assert all(q['basis']=='verified_cast_report' for q in changed)
     for part in changed[0]['attribution_witness']['parts']:
         assert part['visible_sha256']==digest(rows[int(part['block'])][part['start']:part['end']].encode())
     assert all(u['cast']['speaker']=='narrator' for u in after['utterances'] if 'it said.' in u['text'])
+    from audiobook.cast_evidence import scan
+    from audiobook.full_cast import Analysis
+
+    packets,_ = scan(Analysis(doc,{}),verify_ownership=True)
+    for quote in changed:
+        part, = quote['parts']
+        assert any(priority==3 and window['source']['block']==part['block']
+                   for window,priority in packets[quote['speaker']].values())
 
 
 @pytest.mark.parametrize('case',['confirmed','one_gloss','in_dialogue','distinct','another','either','explicit'])

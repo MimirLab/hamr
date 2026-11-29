@@ -1466,13 +1466,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity_revision>=75:
         from .dialogue_exchange import echoed_neuter_exchanges
 
+        basis = 'verified_cast_report' if identity_revision>=76 else 'cast_exchange'
         for exchange,evidence in echoed_neuter_exchanges(scenes,reports,block_order):
             for quote,owner in exchange:
                 fragment = quote['fragment']
                 report = reports.get(fragment['id'])
                 if fragment['speaker'] is not None:
                     remove_owned_span(fragment,report)
-                attribute(fragment,owner,'cast_exchange',report)
+                attribute(fragment,owner,basis,report)
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':evidence}
     narrated_action_groups = {}
