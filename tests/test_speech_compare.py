@@ -391,6 +391,9 @@ def test_common_english_spelling_variants_preserve_changed_words():
     assert c('The gipsy walked over to the gipsies.') == c('The gypsy walked over to the gypsies.')
     assert c('Bring two syphons to-day.') != c('Bring three siphons today.')
     assert c('Do not bring the syphon to-day.') != c('Do bring the siphon today.')
+    assert c('I heard you, señor.') == c('I heard you, senor.')
+    assert c('I heard you, señor.') != c('I heard you, senior.')
+    assert c('El año de la guerra.') != c('El ano de la guerra.')
 
 
 def test_equivalent_name_spellings_preserve_adjacent_words_and_changed_sounds():
