@@ -13,8 +13,9 @@ from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
+from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v66'
+POLICY='bounded-english-composed-scale-typed-v67'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -70,6 +71,10 @@ GLUED_DOLLAR=re.compile(rf'(?<=[^\W\d_])\$[ \t]*{PRINTED_AMOUNT}(?!\w|[.,][0-9]|
 DOLLAR_BEFORE_YEN=re.compile(rf'(?<![\w$£€¥])\$[ \t]*({PRINTED_AMOUNT})(?=[ \t]+yen\b)',re.I)
 ELAPSED_PAIR=re.compile(r'(\belapsed?[ \t]+time[ \t]*[:,]?[ \t]+)([0-9]{1,3})[.:]([0-5][0-9])(?!\w|[.:][0-9])',re.I)
 ISBN=re.compile(r'\bisbn(?:-1[03])?[\s:]+((?:[0-9][ -]?){9,12}[0-9x])(?!\w|[ -][0-9])',re.I)
+REVISION_VALUE=r'(?=[0-9a-f]{0,39}[0-9])(?=[0-9a-f]{0,39}[a-f])[0-9a-f]{7,40}(?![\w-])'
+REVISION_ID=re.compile(rf'\brevision[ \t]+({REVISION_VALUE})',re.I)
+COMPARISON_LEX=re.compile(rf'(?P<revision>(?<=\brevision ){REVISION_VALUE})|{LEX.pattern}')
+EBOOK=re.compile(r'\be[-‐‑]book\b',re.I)
 AMENDMENT_LABEL=re.compile(r'([\[(](?i:amendment)[ \t]+)([IVXLCDM]{1,15})(?=[ \t]*(?:[\])]|[-–—][ \t]+))')
 YEAR_TEXT=re.compile(r'(?<!\w)(?:1[1-9]|20)\d{2}s?(?!\w)',re.I)
 YEAR_PREFIX='|'.join(SMALL[11:20]+['twenty'])
@@ -334,6 +339,14 @@ def code_pair_observation(expected,observed):
     return observed
 
 
+def revision_id_observation(expected, observed):
+    for spelling in dict.fromkeys(REVISION_ID.findall(expected)):
+        runs = re.findall(r'[0-9]+|[a-f]+',spelling,re.I)
+        printed = r'(\brevision[ \t]+)' + r'[ \t]*'.join(runs) + r'(?![\w-])'
+        observed = re.sub(printed,lambda match:match[1]+spelling,observed,flags=re.I)
+    return observed
+
+
 REFERENCE_LABELS = r'lines|pages|paragraphs|verses|chapters'
 RANGE_WORDS = '|'.join((*SMALL, *filter(None,TENS), 'hundred', 'thousand'))
 RANGE_CONNECTIVE = r'(?:(?<=hundred)|(?<=thousand)) and '
@@ -342,7 +355,9 @@ REFERENCE_RANGE = re.compile(
     rf'\b(?P<label>{REFERENCE_LABELS})[ \t]+(?P<start>{RANGE_ENDPOINT})'
     rf'(?P<join>[ \t]*[-–—][ \t]*|[ \t]+(?:to|through)[ \t]+)(?P<end>{RANGE_ENDPOINT})'
     r'(?!\w|[.,:/][0-9]|[ \t]*[-–—][ \t]*[0-9])', re.I)
-WRITTEN_CLOCK = re.compile(r'(?<![\w.:/+−-])([01]?[0-9]|2[0-3]):([0-5][0-9])(?!\w|[.:/][0-9])')
+WRITTEN_CLOCK = re.compile(
+    rf'(?<![\w.:/+−-])(?<![0-9],)([01]?[0-9]|2[0-3])([.:]?)([0-5][0-9])'
+    rf'(?:{CLOCK_SPACE}*([AP])\.?{CLOCK_SPACE}*M)?(?!\w|[.:/][0-9])',re.I)
 
 
 def reference_range_observation(expected, observed):
@@ -375,15 +390,26 @@ def reference_range_observation(expected, observed):
 
 
 def contextual_clock_observation(expected, observed):
-    from .typed_readings import CLOCK_DESIGNATOR, clock_words
+    def context(text, start, end):
+        before = comparison_tokens(text[max(0,start-90):start])
+        after = comparison_tokens(text[end:end+90])
+        return (before[-1] if before else '',after[0] if after else '')
 
     def matching_time(match):
-        spoken = clock_words(*match.groups(),has_designator=bool(CLOCK_DESIGNATOR.match(observed,match.end())))
-        pattern = r'\b' + r'[ \-]+'.join(map(re.escape,spoken.split())).replace('’',"[’']") + r'\b'
-        context = word_context(observed,*match.span())
-        if not any(context):
+        hour,separator,minute,period = match.groups()
+        designator = bool(CLOCK_DESIGNATOR.match(observed,match.end()))
+        if ((period and not 1<=int(hour)<=12) or (not period and not separator)
+                or (separator=='.' and not (period or designator))):
             return match[0]
-        if any(word_context(expected,*site.span()) == context for site in re.finditer(pattern,expected,re.I)):
+        spoken = clock_words(hour,minute,has_designator=designator)
+        if period:
+            spoken += f' {period.upper()} M'
+        pattern = r'\b' + r'[ \-]+'.join(map(re.escape,spoken.split())).replace('’',"[’']") + r'\b'
+        sites = list(re.finditer(pattern,expected,re.I))
+        if not sites:
+            return match[0]
+        neighbors = context(observed,*match.span())
+        if (period or any(neighbors)) and any(context(expected,*site.span())==neighbors for site in sites):
             return spoken
         return match[0]
 
@@ -402,6 +428,7 @@ def notation_observation(expected, observed, *, name_roles=None):
     observed=apostrophe_s_observation(expected,observed)
     observed=keyboard_observation(expected,observed,word_context)
     observed=code_pair_observation(expected,observed)
+    observed=revision_id_observation(expected,observed)
     observed=reference_range_observation(expected,observed)
     observed=contextual_clock_observation(expected,observed)
     families = {match[1]+match[2].lower() for match in SHA_LABEL.finditer(expected)}
@@ -601,7 +628,7 @@ def calendar_date(tokens,start):
     if not year or not year[0].isdigit():
         return None
     value,end=year
-    if 11<=int(value)<=20 and tokens[index] in SMALL_VALUES:
+    if 11<=int(value)<=20 and (tokens[index] in SMALL_VALUES or tokens[index]=='twenty'):
         tail=end+1 if tokens[end:end+1]==['oh'] else end
         remainder=cardinal(tokens,tail)
         if remainder and remainder[0].isdigit() and int(remainder[0])<100:
@@ -664,6 +691,7 @@ def comparison_tokens(text):
 
     text=LEGACY_POSSESSIVE.sub("'",text)
     text=AMENDMENT_LABEL.sub(amendment,text)
+    text=EBOOK.sub('ebook',text)
     text=comparison_text(LITERAL_DIGIT_RUN.sub(literal_digit_run,isbn_notation(text)))
     text,_,_=expand(text)
     text=SECONDS_MERIDIEM.sub(lambda match:match[1]+match[2]+'M',text)
@@ -673,7 +701,7 @@ def comparison_tokens(text):
     text=PENCE_COMPOUND.sub(r'\1 pence',text)
     text=text.lower().replace('’',"'").replace('±',' plus or minus ')
     ts=[];end=0
-    for match in LEX.finditer(text):
+    for match in COMPARISON_LEX.finditer(text):
         # Ignore punctuation in the final comparison but keep it as a barrier
         # while parsing a number phrase. A list is not one large quantity.
         gap=text[end:match.start()];token=match[0]
@@ -681,7 +709,8 @@ def comparison_tokens(text):
         # a slash, dash or operator between them is not multiplication syntax.
         if re.search(r'[.!?;:,]',gap) or (ts and ts[-1]=='thousand' and token=='million' and gap.strip()):ts.append('|number-boundary|')
         end=match.end()
-        if token.endswith('fold') and token[:-4] in (*SMALL_VALUES,*TENS_VALUES,'hundred',*SCALES):ts.extend((token[:-4],'fold'))
+        if match['revision']:ts.append('#revision:'+token)
+        elif token.endswith('fold') and token[:-4] in (*SMALL_VALUES,*TENS_VALUES,'hundred',*SCALES):ts.extend((token[:-4],'fold'))
         else:ts.append(token)
     out=[];i=0
     while i<len(ts):

@@ -213,6 +213,42 @@ def test_calendar_ordinals_do_not_create_time_units():
     assert 'math_or_unit' in critical('Wait one second.','Wait one minute.')
 
 
+def test_edition_clock_formatting_keeps_the_year_time_and_revision_exact():
+    from audiobook.pipeline import corroborated, critical
+    from audiobook.speech_compare import notation_observation
+
+    expected = ('The ebook appeared on March seventeenth, twenty twenty five, '
+                'eight oh nine P M and used revision 73ab021.')
+    for clock in ('809 p.m.', '8.09pm', '8:09 P.M.'):
+        heard = f'The e-book appeared on March 17, 2025, {clock} and used revision 73AB 021.'
+        assert c(notation_observation(expected,heard)) == c(expected)
+        assert not critical(expected,heard)
+        for old,new in (('2025','2026'),('17','18'),('73AB 021','73AC021'),
+                        ('73AB 021','73AB020'),('73AB 021','73AB021 7')):
+            assert 'quantity' in critical(expected,heard.replace(old,new))
+    assert 'math_or_unit' in critical(expected,heard.replace('P.M.','A.M.'))
+    assert 'math_or_unit' in critical(expected,heard.replace(' P.M.',''))
+    assert 'quantity' in corroborated(expected,heard.replace('8:09','8:10'),
+                                      heard.replace('8:09','8:10').replace('e-book','ebook'))
+    assert c('The report uses an E book.') != c('The report uses an ebook.')
+
+
+def test_dotted_clock_needs_a_clock_cue_and_the_planned_reading():
+    from audiobook.pipeline import critical
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'At about twelve thirty o’clock the coach arrived.'
+    heard = "At about 12.30 o'clock the coach arrived."
+    assert c(notation_observation(expected,heard)) == c(expected)
+    assert 'quantity' in critical(expected,heard.replace('12.30','12.31'))
+    assert 'quantity' in critical(expected,heard.replace(" o'clock",''))
+    assert 'quantity' in critical('At about twelve colon three zero o’clock the coach arrived.',heard)
+    for literal in ('809', '8.09', '1,809 p.m.', '18.09 p.m.', '8.09.01 p.m.'):
+        observed = f'The reading was {literal} then.'
+        assert notation_observation('The reading was eight oh nine P M then.',observed) == observed
+    assert c('The number was 73ab021.') != c('The number was 73AB 021.')
+
+
 def test_clock_seconds_need_exact_fields_and_time_context():
     from audiobook.pipeline import critical
 
