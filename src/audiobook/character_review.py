@@ -45,6 +45,16 @@ REPORTING_EPITHET = re.compile(
     r'martyred|motionless|obstinate|persevering|scandali[sz]ed|sleepy|staring|'
     r'surprised|unsympathetic|vindictive|wary|worried)\s+'
     rf'(?P<name>{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}})')
+FULL_NAME = re.compile(
+    rf"(?<![\w'’\-])(?P<first>{PERSON_TOKEN})[ \t]+(?P<last>{PERSON_TOKEN})(?![\w'’\-])")
+PERSONAL_SIGN = re.compile(
+    r'\b[Tt]he (?:hands?|fingers?|eyes?|lips?|brows?|eyebrows?|head|shoulders?) of '
+    rf'(?P<bearer>{PERSON_TOKEN})(?:,[ a-z-]{{1,50}},)?[ \t]+'
+    r'(?:opened|shook|trembled|quivered|clenched|contracted|lowered|lifted|twitched|tightened|narrowed|rose|fell)'
+    r'[ a-z-]{0,60}, which was '
+    rf"(?P<owner>{PERSON_TOKEN})['’]s (?:usual |habitual |customary )?(?:sign|gesture|mark) of "
+    r'(?:agitation|anger|anxiety|approval|confusion|delight|disapproval|distress|doubt|embarrassment|'
+    r'impatience|indignation|irritation|nervousness|perturbation|pleasure|relief|surprise|unease)\b')
 
 
 def question(kind, pair, evidence, passages, **details):
@@ -158,6 +168,62 @@ def narrated_kinship_names(scenes, reports, bindings):
                     matching.append(proof)
             if matching:
                 yield name,relative,scope,[declaration,matching[0]]
+
+
+def exact_narrated_matches(scenes, pattern):
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        sources = {block.id:block.source for block,_,_ in locations}
+        start = 0
+        for end,resume in [*((row['start'],row['end']) for row in quotes),(len(text),len(text))]:
+            for match in pattern.finditer(text,start,end):
+                if proof:=witness(locations,offsets,text,*match.span()):
+                    raw = sources[proof['block']][proof['start']:proof['end']]
+                    if raw==match[0]:
+                        yield match,proof
+            start = resume
+
+
+def narrated_name_signs(scenes, reports, bindings):
+    """Link two reported forms when the narration gives one their shared gesture."""
+    from .dialogue_titles import interaction
+
+    named = {name for (name,scope) in bindings if scope is None and ' ' not in name}
+    signals = {}
+    for match,proof in exact_narrated_matches(scenes,PERSONAL_SIGN):
+        pair = frozenset((match['bearer'].casefold(), match['owner'].casefold()))
+        if len(pair)==2 and named.issuperset(pair):
+            signals.setdefault(pair,proof)
+    if not signals:
+        return
+    supported = {}
+    for match,proof in exact_narrated_matches(scenes,FULL_NAME):
+        pair = match['first'].casefold(),match['last'].casefold()
+        if signal:=signals.get(frozenset(pair)):
+            supported.setdefault(pair,(' '.join((match['first'],match['last'])),proof,signal))
+    if not supported:
+        return
+
+    scene_reports = []
+    for _,text,quotes,_ in scenes:
+        by_name = defaultdict(list)
+        for row in quotes:
+            if observed:=reports.get(row['fragment']['id']):
+                by_name[observed['actor'].casefold()].append(observed)
+        scene_reports.append((text,by_name))
+    occurrences = defaultdict(int)
+    for pair in supported:
+        for name in pair:
+            occurrences[name] += 1
+    for first,last in sorted(supported):
+        if occurrences[first]!=1 or occurrences[last]!=1:
+            continue
+        full_name,printing,signal = supported[first,last]
+        full_role = bindings.get((normalize_name(full_name),None))
+        if full_role and full_role not in (bindings[first,None],bindings[last,None]):
+            continue
+        if not any(interaction(text,first,last,by_name) for text,by_name in scene_reports):
+            yield last,first,full_name,[printing,signal]
 
 
 def witnessed_aliases(scenes, reports, bindings):

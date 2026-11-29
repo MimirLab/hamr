@@ -1795,6 +1795,49 @@ def test_explicit_self_name_retains_individually_pinned_roles():
     assert {row['speaker'] for row in pinned['quotation_fragments']}=={roles['Finch'],roles['Arthur Finch']}
 
 
+@pytest.mark.parametrize(('gesture','contradiction','pinned','linked'), [
+    ('The hands of Finch, never still, opened and shut, which was Arthur’s sign of distress.', '', False, True),
+    ('The hands of Arthur trembled, which was Finch’s customary sign of distress.', '', False, True),
+    ('The hands of Arthur lifted, which was Finch’s sign to start the departure.', '', False, False),
+    ('The hands of Finch trembled.', '', False, False),
+    ('“The hands of Finch trembled, which was Arthur’s sign of distress.”', '', False, False),
+    ('The hands of Finch trembled, which was Arthur’s sign of distress.', 'Arthur spoke to Finch.', False, False),
+    ('The hands of Finch trembled, which was Arthur’s sign of distress.', '', True, False),
+])
+def test_narrated_personal_sign_binds_existing_names_and_resumes_owned_speech(gesture,contradiction,pinned,linked):
+    lines = [
+        'Arthur Finch was the first arrival.',
+        '“I found the pocket book,” said Finch.',
+        gesture+(' '+contradiction if contradiction else ''),
+        '“I need to explain,” Arthur went on, “that I lost the map”\ufeff—Finch was quite sincere. “I retraced my steps.”',
+    ]
+    doc = Document('The pocket book','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-131')
+    old = before['full_cast']
+    options = {'roles':{role['id']:{'label':role['label'],'voice':'narrator'}
+                       for role in old['roles'] if role['label'] in ('Arthur','Finch')}} if pinned else {}
+    after = plan(doc,{'full_cast':options})
+    cast = after['full_cast']
+    assert [row['parts'] for row in old['quotation_fragments']]==[row['parts'] for row in cast['quotation_fragments']]
+    assert ''.join(''.join(unit['text'].split()) for unit in before['utterances'])==''.join(
+        ''.join(unit['text'].split()) for unit in after['utterances'])
+    assert not old.get('identity_links')
+    continuation = next(unit for unit in after['utterances'] if 'I retraced my steps.' in unit['text'])
+    if linked:
+        link, = cast['identity_links']
+        assert link['basis']=='narrated_name_sign'
+        assert set(link['forms'])=={'Arthur','Finch','Arthur Finch'}
+        for part in link['evidence']:
+            assert part['sha256']==digest(lines[int(part['block'])][part['start']:part['end']].encode())
+        assert continuation['cast']['speaker']==link['role']
+        assert continuation['text']=='“I retraced my steps.”'
+        aside = next(unit for unit in after['utterances'] if 'quite sincere' in unit['text'])
+        assert aside['cast']['speaker']=='narrator'
+    else:
+        assert not cast.get('identity_links')
+        assert continuation['cast']['speaker']=='narrator'
+
+
 @pytest.mark.parametrize(('extra','ending','link_expected'), [
     ('','I watched her until the white feather in her turban was out of sight.',True),
     ('','I kept my eyes on the white feather in another woman’s turban.',False),

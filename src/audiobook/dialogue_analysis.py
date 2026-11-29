@@ -6,7 +6,7 @@ from itertools import chain, pairwise
 import re
 
 from .core import digest, key
-from .dialogue_identity import TITLES
+from .dialogue_identity import PERSON_TOKEN, TITLES
 
 
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
@@ -40,6 +40,9 @@ FIRST_PERSON_WORD = re.compile(r'\bI\b')
 SPEECH_SOUND_ASIDE = re.compile(
     r'\s*(?:every|each)\s+(?:word|syllable)\s+(?:was\s+)?(?:a|an)\s+'
     r'[a-z][a-z -]{1,110}\.\s*')
+SINCERITY_ASIDE = re.compile(
+    rf'\s*\ufeff?[—–]\s*(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})\s+was\s+'
+    r'(?:quite |perfectly |entirely |wholly |completely )?(?:sincere|in earnest)\.\s*')
 VIEWPOINT_ASIDE = re.compile(
     r"\s*I(?:['’](?:d|m|ve))?\s+(?P<action>[^.!?;:“”\"\n]{1,180})\.\s*")
 ASIDE_OTHER_ACTOR = re.compile(
@@ -691,6 +694,49 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             yield second,first,report
 
 
+def narrated_speaker_continuations(scenes, reports, bindings, blocks):
+    """Resume a source-owned first-person turn after a comment on the speaker's sincerity."""
+    from .character_review import witness
+    from .dialogue_context import protected_ownership
+
+    for _,text,context,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for index,(left,right) in enumerate(pairwise(context)):
+            first,second = left['fragment'],right['fragment']
+            if (not first['speaker'] or second['speaker'] or reports.get(second['id'])
+                    or second.get('narrative_use') or 'spoken_form' in second
+                    or any(f['continued'] or f['mixed_delimiters'] for f in (first,second))
+                    or len(first['parts'])!=1 or len(second['parts'])!=1
+                    or first['parts'][0]['block']!=second['parts'][0]['block']
+                    or text[left['start']]!=text[right['start']]):
+                continue
+            aside = SINCERITY_ASIDE.fullmatch(text,left['end'],right['start'])
+            if not aside or '\n\n' in aside[0] or bindings.get((aside['actor'].casefold(),None))!=first['speaker']:
+                continue
+            previous = text[left['start']+1:left['end']-1].strip()
+            words = text[right['start']+1:right['end']-1].strip()
+            if (not FIRST_PERSON_WORD.search(previous) or not FIRST_PERSON_WORD.match(words)
+                    or words[-1:] not in '.!?'):
+                continue
+            anchor = left
+            if first.get('basis')!='explicit_reporting_clause':
+                if not index or not previous[:1].islower():
+                    continue
+                anchor = context[index-1]
+                origin = anchor['fragment']
+                report = reports.get(origin['id'])
+                if (origin.get('basis')!='explicit_reporting_clause' or origin['speaker']!=first['speaker']
+                        or not report or report.get('voice_source') or report.get('kinship_report')
+                        or not anchor['end']<=report['reporting_start']<report['reporting_end']<=left['start']
+                        or text[report['reporting_end']-1]!=',' or text[report['reporting_end']:left['start']].strip()):
+                    continue
+            if protected_ownership(blocks[second['parts'][0]['block']],second['parts'][0]):
+                continue
+            evidence = witness(locations,offsets,text,*aside.span())
+            if evidence:
+                yield second,first,anchor['fragment'],evidence
+
+
 def collapses_pair(fact, redirected):
     if pair:=fact.get('distinct_roles'):
         left,right = (redirected.get(role,(role,None))[0] for role in pair)
@@ -1227,6 +1273,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
                                      basis=basis,redirected=redirected,distinct=distinct):
                     approved.append(link)
+        if identity_revision>=72:
+            from .character_review import merge_alias, narrated_name_signs
+
+            for last,first,full_name,evidence in list(narrated_name_signs(scenes,identity_reports,bindings)):
+                if link:=merge_alias(bindings,roles,fixed,last,first,evidence,basis='narrated_name_sign',
+                                     redirected=redirected,distinct=distinct):
+                    owner = link['role']
+                    if full_name not in roles[owner]['aliases']:
+                        roles[owner]['aliases'].append(full_name)
+                    bindings[normalize_name(full_name),None] = owner
+                    link['forms'].append(full_name)
+                    approved.append(link)
         if identity_revision>=37:
             from .character_review import merge_alias, witnessed_kinship_names
 
@@ -1356,6 +1414,19 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     *anchor['attribution_witness']['parts'],*(
                         {**part,'visible_sha256':digest(visible_source(blocks[part['block']])[
                             part['start']:part['end']].encode())} for part in fragment['parts'])]}
+    if identity_revision>=72:
+        for fragment,previous,anchor,aside in narrated_speaker_continuations(scenes,reports,bindings,blocks):
+            attribute(fragment,previous['speaker'],'narrated_speaker_continuation')
+            parts = [*anchor['parts'],*previous['parts'],*fragment['parts']]
+            if report:=reports.get(anchor['id']):
+                parts.extend(report['reporting_parts'])
+            unique = {(part['block'],part['start'],part['end']):part for part in parts}
+            witnesses = []
+            for (block,start,end),part in unique.items():
+                visible = visible_source(blocks[block])[start:end]
+                witnesses.append({**part,'visible_sha256':digest(visible.encode())})
+            witnesses.append({**aside,'visible_sha256':aside['sha256']})
+            fragment['attribution_witness'] = {'kind':'exchange','parts':witnesses}
     if identity_revision>=15:
         separate_reporting_manner(turns,roles,spans,mentions,bindings,blocks,
                                   set(initial_roles)|replaced_roles,document.source_sha256,
