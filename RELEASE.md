@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Speech review recognizes matching compact or dotted clock transcripts, named dates, and spacing inside edition revision IDs. A changed day, time, AM/PM, or revision still raises a flag.
 - Export verifies the M4B audio track's declared sample count and the actual decoded samples separately. It accounts for the bounded AAC end padding emitted by some FFmpeg versions.
 - A compatible 24 kHz mono PCM WAV imported with `--wash off` keeps its exact bytes, so existing takes using that approved voice reference can be reused.
 - Restore a printed pronunciation with `hamr repair JOB --pronounce 'SOURCE='`. Hamr reuses the exact earlier take when it still matches.
