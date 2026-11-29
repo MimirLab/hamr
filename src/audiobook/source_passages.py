@@ -84,25 +84,31 @@ def prepared_paragraph(block, *, unified):
 
 
 PROSE_WORD = r"[^\W\d_]+(?:[-’'][^\W\d_]+)*[.,;:!?]?"
-PLAIN_EMPHASIS = re.compile(
-    rf"(?<![\w\\/@=<`])_(?P<words>{PROSE_WORD}(?:[ \t\n]+{PROSE_WORD})*)_(?![\w\\/@=>`]|\.[^\W_])")
+PUBLISHER_WORD = r"[^\W_]+(?:(?:--?|[’'])[^\W_]+)*[.,;:!?]?"
+EMPHASIS_START = r"(?<![\w\\/@=<`])_"
+EMPHASIS_END = r"_(?![\w\\/@=>`]|\.[^\W_])"
+PLAIN_EMPHASIS = re.compile(rf"{EMPHASIS_START}(?P<words>{PROSE_WORD}(?:[ \t\n]+{PROSE_WORD})*){EMPHASIS_END}")
+PUBLISHER_EMPHASIS = re.compile(
+    rf"{EMPHASIS_START}(?P<words>{PUBLISHER_WORD}(?:[ \t\r\n]+{PUBLISHER_WORD})*){EMPHASIS_END}")
 CODE_SPAN = re.compile(r"`+[^`\n]*`+")
 IDENTIFIER_CONTEXT = re.compile(
     r"\b(?:identifier|field|function|method|variable|parameter|option|filename|module|directory|attribute)"
     r"(?:\s+(?:named|called))?\s+$",re.I)
 
 
-def plain_emphasis_delimiters(block, reading):
+def plain_emphasis_delimiters(block, reading, *, publisher=False):
     """Read paired prose italics without sending its delimiters to the voice."""
-    if block.role!='body' or block.locator.get('format')!='text':
+    if block.locator.get('format')!='text' or not (block.role=='body' or publisher and block.role in ('caption','heading')):
         return []
     text = block.source
+    pattern = PUBLISHER_EMPHASIS if publisher else PLAIN_EMPHASIS
     literals = [(match.start(),match.end()) for match in CODE_SPAN.finditer(text)]
     literals.extend((span['source_start'],span['source_end'])
                     for span in block.locator.get('inline_semantics',())
                     if span['kind'] in ('literal','hidden'))
-    spans = [(a,b) for match in PLAIN_EMPHASIS.finditer(text)
-             if not any(match.start()<last and first<match.end() for first,last in literals)
+    spans = [(a,b) for match in pattern.finditer(text)
+             if any(char.isalpha() for char in match['words'])
+             and not any(match.start()<last and first<match.end() for first,last in literals)
              and not IDENTIFIER_CONTEXT.search(text[max(0,match.start()-64):match.start()])
              for a,b in ((match.start(),match.start()+1),(match.end()-1,match.end()))]
     if not spans or reading==text:

@@ -148,10 +148,14 @@ def publisher_layout(text,blocks,markers):
                'chapter_count':chapters,'body_start':body_start,'body_end':end.start()}
 
 
+def gutenberg_plain_text(document):
+    return document.format=='text' and any(row.get('kind')=='publisher_layout' and
+            row.get('publisher')=='Project Gutenberg' for row in document.inventory)
+
+
 def project_illustrations(document):
     """Expose a Gutenberg caption's original words and keep its wrapper in source."""
-    if document.format!='text' or not any(row.get('kind')=='publisher_layout' and
-            row.get('publisher')=='Project Gutenberg' for row in document.inventory):
+    if not gutenberg_plain_text(document):
         return document
     blocks = []
     for block in document.blocks:

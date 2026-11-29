@@ -3,7 +3,7 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=142
+RULE_NUMBER=143
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -24,6 +24,7 @@ TOKEN_EXACT_REPEATS=rules_since(60)
 PLAIN_EMPHASIS_RULES=rules_since(62)
 CAPTION_READING_RULES=rules_since(82)
 PUBLISHER_CAPTION_RULES=rules_since(126)
+PUBLISHER_EMPHASIS_RULES=rules_since(143)
 CORROBORATED_CHARACTER_RULES=rules_since(112)
 SPARSE_REGISTER_SCREEN_RULES=rules_since(134)
 VIEWPOINT_HEADING_RULES=rules_since(117)
@@ -191,10 +192,12 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         return reviewed_plan(doc,policy,aliases,rule_revision,context_reviewer,automatic_prose=automatic_prose,
                              delivery_context=delivery_context)
     if rule_revision not in KNOWN_RULES:raise Error('newer_rules','This narration rule revision is not supported by this build.','Use the matching or newer application; the saved job and approved plan are retained.')
+    publisher_emphasis = False
     if rule_revision in PUBLISHER_CAPTION_RULES:
-        from .text_source import project_illustrations
+        from .text_source import gutenberg_plain_text, project_illustrations
 
         doc = project_illustrations(doc)
+        publisher_emphasis = rule_revision in PUBLISHER_EMPHASIS_RULES and gutenberg_plain_text(doc)
     selected=policy or {}; mode=selected.get('mode','listen')
     casting = None
     if selected.get('full_cast') is not None and selected.get('full_cast') is not False:
@@ -570,7 +573,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if resolver and action=='speak' and b.id not in overrides:
             from .source_passages import plain_emphasis_delimiters
 
-            emphasis = (plain_emphasis_delimiters(b,text)
+            emphasis = (plain_emphasis_delimiters(b,text,publisher=publisher_emphasis)
                         if rule_revision in PLAIN_EMPHASIS_RULES and effective['mode']!='procedure' else ())
             projection,context_events=resolver.prepare(b,text,chapter=block_chapter,chapter_id=block_chapter_id,cells=cells,
                                                        prepared_spans=prepared_spans if text==prepared_text else None,
