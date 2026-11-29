@@ -21,7 +21,8 @@ REASONS = {
     'omission': (3, 'Possible missing phrase'),
     'meaning': (4, 'Possible change in value or meaning'),
     'extra_audio': (5, 'Possible extra speech'),
-    'notation': (7, 'Same values with a notation disagreement'),
+    'notation': (8, 'Same values with a notation disagreement'),
+    'name': (7, 'Name pronunciation or transcription'),
     'words': (6, 'Other word disagreement'),
 }
 
@@ -54,6 +55,8 @@ def category(flags, findings, edits, intended, row):
             all(set(edit['expected'] + edit['observed']) <= {'to', 'through', 'and', 'dash', 'hyphen'}
                 for edit in edits)):
         return 'notation'
+    if (name:=row.get('cast_name_dispute')) and not name['different_cast_name']:
+        return 'name'
     return 'words'
 
 
@@ -145,11 +148,23 @@ def snapshot(store, job):
                 pattern = (' '.join(edit['expected']) or 'No planned words') + ' → ' + (' '.join(edit['observed']) or 'Omitted')
         elif reason == 'meaning':
             pattern = pending['flags'][0]
-        second = (row.get('challenger_observation') or {}).get('text')
+        name = row.get('cast_name_dispute',{})
+        if reason=='name':
+            pattern = name['printed']
+            listen_for = [name['printed']]
+        comparison = name.get('second_observation') or {}
+        second = comparison.get('text')
+        if second is None:
+            second = (row.get('challenger_observation') or {}).get('text')
         if second is None and row and secondary and clip_key(u,job)==clip:
             receipt = valid_take(store,job,u,clip)
             if receipt and receipt['sha256']==pcm:
                 second = saved_transcript(store,clip,pcm,secondary)
+        warnings = list(row.get('observation_warnings',[]))
+        if comparison.get('matches_reading'):
+            warnings.append('The independent checker recovered the planned words from this take.')
+        if third:=name.get('third_observation'):
+            warnings.append('Additional speech check: '+third['text'])
         groups[reason].append({
             'utterance': uid, 'clip_key': clip, 'pcm_sha256': pcm, 'chapter': chapter,
             'source': [{'id': b['id'], 'text': b['source']} for b in source],
@@ -158,7 +173,7 @@ def snapshot(store, job):
             'pattern': pattern,
             'comparison_text': row.get('comparison_text'), 'listen_for': listen_for,
             'second_transcript': second,
-            'flags': pending['flags'], 'warnings': row.get('observation_warnings', []),
+            'flags': pending['flags'], 'warnings': warnings,
             'export': export, 'repair': repair,
         })
 

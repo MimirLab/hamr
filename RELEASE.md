@@ -2,6 +2,7 @@
 
 - Full Cast keeps a monologue with its speaker when a reporting tag and a named pause support the assignment. It follows verified native PDF line wraps, and the narrator reads the intervening gesture.
 - Speech checks recognize “senor” as a spelling of “señor” while keeping the source wording.
+- Full Cast checks isolated name disagreements with the available offline recognizers and groups unresolved readings by printed name. The review keeps the exact recordings and transcripts.
 - Full Cast designs an original voice for an identified speaking role when the book gives few acoustic clues. The cast dossier identifies the creative choices, and explicit voice assignments still take priority.
 - Full Cast can link a character's given name and surname when the text gives both names and attributes the same personal gesture to them. It uses that identity to carry a continuing quote through a narrator's comment about the speaker's sincerity.
 - EPUB titles and subtitles in heading groups get heading delivery and a clear break before the prose begins.

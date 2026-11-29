@@ -196,9 +196,11 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         from .qa_cache import audible_text, observe
         historical_challengers={}
         saved_name_observer=None
+        saved_name_challenger=None
         if recheck:
             previous=previous_report(store,j)
             saved_name_observer=previous.get('cast_name_observer')
+            saved_name_challenger=previous.get('cast_name_challenger')
             observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'])
             historical_challengers={(row['utterance'],row['pcm_sha256']):row['challenger_observation']
                                     for row in previous['rows'] if 'challenger_observation' in row}
@@ -278,18 +280,21 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 rows[-1]['authored_sound_observation']=sound
         disputes = [(u, row) for u, row in zip(utterances, rows)
                     if row['flags'] in ([RESIDUAL_WORD_REVIEW], [WORD_ERROR_REVIEW])]
-        name_observer = check_spellings(store, j, disputes, roles, observer, python, second_model,
-                                        saved_observer=saved_name_observer, recheck=recheck)
+        name_observer,name_challenger = check_spellings(
+            store,j,disputes,roles,observer,python,second_model,saved_observer=saved_name_observer,
+            saved_challenger=saved_name_challenger,recheck=recheck)
         for _, row in disputes:
             if 'cast_name_resolution' in row:
+                errors -= row['word_errors']
                 row.update(flags=[], word_errors=0, wer=0)
                 row['cast_name_resolution']['original_comparison_text'] = row['comparison_text']
                 row['comparison_text'] = row['expected']
                 row.pop('residual_word_edits', None)
-                errors -= 1
         report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'ASR disagreements are uncertain evidence. Recorded listening findings remain independent holds until the exact audio is accepted or replaced; a matching transcript cannot clear them.','rows':rows}
         if name_observer is not None:
             report['cast_name_observer'] = name_observer
+        if name_challenger is not None:
+            report['cast_name_challenger'] = name_challenger
         report['primary_profile']=observer.get('profile','whisper')
         report['device']=observer.get('device','cpu')
         report['compute_type']=observer.get('compute_type','int8')

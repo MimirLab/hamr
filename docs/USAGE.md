@@ -423,6 +423,8 @@ If the plan is right and the audio is faulty, use the displayed retake command. 
 
 The speech check can match a known pronunciation to the name printed at that position, or match a standard spelling to supported phonetic spellings inside a line of dialogue. The narrator reads the original planned text, and the report keeps the verifier’s raw wording alongside the comparison.
 
+Full Cast groups isolated name disagreements by the printed name and includes saved independent transcripts. With Fluid and both Whisper checkpoints installed, Hamr can clear a name-only discrepancy when both additional checks recover the entire planned line. A disagreement involving a different cast name stays available for review.
+
 After a comparison-rule fix, run `hamr qa JOB --recheck` to compare the full set of saved transcripts again without synthesis or recognition. If some transcripts are missing, `hamr qa JOB --all --require-review` fills them from the recordings using the installed checker. Existing listening decisions stay bound to the audio you reviewed. Once the flags are resolved, `hamr resume JOB` publishes the book.
 
 ```sh

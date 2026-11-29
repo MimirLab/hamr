@@ -99,6 +99,81 @@ def test_cast_name_spelling_does_not_merge_distinct_printed_roles():
     assert notation_observation('Jon asked for tea.', 'John asked for tea.',
                                 name_roles={'jon':{'character:a'}, 'john':{'character:a'}}) == 'Jon asked for tea.'
 
+def test_name_corroboration_checks_exact_audio_and_retains_real_conflicts(case,monkeypatch):
+    from audiobook import cast_name_qa, checks_setup
+    from audiobook.speech_review import snapshot
+
+    store,jid,primary,_,_,add_clips = case
+    primary['profile'] = 'fluid-int8'
+    second = {'model_files':{'model.bin':'second weights'}}
+    third = {'model_files':{'model.bin':'third weights'}}
+    samples = [
+        ('Anthea said.','Anthea said.','And Thea said.','Anthea said.','Anthea said.'),
+        ('I called Falmouth.','I called Falmouth.','I called Fulmouth.','I called Falmouth.','I called Fulmouth.'),
+        ('Ramon nodded.','Ramon nodded.','Raymond nodded.','Ramon nodded.','Ramon nodded.'),
+        ('Robert came home.','Robert came home.','Robot came home.','Robert came later.','Robert came home.'),
+        ('Robert asked us to bring it home.','Robert asked us to bring it home.','Robert asked us.','',''),
+        ('Poiccart stopped.','Pwah-cart stopped.','Paw card stopped.','Pockart stopped.','Pockart stopped.'),
+    ]
+    job = store.get(jid)
+    template = job['plan']['utterances'][0]
+    blocks = []
+    units = []
+    for index,(original,planned,*_) in enumerate(samples):
+        identifier = f'b{index}'
+        blocks.append({**job['document']['blocks'][0],'id':identifier,'source':original})
+        units.append({**template,'id':f'u{index:05d}','text':planned,'sources':[identifier],
+            'cast':{'speaker':'narrator','reading_parts':[{'block':identifier,'start':0,'end':len(original)}]}})
+    job['document']['blocks'] = blocks
+    job['plan']['utterances'] = units
+    job['plan']['full_cast'] = {'roles':[{'id':f'character:{name}','label':name}
+        for name in ('Anthea','Falmouth','Ramon','Raymond','Robert','Poiccart')]}
+    job['plan']['plan_sha256'] = key(job['plan'])
+    job['aliases'] = {'Poiccart':'Pwah-cart'}
+    job['voice'].update(reference_sha256='test reference',transcript='Neutral recording.')
+    store.save(job)
+    add_clips()
+    for unit,(_,_,*observations) in zip(units,samples,strict=True):
+        clip = clip_key(unit,job)
+        receipt = valid_clip(store,clip)
+        for identity,text in zip((primary,second,third),observations,strict=True):
+            cache.write_observation(store,clip,receipt,identity,
+                {'text':text,'segments':[],'seconds':3,'timing_kind':'unavailable'})
+    monkeypatch.setattr(cast_name_qa,'observer_identity',lambda python,model,worker:
+                        second if Path(model).name=='small' else third)
+    monkeypatch.setattr(checks_setup,'configured',lambda store:{'model':'base'})
+
+    report = qa(case,require_review=True,second_model=Path('small'))
+    assert report['flagged_passages']==5
+    saved = loadjson(store.path(job)/'qa-r1.json')
+    valid,other,competing,single,missing,pronounced = saved['rows']
+    assert valid['raw_word_errors']==2 and valid['word_errors']==0
+    assert valid['cast_name_resolution']['kind']=='corroborated_name_reading'
+    assert saved['word_errors']==sum(row['word_errors'] for row in saved['rows'])
+    assert other['cast_name_dispute']['second_observation']['matches_reading']
+    assert not other['cast_name_dispute']['third_observation']['matches_reading']
+    assert competing['cast_name_dispute']['different_cast_name']
+    assert 'third_observation' not in single['cast_name_dispute']
+    assert 'third_observation' not in competing['cast_name_dispute']
+    assert 'cast_name_dispute' not in missing
+    assert pronounced['cast_name_dispute']['printed']=='Poiccart'
+    current = snapshot(store,store.get(jid))
+    group, = [g for g in current['groups'] if g['reason']=='name']
+    assert {p['pattern'] for p in group['passages']}=={'Falmouth','Robert','Poiccart'}
+    read, = [p for p in group['passages'] if p['pattern']=='Poiccart']
+    assert read['second_transcript']=='Pockart stopped.'
+
+    def unavailable(*args):
+        pytest.fail('Comparison-only recheck should use the existing receipts')
+    monkeypatch.setattr(cast_name_qa,'observer_identity',unavailable)
+    monkeypatch.setattr(cast_name_qa,'recognize',unavailable)
+    after = qa(case,recheck=True)
+    assert after['flagged_passages']==5
+    assert after['observation_checkpoints']['recognized_unique_takes']==0
+    restored = loadjson(store.path(job)/'qa-r1.json')
+    assert restored['rows']==saved['rows']
+
+
 def test_repeat_qa_reuses_only_raw_observations_and_rescores(case):
     s,jid,profile,calls,_,_=case;qa(case,require_review=True);first=len(calls);result=qa(case,require_review=True)
     assert len(calls)==first and result['flagged_passages']==0
