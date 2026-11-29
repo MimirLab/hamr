@@ -1332,6 +1332,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     fragment['attribution_witness'] = {'kind':'exchange','parts':[
                         {**{key:value for key,value in part.items() if key!='sha256'},
                          'visible_sha256':part['sha256']} for part in evidence]}
+        if identity_revision>=74:
+            from .character_review import merge_alias, narrated_descriptor_glosses
+
+            for name,description,scope,evidence in narrated_descriptor_glosses(scenes,identity_reports,bindings):
+                if link:=merge_alias(bindings,roles,fixed,name,description,evidence,
+                                     basis='narrated_descriptor_gloss',redirected=redirected,
+                                     scope=scope,preferred_scope=scope,distinct=distinct):
+                    approved.append({**link,'scene':scope})
         visits = []
         if identity_revision>=18:
             from .dialogue_visits import exchanges, reconcile

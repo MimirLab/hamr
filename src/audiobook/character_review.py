@@ -66,6 +66,11 @@ PERSONAL_SIGN = re.compile(
     r'impatience|indignation|irritation|nervousness|perturbation|pleasure|relief|surprise|unease)\b')
 
 
+DESCRIPTOR_GLOSS = re.compile(
+    rf"(?<![\w'’-])(?i:the|an?)\s+(?P<name>{PERSON_TOKEN}),\s+or\s+"
+    rf"(?P<description>{PERSON_TOKEN})(?![\w'’-])")
+
+
 def question(kind, pair, evidence, passages, **details):
     return {'id':key([kind,pair,evidence,passages,details]),'kind':kind,'pair':pair,
             'evidence':evidence,'passages':passages,**details}
@@ -77,8 +82,8 @@ def witness(locations, offsets, text, start, end):
 
 
 def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, redirected=None, scope=None,
-                distinct=None):
-    a,b = bindings[short,None],bindings[long,scope]
+                distinct=None, preferred_scope=None):
+    a,b = bindings[short,preferred_scope],bindings[long,scope]
     if b in fixed:
         a,b = b,a
     if a==b or b in fixed or distinct and distinct(a,b):
@@ -93,6 +98,45 @@ def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, re
         redirected[b] = a,roles[b]['label']
     del roles[b]
     return {'kind':'alias','role':a,'forms':forms,'evidence':evidence,**({'basis':basis} if basis else {})}
+
+
+def narrated_descriptor_glosses(scenes, reports, bindings):
+    """Use a repeated author gloss to link two scoped reports in the gloss's scene."""
+    from .dialogue_titles import interaction
+    from .dialogue_visits import narrative
+
+    glosses = defaultdict(dict)
+    local = {}
+    for _,text,quotes,locations in scenes:
+        scope = quotes[0]['fragment']['scene']
+        prose = narrative(text,quotes,0,len(text))
+        offsets = [start for _,start,_ in locations]
+        for match in DESCRIPTOR_GLOSS.finditer(prose):
+            if (part:=witness(locations,offsets,text,*match.span())) is None:
+                continue
+            names = tuple('the '+match[field].casefold() for field in ('name','description'))
+            if names[0]!=names[1]:
+                glosses[names].setdefault(scope,part)
+                local[scope] = text,quotes,prose
+
+    for (name,description), evidence in glosses.items():
+        if len(evidence)<2:
+            continue
+        alternatives = '|'.join(re.escape(label.removeprefix('the ')) for label in (name,description))
+        multiple = re.compile(rf"\b(?:another|(?:the|a) (?:other|second|new))\s+(?:{alternatives})(?![\w'’-])",re.I)
+        for scope,proof in evidence.items():
+            if (name,scope) not in bindings or (description,scope) not in bindings:
+                continue
+            text,quotes,prose = local[scope]
+            by_label = defaultdict(list)
+            for quote in quotes:
+                if (report:=reports.get(quote['fragment']['id'])) and report['basis']=='explicit_reporting_clause':
+                    by_label[normalize_name(report['actor'])].append(report)
+            if (not by_label[name] or not by_label[description] or multiple.search(prose)
+                    or interaction(text,name,description,by_label)):
+                continue
+            second = next(part for scene,part in evidence.items() if scene!=scope)
+            yield name,description,scope,[proof,second]
 
 
 def witnessed_kinship_names(reports, bindings):

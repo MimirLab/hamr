@@ -1842,6 +1842,50 @@ def test_narrated_personal_sign_binds_existing_names_and_resumes_owned_speech(ge
         assert continuation['cast']['speaker']=='narrator'
 
 
+@pytest.mark.parametrize('case',['confirmed','one_gloss','in_dialogue','distinct','another','explicit'])
+def test_narrated_gloss_merges_only_the_two_reports_in_its_scene(case):
+    story = ['The children had found a Psammead, or Sand-fairy.',
+             '“I can help,” said the Psammead.',
+             '“Take your time,” said Anthea.',
+             '“Bring it closer,” said the Sand-fairy.',
+             '* * *',
+             '“I live here,” said the Psammead.',
+             '“Stand still,” said the Sand-fairy.',
+             '* * *',
+             'They remembered the Psammead, or Sand-fairy, from the gravel-pit.',
+             '“I remember too,” said Anthea.']
+    if case=='one_gloss':
+        story[8] = 'They remembered their visit to the gravel-pit.'
+    if case=='in_dialogue':
+        story[8] = '“Do you remember the Psammead, or Sand-fairy, from the gravel-pit?”'
+    if case=='distinct':
+        story.insert(4,'The Psammead turned to the Sand-fairy.')
+    if case=='another':
+        story.insert(4,'They met another Sand-fairy in the gravel-pit.')
+    doc = Document('Story','text','edition',[Block(str(i),line,{}) for i,line in enumerate(story)])
+    original = plan(doc,{'full_cast':{}},rule_revision='faithful-135')['full_cast']
+    before = original['quotation_fragments']
+    options = {}
+    if case=='explicit':
+        options['roles'] = {before[0]['speaker']:{'label':'the Psammead','voice':'narrator'},
+                            before[2]['speaker']:{'label':'the Sand-fairy','voice':'cast:nigel-thornberry'}}
+        before = plan(doc,{'full_cast':options},rule_revision='faithful-135')['full_cast']['quotation_fragments']
+    revised = plan(doc,{'full_cast':options})['full_cast']
+    after = revised['quotation_fragments']
+    assert [quote['parts'] for quote in after]==[quote['parts'] for quote in before]
+    assert [quote['speaker'] for quote in after[3:5]]==[quote['speaker'] for quote in before[3:5]]
+    links = [row for row in revised.get('identity_links',()) if row.get('basis')=='narrated_descriptor_gloss']
+    if case=='confirmed':
+        link, = links
+        assert after[0]['speaker']==after[2]['speaker']==link['role']
+        assert after[1]['speaker']==before[1]['speaker']
+        for part in link['evidence']:
+            assert part['sha256']==digest(story[int(part['block'])][part['start']:part['end']].encode())
+    else:
+        assert not links
+        assert after[0]['speaker']!=after[2]['speaker']
+
+
 @pytest.mark.parametrize(('case','resolved'), [
     ('described',True), ('named',True), ('different_pause',False), ('different_gesture',False),
     ('written_pause',False), ('shared_surname',False), ('explicit_choice',False),
