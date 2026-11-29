@@ -966,3 +966,42 @@ def test_opening_clock_reads_temporal_clauses_and_retains_other_colon_roles():
     assert selected(events(reading('The ratio was 7:43.'))[0])['kind']=='ratio'
     assert selected(events(reading('Elapsed time: 07:43.'))[0])['kind']=='duration'
     assert speech(reading('Type `At 7:43, stay close.` exactly.'))=='Type At 7:43, stay close. exactly.'
+
+
+@pytest.mark.parametrize('source,spoken,surface',[
+    ('The notice said at about 4:30 o’clock in the afternoon.',
+     'The notice said at about four thirty o’clock in the afternoon.','4:30'),
+    ("At 4:00 o'clock, the doors opened.","At four o'clock, the doors opened.",'4:00'),
+    ('She came at 11:42 in the morning.','She came at eleven forty two in the morning.','11:42'),
+    ('The edition was released at 4:40\u00a0p.m. Then we left.',
+     'The edition was released at four forty P M. Then we left.','4:40\u00a0p.m.'),
+    ('She came at 8:09\u202fp.\u00a0m. and waited.','She came at eight oh nine P M and waited.','8:09\u202fp.\u00a0m.'),
+    ('Launch was 9:32:01\u00a0a.m. EDT.','Launch was nine thirty two and one second A M EDT.','9:32:01\u00a0a.m.'),
+])
+def test_authorial_clock_words_and_nonbreaking_meridiem(source, spoken, surface):
+    result = reading(source)
+    clock, = events(result)
+    assert clock['source']==surface and selected(clock)['kind']=='clock_time'
+    assert speech(result)==spoken and result['decisions'][0]['source']==source
+    assert not critical(spoken,source)
+
+
+def test_clock_expansion_preserves_pinned_plans_and_other_colon_roles():
+    doc = markdown('Wait until 4:40\u00a0p.m. or meet at about 4:30 o’clock in the afternoon.'.encode())
+    old = plan(doc,rule_revision='faithful-141')
+    assert speech(old) == 'Wait until four colon four zero p.m. or meet at about four colon three zero o’clock in the afternoon.'
+    assert old['policy']['context_implementation']=='4ca1874755f46cc9672d9273d62c6e9945ea2bcbfabf8d5e7d26fbb414cbaf51'
+    assert plan(doc,old['policy'],rule_revision='faithful-141')['plan_sha256']==old['plan_sha256']
+    assert selected(events(reading('The ratio was 4:30 o’clock in the display.'))[0])['kind']=='ratio'
+    assert selected(events(reading('Elapsed time: 04:30 in the afternoon.'))[0])['kind']=='duration'
+    assert speech(reading('Type `4:40\u00a0p.m.` exactly.'))=='Type 4:40 p.m. exactly.'
+
+
+def test_clock_comparison_keeps_minutes_seconds_and_meridiem():
+    expected = 'Launch was nine thirty two and twenty six seconds A M EDT.'
+    observed = 'Launch was 9:32:26\u00a0a.m. EDT.'
+    assert comparison_tokens(expected)==comparison_tokens(observed)
+    assert not critical(expected,observed)
+    assert 'quantity' in critical(expected,observed.replace(':32',':33'))
+    assert 'quantity' in critical(expected,observed.replace(':26',':25'))
+    assert 'math_or_unit' in critical(expected,observed.replace('a.m.','p.m.'))

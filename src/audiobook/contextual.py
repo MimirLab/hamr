@@ -297,6 +297,7 @@ class Resolver:
         self.policy=policy
         continuity = int(rule_revision.removeprefix('faithful-')) if rule_revision in CONTINUITY_RULES else 0
         self.opening_clocks=continuity>=37
+        self.explicit_clock_words=continuity>=142
         character_inventories=continuity>=34
         self.narrative_clocks=character_inventories or rule_revision in ('faithful-32','faithful-33')
         keyboard=self.narrative_clocks or rule_revision=='faithful-31'
@@ -323,7 +324,7 @@ class Resolver:
                                              self.config['cues']['price_noun'],self.config['native_names'],
                                              precise_codes=keyboard or rule_revision in ('faithful-27','faithful-28','faithful-29','faithful-30'),
                                              keyboard=keyboard,character_inventories=character_inventories,
-                                             grouped_units=continuity>=36)
+                                             grouped_units=continuity>=36,explicit_clock_words=self.explicit_clock_words)
         self.definitions=defaultdict(list)
         self.chronologies=defaultdict(lambda:defaultdict(list))
         self.number_anchors=defaultdict(lambda:defaultdict(dict))

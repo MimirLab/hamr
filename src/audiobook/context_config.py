@@ -194,6 +194,9 @@ def implementation(*, unified=True, rule_revision=None):
         return '39065a78630de7752cd2e61082bb6d7c2d5f08bae28d1f1e9fbfd102aa8e4877'
     if rule_revision=='faithful-57':
         return '70e40d83c86770e947d38be61db3c03b08b8b3e160ac43d70caa915f5d9ea584'
+    if rule_revision in (f'faithful-{n}' for n in range(58,142)):
+        # Keep the reader fingerprint from before the expanded clock grammar.
+        return '4ca1874755f46cc9672d9273d62c6e9945ea2bcbfabf8d5e7d26fbb414cbaf51'
     return key({name: filehash(Path(__file__).with_name(name))
                 for name in ('context_config.py','contextual.py','context_grammar.py','context_candidate.py','context_forms.py','context_lexical.py','context_numbers.py',
                              'context_structure.py','context_reviewer.py','context_rules.json','abbreviations.py','boundaries.py','epub_semantics.py','epub_styles.py','linguistic.py','pronunciation.py',

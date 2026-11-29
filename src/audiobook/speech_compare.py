@@ -375,10 +375,10 @@ def reference_range_observation(expected, observed):
 
 
 def contextual_clock_observation(expected, observed):
-    from .typed_readings import clock_words
+    from .typed_readings import CLOCK_DESIGNATOR, clock_words
 
     def matching_time(match):
-        spoken = clock_words(*match.groups())
+        spoken = clock_words(*match.groups(),has_designator=bool(CLOCK_DESIGNATOR.match(observed,match.end())))
         pattern = r'\b' + r'[ \-]+'.join(map(re.escape,spoken.split())).replace('’',"[’']") + r'\b'
         context = word_context(observed,*match.span())
         if not any(context):

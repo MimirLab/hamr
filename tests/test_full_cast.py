@@ -2888,7 +2888,16 @@ def test_plain_text_emphasis_keeps_contextual_reading_across_soft_wrap(tmp_path)
     assert 'nine thirty train' in old['decisions'][0]['spoken']
     assert cast['decisions'][0]['spoken']==old['decisions'][0]['spoken'].replace('_everything_','everything')
     assert cast['decisions'][0]['source']==quoted
-    assert cast['decisions'][0]['context_events']==old['decisions'][0]['context_events']
+    prior, = old['decisions'][0]['context_events']
+    current, = cast['decisions'][0]['context_events']
+
+    def context_reading(event):
+        # Candidate IDs include the exact contextual reader fingerprint.
+        selected = next(i for i,row in enumerate(event['candidates']) if row['id']==event['selected'])
+        return {**event,'selected':selected,'candidates':[
+            {k:v for k,v in row.items() if k!='id'} for row in event['candidates']]}
+
+    assert context_reading(current)==context_reading(prior)
     assert 'source_numbering' not in cast['decisions'][0]
 
 
