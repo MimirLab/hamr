@@ -575,6 +575,66 @@ def narration_index(text, quotes, names, *, protect_titles=False):
         cursor = end
 
 
+ORDERED_REFERENCE = re.compile(
+    r'(?i:the)\s+(former|latter)(?:\s+(?:(?!(?:ally|assembly|family|lily|rally)\b)[a-z]+ly|then|now))*')
+ORDERED_PAIR_JOIN = re.compile(r'\s+and\s+')
+ORDERED_PAIR_ACTION = re.compile(r'\s+[a-z][^.!?;:“”"\n]{0,130}[.!?]\s*')
+COORDINATED_LIST = re.compile(r'(?:\band|\bor|\b[A-Z][\w’\x27-]*,)[ \t]+$')
+
+
+def ordered_reporting_subjects(text, quotes, locations, roles, reports, references):
+    """Resolve a reference when the immediately preceding prose names its pair."""
+    if not any(row['fragment']['id'] in references for row in quotes):
+        return
+    from .dialogue_analysis import visible_source
+
+    names = named_roles(roles,quotes[0]['fragment']['scene'])
+    if not names:
+        return
+    offsets = [start for _,start,_ in locations]
+    blocks = {block.id:block for block,_,_ in locations}
+    # This adjectival form describes a parliamentary member already introduced
+    # as the orator. Retain the earlier report as evidence for that local form.
+    descriptor = 'the oratorical member'
+    orator = names.get('the orator')
+    orator_proofs = {}
+    if orator and descriptor not in names and descriptor in text:
+        orator_proofs = {row['end']:row['fragment']['mention'] for row in quotes
+                         if row['fragment']['speaker']==orator and row['fragment'].get('mention')
+                         and row['fragment'].get('basis')=='explicit_reporting_clause'}
+        if orator_proofs:
+            names[descriptor] = orator
+    mentions = list(narration_index(text,quotes,names,protect_titles=True))
+    edges = [start for start,_,_ in mentions]
+    previous_end = 0
+    for row in quotes:
+        fragment = row['fragment']
+        index = references.get(fragment['id'])
+        if index is not None and fragment['speaker'] is None:
+            report = reports[fragment['id']]
+            end = min(row['start'],report['reporting_start'])
+            start = max(previous_end,end-325)
+            preceding = mentions[bisect_left(edges,start):bisect_left(edges,end)]
+            if len(preceding)>=2:
+                left,right = pair = preceding[-2:]
+                if (left[2]!=right[2] and ORDERED_PAIR_JOIN.fullmatch(text[left[1]:right[0]])
+                        and ORDERED_PAIR_ACTION.fullmatch(text[right[1]:end])
+                        and not COORDINATED_LIST.search(text[start:left[0]])
+                        and (source:=source_at(locations,offsets,left[0],right[1]))):
+                    supporting = [source]
+                    if any(text[a:b]==descriptor for a,b,_ in pair) and orator_proofs:
+                        old = [offset for offset in orator_proofs if offset<left[0]]
+                        if not old:
+                            previous_end = row['end']
+                            continue
+                        supporting.insert(0,orator_proofs[max(old)])
+                    yield fragment,pair[index][2],[
+                        {**part,'visible_sha256':digest(visible_source(blocks[part['block']])[
+                            part['start']:part['end']].encode())}
+                        for part in supporting]
+        previous_end = row['end']
+
+
 def compatible(role, pronoun):
     label = role['label']
     if pronoun == 'he':

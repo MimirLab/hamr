@@ -1576,6 +1576,77 @@ def test_leading_reporting_manner_respects_native_pdf_line_geometry(tmp_path,x,y
         assert quote['speaker'] is None
 
 
+@pytest.mark.parametrize('reference,expected',[('the former','Ada'),('the latter','Billy')])
+def test_ordered_reporting_reference_resolves_an_exact_people_pair(reference,expected):
+    words = '“I was standing quite close to it,”'
+    prose = 'On the terrace Ada and Billy divided honours.'
+    report = f'said {reference} impressively.'
+    document = Document('The terrace','text','edition',[
+        Block('earlier','“There she is,” said Ada. “Let us go,” said Billy.',{}),
+        Block('pair',prose,{}),
+        Block('speech',f'{words} {report}',{}),
+    ])
+    result = plan(document,{'full_cast':True})
+    fragment = result['full_cast']['quotation_fragments'][-1]
+    assert fragment['basis']=='cast_exchange'
+    witness = fragment['attribution_witness']['parts'][0]
+    assert prose[witness['start']:witness['end']]=='Ada and Billy'
+    quote,tag = result['utterances'][-2:]
+    assert quote['cast']['label']==expected and quote['text']==words
+    assert tag['cast']['speaker']=='narrator' and tag['text']==report
+    assert all(not role['label'].casefold().startswith(reference) for role in result['full_cast']['roles'])
+    old = plan(document,{'full_cast':True},rule_revision='faithful-128')
+    assert old['full_cast']['quotation_fragments'][-1]['parts']==fragment['parts']
+    assert any(role['label']==f'{reference} impressively' for role in old['full_cast']['roles'])
+
+
+@pytest.mark.parametrize('prose',[
+    'Ada, Chad and Billy divided honours.',
+    'Ada and Billy divided honours. Someone else stepped forward.',
+    'The title was about the former and the latter.',
+])
+def test_ambiguous_ordered_report_does_not_mint_a_role(prose):
+    document = Document('The terrace','text','edition',[
+        Block('earlier','“Look,” said Ada. “Yes,” said Billy. “I see,” said Chad.',{}),
+        Block('pair',prose,{}),
+        Block('speech','“I stood quite close to it,” said the latter impressively.',{}),
+    ])
+    result = plan(document,{'full_cast':True})
+    fragment = result['full_cast']['quotation_fragments'][-1]
+    assert fragment.get('basis')!='cast_exchange'
+    assert all('latter' not in role['label'] for role in result['full_cast']['roles'])
+
+
+def test_former_as_a_modifier_keeps_an_explicit_human_role():
+    result = plan(Document('The meeting','text','edition',[
+        Block('speech','“I know it well,” said the former mayor.',{}),
+    ]),{'full_cast':True})
+    speech,tag = result['utterances']
+    assert speech['cast']['label']=='the former mayor'
+    assert tag['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize('tail,owner',[
+    (', “I am just across from the house.”','Billy'),
+    ('; “’Pon my word, I was going to sa—”','Billy'),
+    (', “I heard it,” said Clara.','Clara'),
+    ('. Clara stepped forward. “I heard it,” she said.','Clara'),
+])
+def test_resolved_ordered_report_keeps_the_rest_of_the_same_turn(tail,owner):
+    source = Document('The terrace','text','edition',[
+        Block('earlier','“There she is,” said Ada. “Let us go,” said Billy. “Wait,” said Clara.',{}),
+        Block('pair','Ada and Billy met them at the door.',{}),
+        Block('speech',f'“My dear Clara,” said the latter{tail}',{}),
+    ])
+    result = plan(source,{'full_cast':True})
+    first,following = result['full_cast']['quotation_fragments'][-2:]
+    assert first['basis']=='cast_exchange'
+    spoken = {row['id']:row['label'] for row in result['full_cast']['roles']}
+    assert spoken[first['speaker']]=='Billy'
+    assert spoken[following['speaker']]==owner
+    assert (first['turn']==following['turn'])==(owner=='Billy')
+
+
 def test_inverted_first_person_report_is_locked_before_model_attribution():
     from audiobook.cast_analysis import targets
     from audiobook.full_cast import Analysis

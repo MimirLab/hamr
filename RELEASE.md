@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Full Cast resolves “the former” and “the latter” when the preceding prose identifies an ordered pair of speakers. Other such tags stay available to speaker analysis without creating a character named “the latter.”
 - Full Cast recognizes reporting tags such as “indignantly demanded Billy,” including when the tag wraps onto a second line in a native PDF. It gives the quotation to the named speaker and keeps the reporting prose with the narrator.
 - Full Cast checks the saved actor binding before using a recording for speech verification or assembly. An ordinary resume restores a mismatched take and reuses the rest.
 - Job status counts saved audio that matches the current plan, including verified takes kept across a repair or reading-rules upgrade.

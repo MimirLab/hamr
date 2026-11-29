@@ -660,6 +660,8 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             tail = text[right['end']:later].split('\n\n',1)[0].strip()
             punctuation = text[stop-1]
             gap = text[stop:right['start']]
+            ordered_aside = (report.get('ordered_subject') and punctuation in ',;'
+                             and text[left['end']-2]==',')
             resumed = resumed and punctuation==','
             resumed_aside = resumed and RESUMED_REPORT_ASIDE.fullmatch(gap)
             gesture = (gestural_continuations and not following and punctuation==','
@@ -678,8 +680,8 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     or not (gesture or aside or resumed_aside) and gap.strip()
                     or text[left['start']]!=text[right['start']]
                     or not words or (words[-1] not in '.!?' and not (
-                        resumed and words.endswith(('—','–','--','…'))))
-                    or not (gesture or (aside or punctuation=='.') and words[0].isupper()
+                        (resumed or ordered_aside) and words.endswith(('—','–','--','…'))))
+                    or not (gesture or ordered_aside or (aside or punctuation=='.') and words[0].isupper()
                             or narrated and punctuation==',' and words[0].islower()
                             or semicolon_continuations and punctuation==';' and words[0].islower())
                     or tail not in ('','.','!','?')):
@@ -699,9 +701,10 @@ def collapses_pair(fact, redirected):
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None,
              shared_speech=False, source_bound_roles=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
-    from .dialogue_context import (acknowledged_neuter_replies, acknowledged_replies, continues_native_paragraph,
-                                   interrupted_reporting_subjects, narrated_reporting_subjects, policy, resolve_scene,
-                                   resumed_report_subjects)
+    from .dialogue_context import (ORDERED_REFERENCE, acknowledged_neuter_replies, acknowledged_replies,
+                                   continues_native_paragraph, interrupted_reporting_subjects,
+                                   narrated_reporting_subjects, ordered_reporting_subjects, policy,
+                                   resolve_scene, resumed_report_subjects)
     from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
                                     narrated_family_members, normalize_name, printed_self_names,
                                     self_introductions, viewpoints)
@@ -918,10 +921,17 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     names = {}
     voice_names = {}
     deferred_exclaim_names = set()
+    ordered_references = {}
     pronouns = {'he','she','they','i','we','you','it'}
     for observed in observations:
         label = observed['actor']
         folded = label.casefold()
+        if (identity_revision>=71 and not observed.get('voice_source')
+                and (ordinal:=ORDERED_REFERENCE.fullmatch(label))
+                and not any(folded in (role['label'].casefold(),*(form.casefold() for form in role.get('aliases',())))
+                            for role in initial_roles.values())):
+            ordered_references[observed['turn']] = int(ordinal[1]=='latter')
+            continue
         if folded in pronouns or observed['turn'] in local_families:
             continue
         nominal = label[:1].islower() or folded.startswith(('the ','a ','an ','my ','your ','his ','her ','our ','their '))
@@ -1086,7 +1096,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 new_names.add(identifier)
                 roles[identifier]['discovery'] = 'spoken_self_name'
     for turn,observed in reports.items():
-        if turn in self_named or turn in local_families:
+        if turn in self_named or turn in local_families or turn in ordered_references:
             continue
         folded = observed['actor'].casefold()
         identifier = bindings.get((folded,None)) or bindings.get((folded,observed.get('portrayal_scope',observed['scene'])))
@@ -1115,6 +1125,20 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     source_blocks = {block.id:block for block in document.blocks} if identity_revision>=63 else None
     for scene in scenes:
         frame,text,context,locations = scene
+        if ordered_references:
+            for fragment,owner,evidence in ordered_reporting_subjects(
+                    text,context,locations,roles,reports,ordered_references):
+                turn = fragment['id']
+                if turn in self_named or turn in local_families:
+                    continue
+                observed = reports[turn]
+                attribute(fragment,owner,'cast_exchange',observed)
+                observed['ordered_subject'] = True
+                antecedents.add(turn)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':[
+                    *evidence,*({**part,'visible_sha256':digest(visible_source(source_blocks[part['block']])[
+                        part['start']:part['end']].encode())}
+                        for part in (*fragment['parts'],*observed['reporting_parts']))]}
         anonymous = identity_revision>=61 and frame not in viewpoint_roles
         continuations = ()
         if source_blocks is not None and anonymous:
