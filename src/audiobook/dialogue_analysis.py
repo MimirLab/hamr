@@ -1038,7 +1038,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for label,_,_ in introductions.values():
             names.setdefault((label.casefold(),None),label)
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,
-                                           replay_scoped=identity_revision>=48 or source_bound_roles)
+                                           replay_scoped=identity_revision>=48 or source_bound_roles,
+                                           keep_printed_scopes=identity_revision>=77 and source_bound_roles)
     origin_roles = set()
     if new_voices:={form:label for form,label in voice_names.items() if form not in names}:
         # A newly heard title can name this speaker without making an independently
@@ -1364,7 +1365,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_callbacks import recalled_agreements
 
             for earlier,later,evidence in recalled_agreements(
-                    scenes,identity_reports,bindings,roles,block_order,glosses[0],fixed):
+                    scenes,identity_reports,bindings,roles,block_order,glosses[0],fixed,
+                    exported=initial_roles if source_bound_roles else {}):
                 retired = bindings[later.form,later.scene]
                 if link:=merge_alias(bindings,roles,fixed,earlier.form,later.form,evidence,
                                      basis='recalled_agreement',redirected=redirected,

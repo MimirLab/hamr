@@ -161,11 +161,19 @@ def heading(block):
     return bool(re.fullmatch(r'\s*[.]?\s*',rest) or subtitle or block.role=='heading'), None
 
 
-def bind_names(names, roles, source_sha, *, replay_scoped=False):
+def bind_names(names, roles, source_sha, *, replay_scoped=False, keep_printed_scopes=False):
     """Keep scoped roles separate and reject ambiguous short family names."""
     entries = defaultdict(set)
     for (surface,scope),label in names.items():
         entries[normalize_name(label),scope].add(surface)
+    if keep_printed_scopes:
+        for (_,scope),surfaces in entries.items():
+            if scope is None:
+                continue
+            label = min(names[surface,scope] for surface in surfaces)
+            identifier = 'character:'+key([source_sha,label.casefold(),scope])[:24]
+            if identifier in roles:
+                roles[identifier].setdefault('scope_scene',scope)
     role_names = defaultdict(set)
     for ident,role in roles.items():
         if ident!='narrator':

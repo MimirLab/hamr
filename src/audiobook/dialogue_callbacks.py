@@ -150,7 +150,7 @@ def exchanges(scenes, reports, bindings, roles, order):
                 frame,scene,caller,form,body,source_parts(text,locations,origin),accepted,assent)
 
 
-def recalled_agreements(scenes, reports, bindings, roles, order, glosses, fixed):
+def recalled_agreements(scenes, reports, bindings, roles, order, glosses, fixed, *, exported):
     """Require a unique prior request and an independent witness for different labels."""
     from .character_review import descriptor_multiplicity
     from .dialogue_titles import interaction
@@ -170,8 +170,13 @@ def recalled_agreements(scenes, reports, bindings, roles, order, glosses, fixed)
         prior, = possible
         earlier = bindings[prior.form,prior.scene]
         later = bindings[event.form,event.scene]
+        saved_label = exported.get(earlier,{})
+        replayed_label = (saved_label and saved_label.keys()<={'id','label','voice','brief'}
+                          and normalize_name(saved_label['label'])==prior.form
+                          and roles[earlier].get('scope_scene')==prior.scene)
         if (not prior.accepted or prior.frame==event.frame or earlier==later
-                or {earlier,later} & fixed or any(roles[actor].get('scope_scene') is None for actor in (earlier,later))):
+                or later in fixed or (earlier in fixed and not replayed_label)
+                or any(roles[actor].get('scope_scene') is None for actor in (earlier,later))):
             continue
         forms = (prior.form,event.form)
         independent = gloss_pairs.get(frozenset(forms),{})

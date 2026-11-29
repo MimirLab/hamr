@@ -2013,6 +2013,15 @@ def test_recalled_agreement_keeps_one_actor_in_the_exact_two_chapters(case):
     assert role['scope_scenes']==link['scenes']
     for part in link['evidence']:
         assert part['sha256']==digest(blocks[int(part['block'])].source[part['start']:part['end']].encode())
+    if case=='confirmed':
+        cast_file = {'source_sha256':document.source_sha256,
+                     'roles':{role['id']:{'label':role['label'],'voice':'cast:nigel-thornberry'}}}
+        reimported = plan(document,{'full_cast':cast_file})
+        assert [row['speaker'] for row in reimported['full_cast']['quotation_fragments']]==[
+            row['speaker'] for row in fragments]
+        assert [row['text'] for row in reimported['utterances']]==[row['text'] for row in updated['utterances']]
+        assert all(row['voice']=='cast:nigel-thornberry'
+                   for row in reimported['full_cast']['roles'] if row['id']==link['role'])
 
 
 @pytest.mark.parametrize(('case','resolved'), [
