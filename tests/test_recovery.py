@@ -111,8 +111,18 @@ def test_no_clobber_directory_race(tmp_path):
     assert a.exists() and b.exists()
 
 def test_repair_reuses_unaffected_clip(job):
-    s,j,_=job; render(s,j['id']); old=[clip_key(u,j) for u in j['plan']['utterances']]; repair(s,j['id'],alias='0.08=zero point zero eight'); new=s.get(j['id']); newkeys=[clip_key(u,new) for u in new['plan']['utterances']]
+    s,j,_=job; render(s,j['id']); old=[clip_key(u,j) for u in j['plan']['utterances']]
+    repaired = repair(s,j['id'],alias='0.08=zero point zero eight')
+    new=s.get(j['id']); newkeys=[clip_key(u,new) for u in new['plan']['utterances']]
     assert old[0]!=newkeys[0] and old[-1]==newkeys[-1] and valid_clip(s,newkeys[-1])
+    assert new['clips']=={} and valid_clip(s,old[0]) and not valid_clip(s,newkeys[0])
+    assert repaired['verified_clips']==1 and repaired['total_unique_takes']==2
+    command = [sys.executable,'-m','hamr','--home',str(s.root),'status',j['id']]
+    plain = subprocess.check_output(command,text=True)
+    assert 'Saved audio matches 1 of 2 takes in the current plan.' in plain
+    status = json.loads(subprocess.check_output(command+['--json'],text=True))
+    assert (status['verified_clips'],status['total_unique_takes'])==(1,2)
+    assert s.get(j['id'])==new
 
 
 def test_abbreviation_upgrade_changes_only_affected_keys_and_invalidates_qa(job):
@@ -129,7 +139,7 @@ def test_abbreviation_upgrade_changes_only_affected_keys_and_invalidates_qa(job)
         k=clip_key(u,j);_,receipt=validate_pcm(data);receipt['key']=k
         atomic(s.root/'clips'/k/'audio.pcm',data);writejson(s.root/'clips'/k/'receipt.json',receipt)
     oldkeys=[clip_key(u,j) for u in j['plan']['utterances']];s.save(j)
-    repair(s,j['id'],upgrade_rules=True)
+    repaired = repair(s,j['id'],upgrade_rules=True)
     new=s.get(j['id']);newkeys=[clip_key(u,new) for u in new['plan']['utterances']]
     assert new['plan']['rule_revision']==RULES
     assert oldkeys[0]!=newkeys[0] and oldkeys[-1]==newkeys[-1]
@@ -137,6 +147,7 @@ def test_abbreviation_upgrade_changes_only_affected_keys_and_invalidates_qa(job)
     assert new['document']==j['document'] and new['voice']==j['voice']
     assert new['audio_gate'] and new['audio_gate_approved_plan'] is None
     assert new['audio_gate_approved_takes'] is None and new['audio_review']==[]
+    assert repaired['verified_clips']==1 and repaired['total_unique_takes']==2
 
 def test_cleanup_protects_symlink_and_pins(job,tmp_path):
     s,j,_=job; outside=tmp_path/'sentinel'; outside.mkdir(); (outside/'keep').write_text('keep'); (s.root/'clips'/'symlink').symlink_to(outside,target_is_directory=True)

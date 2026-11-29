@@ -51,6 +51,7 @@ def test_status_rechecks_committed_audio_during_a_live_batch(tmp_path,capsys):
     result = json.loads(capsys.readouterr().out)
     progress = result['pipeline_progress']
     assert result['status']=='rendering'
+    assert (result['verified_clips'],result['total_unique_takes'])==(2,3)
     assert progress['remaining_unique_takes']==1 and progress['total_unique_takes']==3
     assert progress['observed_unique_takes']==1 and progress['historical_observed_unique_takes']==3
     assert checkpoint.read_bytes()==previous

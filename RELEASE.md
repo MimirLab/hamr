@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Job status counts saved audio that matches the current plan, including verified takes kept across a repair or reading-rules upgrade.
 - Hamr reads Project Gutenberg plain-text captions separately from the story. Empty illustration markers stay in the companion, and dialogue quoted in a caption is read by the narrator.
 - Natural mastering reduces short, unusually loud high-frequency bursts in solo and full-cast books. It keeps authored vocal sounds, the verified takes, and the book's timing. [Audio mastering](docs/USAGE.md#audio-mastering)
 - Full Cast designs original character voices. Saved and built-in clones are selected directly for a narrator or a specific role. The cast report identifies any dialogue delivered by the narrator.

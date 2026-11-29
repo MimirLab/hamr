@@ -27,6 +27,32 @@ def prepared(tmp_path):
     return store,job,roles
 
 
+def test_status_checks_binding_receipts_and_keeps_bound_takes_during_preparation(tmp_path):
+    from audiobook.backend import validate_pcm
+    from audiobook.core import RATE, atomic, writejson
+
+    store,job,roles = prepared(tmp_path)
+    mira = next(u for u in job['plan']['utterances'] if u['cast']['speaker']==roles['Mira'])
+    jon = next(u for u in job['plan']['utterances'] if u['cast']['speaker']==roles['Jon'])
+    data = (10000*np.sin(np.arange(RATE)*2*np.pi*220/RATE)).astype('<i2').tobytes()
+    for unit in (mira,jon):
+        clip = jobs.clip_key(unit,job)
+        directory = store.root/'clips'/clip
+        _,receipt = validate_pcm(data)
+        fingerprint = key(full_cast.voice_identity(full_cast.effective_voice(job,unit)))
+        atomic(directory/'audio.pcm',data)
+        writejson(directory/'receipt.json',{**receipt,'key':clip,
+            'voice_sha256':fingerprint if unit is mira else key('different actor')})
+    complete = jobs.summary(store,job)
+    assert complete['verified_clips']==1 and complete['total_unique_takes']>=2
+    del job['cast_voices'][roles['Jon']]
+    del job['cast_voice_selections'][roles['Jon']]
+    store.save(job)
+    incomplete = jobs.summary(store,job)
+    assert incomplete['verified_clips']==1 and incomplete['total_unique_takes'] is None
+    assert store.get(job['id'])==job
+
+
 def fake_transport(monkeypatch, heard=None):
     events=[]
     class Engine:

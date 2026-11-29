@@ -48,6 +48,10 @@ def emit(value,json_mode=False):
             status={'speech_qa_pending':'Speech check pending', 'speech_qa_review':'Listening review needed',
                     'listening_review':'Listening review needed', 'source_review':'Source review needed'}.get(error.get('code'),'Needs review')
         print(f'{value["job"]} · {status} · {value.get("title","")}')
+        if value['status']!='ready' and (verified:=value.get('verified_clips')):
+            total = value.get('total_unique_takes')
+            count = f'{verified:,} of {total:,}' if total is not None else f'{verified:,}'
+            print(f'Saved audio matches {count} takes in the current plan.')
         if cast_progress and 'roles_to_refresh' in cast_progress:
             count = cast_progress['roles_to_refresh']
             print(f'Character evidence refresh · {count:,} affected {"role" if count==1 else "roles"}')
