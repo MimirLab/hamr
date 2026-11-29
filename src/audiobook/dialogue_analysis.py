@@ -670,11 +670,11 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             stop = report['reporting_end']
             words = text[right['start']+1:right['end']-1].strip()
             gap = text[stop:right['start']]
-            action = (action_continuations and native_order and first.get('basis')=='explicit_reporting_clause'
-                      and not following and text[stop-1]==',' and FIRST_PERSON_WORD.search(words)
-                      and CONTINUING_ACTION.fullmatch(gap)
-                      and attested_continuation(left,right,report,text,locations,native_order,
-                                                gesture=CONTINUING_ACTION))
+            same_subject_action = (
+                action_continuations and native_order and first.get('basis')=='explicit_reporting_clause'
+                and not following and text[stop-1]==',' and FIRST_PERSON_WORD.search(words)
+                and CONTINUING_ACTION.fullmatch(gap)
+                and attested_continuation(left,right,report,text,locations,native_order,gesture=CONTINUING_ACTION))
             native_resume = False
             if resumed and native_order:
                 line_ids = dict.fromkeys(p['block'] for p in (
@@ -682,7 +682,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                 lines = [blocks[block] for block in line_ids]
                 native_resume = len(lines)>1 and all(native_order[a.id]+1==native_order[b.id]
                     and adjacent_native_lines(a,b) for a,b in pairwise(lines))
-            if not (native_resume or action):
+            if not (native_resume or same_subject_action):
                 if len(first['parts'])!=1 or first['parts'][0]['block']!=second['parts'][0]['block']:
                     continue
                 if len(second['parts'])!=1:
@@ -714,12 +714,12 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     aside = not (ASIDE_OTHER_ACTOR.search(action) or ASIDE_TURN_CUE.search(action)
                                  or HANDOFF.search(action) or REPORTING_HANDOFF.search(action))
             if (not left['end']<=report['reporting_start']<stop<=right['start']
-                    or '\n\n' in bridge and not (native_resume or action)
-                    or not (gesture or aside or resumed_aside or action) and gap.strip()
+                    or '\n\n' in bridge and not (native_resume or same_subject_action)
+                    or not (gesture or aside or resumed_aside or same_subject_action) and gap.strip()
                     or text[left['start']]!=text[right['start']]
                     or not words or (words[-1] not in '.!?' and not (
                         (resumed or ordered_aside) and words.endswith(('—','–','--','…'))))
-                    or not (gesture or ordered_aside or (aside or action or punctuation=='.') and words[0].isupper()
+                    or not (gesture or ordered_aside or (aside or same_subject_action or punctuation=='.') and words[0].isupper()
                             or narrated and punctuation==',' and words[0].islower()
                             or semicolon_continuations and punctuation==';' and words[0].islower())
                     or tail not in ('','.','!','?')):
