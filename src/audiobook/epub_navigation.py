@@ -5,6 +5,30 @@ occurrences stay in the primary reading flow even if navigation omits them.
 """
 import copy
 from .core import Block,key,Error
+from .epub_semantics import HEADING_ORDINAL
+
+
+def heading_group_passages(blocks, entries):
+    """Keep title parts out of prose while retaining authored navigation."""
+    groups = {}
+    for block in blocks:
+        loc = block.locator
+        if (member:=loc.get('heading_group')) and block.role in ('body','heading'):
+            groups.setdefault((loc['occurrence'],loc['path'],member['rank']),[]).append(block)
+    targets = {(item['path'],item['rank']) for item in entries if item['status']=='resolved'}
+    for group in groups.values():
+        primary = next((part for part in group if part.locator['heading_group']['part']=='heading'),None)
+        if primary is None:
+            continue
+        first = group.index(primary)
+        for index,part in enumerate(group):
+            part.role = 'heading'
+            part.evidence.append('Authored EPUB heading group')
+            loc = part.locator
+            rank = loc.get('dom_rank',loc.get('text_node_rank',-1))
+            if index<first and 'source_range' not in loc and (loc['path'],rank) not in targets:
+                part.chapter = primary.chapter
+                loc['chapter_id'] = primary.locator['chapter_id']
 
 
 def route(blocks,entries,soup):
@@ -37,7 +61,7 @@ def route(blocks,entries,soup):
         for entry in pending:
             offset=starts.get(entry['anchor'])
             if offset is None or not 0<offset<base_length:continue
-            protected=any(s['kind'] in ('mathml','note_reference','pronunciation_hint','ruby') and s['source_start']<offset<s['source_end'] for s in spans)
+            protected=any(s['kind'] in ('mathml','note_reference','pronunciation_hint','ruby',HEADING_ORDINAL) and s['source_start']<offset<s['source_end'] for s in spans)
             in_word=block.source[offset-1].isalnum() and block.source[offset].isalnum()
             if block.role not in ('body','heading','caption') or protected or in_word:
                 boundary_ranks[0]=max(boundary_ranks[0],entry['rank'])

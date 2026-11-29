@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "compatible_registry_sha256": [
+    "217449c6be376b20999fff13a8ca9b3dd877c6711ec178ba33cf65dfe1b8d180",
     "0ed1b1c97ebe7dcd0a127a199a800d6811deb5d297ae9cbbb65b9ae83da6ef67",
     "5dafbc09aceaa011aca0e34bcb4b65458714015882c569e978b52727e6d92bbe",
     "d5a5def411723715e4e674ab5f2c84aac150fc64c45cdea9b502b5156be70da3",
@@ -71,6 +72,7 @@
     "whisper": {
       "cues": ["whispered"],
       "instruction": "Whisper the words inside the quotation in a close, breathy, almost unvoiced voice, clearly enough to understand. Use the usual reference narrator for the attribution. Say every word.",
+      "cast_instruction": "Whisper the entire line in a close, breathy, almost unvoiced whisper. Keep the character and every word clear.",
       "role_after_instruction": "Read the quoted words in a light, breathy whisper. Give the full attribution in your normal speaking voice, with clear word endings.",
       "continued_turn_instruction": "Read both quotations in the same light, breathy whisper, with clear consonants. Use normal spoken narration for the full attribution between them.",
       "quote_marker": "(whispering)"

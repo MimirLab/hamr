@@ -62,6 +62,49 @@ def test_known_orthographic_compounds_do_not_permit_arbitrary_merges():
     assert c('nowhere')!=c('now here')
 
 
+def test_spaced_everybody_keeps_recorded_insertions_and_omissions_visible():
+    from audiobook.speech_compare import residual_edits
+
+    expected = "(looking round with the most good-humoured dependence on every body's assent)"
+    heard = 'Looking round with the most good-humoured dependence on everybody’s assent.'
+    assert c('Every body was quiet.') == c('Everybody was quiet.')
+    assert c(expected) == c(heard)
+    edits = residual_edits(c(expected), c(heard + ' He.'))
+    assert [(row['operation'],row['observed']) for row in edits] == [('insert',['he'])]
+    assert c(expected) != c(heard.replace('everybody’s','every'))
+
+
+def test_historical_compounds_compare_without_hiding_spoken_word_changes():
+    from audiobook.speech_compare import residual_edits
+
+    expected = 'I daresay we can go to the sand-pit to-morrow.'
+    observed = 'I dare say we can go to the sandpit tomorrow.'
+    assert c(expected) == c(observed)
+    edits = residual_edits(c(expected), c(observed + ' Now.'))
+    assert [(row['operation'], row['observed']) for row in edits] == [('insert', ['now'])]
+    assert c(expected) != c(observed.replace('tomorrow', 'today'))
+    assert c(expected) != c(observed.replace('sandpit', 'pit'))
+    assert c('Good-bye to the gold-fish for ever.') == c('Goodbye to the goldfish forever.')
+    assert c('Some day we can get on to the gate-house.') == c('Someday we can get onto the gatehouse.')
+
+
+def test_pence_compounds_preserve_the_price_and_unit_for_both_observers():
+    from audiobook.pipeline import corroborated, critical
+
+    expected = 'The shop offered the crocodile-skin purse for nine-pence, without change.'
+    first = expected.replace('nine-pence','ninepence')
+    second = first.replace('crocodile-skin','crocodile skin').replace(', without',' without')
+    assert c(expected)==c(first)==c(second)
+    assert quantities(c(first))==['9']
+    assert not critical(expected,first)
+    assert not corroborated(expected,first,second)
+    assert 'quantity' in critical(expected,first.replace('ninepence','sixpence'))
+    assert 'math_or_unit' in critical(expected,first.replace('ninepence','nine shillings'))
+    assert 'math_or_unit' in critical(expected,first.replace('ninepence','nine'))
+    assert c('minus twopence')==c('minus two pence')
+    assert c('Sixpence and twelve pence')==c('6 pence and twelvepence')
+
+
 def test_printed_roman_amendment_labels_match_the_spoken_number():
     ref = 'Article the fifth [Amendment III]'
     assert c(ref)==c('Article the fifth, Amendment three.')
@@ -118,6 +161,15 @@ def test_negative_contractions_and_elongated_no_preserve_polarity():
     assert c('know')!=c('no')
     assert c('for')!=c('four')
     assert quantities(c('faculty, four'))==['4']
+
+
+def test_have_contractions_preserve_subjects_and_modals():
+    source = 'I’ve a very important message for Superintendent Falmouth.'
+    assert c(source)==c('I have a very important message for Superintendent Falmouth.')
+    assert c(source)!=c('Have a very important message for Superintendent Falmouth.')
+    assert c("They've said he should've called.")==c('They have said he should have called.')
+    assert c("They've said he should've called.")!=c('They have said he could have called.')
+    assert c("I’d leave.")!=c('I had leave.')
 
 
 def test_uncertainty_and_fraction_drops_are_not_hidden_by_matching_numbers():
@@ -334,3 +386,21 @@ def test_common_english_spelling_variants_preserve_changed_words():
     assert c('Two travellers favour the new defences.') != c('Two travellers fear the new offences.')
     assert c('Descent from a common ancestor.') != c('Dissent from a common ancestor.')
     assert c('The fox caches food.') != c('The fox catches food.')
+    assert c('A syphon, armour and a moustache.') == c('A siphon, armor and a mustache.')
+    assert c('A syphon, armour and a moustache.') != c('A siphon, arm and a mustache.')
+    assert c('The gipsy walked over to the gipsies.') == c('The gypsy walked over to the gypsies.')
+    assert c('Bring two syphons to-day.') != c('Bring three siphons today.')
+    assert c('Do not bring the syphon to-day.') != c('Do bring the siphon today.')
+    assert c('I heard you, señor.') == c('I heard you, senor.')
+    assert c('I heard you, señor.') != c('I heard you, senior.')
+    assert c('El año de la guerra.') != c('El ano de la guerra.')
+
+
+def test_equivalent_name_spellings_preserve_adjacent_words_and_changed_sounds():
+    from audiobook.speech_compare import notation_observation
+
+    assert c(notation_observation('Jon asked,','John asked.'))==c('Jon asked,')
+    assert c(notation_observation('John asked,','Jon asked.'))==c('John asked,')
+    assert c(notation_observation('Jon asked,','Joan asked.'))!=c('Jon asked,')
+    assert c(notation_observation('Jon asked,','John.'))!=c('Jon asked,')
+    assert c(notation_observation('Jon counted four birds.','John counted five birds.'))!=c('Jon counted four birds.')

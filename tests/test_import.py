@@ -67,6 +67,22 @@ def test_repeated_epub_and_nonlinear_note():
     assert all('Only after cooling below 8 degrees.' not in b.source for b in refs)
     assert [b.locator['occurrence'] for b in refs]==[1,3]
 
+
+@pytest.mark.parametrize('declared,codec',[('windows-1252','cp1252'),('UTF-16','utf-16')])
+def test_epub_honors_declared_spine_encoding(declared,codec):
+    source=io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(make_epub())) as original, zipfile.ZipFile(source,'w') as edited:
+        for name in original.namelist():
+            if name=='OEBPS/b.xhtml':
+                xhtml=(f'<?xml version="1.0" encoding="{declared}"?>'
+                       '<html><body><h1>Beta</h1><p>“Café,” said Mira.</p></body></html>')
+                edited.writestr(name,xhtml.encode(codec))
+            else:
+                edited.writestr(name,original.read(name))
+    observed=[block.source for block in epub(source.getvalue()).blocks if block.chapter=='Beta']
+    assert observed==['Beta','“Café,” said Mira.']
+
+
 def test_archive_traversal_and_expansion():
     b=io.BytesIO()
     with zipfile.ZipFile(b,'w') as z: z.writestr('../evil','no')

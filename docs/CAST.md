@@ -26,6 +26,150 @@ hamr open 'My book.epub' --voice cast:cave-johnson --output ~/Audiobooks
 
 Existing books keep their saved voices when you change the default. Follow the [first-book steps](../README.md#epub-to-audiobook-in-three-commands) to turn a document into an M4B.
 
+## A cast inside one book
+
+Keep one voice for the narrator and give recognized speaking characters their own:
+
+```sh
+hamr open 'My book.epub' --full-cast \
+  --voice cast:the-stanley-parable-narrator --output ~/Audiobooks
+```
+
+Full-cast planning reads the whole source before selecting chapters. It preserves authored speaker ownership and recognizes reporting subjects in prose. For some untagged replies and pronouns it compares nearby speakers, action beats and names used in direct address. `hamr cast inspect JOB --json` includes the ranked cues for inferred speakers. When the evidence cannot support a speaker, the narrator reads the passage. Reporting words stay with the narrator, including the tag between two parts of a whispered quotation. Pauses distinguish names, reporting clauses, dialogue, narration and chapter breaks, counting quiet already present in a recording.
+
+When the prose says that a character reads a letter aloud or recites a verse, that character performs the quoted words. The surrounding prose stays with the narrator. The cast report includes the source cue and keeps the borrowed words separate from the reader’s own testimony.
+
+A heading such as “Chapter Two · Thom” can identify the character behind a first-person dialogue tag. So can the narrator's answer to “What’s your name?” when it is clear who answers. Repeated forms of address can confirm the identity across chapters of the same story. The configured narrator reads the prose and tags. The character voices their quoted dialogue and supported reactions. Inspect `viewpoints` in the cast report for the source evidence. Listener-facing captions can show “Viewpoint speaker” until the name appears in the source.
+
+When someone introduces themselves by name, Hamr can connect the introduction to the same paragraph’s speech tag. An opening line tagged “exclaimed the guide” and a following “My name is Mara” can therefore use one actor. The narrator reads the tag and its description of the voice. In the cast report, `identity_evidence` points to the name as printed.
+
+When the preceding narration clearly describes that same person, Hamr can carry the description into the character dossier. An age estimate stays an estimate, and an age at death stays tied to that point in the story. The dossier gives you the source wording and the name reveal that supports the link.
+
+When a narrated sentence clearly names who laughs, that actor can give the reaction after the complete sentence. Hamr keeps all the original words. If two available speech checkers hear extra words in the reaction, Hamr retries it within the book’s retake budget. If the attempts run out, Hamr keeps the narrated sentence and lists the omitted sound under `reaction_omissions` in `companion.json`. Use the recorded utterance ID with `hamr repair JOB --retake ID`, then `hamr resume JOB`, to try that sound again.
+
+When characters laugh together, Hamr aligns their separately checked recordings and plays both voices at once. Sequence cues such as “and then” keep the reactions in order. The companion records the common onset and each actor's own take, so you can retake one actor without regenerating the others.
+
+When the prose gives several characters a line together, each actor speaks the same words. This includes source cues such as “they both said yes” after an identified pair and TEI speeches with several named speakers. “In turn” keeps each reply in order. For a shared reply with no specified lead, natural mastering tries small timing differences with either actor leading. Two independent speech checks must agree on the mixed words, including in the exported audiobook. Hamr keeps authored unison aligned and uses aligned speech if the timing alternatives fail the checks. The companion shows each take, and one caption covers the full shared reply.
+
+Natural mastering calibrates the actors' ordinary speech to a shared baseline, then regulates authored quiet or forceful delivery relative to it. It handles roles with only one or two lines and reports when a role's ordinary level must be estimated. Adjustments preserve words, acting and timing; verified mixed dialogue/reporting scopes are controlled separately. The report records voice calibration, delivery gain, constraints and final decoded levels. Original recordings stay available.
+
+When a short narrator tag ends with an isolated burst after a long quiet gap, Hamr checks the retained speech with two offline speech checkers before adjusting the tail. The mastering report identifies the original take and the cut.
+
+When an attributed speech tag leads straight into a clearly timed action, natural mastering can tighten the pause before the action. It credits the quiet in both recordings, adjusts only inserted silence, and cites the words that establish the cue in the mastering report. Authored breaks and chapter pauses keep their timing.
+
+To remaster an existing book without generating new speech, run `hamr repair JOB --mastering natural`, then `hamr resume JOB --no-synthesis`. The previous edition remains available. `--mastering off` bypasses mastering when you want the original levels.
+
+To choose the actors yourself, queue the book and open its cast editor:
+
+```sh
+hamr queue 'My book.epub' --full-cast \
+  --voice cast:the-stanley-parable-narrator --output ~/Audiobooks
+hamr cast review JOB --serve
+```
+
+Replace `JOB` with the printed job ID and open the local link in a browser. Filter by chapter or speaker, read the evidence, and listen to saved recordings when they are available. Change a role's actor, name or brief, reassign an exact line, or give one occurrence a separate role. **Preview change** lists the affected passages and speech requests. **Apply change** saves a new revision. Run `hamr resume JOB` when you're ready to render. Cast evidence may include plot spoilers.
+
+When the same character has two entries, choose **Merge role** on the entry you want to absorb and select the role whose voice you want to keep. Preview the change before applying it. The printed dialogue and reporting words stay with their source passages. The combined dossier can use the speech from both entries. Hamr asks you to correct the source assignment first if the two roles share a line as distinct speakers.
+
+### Carry a voice into another book
+
+Prepare the actor in the first book, then open cast review for the second. On the matching role, choose **Link series actor**, pick the saved book and actor, and preview the affected passages. Apply the link to reuse the exact voice reference and transcript. The current book keeps its own role name, source evidence, and scene direction. Hamr stores the locked reference in the local state so it can still render after the source job is removed. To remove a link, edit the role and choose **Use automatic casting** or select a different voice.
+
+The same link works through the structured editor. Save this JSON with the destination job's revision and role ID and the source job and role IDs. Run `hamr cast review JOB --edit link.json --json`, then add the returned `preview_sha256` to the file and rerun with `--apply`.
+
+```json
+{"revision": 1, "operation": {"action": "series", "role": "DESTINATION_ROLE", "from_job": "SOURCE_JOB", "from_role": "SOURCE_ROLE"}}
+```
+
+You can also export the cast and edit it as JSON:
+
+```sh
+hamr queue 'My book.epub' --full-cast \
+  --voice cast:the-stanley-parable-narrator --output ~/Audiobooks
+hamr cast inspect JOB
+hamr cast dossier JOB
+hamr cast export JOB --output cast.json
+```
+
+In `cast.json`, change a role's `voice` to an included ID such as `cast:garak`, a saved custom voice, or `narrator`. You can also edit its display `label` and `brief`. Keep the role IDs and source checksum. Export prints the exact revision-checked repair command. Run that command after editing, then `hamr resume JOB`.
+
+Use `hamr cast dossier JOB --role 'Mara Reed'` to see which lines and voice descriptions support the casting. Hamr shows a suggested voice brief, adjacent exchanges, and preview commands for passages in the saved selection. The dossier follows planned speaking assignments across the whole book, including chapters outside the current render. It keeps differing descriptions and their sources available so you can direct the change in delivery. Copy or adapt the suggestion into the role’s `brief` in the exported cast file. Use `--json` for the exact wording, source offsets and checksums.
+
+With local analysis configured, Hamr builds a cited biography to guide casting. The voice designer uses it to choose a recognizable actor, and the scene stage uses verified observations to track temporary changes in delivery. Hamr checks claims against the book and keeps accusations and guesses attached to the person who said them. The dossier JSON includes the scene, claim scope, reviewed source and unresolved contradictions. It may reveal plot developments outside the current render.
+
+With local cast analysis set up, Hamr designs a voice for each speaking role with a supported actor profile. Verified scenes show the range that voice needs. Hamr uses them to choose a reusable texture and phrasing gesture, with moments like a gasp or whispered aside handled in their own scenes. A documented lasting speech habit can carry across the actor’s ordinary lines.
+
+An edition can specify a pronunciation. Otherwise Hamr looks for the character's own accent or formative language. When the book establishes a regional or cultural background, Hamr can use it to choose a representative accent. The dossier JSON shows the supporting claim and wording for source-based choices.
+
+A book can establish a character's physical form in a single line of narration. For supported fantasy forms, Hamr uses that evidence to give the actor a distinct vocal body. An orc can keep vocal weight and roughness at a high pitch, and a siren can carry melody through ordinary dialogue. The dossier shows the source evidence and the acoustic properties chosen for the portrayal. A stated voice property or edition direction takes priority for that property. Hamr uses stronger guidance when creating a high, rough actor reference and records the setting alongside the saved voice.
+
+Breeze records a short reference, then the offline speech checker verifies its script. Characters with identical voice directions get separate generation seeds, so Hamr can keep different recordings while respecting the same vocal traits. When two independent checkers agree on a single determiner substitution in that reference, Hamr preserves the recorded words in the reference transcript. Hamr keeps the verified voice with the job and reuses it for later chapters, previews and retakes. When an original voice is unavailable, the narrator can read the dialogue. The cast report records which roles are narrated and any failed voice verification.
+
+The role dossier shows the instruction sent to Breeze. When a requested low register measures unusually high, Hamr can try a second seed and check the same printed dialogue with both references, including in a single-character preview. The dossier reports whether the retake met the pitch and speech checks. Use its passage previews to hear the voice in context.
+
+Full Cast can carry a stated childhood age into the voice direction, including a named group that the narration describes together. The dossier gives the source passages for the age. A specific voice direction in the cast brief takes priority.
+
+Hamr can carry a temporary delivery change through the supported turn or scene. A source-supported recovery returns the affected parts of the delivery to the actor’s ordinary voice. Use the cast report to see which scenes were scored and the passage plan to see the effective direction. An explicit passage instruction takes priority.
+
+A voice change regenerates that role's affected requests. Other checked recordings remain reusable. A label or brief change keeps the same conditioning audio. `hamr preview JOB --utterance ID --play` auditions a planned passage with its selected actor. The companion records who spoke each segment and which voice reference was used.
+
+Choose a built-in clone or a saved voice with `--voice VOICE` for the narrator, or assign it to a specific character in `roles` in a cast recipe. Use `cast:NAME` for a built-in or the saved voice ID for your own reference. Automatic cast roles use original designs from the book. Hamr reports shared conditioning and narrated roles under `voice_allocation` in `hamr cast inspect JOB --json`.
+
+Without text analysis, a clear description of the character's voice, presentation or physical form can still guide a book-specific Breeze voice. A phrase such as “in her usual deep voice” carries more weight than a pitch change described for one line. The dossier shows the exact source and any conflicting descriptions.
+
+A directly attributed designation such as “the young woman”, a printed honorific, or an unambiguous named action can also guide a sparse character’s voice. Hamr records the supporting wording and chooses resonance and phrasing to help distinguish speakers in nearby dialogue. A reporting manner such as “moodily” remains with the narrator and the character keeps their original role.
+
+A character can keep one actor when the text switches between a name and a title. Hamr keeps a title like “the captain” tied to the scene that identifies its speaker. The plan retains the printed labels, and `hamr cast inspect JOB --json` includes the source evidence for each link.
+
+A character can also identify themselves by name or be named in reply when they ask another character to recognize them. Hamr can use that exchange to keep one actor for the short and full names, including on the source-only path.
+
+A name and a description like “our visitor” can share one actor when the arrival and departure describe the same person. The link stays within that visit. A clear reply that repeats the character’s reason for coming can carry the same voice into an untagged line. The cast report retains the arrival, departure and exchange as source evidence.
+
+### Review uncertain speakers locally
+
+```sh
+hamr doctor
+hamr setup --cast-analysis
+hamr plan "My book.epub" --full-cast --json
+hamr open "My book.epub" --full-cast --voice cast:nigel-thornberry
+```
+
+Setup tries a fitting GPU route for the recommended embedding model and checks the actual device and passage ranking. It can fall back to CPU with the same weights. It then considers the pinned Ternary Bonsai 2 profiles that fit the current host and checks context and attribution of two identical lines before saving that recipe. These checks verify installation and execution. Broader editorial accuracy is measured separately.
+
+Linux can use an eligible AMD ROCm device, Vulkan or CPU. When a matched casting comparison covers the detected hardware and context, `doctor` explains which backend it favors and why.
+
+Use `hamr doctor --json` to see each fitting profile, its cache format, memory estimate and download size. Setup accepts `--embedding-profile PROFILE` and `--cast-profile PROFILE` for exact choices, and `--cast-context TOKENS` for a required biography and analysis context. To put retrieval on CPU, run `hamr setup --cast-analysis --embedding-profile harrier270_q8`. Text analysis still chooses its own route. Ordinary decoding is the automatic choice while DFlash2 quality and speed are being qualified across workloads. Explicit DFlash2 profiles use their trained matching head and check that the runtime actually verified draft tokens.
+
+Jina v5 Nano and Small are available as `jina5_nano_q8` and `jina5_small_q8` for character evidence retrieval. They use about 233 MB and 639 MB respectively for the model download. Both have been checked on Linux CPU and AMD ROCm. On a compatible accelerator, choose the device-specific ID listed by `doctor`. Setup runs a passage-ranking check before activating the selected model.
+
+Hamr uses source rules first, then asks the text model to propose speakers and check uncertain lines against the printed evidence. It releases that runtime before the encoder indexes the whole edition and retrieves passages for each character. The encoder exits before text analysis resumes for dossiers and voice direction. A verified reporting clause can recover a misassigned line and supply evidence for the correct character. An exchange with a named listener and a supported clarification can inform the scene’s delivery. Unresolved dialogue stays in the recording and is marked in the cast report. Independently supported narration can still supply character facts.
+
+When a named subject in the previous paragraph leads into an attached pronoun tag, Hamr can recheck those two paragraphs on their own. A matching model answer and the exact printed passage establish the actor. If both halves of an interrupted sentence are verified, they share one actor turn while the narrator reads the reporting words.
+
+Run `hamr status JOB` during this preparation to see the last saved Full Cast stage and its counts. `hamr status JOB --json` includes a `cast_progress` record with speaker proposals, speaker reviews and completed dossier packets. Earlier checkpoints can show saved counts before a phase or total is available.
+
+When Hamr prepares character voices, status shows saved reference recordings and the speech checks they have passed. The JSON field `actor_reference_progress` reports the counts for this round of character voices. The resume command reuses recordings and checks that match the saved cast and engine.
+
+After a speaker edit or reading-rule upgrade, the same command shows how many roles need refreshed character evidence and the latest saved preparation stage. Use the printed resume command after an interruption.
+
+When a reporting clause uses a shared surname, Hamr checks the surrounding passage against the possible speakers with that name. The cast editor shows the shared tag and the possible speakers. A contextual choice can guide the reading while the dossier continues to require source-confirmed evidence for facts.
+
+A reporting tag can describe the speaker’s condition between two parts of the same turn. When the surrounding text supports that continuation, Hamr gives both parts to the same actor and reads the tag with the narrator. The complete turn can then inform that character’s dossier.
+
+A tag such as “came Mira’s voice from the next room” identifies the owner of the preceding quote. A continuation in the same paragraph can stay with Mira when the text supports it. The narrator reads the tag and the location.
+
+An explicit vocal direction in a reporting tag follows the dialogue it describes. In “Put the lantern out,” Mira said hoarsely, Mira’s line carries the hoarseness and the narrator reads the tag. Other scenes, including an earlier telling of the same line, use their own evidence.
+
+When the speaker is unverified, Hamr sets the reporting tag aside as evidence about named relationships. The dossier can still use the surrounding narration, and the tag stays in the audiobook and cast review.
+
+Dossier claims keep the source lines that link a pronoun to its character. A spoken promise supplies evidence for the promise, and a separate account of what happened can support the event itself. The dossier links each claim to the relevant passages.
+
+First-person lines keep their actor, with the listener-facing name shown from its source reveal. Authored and manual assignments take precedence. The job saves completed indexing and analysis batches for `hamr resume JOB` and releases the text model before rendering. If you set up cast analysis before retrieval was added, run setup again to enable it for new books.
+
+After you correct a speaker, `hamr resume JOB` refreshes any affected character dossiers before rendering. Hamr reuses evidence whose source and ownership still match, keeps pinned voices and reuses matching speech takes. The cast editor shows when a change needs this refresh.
+
+Without a usable local model, Full Cast uses source rules. It recognizes a named reporting line ending in a colon immediately before a separate dialogue paragraph. If a configured model cannot run, Hamr reports the reason when starting the render and in `hamr status JOB`. Use `--cast-analysis enhanced` to require the model or `--cast-analysis code` to skip new model calls. Use `hamr cast inspect JOB --json` to inspect applied choices and unresolved results.
+
 ## For the curious
 
 *Nature and science.*

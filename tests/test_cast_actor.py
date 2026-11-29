@@ -1,0 +1,675 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from audiobook import cast_actor
+from audiobook.core import key
+
+
+def character():
+    role = {'id':'bea','label':'Bea'}
+    biography = {'claims':[{
+        'id':'origin','statement':'Bea spoke Polish at home before learning English.',
+        'scope':'identity','facet':'social_formation','basis':'narrator_assertion','stance':'asserted',
+    }],'sections':[]}
+    return role,biography
+
+
+def acoustic_reply(revision=cast_actor.REVISION):
+    fields = {field:values[0] for field,values in cast_actor.OPTIONS.items()}
+    if revision>=4:
+        return fields | {'texture':'clean and direct','gesture':'connected sweep'}
+    return fields | {
+        'character_sound':'Keep a settled vocal tone.',
+        'signature':'Release the final consonant gently.',
+    }
+
+
+class Model:
+    def __init__(self, replies):
+        self.replies = iter(replies)
+        self.calls = []
+
+    def decide(self,messages,schema,limit):
+        self.calls.append(json.loads(messages[1]['content']))
+        reply = next(self.replies)
+        assert reply.keys()==schema['properties'].keys()
+        return reply,{'preflight_tokens':100}
+
+
+def test_durable_pronunciation_survives_recovery_and_cannot_change_in_acoustic_pass():
+    role,biography = character()
+    analysis = SimpleNamespace(roles={'bea':role},discovery={'dialogue_turns':[]},source_presentations={})
+    ledger = {'revision':cast_actor.REVISION,'profiles':{}}
+    model = Model([
+        {'source':'f1','accent':'Light Polish influence in English'},
+        {'authority':'speech_history'},
+        acoustic_reply(),
+    ])
+    def interrupt(point):
+        if point=='after_cast_actor_pronunciation':
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        cast_actor.complete(lambda:model,[('bea',biography)],analysis,ledger,interrupt)
+    assert len(model.calls)==2
+    assert cast_actor.inspect(role,biography,ledger) is None
+    cast_actor.complete(lambda:model,[('bea',biography)],analysis,ledger,lambda point:None)
+    assert len(model.calls)==3 and model.calls[-1]['pronunciation_fixed']
+    assert 'Light Polish influence in English' not in json.dumps(model.calls[-1])
+    proposal = cast_actor.inspect(role,biography,ledger)
+    assert proposal['profile']['accent_claims']==['origin']
+    assert proposal['profile']['accent_authority']=='speech_history'
+    assert 'Light Polish influence in English.' in proposal['reference_direction']
+    assert proposal['pronunciation_evidence']=={'claim':'origin','witness':'Bea spoke Polish at home'}
+
+
+def test_pronunciation_keeps_literal_edition_override_and_rejects_an_invented_blend():
+    role,biography = character()
+    role['brief'] = 'Use London English with clear articulation.'
+    projection,_ = cast_actor.project(role,biography)
+    output,history = cast_actor.pronunciation(Model([
+        {'source':'edition','accent':'London English with a Polish trace'},
+        {'source':'edition','accent':'London English'},
+        {'authority':'edition_direction'},
+    ]),projection)
+    assert 'review' not in history[0]
+    assert output=={'accent':'London English','accent_claims':[],'accent_authority':'edition_direction'}
+
+
+def test_pronunciation_declines_adult_language_as_an_accent_and_clears_generic_citation():
+    role,biography = character()
+    biography['claims'][0]['statement'] = 'Bea studied Polish in adulthood for a trip.'
+    projection,_ = cast_actor.project(role,biography)
+    output,history = cast_actor.pronunciation(Model([
+        {'source':'f1','accent':'Polish accented English'},
+        {'authority':'unsupported'},
+        {'source':'f1','accent':'General'},
+    ]),projection)
+    assert history[0]['review']['authority']=='unsupported'
+    assert output==cast_actor.editorial_pronunciation()
+
+
+def test_supported_age_survives_actor_design_and_respects_the_edition():
+    role = {'id':'baby','label':'The Baby'}
+    claim = {'id':'age','statement':'The Baby was a baby.','scope':'identity',
+             'facet':'social_formation','basis':'narrator_assertion','stance':'asserted',
+             'witnesses':[{'text':'He was the baby, and they called him that because'}]}
+    biography = {'claims':[claim],'sections':[]}
+    projection,_ = cast_actor.project(role,biography,source_age=True)
+    locked = {'age':{'value':'very young child','sources':['age']}}
+    assert cast_actor.fixed_properties(projection)==locked
+    model = Model([{**acoustic_reply(),'age':'very young child'}])
+    profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
+    assert model.calls[0]['explicit_voice_properties']=={'age':'very young child'}
+    assert cast_actor.compile_direction(profile).startswith('Very young child ')
+    overridden,_ = cast_actor.project({**role,'brief':'Use an adult voice.'},biography,source_age=True)
+    assert cast_actor.fixed_properties(overridden)=={'age':{'value':'adult','sources':['edition']}}
+    earlier,_ = cast_actor.project(role,biography)
+    assert 'age' not in cast_actor.fixed_properties(earlier)
+
+    ledger = {'revision':cast_actor.REVISION,'profiles':{'baby':{
+        'input_sha256':key(earlier),
+        'pronunciation':cast_actor.editorial_pronunciation(),
+        'design':{**acoustic_reply(),'age':'adult',**cast_actor.editorial_pronunciation(),'habits':[]}}},
+        'contrasts':{'baby':{'nearby_role':'other'}},'contrast_done':['baby']}
+    graph = SimpleNamespace(roles={'baby':role},source_presentations={},source_voice_fit=9,
+                            discovery={'dialogue_turns':[]})
+    retry = Model([{**acoustic_reply(),'age':'very young child'}])
+    cast_actor.complete(lambda:retry,[('baby',biography)],graph,ledger,lambda point:None)
+    rebuilt = cast_actor.inspect(role,biography,ledger,source_age=True)
+    assert rebuilt['explicit_voice_properties']==locked
+    assert rebuilt['profile']['age']=='very young child'
+    assert len(retry.calls)==1
+    assert not ledger['contrasts'] and not ledger['contrast_done']
+
+    for invalid in ('His brother was the baby.', 'He owned a baby goat.','He was a child of old age.'):
+        dubious = {'claims':[{**claim,'witnesses':[{'text':invalid}]}],'sections':[]}
+        projected,_ = cast_actor.project(role,dubious,source_age=True)
+        assert 'age' not in cast_actor.fixed_properties(projected)
+
+
+@pytest.mark.parametrize(('narration','expected'), [
+    ('Ada and Ruth were children.', {'Ada','Ruth'}),
+    ('They asked whether Ada and Ruth were children.', set()),
+    ('“Ada and Ruth were children,” he said.', set()),
+    ('Ada and Ruth will find the key. But the children themselves had no idea.', set()),
+    ('The boys despaired, but Ada was always a hopeful child.\n\n'
+     'Ada and Ruth will find the key.\n\nBut the children themselves had no idea.', {'Ada','Ruth'}),
+    ('Ada was a child. Ruth was an adult.\n\n'
+     'Ada and Ruth will find the key.\n\nBut the children themselves had no idea.', {'Ada'}),
+    ('Ada was a child. Ada is now an adult.', set()),
+])
+def test_default_plan_uses_literal_source_age_with_group_and_phase_controls(tmp_path,narration,expected):
+    from audiobook.full_cast import Analysis
+    from audiobook.intake import inspect_source
+    from audiobook.planner import plan
+
+    source=tmp_path/'keys.txt'
+    source.write_text('“Bring the lantern,” Ada said.\n\n“Keep it high,” Ruth replied.\n\n'+narration)
+    document=inspect_source(source)
+    result=plan(document,{'full_cast':{}})['full_cast']
+    roles = {row['id']:row['label'] for row in result['roles']}
+    ages = {roles[role] for role,dossier in result['dossiers'].items()
+            if dossier.get('actor_proposal',{}).get('profile',{}).get('age')=='child'}
+    assert ages==expected
+    prior=plan(document,{'full_cast':{}},rule_revision='faithful-104')['full_cast']
+    assert all('age' not in row.get('actor_proposal',{}).get('profile',{})
+               for row in prior['dossiers'].values())
+    if 'had no idea' in narration and 'Ruth' in ages:
+        from audiobook.cast_claims import named_portrayals
+        from audiobook.cast_evidence import named_windows
+        from audiobook.dialogue_identity import for_rules
+
+        graph=Analysis(document,{},identity_revision=for_rules('faithful-105'),source_voice_fit=9)
+        ruth=next(role for role,label in roles.items() if label=='Ruth')
+        packet={'role':ruth,'labels':roles,
+                'evidence':list(named_windows(graph,ruth,'formation',graph.named_descriptions[ruth]))}
+        dossier={'claims':{},'evidence':{}}
+        named_portrayals(packet,dossier)
+        claim,=dossier['claims'].values()
+        assert claim['source_observation']=={'age':'child'}
+        assert {dossier['evidence'][key]['source']['text'] for key in claim['support']}=={
+            'Ada and Ruth','But the children themselves','Ada was always a hopeful child'}
+
+
+@pytest.mark.parametrize(('description','later','years','age'),[
+    ('John Reed was a schoolboy of fourteen years old; four years older than I.', '',14,'teenage'),
+    ('Fifteen-year-old John Reed watched the door.', '',15,'teenage'),
+    ('John Reed was already twelve years old.', '',12,'child'),
+    ('John Reed was a lively, soft-spoken boy of thirteen, with a steady voice.', '',13,'teenage'),
+    ('John Reed, the eldest of the four, was sixteen, and tall.', '',16,'teenage'),
+    ('John Reed was only 2 years old.', '',2,'very young child'),
+    ('John Reed was seventy-two years old.', '',72,None),
+    ('John Reed was 4 years old when his uncle first visited.', '',4,None),
+    ('John Reed was five years old.', '* * *\n\n“Come in,” said John Reed.',5,None),
+    ('John Reed was six years old.', 'Years later, he returned.\n\n“Come in,” said John Reed.',6,None),
+    ('John Reed was eight years old.', 'John Reed was twenty years old.\n\n“Come in,” said John Reed.',8,None),
+    ('I remembered when John Reed was ten years old.', '',None,None),
+    ('“John Reed was nine years old,” said Mary.', '',None,None),
+    ('John Reed was twelve.', '',None,None),
+    ('John Reed was a man of thirteen talents.', '',None,None),
+    ('John Reed was fourteen years older than Mary.', '',None,None),
+])
+def test_numeric_age_keeps_the_source_and_only_constrains_the_witnessed_portrayal(
+    tmp_path,description,later,years,age,
+):
+    from audiobook import cast_claims, cast_evidence
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.intake import inspect_source
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT, plan, RULES
+
+    source=tmp_path/'bookshelf.txt'
+    source.write_text(f'{description}\n\n“Please pass the book,” said John Reed.\n\n{later}')
+    doc=inspect_source(source)
+    old,new=(plan(doc,{'full_cast':{}},rule_revision=rule) for rule in ('faithful-119',RULES))
+    assert [(u['text'],u['cast'],u['sources']) for u in old['utterances']]==[
+        (u['text'],u['cast'],u['sources']) for u in new['utterances']]
+    role, = [r['id'] for r in new['full_cast']['roles'] if r['label']=='John Reed']
+    dossier = new['full_cast']['dossiers'][role]
+    profile = dossier.get('actor_proposal',{}).get('profile',{})
+    assert profile.get('age')==age
+    graph=Analysis(doc,{},identity_revision=for_rules(RULES),source_voice_fit=CAST_SOURCE_VOICE_FIT[RULES])
+    packets = list(cast_evidence.packets(graph,2048,role_evidence_revision=9))
+    recorded=cast_claims.accepted(packets,{'revision':cast_claims.REVISION,'packets':{}})[role]
+    observations=[row for row in recorded['claims'].values() if 'age_years' in row.get('source_observation',{})]
+    if years is None:
+        assert not observations
+    else:
+        row=next(item for item in observations if item['source_observation']['age_years']==years)
+        witness=recorded['evidence'][row['witnesses'][0]['evidence']]['source']
+        assert row['scope']=='narrative_phase' and witness['text'] in description
+    if age:
+        witness, = [row['source']['text'] for row in graph.source_presentations[role]
+                    if row['scope']=='portrayal_age']
+        assert witness in description
+        if 'schoolboy' in description or 'soft-spoken boy' in description:
+            assert profile['placement']=='masculine'
+
+
+def test_an_edited_speech_span_cannot_inherit_a_younger_actors_age():
+    from audiobook.core import Block, Document, digest
+    from audiobook.planner import plan
+
+    later = 'Come inside now.'
+    doc = Document('Book','text','edition',[
+        Block('age','Rhea was fourteen years old.',{}),
+        Block('first','“It is open,” said Rhea.',{}),
+        Block('boundary','* * *',{},role='scene_break'),
+        Block('second',later,{}),
+    ])
+    baseline = plan(doc,{'full_cast':{}})['full_cast']
+    role, = [r['id'] for r in baseline['roles'] if r['label']=='Rhea']
+    assert baseline['dossiers'][role]['actor_proposal']['profile']['age']=='teenage'
+    edit = {'block':'second','start':0,'end':len(later),'speaker':role,
+            'reason':'Printed script ownership confirmed.', 'expected_source_sha256':digest(later.encode())}
+    result = plan(doc,{'full_cast':{'roles':{role:{'label':'Rhea'}},'spans':[edit]}})
+    new = result['full_cast']['dossiers'][role]
+    assert 'age' not in new.get('actor_proposal',{}).get('profile',{})
+    assert any(unit['text']==later and unit['cast']['speaker']==role for unit in result['utterances'])
+
+
+def test_source_age_retains_an_independently_supported_portrayal():
+    age = {'scope':'named_narration','dimension':'age','value':'child','description':'a child',
+           'source':{'block':'b1','start':0,'end':16,'text':'Omar was a child'}}
+    presentation = {'scope':'possessive_action','dimension':'presentation','value':'masculine',
+                    'source':{'block':'b2','start':0,'end':21,'text':'Omar shook his head'}}
+    role = {'id':'omar','label':'Omar'}
+    base = {'spoken_words':5,'nearby_roles':[],'voice_fit_evidence':[presentation]}
+    ledger = {'omar':dict(base)}
+    cast_actor.complete_source_portrayals(ledger,{'omar':role})
+    prior = ledger['omar']['actor_proposal']['profile']
+    candidate = {'omar':{**base,'actor_proposal':cast_actor.source_proposal(role,[age],[])}}
+    cast_actor.complete_source_portrayals(candidate,{'omar':role})
+    approved = candidate['omar']['actor_proposal']
+    assert approved['profile']=={**prior,'age':'child'}
+    assert approved['reference_direction'].startswith('Child masculine speaking voice')
+    assert approved['explicit_voice_properties']['age']['value']=='child'
+
+
+def test_editorial_baseline_does_not_invent_character_facts_or_replace_voice_pins():
+    roles = {'a':{'label':'A'},'b':{'label':'B'},'pinned':{'label':'P','voice':'narrator'}}
+    dossiers = {
+        role:{'spoken_words':8,'nearby_roles':[]} for role in roles
+    }
+    dossiers['b']['nearby_roles'] = [{'role':'a','nearby_dialogue_count':1}]
+    cast_actor.complete_source_portrayals(dossiers,roles,editorial_baseline=True)
+    first,second = (dossiers[role]['actor_proposal'] for role in ('a','b'))
+    assert first['profile']!=second['profile']
+    for proposal in (first,second):
+        assert proposal['method']=='editorial_baseline'
+        assert set(proposal['profile'])=={'resonance','gesture'}
+        assert set(proposal['editorial_acoustics'])==set(proposal['profile'])
+        assert 'source_portrayal' not in proposal
+    assert 'actor_proposal' not in dossiers['pinned']
+
+
+def test_previous_actor_ledger_keeps_binding():
+    role,biography = character()
+    projection,_ = cast_actor.project(role,biography,revision=1)
+    ledger = {'revision':1,'profiles':{'bea':{
+        'input_sha256':key(projection),'design':acoustic_reply(1) | cast_actor.editorial_pronunciation(),
+    }}}
+    assert cast_actor.inspect(role,biography,ledger)['status']=='proposed'
+
+
+def test_stale_actor_status_survives_source_portrayal_assignment():
+    role,biography = character()
+    ledger = {'revision':cast_actor.REVISION,'profiles':{'bea':{'input_sha256':'previous-reading'}}}
+    stale = cast_actor.inspect(role,biography,ledger)
+    assert stale['status']=='needs_refresh'
+    dossiers = {'bea':{'spoken_words':30,'actor_proposal':stale}}
+    cast_actor.complete_source_portrayals(dossiers,{'bea':role})
+    assert dossiers['bea']['actor_proposal']==stale
+
+
+def test_verified_narrated_subject_constrains_the_model_and_respects_explicit_direction():
+    role,biography = character()
+    narrator = {'scope':'resolved_reporting_pronoun','value':'masculine',
+                'source':{'block':'narration','start':12,'end':14,'text':'he'}}
+    projection,_ = cast_actor.project(role,biography,narration=[narrator])
+
+    class VerifiedModel(Model):
+        def decide(self,messages,schema,limit):
+            assert schema['properties']['placement']=={'type':'string','enum':['masculine']}
+            return super().decide(messages,schema,limit)
+
+    model = VerifiedModel([acoustic_reply() | {'placement':'masculine'}])
+    profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
+    assert 'masculine speaking voice' in cast_actor.compile_direction(profile)
+    ledger = {'revision':cast_actor.REVISION,'profiles':{'bea':{'input_sha256':key(projection),'design':profile}}}
+    assert cast_actor.inspect(role,biography,ledger,narration=[narrator])['narrator_presentation']==[narrator]
+
+    conflicting = {**narrator,'value':'feminine','source':{**narrator['source'],'block':'later','text':'she'}}
+    unbound,_ = cast_actor.project(role,biography,narration=[narrator,conflicting])
+    assert 'placement' not in cast_actor.fixed_properties(unbound)
+    explicit,_ = cast_actor.project({**role,'brief':'Use a feminine speaking voice.'},biography,narration=[narrator])
+    assert cast_actor.fixed_properties(explicit)['placement']=={'value':'feminine','sources':['edition']}
+
+
+@pytest.mark.parametrize('cue,authority,source,expected',[
+    ('London','edition_direction','Use a natural London English accent.','London English'),
+    ('Polish','speech_history','Bea spoke Polish at home before learning English.',
+     'Speak English with Polish influence.'),
+    ('Northern Irish','cultural_default','Bea grew up in Belfast.',
+     'Use Northern Irish pronunciation in English.'),
+    ('Russian','cultural_default','Bea is Russian.','Use Russian pronunciation in English.'),
+    ('Glasgow','explicit_voice','Bea speaks with a Glasgow accent.','Use Glasgow pronunciation in English.'),
+    ('Fluent English with a light Polish influence','speech_history',
+     'Bea spoke Polish at home before learning English.','Fluent English with a light Polish influence'),
+])
+def test_short_pronunciation_retains_its_source_and_reaches_breeze(cue,authority,source,expected):
+    role,biography = character()
+    brief = source if authority=='edition_direction' else ''
+    role['brief'] = brief
+    if not brief:
+        biography['claims'][0]['statement'] = source
+    projection,_ = cast_actor.project(role,biography)
+    selected = 'edition' if brief else 'f1'
+    profile,_ = cast_actor.request(Model([
+        {'source':selected,'accent':cue},{'authority':authority},
+        acoustic_reply(),
+    ]),projection)
+    assert profile['accent']==expected
+    assert profile['accent_authority']==authority
+    assert profile['accent_claims']==([] if brief else ['origin'])
+    assert expected.rstrip('.') in cast_actor.compile_direction(profile)
+
+
+def test_a_stated_accent_keeps_its_authority_in_a_claim_about_upbringing():
+    role,biography = character()
+    biography['claims'][0]['statement'] = 'Bea grew up in Glasgow and speaks with a Glasgow accent.'
+    projection,_ = cast_actor.project(role,biography)
+    output,_ = cast_actor.pronunciation(Model([
+        {'source':'f1','accent':'Glasgow English'},
+        {'authority':'speech_history'},
+    ]),projection)
+    assert output['accent_authority']=='explicit_voice'
+    assert output['accent_claims']==['origin']
+
+
+def test_acoustic_writer_retries_if_it_repeats_the_accent():
+    role,biography = character()
+    projection,_ = cast_actor.project(role,biography,revision=3)
+    accent = {'accent':'Polish-influenced English','accent_authority':'speech_history',
+              'accent_claims':['origin']}
+    model = Model([acoustic_reply(3) | {'character_sound':'Use a gentle Polish lilt.'},acoustic_reply(3)])
+    profile,_ = cast_actor.request(model,projection,accent=accent)
+    assert len(model.calls)==2
+    assert profile['accent']==accent['accent']
+    assert 'Polish' not in profile['character_sound']
+
+
+def test_repeated_accent_echo_replaces_only_the_contradictory_field():
+    role,biography = character()
+    projection,_ = cast_actor.project(role,biography,revision=3)
+    accent = {'accent':'Polish-influenced English','accent_authority':'speech_history',
+              'accent_claims':['origin']}
+    raw = acoustic_reply(3) | {'character_sound':'Use a gentle Polish lilt.'}
+    profile,observation = cast_actor.request(Model([raw,raw]),projection,accent=accent)
+    assert profile['accent']==accent['accent'] and profile['signature']==raw['signature']
+    assert observation['acoustic_fallback_fields']==['character_sound']
+
+
+def test_verified_range_reaches_actor_while_scene_events_cannot_enter_the_reference():
+    role,biography = character()
+    observation = {'facet':'speech_behavior','basis':'narrator_assertion','stance':'asserted',
+                   'scope':'event','observed_at':[]}
+    biography['claims'].extend([
+        {**observation,'id':'excited','statement':'Her voice rose brightly when she greeted the visitors.'},
+        {**observation,'id':'gasp','statement':'She gasped after hearing the news.'},
+        {**observation,'id':'durable','scope':'recurring_habit','statement':'Bea usually speaks with a lisp.'},
+        {**observation,'id':'quoted','basis':'inference','statement':'Another character says she never speaks above a whisper.'},
+    ])
+    projection,scene = cast_actor.project(role,biography)
+    positive = acoustic_reply() | {'pitch':'high','texture':'bright ringing edge','gesture':'lift important stresses'}
+    model = Model([positive | {'gesture':'A sudden breathy gasp at the end of every sentence.'},positive])
+    profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
+    assert len(model.calls)==2
+    assert [row['claim'] for row in model.calls[-1]['observed_vocal_range']]==['excited','gasp']
+    assert {row['claim'] for row in scene}=={'excited','gasp','quoted'}
+    style = cast_actor.compile_direction(profile)
+    assert 'high pitch' in style and 'Let selected stressed words lift' in style
+    assert 'lisp' in style and 'gasp' not in style and 'whisper' not in style
+    assert cast_actor.documented_habits({**projection,'edition_direction':'Use no lisp for this edition.'})==[]
+
+
+def test_explicit_age_high_pitch_and_rough_voice_remain_independent():
+    role = {'id':'command','label':'Orc commander'}
+    base = {'scope':'identity','facet':'embodiment','basis':'narrator_assertion','stance':'asserted'}
+    biography = {'sections':[],'claims':[
+        {**base,'id':'embodiment','statement':'The orc commander is an older man with a high voice and heavy, rough resonance.'},
+        {**base,'id':'neighbor','statement':'His father has a low voice.'},
+        {**base,'id':'disguise','scope':'temporary_state','observed_at':[],
+         'statement':'The orc commander speaks in a low voice while disguised.'},
+    ]}
+    projection,_ = cast_actor.project(role,biography)
+    expected = {'age':'older','pitch':'high','texture':'dense rough edge'}
+    assert {field:item['value'] for field,item in cast_actor.fixed_properties(projection).items()}==expected
+    valid = acoustic_reply() | expected
+    model = Model([valid | {'age':'adult'},valid])
+    profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
+    assert len(model.calls)==2 and model.calls[-1]['explicit_voice_properties']==expected
+    assert 'Older' in cast_actor.compile_direction(profile)
+    assert 'controlled rough edge' in cast_actor.compile_direction(profile)
+    tailored,_ = cast_actor.project({**role,'brief':'Use a low voice for this edition.'},biography)
+    assert cast_actor.fixed_properties(tailored)=={
+        'pitch':{'value':'low','sources':['edition']},
+        'age':{'value':'older','sources':['embodiment']},
+        'texture':{'value':'dense rough edge','sources':['embodiment']},
+    }
+
+
+def test_casting_biography_keeps_exact_verified_cards_and_reviews_new_interpretation():
+    from audiobook import cast_persona
+
+    role,biography = character()
+    description = biography['claims'][0]
+    noted = {**description,'id':'rumor','stance':'claimed','basis':'third_party_report',
+             'statement':'Everyone feared Bea.'}
+    claims = {row['id']:row for row in (description,noted)}
+    as_written = {'topic':'identity_and_formation','text':description['statement'],'claims':['origin']}
+    rumor = {'topic':'relationships','text':noted['statement'],'claims':['rumor']}
+    extrapolated = {**as_written,'text':'Bea has a strong Polish accent and cannot speak English fluently.'}
+    model = Model([{'s2':'unsettled','s3':'unsettled'}])
+    sections = [as_written,rumor,extrapolated]
+    verdicts,observation = cast_persona.verify(lambda:model,sections,claims)
+    assert verdicts==['supported','unsettled','unsettled']
+    assert observation['exact_claim_restatements']==[0]
+    assert set(model.calls[0]['state'])=={'s2','s3'}
+    biography['sections'] = [section for section,verdict in zip(sections,verdicts,strict=True)
+                             if verdict=='supported']
+    projection,_ = cast_actor.project(role,biography)
+    assert projection['identity']==[description['statement']]
+    assert not projection['portrayal']
+
+
+def test_biography_selects_verified_card_text_without_asking_the_model_to_rewrite_it():
+    from audiobook import cast_persona
+
+    role,biography = character()
+    origin = biography['claims'][0]
+    reply = {'sections':[{'topic':'identity_and_formation','text':'','claims':['c1']}]}
+    model = Model([reply,{'sections':[]}])
+    arguments = ({role['id']:role['label']},role['id'],{'origin':origin})
+    rows,_ = cast_persona.write(model,*arguments)
+    assert rows==[{'topic':'identity_and_formation','text':origin['statement'],'claims':['origin']}]
+    assert cast_persona.verify(lambda:pytest.fail('Exact claim needed no new model call'),rows,
+                               arguments[-1])==(['supported'],{'exact_claim_restatements':[0]})
+    assert cast_persona.write(model,*arguments)[0]==[]
+
+
+@pytest.mark.parametrize('authority',('explicit_voice','speech_history','cultural_default'))
+def test_unnamed_english_teachers_do_not_establish_a_regional_accent(authority):
+    role,biography = character()
+    source = 'Bea learned English from sailors during two winters at the northern lighthouse.'
+    biography['claims'][0]['statement'] = source
+    projection,_ = cast_actor.project(role,biography)
+    model = Model([
+        {'source':'f1','accent':'American'},
+        {'authority':authority},
+        {'source':'general','accent':'general'},
+    ])
+    profile,evidence = cast_actor.pronunciation(model,projection)
+    assert profile==cast_actor.editorial_pronunciation()
+    assert evidence[0]['unsupported_witness']
+
+
+def test_prevent_an_invented_pronunciation_blend_and_keep_supported_fallback():
+    role,biography = character()
+    projection,_ = cast_actor.project(role,biography)
+    model = Model([
+        {'source':'f1','accent':'Polish with a Scottish trace'},
+        {'authority':'speech_history'},
+        {'source':'f1','accent':'Polish'},
+        {'authority':'speech_history'},
+    ])
+    profile,evidence = cast_actor.pronunciation(model,projection)
+    assert profile['accent_authority']=='speech_history' and profile['accent_claims']==['origin']
+    assert profile['accent']=='Speak English with Polish influence.'
+    assert evidence[0]['unsupported_witness']
+    assert evidence[1]['source_witness']=='Bea spoke Polish at home'
+
+
+@pytest.mark.parametrize('statement,authority',[
+    ('Bea learned English from American sailors as an adult for a short trip.','speech_history'),
+    ('Bea observed that her brother spoke with a strong American accent.','explicit_voice'),
+    ('Bea was born on Friday.','cultural_default'),
+])
+def test_reject_accent_evidence_for_a_different_person_or_speech_event(statement,authority):
+    role,biography = character()
+    biography['claims'][0]['statement'] = statement
+    projection,_ = cast_actor.project(role,biography)
+    model = Model([
+        {'source':'f1','accent':'American'},{'authority':authority},
+        {'source':'general','accent':'General'},
+    ])
+    profile,evidence = cast_actor.pronunciation(model,projection)
+    assert profile==cast_actor.editorial_pronunciation()
+    assert evidence[0]['unsupported_witness']
+
+
+def test_late_english_study_retains_a_formative_first_language():
+    role,biography = character()
+    biography['claims'][0]['statement'] = 'Bea spoke Polish at home before learning English as an adult.'
+    projection,_ = cast_actor.project(role,biography)
+    profile,evidence = cast_actor.pronunciation(Model([
+        {'source':'f1','accent':'Polish'},{'authority':'speech_history'},
+    ]),projection)
+    assert profile['accent_authority']=='speech_history'
+    assert profile['accent_claims']==['origin']
+    assert evidence[0]['source_witness']=='Bea spoke Polish at home'
+
+
+def test_body_casting_preserves_a_high_voice_and_independent_edition_direction():
+    role,biography = character()
+    role['brief'] = 'Use a natural London English accent.'
+    behavior = {'facet':'speech_behavior','scope':'recurring_habit',
+                'stance':'asserted','basis':'narrator_assertion'}
+    biography['claims'] += [
+        {**behavior,'id':'body','facet':'embodiment','scope':'identity','statement':'Bea was an orc.'},
+        {**behavior,'id':'habit','statement':'Bea normally speaks in a high voice.'},
+    ]
+    projection,_ = cast_actor.project(role,biography)
+    model = Model([
+        {'source':'edition','accent':'London'},{'authority':'edition_direction'},
+        {**acoustic_reply(),'pitch':'high','resonance':'chest-centered','texture':'dense rough edge'},
+    ])
+    profile,_ = cast_actor.request(model,projection)
+    direction = cast_actor.compile_direction(profile)
+    assert projection['body']=={'name':'orc','sources':['body']}
+    assert 'high pitch' in direction and 'chest-centered resonance' in direction
+    assert 'London English' in direction and 'dense vocal weight' in direction
+    assert model.calls[-1]['explicit_voice_properties']['pitch']=='high'
+    ledger = {'revision':cast_actor.REVISION,'profiles':{role['id']:{
+        'input_sha256':key(projection),'design':profile,
+    }}}
+    assert cast_actor.inspect(role,biography,ledger)['reference_guidance']==3
+
+
+def test_explicit_texture_overrides_its_body_default_and_effectively_keeps_other_axes():
+    role,biography = character()
+    role['brief'] = 'Give Bea an airy voice.'
+    biography['claims'] += [{
+        'facet':'embodiment','scope':'identity','stance':'asserted','basis':'narrator_assertion',
+        'id':'body','statement':'Bea was an orc.',
+    }]
+    projection,_ = cast_actor.project(role,biography)
+    fixed = cast_actor.fixed_properties(projection)
+    assert fixed['texture']=={'value':'airy resonance','sources':['edition']}
+    assert cast_actor.body_properties(projection,fixed)=={'resonance':'chest-centered'}
+    old,_ = cast_actor.project(role,biography,revision=4)
+    assert 'body' not in old and cast_actor.fixed_properties(old)=={}
+
+
+def test_stable_body_conflict_and_a_known_actor_from_a_neighbor():
+    role,biography = character()
+    body = {'facet':'embodiment','scope':'identity','stance':'asserted','basis':'narrator_assertion'}
+    biography['claims'] += [
+        {**body,'id':'neighbor','statement':'Bea worked with an orc named Oren.'},
+        {**body,'id':'costume','statement':'Bea was a siren in the play.'},
+        {**body,'id':'past','statement':'Bea was an orc until she transformed.'},
+    ]
+    assert 'body' not in cast_actor.project(role,biography)[0]
+    biography['claims'] += [
+        {**body,'id':'form1','statement':'Bea was an orc.'},
+        {**body,'id':'form2','statement':'Bea was a siren.'},
+    ]
+    assert 'body' not in cast_actor.project(role,biography)[0]
+    biography['claims'][-1]['scope'] = 'narrative_phase'
+    biography['claims'][-1]['observed_at'] = []
+    projection,changes = cast_actor.project(role,biography)
+    assert projection['body']=={'name':'orc','sources':['form1']}
+    assert changes[0]['claim']=='form2'
+
+
+@pytest.mark.parametrize('body',['sand-fairy','sand fairy','sand\u2011fairy'])
+def test_sand_fairy_profile_keeps_voice_identity_and_qualified_phrasing(body):
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT, RULES
+
+    role = {'id':'sand-spirit','label':'Sira'}
+    evidence = {'scope':'identity','stance':'asserted','basis':'narrator_assertion'}
+    biography = {'sections':[],'claims':[
+        {**evidence,'id':'body','facet':'embodiment','statement':f'Sira is an ancient {body}.'},
+        {**evidence,'id':'spoken','facet':'speech_behavior','statement':'Sira has a high voice.'},
+    ]}
+    fit = CAST_SOURCE_VOICE_FIT[RULES]
+    design = {**acoustic_reply(),'pitch':'high','texture':'weathered grain','gesture':'compact turns'}
+    model = Model([design])
+    analysis = SimpleNamespace(roles={role['id']:role}, source_voice_fit=fit,
+                               source_presentations={},discovery={'dialogue_turns':[]})
+    ledger = {'revision':cast_actor.REVISION,'profiles':{}}
+    cast_actor.complete(lambda:model,[(role['id'],biography)],analysis,ledger,lambda _:None)
+    result = cast_actor.inspect(role,biography,ledger,source_voice_fit=fit)
+    assert result['embodiment']=={'name':'sand-fairy','sources':['body'],
+                                  'portrayal_properties':{'texture':'weathered grain','gesture':'compact turns'}}
+    assert result['profile']['pitch']=='high'
+    assert 'weathered grain' in result['reference_direction'] and 'short groups' in result['reference_direction']
+    old,_ = cast_actor.project(role,biography,source_voice_fit=CAST_SOURCE_VOICE_FIT['faithful-124'])
+    assert 'body' not in old
+    biography['claims'][0].update(scope='event',observed_at=[])
+    scoped,events = cast_actor.project(role,biography,source_voice_fit=fit)
+    assert 'body' not in scoped and events[0]['claim']=='body'
+
+
+def test_sand_fairy_in_named_narration_uses_the_current_rules_only():
+    from audiobook.core import Block, Document
+    from audiobook.planner import plan
+
+    text = ['Sira was an ancient sand fairy.', '“Come back tomorrow,” said Sira.']
+    doc = Document('The pit','text','edition',[Block(str(i),line,{}) for i,line in enumerate(text)])
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-124')
+    current = plan(doc,{'full_cast':True})
+    before,after = [row['full_cast'] for row in (previous,current)]
+    assert before['quotation_fragments']==after['quotation_fragments']
+    assert [(row['text'],row['sources']) for row in previous['utterances']]==[
+        (row['text'],row['sources']) for row in current['utterances']]
+    role, = [row['id'] for row in after['roles'] if row['label']=='Sira']
+    assert 'actor_proposal' not in before['dossiers'][role]
+    result = after['dossiers'][role]['actor_proposal']
+    assert result['profile']=={'texture':'weathered grain','gesture':'compact turns'}
+    assert result['embodiment']['name']=='sand-fairy'
+    witness, = result['source_evidence'].values()
+    assert witness['text']=='Sira was an ancient sand fairy'
+
+
+@pytest.mark.parametrize('statement,brief,expected',[
+    ('Bea spoke Polish at home before learning English.','','speech_history'),
+    ('Bea learned Polish from their grandmother before learning English.','Use clear articulation.','speech_history'),
+    ('Bea heard that her sister spoke Polish before learning English.','','editorial'),
+    ('Bea used American Sign Language before learning English.','','editorial'),
+    ('Bea spoke Polish at home before learning English.','Use a London English accent.','editorial'),
+])
+def test_general_choice_keeps_literal_formative_language_on_its_own_axis(statement,brief,expected):
+    role,biography = character()
+    role['brief'] = brief
+    biography['claims'][0]['statement'] = statement
+    projection,_ = cast_actor.project(role,biography)
+    profile,history = cast_actor.pronunciation(Model([{'source':'general','accent':'General'}]),projection)
+    assert profile['accent_authority']==expected
+    if expected=='speech_history':
+        assert 'Polish' in profile['accent']
+        assert profile['accent_claims']==['origin']
+        assert history[-1]['source_resolution']=='formative_language'

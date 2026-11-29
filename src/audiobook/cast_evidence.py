@@ -1,0 +1,510 @@
+"""Retrieve literal whole-edition evidence for character interpretation."""
+from collections import defaultdict
+import re
+
+from .boundaries import sentence_spans
+from .cast_dossier import source_part
+from .core import key
+
+
+EVIDENCE_CHARS = 760
+ROLE_EVIDENCE_REVISION = 10
+NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
+EXCHANGE_SPEECH = 'cast_exchange'
+FORMATION_CONTEXT = re.compile(
+    r'\b(?:born|grew up|years? old|older than|younger than|learning English|'
+    r'learned to (?:speak|read)|came from|brought up|raised)\b', re.I)
+REPORTING_NOUN = re.compile(r'the (?P<head>[^\W\d_]+)',re.I)
+PLURALS = {'man':'men','woman':'women','person':'people','child':'children'}
+SUBJECT_LEAVES = re.compile(
+    r"\b(?:she|he|they)\s+(?:(?:then|finally)\s+)?(?:left|departed|disappeared|"
+    r"(?:walked|went|turned|stepped|moved)\s+(?:away|out|aside|off))\b",re.I)
+PARTICIPANT_CHANGE = re.compile(
+    r'\b(?:someone else|another (?:\w+ )?|a different \w+)\s*(?:then\s+)?'
+    r'(?:entered|arrived|came in|stepped forward|took (?:his|her|their) place)\b',re.I)
+APPOSITIVE_SUBJECT = re.compile(r'\s*(?:a|an|the|his|her|their)\s+(?:[^\W\d_]+\s*){1,4},\s*',re.I)
+AGE_BOUND = re.compile(
+    r"\s+who\s+(?:(?P<estimate>(?:couldn['’]t|could not) have been older than)|"
+    r"(?P<looks>looked|seemed|appeared)(?: to be)? no older than)\s+(?P<years>\d{1,3})"
+    r"(?: years old)?(?:(?P<death>,? when (?:she|he|they) (?:had )?died\b)"
+    r"|(?=\s*(?:[,.;!?]|$|\b(?:stood|sat|waited|smiled)\b)))",re.I)
+AGE_STATED = re.compile(
+    r"\s+who\s+(?:(?P<stated>was)|(?:looked|seemed|appeared)(?: to be)?(?: about)?)"
+    r"\s+(?P<years>\d{1,3}) years old(?:(?P<death>,? when (?:she|he|they) (?:had )?died\b)"
+    r"|(?=\s*(?:[,.;!?]|$|\b(?:stood|sat|waited|smiled)\b)))",re.I)
+DIRECT = {'explicit_reporting_clause', 'direct_attribution', 'first_person_viewpoint', 'self_introduction', 'manual',
+          'authored', 'tei_speech', 'epub_speech', 'docx_speech', 'html_speech','shared_reporting_clause',
+          'verified_cast_report', 'narrated_monologue_continuation'}
+QUESTIONS = {
+    'formation': (
+        ('embodiment', 'social_formation'),
+        r'\b(?:born|grew up|years old|learned|tongue|came from|worked|trained|brought up|raised)\b',
+        'Where did this person come from, what formed their speech or social identity, and who '
+        'or what are they? Prioritize explicit origin, upbringing, species, age and learned languages.'),
+    'voice_and_phases': (
+        ('speech_behavior', 'narrative_change', 'embodiment'),
+        r'\b(?:voice|accent|stammer\w*|speech|spoke|healed|recovered|again|no longer|at first|by summer)\b',
+        'How do their voice and speech ordinarily behave? Identify any separately evidenced onset '
+        'and recovery after injury, disguise, age or a major event. Preserve stable voice traits '
+        'alongside episode-specific changes.'),
+    'disposition': (
+        ('wants_and_costs', 'public_mask', 'knowledge'),
+        r'\b(?:wanted?|wished?|refused?|dared?|feared?|pretended?|laughed?|promised?|believed?|swore|rather)\b',
+        'What do they pursue or protect and what does it cost them? What do they know, deny, '
+        'pretend or fear? Find evidence of the behavior and its cause when present.'),
+    'relationships': (
+        ('relationships', 'public_mask', 'wants_and_costs'),
+        r'\b(?:protect\w*|owe\w*|trust\w*|betray\w*|gave|told|toward|apprentice|aunt|father|mother)\b',
+        'How does their behavior change with distinct people? Consider the recipient of each action '
+        'and who made a charged claim. Preserve an accusation or joke as reported speech.'),
+}
+
+
+def literal_ranges(block):
+    """Keep windows contiguous and exclude hidden source rather than shipping it to the worker."""
+    hidden = sorted((span['source_start'],span['source_end'])
+                    for span in block.locator.get('inline_semantics',()) if span['kind']=='hidden')
+    start = 0
+    for first,last in [*hidden,(len(block.source),len(block.source))]:
+        if start < first:
+            text = block.source[start:first]
+            edges = [row['end'] for row in sentence_spans(text)] if len(text)>EVIDENCE_CHARS else []
+            left = 0
+            while len(text)-left > EVIDENCE_CHARS:
+                target = left+EVIDENCE_CHARS
+                end = max((edge for edge in edges if left<edge<=target),default=left)
+                if end==left:
+                    blank = text.rfind(' ',left,target)
+                    end = blank+1 if blank>left else target
+                yield start+left,start+end
+                left = end
+            if text[left:].strip():
+                yield start+left,first
+        start = max(start,last)
+
+
+def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False,
+         authored_quotations=False, verify_ownership=False, verify_reporting=False, scope_actions=False):
+    from .cast_analysis import weak_context
+    from .dialogue_identity import in_scene, scene_scope
+    from .full_cast import NARRATOR
+
+    roles = analysis.roles
+    discovery = analysis.discovery
+    uncertain = ({fragment['id'] for fragment in discovery['quotation_fragments'] if weak_context(fragment)}
+                 if verify_ownership else set())
+    by_name = defaultdict(set)
+    for role,row in roles.items():
+        if role!=NARRATOR:
+            for name in {row['label'],*row.get('aliases',())}-{role}:
+                by_name[name.casefold()].add(role)
+    names = sorted(by_name,key=lambda name:(-len(name),name))
+    pattern = re.compile(r'(?<!\w)(?:'+'|'.join(map(re.escape,names))+r')(?!\w)',re.I) if names else None
+    proper = set()
+    if exact_named_subjects:
+        from .dialogue_identity import person_name
+
+        proper = {name.casefold() for row in roles.values() for name in (row['label'],*row.get('aliases',()))
+                  if person_name(name) and len(name.split())==1}
+    if not whole_edition and not pattern and not analysis.manual and not analysis.document.metadata.get('authored_speakers'):
+        return {}, []
+
+    quotes = defaultdict(list)
+    unresolved_reports = defaultdict(set)
+    action_context = defaultdict(list)
+    fragments = discovery['quotation_fragments']
+    action_turns = {row['turn'] or row['id'] for row in fragments if row.get('narrated_actions')} if scope_actions else set()
+    for fragment in fragments:
+        if fragment.get('narrative_use'):
+            continue
+        turn = fragment['turn'] or fragment['id']
+        if turn in action_turns:
+            for part in (*fragment['parts'],*fragment.get('reporting_parts',())):
+                action_context[part['block']].append({'start':part['start'],'end':part['end'],'turn':turn})
+        basis = ('performed_text' if 'spoken_form' in fragment else
+                 'unverified_dialogue' if verify_ownership else 'unassigned_quotation')
+        for part in fragment['parts']:
+            quotes[part['block']].append({'start':part['start'],'end':part['end'],
+                'speaker':None,'basis':basis})
+        if verify_reporting and (fragment['speaker'] is None or fragment.get('basis')=='enhanced_cast'
+                                 or fragment['id'] in uncertain):
+            for part in fragment.get('reporting_parts',()):
+                unresolved_reports[part['block']].add((part['start'],part['end']))
+    index = defaultdict(dict)
+    corpus = []
+    previous = None
+    previous_targets = set()
+    for block in analysis.document.blocks:
+        if block.issue or block.role!='body':
+            previous,previous_targets = None,set()
+            continue
+        scene = discovery['block_scenes'][block.id]
+        viewpoint = (discovery['viewpoints'].get(discovery['frames_by_scene'][scene])
+                     if viewpoint_evidence else None)
+        original = block.source
+        spans = [*quotes.get(block.id,()),*analysis.source_spans(block)]
+        performed = [row for row in quotes.get(block.id,()) if row['basis']=='performed_text']
+        citations = []
+        if authored_quotations:
+            if origin:=block.locator.get('tei_quotation'):
+                citations.append({'start':0,'end':len(original),'source':origin})
+            else:
+                citations.extend({'start':span['source_start'],'end':span['source_end'],
+                                  'source':span['quotation_source']}
+                                 for span in block.locator.get('inline_semantics',())
+                                 if span['kind']=='tei_quotation')
+        performed.extend(citations)
+        reporting = [row for row in spans if row['basis']=='reporting_clause'] if exact_named_subjects else []
+        # Use the same precedence as the spoken projection. Narrator reporting
+        # clauses may overlap unknown quotation ranges but cannot turn them into facts.
+        edges = sorted({value for row in (*spans,*citations) for value in (row['start'],row['end'])})
+        speech = []
+        actions = []
+        for left,right in zip(edges,edges[1:]):
+            owner = next((row for row in reversed(spans) if row['start']<=left<right<=row['end']
+                          and (row.get('speaker')!=NARRATOR or row.get('basis') in ('manual','narrated_action'))),None)
+            if owner and owner.get('basis')=='narrated_action':
+                if scope_actions:
+                    actions.append({'start':left,'end':right,'turn':owner['action_turn'],
+                                    'actor':owner['action_actor']})
+                continue
+            quoted = any(row['start']<=left<right<=row['end'] for row in performed)
+            if owner is not None or quoted:
+                speaker = owner.get('speaker') if owner else None
+                basis = 'performed_text' if quoted else owner.get('basis','authored')
+                if verify_ownership and (basis=='enhanced_cast' or owner and owner.get('fragment') in uncertain):
+                    speaker,basis = None,'unverified_dialogue'
+                if authored_quotations and basis=='tei_who':
+                    basis = 'tei_speech'
+                if owner and (shared:=owner.get('shared_dialogue')):
+                    speech.extend({'start':left,'end':right,'speaker':member['speaker'],'basis':basis}
+                                  for member in shared['members'])
+                    continue
+                if speech and speech[-1]['end']==left and (speech[-1]['speaker'],speech[-1]['basis'])==(speaker,basis):
+                    speech[-1]['end'] = right
+                else:
+                    speech.append({'start':left,'end':right,'speaker':speaker,'basis':basis})
+        windows = []
+        targets = set()
+        for start,end in literal_ranges(block):
+            part = source_part(analysis.blocks,{'block':block.id,'start':start,'end':end})
+            if not part or not part['text'].strip():
+                continue
+            markings = [{**mark,'start':max(mark['start'],start)-start,'end':min(mark['end'],end)-start}
+                        for mark in speech if mark['start']<end and start<mark['end']]
+            mentions = []
+            for match in pattern.finditer(part['text']) if pattern else ():
+                if match[0].islower() and match[0].casefold() in proper:
+                    continue
+                if verify_ownership and any(mark['basis']=='unverified_dialogue'
+                    and mark['start']<match.end() and match.start()<mark['end'] for mark in markings):
+                    continue
+                eligible = [role for role in by_name.get(match[0].casefold(),())
+                            if in_scene(scene_scope(roles[role]),scene)]
+                if len(eligible)==1:
+                    mentions.append({'role':eligible[0],'start':match.start(),'end':match.end()})
+            row = {'source':part,'chapter':block.locator.get('chapter_id') or block.chapter,
+                   'scene':scene,'mentions':mentions,'speech':markings}
+            for name,spans_in_block in (('narrated_actions',actions),('action_context',action_context.get(block.id,()))):
+                if scoped := [{**mark,'start':max(start,mark['start'])-start,'end':min(end,mark['end'])-start}
+                              for mark in spans_in_block if mark['start']<end and start<mark['end']]:
+                    row[name] = scoped
+            reports = [{'start':max(first,start)-start,'end':min(last,end)-start}
+                       for first,last in sorted(unresolved_reports.get(block.id,()))
+                       if first<end and start<last]
+            if reports:
+                row['unresolved_reports'] = reports
+            if sources := [item['source'] for item in citations if item['start']<end and start<item['end']]:
+                row['quotation_sources'] = sources
+            if reporting:
+                row['reporting'] = [{'start':max(mark['start'],start)-start,'end':min(mark['end'],end)-start}
+                                    for mark in reporting if mark['start']<end and start<mark['end']]
+            if viewpoint:
+                row['viewpoint'] = {'speaker':viewpoint['speaker'],'source':viewpoint['evidence'][0]['source']}
+            row['id'] = key(row)[:24]
+            windows.append(row)
+            if whole_edition:
+                corpus.append(row)
+            named = {mark['role'] for mark in mentions}
+            narrated_names = {mark['role'] for mark in mentions if not any(
+                span['start']<mark['end'] and mark['start']<span['end'] for span in markings)
+            } if exact_named_subjects else named
+            owned = {mark['speaker'] for mark in markings if mark['speaker'] in roles}-{NARRATOR}
+            direct = {mark['speaker'] for mark in markings if mark['basis'] in DIRECT}&owned
+            for role in named|owned:
+                index[role][row['id']] = (row,3 if role in direct else 2 if role in narrated_names else 1)
+            targets.update(named|direct)
+        if previous and windows and previous[-1]['scene']==scene:
+            # Keep neighboring narration available as context when the author
+            # carries on with pronouns. It carries no automatic ownership.
+            for role in targets:
+                row = previous[-1]
+                index[role].setdefault(row['id'],(row,0))
+            for role in previous_targets:
+                row = windows[0]
+                index[role].setdefault(row['id'],(row,0))
+        previous,previous_targets = windows,targets
+    return index,corpus
+
+
+def evidence_index(analysis):
+    return scan(analysis)[0]
+
+
+def occurrence_id(row):
+    source = row['source']
+    return key([source[field] for field in ('block','start','end','sha256')])
+
+
+def introductory_context(rows,role,block_order, *, require_formation=True):
+    """Keep identity evidence next to the first strongly owned introduction."""
+    for index,(row,_) in enumerate(rows):
+        if not any(mark['speaker']==role and mark['basis']=='self_introduction' for mark in row['speech']):
+            continue
+        if index:
+            prior,weight = rows[index-1]
+            if (not weight and row['scene']==prior['scene']
+                    and block_order[row['source']['block']]-block_order[prior['source']['block']]==1
+                    and (not require_formation or FORMATION_CONTEXT.search(prior['source']['text']))):
+                return index-1
+        break
+    return None
+
+
+def narrated_introduction(analysis,role,prior,anchor):
+    """Resolve one adjacent narrated subject through the source-owned name reveal."""
+    from .dialogue_analysis import quotations, visible_source
+
+    previous = prior['source']
+    current = anchor['source']
+    initial = anchor['speech'][0]
+    if (current['start'] or initial['speaker']!=role or initial['basis']!='self_introduction'
+            or current['text'][:initial['start']].strip()):
+        return None
+    fragment = next((row for row in analysis.discovery['quotation_fragments']
+                     if row['speaker']==role and row.get('basis')=='self_introduction'
+                     and row['parts'][0]['block']==current['block']
+                     and row['parts'][0]['start']==initial['start']),None)
+    if not fragment or not (nominal := REPORTING_NOUN.fullmatch(fragment['surface_label'])):
+        return None
+    report = fragment['mention']
+    identity = fragment['identity_evidence']['source']
+    if any(part['block']!=current['block'] or not current['start']<=part['start']<part['end']<=current['end']
+           for part in (report,identity)):
+        return None
+    text = visible_source(analysis.blocks[previous['block']])
+    quoted = quotations(text)
+    if quoted.quotations or quoted.unresolved or prior['speech']:
+        return None
+    noun = nominal['head'].casefold()
+    head = re.escape(noun)
+    plural = re.escape(PLURALS.get(noun,noun+'s'))
+    mentions = list(re.finditer(rf'\b(?:{head}|{plural})\b',text,re.I))
+    if len(mentions)!=1:
+        return None
+    modifier = r"(?!and\b|or\b|the\b|a\b|an\b|his\b|her\b|their\b|its\b|my\b|our\b|your\b)[^\W\d_]+(?:[-’'][^\W\d_]+)*"
+    description = re.compile(rf'\ban? (?:{modifier} ){{0,3}}{head}\b',re.I)
+    if not (named := description.search(text)):
+        return None
+    sentence = next((row for row in sentence_spans(text) if row['start']<=named.start()<row['end']),None)
+    if sentence is None:
+        return None
+    prefix = text[sentence['start']:named.start()]
+    if (prefix.strip() and not APPOSITIVE_SUBJECT.fullmatch(prefix)
+            or SUBJECT_LEAVES.search(text,named.end()) or PARTICIPANT_CHANGE.search(text,named.end())):
+        return None
+    if not previous['start']<=named.start()<named.end()<=previous['end']:
+        return None
+    relative = previous['start']
+    link = {'role':role,'report':report,'name':identity,'start':named.start()-relative,'end':named.end()-relative}
+    if (age := AGE_BOUND.match(text,named.end())) and age.end()<=previous['end'] and not (age['looks'] and age['death']):
+        link.update(end=age.end()-relative,
+                    age={'upper_bound':int(age['years']),'at':'death' if age['death'] else 'introduction',
+                         'basis':'appearance' if age['looks'] else 'estimate'})
+    elif (age := AGE_STATED.match(text,named.end())) and age.end()<=previous['end'] and (age['stated'] or not age['death']):
+        link.update(end=age.end()-relative,
+                    age={'years':int(age['years']),'at':'death' if age['death'] else 'introduction',
+                         'basis':'stated' if age['stated'] else 'appearance_estimate'})
+    return link
+
+
+def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False, prefer_owned=False):
+    """Mix early, late, relevant and nearby evidence across the actual edition."""
+    anchors = [index for index,(_,weight) in enumerate(rows) if weight]
+    if prefer_owned:
+        anchors = [index for index in anchors if rows[index][1]>=2] or anchors
+    seen = set()
+    if not anchors:
+        return []
+    chosen = [anchors[0]]
+    if anchors[-1]!=anchors[0]:
+        chosen.append(anchors[-1])
+    if context_index is not None:
+        chosen.append(context_index)
+        if link_anchor and context_index+1 not in chosen:
+            chosen.append(context_index+1)
+    for index in chosen:
+        seen.add((rows[index][0]['chapter'],rows[index][0]['scene']))
+    cue = re.compile(cue_pattern,re.I) if cue_pattern else None
+    for _ in range(min(count,len(rows))-len(chosen)):
+        index = max((i for i in range(len(rows)) if i not in chosen),key=lambda i:(
+            bool(cue and cue.search(rows[i][0]['source']['text'])),
+            (rows[i][0]['chapter'],rows[i][0]['scene']) not in seen,
+            rows[i][1],min(abs(i-j) for j in chosen),-i))
+        chosen.append(index)
+        seen.add((rows[index][0]['chapter'],rows[index][0]['scene']))
+    return [rows[index][0] for index in sorted(chosen)]
+
+
+def source_card(analysis, source, mentions=()):
+    block = analysis.blocks[source['block']]
+    return {'source':source,'chapter':block.locator.get('chapter_id') or block.chapter,
+            'scene':analysis.discovery['block_scenes'][block.id],'speech':[],'mentions':list(mentions)}
+
+
+def described_actions(analysis):
+    """Retain the exact observed action when the interrupted speaker is known."""
+    groups = analysis.discovery.get('narrated_action_groups')
+    if not groups:
+        return {}
+    found = defaultdict(list)
+    for fragment in analysis.discovery['quotation_fragments']:
+        role = fragment['speaker']
+        if role not in analysis.roles or fragment.get('basis') not in DIRECT:
+            continue
+        for parts in groups.get(fragment['id'],()):
+            if any(part['start']<row['end'] and row['start']<part['end']
+                   for part in parts for row in analysis.manual.get(part['block'],())):
+                continue
+            cards = [source_card(analysis,source_part(analysis.blocks,part)) for part in parts]
+            found[role].append([{**row,'id':key(row)[:24]} for row in cards])
+    return found
+
+
+def named_windows(analysis, role, group, descriptions):
+    """Retain compact exact descriptions even in a crowded retrieval window."""
+    dimensions = {'formation':{'presentation','body','age','age_years'},'voice_and_phases':{'register'},
+                  'character':{'presentation','register','body','age','age_years'}}
+    chosen = set()
+
+    for clue in descriptions:
+        if analysis.source_voice_fit>=11 and clue['scope']=='possessive_action':
+            # The possessor helps establish vocal presentation. Its action is
+            # already available in the narrative and supplies no lasting trait.
+            continue
+        dimension,value = clue['dimension'],clue['value']
+        if dimension not in dimensions.get(group,()) or (dimension,value) in chosen:
+            continue
+        chosen.add((dimension,value))
+        source = clue['source']
+        row = source_card(analysis,source,[{'role':role,'start':0,'end':len(source['text'])}])
+        fact = {field:clue[field] for field in ('dimension','value','description')}
+        if related := clue.get('related_sources'):
+            proof = [source_card(analysis,span) for span in related]
+            fact['support'] = [key(span)[:24] for span in proof]
+            for related_row,identifier in zip(proof,fact['support'],strict=True):
+                yield {**related_row,'id':identifier}
+        row['named_description'] = fact
+        yield {**row,'id':key(row)[:24]}
+
+
+def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
+    from .cast_claims import claim_scope_needed
+    from .dialogue_identity import in_scene, scene_scope
+
+    facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
+    labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
+    # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
+    named_subjects = role_evidence_revision>=3
+    actions = described_actions(analysis) if role_evidence_revision>=10 else {}
+    attached,corpus = scan(analysis, bool(semantic),
+                           viewpoint_evidence=named_subjects or bool(semantic and semantic.get('revision',0)>=3),
+                           exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4,
+                           verify_ownership=role_evidence_revision>=5,verify_reporting=role_evidence_revision>=6,
+                           scope_actions=role_evidence_revision>=10)
+    catalog = {occurrence_id(row):row for row in corpus}
+    if semantic:
+        from .cast_embeddings import match_ranks
+        ranked = match_ranks(analysis,semantic)
+    else:
+        ranked = {}
+    descriptions = dict(analysis.named_descriptions) if role_evidence_revision>=3 else {}
+    if role_evidence_revision>=8:
+        for role,rows in analysis.named_bodies.items():
+            descriptions[role] = [*descriptions.get(role,()),*rows]
+    role_ids = attached.keys() | ranked.keys() | descriptions.keys()
+    discovery = bool(semantic and semantic.get('purpose')=='additional_evidence')
+    for role in sorted(role_ids):
+        entries = attached.get(role,{})
+        rows = sorted(entries.values(),key=lambda entry:(analysis.block_order[entry[0]['source']['block']],
+                                                       entry[0]['source']['start']))
+        hits_by_group = ranked.get(role,{})
+        if discovery:
+            baseline = {occurrence_id(row) for row,weight in rows if weight}
+            hits_by_group = {group:[hit for hit in hits if hit.get('channel')=='open' and hit['id'] in catalog
+                                   and hit['id'] not in baseline]
+                             for group,hits in hits_by_group.items()}
+        expanded = any(hits_by_group.values()) if discovery else role in ranked
+        # Large roles get separate topical passes. Smaller ones can share a
+        # single pass while whole-book retrieval still looks beyond their first line.
+        count = min(8,max(4,context//960))
+        groups = QUESTIONS if expanded or len(rows)>min(5,count) else {'character':(facets,None,
+            'What does the evidence establish about this person, their voice or their behavior with others?')}
+        introduction = (introductory_context(rows,role,analysis.block_order,require_formation=role_evidence_revision<2)
+                        if role_evidence_revision>=1 else None)
+        link = (narrated_introduction(analysis,role,rows[introduction][0],rows[introduction+1][0])
+                if role_evidence_revision>=2 and introduction is not None else None)
+        if introduction is not None and not link and not FORMATION_CONTEXT.search(rows[introduction][0]['source']['text']):
+            introduction = None
+        for group,(wanted,cue,prompt) in groups.items():
+            context_index = introduction if group in ('formation','character') else None
+            evidence = retrieve(rows,cue,count,context_index=context_index,link_anchor=bool(link),
+                                prefer_owned=named_subjects and group in ('formation','voice_and_phases'))
+            existing = {row['id'] for row in evidence}
+            for hit in hits_by_group.get(group,()):
+                row = catalog.get(hit['id'])
+                if row is None or row['id'] in existing:
+                    continue
+                named = {mark['role'] for mark in row['mentions']}
+                spoken = {mark['speaker'] for mark in row['speech'] if mark['speaker'] in labels_by_role}
+                if (not in_scene(scene_scope(analysis.roles[role]),row['scene'])
+                        or role not in (named|spoken) and (named|spoken)-{'narrator'}):
+                    continue
+                existing.add(row['id'])
+                evidence.append({**row,'retrieval':{
+                    'channel':'semantic','rank':hit['rank'],
+                    'character_link':'attached' if row['id'] in entries else 'candidate'}})
+            evidence.sort(key=lambda row:(analysis.block_order[row['source']['block']],row['source']['start']))
+            if context_index is not None and role_evidence_revision>=2:
+                selected = rows[context_index][0]['id']
+                note = {'narrated_introduction':link} if link else {'unresolved_narrated_subject':True}
+                marked = {**rows[context_index][0],**note,'id':key([selected,link or note])[:24]}
+                evidence = [marked if row['id']==selected else row for row in evidence]
+            if role in descriptions:
+                evidence.extend(named_windows(analysis,role,group,descriptions[role]))
+                evidence.sort(key=lambda row:(analysis.block_order[row['source']['block']],row['source']['start']))
+            if evidence:
+                seen = {mark['role'] for row in evidence for mark in row['mentions']}
+                seen.update(mark['speaker'] for row in evidence for mark in row['speech'])
+                seen.update(row['viewpoint']['speaker'] for row in evidence if 'viewpoint' in row)
+                labels = {item:labels_by_role[item] for item in sorted((seen|{role})&labels_by_role.keys())}
+                boundary = {'named_subject_witnesses':True} if named_subjects else {}
+                if role_evidence_revision>=4 and any(row.get('unresolved_reports') or any(
+                    mark['basis'] in NON_FACTUAL_SPEECH or mark['basis']==EXCHANGE_SPEECH
+                    for mark in row['speech']) for row in evidence):
+                    boundary['source_role_witnesses'] = True
+                observed = actions.pop(role,())
+                packet_binding = [role,group,wanted,prompt,evidence,labels,*([observed] if observed else [])]
+                previous = {}
+                if role_evidence_revision>=7 and any(claim_scope_needed(row,role) for row in evidence):
+                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    boundary = {**boundary,'claim_scope':True}
+                if role_evidence_revision>=9 and any(
+                    row.get('viewpoint',{}).get('speaker') not in (None,role) for row in evidence
+                ):
+                    # The same extracted claims and selected lines can be checked again.
+                    previous['check_viewpoint_subject'] = True
+                yield {'id':key([*packet_binding,*([boundary] if boundary else [])])[:24],'role':role,
+                       'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
+                       'labels':labels,**boundary,**previous,
+                       **({'described_actions':observed} if observed else {})}

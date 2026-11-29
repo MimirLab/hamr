@@ -143,6 +143,62 @@ def test_ocr_pipe_needs_prose_and_a_matching_glyph(connector,stem,bar_bottom,exp
         assert correction[0]['original']=='|' and correction[0]['reason']=='matching_pronoun_on_line'
 
 
+@pytest.mark.parametrize(('quoted','height','next_word','expected'),[
+    (True,24,'can','I'),(True,30,'can','|'),
+    (False,24,'can','|'),(True,24,'sum','|'),
+])
+def test_ocr_recovers_a_pronoun_after_a_sentence_inside_quoted_prose(quoted,height,next_word,expected):
+    from audiobook.pdf_visual import recheck_pipe_pronouns
+
+    page = Image.new('L',(420,80),255)
+    ImageDraw.Draw(page).rectangle((130,20,132,20+height-1),fill=0)
+    tokens = ['"Keep' if quoted else 'Keep','steady.','|',next_word,'see','the',
+              'shore,"' if quoted else 'shore,','Mira','said.']
+    words = [
+        ['5','1','1','1','1',str(i),str(x),'20',str(3 if token=='|' else width),
+         str(height if token=='|' else 24),'94',token]
+        for i,(token,x,width) in enumerate(zip(tokens,(8,68,130,145,183,214,245,310,365),
+                                               (50,52,3,30,24,25,55,45,39)),1)
+    ]
+    correction = recheck_pipe_pronouns(page,words)
+    assert words[2][11]==expected
+    assert bool(correction)==(expected=='I')
+
+
+@pytest.mark.parametrize(('opening','ending','top','height','verb','expected'),[
+    ('“','”',20,21,'saw','“I'),
+    ('"','"',20,21,'heard','"I'),
+    ('“','”',20,27,'saw','“|'),
+    ('“','”',15,21,'saw','“|'),
+    ('“','”',20,21,'or','“|'),
+    ('“','',20,21,'saw','“|'),
+])
+def test_ocr_pipe_at_opening_quote_needs_a_cap_height_and_complete_clause(
+    opening,ending,top,height,verb,expected,
+):
+    from audiobook.pdf_visual import recheck_pipe_pronouns
+
+    image = Image.new('L',(295,75),255)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((16,21,20,27),fill=0)
+    draw.rectangle((26,top,28,top+height-1),fill=0)
+    original = opening+'|'
+    tokens = [(original,16,min(top,21),13,max(top+height,28)-min(top,21)),
+              (verb,38,24,48,17),(f'it!{ending}',98,20,33,21),
+              ('said',147,20,39,21),('Mira.',200,20,53,21)]
+    words = [['5','1','1','1','1',str(index),str(x),str(y),str(width),str(h),'83',token]
+             for index,(token,x,y,width,h) in enumerate(tokens,1)]
+    corrections = recheck_pipe_pronouns(image,words)
+    assert [row[11] for row in words] == [expected,*[row[0] for row in tokens[1:]]]
+    if original==expected:
+        assert corrections==[]
+    else:
+        correction, = corrections
+        assert correction['original']==original and correction['text']==expected
+        assert correction['rect_pixels']==[16,20,13,21]
+        assert correction['exemplar_stroke']==[20,41]
+
+
 def test_native_cache_does_not_probe_ocr(tmp_path,monkeypatch):
     from audiobook import intake
     from audiobook.importers import ADAPTERS, cached_inspect

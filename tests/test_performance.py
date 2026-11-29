@@ -1272,13 +1272,16 @@ def test_saved_041_plan_binds_its_original_directions_after_setup(tmp_path,monke
 def test_native_transport_forwards_clone_instruction_and_hashes_exact_fields(tmp_path):
     received=[]
     reference=tmp_path/'voice.wav'
-    reference.write_bytes(b'fixture waveform identity')
-    voice={'reference':str(reference),'reference_sha256':digest(reference.read_bytes()),'transcript':'Fixture.'}
+    original=b'fixture waveform identity'
+    reference.write_bytes(original)
+    voice={'reference':str(reference),'reference_sha256':digest(original),'transcript':'Fixture.'}
 
     class Client:
         @contextmanager
         def stream(self,method,endpoint,*,data,files):
-            received.append((dict(data),files['ref_audio'][1].read()))
+            if 'instruction' in data:
+                reference.write_bytes(b'reference changed before multipart serialization')
+            received.append((dict(data),files['ref_audio'][1]))
             yield self
         status_code=200
         headers={'x-sample-rate':str(RATE),'x-sample-format':'s16le'}
@@ -1292,10 +1295,17 @@ def test_native_transport_forwards_clone_instruction_and_hashes_exact_fields(tmp
     _,base=engine.speech('A short control.',voice)
     _,directed=engine.speech('A short control.',voice,instruction='Use a quiet voice.')
     assert 'instruction' not in received[0][0] and received[1][0]['instruction']=='Use a quiet voice.'
-    assert received[0][1]==received[1][1]==reference.read_bytes()
+    assert received[0][1]==received[1][1]==original
     assert received[0][0]['ref_text']==received[1][0]['ref_text']==voice['transcript']
     assert received[1][0]['cfg_scale']=='1' and directed['request_sha256']!=base['request_sha256']
     assert directed['request_sha256']==key(directed['request'])
+    assert directed['request']['reference_audio_sha256']==digest(received[1][1])
+    with pytest.raises(backend.Error,match='Saved voice reference changed'):
+        engine.speech('A short control.',voice)
+    reference.unlink()
+    with pytest.raises(backend.Error,match='Saved voice reference is missing'):
+        engine.speech('A short control.',voice)
+    assert len(received)==2
 
 
 class FakeEngine:
@@ -1398,6 +1408,48 @@ def test_queue_binds_preview_and_render_to_same_directed_request(tmp_path,monkey
     saved=store.get(job['id'])
     clip=jobs.valid_clip(store,jobs.clip_key(saved['plan']['utterances'][0],saved))
     assert clip['control_request']==preview
+    def unnecessary_engine(*args,**kwargs):
+        pytest.fail('Preview must reuse the exact cached recording without loading Breeze.')
+    monkeypatch.setattr(cli,'Engine',unnecessary_engine)
+    assert cli.main(['--home',str(store.root),'preview',job['id'],'--utterance',request,'--json'])==0
+    reused=json.loads(capsys.readouterr().out)
+    assert reused['cached_recording'] and reused['receipt']['sha256']==clip['sha256']
+
+
+def test_passage_preview_preserves_prior_recordings(tmp_path, monkeypatch, capsys):
+    store, job = queued(tmp_path, SIGH + '\n\n# Later\n\nThe room was quiet.')
+    first, *_, second = (unit['id'] for unit in job['plan']['utterances'])
+    command = ['--home', str(store.root), 'preview', job['id'], '--json', '--utterance']
+    tone = TONE
+
+    class Engine(FakeEngine):
+        def speech(self, text, voice, **options):
+            _, receipt = super().speech(text, voice, **options)
+            return tone, {**receipt, **backend.validate_pcm(tone)[1]}
+
+    monkeypatch.setattr(cli, 'Engine', Engine)
+
+    def audition(unit):
+        assert cli.main([*command, unit]) == 0
+        result = json.loads(capsys.readouterr().out)
+        path = Path(result['preview'])
+        audio = path.read_bytes()
+        assert result['audio_sha256'] == digest(audio)
+        return path, audio
+
+    legacy = store.path(job) / 'preview.wav'
+    legacy.write_bytes(b'previous audition')
+    original, original_audio = audition(first)
+    other, other_audio = audition(second)
+    assert original != other
+    tone = TONE + TONE
+    retake, retake_audio = audition(first)
+    assert retake_audio != original_audio and retake != original
+    assert audition(first) == (retake, retake_audio)
+    assert original.read_bytes() == original_audio
+    assert other.read_bytes() == other_audio
+    assert legacy.read_bytes() == b'previous audition'
+    assert len(list(store.path(job).glob('preview-*.wav'))) == 3
 
 
 def test_preview_comparison_preserves_book_and_records_each_effective_request(tmp_path, monkeypatch, capsys):

@@ -1,0 +1,4120 @@
+"""Cast ownership must survive the real source and narration entry points."""
+
+import json
+from pathlib import Path
+import re
+
+import pytest
+
+from audiobook.cli import main
+from audiobook.core import Block, Document, Error, Store, digest
+from audiobook.full_cast import effective_voice
+from audiobook.jobs import clip_key, create, generate_takes, repair
+from audiobook.intake import inspect_source
+from audiobook.planner import plan
+from audiobook.source_projection import SpanProjection
+
+
+def test_cast_keeps_caption_and_parenthetical_punctuation_with_speech():
+    texts = [
+        '[Illustration: Anthea suddenly screamed, "It\'s alive!"]',
+        '"No, they won\'t," Anthea said ("Oh, my Lamb, don\'t cry any more"); "I am here."',
+    ]
+    doc = Document('Story','text','source',[Block(str(i),text,{}) for i,text in enumerate(texts)])
+    spans = [{'block':str(i),'start':match.start(),'end':match.end(),'speaker':'anthea',
+              'reason':'Anthea has the printed lines.','expected_source_sha256':digest(match[0].encode())}
+             for i,text in enumerate(texts) for match in re.finditer('"[^"]+"',text)]
+    result = plan(doc,{'full_cast':{'roles':{'anthea':{'label':'Anthea'}},'spans':spans}},
+                  rule_revision='faithful-101')
+    units = result['utterances']
+    assert all(any(char.isalnum() for char in unit['text']) for unit in units)
+    assert any(unit['cast']['label']=='Anthea' and unit['text'].endswith('alive!"') for unit in units)
+    assert any(unit['cast']['label']=='Anthea' and unit['text'].endswith('more"') for unit in units)
+    assert ''.join(''.join(unit['text'].split()) for unit in units)==''.join(
+        ''.join(text.split()) for text in (texts[0][:-1],texts[1].replace(');','')))
+    assert [row['source'] for row in result['decisions']]==texts
+    for unit in units:
+        part, = unit['cast']['reading_parts']
+        assert texts[int(part['block'])][part['start']:part['end']]==unit['text']
+
+
+@pytest.mark.parametrize(('continuation','expected'), [
+    (', putting his hands in his pockets and looking down at her.', 'masculine'),
+    (', nodding her head towards him.', 'feminine'),
+    (', putting her hands in his pockets.', None),
+    (' to Jane, putting her hands in her pockets.', None),
+    (', Jane putting her hands in her pockets.', None),
+])
+def test_cast_presentation_uses_only_the_reporting_subjects_action(continuation,expected):
+    from audiobook.cast_actor import fixed_properties, project
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+
+    source = '“Look here, Jane,” said the courier'+continuation
+    document = Document('Story','text','edition',[Block('body',source,{})])
+    current = plan(document,{'full_cast':{}})['full_cast']
+    prior = plan(document,{'full_cast':{}},rule_revision='faithful-105')['full_cast']
+    assert current['quotation_fragments']==prior['quotation_fragments']
+    courier, = [row for row in current['roles'] if row['label']=='the courier']
+    role = courier['id']
+    dossier = current['dossiers'][role]
+    rows = [row for row in dossier.get('voice_fit_evidence',[]) if row['scope']=='reporting_action']
+    assert [row['value'] for row in rows]==([expected] if expected else [])
+    if expected:
+        proof = rows[0]['source']
+        assert proof['text']==source[proof['start']:proof['end']]
+        assert proof['text'].startswith('the courier,')
+        assert dossier['actor_proposal']['profile']['placement']==expected
+        analysis = Analysis(document,{},identity_revision=for_rules('faithful-106'),source_voice_fit=10)
+        proposal,_ = project(courier,{'claims':[],'sections':[]},narration=analysis.source_presentations[role])
+        assert fixed_properties(proposal)['placement']['value']==expected
+
+
+@pytest.mark.parametrize(('caption','expected'),[
+    ('A parent rests by the den.',[('Illustration caption. A parent rests by the den.','Narrator')]),
+    ('“Wait here,” said Mira.',[
+        ('Illustration caption.','Narrator'),('“Wait here,”','Mira'),('said Mira.','Narrator')]),
+])
+def test_deferred_caption_preserves_prepared_text_and_cast_ranges(caption,expected):
+    blocks = [
+        Block('earlier','The story continues.',{},chapter='First'),
+        Block('picture',caption,{},chapter='First'),
+        Block('later','The next chapter begins.',{},chapter='Second'),
+    ]
+    document = Document('Book','markdown','source',blocks)
+    policy = {'full_cast':True,'document':{'source_sha256':'source','blocks':{
+        'picture':{'action':'speak','verified':True,'reason':'The printed caption is separate.',
+                   'expected_source_sha256':digest(caption.encode()),'placement':'caption_after_paragraph'}}}}
+    result = plan(document,policy)
+    assert not result['issues']
+    units = [unit for unit in result['utterances'] if 'picture' in unit['sources']]
+    assert [(unit['text'],unit['cast']['label']) for unit in units]==expected
+    decision = next(row for row in result['decisions'] if row['block']=='picture')
+    assert decision['source']==caption
+    reading = decision['spoken_prefix']+decision['spoken']
+    for unit in units:
+        part, = unit['cast']['reading_parts']
+        assert part['block']=='picture' and reading[part['start']:part['end']]==unit['text']
+    selected = plan(document,{**policy,'chapters':[2]})
+    assert all('picture' not in unit['sources'] for unit in selected['utterances'])
+    assert not next(row for row in selected['decisions'] if row['block']=='picture').get('spoken_prefix')
+
+
+def test_full_cast_rejects_a_passage_split_that_leaves_prepared_words_unused(monkeypatch):
+    from audiobook import continuous
+
+    original = continuous.passages
+
+    def missing_end(text, **options):
+        pieces = list(original(text,**options))
+        pieces[-1] = {**pieces[-1],'text':pieces[-1]['text'].rsplit(' ',1)[0]}
+        return pieces
+
+    monkeypatch.setattr(continuous,'passages',missing_end)
+    document = Document('Book','markdown','source',[Block('words','An ordinary complete sentence.',{})])
+    with pytest.raises(Error) as error:
+        plan(document,{'full_cast':True})
+    assert error.value.code=='cast_coverage'
+
+
+def authored_document(tmp_path):
+    source = tmp_path / 'harbor.tei'
+    source.write_text('''<TEI xmlns="http://www.tei-c.org/ns/1.0"><teiHeader>
+      <profileDesc><particDesc><listPerson>
+        <person xml:id="mara"><persName>Mara Reed</persName></person>
+        <person xml:id="ada"><persName>Ada Reed</persName></person>
+      </listPerson></particDesc></profileDesc></teiHeader><text><body>
+      <div><head>The pier</head><p>Mara Reed and Ada Reed reached the bell.</p>
+        <sp who="#mara"><speaker>Mara</speaker><p>Yes.</p></sp>
+        <stage>The bell rang.</stage>
+        <sp who="#ada"><speaker>Ada</speaker><p>Yes.</p></sp></div>
+      <div><head>The crossing</head>
+        <p>From the dark came a voice. <said who="#ada">Wait.</said></p>
+        <p>“Keep close,” Mara whispered, “until the bell rings.”</p>
+        <p>Ada <said who="#ada" direct="false" aloud="false">thought that the pier was too far away.</said></p>
+      </div></body></text></TEI>''')
+    return source, inspect_source(source)
+
+
+def test_authored_roles_preserve_words_repeated_turns_and_narrator(tmp_path):
+    _, doc = authored_document(tmp_path)
+    solo = plan(doc)
+    cast = plan(doc, {'full_cast':{}})
+    assert not cast['issues'] and not cast['full_cast']['fallbacks']
+    assert ' '.join(u['text'] for u in solo['utterances']) == ' '.join(u['text'] for u in cast['utterances'])
+    assert [(u['text'],u['cast']['label']) for u in cast['utterances'] if u['text'] == 'Yes.'] == [
+        ('Yes.','Mara Reed'), ('Yes.','Ada Reed')]
+    assert next(u for u in cast['utterances'] if u['text'] == 'Wait.')['cast']['label'] == 'Ada Reed'
+    assert [(u['text'],u['cast']['label']) for u in cast['utterances'] if 'Keep close' in u['text']
+            or 'Mara whispered' in u['text'] or 'until the bell rings' in u['text']] == [
+                ('“Keep close,”','Mara Reed'), ('Mara whispered,','Narrator'),
+                ('“until the bell rings.”','Mara Reed')]
+    assert all(u['cast']['speaker'] == 'narrator' for u in cast['utterances']
+               if u['text'] in ('Mara','Ada','The bell rang.') or 'thought that' in u['text'])
+    assert 'full_cast' not in solo and solo['schema_version'] == 1
+    assert cast['schema_version'] == 2
+
+
+def test_chapter_projection_keeps_the_whole_book_cast(tmp_path):
+    _, doc = authored_document(tmp_path)
+    whole = plan(doc, {'full_cast':{}})
+    chapter = plan(doc, {'full_cast':{}, 'chapters':[2]})
+    assert whole['full_cast']['roles'] == chapter['full_cast']['roles']
+    assert whole['full_cast']['dossiers'] == chapter['full_cast']['dossiers']
+    assert [u['cast'] for u in whole['utterances'] if u['chapter'] == 'The crossing'] == [
+        u['cast'] for u in chapter['utterances']]
+
+
+@pytest.mark.parametrize('tag', [
+    'Mira began, raising her eyes from the floor, after a moment’s consideration,',
+    'began Mira,',
+])
+def test_named_onset_preserves_both_halves_and_narrates_the_report(tag):
+    doc = Document('The bell','text','edition',[
+        Block('source',f'“I came,” {tag} “to ask you about the bell.”',{})])
+    compiled = plan(doc,{'full_cast':{}})
+    rows = compiled['utterances']
+    assert [(row['text'],row['cast']['label']) for row in rows]==[
+        ('“I came,”','Mira'),(tag,'Narrator'),('“to ask you about the bell.”','Mira')]
+    first,second = compiled['full_cast']['quotation_fragments']
+    assert first['turn']==second['turn']
+    assert first['basis']==second['basis']=='explicit_reporting_clause'
+    older = plan(doc,{'full_cast':{}},rule_revision='faithful-70')
+    assert all(q.get('basis')!='explicit_reporting_clause' for q in older['full_cast']['quotation_fragments'])
+
+
+def test_named_onset_cannot_take_ownership_across_an_interruption():
+    doc = Document('The bell','text','edition',[
+        Block('source','“I came,” Mira began, raising her hand, while Jon replied, “stay where you are.”',{})])
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-70')
+    after = plan(doc,{'full_cast':{}})
+    assert after['full_cast']['quotation_fragments']==before['full_cast']['quotation_fragments']
+
+
+def test_standalone_reporting_colon_assigns_only_the_adjacent_quotation(tmp_path):
+    source = tmp_path/'case.txt'
+    source.write_text('Mr. Bounderby, very red and uncomfortable, resumed:\n\n“Try it, ma’am.”\n\n'
+                      'Then Mira replied:\n\n“I have already tried.”\n\n'
+                      'Mira called out:\n\nA tray crashed to the floor.\n\n“What was that?”\n\n'
+                      'Mira replied:\n\n“No,” said Jon.', encoding='utf-8')
+    doc = inspect_source(source)
+    reading = plan(doc,{'full_cast':True})
+    by_text = {unit['text']:unit for unit in reading['utterances']}
+    assert by_text['“Try it, ma’am.”']['cast']['label']=='Mr. Bounderby'
+    assert by_text['“I have already tried.”']['cast']['label']=='Mira'
+    assert by_text['“No,”']['cast']['label']=='Jon'
+    assert all(u['cast']['label']!='Mira' for text,u in by_text.items() if 'What was that' in text)
+    reporting, = (u for u in reading['utterances'] if 'very red and uncomfortable, resumed:' in u['text'])
+    assert reporting['cast']['speaker']=='narrator'
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-74')
+    original = [u for u in previous['utterances'] if 'Try it' in u['text']]
+    assert len(original)==1 and original[0]['cast']['label']!='Mr. Bounderby'
+
+
+def test_preposed_reporting_connectives_stay_in_narration(tmp_path):
+    source = tmp_path/'connectives.txt'
+    source.write_text('“Wait for me,” said Jock. Then Jock said, “Take the lantern.”\n\n'
+                      'But Jock asked, “Where are we going?”\n\n'
+                      'Presently Jock replied: “I see the gate.”',encoding='utf-8')
+    doc = inspect_source(source)
+    reading = plan(doc,{'full_cast':True})
+    actors = [role for role in reading['full_cast']['roles'] if role['id']!='narrator']
+    assert [role['label'] for role in actors]==['Jock']
+    by_text = {row['text']:row['cast'] for row in reading['utterances']}
+    assert by_text['“Wait for me,”']['speaker']==actors[0]['id']
+    for quote,report in [('“Take the lantern.”','said Jock. Then Jock said,'),
+                         ('“Where are we going?”','But Jock asked,'),
+                         ('“I see the gate.”','Presently Jock replied:')]:
+        assert by_text[quote]['speaker']==actors[0]['id']
+        assert by_text[report]['speaker']=='narrator'
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-75')
+    assert {role['label'] for role in old['full_cast']['roles']} >= {'But Jock','Then Jock','Presently Jock'}
+
+
+def test_postposed_reporting_name_keeps_its_internal_capitalized_letters(tmp_path):
+    source = tmp_path/'names.txt'
+    source.write_text('“We can wait,” said McBryde sadly.\n\n'
+                      '“We must help one another,” said Mrs. McBryde.',encoding='utf-8')
+    doc = inspect_source(source)
+    result = plan(doc,{'full_cast':True})
+    voices = {u['text']:u['cast']['label'] for u in result['utterances'] if u['text'].startswith('“')}
+    assert voices=={'“We can wait,”':'McBryde','“We must help one another,”':'Mrs. McBryde'}
+    assert {r['label'] for r in result['full_cast']['roles']}=={'Narrator','McBryde','Mrs. McBryde'}
+
+
+@pytest.mark.parametrize('surname',['van der Luyden','de la Cruz','von Braun'])
+def test_titled_surnames_with_particles_keep_distinct_people_in_the_roster(tmp_path,surname):
+    source = tmp_path/'names.txt'
+    source.write_text(f'“I can go first,” said Mrs. {surname}.\n\n'
+                      f'“I can wait,” Mr. {surname} answered.',encoding='utf-8')
+    doc = inspect_source(source)
+    result = plan(doc,{'full_cast':True})
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-80')
+    voices = {row['text']:row['cast']['label'] for row in result['utterances']}
+    assert voices=={'“I can go first,”':f'Mrs. {surname}',f'said Mrs. {surname}.':'Narrator',
+                    '“I can wait,”':f'Mr. {surname}',f'Mr. {surname} answered.':'Narrator'}
+    assert ' '.join(row['text'] for row in old['utterances'])==' '.join(voices)
+    assert {row['label'] for row in result['full_cast']['roles']}=={'Narrator',f'Mrs. {surname}',f'Mr. {surname}'}
+
+
+def test_narrated_subject_resolves_a_pronoun_without_taking_the_reporting_words(tmp_path):
+    source = tmp_path/'clock.txt'
+    source.write_text('After a pause, Nora pulled out her watch. “I have time,” she murmured, '
+                      '“and I can walk to the station.”\n\n“Bring your umbrella,” Nora said.',
+                      encoding='utf-8')
+    doc = inspect_source(source)
+    result = plan(doc,{'full_cast':{}})
+    first,second,_ = result['full_cast']['quotation_fragments']
+    assert first['speaker']==second['speaker'] and first['turn']==second['turn']
+    assert first['basis']==second['basis']=='cast_exchange'
+    assert [(unit['text'],unit['cast']['label']) for unit in result['utterances'][:4]]==[
+        ('After a pause, Nora pulled out her watch.','Narrator'),('“I have time,”','Nora'),
+        ('she murmured,','Narrator'),('“and I can walk to the station.”','Nora')]
+    blocks = {block.id:block.source for block in doc.blocks}
+    parts = second['attribution_witness']['parts']
+    assert [blocks[p['block']][p['start']:p['end']].strip() for p in parts]==[
+        'After a pause, Nora pulled out her watch.','“I have time,”','she murmured,',
+        '“and I can walk to the station.”']
+
+
+def test_named_listener_and_continued_report_keep_one_full_name_actor():
+    blocks = [
+        '“I can join,” said Ada Mercer.', '“I can wait,” said Mr. Holt.',
+        'Ada Mercer looked at him.', '“You called it a ‘delay.’ You must tell me the truth, Ada Mercer.”',
+        '“What do you want me to say?” asked Ada.',
+        'Ada greeted us, and explained the reason for the delay.',
+        '“You will understand, Holt,” she added, “that we can only stay an hour.”',
+    ]
+    doc = Document('The meeting','text','edition',[Block(str(i),text,{}) for i,text in enumerate(blocks)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-82')
+    after = plan(doc,{'full_cast':True})
+    cast = after['full_cast']
+    role, = [row for row in cast['roles'] if row['label'].startswith('Ada')]
+    assert role['aliases']==['Ada Mercer','Ada']
+    link, = [row for row in cast['identity_links'] if row['basis']=='addressed_full_name']
+    assert link['role']==role['id']
+    assert [blocks[int(p['block'])][p['start']:p['end']] for p in link['evidence']]==[
+        'Ada Mercer','Ada Mercer','Ada']
+    assert [(row['text'],row['cast']['label']) for row in after['utterances'][-3:]]==[
+        ('“You will understand, Holt,”','Ada Mercer'),('she added,','Narrator'),
+        ('“that we can only stay an hour.”','Ada Mercer')]
+    first,second = cast['quotation_fragments'][-2:]
+    assert first['turn']==second['turn'] and first['basis']==second['basis']=='cast_exchange'
+    assert ' '.join(unit['text'] for unit in after['utterances'])==' '.join(
+        unit['text'] for unit in before['utterances'])
+
+
+@pytest.mark.parametrize('possessive',["’s","'s","’"," s"])
+def test_named_voice_interruption_owns_the_following_pronoun_tagged_quote(possessive):
+    blocks = ['“Permit me,” said Silas.', '“We have time,” said Victor.',
+              f'We turned back to our books. Suddenly, however, Silas{possessive} voice cut in upon us.',
+              '“May I join you?” he asked.']
+    doc = Document('The invitation','text','edition',[Block(str(i),text,{}) for i,text in enumerate(blocks)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-83')
+    after = plan(doc,{'full_cast':True})
+    assert [(row['text'],row['cast']['label']) for row in after['utterances'][-2:]]==[
+        ('“May I join you?”','Silas'),('he asked.','Narrator')]
+    witness = after['full_cast']['quotation_fragments'][-1]['attribution_witness']['parts']
+    assert [blocks[int(p['block'])][p['start']:p['end']].strip() for p in witness]==[
+        f'Suddenly, however, Silas{possessive} voice cut in upon us.','“May I join you?”','he asked.']
+    assert ' '.join(row['text'] for row in after['utterances'])==' '.join(
+        row['text'] for row in before['utterances'])
+
+
+def test_narrated_turn_can_survive_a_joint_action_with_the_narrator():
+    blocks = ['“I am listening,” said Marcus.', '“Do go on,” said Astrid.',
+              'We finished our soup and Astrid told us a joke. She smiled and lowered her head, and we clinked glasses. '
+              '“All in good fun,” she said. “May we begin?”']
+    doc = Document('A dinner','text','edition',[Block(str(i),text,{}) for i,text in enumerate(blocks)])
+    after = plan(doc,{'full_cast':True})
+    first,last = after['full_cast']['quotation_fragments'][-2:]
+    assert first['speaker']==last['speaker'] and first['turn']==last['turn']
+    assert first['basis']==last['basis']=='cast_exchange'
+    assert [(row['text'],row['cast']['label']) for row in after['utterances'][-3:]]==[
+        ('“All in good fun,”','Astrid'),('she said.','Narrator'),('“May we begin?”','Astrid')]
+
+
+@pytest.mark.parametrize('prose',[
+    'Silas’s voice faded in the hall.',
+    'We watched the door. Suddenly, however, Silas’ voice grew quiet.',
+    'We ate and Astrid made a joke. She smiled and Carla winked, and we touched glasses.',
+    'We ate and Astrid made a joke. She smiled and lowered her head, and we took our seats.',
+])
+def test_named_voice_and_joint_action_need_a_continuing_speech_subject(prose):
+    blocks = ['“Permit me,” said Silas.','“We have time,” said Victor.',
+              '“Do go on,” said Astrid.','“Very well,” said Carla.',
+              prose,'“We can begin,” '+('he' if prose.startswith(('Silas','We watched')) else 'she')+' said.']
+    doc = Document('A dinner','text','edition',[Block(str(i),text,{}) for i,text in enumerate(blocks)])
+    after = plan(doc,{'full_cast':True})
+    assert 'attribution_witness' not in after['full_cast']['quotation_fragments'][-1]
+
+
+@pytest.mark.parametrize(('reaction','tag','supported'),[
+    ('Leif looked to see if it didn’t.', 'he said.', True),
+    ('Leif looked to see if it did.', 'he said.', False),
+    ('Morgan looked to see if it didn’t.', 'he said.', False),
+    ('Leif rubbed his eyes and left.', 'he said.', False),
+    ('Leif looked to see if it didn’t.', 'said Leif.', False),
+])
+def test_acknowledged_reply_needs_the_caller_to_act_on_the_actual_words(reaction,tag,supported):
+    from audiobook.cast_analysis import targets
+    from audiobook.full_cast import Analysis
+
+    lines = [
+        '“Good morning,” said Corin.',
+        '“Wait outside,” said Morgan.',
+        '“Hallo, Corin!” said Leif.',
+        f'Corin nodded quietly at him. “The clock may have stopped, you check if it doesn’t,” {tag}',
+        reaction,
+    ]
+    doc = Document('The clock','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    previous = Analysis(doc,{},identity_revision=33,shared_speech=True)
+    old_reply = previous.discovery['quotation_fragments'][-1]
+    cast = plan(doc,{'full_cast':True})
+    reply = cast['full_cast']['quotation_fragments'][-1]
+    assert reply['id']==old_reply['id']
+    if supported:
+        actor = next(row['id'] for row in cast['full_cast']['roles'] if row['label']=='Corin')
+        assert reply['speaker']==actor and reply['basis']=='cast_exchange'
+        assert old_reply['id'] in {target['id'] for target in targets(previous)}
+        assert [(row['text'],row['cast']['label']) for row in cast['utterances'][-3:-1]]==[
+            ('“The clock may have stopped, you check if it doesn’t,”','Corin'),('he said.','Narrator')]
+        proof = reply['attribution_witness']['parts']
+        assert proof[0]['block']=='2' and proof[2]['block']=='4'
+    else:
+        assert 'attribution_witness' not in reply
+
+
+@pytest.mark.parametrize(('extra','lead','address'),[
+    ('“So will I,” said Ada Fox.','Ada Mercer looked at him.','You must tell me the truth, Ada Mercer.'),
+    ('','Mr. Holt opened the door.','You must tell me the truth, Ada Mercer.'),
+    ('','Ada Mercer looked at him.','You should speak to your neighbor, Ada Mercer, tomorrow.'),
+])
+def test_first_name_link_requires_a_unique_full_person_in_the_printed_exchange(extra,lead,address):
+    blocks = ['“I can join,” said Ada Mercer.','“I can wait,” said Mr. Holt.']
+    blocks.extend([extra] if extra else [])
+    blocks.extend([lead,f'“{address}”','“What do you want me to say?” asked Ada.'])
+    doc = Document('The meeting','text','edition',[Block(str(i),text,{}) for i,text in enumerate(blocks)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    assert {row['label'] for row in cast['roles']} >= {'Ada','Ada Mercer'}
+
+
+@pytest.mark.parametrize(('subject','separator','identity'),[
+    ('The courier','--','Eugenio s our courier.'),
+    ('The courier','—','Eugenio’s our courier.'),
+    ('Eugenio','—','No one is in danger.'),
+])
+def test_parenthetical_listener_does_not_take_over_the_reporting_subject(tmp_path,subject,separator,identity):
+    source = tmp_path/'courier.txt'
+    source.write_text(f'“{identity}”\n\n“Does mademoiselle propose to go alone?” asked Eugenio.\n\n'
+                      '“It is up to you,” said Winterbourne.\n\n'
+                      f'{subject} looked for a moment at Winterbourne{separator}the latter thought he\n'
+                      f'was smiling{separator}and then, solemnly, with a bow, '
+                      '“As mademoiselle pleases!”\n he said.',encoding='utf-8')
+    doc = inspect_source(source)
+    current = plan(doc,{'full_cast':True})
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-79')
+    fresh = next(row for row in current['utterances'] if 'As mademoiselle pleases' in row['text'])
+    old = next(row for row in previous['utterances'] if 'As mademoiselle pleases' in row['text'])
+    assert fresh['cast']['label']=='Eugenio'
+    assert old['cast']['label']!='Eugenio'
+    assert fresh['text']=='“As mademoiselle pleases!”'
+    assert ' '.join(row['text'] for row in current['utterances'])==(
+            ' '.join(row['text'] for row in previous['utterances']))
+    assert any(row['text']=='he said.' and row['cast']['speaker']=='narrator' for row in current['utterances'])
+    fragments = current['full_cast']['quotation_fragments']
+    fresh_part = next(row for row in fragments if row['speaker']==fresh['cast']['speaker']
+                      and row.get('attribution_witness'))
+    texts = {block.id:block.source for block in doc.blocks}
+    evidence = fresh_part['attribution_witness']['parts']
+    observed = [texts[item['block']][item['start']:item['end']].strip() for item in evidence]
+    assert observed[-2:]==['“As mademoiselle pleases!”','he said.']
+    assert observed[-3].startswith(f'{subject} looked')
+    if subject=='The courier':
+        assert observed[:2]==[identity,'asked Eugenio.']
+
+
+@pytest.mark.parametrize(('identity','prefix'),[
+    ('“Eugenio is our courier.”\n\n“Marco is our courier.”','and then, solemnly, with a bow, '),
+    ('“We saw Eugenio’s courier.”','and then, solemnly, with a bow, '),
+    ('“Eugenio is our courier.”','and then Winterbourne nodded, '),
+])
+def test_interrupted_subject_requires_an_unambiguous_identity_and_continuation(tmp_path,identity,prefix):
+    source = tmp_path/'courier.txt'
+    source.write_text(f'{identity}\n\n“Can we go?” asked Eugenio.\n\n'
+                      '“You may stay,” said Winterbourne.\n\n'
+                      'The courier looked for a moment at Winterbourne—the latter thought he was smiling—'
+                      f'{prefix}“As mademoiselle pleases!” he said.',encoding='utf-8')
+    doc = inspect_source(source)
+    result = plan(doc,{'full_cast':True})['full_cast']['quotation_fragments']
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-79')['full_cast']['quotation_fragments']
+    assert result==previous
+
+
+@pytest.mark.parametrize('prose', [
+    'Alec handed her the keys.',
+    'Nora closed her eyes while Beth looked away.',
+])
+def test_report_does_not_mistake_an_object_or_another_subject_for_the_speaker(tmp_path,prose):
+    source = tmp_path/'keys.txt'
+    source.write_text(f'{prose} “There is still time,” she said.\n\n'
+                      '“Come along,” Nora said. “Bring the keys,” Beth answered. “I will,” Alec replied.',
+                      encoding='utf-8')
+    doc = inspect_source(source)
+    after = plan(doc,{'full_cast':{}})['full_cast']['quotation_fragments']
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-71')['full_cast']['quotation_fragments']
+    assert after==before
+
+
+def test_reporting_forms_keep_the_actor_and_the_complete_narrator_clause():
+    lines = [
+        '“Stay low,” hissed the dockhand, a small man with a rasping voice. “The fog hides the harbor.”',
+        '“I saw the light!” came the voice of the older traveling stone mason fellow. “It was faint.”',
+    ]
+    doc = Document('Fog at the harbor','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    current = plan(doc,{'full_cast':{}})
+    previous = plan(doc,{'full_cast':{}},rule_revision='faithful-48')
+    assert [u['cast']['speaker'] for u in previous['utterances']]==['narrator','narrator']
+    units = [u for u in current['utterances'] if u['text']]
+    assert [(u['text'],u['cast']['label']) for u in units]==[
+        ('“Stay low,”','the dockhand'),
+        ('hissed the dockhand, a small man with a rasping voice.','Narrator'),
+        ('“The fog hides the harbor.”','the dockhand'),
+        ('“I saw the light!”','the older traveling stone mason'),
+        ('came the voice of the older traveling stone mason fellow.','Narrator'),
+        ('“It was faint.”','the older traveling stone mason'),
+    ]
+    turns = current['full_cast']['dialogue_turns']
+    assert [len(row['fragments']) for row in turns]==[2,2]
+    assert [u['cast']['reported_turns'] for u in units if u['cast']['kind']=='reporting_clause']==[
+        [turn['id']] for turn in turns]
+    assert ' '.join(u['text'] for u in units)==' '.join(lines)
+
+
+@pytest.mark.parametrize(('quote','tag','owner'),[
+    ('“Boh! Madam Mope!”','cried the voice of John Reed; then he paused.','John Reed'),
+    ('“So, cousin,”','said the cheerful voice of Richard to Ada behind me.','Richard'),
+    ('“Duncan!”','said the tremulous voice of Cora, when he reached the door.','Cora'),
+    ('“To humour me!”','cried the voice of the girl whom he had followed.','the girl'),
+    ('“Me!”','replied the voice of the Dodger, through the key-hole.','the Dodger'),
+    ('“Who is there?”','said the voice of\nBathsheba.','Bathsheba'),
+    ('“Who is there?”','said the voice\nof Bathsheba.','Bathsheba'),
+])
+def test_voice_origin_report_keeps_the_owner_and_printed_clause(quote,tag,owner):
+    source=f'{quote} {tag}'
+    doc=Document('A voice in the hall','text','edition',[Block('scene',source,{})])
+    current,previous=(plan(doc,{'full_cast':{}},rule_revision=rules)
+                      for rules in ('faithful-121','faithful-120'))
+    witness,=current['full_cast']['quotation_fragments']
+    assert witness['parts']==previous['full_cast']['quotation_fragments'][0]['parts']
+    roles={r['id']:r['label'] for r in current['full_cast']['roles']}
+    assert roles[witness['speaker']]==owner
+    mention=witness['mention']
+    assert source[mention['start']:mention['end']]==owner
+    assert ' '.join(row['text'] for row in current['utterances'])==' '.join(source.split())
+    narration=[row['text'] for row in current['utterances'] if row['cast']['speaker']=='narrator']
+    assert ' '.join(narration)==' '.join(tag.split())
+
+
+@pytest.mark.parametrize('source',[
+    '“It is late.” The voice of John came from the radio.',
+    '“It is late!” He heard the voice of John in the passage.',
+    '“It is late!” cried the voice of someone in the passage.',
+    '“It is late!” cried the low voice of its owner, who stood in shadow.',
+])
+def test_voice_origin_requires_a_report_with_a_printed_owner(source):
+    doc=Document('A voice in the hall','text','edition',[Block('scene',source,{})])
+    old,new=(plan(doc,{'full_cast':{}},rule_revision=rules)
+             for rules in ('faithful-120','faithful-121'))
+    assert old['full_cast']['quotation_fragments']==new['full_cast']['quotation_fragments']
+
+
+def test_hearing_a_new_title_keeps_an_independently_reported_short_name():
+    doc=Document('At the door','text','edition',[
+        Block('first','“Give me a candle,” said Lowborough.',{}),
+        Block('aside','“It is in the hall,” said Lady Lowborough.',{}),
+        Block('change','* * *',{},role='scene_break'),
+        Block('last','“Now,” answered the low voice of Lord Lowborough.',{}),
+    ])
+    old,new=(plan(doc,{'full_cast':{}},rule_revision=rules)['full_cast']
+             for rules in ('faithful-120','faithful-121'))
+    first,lady,last=new['quotation_fragments']
+    assert first['speaker']==old['quotation_fragments'][0]['speaker'] is not None
+    assert lady['speaker']==old['quotation_fragments'][1]['speaker'] is not None
+    names={row['id']:row['label'] for row in new['roles']}
+    assert names[last['speaker']]=='Lord Lowborough'
+
+
+def test_voice_origin_honorific_uses_the_established_speaker_identity():
+    doc=Document('The visit','text','edition',[
+        Block('early','“I saw him yesterday,” said Syed Mohammed.',{}),
+        Block('later','“I think he is well,” said the voice of Mr. Syed Mohammed.',{}),
+    ])
+    old,new=(plan(doc,{'full_cast':{}},rule_revision=rules)['full_cast']
+             for rules in ('faithful-120','faithful-121'))
+    previous=old['quotation_fragments'][0]['speaker']
+    assert previous is not None
+    assert [row['speaker'] for row in new['quotation_fragments']]==[previous,previous]
+    actor=next(row for row in new['roles'] if row['id']==previous)
+    assert actor['label']=='Syed Mohammed' and 'Mr. Syed Mohammed' in actor['aliases']
+
+
+@pytest.mark.parametrize(('tag','owner'),[
+    ('said the deep and rather sarcastic voice of Mr. Rochester, proceeding from the chair.', 'Mr. Rochester'),
+    ('replied the quiet but still familiar voice of Mira from the next room.', 'Mira'),
+    ('said the girl, in the low voice of alarm.', 'the girl'),
+    ('said the girl, in the quiet but very distinct voice of the watchman.', 'the girl'),
+])
+def test_coordinated_voice_manner_keeps_the_grammatical_speaker(tag,owner):
+    quote='“Come in,”'
+    doc=Document('At the door','text','edition',[Block('scene',f'{quote} {tag}',{})])
+    old,book=(plan(doc,{'full_cast':{}},rule_revision=rules) for rules in ('faithful-121','faithful-122'))
+    assert ' '.join(u['text'] for u in book['utterances'])==' '.join(u['text'] for u in old['utterances'])
+    witness,=book['full_cast']['quotation_fragments']
+    roles={role['id']:role['label'] for role in book['full_cast']['roles']}
+    assert roles[witness['speaker']]==owner
+    assert all(u['cast']['speaker']=='narrator' for u in book['utterances'][1:])
+
+
+@pytest.mark.parametrize(('opening','following','role'),[
+    ('“Boh!” cried the voice of John Reed; then he paused: he found the room empty.',
+     '“Where is she!” he continued. “Lizzy! Georgy!”','John Reed'),
+    ('“I am sure,” said Mrs. Cosham, rather tartly.',
+     '“My sister,” she continued, “has a different story, so far--”','Mrs. Cosham'),
+    ('“Try,” said Mr. Bruff, after a moment’s consideration.',
+     '“You may find him,” he continued, rising, “before it gets dark.”','Mr. Bruff'),
+    ('“Open it,” said the deep and rather sarcastic voice of Mr. Rochester, proceeding from the chair.',
+     '“And mind,” he continued, “pay attention to the label.”','Mr. Rochester'),
+])
+def test_resumed_report_keeps_same_speaker_and_source_witness(opening,following,role):
+    across = 'then he paused' in opening
+    blocks = ([Block('opening',opening,{}),Block('return',following,{})] if across
+              else [Block('exchange',opening+' '+following,{})])
+    doc = Document('The visit','text','edition',blocks)
+    previous,current = (plan(doc,{'full_cast':True},rule_revision=rules)
+                        for rules in ('faithful-122','faithful-123'))
+    before,after = (book['full_cast']['quotation_fragments'] for book in (previous,current))
+    assert [r['parts'] for r in before]==[r['parts'] for r in after]
+    assert ' '.join(u['text'] for u in previous['utterances'])==' '.join(u['text'] for u in current['utterances'])
+    labels = {r['id']:r['label'] for r in current['full_cast']['roles']}
+    assert all(labels[part['speaker']]==role for part in after)
+    assert after[1]['turn']==after[2]['turn']!=after[0]['turn']
+    evidence = after[1]['attribution_witness']['parts']
+    print_by_block = {block.id:block.source for block in blocks}
+    witness = [print_by_block[p['block']][p['start']:p['end']] for p in evidence]
+    assert witness[-1].rstrip().casefold().endswith('continued'+('.' if across else ','))
+    assert role in witness[1]
+    if 'rising' in following:
+        assert any('rising' in row['text'] and row['cast']['speaker']=='narrator'
+                   for row in current['utterances'])
+
+
+@pytest.mark.parametrize(('opening','gap','tag','blocks'),[
+    ('“Go on,” Katharine observed,',' as he paused.','he continued.',True),
+    ('“Wait, John Reed,” said Ben;',' then he paused.','he continued.',True),
+    ('“Try,” said Mr. Bruff.',' Mrs. Elton nodded.','he continued.',True),
+    ('“Try,” said Mr. Bruff,',' after a moment’s consideration.','she continued.',False),
+    ('“Wait,” said Ben;',' then he paused: she looked at the door.','he continued.',True),
+    ('“Do you know?” asked Ben;',' then he paused.','he continued.',True),
+    ('“Really, do ye?” said Gabriel,',' gravely.','she continued, with reckless frankness;',False),
+])
+def test_resumed_report_leaves_role_changes_for_separate_source_evidence(opening,gap,tag,blocks):
+    first = opening+gap
+    words = '“No.”' if opening.startswith('“Do you know?') else '“I have decided.”'
+    final = f'{words} {tag}'
+    document = Document('The visit','text','edition',[
+        *([Block('first',first,{}),Block('second',final,{})] if blocks
+          else [Block('passage',first+' '+final,{})]),
+        Block('third','“Now,” said John Reed.',{}),
+    ])
+    before,after = (plan(document,{'full_cast':True},rule_revision=rules)['full_cast']['quotation_fragments']
+                    for rules in ('faithful-122','faithful-123'))
+    assert [p['speaker'] for p in after]==[p['speaker'] for p in before]
+
+
+@pytest.mark.parametrize(('x','expected'),[(44,True),(70,False)])
+def test_resumed_report_preserves_speech_across_native_pdf_lines(tmp_path,x,expected):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'departing.pdf'
+    pdf = Canvas(str(path),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(44,720,'“I am not surprised,” said Leslie, musingly.')
+    pdf.drawString(x,701,'“Well, I suppose,” he continued, after a pause, “there is no')
+    pdf.drawString(x,682,'use in speculating now. The hour is late.”')
+    pdf.save()
+    doc = inspect_source(path)
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-122')
+    new = plan(doc,{'full_cast':True})
+    assert ' '.join(u['text'] for u in new['utterances'])==' '.join(u['text'] for u in old['utterances'])
+    opening,first,last = new['full_cast']['quotation_fragments']
+    assert first['speaker']==last['speaker']==(opening['speaker'] if expected else None)
+    if expected:
+        assert first['turn']==last['turn']
+        assert any('after a pause' in u['text'] and u['cast']['speaker']=='narrator'
+                   for u in new['utterances'])
+
+
+@pytest.mark.parametrize(('source','aside','actor'),[
+    ('“Lizzy! Georgy! (calling to his sisters) Tell mother I am coming!” said John Reed.',
+     '(calling to his sisters)','John Reed'),
+    ('“You saw her, (turning to Mr. Knightley,) and I did too,” said Emma.',
+     '(turning to Mr. Knightley,)','Emma'),
+    ("“Shan’t I? (looking round with the expectation of everybody's assent)—Do not you all think I shall?” said Miss Bates.",
+     "(looking round with the expectation of everybody's assent)",'Miss Bates'),
+])
+def test_embedded_action_keeps_the_narrator_and_spoken_ownership(source,aside,actor):
+    from audiobook.cast_evidence import scan
+    from audiobook.full_cast import Analysis
+
+    doc = Document('The exchange','text','edition',[Block('exchange',source,{})])
+    previous,current = (plan(doc,{'full_cast':True},rule_revision=rules)
+                        for rules in ('faithful-123','faithful-124'))
+    old, = previous['full_cast']['quotation_fragments']
+    new, = current['full_cast']['quotation_fragments']
+    assert (new['parts'],new['speaker'],new['turn'])==(old['parts'],old['speaker'],old['turn'])
+    spoken = lambda book: re.findall(r"\w+(?:['’]\w+)?|[^\w\s]",' '.join(u['text'] for u in book['utterances']))
+    assert spoken(current)==spoken(previous)
+    head,narration,tail,report = current['utterances']
+    assert [u['cast']['label'] for u in (head,narration,tail,report)]==[actor,'Narrator',actor,'Narrator']
+    assert head['cast']['source_turns']==tail['cast']['source_turns']==[new['turn']]
+    assert all(u['cadence']['kind']=='reporting_clause' for u in (head,narration))
+    part, = new['narrated_actions']
+    assert source[part['start']:part['end']]==aside
+    graph = Analysis(doc,{},shared_speech=True)
+    _,windows = scan(graph,whole_edition=True)
+    marked = [mark for row in windows for mark in row['speech'] if mark['speaker']==new['speaker']]
+    assert len(marked)==2
+    assert all(mark['end']<=part['start'] or part['end']<=mark['start'] for mark in marked)
+
+
+@pytest.mark.parametrize('source',[
+    '“His worst habit, (calling to his sisters), was the reason the neighbors left,” said Mira.',
+    '“She started, (turning to Emma) and left,” said Mira.',
+    '“Keep going, (turning to his notes), and look for the map.” said Mira.',
+    '“I have changed my mind (and I hope you will too),” said Mira.',
+])
+def test_embedded_action_preserves_spoken_parentheses(source):
+    doc = Document('The exchange','text','edition',[Block('exchange',source,{})])
+    previous,current = (plan(doc,{'full_cast':True},rule_revision=rules)
+                        for rules in ('faithful-123','faithful-124'))
+    assert [(u['text'],u['cast']) for u in previous['utterances']]==[
+        (u['text'],u['cast']) for u in current['utterances']]
+    assert all('narrated_actions' not in row for row in current['full_cast']['quotation_fragments'])
+
+
+@pytest.mark.parametrize('ownership',['authored','manual'])
+def test_embedded_action_respects_explicit_speech_ownership(ownership):
+    text = '“You saw her, (turning to Mr. Knightley,) and I did too,” said Emma.'
+    aside = '(turning to Mr. Knightley,)'
+    first = text.index(aside)
+    end = first+len(aside)
+    locator = {}
+    policy = {'roles':{'stage':{'label':'Author-selected actor'}}}
+    if ownership=='authored':
+        locator['inline_semantics'] = [{'kind':'speech_owner','source_start':first,'source_end':end,
+                                       'speaker':'stage','source':aside}]
+    else:
+        policy['spans'] = [{'block':'exchange','start':first,'end':end,'speaker':'stage',
+                           'reason':'Reviewed ownership','expected_source_sha256':digest(aside.encode())}]
+    doc = Document('The exchange','text','edition',[Block('exchange',text,locator)])
+    new = plan(doc,{'full_cast':policy})
+    selected, = [u for u in new['utterances'] if 'turning to Mister Knightley' in u['text']]
+    assert selected['cast']['speaker']=='stage'
+
+
+def test_embedded_action_can_wrap_across_native_pdf_lines(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'calling.pdf'
+    pdf = Canvas(str(path),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(44,720,'“Lizzy! Georgy! (calling to')
+    pdf.drawString(44,701,'his sisters) Tell mother I am coming!” said John Reed.')
+    pdf.save()
+    doc = inspect_source(path)
+    new = plan(doc,{'full_cast':True})
+    head,narrator,tail,report = new['utterances']
+    assert narrator['text']=='(calling to his sisters)'
+    assert [u['cast']['label'] for u in (head,narrator,tail,report)]==['John Reed','Narrator','John Reed','Narrator']
+    owner, = new['full_cast']['quotation_fragments']
+    assert len(owner['narrated_actions'])==2
+    assert [n['block'] for n in owner['narrated_actions']]==narrator['sources']
+    assert narrator['cast']['reported_turns']==[owner['turn']]
+
+
+@pytest.mark.parametrize('source,owners',[
+    ('“What a racket!” The kettle hissed. “It is ready,” Mira said.', [None,'Mira']),
+    ('“The window.” Mira hissed, “Stay low.”', [None,'Mira']),
+    ('“Stay low,” hissed Mira, a woman with a deep voice. “I disagree,” said Ben.', ['Mira','Ben']),
+    ('“Stay low,” hissed Mira, a woman with a deep voice, while Ben replied. “I disagree.”', ['Mira',None]),
+    ('“Stay low,” hissed Mira, a woman with a deep voice.\n\n“I disagree.”', ['Mira',None]),
+    ('“Stay low,” said Mira. She turned to the gate.\n\n“I disagree.”', ['Mira',None]),
+    ('“Stay low,” said Mira. She listened as Ben took over. “I disagree.”', ['Mira',None]),
+    ('“Stay low,” said Mira. She smiled as Ben spoke. “I disagree.”', ['Mira',None]),
+    ('“Did you see it?” asked Mira. She stopped at the window. “Yes.”', ['Mira',None]),
+    ('“Stay low,” said Mira. She turned to the gate. “I disagree,” said Ben.', ['Mira','Ben']),
+    ('“Stay low,” said Mr. Arden. She turned to the gate. “I disagree.”', ['Mr. Arden',None]),
+])
+def test_reporting_cues_respect_new_actions_and_turns(tmp_path,source,owners):
+    path = tmp_path/'scene.md'
+    path.write_text(source)
+    p = plan(inspect_source(path),{'full_cast':{}})
+    rows = p['full_cast']['quotation_fragments']
+    roles = {row['id']:row['label'] for row in p['full_cast']['roles']}
+    assert [roles.get(row['speaker']) for row in rows]==owners
+
+
+@pytest.mark.parametrize('line_break',[' ','\n'])
+def test_pronoun_action_keeps_the_confirmed_actor_and_narration(line_break):
+    action = f'He appeared near Mira’s window,{line_break}leading a small horse.'
+    source = f'“Wait here,” came the voice of the guard. {action} “The clerk gave me the keys.”'
+    doc = Document('At the gate','text','edition',[Block('a',source,{})])
+    current = plan(doc,{'full_cast':{}})
+    previous = plan(doc,{'full_cast':{}},rule_revision='faithful-49')
+    first,follow = current['full_cast']['quotation_fragments']
+    assert first['speaker']==follow['speaker'] and first['speaker'] is not None
+    assert previous['full_cast']['quotation_fragments'][1]['speaker'] is None
+    candidate, = follow['candidates']
+    evidence, = candidate['evidence']
+    assert evidence['kind']=='continued_after_action' and evidence['turn']==first['id']
+    assert evidence['source']['block']=='a'
+    assert source[evidence['source']['start']:evidence['source']['end']]==action
+    units = [u for u in current['utterances'] if u['text']]
+    assert [(u['text'],u['cast']['label']) for u in units if u['cast']['speaker']!='narrator']==[
+        ('“Wait here,”','the guard'),('“The clerk gave me the keys.”','the guard')]
+    narration = ' '.join(u['text'] for u in units if u['cast']['speaker']=='narrator')
+    assert narration=='came the voice of the guard. '+' '.join(action.split())
+    assert ' '.join(u['text'] for u in units)==' '.join(source.split())
+
+
+@pytest.mark.parametrize('wrap',[True,False])
+def test_cast_action_uses_native_pdf_line_geometry(tmp_path,wrap):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'crossing.pdf'
+    pdf = Canvas(str(path),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(40,720,'“Stay low,” said Mira. She turned to the gate'+(',' if wrap else '.'))
+    pdf.drawString(40,701,('leading a gray horse. ' if wrap else '')+'“The clerk gave me the key.”')
+    pdf.save()
+    doc = inspect_source(path)
+    cast = plan(doc,{'full_cast':{}})['full_cast']
+    first,second = cast['quotation_fragments']
+    assert second['speaker']==(first['speaker'] if wrap else None)
+    if wrap:
+        evidence, = second['candidates'][0]['evidence']
+        blocks = {b.id:b.source for b in doc.blocks}
+        action = [blocks[p['block']][p['start']:p['end']] for p in evidence['parts']]
+        assert evidence['kind']=='continued_after_action'
+        assert action==['She turned to the gate,','leading a gray horse.']
+
+
+@pytest.mark.parametrize('intervening,reply,expected',[
+    ('my instructor. Sweat fell from the brim of his hat.', 'Stand by the gate.', 'Mr. Ward'),
+    ('my instructor. Sweat fell\nfrom the brim of his hat.', 'Stand by the gate.', 'Mr. Ward'),
+    ('my instructor. His eyes widened.', 'Stay here.', 'Mr. Ward'),
+    ('my instructor. Ben wiped his eyes.', 'Stay here.', None),
+    ('my instructor. His face reddened when I spoke.', 'Stay here.', None),
+    ('my instructor. His eyes widened.', 'What do you mean?', None),
+    ('my instructor. His eyes widened.\n\n', 'Stay here.', None),
+])
+def test_called_name_and_possessive_description_keep_the_instruction_with_the_caller(intervening,reply,expected):
+    source = f'“Jon!” called Mr. Ward, {intervening} “{reply}”'
+    doc = Document('At the gate','text','edition',[
+        Block('name','“I see the gate,” Jon said.',{}),*(
+            Block(str(index),text,{}) for index,text in enumerate(source.split('\n\n')))])
+    planned = plan(doc,{'full_cast':{}})
+    cast = planned['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    last = cast['quotation_fragments'][-1]
+    assert roles.get(last['speaker'])==expected
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-53')
+    assert old['full_cast']['quotation_fragments'][-1]['speaker'] is None
+    if expected:
+        assert last['basis']=='cast_exchange'
+        evidence, = last['candidates'][0]['evidence']
+        assert evidence['kind']=='continued_after_description'
+        assert source[evidence['source']['start']:evidence['source']['end']]==intervening
+        assert [u['cast']['label'] for u in planned['utterances']
+                if ' '.join(intervening.split()) in ' '.join(u['text'].split())]==['Narrator']
+
+
+@pytest.mark.parametrize('suffix,following,owner',[
+    (', alarmed.', '“What happened to the tide?”', 'Mira'),
+    ('’s ghost, concerned.', '“What happened to the tide?”', 'Mira'),
+    ('’s ghost, settling near the window.', '“I can stay until dawn.”', 'Mira'),
+    (', alarmed.', '“The tide is turning,” said Ana.', 'Ana'),
+    (', alarmed. Ana shut the latch.', '“The tide is turning.”', None),
+    (', alarmed.', '“No.”', None),
+    ('’s sister, alarmed.', '“What happened to the tide?”', None),
+    (', alarmed.\n\n', '“What happened to the tide?”', None),
+])
+def test_named_report_modifier_keeps_only_its_own_continuation(suffix,following,owner):
+    from audiobook.cast_analysis import targets
+    from audiobook.cast_evidence import ROLE_EVIDENCE_REVISION, packets
+    from audiobook.full_cast import Analysis
+
+    source = '“Ana?” said Mira'+suffix+' '+following
+    doc = Document('The foreshore','text','edition',[
+        Block(str(index),text,{}) for index,text in enumerate(source.split('\n\n'))])
+    planned = plan(doc,{'full_cast':True})
+    cast = planned['full_cast']
+    roles = {row['label']:row['id'] for row in cast['roles']}
+    first,second = cast['quotation_fragments']
+    assert second['speaker']==roles.get(owner)
+    if owner=='Mira':
+        assert first['turn']==second['turn']
+        analysis = Analysis(doc,{},identity_revision=11,shared_speech=True)
+        assert not list(targets(analysis))
+        evidence, = second['candidates'][0]['evidence']
+        assert evidence['kind']=='continued_after_report'
+        assert source[evidence['source']['start']:evidence['source']['end']]==suffix
+        dossier = cast['dossiers'][roles['Mira']]
+        assert dossier['owned_source_turns']==1
+        packet, = packets(analysis,4096,role_evidence_revision=ROLE_EVIDENCE_REVISION)
+        assert packet['role']==roles['Mira']
+        row, = packet['evidence']
+        assert [(source[m['start']:m['end']],m['speaker'],m['basis']) for m in row['speech']]==[
+            ('“Ana?”',roles['Mira'],'explicit_reporting_clause'),(following,roles['Mira'],'cast_exchange')]
+        narrator = ' '.join(u['text'] for u in planned['utterances'] if u['cast']['speaker']=='narrator')
+        assert narrator=='said Mira'+suffix
+        legacy = plan(doc,{'full_cast':True},rule_revision='faithful-55')
+        assert legacy['full_cast']['quotation_fragments'][1]['speaker'] is None
+
+
+@pytest.mark.parametrize('report,exchange,owners',[
+    ('came Mira’s voice.', '“I am here,” {report} “Can you see the lantern?”', ('Mira','Mira')),
+    ('came the muffled voice of Mira.', '“I am here,” {report}', ('Mira',)),
+    ('came Mira’s quiet voice from the cell to the left.', '“I am here,” {report} “Keep walking.”', ('Mira','Mira')),
+    ('came Mira’s voice.', '“Can you see me?” {report} “No.”', ('Mira',None)),
+    ('came Mira’s voice.', '“I am here,” {report} “Help is coming,” said Jon.', ('Mira','Jon')),
+    ('came Mira’s voice from the cell.', '“I am here,” {report}\n\n“Keep walking.”', ('Mira',None)),
+    ('came Mira’s name from the crowd.', '“The lantern is here,” {report}', (None,)),
+    ('came Mira’s voice recording.', '“The lantern is here,” {report}', (None,)),
+])
+def test_named_source_of_a_voice_owns_the_attached_dialogue(report,exchange,owners):
+    from audiobook.cast_analysis import targets
+    from audiobook.full_cast import Analysis
+
+    text = exchange.format(report=report)
+    doc = Document('The landing','text','edition',[
+        Block(str(index),value,{}) for index,value in enumerate(text.split('\n\n'))])
+    cast = plan(doc,{'full_cast':{}})
+    result = cast['full_cast']
+    labels = {row['id']:row['label'] for row in result['roles']}
+    fragments = result['quotation_fragments']
+    assert tuple(labels.get(row['speaker']) for row in fragments)==owners
+    if owners[0]=='Mira':
+        spoken = [u['cast']['label'] for u in cast['utterances'] if report in u['text']]
+        assert spoken==['Narrator']
+        confirmed = {row['id'] for row,owner in zip(fragments,owners) if owner}
+        assert not confirmed & {row['id'] for row in targets(Analysis(doc,{},shared_speech=True))}
+        legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-57')
+        assert legacy['full_cast']['quotation_fragments'][0]['speaker'] is None
+
+
+def test_dossiers_cite_descriptions_and_exchanges_without_conflating_conflicting_traits():
+    sources = [
+        '“Stay here,” Ada said in her usual deep, rough voice.',
+        '“I will,” Ben replied.',
+        '“Farther back,” Ada said in her familiar high-pitched voice.',
+        '“Careful,” Ben whispered.',
+    ]
+    doc = Document('The crossing','text','snapshot',[Block(str(i),text,{}) for i,text in enumerate(sources)])
+    cast = plan(doc,{'full_cast':{}})['full_cast']
+    ids = {role['label']:role['id'] for role in cast['roles']}
+    ada,ben = (cast['dossiers'][ids[name]] for name in ('Ada','Ben'))
+    assert ada['contrasting_descriptions']==[{'dimension':'register','descriptions':['deep','high-pitched']}]
+    assert [row['source']['text'] for row in ada['voice_descriptions']]==[
+        'Ada said in her usual deep, rough voice','Ada said in her familiar high-pitched voice']
+    assert all(sources[int(row['source']['block'])][row['source']['start']:row['source']['end']]==row['source']['text']
+               for row in ada['voice_descriptions'])
+    relation, = ada['nearby_roles']
+    assert relation['role']==ids['Ben'] and relation['nearby_dialogue_count']==3
+    assert [item['spoken'] for item in relation['exchange']]==['“Stay here,”','“I will,”']
+    assert ben['delivery']=={'whisper':1}
+    assert {example['delivery'] for example in ben['examples']}=={None,'whisper'}
+    assert ben['owned_source_turns']==2
+    assert ids['Ada'] not in cast['voice_allocation'].get('source_voice_fit',{})
+
+
+def test_title_and_name_keep_one_actor_and_the_printed_labels():
+    lines = [
+        '“Carry on,” said the captain.',
+        'The bell sounded. Captain Vale leaned across the rail.',
+        '“Lower the sails,” said Captain Vale.',
+        '“We have time,” said Vale.',
+        '“Almost there,” said Captain Vale.',
+    ]
+    doc = Document('Sea trial','text','edition',[Block(str(i),value,{}) for i,value in enumerate(lines)])
+    legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-42')
+    current = plan(doc,{'full_cast':{}})
+    frames = current['full_cast']
+    assert {row['kind'] for row in frames['identity_links']}=={'titled_alias','scoped_title'}
+    dialogue = [u for u in current['utterances'] if u['cast']['speaker']!='narrator']
+    assert len(dialogue)==4 and len({unit['cast']['speaker'] for unit in dialogue})==1
+    assert [u['cast']['label'] for u in dialogue]==['the captain','Captain Vale','Vale','Captain Vale']
+    assert [u['text'] for u in current['utterances']]==[u['text'] for u in legacy['utterances']]
+    for link in frames['identity_links']:
+        for part in link['evidence']:
+            assert digest(lines[int(part['block'])][part['start']:part['end']].encode())==part['sha256']
+
+
+@pytest.mark.parametrize('lines',[
+    ['Captain Vale stood beside Captain Drew.',
+     '“I will stay,” said the captain.', '“Go,” said Captain Vale.', '“Come,” said Captain Drew.'],
+    ['Captain Vale left the ship.', '“Go,” said the captain of the other ship.', '“Come,” said Captain Vale.'],
+    ['Captain Vale appeared.', '“Go,” said Captain Vale.', '“No,” replied Vale.'],
+    ['Captain Vale greeted Vale.', '“Go,” said Captain Vale.', '“No,” said Vale.'],
+    ['“That man is Captain Vale,” said Ada.', '“Go,” said the captain.'],
+    ['Captain Vale stopped.', '“Go,” said Captain Vale.', '“No,” said Vale.', '“We agree,” said Doctor Vale.'],
+    ['The captain. Vale stood up.', '“Go,” said the captain.', '“Wait,” said Vale.'],
+    ['Mrs. Vale sat on the left of the table. Vale sat on the right.',
+     '“Go,” said Mrs. Vale.', '“Wait,” said Vale.'],
+    ['Captain Vale looked across the table.', '“Go,” said Captain Vale.', '“I shall stay,” said Vale.',
+     '* * *', 'Captain Vale introduced Vale to our host. “Take a seat,” said Captain Vale.'],
+])
+def test_title_links_preserve_ambiguous_names_and_distinct_officeholders(lines):
+    doc = Document('Sea trial','text','edition',[Block(str(i),value,{}) for i,value in enumerate(lines)])
+    assert 'identity_links' not in plan(doc,{'full_cast':{}})['full_cast']
+
+
+def test_title_only_witness_stays_in_its_scene_and_respects_pinned_roles():
+    lines = [
+        'Captain Vale’s boat was ready.', '“Go,” said Captain Vale.', '“Make haste,” said the captain.',
+        'Captain Drew arrived at the dock.', '“Stop,” said Captain Drew.', '“Tie up,” said the captain.',
+        '“Who goes there?” said the captain.',
+    ]
+    doc = Document('Sea trial','text','edition',[
+        Block(str(i),value,{},chapter=f'Part {i//3+1}') for i,value in enumerate(lines)])
+    legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-42')['full_cast']
+    dawn_captain = next(r['id'] for r in legacy['roles'] if r['label']=='the captain' and r['scope_scene']==1)
+    fresh = plan(doc,{'full_cast':{}})['full_cast']
+    quotes = fresh['quotation_fragments']
+    assert quotes[0]['speaker']==quotes[1]['speaker']
+    assert quotes[2]['speaker']==quotes[3]['speaker']
+    assert len({quotes[i]['speaker'] for i in (1,3,4)})==3
+    pinned = plan(doc,{'full_cast':{'roles':{dawn_captain:{'label':'the captain','voice':'cast:hal-9000'}}}})
+    assert pinned['full_cast']['quotation_fragments'][1]['speaker']==dawn_captain
+    assert any(r['id']==dawn_captain and r['voice']=='cast:hal-9000' for r in pinned['full_cast']['roles'])
+
+
+def test_full_cast_reporting_manner_stays_out_of_nominal_identity():
+    lines = [
+        '“Walk on,” said the General moodily.',
+        '“Give me a moment,” the General now said.',
+        '“Wait here,” said the General.',
+        '“I’ll take the stairs,” said the young man\nlanguidly.',
+        '“Take your time,” the young man said.',
+        '“My carriage is here,” said the Lady Kelly.',
+    ]
+    doc = Document('A meeting','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-64')
+    after = plan(doc,{'full_cast':True})
+    old,cast = (reading['full_cast']['quotation_fragments'] for reading in (before,after))
+    assert [row['parts'] for row in cast] == [row['parts'] for row in old]
+    assert [row['surface_label'] for row in cast] == [
+        'the General','the General','the General','the young man','the young man','the Lady Kelly']
+    assert len({row['speaker'] for row in cast[:3]}) == 1
+    assert cast[3]['speaker'] == cast[4]['speaker'] != cast[0]['speaker']
+    narrator = ' '.join(row['text'] for row in after['utterances'] if row['cast']['speaker']=='narrator')
+    assert all(word in narrator for word in ('moodily','now','languidly'))
+    for fragment in cast:
+        mention = fragment['mention']
+        printed = doc.blocks[int(mention['block'])].source[mention['start']:mention['end']]
+        assert printed == fragment['surface_label']
+
+
+def test_household_and_station_roles_leave_the_manner_in_the_reporting_clause():
+    lines = [
+        '“Come,” said her mistress kindly, “You must tell me.”',
+        '“The train left hours ago,” said the station-master\ncarelessly. “You’re too late.”',
+        '“My carriage has arrived,” added Lady Kindly.',
+    ]
+    doc = Document('Departure','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    original = plan(doc,{'full_cast':True},rule_revision='faithful-99')
+    current = plan(doc,{'full_cast':True})
+    before,after = (reading['full_cast']['quotation_fragments'] for reading in (original,current))
+    assert [(row['id'],row['parts']) for row in before]==[(row['id'],row['parts']) for row in after]
+    names = {row['id']:row['label'] for row in current['full_cast']['roles']}
+    assert {names[row['speaker']] for row in after if row['speaker']}=={
+        'her mistress','the station-master','Lady Kindly'}
+    narrations = ' '.join(row['text'] for row in current['utterances'] if row['cast']['speaker']=='narrator')
+    assert all(phrase in narrations for phrase in ('mistress kindly','station-master carelessly'))
+
+
+def test_neuter_report_recovers_a_character_named_in_the_following_continuation():
+    from audiobook.core import digest
+
+    lines = [
+        '“Here I am,” said the eagle.',
+        'The others agreed, but not gaily; but when they found the Psammead, it wouldn’t.',
+        '“Not I,” it said crossly, rubbing its face with its feet. “He will have to wait.”',
+        '“Go away and leave me in peace, do,” the Psammead went on. “Come back later.”',
+        '“That’s fine,” the eagle went on with its flight.',
+        'When they found the Psammead, it was raining. “A cloud is coming,” it said.',
+        '“Now tell me what you saw,” the now eager Anthea went on.',
+        '“Long was the road,” the song went on.',
+        'Margaret was silent. “But that’s all over,” she went on.',
+    ]
+    document = Document('A wish','text','edition',[Block(str(index),line,{}) for index,line in enumerate(lines)])
+    legacy = plan(document,{'full_cast':True},rule_revision='faithful-100')['full_cast']
+    result = plan(document,{'full_cast':True})
+    cast = result['full_cast']
+    names = {role['id']:role['label'] for role in cast['roles']}
+    by_start = {(row['parts'][0]['block'],row['parts'][0]['start']):row for row in cast['quotation_fragments']}
+    rejection = by_start['2',0]
+    continuation = by_start['3',0]
+    assert names[rejection['speaker']]=='the Psammead'
+    assert rejection['speaker']==continuation['speaker']
+    truth = rejection['attribution_witness']['parts']
+    assert truth[0]['block']=='1'
+    assert document.blocks[1].source[truth[0]['start']:truth[0]['end']]=='when they found the Psammead, it wouldn’t.'
+    assert all(digest(document.blocks[int(row['block'])].source[row['start']:row['end']].encode())
+               ==row['visible_sha256'] for row in truth)
+    assert by_start['4',0].get('basis')!='explicit_reporting_clause'
+    assert not any(row.get('attribution_witness') and row['parts'][0]['block']=='5'
+                   for row in cast['quotation_fragments'])
+    assert names[by_start['6',0]['speaker']]=='Anthea'
+    assert by_start['7',0].get('basis')!='explicit_reporting_clause'
+    assert by_start['8',21].get('basis')!='explicit_reporting_clause'
+    assert [row['parts'] for row in legacy['quotation_fragments']]==[
+        row['parts'] for row in cast['quotation_fragments']]
+
+
+def test_named_reaction_grounds_neuter_dialogue_before_and_after_semicolon():
+    lines = [
+        '“Do you see?” said the Sand-fairy.',
+        'The Sand-fairy shuddered. “Only once,” it said; “the water still hurts my left whisker.”',
+        'The Sand-fairy turned, and the eagle flew away. “We should leave,” it said.',
+        '“Do you want to listen?” asked Alice; “we need to understand.”',
+        '“It hurts,” said the Sand-fairy gloomily, “but I can still speak.”',
+        '“I came here first,” said the other. “We should talk,” said the other steadily.',
+        '“Don’t worry,” Anthea was beginning, when the Sand-fairy leaped\nback.',
+        '“My left whisker!” it said; “don’t let him touch me.”',
+    ]
+    document = Document('A wish','text','edition',[Block(str(index),line,{}) for index,line in enumerate(lines)])
+    previous = plan(document,{'full_cast':True},rule_revision='faithful-101')['full_cast']
+    current = plan(document,{'full_cast':True})['full_cast']
+    names = {role['id']:role['label'] for role in current['roles']}
+    pair = [row for row in current['quotation_fragments'] if row['parts'][0]['block']=='1']
+    assert [names[row['speaker']] for row in pair]==['the Sand-fairy']*2
+    assert all(row['attribution_witness']['parts'][0]['start']==0 for row in pair)
+    ambiguous, = [row for row in current['quotation_fragments'] if row['parts'][0]['block']=='2']
+    assert not ambiguous.get('attribution_witness')
+    descriptive = [row for row in current['quotation_fragments'] if row['parts'][0]['block']=='4']
+    assert [row['speaker'] for row in descriptive]==[pair[0]['speaker']]*2
+    assert all('gloomily' not in row['surface_label'] for row in descriptive)
+    distinct = [row for row in current['quotation_fragments'] if row['parts'][0]['block']=='5']
+    assert len({row['speaker'] for row in distinct})==2
+    wrapped = [row for row in current['quotation_fragments'] if row['parts'][0]['block']=='7']
+    assert [row['speaker'] for row in wrapped]==[pair[0]['speaker']]*2
+    assert [row['parts'] for row in previous['quotation_fragments']]==[
+        row['parts'] for row in current['quotation_fragments']]
+
+
+@pytest.mark.parametrize(('action','tag','supported'),[
+    ('The owl had stretched itself out, and now it leaned back.', 'it said in a weak voice', True),
+    ('The owl had stretched itself out, and now it leaned back.', 'said it', True),
+    ('The owl had stretched itself out while the fox crept back.', 'it said in a weak voice', False),
+    ('The owl had stretched itself out, and then the fox crept back.', 'it said in a weak voice', False),
+    ('The owl had stretched itself out, and now it leaned back.', 'said it was going away', False),
+])
+def test_neuter_speech_uses_the_actual_subject_of_the_preceding_action(action,tag,supported):
+    blocks = [Block('owl','“I know the way,” said the owl.',{}),
+              Block('action',action,{}),
+              Block('answer',f'“There!” {tag}; “it took all I had.”',{})]
+    doc = Document('The crossing','text','source',blocks)
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-110')['full_cast']
+    new = plan(doc,{'full_cast':True})
+    first,reply,tail = new['full_cast']['quotation_fragments']
+    assert old['quotation_fragments'][1]['speaker'] is None
+    assert [row['parts'] for row in old['quotation_fragments']]==[row['parts'] for row in (first,reply,tail)]
+    assert bool(reply.get('attribution_witness')) is supported
+    if supported:
+        assert first['speaker']==reply['speaker']==tail['speaker']
+        assert reply['turn']==tail['turn']
+        assert reply['attribution_witness']['parts'][0]['block']=='action'
+        assert any(unit['cast']['speaker']=='narrator' and tag in unit['text'] for unit in new['utterances'])
+
+
+@pytest.mark.parametrize(('action','question','tail','supported'),[
+    ('The owl sat up and shook its head.','How’s your left eye today?','it is much better. Thank you for asking.',True),
+    ('The owl sat up and shook the dust out of its fur.','How’s your eye today?','it is much better. Thank you for asking.',True),
+    ('The owl sat up and shook as a dog turned its head.','How’s your eye today?','it is much better. Thank you for asking.',False),
+    ('The owl sat up and shook its head.','How’s your eye, Alice?','it is much better. Thank you for asking.',False),
+    ('The owl sat up and shook its head.','How’s your eye today?','it is foggy here at this hour.',False),
+])
+def test_neuter_reply_references_the_adjacent_question_and_its_source_target(action,question,tail,supported):
+    blocks = [Block('owl','“I know the way,” said the owl.',{}),
+              Block('action',action,{}),
+              Block('question',f'“{question}” said Rob.',{}),
+              Block('answer',f'“Nothing to boast of,” said it; “{tail}”',{})]
+    doc = Document('The crossing','text','source',blocks)
+    result = plan(doc,{'full_cast':True})
+    owl,rob,reply,continuation = result['full_cast']['quotation_fragments']
+    assert bool(reply.get('attribution_witness')) is supported
+    if supported:
+        assert owl['speaker']==reply['speaker']==continuation['speaker']!=rob['speaker']
+        assert reply['turn']==continuation['turn']
+        assert [part['block'] for part in reply['attribution_witness']['parts']][:3]==['action','question','answer']
+
+
+@pytest.mark.parametrize('lines',[
+    ('Orbit had stretched itself out, and now it leaned back.',),
+    ('Orbit sat up and shook its head.', '“How’s your eye today?” said Rob.'),
+])
+def test_neuter_reply_can_keep_a_properly_named_actor(lines):
+    sources = ['“I know the way,” said Orbit.',*lines,
+               '“Better now,” said it; “it is much better. Thank you for asking.”']
+    doc = Document('The crossing','text','source',[Block(str(i),line,{}) for i,line in enumerate(sources)])
+    result = plan(doc,{'full_cast':True})
+    first,*_,reply,tail = result['full_cast']['quotation_fragments']
+    assert first['speaker'] and first['speaker']==reply['speaker']==tail['speaker']
+    assert reply['turn']==tail['turn']
+
+
+@pytest.mark.parametrize('join_reply',[False,True])
+def test_neuter_reply_survives_ocr_combining_complete_source_lines(join_reply):
+    lead = ('“I know the way,” said the owl.\n'
+            'The owl sat up and shook the dust out of its fur.\n'
+            '“How’s your eye today?” said Rob.')
+    answer = '“Nothing to boast of,” said it; “it is much better. Thank you for asking.”'
+    sources = [lead+'\n'+answer] if join_reply else [lead,answer]
+    doc = Document('The crossing','pdf','source',[Block(str(i),part,{}) for i,part in enumerate(sources)])
+    result = plan(doc,{'full_cast':True})
+    owl,rob,reply,tail = result['full_cast']['quotation_fragments']
+    assert owl['speaker'] and owl['speaker']==reply['speaker']==tail['speaker']!=rob['speaker']
+    evidence = reply['attribution_witness']['parts'][0]
+    assert evidence['block']=='0'
+    assert sources[0][evidence['start']:evidence['end']]=='The owl sat up and shook the dust out of its fur.\n'
+    assert reply['turn']==tail['turn']
+
+
+@pytest.mark.parametrize(('action_indent','reply_indent','expected'),[
+    (40,40,(True,True)),
+    (72,40,(False,False)),
+    (40,72,(True,False)),
+])
+def test_neuter_action_and_continuation_follow_verified_pdf_wraps(tmp_path,action_indent,reply_indent,expected):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'the crossing.pdf'
+    pdf = Canvas(str(path),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(40,750,'“I know the way,” said the owl.')
+    pdf.drawString(40,704,'The owl had stretched itself out,')
+    pdf.drawString(action_indent,685,'and now it leaned back.')
+    pdf.drawString(40,641,'“There!” it said in a weak voice; “it took all I had,')
+    pdf.drawString(reply_indent,622,'and I can rest at last.”')
+    pdf.save()
+    doc = inspect_source(path)
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-110')['full_cast']['quotation_fragments']
+    result = plan(doc,{'full_cast':True})
+    first,reply,tail = result['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in old]==[row['parts'] for row in (first,reply,tail)]
+    assert (reply['speaker']==first['speaker'],tail['speaker']==first['speaker'])==expected
+    if expected==(True,True):
+        assert reply['turn']==tail['turn']
+        blocks = {block.id:block.source for block in doc.blocks}
+        witness = reply['attribution_witness']['parts']
+        assert [blocks[part['block']][part['start']:part['end']] for part in witness[:2]]==[
+            'The owl had stretched itself out,','and now it leaned back.']
+        assert any(unit['cast']['speaker']=='narrator' and unit['text']=='it said in a weak voice;'
+                   for unit in result['utterances'])
+
+
+def test_reporting_description_keeps_the_named_character_voice():
+    lines = [
+        '“I saw it,” said Jane.',
+        '“Never mind,” said the hopeful Jane, “we’ll soon find him.”',
+        '“Wait,” said the younger Jane.',
+        '“Can you see?” said Robert.',
+        'Robert turned to the bloodthirsty Robert.',
+        '“We should leave,” said the bloodthirsty Robert.',
+        '“Even so,” said the hopeful Jane.',
+    ]
+    blocks = [Block(str(i),line,{'chapter_id':'two' if i==6 else 'one'})
+              for i,line in enumerate(lines)]
+    document = Document('A wish','text','edition',blocks)
+    old = plan(document,{'full_cast':True},rule_revision='faithful-102')['full_cast']
+    result = plan(document,{'full_cast':True})
+    cast = result['full_cast']
+    fragments = cast['quotation_fragments']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    assert [roles[row['speaker']] for row in fragments]==[
+        'Jane','Jane','Jane','the younger Jane','Robert','the bloodthirsty Robert','the hopeful Jane']
+    assert [row['parts'] for row in old['quotation_fragments']]==[row['parts'] for row in fragments]
+    assert all(row['cast']['speaker']=='narrator' for row in result['utterances']
+               if 'said the hopeful Jane' in row['text'])
+    link, = [row for row in cast['identity_links'] if row.get('basis')=='narrated_reporting_epithet']
+    assert link['role']==fragments[0]['speaker']
+    assert [blocks[int(row['block'])].source[row['start']:row['end']] for row in link['evidence']]==[
+        'Jane','the hopeful Jane']
+    prior_role = old['quotation_fragments'][1]['speaker']
+    supplied = plan(document,{'full_cast':{'roles':{prior_role:'cast:garak'}}})['full_cast']
+    assert supplied['quotation_fragments'][1]['speaker']==prior_role
+
+
+@pytest.mark.parametrize('evidence', ['complete', 'no_restoration', 'spoken_origin', 'spoken_return', 'two_people'])
+def test_same_characters_reported_name_follows_a_witnessed_temporary_portrayal(evidence):
+    lines = [
+        'The girls carried the Finch. He was the baby, and they called him that at home.',
+        '“I want to go,” said the Baby.',
+        '“Give it here,” said the Finch softly.',
+        'The Finch suddenly grew up. This, then, was the Finch—grown up!',
+        '“Allow me to offer a suggestion,” said the grown-up Finch.',
+        '“My hat will do,” said the new Finch airily.',
+        '“I will walk,” said the Finch.',
+        'The Finch was a baby again. The grown-up Finch was gone for good.',
+        '“Help me up,” said the Finch.',
+        '“Hold my hand,” said Alice.',
+    ]
+    if evidence=='spoken_origin':
+        lines[0] = '“'+lines[0]+'” said Alice.'
+    elif evidence=='no_restoration':
+        lines[7] = 'The grown-up Finch was gone for good.'
+    elif evidence=='spoken_return':
+        lines[7] = '“'+lines[7]+'” said Alice.'
+    elif evidence=='two_people':
+        lines[0] += ' The baby turned to the Finch.'
+    doc = Document('A wish','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-106')
+    new = plan(doc,{'full_cast':True})
+    before,after = old['full_cast'],new['full_cast']
+    links = [row for row in after.get('identity_links',[]) if row['kind']=='temporary_portrayal']
+    assert [row['source'] for row in old['decisions']]==[row['source'] for row in new['decisions']]
+    previous = {row['parts'][0]['block']:row for row in before['quotation_fragments']}
+    current = {row['parts'][0]['block']:row for row in after['quotation_fragments']}
+    assert all(row['parts']==previous[block]['parts'] for block,row in current.items())
+    if evidence not in ('complete','no_restoration'):
+        assert links==[]
+        assert after['quotation_fragments']==before['quotation_fragments']
+        return
+    link, = links
+    child,adult = previous['1']['speaker'],previous['4']['speaker']
+    assert (link['of_role'],link['role'])==(child,adult)
+    labels = {'Narrator','Alice','the grown-up Finch','the Baby'}
+    if evidence=='no_restoration':
+        labels.add('the Finch')
+    assert {row['label'] for row in after['roles']}==labels
+    assert next(row for row in after['roles'] if row['id']==adult)['portrayal_of']==child
+    end_voice = child if evidence=='complete' else previous['8']['speaker']
+    assert [current[str(i)]['speaker'] for i in (1,2,4,5,6,8)]==[child,child,adult,adult,adult,end_voice]
+    assert [current[str(i)]['surface_label'] for i in (2,5)]==['the Finch','the new Finch']
+    assert current['9']['speaker']==previous['9']['speaker']
+    for role,age in ((child,'very young child'), (adult,'adult')):
+        actor = after['dossiers'][role]['actor_proposal']
+        assert actor['explicit_voice_properties']['age']['value']==age
+        assert actor['reference_direction'].casefold().startswith(age)
+    assert all(digest(lines[int(part['block'])][part['start']:part['end']].encode())==part['sha256']
+               for part in link['evidence'])
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances']
+               if 'said the Finch softly' in unit['text'])
+    explicit = previous['6']['speaker']
+    chosen = plan(doc,{'full_cast':{'roles':{explicit:'cast:garak'}}})['full_cast']
+    assert next(row for row in chosen['quotation_fragments']
+                if row['parts']==previous['6']['parts'])['speaker']==explicit
+
+
+@pytest.mark.parametrize(('gesture','second','speaker'),[
+    ('stroking his beard.', '“I will go alone.”', 'Mira'),
+    ('fingering the little black mustache.', '“I will go alone.”', 'Mira'),
+    ('Jo stroked his beard.', '“I will go alone.”', None),
+    ('stroking his beard.', '“I will go alone,” said Jo.', 'Jo'),
+])
+def test_reporting_gesture_can_keep_a_same_paragraph_first_person_continuation(gesture,second,speaker):
+    line = f'“I can take my hat,” said Mira, {gesture} {second}'
+    doc = Document('The plan','text','edition',[Block('line',line,{})])
+    reading = plan(doc,{'full_cast':True})
+    cast = reading['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    prior = plan(doc,{'full_cast':True},rule_revision='faithful-106')['full_cast']
+    first,last = cast['quotation_fragments']
+    assert roles[first['speaker']]=='Mira'
+    assert roles.get(last['speaker'])==speaker
+    assert last['parts']==prior['quotation_fragments'][1]['parts']
+    assert any(row['cast']['speaker']=='narrator' and gesture in row['text']
+               for row in reading['utterances'])
+
+
+def test_code_cast_uses_witnessed_portrayals_and_distinguishes_neighbors():
+    from audiobook.cast_reference import pending
+
+    lines = [
+        'The young woman and Mrs. Bell waited beside the dock.',
+        '“Where is the boat?” said the young woman anxiously.',
+        '“Down by the stairs,” answered Mrs. Bell.',
+        '“Then we can reach the inlet,” the young woman said.',
+        '“Take my coat,” said Mrs. Bell.',
+        '“There is very little time,” said Rowan.',
+    ]
+    doc = Document('The dock','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    reading = plan(doc,{'full_cast':True})
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-64')
+    assert not pending({'plan':old,'document':{'metadata':{}}})
+    names = {row['id']:row['label'] for row in reading['full_cast']['roles']}
+    proposals = {names[role]:proposal for role,proposal in
+                 pending({'plan':reading,'document':{'metadata':{}}}).items()}
+    ordinary = proposals.pop('Rowan')
+    assert ordinary['method']=='editorial_baseline' and 'placement' not in ordinary['profile']
+    assert set(proposals)=={'the young woman','Mrs. Bell'}
+    assert {row['profile']['placement'] for row in proposals.values()}=={'feminine'}
+    assert len({row['profile']['resonance'] for row in proposals.values()})==2
+    assert [unit['text'] for unit in reading['utterances']]==[unit['text'] for unit in old['utterances']]
+    assert {scope:part['text'] for row in proposals.values()
+            for scope,part in row['source_portrayal'].items()}=={
+                'reported_subject':'the young woman','reported_title':'Mrs. Bell'}
+    assert all(row['method']=='source_portrayal' and row['editorial_acoustics']==['resonance','gesture']
+               for row in proposals.values())
+
+
+def test_conflicting_portrayal_does_not_change_a_named_role():
+    lines = ['Mrs. Bell shook his head.', '“The boat is gone,” said Mrs. Bell.']
+    doc = Document('The dock','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    role = next(row['id'] for row in cast['roles'] if row['label']=='Mrs. Bell')
+    dossier = cast['dossiers'][role]
+    assert {row['value'] for row in dossier['voice_fit_evidence']}=={'feminine','masculine'}
+    assert dossier['actor_proposal']['method']=='editorial_baseline'
+    assert 'placement' not in dossier['actor_proposal']['profile']
+
+
+def test_resolved_reporting_pronoun_reaches_code_cast_without_using_the_aside():
+    lines = [
+        '“Fabio is our courier. He will wait at the house,” said Eva.',
+        '“Do you intend to go alone?” asked Fabio of Mrs. Lane.',
+        '“No,” said Mrs. Lane.',
+        'The courier looked for a moment at Jasper—the latter thought he was smiling—and then, '
+        'solemnly, with a bow, “As the lady pleases!” he said.',
+    ]
+    doc = Document('The visitor','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    current = plan(doc,{'full_cast':True})
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-85')
+    role = next(row['id'] for row in current['full_cast']['roles'] if row['label']=='Fabio')
+    assert [unit['text'] for unit in current['utterances']]==[unit['text'] for unit in previous['utterances']]
+    assert current['full_cast']['dossiers'][role]['actor_proposal']['profile']['placement']=='masculine'
+    placement, = current['full_cast']['dossiers'][role]['voice_fit_evidence']
+    assert placement['scope']=='resolved_reporting_pronoun' and placement['source']['text']=='he'
+    assert placement['source']['start']==lines[-1].rfind('he said')
+    assert 'actor_proposal' not in previous['full_cast']['dossiers'][role]
+
+
+@pytest.mark.parametrize('report,relation,placement',[
+    ('“Wait,” answered Daisy’s mamma.', 'Daisy’s mamma', 'feminine'),
+    ('“Wait,” Daisy\'s brother replied.', "Daisy's brother", 'masculine'),
+    ("James’ mother said, “Wait.”", 'James’ mother', 'feminine'),
+    ('“Wait,” said Daisy’s cousin.', 'Daisy’s cousin', None),
+])
+def test_kinship_report_names_the_relative_and_keeps_the_full_narrator_tag(report,relation,placement):
+    doc = Document('Relatives','text','edition',[
+        Block('report',report,{}), Block('own','“Of course,” answered Daisy.',{})])
+    reading = plan(doc,{'full_cast':True})
+    roles = {row['label']:row['id'] for row in reading['full_cast']['roles']}
+    assert roles[relation]!=roles['Daisy']
+    fragment, = [item for item in reading['full_cast']['quotation_fragments'] if item.get('kinship_report')]
+    source = fragment['mention']
+    assert report[source['start']:source['end']]==relation
+    window = next(unit for unit in reading['utterances'] if 'Wait' in unit['text'])
+    assert window['cast']['speaker']==roles[relation]
+    tag = next(unit for unit in reading['utterances'] if relation in unit['text'])
+    assert tag['cast']['speaker']=='narrator'
+    dossier = reading['full_cast']['dossiers'][roles[relation]]
+    assert dossier.get('actor_proposal',{}).get('profile',{}).get('placement')==placement
+
+
+@pytest.mark.parametrize('tag,label',[
+    ("Jacob's son Billy",'Billy'),
+    ("Mrs Chiley's niece, Mary",'Mary'),
+    ('Daisy’s mamma, Mrs. Miller','Mrs. Miller'),
+])
+def test_explicit_apposition_links_kinship_and_personal_reporting_names(tag,label):
+    relative = tag.rsplit(' ',1)[0] if ', ' not in tag else tag.split(', ',1)[0]
+    lines = [f'“This way,” said {tag}, turning toward the gate.',
+             f'“The chain is loose,” said {relative}.', '***', f'“Come in,” said {label}.']
+    doc = Document('The gate','text','edition',[Block(str(i),text,{},role='scene_break' if text=='***' else 'body')
+                                              for i,text in enumerate(lines)])
+    reading = plan(doc,{'full_cast':True})
+    cast = reading['full_cast']
+    actors = {row['speaker'] for row in cast['quotation_fragments']}
+    assert len(actors)==1 and None not in actors
+    role, = [row for row in cast['roles'] if row['id'] in actors]
+    assert role['label']==label and relative in role['aliases']
+    link, = [row for row in cast['identity_links'] if row.get('basis')=='kinship_apposition']
+    source, = link['evidence']
+    assert lines[0][source['start']:source['end']]==tag
+    spoken_tag = tag.replace('Mrs.', 'Missus')
+    report, = [u for u in reading['utterances'] if u['sources']==['0'] and u['cast']['speaker']=='narrator']
+    assert report['text']==f'said {spoken_tag}, turning toward the gate.'
+
+
+def test_conflicting_named_relatives_keep_explicit_actors_and_scope_the_bare_tag():
+    lines = ['“Over here,” said Ben’s daughter Mira.', '“I see,” said Ben’s daughter Lia.',
+             '“Hurry,” said Ben’s daughter.']
+    doc = Document('The gate','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    assert [roles[row['speaker']] for row in cast['quotation_fragments']]==['Mira','Lia','Ben’s daughter']
+    assert not [row for row in cast.get('identity_links',[]) if row.get('basis')=='kinship_apposition']
+
+
+def test_narrated_kinship_name_reuses_the_actor_with_exact_scene_evidence():
+    lines = ['My brother Robert took his usual seat.', '“What happened?” asked Robert.',
+             '“I understand,” said my brother.', '***', '“So do I,” said my brother.']
+    doc = Document('The table','text','edition',[Block(str(i),line,{},
+        role='scene_break' if line=='***' else 'body') for i,line in enumerate(lines)])
+    reading = plan(doc,{'full_cast':True})
+    cast = reading['full_cast']
+    first,second,later = cast['quotation_fragments']
+    assert first['speaker']==second['speaker']!=later['speaker']
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-95')['full_cast']
+    assert old['quotation_fragments'][0]['speaker']!=old['quotation_fragments'][1]['speaker']
+    link, = [entry for entry in cast['identity_links'] if entry.get('basis')=='narrated_kinship_name']
+    assert link['role']==first['speaker']
+    assert [lines[int(proof['block'])][proof['start']:proof['end']] for proof in link['evidence']]==[
+        'My brother Robert','my brother']
+    assert next(row for row in reading['utterances'] if row['text']=='said my brother.')['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize(('introduction','reply'),[
+    ('“My brother Robert took his usual seat,” said Mark.','“Yes,” said my brother.'),
+    ('My brother Robert walked with my brother John.','“Yes,” said my brother.'),
+    ('My brother Robert took his usual seat.','“Robert, you were there,” said my brother.'),
+])
+def test_narrated_kinship_name_respects_distinct_speakers_and_competing_relatives(introduction,reply):
+    lines = [introduction,'“What happened?” asked Robert.',reply]
+    doc = Document('The table','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    assert not [entry for entry in cast.get('identity_links',()) if entry.get('basis')=='narrated_kinship_name']
+    assert cast['quotation_fragments'][-2]['speaker']!=cast['quotation_fragments'][-1]['speaker']
+
+
+@pytest.mark.parametrize('action,owner',[
+    ('Griffin put in.','Griffin'),
+    ('Griffin put in the last screw.',None),
+])
+def test_put_in_owns_the_quote_only_in_a_complete_reporting_clause(action,owner):
+    original = f'“Forty years!” {action}'
+    doc = Document('The frame','text','edition',[Block('line',original,{})])
+    reading = plan(doc,{'full_cast':True})
+    fragment, = reading['full_cast']['quotation_fragments']
+    speaker = next((row['label'] for row in reading['full_cast']['roles'] if row['id']==fragment['speaker']),None)
+    assert speaker==owner
+    if owner:
+        quotation,report = reading['utterances']
+        assert quotation['cast']['label']==owner and quotation['text']=='“Forty years!”'
+        assert report['cast']['speaker']=='narrator' and report['text']==action
+
+
+@pytest.mark.parametrize('tag,owned',[
+    ('the saloon-keeper demanded.',True),
+    ('the saloon-keeper demanded the money.',False),
+])
+def test_demanded_speech_report_is_distinct_from_narrated_action(tag,owned):
+    doc = Document('The saloon','text','edition',[Block('line',f'“How much did the other mug get?” {tag}',{})])
+    reading = plan(doc,{'full_cast':True})
+    fragment, = reading['full_cast']['quotation_fragments']
+    assert (fragment.get('basis')=='explicit_reporting_clause') is owned
+    if owned:
+        assert [(u['cast']['label'],u['text']) for u in reading['utterances']]==[
+            ('the saloon-keeper','“How much did the other mug get?”'),('Narrator',tag)]
+
+
+@pytest.mark.parametrize('tag,owner',[
+    ('indignantly demanded Billy through the grating of his cell.', 'Billy'),
+    ('quietly asked Ada from the window.', 'Ada'),
+    ('coldly replied Sir Philip.', 'Sir Philip'),
+    ('urgently demanded the money.', None),
+    ('suddenly demanded Billy’s badge.', None),
+])
+def test_leading_manner_in_an_inverted_report_preserves_speech_ownership(tag,owner):
+    quote = '“What do we pay rates and taxes for?”'
+    doc = Document('The cell','text','edition',[Block('line',f'{quote} {tag}',{})])
+    reading = plan(doc,{'full_cast':True})
+    fragment, = reading['full_cast']['quotation_fragments']
+    if owner is None:
+        assert fragment['speaker'] is None
+        return
+    assert fragment['basis']=='explicit_reporting_clause'
+    assert reading['utterances'][0]['cast']['label']==owner
+    assert reading['utterances'][0]['text']==quote
+    tags = reading['utterances'][1:]
+    assert tags and all(unit['cast']['speaker']=='narrator' for unit in tags)
+    assert ' '.join(unit['text'] for unit in tags)==tag
+    legacy = plan(doc,{'full_cast':True},rule_revision='faithful-126')
+    assert legacy['full_cast']['quotation_fragments'][0]['speaker'] is None
+
+
+@pytest.mark.parametrize('x,y,tail,owned',[
+    (40,701,'demanded Billy through the grating of his cell.',True),
+    (65,701,'demanded Billy through the grating of his cell.',False),
+    (40,685,'demanded Billy through the grating of his cell.',False),
+    (40,701,'demanded the money before sunset.',False),
+])
+def test_leading_reporting_manner_respects_native_pdf_line_geometry(tmp_path,x,y,tail,owned):
+    from reportlab.pdfgen.canvas import Canvas
+
+    source = tmp_path/'Cell.pdf'
+    pdf = Canvas(str(source),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    sentence = '“What do we pay rates and taxes for?”'
+    pdf.drawString(40,720,f'{sentence} indignantly')
+    pdf.drawString(x,y,tail)
+    pdf.save()
+    document = inspect_source(source)
+    before = plan(document,{'full_cast':True},rule_revision='faithful-127')
+    after = plan(document,{'full_cast':True})
+    old, = before['full_cast']['quotation_fragments']
+    quote, = after['full_cast']['quotation_fragments']
+    assert old['speaker'] is None
+    assert quote['parts']==old['parts']
+    assert ' '.join(u['text'] for u in after['utterances'])==' '.join(u['text'] for u in before['utterances'])
+    if owned:
+        speech,*reports = after['utterances']
+        assert speech['text']==sentence and speech['cast']['label']=='Billy'
+        assert quote['basis']=='explicit_reporting_clause'
+        assert all(u['cast']['speaker']=='narrator' for u in reports)
+        assert ' '.join(u['text'] for u in reports)=='indignantly '+tail
+    else:
+        assert quote['speaker'] is None
+
+
+@pytest.mark.parametrize('reference,expected',[('the former','Ada'),('the latter','Billy')])
+def test_ordered_reporting_reference_resolves_an_exact_people_pair(reference,expected):
+    words = '“I was standing quite close to it,”'
+    prose = 'On the terrace Ada and Billy divided honours.'
+    report = f'said {reference} impressively.'
+    document = Document('The terrace','text','edition',[
+        Block('earlier','“There she is,” said Ada. “Let us go,” said Billy.',{}),
+        Block('pair',prose,{}),
+        Block('speech',f'{words} {report}',{}),
+    ])
+    result = plan(document,{'full_cast':True})
+    fragment = result['full_cast']['quotation_fragments'][-1]
+    assert fragment['basis']=='cast_exchange'
+    witness = fragment['attribution_witness']['parts'][0]
+    assert prose[witness['start']:witness['end']]=='Ada and Billy'
+    quote,tag = result['utterances'][-2:]
+    assert quote['cast']['label']==expected and quote['text']==words
+    assert tag['cast']['speaker']=='narrator' and tag['text']==report
+    assert all(not role['label'].casefold().startswith(reference) for role in result['full_cast']['roles'])
+    old = plan(document,{'full_cast':True},rule_revision='faithful-128')
+    assert old['full_cast']['quotation_fragments'][-1]['parts']==fragment['parts']
+    assert any(role['label']==f'{reference} impressively' for role in old['full_cast']['roles'])
+
+
+@pytest.mark.parametrize('prose',[
+    'Ada, Chad and Billy divided honours.',
+    'Ada and Billy divided honours. Someone else stepped forward.',
+    'The title was about the former and the latter.',
+])
+def test_ambiguous_ordered_report_does_not_mint_a_role(prose):
+    document = Document('The terrace','text','edition',[
+        Block('earlier','“Look,” said Ada. “Yes,” said Billy. “I see,” said Chad.',{}),
+        Block('pair',prose,{}),
+        Block('speech','“I stood quite close to it,” said the latter impressively.',{}),
+    ])
+    result = plan(document,{'full_cast':True})
+    fragment = result['full_cast']['quotation_fragments'][-1]
+    assert fragment.get('basis')!='cast_exchange'
+    assert all('latter' not in role['label'] for role in result['full_cast']['roles'])
+
+
+def test_former_as_a_modifier_keeps_an_explicit_human_role():
+    result = plan(Document('The meeting','text','edition',[
+        Block('speech','“I know it well,” said the former mayor.',{}),
+    ]),{'full_cast':True})
+    speech,tag = result['utterances']
+    assert speech['cast']['label']=='the former mayor'
+    assert tag['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize('tail,owner',[
+    (', “I am just across from the house.”','Billy'),
+    ('; “’Pon my word, I was going to sa—”','Billy'),
+    (', “I heard it,” said Clara.','Clara'),
+    ('. Clara stepped forward. “I heard it,” she said.','Clara'),
+])
+def test_resolved_ordered_report_keeps_the_rest_of_the_same_turn(tail,owner):
+    source = Document('The terrace','text','edition',[
+        Block('earlier','“There she is,” said Ada. “Let us go,” said Billy. “Wait,” said Clara.',{}),
+        Block('pair','Ada and Billy met them at the door.',{}),
+        Block('speech',f'“My dear Clara,” said the latter{tail}',{}),
+    ])
+    result = plan(source,{'full_cast':True})
+    first,following = result['full_cast']['quotation_fragments'][-2:]
+    assert first['basis']=='cast_exchange'
+    spoken = {row['id']:row['label'] for row in result['full_cast']['roles']}
+    assert spoken[first['speaker']]=='Billy'
+    assert spoken[following['speaker']]==owner
+    assert (first['turn']==following['turn'])==(owner=='Billy')
+
+
+def test_inverted_first_person_report_is_locked_before_model_attribution():
+    from audiobook.cast_analysis import targets
+    from audiobook.full_cast import Analysis
+
+    doc = Document('The blots','text','edition',[Block('line','“But the blots, Turkey,” intimated I.',{})])
+    graph = Analysis(doc,{})
+    fragment, = graph.discovery['quotation_fragments']
+    assert fragment['first_person_report'] is True and list(targets(graph))==[]
+    reading = plan(doc,{'full_cast':True})
+    assert [(u['cast']['label'],u['text']) for u in reading['utterances']]==[
+        ('Narrator','“But the blots, Turkey,” intimated I.')]
+
+
+def test_contextual_report_keeps_an_unregistered_honorific_with_its_name():
+    lines = ['Whereupon Mrs. Griffin spoke. “Well, I know who he was.”',
+             '“Forty years!” Griffin put in.']
+    doc = Document('The house','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-92')['full_cast']
+    current = plan(doc,{'full_cast':True},rule_revision='faithful-93')['full_cast']
+    old,following = previous['quotation_fragments']
+    corrected,kept = current['quotation_fragments']
+    assert old['speaker']==following['speaker']
+    assert corrected['speaker'] is None and corrected['parts']==old['parts']
+    assert kept==following
+
+
+@pytest.mark.parametrize(('opening','report','speaker'),[
+    ('He left; whereupon Mrs. Griffin spoke. ','','Mrs. Griffin'),
+    ('He left; whereupon Mrs. Griffin spoke about the house. ','',None),
+    ('He left; whereupon Mrs. Griffin spoke.\n\n','',None),
+    ('He left; whereupon Mrs. Griffin spoke. ',' said Douglas.', 'Douglas'),
+])
+def test_printed_turn_onset_supplies_the_complete_speaker(opening,report,speaker):
+    texts = opening.split('\n\n')
+    texts[-1] += f'“We know.”{report}'
+    doc = Document('The house','text','edition',[Block(str(i),line,{}) for i,line in enumerate(texts)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    fragment, = cast['quotation_fragments']
+    roles = {role['id']:role['label'] for role in cast['roles']}
+    assert roles.get(fragment['speaker'])==speaker
+    if speaker:
+        assert fragment['basis']=='explicit_reporting_clause'
+
+
+def test_contextual_report_uses_the_complete_registered_titled_name():
+    lines = ['Mrs. Griffin spoke. “Well, I know who he was.”',
+             '“It’s true,” said Mrs. Griffin.', '“Forty years!” Griffin put in.']
+    doc = Document('The house','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    action,reported,other = cast['quotation_fragments']
+    assert [roles[row['speaker']] for row in (action,reported,other)]==['Mrs. Griffin','Mrs. Griffin','Griffin']
+    evidence, = action['candidates'][0]['evidence']
+    assert lines[0][evidence['source']['start']:evidence['source']['end']]=='Mrs. Griffin'
+
+
+def test_elided_recipient_cannot_swallow_multiple_printed_speaker_turns():
+    middle = '"I will--if I am the same size then," said Robert truthfully.'
+    lines = ['"It worked!" he whispered to \'Becca. The tent was quiet.',middle,
+             'Bill was talking in a low voice to \'Becca. "We must hurry," said Cyril.']
+    doc = Document('The tent','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    older = plan(doc,{'full_cast':True},rule_revision='faithful-97')['full_cast']
+    current = plan(doc,{'full_cast':True})
+    cast = current['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    assert any(len(row['parts'])>1 for row in older['quotation_fragments'])
+    assert all(len(row['parts'])==1 for row in cast['quotation_fragments'])
+    quotes = [(u['text'],u['cast']['label']) for u in current['utterances'] if u['cast']['label']!='Narrator']
+    assert quotes == [('"I will--if I am the same size then,"','Robert'),('"We must hurry,"','Cyril')]
+
+
+@pytest.mark.parametrize(('lines','speaker'),[
+    (['At last the door opened. Mr. Whittington spoke\nagain:', '“Please come in.”'],'Mr. Whittington'),
+    (['Mr. Winkle rose to say with great\nelegance, “I move that we adjourn.”'],'Mr. Winkle'),
+    (['Mr. Winkle rose to say farewell. “I move that we adjourn.”'],None),
+    (['Mr. Whittington spoke again about an old case.', '“Please come in.”'],None),
+])
+def test_named_speech_openings_preserve_the_title_and_reporting_boundary(lines,speaker):
+    doc = Document('The meeting','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    fragment, = cast['quotation_fragments']
+    assert roles.get(fragment['speaker'])==speaker
+    if speaker:
+        assert fragment['basis']=='explicit_reporting_clause'
+
+
+@pytest.mark.parametrize(('reply','linked'), [
+    ('“Why, of course I do!” he wheezed. “It s Mr. Arthur Finch, the cartographer. Remember you!”', True),
+    ('“Why, of course I do!” he said. “You are Arthur Finch.”', True),
+    ('“Why, of course I do!” he said. “It is Arthur Finch I hope to see.”', False),
+    ('“Why, of course I do!” he said. Jones looked away. “You are Arthur Finch.”', False),
+])
+def test_recognition_reply_links_source_names_before_actor_design(reply, linked):
+    lines = [
+        'Finch shook his head.',
+        '“I think you must recollect me, Mr. Paul Jones,” said Finch,\nquietly.',
+        reply,
+        '“I will take you there,” said Arthur Finch.',
+    ]
+    doc = Document('A meeting','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-65')
+    after = plan(doc,{'full_cast':True})
+    old,cast = (reading['full_cast'] for reading in (before,after))
+    names = [role for role in cast['roles'] if role['label'].endswith('Finch')]
+    assert len(names)==(1 if linked else 2)
+    assert [q['parts'] for q in old['quotation_fragments']]==[q['parts'] for q in cast['quotation_fragments']]
+    assert ' '.join(unit['text'] for unit in before['utterances'])==' '.join(unit['text'] for unit in after['utterances'])
+    if linked:
+        link, = cast['identity_links']
+        assert link['basis']=='recognition_reply' and set(link['forms'])=={'Finch','Arthur Finch'}
+        assert names[0]['aliases']==['Finch','Arthur Finch']
+        assert cast['quotation_fragments'][0]['speaker']==cast['quotation_fragments'][-1]['speaker']==link['role']
+        assert cast['dossiers'][link['role']]['actor_proposal']['method']=='source_portrayal'
+
+
+def test_witnessed_alias_invalidates_alternation_between_the_same_person():
+    lines = [
+        '“My name is Arthur Finch,” said Finch.',
+        '“I should like to hear your story,” said Arthur Finch. “What happened then?”',
+        '“The letter arrived at midnight.”',
+        '“Do you still have it?” said Finch.',
+    ]
+    doc = Document('A meeting','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-66')
+    after = plan(doc,{'full_cast':True})
+    old, new = (reading['full_cast']['quotation_fragments'] for reading in (before,after))
+    assert [row['parts'] for row in old]==[row['parts'] for row in new]
+    assert old[3]['basis']=='contextual_speaker' and old[3]['speaker']==old[0]['speaker']
+    assert new[3]['speaker'] is None and not new[3]['candidates']
+    assert all(new[index]['speaker']==old[index]['speaker'] for index in (0,1,2,4))
+    assert ' '.join(unit['text'] for unit in before['utterances'])==' '.join(unit['text'] for unit in after['utterances'])
+    assert next(unit['cast']['speaker'] for unit in after['utterances'] if unit['text']==lines[2])=='narrator'
+
+
+def test_explicit_self_name_retains_individually_pinned_roles():
+    lines = ['“My name is Arthur Finch,” said Finch.','“Take a seat,” said Arthur Finch.']
+    doc = Document('A meeting','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-65')['full_cast']
+    roles = {role['label']:role['id'] for role in old['roles']}
+    merged = plan(doc,{'full_cast':True})['full_cast']
+    assert [link['basis'] for link in merged['identity_links']]==['spoken_self_name']
+    pinned = plan(doc,{'full_cast':{'roles':{roles[name]:{'label':name,'voice':'narrator'}
+                   for name in ('Finch','Arthur Finch')}}})['full_cast']
+    assert not pinned.get('identity_links')
+    assert {row['speaker'] for row in pinned['quotation_fragments']}=={roles['Finch'],roles['Arthur Finch']}
+
+
+@pytest.mark.parametrize(('gesture','contradiction','pinned','linked'), [
+    ('The hands of Finch, never still, opened and shut, which was Arthur’s sign of distress.', '', False, True),
+    ('The hands of Arthur trembled, which was Finch’s customary sign of distress.', '', False, True),
+    ('The hands of Arthur lifted, which was Finch’s sign to start the departure.', '', False, False),
+    ('The hands of Finch trembled.', '', False, False),
+    ('“The hands of Finch trembled, which was Arthur’s sign of distress.”', '', False, False),
+    ('The hands of Finch trembled, which was Arthur’s sign of distress.', 'Arthur spoke to Finch.', False, False),
+    ('The hands of Finch trembled, which was Arthur’s sign of distress.', '', True, False),
+])
+def test_narrated_personal_sign_binds_existing_names_and_resumes_owned_speech(gesture,contradiction,pinned,linked):
+    lines = [
+        'Arthur Finch was the first arrival.',
+        '“I found the pocket book,” said Finch.',
+        gesture+(' '+contradiction if contradiction else ''),
+        '“I need to explain,” Arthur went on, “that I lost the map”\ufeff—Finch was quite sincere. “I retraced my steps.”',
+    ]
+    doc = Document('The pocket book','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-131')
+    old = before['full_cast']
+    options = {'roles':{role['id']:{'label':role['label'],'voice':'narrator'}
+                       for role in old['roles'] if role['label'] in ('Arthur','Finch')}} if pinned else {}
+    after = plan(doc,{'full_cast':options})
+    cast = after['full_cast']
+    assert [row['parts'] for row in old['quotation_fragments']]==[row['parts'] for row in cast['quotation_fragments']]
+    assert ''.join(''.join(unit['text'].split()) for unit in before['utterances'])==''.join(
+        ''.join(unit['text'].split()) for unit in after['utterances'])
+    assert not old.get('identity_links')
+    continuation = next(unit for unit in after['utterances'] if 'I retraced my steps.' in unit['text'])
+    if linked:
+        link, = cast['identity_links']
+        assert link['basis']=='narrated_name_sign'
+        assert set(link['forms'])=={'Arthur','Finch','Arthur Finch'}
+        for part in link['evidence']:
+            assert part['sha256']==digest(lines[int(part['block'])][part['start']:part['end']].encode())
+        assert continuation['cast']['speaker']==link['role']
+        assert continuation['text']=='“I retraced my steps.”'
+        aside = next(unit for unit in after['utterances'] if 'quite sincere' in unit['text'])
+        assert aside['cast']['speaker']=='narrator'
+    else:
+        assert not cast.get('identity_links')
+        assert continuation['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize('case',['confirmed','different_caller','third_actor','echo_mismatch','different_tag',
+                                'new_scene','authored_owner','new_paragraph'])
+def test_echoed_neuter_exchange_keeps_both_reported_replies(case):
+    rows = [
+        '“I want to know,” Ada went on, “because the choice matters to us.”',
+        'Ada had meant to say that. It is one thing to ask and another to speak.',
+        '“Child,” said the lantern, “I can only advise you to think first”--',
+        '“But I thought you never gave advice.”',
+        '“That piece doesn’t count,” it said. “You’ll never take it!”',
+        '“Would you say wings would be a silly wish?”',
+        '“Wings?” it said. “I should think you might do worse.”',
+        '“Tell me,” said Ada, “could you explain why?”',
+    ]
+    if case=='different_caller':
+        rows[-1] = rows[-1].replace('Ada','Jane')
+    if case=='third_actor':
+        rows[1] = 'Ada had meant to say that. A stranger joined them.'
+    if case=='echo_mismatch':
+        rows[6] = rows[6].replace('Wings?','Farms?')
+    if case=='different_tag':
+        rows[4] = rows[4].replace('it said','he said')
+    if case=='new_scene':
+        rows.insert(5,'* * *')
+    if case=='new_paragraph':
+        rows[6:7] = rows[6].split(' “I should')
+        rows[7] = '“I should'+rows[7]
+    locators = [{'speech_owner':{'speaker':'ada'}} if case=='authored_owner' and i==5 else {}
+                for i in range(len(rows))]
+    doc = Document('Story','text','edition',[Block(str(i),line,locators[i]) for i,line in enumerate(rows)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-136')
+    after = plan(doc,{'full_cast':True})
+    old,new = (p['full_cast']['quotation_fragments'] for p in (before,after))
+    assert [quote['parts'] for quote in old]==[quote['parts'] for quote in new]
+    assert [row['source'] for row in before['decisions']]==[row['source'] for row in after['decisions']]
+    def words(p):
+        return re.findall(r"[\w]+(?:[’'][\w]+)?",' '.join(u['text'] for u in p['utterances']))
+    assert words(before)==words(after)
+    changed = [q for p,q in zip(old,new,strict=True) if p['speaker']!=q['speaker']]
+    if case!='confirmed':
+        assert not changed
+        return
+    assert len(changed)==6
+    labels = {r['id']:r['label'] for r in after['full_cast']['roles']}
+    assert [labels[q['speaker']] for q in changed]==[
+        'Ada','the lantern','the lantern','Ada','the lantern','the lantern']
+    assert all(q['basis']=='verified_cast_report' for q in changed)
+    for part in changed[0]['attribution_witness']['parts']:
+        assert part['visible_sha256']==digest(rows[int(part['block'])][part['start']:part['end']].encode())
+    assert all(u['cast']['speaker']=='narrator' for u in after['utterances'] if 'it said.' in u['text'])
+    from audiobook.cast_evidence import scan
+    from audiobook.full_cast import Analysis
+
+    packets,_ = scan(Analysis(doc,{}),verify_ownership=True)
+    for quote in changed:
+        part, = quote['parts']
+        assert any(priority==3 and window['source']['block']==part['block']
+                   for window,priority in packets[quote['speaker']].values())
+
+
+@pytest.mark.parametrize('case',['confirmed','one_gloss','in_dialogue','distinct','another','either','explicit'])
+def test_narrated_gloss_merges_only_the_two_reports_in_its_scene(case):
+    story = ['The children had found a Psammead, or Sand-fairy.',
+             '“I can help,” said the Psammead.',
+             '“Take your time,” said Anthea.',
+             '“Bring it closer,” said the Sand-fairy.',
+             '* * *',
+             '“I live here,” said the Psammead.',
+             '“Stand still,” said the Sand-fairy.',
+             '* * *',
+             'They remembered the Psammead, or Sand-fairy, from the gravel-pit.',
+             '“I remember too,” said Anthea.']
+    if case=='one_gloss':
+        story[8] = 'They remembered their visit to the gravel-pit.'
+    if case=='in_dialogue':
+        story[8] = '“Do you remember the Psammead, or Sand-fairy, from the gravel-pit?”'
+    if case=='either':
+        story[0] = 'They wondered whether to call the Psammead, or Sand-fairy.'
+        story[8] = 'They were unsure whether they wanted the Psammead, or Sand-fairy.'
+    if case=='distinct':
+        story.insert(4,'The Psammead turned to the Sand-fairy.')
+    if case=='another':
+        story.insert(4,'They met another Sand-fairy in the gravel-pit.')
+    doc = Document('Story','text','edition',[Block(str(i),line,{}) for i,line in enumerate(story)])
+    original = plan(doc,{'full_cast':{}},rule_revision='faithful-135')['full_cast']
+    before = original['quotation_fragments']
+    options = {}
+    if case=='explicit':
+        options['roles'] = {before[0]['speaker']:{'label':'the Psammead','voice':'narrator'},
+                            before[2]['speaker']:{'label':'the Sand-fairy','voice':'cast:nigel-thornberry'}}
+        before = plan(doc,{'full_cast':options},rule_revision='faithful-135')['full_cast']['quotation_fragments']
+    revised = plan(doc,{'full_cast':options})['full_cast']
+    after = revised['quotation_fragments']
+    assert [quote['parts'] for quote in after]==[quote['parts'] for quote in before]
+    assert [quote['speaker'] for quote in after[3:5]]==[quote['speaker'] for quote in before[3:5]]
+    links = [row for row in revised.get('identity_links',()) if row.get('basis')=='narrated_descriptor_gloss']
+    if case=='confirmed':
+        link, = links
+        assert after[0]['speaker']==after[2]['speaker']==link['role']
+        assert after[1]['speaker']==before[1]['speaker']
+        for part in link['evidence']:
+            assert part['sha256']==digest(story[int(part['block'])][part['start']:part['end']].encode())
+    else:
+        assert not links
+        assert after[0]['speaker']!=after[2]['speaker']
+
+
+@pytest.mark.parametrize('case',['stable','titles_only','dream','costume','uncertain','speech_only'])
+def test_narrator_gloss_supplies_body_evidence_to_the_resolved_actor(case):
+    from audiobook import cast_claims, cast_evidence
+    from audiobook.full_cast import Analysis
+
+    line = {
+        'stable':'They remembered the Psammead, or Sand-fairy, that evening.',
+        'titles_only':'They remembered the Psammead, or Sand-fairy, that evening.',
+        'dream':'In a dream they remembered the Psammead, or Sand-fairy.',
+        'costume':'In that costume the Psammead, or Sand-fairy, stood very still.',
+        'uncertain':'They wondered whether to call the Psammead, or Sand-fairy.',
+        'speech_only':'“Did you see the Psammead, or Sand-fairy?” asked Ann.',
+    }[case]
+    introduction = 'They found the Psammead, or Sand-fairy.' if case=='titles_only' else 'They found a Psammead, or Sand-fairy.'
+    paragraphs = [introduction,
+                  '“I can help,” said the Psammead.',
+                  '“Take your time,” said Ann.',
+                  '“Bring it closer,” said the Sand-fairy.',
+                  '* * *',line,'“I remember too,” said Ann.']
+    doc = Document('The guardian','text','edition',[Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-140')['full_cast']
+    new = plan(doc,{'full_cast':{}})['full_cast']
+    assert [q['speaker'] for q in new['quotation_fragments']]==[q['speaker'] for q in old['quotation_fragments']]
+    role = new['quotation_fragments'][0]['speaker']
+    assert 'embodiment' not in old['dossiers'][role]['actor_proposal']
+    assert all('embodiment' not in row.get('actor_proposal',{})
+               for identifier,row in new['dossiers'].items() if identifier!=role)
+    analysis = Analysis(doc,{},source_voice_fit=16)
+    bodies = analysis.named_bodies.get(role,[])
+    if case!='stable':
+        assert not bodies and 'embodiment' not in new['dossiers'][role]['actor_proposal']
+        return
+    proof, = bodies
+    assert proof['value']=='sand-fairy'
+    assert {row['block'] for row in (proof['source'],*proof['related_sources'])}=={'0','5'}
+    role_packet, = [packet for packet in cast_evidence.packets(analysis,2048,role_evidence_revision=8)
+                    if packet['role']==role and packet['group']=='character']
+    dossier = {'claims':{},'evidence':{}}
+    cast_claims.named_portrayals(role_packet,dossier)
+    claim, = dossier['claims'].values()
+    assert claim['source_observation']=={'body':'sand-fairy'} and len(claim['support'])==2
+    proposal = new['dossiers'][role]['actor_proposal']
+    assert proposal['embodiment']['name']=='sand-fairy'
+    assert proposal['profile']=={'texture':'weathered grain','gesture':'connected sweep'}
+
+
+@pytest.mark.parametrize('case',['confirmed','same_title','different_caller','different_request',
+                                'refusal','different_paragraph','ambiguous','distinct','one_gloss','explicit',
+                                'pdf_wrap','pdf_report_column','pdf_gloss_column'])
+def test_recalled_agreement_keeps_one_actor_in_the_exact_two_chapters(case):
+    request = '“Won’t you let us have our wish just when we think of it, and just where we happen to be?” said Cyril.'
+    response = '“It’ll only end in trouble,” said the Psammead, stretching its arms. “Have it your own way.”'
+    recall = ('“Don’t you remember yesterday?” said the Sand-fairy, still more disagreeably. '
+              '“You asked me to let you have your wishes wherever you happened to be, and you’ve got it.”')
+    caller = '“I didn’t know it,” said Robert.' if case=='different_caller' else '“I didn’t know it,” said Cyril.'
+    if case=='same_title':
+        recall = recall.replace('the Sand-fairy','the Psammead')
+    if case=='different_request':
+        recall = recall.replace('wherever you happened to be','at the castle when the garrison sleeps')
+    if case=='refusal':
+        response = response.replace('Have it your own way','I refuse to grant it')
+    responses = response.split(' “Have') if case=='different_paragraph' else [response]
+    if case=='different_paragraph':
+        responses[1] = '“Have'+responses[1]
+    story = ['Chapter III','They found a Psammead, or Sand-fairy.','“Look,” said Anthea.',
+             'Chapter VIII','“I am here,” said the Psammead.',
+             'Chapter IX',request,*responses,'“Good-bye,” said Cyril.',
+             'Chapter X',caller,recall,'“Thank you,” said Cyril.',
+             'Chapter XI','They saw their old acquaintance.' if case=='one_gloss' else
+             'They remembered the Psammead, or Sand-fairy.','“Look again,” said Anthea.']
+    if case=='ambiguous':
+        story[8:8] = [request,response,'“Good-bye,” said Cyril.']
+    if case=='distinct':
+        story.insert(story.index(recall),'The Psammead turned to the Sand-fairy.')
+    blocks = []
+    for i,line in enumerate(story):
+        parts = [line]
+        cut = (line.find(' Psammead, stretching') if line==response else
+               line.find(' Sand-fairy') if line.startswith('They found ') else -1)
+        native = case.startswith('pdf_')
+        if native and cut>=0:
+            parts = [line[:cut],line[cut+1:]]
+        separate = (line==response and case=='pdf_report_column'
+                    or line.startswith('They found ') and case=='pdf_gloss_column')
+        for index,text in enumerate(parts):
+            x = 250 if index and separate else 50
+            rect = [x,700-index*15,520,712-index*15]
+            locator = {'format':'pdf','page':i+1,'line':index,'rect':rect} if native else {}
+            blocks.append(Block(str(len(blocks)),text,locator))
+    document = Document('The wish','pdf' if native else 'text','edition',blocks)
+    before = plan(document,{'full_cast':{}},rule_revision='faithful-138')
+    owner = before['full_cast']['quotation_fragments']
+    original = owner[3]['speaker']
+    settings = {'roles':{original:{'label':'the Psammead','voice':'cast:nigel-thornberry'}}} if case=='explicit' else {}
+    updated = plan(document,{'full_cast':settings})
+    result = updated['full_cast']
+    fragments = result['quotation_fragments']
+    assert [quote['parts'] for quote in fragments]==[quote['parts'] for quote in owner]
+    links = [row for row in result.get('identity_links',()) if row.get('basis')=='recalled_agreement']
+    if case not in ('confirmed','same_title','pdf_wrap'):
+        assert not links
+        return
+    link, = links
+    if case!='pdf_wrap':
+        assert link['role']==original
+    assert [quotation['speaker'] for quotation in (fragments[3:5]+fragments[7:9])]==[link['role']]*4
+    assert fragments[1]['speaker']==owner[1]['speaker']!=link['role']
+    role, = [role for role in result['roles'] if role['id']==link['role']]
+    assert role['scope_scenes']==link['scenes']
+    for part in link['evidence']:
+        assert part['sha256']==digest(blocks[int(part['block'])].source[part['start']:part['end']].encode())
+    if case=='confirmed':
+        cast_file = {'source_sha256':document.source_sha256,
+                     'roles':{role['id']:{'label':role['label'],'voice':'cast:nigel-thornberry'}}}
+        reimported = plan(document,{'full_cast':cast_file})
+        assert [row['speaker'] for row in reimported['full_cast']['quotation_fragments']]==[
+            row['speaker'] for row in fragments]
+        assert [row['text'] for row in reimported['utterances']]==[row['text'] for row in updated['utterances']]
+        assert all(row['voice']=='cast:nigel-thornberry'
+                   for row in reimported['full_cast']['roles'] if row['id']==link['role'])
+
+
+@pytest.mark.parametrize('case',['same_subject','new_subject','separate_paragraph','no_first_person'])
+def test_started_action_keeps_the_same_paragraph_warning_with_its_actor(case):
+    tag = 'beginning to burrow' if case!='new_subject' else 'while Alice began to burrow'
+    warning = '“Never mind. And I wish you joy of it!”' if case!='no_first_person' else '“Never mind.”'
+    report = f'“So you’ve forgotten?” said the Psammead, {tag}.'
+    parts = [report,warning] if case=='separate_paragraph' else [report+' '+warning]
+    document = Document('The warning','text','edition',[Block(str(i),part,{}) for i,part in enumerate(parts)])
+    before = plan(document,{'full_cast':{}},rule_revision='faithful-139')['full_cast']
+    current = plan(document,{'full_cast':{}})['full_cast']
+    old_first,old_last = before['quotation_fragments']
+    first,last = current['quotation_fragments']
+    assert first['parts']==old_first['parts'] and last['parts']==old_last['parts']
+    assert old_last['speaker'] is None
+    if case=='same_subject':
+        assert first['speaker']==last['speaker'] and first['turn']==last['turn']
+        assert last['basis']=='explicit_reporting_clause'
+    else:
+        assert last['speaker'] is None
+
+
+@pytest.mark.parametrize('case',['printed','another_actor','missing_mark','wrapped','column'])
+def test_descriptive_speech_onset_across_a_paragraph(case):
+    lead = 'They found out then. For the Psammead, which was very cross and sleepy,'
+    verb = 'said--' if case!='missing_mark' else 'said.'
+    if case=='another_actor':
+        lead = 'They found out then. For the Psammead, which Robert had followed,'
+    native = case in ('wrapped','column')
+    paragraphs = [lead,verb] if native else [lead+' '+verb]
+    paragraphs.append('“Oh, don’t bother me. You’ve had your wish.”')
+    locator = lambda i: {'format':'pdf','page':1,'line':i,
+                         'rect':[280 if case=='column' and i==1 else 52,720-i*18,510,732-i*18]}
+    blocks = [Block(str(i),text,locator(i) if native else {}) for i,text in enumerate(paragraphs)]
+    document = Document('The wish','pdf' if native else 'text','edition',blocks)
+    current = plan(document,{'full_cast':{}})
+    quote, = current['full_cast']['quotation_fragments']
+    spoken = [u for u in current['utterances'] if u.get('cast',{}).get('speaker')==quote['speaker']]
+    if case in ('printed','wrapped'):
+        assert {role['label'] for role in current['full_cast']['roles'] if role['id']==quote['speaker']}=={'the Psammead'}
+        assert quote['basis']=='explicit_reporting_clause'
+        assert [row['text'] for row in spoken]==[paragraphs[-1]]
+    else:
+        assert quote['speaker'] is None
+
+
+@pytest.mark.parametrize('case',['supported','another_result','different_closer','explicit_voice'])
+def test_outcome_exchange_reconciles_the_same_actor_on_both_sides(case):
+    result = 'request' if case=='another_result' else 'wish'
+    closer = 'Mira' if case=='different_closer' else 'the Psammead'
+    story = [
+        'Chapter III','They found a Psammead, or Sand-fairy.','“Look,” said Ann.',
+        'Chapter IX',
+        '“Won’t you let us have our wish just where we happen to be?” asked Cyril.',
+        '“You may,” said the Psammead. “Have it your own way.”',
+        '“Thank you,” said Cyril.',
+        'Chapter X', 'For the Psammead, which was still sleepy, said--',
+        f'“You’ve had your {result}.”','“I didn’t know it,” said Cyril.',
+        '“Don’t you remember yesterday?” said the Sand-fairy, still more disagreeably. '
+        '“You asked me to let you have your wishes wherever you happened to be, and you’ve got it.”',
+        '“Oh, have we?” said Robert. “What is it?”',
+        f'“So you’ve forgotten?” said {closer}, beginning to burrow. “Never mind. I wish you joy of it!”',
+        'Chapter XI','They remembered the Psammead, or Sand-fairy.','“Look again,” said Ann.',
+    ]
+    document = Document('A wish','text','edition',[Block(str(i),text,{}) for i,text in enumerate(story)])
+    discovered = plan(document,{'full_cast':{}},rule_revision='faithful-139')['full_cast']
+    kept = next(row['role'] for row in discovered['identity_links'] if row['basis']=='recalled_agreement')
+    retired = next(quote['speaker'] for quote in discovered['quotation_fragments']
+                   if quote['parts'][0]['block']=='13' and quote['speaker'] is not None)
+    config = {'source_sha256':document.source_sha256,
+              'roles':{retired:{'label':'the Psammead','voice':'cast:nigel-thornberry'}}} if case=='explicit_voice' else {}
+    result = plan(document,{'full_cast':config})['full_cast']
+    witnesses = [row for row in result['identity_links'] if row['basis']=='restated_agreement_outcome']
+    if case=='supported':
+        witness, = witnesses
+        assert witness['from_role']==retired and witness['role']==kept
+        for part in witness['evidence']:
+            assert part['sha256']==digest(story[int(part['block'])][part['start']:part['end']].encode())
+    else:
+        assert not witnesses
+
+
+@pytest.mark.parametrize(('case','resolved'), [
+    ('described',True), ('named',True), ('different_pause',False), ('different_gesture',False),
+    ('written_pause',False), ('shared_surname',False), ('explicit_choice',False),
+    ('pdf_wrap',True), ('pdf_columns',False),
+])
+def test_monologue_keeps_its_actor_across_a_printed_gesture(case,resolved):
+    label = 'Finch' if case=='named' else 'the taciturn Finch'
+    gesture = 'she waved her hand' if case=='different_gesture' else 'he waved his hand'
+    beat = 'Holt stopped to sip his tea.' if case=='different_pause' else 'Finch stopped to sip his tea.'
+    if case=='written_pause':
+        beat = '“'+beat+'”'
+    story = (f'“Listen,” interrupted {label}; “once I had a visitor”\ufeff—{gesture}\ufeff'
+             '—“and I asked him why he had come. He said, ‘I have lost my way.’”')
+    lines = [story,beat,'“That was the beginning,” he said simply.',
+             '* * *','“I already told you,” said Finch.']
+    if case=='shared_surname':
+        lines.append('“Let me explain,” said Clara Finch.')
+    locators = [{} for line in lines]
+    opening_blocks = {'0'}
+    if case.startswith('pdf_'):
+        stop = story.index(' visitor')
+        lines[:1] = [story[:stop],story[stop+1:]]
+        first_x = 52 if case=='pdf_wrap' else 266
+        locators[:1] = [{'format':'pdf','page':1,'line':0,'rect':[52,612,200,624]},
+                        {'format':'pdf','page':1,'line':1,'rect':[first_x,596,512,608]}]
+        opening_blocks.add('1')
+    doc = Document('The visitor','text','edition',
+                   [Block(str(i),text,locators[i]) for i,text in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-134')
+    old = before['full_cast']
+    original = [quote['speaker'] for quote in old['quotation_fragments']
+                if quote['parts'][0]['block'] in opening_blocks]
+    options = {'roles':{original[0]:{'label':label,'voice':'narrator'}}} if case=='explicit_choice' else {}
+    after = plan(doc,{'full_cast':options})
+    cast = after['full_cast']
+    assert [quote['parts'] for quote in old['quotation_fragments']]==[
+        quote['parts'] for quote in cast['quotation_fragments']]
+    assert ''.join(''.join(unit['text'].split()) for unit in before['utterances'])==''.join(
+        ''.join(unit['text'].split()) for unit in after['utterances'])
+    opening,middle,end = [quote for quote in cast['quotation_fragments']
+                          if quote['parts'][0]['block'] in opening_blocks]
+    matches = [link for link in cast.get('identity_links',[]) if link.get('basis')=='narrated_monologue_epithet']
+    if not resolved:
+        assert not matches
+        assert [quote['speaker'] for quote in (opening,middle,end)]==original
+        return
+    role, = [row['id'] for row in cast['roles'] if row['label']=='Finch']
+    assert opening['speaker']==middle['speaker']==end['speaker']==role
+    assert len(matches)==int(case!='named')
+    for quote in (middle,end):
+        for part in quote['attribution_witness']['parts']:
+            assert part['visible_sha256']==digest(lines[int(part['block'])][part['start']:part['end']].encode())
+    for unit in after['utterances']:
+        if gesture in unit['text'] or f'interrupted {label}' in unit['text']:
+            assert unit['cast']['speaker']=='narrator'
+        if 'I have lost my way.' in unit['text']:
+            assert unit['cast']['speaker']==role
+    from audiobook.cast_evidence import scan
+    from audiobook.full_cast import Analysis
+
+    index,_ = scan(Analysis(doc,{}), verify_ownership=True)
+    story_windows = [(window,priority) for window,priority in index[role].values()
+                     if 'I have lost my way.' in window['source']['text']]
+    (window,priority), = story_windows
+    assert priority==3
+    assert any(mark['speaker']==role and mark['basis']=='narrated_monologue_continuation'
+               and 'I have lost my way.' in window['source']['text'][mark['start']:mark['end']]
+               for mark in window['speech'])
+    assert not any(gesture in window['source']['text'][mark['start']:mark['end']]
+                   for mark in window['speech'] if mark['speaker']==role)
+
+
+@pytest.mark.parametrize(('extra','ending','link_expected'), [
+    ('','I watched her until the white feather in her turban was out of sight.',True),
+    ('','I kept my eyes on the white feather in another woman’s turban.',False),
+    ('','I watched her until the feather in her blue turban was out of sight.',False),
+    ('','“I liked the white feather in her turban,” said Captain Holt.',False),
+    ('The clock rang. Another woman entered.',
+     'I watched her until the white feather in her turban was out of sight.',False),
+])
+def test_visiting_role_needs_a_repeated_portrait_in_the_same_scene(extra,ending,link_expected):
+    lines = [
+        'Captain Holt was a tall man. Mrs. Bell entered the room. She wore a turban with a white feather.',
+        '“I have come to you, Captain Holt,” she said.',
+        '“I am listening,” said Captain Holt. “Is there something you wanted to ask?”',
+        '“Yes. That is why I have come to you.”',
+        *([extra] if extra else []),
+        '“Goodbye,” said our visitor, and, with a glance around, she took her bag and hurried away. '+ending,
+        '* * *',
+        '“Do you have the time?” said our visitor.',
+        '“Bring my bag,” said Mrs. Bell.',
+    ]
+    doc = Document('The visit','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-67')
+    after = plan(doc,{'full_cast':True})
+    old,read = (item['full_cast'] for item in (before,after))
+    links = [row for row in read.get('identity_links',()) if row['kind']=='scoped_descriptor']
+    assert len(links)==int(link_expected)
+    assert [row['parts'] for row in old['quotation_fragments']]==[
+        row['parts'] for row in read['quotation_fragments']]
+    assert ' '.join(unit['text'] for unit in before['utterances'])==' '.join(unit['text'] for unit in after['utterances'])
+    if not link_expected:
+        return
+    link, = links
+    role = link['role']
+    assert link['forms']==['our visitor','Mrs. Bell']
+    first,_,_,reply,departure,later,named = read['quotation_fragments']
+    assert first['speaker']==reply['speaker']==departure['speaker']==named['speaker']==role
+    assert later['speaker']!=role and departure['surface_label']=='our visitor'
+    for part in reply['attribution_witness']['parts']:
+        assert digest(lines[int(part['block'])][part['start']:part['end']].encode())==part['visible_sha256']
+    earlier_id = old['quotation_fragments'][4]['speaker']
+    pinned = plan(doc,{'full_cast':{'roles':{earlier_id:{'label':'our visitor','voice':'narrator'}}}})
+    assert not any(row['kind']=='scoped_descriptor' for row in pinned['full_cast'].get('identity_links',()))
+
+
+def test_named_narration_feeds_both_palette_and_small_context_dossiers():
+    from audiobook.cast_actor import fixed_properties, project
+    from audiobook.cast_claims import accepted
+    from audiobook.cast_evidence import packets
+    from audiobook.cast_persona import biographies
+    from audiobook.full_cast import Analysis
+
+    lines = [
+        'Captain Vale was an enormous, matronly woman, whose dress appeared to be stitched by hand.',
+        'Captain Vale usually spoke in a low-pitched, husky voice.',
+        '“Carry on,” said Captain Vale.',
+        '“Wait,” said Vale.',
+        '“Back to the pier,” said Captain Vale.',
+        '“Look at the charts,” said Vale.',
+        '“There we are,” said Captain Vale.',
+    ]
+    doc = Document('Sea trial','text','edition',[Block(str(i),value,{}) for i,value in enumerate(lines)])
+    analysis = Analysis(doc,{})
+    role = next(row['id'] for row in analysis.roles.values() if row['label']=='Captain Vale')
+    evidence = analysis.named_descriptions[role]
+    assert [(row['dimension'],row['value']) for row in evidence]==[('presentation','feminine'),('register','low')]
+    assert [row['source']['text'] for row in evidence]==[
+        'Captain Vale was an enormous, matronly woman','Captain Vale usually spoke in a low-pitched, husky voice']
+    cast = plan(doc,{'full_cast':{}},rule_revision='faithful-62')['full_cast']
+    fit = cast['voice_allocation']['source_voice_fit'][role]
+    assert fit['profile']['presentation']=='feminine'
+    assert fit['preferred']['register']=={'value':'low','scope':'named_narration'}
+    assert 'source_voice_fit' not in plan(doc,{'full_cast':{}},rule_revision='faithful-43')['full_cast']['voice_allocation']
+    old = list(packets(analysis,2048,role_evidence_revision=2))
+    new = list(packets(analysis,2048,role_evidence_revision=3))
+    assert not any('named_description' in row for packet in old for row in packet['evidence'])
+    ledger = {'packets':{},'personas':{}}
+    results = accepted(new,ledger)
+    claims = results[role]['claims']
+    expected = {'The narrator describes Captain Vale as an enormous, matronly woman.',
+                'The narrator describes Captain Vale as having a low-pitched, husky voice.'}
+    assert {row['statement'] for row in claims.values()}==expected
+    assert all(row['basis']=='narrator_assertion' and row['witnesses'][0]['start']==0 for row in claims.values())
+    bio = dict(biographies(results,ledger))[role]
+    facts,_ = project(analysis.roles[role],bio)
+    pitch = fixed_properties(facts)['pitch']
+    assert pitch['value']=='low' and len(pitch['sources'])==1
+
+
+@pytest.mark.parametrize('explicit', [False,True])
+def test_dossier_keeps_the_possessor_without_promoting_the_action(explicit):
+    from audiobook.cast_actor import fixed_properties, project
+    from audiobook.cast_claims import REVISION, accepted
+    from audiobook.cast_evidence import packets
+    from audiobook.cast_persona import biographies
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT, RULES
+
+    source = ['Mira opened her eyes.','“Is it morning?” asked Mira.']
+    if explicit:
+        source.append('Mira was a tall woman.')
+    doc = Document('The window','text','edition',[Block(str(i),text,{}) for i,text in enumerate(source)])
+    ledger = {'revision':REVISION,'packets':{},'personas':{}}
+    old_analysis,current = [Analysis(doc,{},identity_revision=for_rules(rules),
+        source_voice_fit=CAST_SOURCE_VOICE_FIT[rules]) for rules in ('faithful-118',RULES)]
+    old,new = [accepted(list(packets(graph,2048,role_evidence_revision=9)),ledger)
+               for graph in (old_analysis,current)]
+    role, = [r for r in current.roles if current.roles[r]['label']=='Mira']
+    assert [r['statement'] for r in old[role]['claims'].values()]==[
+        'The narrator describes Mira as opened her eyes.']
+    assert [r['statement'] for r in new[role]['claims'].values()]==(
+        ['The narrator describes Mira as a tall woman.'] if explicit else [])
+    assert current.source_presentations[role][0]['source']['text']=='Mira opened her eyes'
+    biography = dict(biographies(new,ledger)).get(role,{'claims':[],'sections':[]})
+    projection,_ = project(current.roles[role],biography,narration=current.source_presentations[role])
+    assert fixed_properties(projection)['placement']['value']=='feminine'
+    for rules in ('faithful-118',RULES):
+        line = next(row for row in plan(doc,{'full_cast':{}},rule_revision=rules)['utterances']
+                    if row['text']=='Mira opened her eyes.')
+        assert line['cast']['kind']=='narration'
+
+
+def test_descriptions_exclude_quotes_hidden_text_temporary_voices_and_ambiguous_subjects():
+    from audiobook.full_cast import Analysis
+
+    cases = [
+        '“Rhea was a large woman,” said Ben.',
+        'Rhea was a woman in the play.',
+        'Rhea had a deep voice that morning.',
+        'Rhea had a deep voice for a moment.',
+        'Rhea appeared to be a young girl.',
+        'Rhea was an enormous woman, or so we thought.',
+        'Rhea was a tall woman.',
+    ]
+    blocks = [Block(str(i),text,{} if i<len(cases)-1 else {'inline_semantics':[
+        {'kind':'hidden','source_start':0,'source_end':len(text),'source':text}]}) for i,text in enumerate(cases)]
+    blocks.append(Block('report','“Stay,” said Rhea.',{}))
+    doc = Document('Sea trial','text','edition',blocks)
+    assert not Analysis(doc,{}).named_descriptions
+    doc.blocks.append(Block('true','Rhea was a tall woman.',{}))
+    assert Analysis(doc,{}).named_descriptions
+    config = {'roles':{'one':{'label':'Rhea'},'two':{'label':'Rhea'}}}
+    assert not Analysis(doc,config).named_descriptions
+
+
+def test_named_portrayals_keep_narrator_anatomy_out_of_other_roles():
+    from audiobook.cast_claims import accepted, witness_supports_actor
+    from audiobook.cast_evidence import scan
+    from audiobook.core import key
+    from audiobook.full_cast import Analysis
+
+    blocks = [
+        Block('body','My hands were skin and bone. A deep scar ran across my torso.',{}),
+        Block('named','Captain Scar watched the sea.',{}),
+        Block('line1','“Up the gangplank,” said Captain Scar.',{}),
+        Block('line2','“Carry on,” said Scar.',{}),
+    ]
+    a = Analysis(Document('Sea trial','text','edition',blocks),{})
+    role = next(r['id'] for r in a.roles.values() if r['label']=='Captain Scar')
+    old,_ = scan(a)
+    new,_ = scan(a,exact_named_subjects=True)
+    before = next(row for row,_ in old[role].values() if row['source']['block']=='body')
+    newer = next(row for row,_ in new[role].values() if row['source']['block']=='body')
+    assert before['mentions'] and not newer['mentions']  # It remains nearby context.
+    witness = {**newer,'viewpoint':{'speaker':'jim'}}
+    part = {'evidence':witness['id'],'start':0,'end':len(witness['source']['text'])}
+    claim = {'role':role,'basis':'narrator_assertion','facet':'embodiment','stance':'asserted',
+             'scope':'identity','statement':'Captain Scar has a scar across her torso.',
+             'support':[witness['id']],'related_role':None}
+    identifier = key(claim)[:24]
+    full = {**claim,'id':identifier}
+    ledger = {'revision':3,'packets':{'packet':{'windows':{'one':{
+        'evidence':[witness['id']], 'claims':[full], 'verdicts':{identifier:'supported'},
+        'witnesses':{identifier:[part]}}}}}}
+    packet = {'id':'packet','role':role,'evidence':[witness],'named_subject_witnesses':True}
+    dossier = accepted([packet],ledger)[role]
+    assert not dossier['claims'] and dossier['unresolved'][0]['reason']=='ambiguous'
+    assert witness_supports_actor({**claim,'role':'jim'},[part],{witness['id']:witness})
+
+
+def test_code_cast_keeps_stable_body_and_voice_properties_without_rewriting_text():
+    from audiobook import cast_reference
+
+    blocks = [
+        Block('claimed','“Bram is a siren,” said Rhea.',{}),
+        Block('staged','Bram was a siren in the play.',{}),
+        Block('body','Bram was an orc.',{}),
+        Block('voice','Bram usually spoke in a high-pitched voice.',{}),
+        Block('line','“Stay by the door,” Bram said in his usual measured voice.',{}),
+    ]
+    source = Document('Sea trial','text','edition',blocks)
+    old = plan(source,{'full_cast':True},rule_revision='faithful-54')
+    new = plan(source,{'full_cast':True})
+    role = next(row['id'] for row in new['full_cast']['roles'] if row['label']=='Bram')
+    assert 'actor_proposal' not in old['full_cast']['dossiers'][role]
+    assert [(u['text'],u['cast']['speaker']) for u in new['utterances']] == [
+        (u['text'],u['cast']['speaker']) for u in old['utterances']]
+    actor = new['full_cast']['dossiers'][role]['actor_proposal']
+    assert actor['method']=='source_descriptions'
+    assert actor['profile']=={'resonance':'chest-centered','texture':'dense rough edge',
+                              'pitch':'high','pace':'measured'}
+    assert actor['embodiment']['name']=='orc'
+    assert {w['block'] for w in actor['source_evidence'].values()}=={'body','voice','line'}
+    pending = cast_reference.pending({'plan':new,'document':{'metadata':{}}})
+    assert pending.pop(role)==actor
+    other, = pending
+    assert new['full_cast']['dossiers'][other]['actor_proposal']['method']=='editorial_baseline'
+    pinned = plan(source,{'full_cast':{'roles':{role:{'voice':'narrator'}}}})
+    assert set(cast_reference.pending({'plan':pinned,'document':{'metadata':{}}}))=={other}
+
+
+def test_code_cast_uses_edition_per_property_and_keeps_conflicting_body_visible():
+    blocks = [
+        Block('body','Bram was an orc.',{}),
+        Block('other','Bram was a dragon.',{}),
+        Block('voice','Bram usually spoke in a high-pitched, breathy voice.',{}),
+        Block('line','“Stay by the door,” Bram said.',{}),
+    ]
+    source = Document('Sea trial','text','edition',blocks)
+    known = plan(source,{'full_cast':True})
+    role = next(row['id'] for row in known['full_cast']['roles'] if row['label']=='Bram')
+    cast = plan(source,{'full_cast':{'roles':{role:{'brief':'A low-pitched voice.'}}}})
+    actor = cast['full_cast']['dossiers'][role]['actor_proposal']
+    assert 'embodiment' not in actor
+    assert set(actor['conflicting_voice_properties']['body'])=={'orc','dragon'}
+    assert actor['explicit_voice_properties']['pitch']=={'value':'low','sources':['edition']}
+    assert actor['profile']=={'pitch':'low','texture':'airy resonance'}
+
+
+def test_code_cast_does_not_use_hidden_recurring_voice_description():
+    text = '“Stay by the door,” Mira said in her usual high-pitched voice.'
+    start = text.index(' in her')
+    span = {'kind':'hidden','source_start':start,'source_end':len(text),'source':text[start:]}
+    block = Block('line',text,{'inline_semantics':[span]})
+    source = Document('Sea trial','epub','edition',[block])
+    cast = plan(source,{'full_cast':True})['full_cast']
+    role = next(row['id'] for row in cast['roles'] if row['label']=='Mira')
+    proposal = cast['dossiers'][role]['actor_proposal']
+    assert proposal['method']=='editorial_baseline'
+    assert 'pitch' not in proposal['profile']
+
+
+def test_siren_uses_reviewed_direction_and_retains_an_independent_voice_trait():
+    source = Document('Sea trial','text','edition',[
+        Block('form','Lena was a siren.',{}),
+        Block('dialogue','“Follow the tide,” Lena said.',{}),
+    ])
+    cast = plan(source,{'full_cast':True})['full_cast']
+    role = next(row['id'] for row in cast['roles'] if row['label']=='Lena')
+    original = cast['dossiers'][role]['actor_proposal']
+    assert original['reference_guidance']==3
+    assert original['reference_direction']==(
+        'An enchanting siren speaking softly at close range. A clear, warm vowel tone flows from word '
+        'to word with liquid legato, a gently curling rise and fall, and light airy releases. Let the '
+        'vowels linger like a quiet musical invitation. Speak the complete English words.'
+    )
+    edit = {'full_cast':{'roles':{role:{'brief':'A low-pitched and airy voice. Use a breathy voice.'}}}}
+    actor = plan(source,edit)['full_cast']['dossiers'][role]['actor_proposal']
+    assert 'Use low pitch.' in actor['reference_direction']
+    assert 'Let a light breath colour the resonance' in actor['reference_direction']
+    assert 'liquid legato' in actor['reference_direction']
+    assert 'A clear, warm vowel tone' not in actor['reference_direction']
+
+
+def test_stable_narrator_claim_must_cite_narration_in_its_exact_witness():
+    from audiobook.cast_claims import witness_supports_actor
+
+    text = 'Captain Scar was a woman. “Captain Scar is a ghost,” said the one on the left.'
+    quote_start,quote_end = text.index('“'),text.index('”')+1
+    tag = text.index('said')
+    row = {'source':{'text':text},'mentions':[],
+           'speech':[{'start':quote_start,'end':quote_end,'basis':'explicit_reporting_clause','speaker':'ben'}],
+           'reporting':[{'start':tag,'end':tag+len('said the one')}]}
+    evidence = {'line':row}
+    claim = {'role':'captain','basis':'narrator_assertion','facet':'social_formation','scope':'identity'}
+    quoted = {'evidence':'line','start':quote_start,'end':len(text)}
+    assert not witness_supports_actor(claim,[quoted],evidence)
+    assert witness_supports_actor({**claim,'basis':'third_party_report'},[quoted],evidence)
+    assert not witness_supports_actor({**claim,'basis':'self_report'},[quoted],evidence)
+    plain = {'evidence':'line','start':0,'end':quote_start}
+    assert witness_supports_actor(claim,[plain],evidence)
+
+
+def test_character_claim_scope_checks_antecedents_and_spoken_intentions():
+    from audiobook.cast_claims import complete, proof_scope, review
+    from audiobook.core import key
+
+    labels = {'mira':'Mira','mr':'Mr. Vale','mrs':'Mrs. Vale','bell':'Mrs. Bell'}
+
+    def evidence(text, *, speaker=None, reporting=None):
+        mentions = [{'role':role,'start':text.index(name),'end':text.index(name)+len(name)}
+                    for role,name in labels.items() if name in text]
+        spoken = [{'start':text.index('“'),'end':text.index('”')+1,'speaker':speaker,
+                   'basis':'explicit_reporting_clause' if speaker else 'unverified_dialogue'}] if '“' in text else []
+        row = {'id':'e','source':{'text':text},'mentions':mentions,
+               'speech':spoken,'chapter':'Opening','scene':1}
+        if reporting:
+            start = text.index(reporting)
+            row['reporting' if speaker else 'unresolved_reports'] = [{'start':start,'end':start+len(reporting)}]
+        return row
+
+    def claim(role, statement):
+        return {'id':'c','role':role,'facet':'relationships','basis':'narrator_assertion','stance':'asserted',
+                'statement':statement,'scope':'event','support':['e'],'related_role':None}
+
+    def scope(row, outcome, target, start=0):
+        witness = [{'evidence':'e','start':start,'end':len(row['source']['text'])}]
+        result,proof = proof_scope(target,witness,{'e':row},labels)
+        assert result is outcome
+        return proof
+
+    prose = 'Mrs. Vale looked up as Mira set the bowl down. “All right,” said Vale. She moved it.'
+    ambiguous = evidence(prose,reporting='said Vale.')
+    query = claim('mrs','Mrs. Vale moved the bowl.')
+    scope(ambiguous,False,query,prose.index('She moved'))
+
+    class Review:
+        def decide(self,messages,schema,budget):
+            data = json.loads(messages[1]['content'])
+            assert list(data['evidence']['e1']['lines'].values())==['Mrs. Vale looked up as Mira set the bowl down.']
+            return {'c1':{'verdict':'unsupported','scope':'event','witnesses':[]}},{}
+
+    packet = {'role':'mrs','labels':labels,'source_role_witnesses':True,'claim_scope':True}
+    verdicts,*_ = review(Review,packet,[ambiguous],[query])
+    assert verdicts=={'c':'unsupported'}
+
+    prose = 'Mira stayed at the lighthouse. She replaced the wick.'
+    grounded = evidence(prose)
+    proof = scope(grounded,True,claim('mira','Mira replaced the wick.'),prose.index('She replaced'))
+    assert len(proof)==2
+    assert prose[proof[-1]['start']:proof[-1]['end']].strip()=='Mira stayed at the lighthouse.'
+
+    prose = '“Wait,” Mrs. Vale said to Mrs. Bell. She went to the door.'
+    scope(evidence(prose,speaker='mrs'),False,claim('mrs','Mrs. Vale went to the door.'),prose.index('She went'))
+
+    future = evidence('Mrs. Vale answered, “I will stay to look after the cat.”',speaker='mrs',
+                      reporting='Mrs. Vale answered, ')
+    scope(future,False,claim('mrs','Mrs. Vale stayed to look after the cat.'))
+    scope(future,True,claim('mrs','Mrs. Vale said she would stay to look after the cat.'))
+    scope(future,False,claim('mr','Mrs. Vale said she would stay to look after the cat.'))
+    scope(evidence('Mira asked Mr. Vale, “Will you stay?”',speaker='mira',reporting='Mira asked Mr. Vale, '),
+          True,claim('mr','Mira asked Mr. Vale to stay.'))
+
+    class EarlierVerdict:
+        def decide(self,messages,schema,budget):
+            data = json.loads(messages[1]['content'])
+            assert data['claims']['c1']['statement']=='Mrs. Vale stayed to look after the cat.'
+            return {'c1':{'verdict':'supported','scope':'event','witnesses':['l1']}},{}
+
+    window = key(['e'])[:24]
+    prior = {'evidence':['e'],'claims':[claim('mrs','Mrs. Vale stayed to look after the cat.')],
+             'extraction':{'measured':True},'verdicts':{'c':'supported'}}
+    ledger = {'packets':{'prior':{'role':'mrs','completed':True,'windows':{window:prior}}}}
+    packet = {**packet,'id':'scoped','extraction_packet':'prior','evidence':[future]}
+    complete(EarlierVerdict,packet,ledger,lambda stage=None:None)
+    scoped = ledger['packets']['scoped']['windows'][window]
+    assert scoped['extraction']==prior['extraction'] and scoped['claims']==prior['claims']
+    assert scoped['verdicts']=={'c':'ambiguous'} and prior['verdicts']=={'c':'supported'}
+
+
+def test_compared_character_keeps_her_own_biography():
+    from audiobook.cast_claims import witness_spans, witness_supports_actor
+
+    text = ('Captain Vale reminded me very much of an old teacher, who had captained the cricket team. '
+            'She had never won the title. Captain Vale had trained at sea.')
+    named = [{'role':'captain','start':0,'end':len('Captain Vale')},
+             {'role':'captain','start':text.rindex('Captain Vale'),'end':text.rindex('Captain Vale')+len('Captain Vale')}]
+    row = {'source':{'text':text},'speech':[],'mentions':named}
+    evidence = {'narration':row}
+    relation,continuation,stated = [{'evidence':'narration','start':start,'end':end}
+                                     for start,end in witness_spans(row)]
+    claim = {'role':'captain','basis':'narrator_assertion','facet':'social_formation','scope':'identity'}
+    assert not witness_supports_actor({**claim,'statement':'She captained the cricket team.'},[relation],evidence)
+    assert not witness_supports_actor({**claim,'statement':'She had never won the title.'},[continuation],evidence)
+    assert witness_supports_actor({**claim,'statement':'She reminded the narrator of his old teacher.'},[relation],evidence)
+    assert witness_supports_actor({**claim,'statement':'She had trained at sea.'},[stated],evidence)
+
+
+def test_dossier_review_and_replay_keep_performed_words_out_of_facts():
+    from audiobook.cast_claims import REVISION, accepted, review, witness_spans
+    from audiobook.core import key
+
+    tag = 'Mara read it aloud: '
+    borrowed = '“My name is Ilya.”'
+    narration = 'Mara grew up in Bristol.'
+    text = f'{tag}{borrowed} {narration}'
+    quoted = {'start':len(tag),'end':len(tag)+len(borrowed),'speaker':'mara','basis':'performed_text'}
+    row = {'id':'r1','source':{'text':text},'mentions':[], 'speech':[quoted],
+           'reporting':[{'start':0,'end':len(tag)}],'chapter':'Opening','scene':1}
+    packet = {'id':'p1','role':'mara','labels':{'mara':'Mara'},'evidence':[row],
+              'named_subject_witnesses':True,'source_role_witnesses':True}
+    assert [text[start:end] for start,end in witness_spans(row,source_roles=True)] == [
+        tag.strip(),borrowed,narration]
+    assert next(witness_spans(row)) == (0,len(tag)+len(borrowed))
+
+    def claim(statement, basis):
+        result = {'role':'mara','statement':statement,'basis':basis,'facet':'social_formation',
+                  'scope':'identity','stance':'asserted','support':['r1'],'related_role':None}
+        return {**result,'id':key(result)[:24]}
+
+    false_name = claim('Mara’s name is Ilya.','inference')
+    real_place = claim(narration,'narrator_assertion')
+    claims = [false_name,real_place]
+
+    class Reviewer:
+        def decide(self,messages,schema,max_tokens):
+            state = json.loads(messages[1]['content'])['evidence']['e1']
+            assert list(state['lines'].values()) == [tag.strip(),narration]
+            assert not state['speech'] and borrowed not in messages[1]['content']
+            return ({'c1':{'scope':'identity','verdict':'supported','witnesses':['l1']},
+                     'c2':{'scope':'identity','verdict':'supported','witnesses':['l2']}},None)
+
+    verdicts, scopes, witnesses, _ = review(Reviewer,packet,[row],claims)
+    assert verdicts == {false_name['id']:'ambiguous',real_place['id']:'supported'}
+    ledger = {'revision':REVISION,'packets':{'p1':{'windows':{'first':{
+        'evidence':['r1'],'claims':claims,'validity':scopes,
+        'verdicts':{**verdicts,false_name['id']:'supported'},
+        'witnesses':{**witnesses,false_name['id']:[
+            {'evidence':'r1','start':0,'end':len(tag)+len(borrowed)}]},
+    }}}}}
+    dossier = accepted([packet],ledger)['mara']
+    assert list(dossier['claims']) == [real_place['id']]
+    assert dossier['unresolved'][0]['reason'] == 'ambiguous'
+
+
+def test_reported_register_uses_the_speaker_and_documented_scope():
+    text = [
+        '“Call the guard!” exclaimed the girl, her voice loud and high-pitched enough to wake them.',
+        '“Stay,” said the President in a deep voice.',
+        '“Come back,” Ada said in her usual low-pitched voice.',
+        '“Wait,” Ada said in a high-pitched voice.',
+        '“I will,” Ben said, but Ada answered in a deep voice.',
+        '“Never,” Ben said, his voice was neither deep nor high-pitched.',
+        '“Perhaps in a deep voice,” Ben said.',
+        '“Not I,” Ben said in a deep voice.',
+    ]
+    hidden = text[-1].index(' in a deep voice')
+    blocks = [Block(str(i),value,{} if i!=7 else {'inline_semantics':[
+        {'kind':'hidden','source_start':hidden,'source_end':len(value),'source':value[hidden:]}]})
+              for i,value in enumerate(text)]
+    doc = Document('The gate','text','snapshot',blocks)
+    result = plan(doc,{'full_cast':{}},rule_revision='faithful-62')
+    cast = result['full_cast']
+    ids = {role['label']:role['id'] for role in cast['roles']}
+    fits = cast['voice_allocation']['source_voice_fit']
+    girl,president,ada,ben = (ids[name] for name in ('the girl','the President','Ada','Ben'))
+    assert fits[girl]['profile']=={'register':'high','presentation':'feminine'}
+    assert fits[president]['preferred']['register']=={'value':'low','scope':'reporting_clause'}
+    assert fits[ada]['preferred']['register']=={'value':'low','scope':'recurring_voice_description'}
+    assert fits[president]['profile']['register']==fits[ada]['profile']['register']=='low'
+    assert 'voice_fit_evidence' not in cast['dossiers'][ben]
+    for role in (girl,president,ada):
+        for row in cast['dossiers'][role]['voice_fit_evidence']:
+            anchor = row['source']
+            assert text[int(anchor['block'])][anchor['start']:anchor['end']]==anchor['text']
+    legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-41')
+    assert 'source_voice_fit' not in legacy['full_cast']['voice_allocation']
+    assert result['utterances']==legacy['utterances']
+
+
+def test_source_voice_fit_improves_cast_without_costing_dialogue_separation():
+    from audiobook.cast_allocator import assign
+
+    def dossier(neighbors, pitch=None):
+        return {'nearby_roles':[{'role':role,'nearby_dialogue_count':count} for role,count in neighbors.items()],
+                'voice_fit_evidence':[{'dimension':'register','value':pitch,'scope':'reporting_clause'}]
+                if pitch else []}
+
+    cards = {'a':{'register':'low'},'b':{'register':'high'},'c':{'register':'middle'}}
+    stats = {'first':dossier({'second':10},'high'), 'second':dossier({'first':10})}
+    roles = {role:{} for role in stats}
+    fit = assign(roles,stats,['a','b'],'narrator',profiles=cards)
+    assert roles=={'first':{'voice':'b'},'second':{'voice':'a'}}
+    assert not fit['shared_neighbor_voices']
+    roles = {'first':{},'second':{'voice':'b'},'third':{'voice':'a'}}
+    stats = {**stats,'third':dossier({})}
+    fit = assign(roles,stats,['a','b'],'narrator',profiles=cards)
+    assert roles['first']['voice']=='a' and roles['second']['voice']=='b'
+    assert not fit['shared_neighbor_voices']
+    assert fit['pinned']==['second','third']
+    fit = assign({'first':{},'second':{}},stats,['c'],'narrator',profiles=cards)
+    assert fit['source_voice_fit']['first']['palette_voice']=='c'
+
+
+@pytest.mark.parametrize('constraint',['none','intervening_dialogue','pin','source_pitch'])
+def test_exact_fit_can_reuse_a_preset_without_disturbing_other_roles(constraint):
+    from audiobook.cast_allocator import assign
+
+    cards = {'fit':{'presentation':'feminine','register':'high'},
+             'plain':{'register':'low'}}
+    roles = {'first':{'label':'The matron'},'second':{'label':'Mara'}}
+    dossiers = {'first':{'spoken_words':40,'voice_fit_evidence':[
+                    {'dimension':'presentation','value':'feminine','scope':'named_narration'}]},
+                'second':{'spoken_words':20}}
+    if constraint=='intervening_dialogue':
+        dossiers['second']['voice_proximity'] = ['first']
+    if constraint=='pin':
+        roles['first']['voice'] = 'fit'
+    if constraint=='source_pitch':
+        dossiers['second']['voice_fit_evidence'] = [
+            {'dimension':'register','value':'low','scope':'named_narration'}]
+    pre = {role:row.copy() for role,row in roles.items()}
+    old = assign(pre,dossiers,list(cards),'narrator',profiles=cards,use_name_usage=True)
+    assert pre['second']['voice']=='plain' and 'fit_reuse' not in old
+    new = assign(roles,dossiers,list(cards),'narrator',profiles=cards,use_name_usage=True,reuse_fitting=True)
+    assert roles['first']['voice']=='fit'
+    assert roles['second']['voice']==('fit' if constraint=='none' else 'plain')
+    assert not new['shared_neighbor_voices']
+    assert ('fit_reuse' in new)==(constraint=='none')
+
+
+def test_palette_proximity_preserves_intervening_speakers_and_skips_title_names(tmp_path):
+    source = tmp_path/'round table.txt'
+    source.write_text('“There,” Ada said.\n\n“Good,” said Ben.\n\n“Stay,” said Lady Mellanby.')
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-60')['full_cast']
+    new = plan(doc,{'full_cast':{}},rule_revision='faithful-62')['full_cast']
+    ids = {row['label']:row['id'] for row in new['roles']}
+    lady = ids['Lady Mellanby']
+    assert lady in old['voice_allocation']['name_voice_fit']
+    assert lady not in new['voice_allocation']['name_voice_fit']
+    ada = ids['Ada']
+    assert new['dossiers'][ada]['nearby_roles']==old['dossiers'][ada]['nearby_roles']
+    assert [row['role'] for row in new['dossiers'][ada]['nearby_roles']]==[ids['Ben']]
+    assert new['dossiers'][ada]['voice_proximity']==[lady]
+
+
+def test_plain_text_italics_keep_words_and_attribution_together(tmp_path):
+    source = tmp_path/'roulette.txt'
+    quoted = '“How _did_ you do it, Madame?” Martha exclaimed ecstatically.'
+    source.write_text(quoted+'\n\n“Look _here,_ on the left,” warned Ruth.')
+    doc = inspect_source(source)
+    legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-61')
+    cast = plan(doc,{'full_cast':{}})
+    solo = plan(doc)
+    assert legacy['utterances'][0]['text']=='“How _did_ you do it, Madame?”'
+    assert [(u['text'],u['cast']['label']) for u in cast['utterances']]==[
+        ('“How did you do it, Madame?”','Martha'),('Martha exclaimed ecstatically.','Narrator'),
+        ('“Look here, on the left,”','Ruth'),('warned Ruth.','Narrator')]
+    assert ' '.join(u['text'] for u in cast['utterances'])==' '.join(u['text'] for u in solo['utterances'])
+    assert [doc.blocks[0].source,cast['decisions'][0]['source']]==[quoted,quoted]
+    assert cast['full_cast']['quotation_fragments'][0]['parts']==legacy['full_cast']['quotation_fragments'][0]['parts']
+
+
+@pytest.mark.parametrize('extension',['txt','md'])
+def test_postposed_report_recovers_the_rest_of_the_same_speakers_turn(tmp_path,extension):
+    from audiobook.cast_evidence import scan
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/f'the prize.{extension}'
+    source.write_text('“How did you do it, Madame?” Martha exclaimed ecstatically. “Eight thousand roubles!”')
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-63')['full_cast']
+    assert old['quotation_fragments'][1]['speaker'] is None
+    result = plan(doc,{'full_cast':{}})
+    first,second = result['full_cast']['quotation_fragments']
+    assert first['speaker']==second['speaker'] and first['speaker'] is not None
+    assert first['turn']==second['turn'] and first['id']!=second['id']
+    assert first['parts']==old['quotation_fragments'][0]['parts']
+    assert second['parts']==old['quotation_fragments'][1]['parts']
+    assert [unit['cast']['label'] for unit in result['utterances']]==['Martha','Narrator','Martha']
+    analysis=Analysis(doc,{},identity_revision=14)
+    index,_=scan(analysis,verify_ownership=True,verify_reporting=True)
+    assert any(mark['speaker']==second['speaker']
+               and row['source']['text'][mark['start']:mark['end']]=='“Eight thousand roubles!”'
+               for row,_ in index[second['speaker']].values() for mark in row['speech'])
+
+
+@pytest.mark.parametrize('ending',[
+    '\n\n“Eight thousand roubles!”',
+    ' “Eight thousand roubles!” replied Jon.',
+    ' “Eight thousand roubles!” Someone outside knocked on the door.',
+    ' ‘Eight thousand roubles!’',
+])
+def test_report_continuation_preserves_existing_and_independent_quotes(tmp_path,ending):
+    source = tmp_path/'the prize.txt'
+    source.write_text('“How did you do it, Madame?” Martha exclaimed ecstatically.'+ending)
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-63')['full_cast']['quotation_fragments']
+    new = plan(doc,{'full_cast':{}})['full_cast']['quotation_fragments']
+    assert [(q['parts'],q['speaker']) for q in new]==[(q['parts'],q['speaker']) for q in old]
+
+
+@pytest.mark.parametrize('manner',['still more\r\ndisagreeably','less sharply','even more quietly'])
+def test_comparative_reporting_manner_keeps_the_source_turn(tmp_path,manner):
+    source = tmp_path/'story.txt'
+    source.write_bytes(('“Don’t you remember yesterday?” said the Sand-fairy, '+manner+
+                        '. “You asked me to let you have your wishes.”').encode())
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-108')['full_cast']['quotation_fragments']
+    result = plan(doc,{'full_cast':{}})
+    first,second = result['full_cast']['quotation_fragments']
+    assert old[1]['speaker'] is None
+    assert first['speaker']==second['speaker'] and first['speaker'] is not None
+    assert first['turn']==second['turn']
+    assert [row['parts'] for row in (first,second)]==[row['parts'] for row in old]
+    assert [unit['cast']['label'] for unit in result['utterances']]==['the Sand-fairy','Narrator','the Sand-fairy']
+    assert ' '.join(manner.split()) in result['utterances'][1]['text']
+
+
+@pytest.mark.parametrize('second',[
+    '\n\n“Let me think about it.”',
+    ' “Let me think about it,” said Robert.',
+])
+def test_comparative_manner_cannot_take_an_independent_reply(tmp_path,second):
+    source = tmp_path/'story.txt'
+    source.write_text('“Don’t you remember yesterday?” said the Sand-fairy, much less sharply.'+second)
+    doc = inspect_source(source)
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-108')
+    after = plan(doc,{'full_cast':{}})
+    select = lambda result: [(q['parts'],q['speaker']) for q in result['full_cast']['quotation_fragments']]
+    assert select(after)==select(before)
+
+
+@pytest.mark.parametrize(('x','y','wrap'),[(40,701,True),(65,701,False),(40,685,False)])
+def test_comparative_reporting_manner_uses_native_pdf_line_geometry(tmp_path,x,y,wrap):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'an earlier wish.pdf'
+    pdf = Canvas(str(path),pagesize=(612,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(40,720,'“Don’t you remember yesterday?” said the Sand-fairy, still more')
+    pdf.drawString(x,y,'disagreeably. “You asked me to let you have your wishes')
+    pdf.drawString(x,y-19,'wherever you happened to be.”')
+    pdf.save()
+    doc = inspect_source(path)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-109')['full_cast']['quotation_fragments']
+    result = plan(doc,{'full_cast':{}})
+    first,second = result['full_cast']['quotation_fragments']
+    assert old[1]['speaker'] is None
+    assert [row['parts'] for row in (first,second)]==[row['parts'] for row in old]
+    assert second['speaker']==(first['speaker'] if wrap else None)
+    if wrap:
+        assert first['turn']==second['turn']
+        _,report,_ = result['utterances']
+        assert report['cast']['speaker']=='narrator'
+        assert report['cast']['kind']=='reporting_clause'
+        assert report['text']=='said the Sand-fairy, still more disagreeably.'
+
+
+def test_plain_text_italics_preserve_literal_context_and_technical_words(tmp_path):
+    source = tmp_path/'manual.txt'
+    source.write_text('Read the variable _current_ and run `print(_mode_)` next.\n\n'
+                      'Send files to /tmp/_part_ or read _main_.txt.\n\n'
+                      '“Try _the window_,” said Ada.')
+    doc = inspect_source(source)
+    expected = plan(doc,rule_revision='faithful-61')['utterances']
+    default = plan(doc)['utterances']
+    assert [u['text'] for u in default[:-1]]==[u['text'] for u in expected[:-1]]
+    assert 'the window' in default[-1]['text'] and '_the window_' not in default[-1]['text']
+    technical = plan(doc,{'mode':'procedure'})['utterances']
+    old_technical = plan(doc,{'mode':'procedure'},rule_revision='faithful-61')['utterances']
+    assert [u['text'] for u in technical]==[u['text'] for u in old_technical]
+
+
+def test_plain_text_emphasis_keeps_contextual_reading_across_soft_wrap(tmp_path):
+    source = tmp_path/'the train.txt'
+    quoted = ('“I must leave by the 9:30\ntrain. I have not yet squandered _everything_. '
+              'I can still go home,” said Martha.')
+    source.write_text(quoted)
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-61')
+    cast = plan(doc,{'full_cast':{}})
+    assert 'nine thirty train' in old['decisions'][0]['spoken']
+    assert cast['decisions'][0]['spoken']==old['decisions'][0]['spoken'].replace('_everything_','everything')
+    assert cast['decisions'][0]['source']==quoted
+    prior, = old['decisions'][0]['context_events']
+    current, = cast['decisions'][0]['context_events']
+
+    def context_reading(event):
+        # Candidate IDs include the exact contextual reader fingerprint.
+        selected = next(i for i,row in enumerate(event['candidates']) if row['id']==event['selected'])
+        return {**event,'selected':selected,'candidates':[
+            {k:v for k,v in row.items() if k!='id'} for row in event['candidates']]}
+
+    assert context_reading(current)==context_reading(prior)
+    assert 'source_numbering' not in cast['decisions'][0]
+
+
+def test_sparse_name_hint_changes_the_voice_and_preserves_saved_plans(tmp_path):
+    source = tmp_path/'station.txt'
+    source.write_text('“Keep your head down,” Mara said.\n\n“Wait here,” Mara said.')
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-58')
+    fresh = plan(doc,{'full_cast':{}},rule_revision='faithful-62')
+    mara = next(role for role in fresh['full_cast']['roles'] if role['label']=='Mara')
+    assert old['full_cast']['roles'][0]['voice']=='cast:andrew-ryan'
+    assert 'name_voice_fit' not in old['full_cast']['voice_allocation']
+    assert [u['text'] for u in fresh['utterances']]==[u['text'] for u in old['utterances']]
+    hint = fresh['full_cast']['voice_allocation']['name_voice_fit'][mara['id']]
+    assert hint['preferred']=={'value':'feminine','scope':'name_usage','name':'Mara',
+                               'observed_counts':[[6596,6596],[13513,13529]]}
+    assert hint['profile']['presentation']=='feminine'
+    assert mara['voice']==hint['palette_voice']
+    recipe = {'roles':{mara['id']:{'label':'Mara','voice':'cast:andrew-ryan'}}}
+    pinned = plan(doc,{'full_cast':recipe})['full_cast']
+    assert pinned['roles'][0]['voice']=='cast:andrew-ryan'
+    assert 'name_voice_fit' not in pinned['voice_allocation']
+
+
+def test_new_cast_uses_original_proposals_and_requires_named_role_pins(tmp_path):
+    source = tmp_path/'station.txt'
+    source.write_text('Mara was a tall woman.\n\n“Keep your head down,” Mara said.\n\n“Now,” Jon said.')
+    doc = inspect_source(source)
+    config = {'palette':['cast:peggy-hill']}
+    cast = plan(doc,{'full_cast':config})['full_cast']
+    roles = {role['label']:role for role in cast['roles']}
+    assert {roles[name]['voice'] for name in ('Mara','Jon')}=={'narrator'}
+    mara=roles['Mara']['id']
+    assert cast['dossiers'][mara]['actor_proposal']['profile']['placement']=='feminine'
+    assert cast['voice_allocation']['palette']==['narrator']
+    config['roles']={mara:'cast:peggy-hill'}
+    pinned = plan(doc,{'full_cast':config})['full_cast']
+    assert next(role['voice'] for role in pinned['roles'] if role['id']==mara)=='cast:peggy-hill'
+
+
+@pytest.mark.parametrize('quote',[
+    '“Turn back turn back turn back turn back!”',
+    '"Turn back turn back turn back turn back. . . ."',
+    '“Turn back turn back turn back TURN BACK—tread softly tread softly tread softly tread softly,”',
+])
+def test_repeated_quotation_preserves_its_words_and_owner(tmp_path,quote):
+    from audiobook.planner import split
+    from audiobook.speech_compare import comparison_tokens
+
+    line = quote+' said Mara.'
+    assert ' '.join(split(line))==line
+    source = tmp_path/'station.txt'
+    source.write_text(line)
+    doc = inspect_source(source)
+    reading = plan(doc,{'full_cast':{}})
+    units = reading['utterances']
+    assert units[-1]['text']=='said Mara.' and units[-1]['cast']['label']=='Narrator'
+    assert comparison_tokens(' '.join(u['text'] for u in units[:-1]))==comparison_tokens(quote)
+    assert all(u['cast']['label']=='Mara' for u in units[:-1])
+    assert len({u['cast']['occurrence'] for u in units})==len(units)
+    if '. . . ' in quote:
+        assert units[-2]['authored_pause_samples']==12000
+
+
+@pytest.mark.parametrize(('speaker','description','expected'),[
+    ('Mara','Mara was a man.',('masculine','named_narration')),
+    ('Casey','Casey opened her eyes.',('feminine','possessive_action')),
+    ('Casey','Casey took her arm.',None),
+    ('Casey','“Casey opened her eyes,” said Jordan.',None),
+    ('Meryl','',None),
+    ('Andrea','',None),
+    ('Jordan','',None),
+])
+def test_ambiguous_names_and_locally_owned_pronouns(speaker,description,expected):
+    lines = [description,f'“Keep your head down,” {speaker} said.',f'“Wait here,” {speaker} said.']
+    doc = Document('Station','text','edition',[
+        Block(str(i),line,{}) for i,line in enumerate(lines) if line])
+    result = plan(doc,{'full_cast':{}},rule_revision='faithful-62')['full_cast']
+    role = next(role['id'] for role in result['roles'] if role['label']==speaker)
+    allocation = result['voice_allocation']
+    assert role not in allocation.get('name_voice_fit',{})
+    if expected:
+        presentation = allocation['source_voice_fit'][role]['preferred']['presentation']
+        assert (presentation['value'],presentation['scope'])==expected
+    else:
+        assert role not in allocation.get('source_voice_fit',{})
+
+
+def test_automatic_voice_profile_tracks_the_exact_packaged_reference(tmp_path,monkeypatch):
+    from audiobook import cast
+
+    actor = 'peggy-hill'
+    directory = tmp_path/actor
+    directory.mkdir()
+    (directory/'reference.wav').touch()
+    (directory/'voice.json').write_text(json.dumps({'reference_sha256':'replaced'}))
+    monkeypatch.setattr(cast,'ASSETS',tmp_path)
+    assert cast.palette_profiles(['cast:'+actor,'private-voice'])=={}
+
+
+def test_dossier_cli_uses_saved_complete_cast_and_links_only_selected_audio(tmp_path,capsys):
+    source,_ = authored_document(tmp_path)
+    store = Store(tmp_path/'state')
+    jid = create(store,source,voice='cast:james-burke',
+                 policy={'full_cast':{},'chapters':[2]})['job']
+    original = store.get(jid)
+    args = ['--home',str(store.root),'cast','dossier',jid,'--role','mara reed']
+    assert main([*args,'--json'])==0
+    dossier = json.loads(capsys.readouterr().out)
+    assert dossier['scope']=='whole_book'
+    role, = dossier['roles']
+    assert role['owned_source_turns']==2
+    assert {chapter['chapter'] for chapter in role['chapters']}=={'The pier','The crossing'}
+    assert any(example['chapter']=='The pier' and 'preview' not in example for example in role['examples'])
+    heard = next(example for example in role['examples'] if example['chapter']=='The crossing')
+    assert 'preview' in heard and 'preview '+jid in heard['preview']
+    assert main(args)==0 and 'Suggested brief' in capsys.readouterr().out
+    assert store.get(jid)==original
+    # An older saved selection has no whole-book record of authored requests.
+    del original['plan']['full_cast']['dossiers']
+    store.save(original)
+    assert main([*args,'--json'])==0
+    restored = json.loads(capsys.readouterr().out)
+    assert restored['scope']=='saved_selection'
+    assert restored['roles'][0]['owned_source_turns']==1
+
+
+def test_small_palette_keeps_adjacent_roles_distinct_and_honors_pins():
+    from itertools import product
+    from audiobook.cast_allocator import assign
+
+    graph = {'a':{'c':6},'b':{'c':3},'c':{'a':6,'b':3},'d':{}}
+    dossiers = {role:{'nearby_roles':[
+        {'role':other,'nearby_dialogue_count':count} for other,count in neighbors.items()]}
+        for role,neighbors in graph.items()}
+    roles = {role:({'voice':'red'} if role=='a' else {}) for role in graph}
+    options = ['blue','red']
+    report = assign(roles,dossiers,options,'narrator')
+    assert report['pinned']==['a'] and report['shared_neighbor_voices']==[]
+    assert (roles['a']['voice'],roles['b']['voice'],roles['c']['voice'])==('red','red','blue')
+    minimum = min(sum(count for role,neighbors in graph.items() for other,count in neighbors.items()
+                      if role<other and proposal[role]==proposal[other])
+                  for proposal in ({'a':'red',**dict(zip('bcd',choices,strict=True))}
+                                   for choices in product(options,repeat=3)))
+    assert minimum==sum(row['nearby_dialogue_count'] for row in report['shared_neighbor_voices'])
+    reversed_roles = {role:({'voice':'red'} if role=='a' else {}) for role in reversed(graph)}
+    assert assign(reversed_roles,dossiers,list(reversed(options)),'narrator')==report
+    assert reversed_roles==roles
+
+
+def test_cast_binding_reports_distinct_saved_names_with_same_conditioning(tmp_path):
+    from audiobook.core import writejson
+
+    source = tmp_path/'scene.txt'
+    source.write_text('“Stay,” Ada said.\n\n“Why?” Ben asked.')
+    store = Store(tmp_path/'state')
+    shared = {'origin':'clone','transcript':'Same local reference.',
+              'reference_sha256':digest(b'shared test reference')}
+    for name in ('first','second'):
+        directory = store.root/'voices'/name
+        directory.mkdir()
+        writejson(directory/'voice.json',{**shared,'name':name})
+    recipe = {'palette':['first','second','cast:peggy-hill']}
+    planned = plan(inspect_source(source),{'full_cast':recipe})
+    roles = {role['label']:role['id'] for role in planned['full_cast']['roles']}
+    automatic = store.get(create(store,source,voice='cast:james-burke',policy={'full_cast':recipe})['job'])
+    assert set(automatic['cast_voice_selections'].values())=={'narrator'}
+    assert all(automatic['cast_voices'][roles[name]]==automatic['voice'] for name in ('Ada','Ben'))
+    recipe['roles'] = {roles['Ada']:'first',roles['Ben']:'second'}
+    pinned = plan(inspect_source(source),{'full_cast':recipe})
+    assert pinned['full_cast']['voice_allocation']['shared_neighbor_voices']==[]
+    job = store.get(create(store,source,voice='cast:james-burke',policy={'full_cast':recipe})['job'])
+    recorded = job['plan']['full_cast']['voice_allocation']
+    assert recorded['collision_basis']=='pinned_conditioning'
+    clash, = recorded['shared_neighbor_voices']
+    assert set(clash['voices'])=={'first','second'} and clash['nearby_dialogue_count']==1
+    solo_palette = plan(inspect_source(source),{'full_cast':{'palette':[]}})['full_cast']
+    assert {role['voice'] for role in solo_palette['roles'] if role['id']!='narrator'}=={'narrator'}
+
+
+def test_manual_repeated_spans_and_completed_abbreviation_reading():
+    block = Block('reply','Dr. Ada said yes. Dr. Ada said yes.', {'format':'text'})
+    doc = Document('Repeated replies','text','snapshot', [block])
+    boundary = len('Dr. Ada said yes.')
+    config = {'roles':{'first':'cast:cave-johnson','second':'cast:hal-9000'}, 'spans':[
+        {'block':block.id,'start':0,'end':boundary,'speaker':'first','reason':'Verified first speaker.',
+         'expected_source_sha256':digest(block.source[:boundary].encode())},
+        {'block':block.id,'start':boundary+1,'end':len(block.source),'speaker':'second','reason':'Verified second speaker.',
+         'expected_source_sha256':digest(block.source[boundary+1:].encode())}]}
+    result = plan(doc, {'full_cast':config})
+    assert [(u['text'],u['cast']['speaker']) for u in result['utterances']] == [
+        ('Doctor Ada said yes.','first'), ('Doctor Ada said yes.','second')]
+    assert len({u['cast']['occurrence'] for u in result['utterances']}) == 2
+
+
+def test_manual_source_digest_and_overlaps_are_validated():
+    block = Block('line','Yes. Yes.', {})
+    doc = Document('Replies','text','snapshot',[block])
+    span = {'block':'line','start':0,'end':4,'speaker':'ada','reason':'Source review.',
+            'expected_source_sha256':digest(b'Yes.')}
+    config = {'roles':{'ada':'cast:hal-9000'}, 'spans':[span]}
+    with pytest.raises(Error, match='exact cast text'):
+        plan(doc, {'full_cast':{**config,'spans':[{**span,'expected_source_sha256':'wrong'}]}})
+    with pytest.raises(Error, match='overlap'):
+        plan(doc, {'full_cast':{**config,'spans':[span,span]}})
+    with pytest.raises(Error, match='different source'):
+        plan(doc, {'full_cast':{**config,'source_sha256':'another-edition'}})
+
+
+def test_boundary_inside_replacement_is_unresolved():
+    assert SpanProjection('57','fifty-seven').span(0,2) == (0,11)
+    assert SpanProjection('57','fifty-seven').span(1,2) is None
+    text = 'Yes. Yes.'
+    assert SpanProjection(text,text).span(5,9) == (5,9)
+
+
+def test_cli_dry_plan_works_without_models(tmp_path,capsys):
+    source, _ = authored_document(tmp_path)
+    assert main(['--home',str(tmp_path/'empty-state'),'plan',str(source),'--full-cast']) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['full_cast']['roles'] and result['schema_version'] == 2
+
+
+def test_tei_inline_speech_keeps_nested_notes_and_stage_ownership(tmp_path):
+    path = tmp_path/'notes.tei'
+    path.write_text('''<TEI xmlns="http://www.tei-c.org/ns/1.0"><teiHeader><profileDesc>
+      <particDesc><person xml:id="ada"><persName>Ada</persName></person></particDesc>
+      </profileDesc></teiHeader><text><body>
+      <sp who="#ada"><p>Stay here.</p><stage>A door opens.</stage><p>Wait.</p></sp>
+      <p><said who="#ada">The <emph>old</emph> bell<note>The harbor bell.</note> rang.</said></p>
+      </body></text></TEI>''')
+    doc = inspect_source(path)
+    result = plan(doc, {'full_cast':{}})
+    words = ' '.join(u['text'] for u in result['utterances'])
+    assert 'The harbor bell.' in words
+    assert next(u for u in result['utterances'] if u['text']=='A door opens.')['cast']['speaker']=='narrator'
+    assert next(u for u in result['utterances'] if 'The harbor bell.' in u['text'])['cast']['speaker']=='narrator'
+
+
+def test_tei_citations_retain_the_performer_and_each_quotation_origin(tmp_path):
+    from audiobook.cast_evidence import scan
+    from audiobook.full_cast import Analysis
+
+    path = tmp_path/'letter.tei'
+    path.write_text('''<TEI xmlns="http://www.tei-c.org/ns/1.0"><teiHeader><profileDesc><particDesc>
+      <person xml:id="mara"><persName>Mara</persName></person>
+      </particDesc></profileDesc></teiHeader><text><body><sp who="#mara">
+      <p>I trained in Bristol.</p>
+      <quote source="#letter"><p>I lived in Lublin.</p></quote>
+      <p>Here is the last line: <quote source="#letter">I lived among the hunters.</quote> That is all.</p>
+      </sp></body></text></TEI>''',encoding='utf-8')
+    doc = inspect_source(path)
+    cast = plan(doc,{'full_cast':{}})
+    assert [u['cast']['label'] for u in cast['utterances']] == ['Mara']*len(cast['utterances'])
+    _, rows = scan(Analysis(doc,{}),True,exact_named_subjects=True,authored_quotations=True)
+    markings = {row['source']['text'][mark['start']:mark['end']].strip():mark['basis']
+                for row in rows for mark in row['speech']}
+    assert markings == {'I trained in Bristol.':'tei_speech','I lived in Lublin.':'performed_text',
+        'Here is the last line:':'tei_speech','I lived among the hunters.':'performed_text',
+        'That is all.':'tei_speech'}
+    sources = [item for row in rows for item in row.get('quotation_sources',[])]
+    assert all(s['pointers']==['#letter'] for s in sources)
+    assert len({s['xml_path'] for s in sources})==2
+
+
+def test_hidden_repeated_reply_cannot_supply_a_visible_speaker():
+    raw = 'Yes. Yes.'
+    block = Block('line',raw,{'inline_semantics':[
+        {'kind':'hidden','source_start':0,'source_end':4,'source':'Yes.'},
+        {'kind':'speech_owner','source_start':0,'source_end':4,'source':'Yes.','speaker':'ada'},
+        {'kind':'speech_owner','source_start':5,'source_end':9,'source':'Yes.','speaker':'mara'}]})
+    document = Document('Hidden duplicate','text','snapshot',[block])
+    result = plan(document,{'full_cast':{'roles':{'ada':'cast:hal-9000','mara':'cast:cave-johnson'}}})
+    assert [(u['text'],u['cast']['speaker']) for u in result['utterances']] == [('Yes.','mara')]
+    assert not result['full_cast']['fallbacks']
+
+
+def test_voice_routing_and_cache_use_effective_conditioning():
+    def voice(name, fingerprint):
+        return {'name':name,'reference':name+'.wav','reference_sha256':fingerprint,'transcript':'A reference line.'}
+    narrator, ada, mara = voice('Narrator','nar'),voice('Ada','ada'),voice('Mara','mara')
+    job = {'voice':narrator,'backend':{'fixture':True},'cast_voices':{'ada':ada,'mara':mara}}
+    units = [{'id':f'u{index}','text':'Yes.','language':'en','cast':{'speaker':speaker}}
+             for index,speaker in enumerate(('narrator','ada','mara'))]
+    keys = [clip_key(u,job) for u in units]
+    assert len(set(keys))==3
+    calls = []
+    class Spy:
+        def speech(self,text,voice,**options):
+            calls.append((text,voice['reference_sha256']))
+            return b'pcm',{}
+    takes = list(generate_takes(Spy(),job,list(zip(units,keys)),parallel=2))
+    assert len(takes)==3 and sorted(calls)==[('Yes.','ada'),('Yes.','mara'),('Yes.','nar')]
+    job['cast_voices']['mara']={**ada,'name':'Another saved alias','reference':'another-path.wav'}
+    assert clip_key(units[1],job)==clip_key(units[2],job)
+    with pytest.raises(Error,match='no voice'):
+        effective_voice({**job,'cast_voices':{}},units[1])
+
+
+def test_saved_cast_repairs_only_change_affected_effective_requests(tmp_path):
+    source, _ = authored_document(tmp_path)
+    store = Store(tmp_path/'state')
+    created = create(store,source,voice='cast:james-burke',policy={'full_cast':{}})
+    job = store.get(created['job'])
+    assert job['cast_voices']
+    before = {u['id']:clip_key(u,job) for u in job['plan']['utterances']}
+    mara = next(role for role in job['plan']['full_cast']['roles'] if role['label']=='Mara Reed')
+    repair(store,job['id'],cast_policy={'roles':{mara['id']:{'label':'Mara, relabeled','voice':mara['voice']}}},expect_revision=1)
+    relabeled = store.get(job['id'])
+    assert before=={u['id']:clip_key(u,relabeled) for u in relabeled['plan']['utterances']}
+    repair(store,job['id'],cast_policy={'roles':{mara['id']:'cast:cave-johnson'}},expect_revision=2)
+    recast = store.get(job['id'])
+    changed = {u['id'] for u in recast['plan']['utterances'] if clip_key(u,recast)!=before[u['id']]}
+    expected = {u['id'] for u in job['plan']['utterances'] if u['cast']['speaker']==mara['id']}
+    assert changed==expected and changed
+    with pytest.raises(Error):
+        repair(store,job['id'],cast_policy={},expect_revision=1)
+
+
+def test_cast_render_recovers_checked_takes_and_publishes_actor_timeline(tmp_path,monkeypatch):
+    import numpy as np
+
+    from audiobook import jobs
+    from audiobook.backend import validate_pcm
+    from audiobook.core import RATE, loadjson
+
+    source, _ = authored_document(tmp_path)
+    state = tmp_path/'state'
+    store = Store(state)
+    output = tmp_path/'books'
+    output.mkdir()
+    created = create(store,source,voice='cast:james-burke',output=output,policy={'full_cast':{}})
+    job = store.get(created['job'])
+    job['backend']={'fixture':'transport and packaging only'}
+    job['audio_gate']=False
+    job['plan']['full_cast']['evidence_retrieval']={'chapters':{'private-scope':{}}}
+    store.save(job)
+    audio=(np.sin(np.arange(RATE)*2*np.pi*220/RATE)*10000).astype('<i2').tobytes()
+    calls=[]
+    class Spy:
+        def __init__(self,*args):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self,*args):
+            pass
+        def speech(self,text,voice,**options):
+            calls.append((text,voice['reference_sha256']))
+            return audio,validate_pcm(audio)[1]
+    monkeypatch.setattr(jobs,'Engine',Spy)
+    expected={(u['text'],effective_voice(job,u)['reference_sha256']) for u in job['plan']['utterances']}
+    for _ in range(len(job['plan']['utterances'])+1):
+        result=jobs.render(store,job['id'],max_new_takes=1)
+        if result['status']=='ready':
+            break
+        assert result['status']=='paused'
+        store.db.close()
+        store=Store(state)
+    assert result['status']=='ready'
+    assert set(calls)==expected and len(calls)==len(expected)
+    companion=loadjson(Path(result['output'])/'companion.json')
+    assert companion['full_cast']['source_sha256']==job['document']['source_sha256']
+    assert 'dossiers' in job['plan']['full_cast'] and 'dossiers' not in companion['full_cast']
+    assert 'evidence_retrieval' not in companion['full_cast']
+    for unit,row in zip(job['plan']['utterances'],companion['segments'],strict=True):
+        assert row['cast']['speaker']==unit['cast']['speaker']
+        assert row['voice']['name']==effective_voice(job,unit)['name']
+
+
+def test_split_quote_keeps_expression_with_its_actor_and_respects_plain_mode(tmp_path):
+    _, document = authored_document(tmp_path)
+    directed = plan(document,{'full_cast':{}})
+    quotes=[u for u in directed['utterances'] if u['cast'].get('delivery')=='whisper']
+    assert len(quotes)==2
+    assert all(u['cast']['label']=='Mara Reed' and u['performance_candidate']['recipe']=='whisper' for u in quotes)
+    narrator=next(u for u in directed['utterances'] if u['text']=='Mara whispered,')
+    assert 'performance_candidate' not in narrator
+    plain=plan(document,{'full_cast':{},'performance':'off'})
+    assert all('performance_candidate' not in u for u in plain['utterances'])
+
+
+def test_cast_padding_repair_preserves_samples_and_updates_the_timeline(tmp_path):
+    import numpy as np
+
+    from audiobook import mastering_continuity as continuity
+    from audiobook.core import RATE
+    from audiobook.jobs import timeline
+
+    speech=(np.sin(np.arange(RATE//2)*2*np.pi*220/RATE)*10000).astype('<i2')
+    padding=np.zeros(RATE,dtype='<i2')
+    padding[-1]=25  # A tiny decoder residue must not preserve a second of padding.
+    first=np.concatenate((speech,padding))
+    paths=[tmp_path/'first.pcm',tmp_path/'next.pcm']
+    paths[0].write_bytes(first.tobytes())
+    paths[1].write_bytes(speech.tobytes())
+    units=[{'id':'first','text':'Yes.','sources':['one'],'chapter':'Scene','pause_samples':8400},
+           {'id':'next','text':'The bell rang.','sources':['two'],'chapter':'Scene','pause_samples':8400}]
+    receipts=[{'sha256':'first','samples':len(first)},{'sha256':'next','samples':len(speech)}]
+    observations={r['sha256']:continuity.observe_cast_edges(p,r['samples']) for p,r in zip(paths,receipts)}
+    levels=[{'voice_identity':'actor'},{'voice_identity':'narrator'}]
+    edits=continuity.cast_boundaries(units,receipts,levels,observations)
+    assert edits['first']['trim_trailing_samples']>=RATE*3//4
+    assert edits['first']['pause_samples']<8400
+    source=[(p,u['pause_samples']) for p,u in zip(paths,units)]
+    actual=np.frombuffer(b''.join(continuity.render(source,units,edits)),dtype='<f4')
+    assert np.array_equal(actual[:len(speech)],speech.astype('<f4')/32768)
+    rows,chapters,total=timeline(units,receipts,edits)
+    assert len(actual)==total==chapters[-1]['end_sample']
+    assert rows[0]['take_samples']==len(first)
+    assert rows[1]['start_sample']==rows[0]['end_sample']+rows[0]['pause_samples']
+
+
+def test_quiet_acted_ending_and_chapter_break_are_protected(tmp_path):
+    import numpy as np
+
+    from audiobook import mastering_continuity as continuity
+    from audiobook.core import RATE
+
+    speech=np.full(RATE//2,5000,dtype='<i2')
+    quiet=(np.sin(np.arange(RATE)*2*np.pi*200/RATE)*16).astype('<i2')
+    data=np.concatenate((speech,quiet))
+    path=tmp_path/'quiet-ending.pcm'
+    path.write_bytes(data.tobytes())
+    observation=continuity.observe_cast_edges(path,len(data))
+    assert observation['trailing']>=RATE
+    units=[{'id':'whisper','text':'Keep close.','chapter':'One','pause_samples':36000,
+            'performance_candidate':{'recipe':'whisper'}},
+           {'id':'next','text':'Next chapter.','chapter':'Two','pause_samples':8400}]
+    receipts=[{'sha256':'quiet','samples':len(data)}]*2
+    edits=continuity.cast_boundaries(units,receipts,[{'voice_identity':'a'},{'voice_identity':'b'}],{'quiet':observation})
+    assert 'whisper' not in edits
+    with pytest.raises(Error,match='audio bounds'):
+        continuity.sample_bounds(100,{'trim_trailing_samples':100})
+
+
+def test_recognizer_surname_spelling_does_not_hide_changed_values_or_names():
+    from audiobook.pipeline import critical
+    from audiobook.speech_compare import comparison_tokens, residual_edits
+
+    intended='Mara Reed and Ada Reed reached the bell.'
+    observed='Mara Reid and Ada Reed reached the bell.'
+    assert comparison_tokens(intended)==comparison_tokens(observed)
+    assert residual_edits(comparison_tokens(intended),comparison_tokens(observed))==[]
+    assert 'quantity' in critical('Reed counted four birds.','Reid counted five birds.')
+    assert 'negation' in critical('Reed did not go.','Reid did go.')
+    assert comparison_tokens('Reed')!=comparison_tokens('Read')
+    assert comparison_tokens('Mara Reed')!=comparison_tokens('Model Read')
+
+
+def test_automatic_named_speakers_and_vocative_through_the_planner():
+    text='“Ben, listen,” Alice said, “before you touch the wire.”'
+    document=Document('The wire','text','snapshot',[Block('line',text,{})])
+    result=plan(document,{'full_cast':{}})
+    assert [(u['text'],u['cast']['label']) for u in result['utterances']]==[
+        ('“Ben, listen,”','Alice'),('Alice said,','Narrator'),('“before you touch the wire.”','Alice')]
+    assert {r['label'] for r in result['full_cast']['roles']}=={'Narrator','Alice'}
+
+
+def test_two_speakers_in_one_paragraph_use_separate_reporting_mentions():
+    source='“Stop,” said Mira. The signal changed. Jon shouted, “Go!”'
+    document=Document('Signals','text','snapshot',[Block('line',source,{})])
+    result=plan(document,{'full_cast':{}})
+    quotes=[u for u in result['utterances'] if u['cast']['speaker']!='narrator']
+    assert [(u['text'],u['cast']['label']) for u in quotes]==[('“Stop,”','Mira'),('“Go!”','Jon')]
+    narrator=[u for u in result['utterances'] if u['cast']['speaker']=='narrator']
+    assert len(narrator)==1 and narrator[0]['text']=='said Mira. The signal changed. Jon shouted,'
+    assert narrator[0]['cast']['entry']['kind']==narrator[0]['cast']['exit']['kind']=='reporting_clause'
+    assert ' '.join(u['text'] for u in result['utterances'])==source
+
+
+def test_local_context_routes_reply_and_pronoun_but_resets_at_the_scene_break(tmp_path):
+    source = tmp_path / 'turns.txt'
+    source.write_text('“Which tunnel?” Ada had asked.\n\n“Use the left,” Ben was saying.\n\n'
+                      '“Is it dry?”\n\n“Yes,” Ben answered grimly.\n\n'
+                      'Ada raised the lantern. “Keep close,” she whispered.\n\n'
+                      '* * *\n\n“Is anyone there?”')
+    result = plan(inspect_source(source),{'full_cast':{}})
+    cast = result['full_cast']
+    roles = {r['id']:r['label'] for r in cast['roles']}
+    reply, pronoun, isolated = cast['quotation_fragments'][2],cast['quotation_fragments'][-2],cast['quotation_fragments'][-1]
+    assert roles[reply['speaker']] == roles[pronoun['speaker']] == 'Ada'
+    assert {'before','after'} == {e['side'] for e in reply['candidates'][0]['evidence'] if e['kind']=='alternating_turn'}
+    assert pronoun['surface_label']=='she' and pronoun['delivery']=='whisper'
+    assert isolated['speaker'] is None
+    assert any('she whispered' in u['text'] and u['cast']['speaker']=='narrator' for u in result['utterances'])
+    assert any(u['text']=='“Keep close,”' and u['cast']['delivery']=='whisper' for u in result['utterances'])
+
+
+def test_part_of_the_same_reported_turn_does_not_shift_alternating_speakers(tmp_path):
+    source = tmp_path/'departure.txt'
+    source.write_text(
+        '“Give her my love,” said Ada. “We will see her later.”\n\n'
+        '“I must leave before sunset.”\n\n'
+        '“Stay a little longer,” said Ben.',encoding='utf-8')
+    document = inspect_source(source)
+    old = plan(document,{'full_cast':True},rule_revision='faithful-76')['full_cast']
+    old_names = {role['id']:role['label'] for role in old['roles']}
+    assert old_names[old['quotation_fragments'][2]['speaker']]=='Ada'
+
+    current = plan(document,{'full_cast':True})
+    cast = current['full_cast']
+    names = {role['id']:role['label'] for role in cast['roles']}
+    opening,continuation,departure,reply = cast['quotation_fragments']
+    assert opening['speaker']==continuation['speaker'] and opening['turn']==continuation['turn']
+    assert names[reply['speaker']]=='Ben'
+    assert departure['speaker'] is None
+    assert {names[row['speaker']]:row['score'] for row in departure['candidates']}=={'Ada':3,'Ben':3}
+    assert next(row for row in current['utterances'] if 'leave before sunset' in row['text'])['cast']['speaker']=='narrator'
+
+
+def test_first_person_dialogue_uses_its_section_name_while_prose_stays_with_narrator(tmp_path):
+    source = tmp_path / 'voyage.txt'
+    source.write_text('Chapter One · Leena\n\nI set down the compass. “I am ready,” I said.\n\n'
+                      'Chapter Two · Thom\n\nI took the oar. “Keep close,” I whispered.\n\n'
+                      'Chapter Three: London\n\nI looked up. “Can you see it?” I asked.')
+    plan_result = plan(inspect_source(source),{'full_cast':{}})
+    cast = plan_result['full_cast']
+    roles = {r['id']:r['label'] for r in cast['roles']}
+    assert [roles.get(q['speaker']) for q in cast['quotation_fragments']]==['Leena','Thom',None]
+    assert all(u['cast']['speaker']=='narrator' for u in plan_result['utterances']
+               if u['text'] not in ('“I am ready,”','“Keep close,”'))
+    assert {v['evidence'][0]['kind'] for v in cast['viewpoints'].values()}=={'named_viewpoint_heading'}
+    assert any(u['text']=='“Keep close,”' and u['cast']['delivery']=='whisper' for u in plan_result['utterances'])
+
+
+@pytest.mark.parametrize('policy',[{}, {'full_cast':{}}])
+def test_printed_viewpoint_heading_is_read_separately_from_first_person_prose(tmp_path,policy):
+    source = tmp_path/'lantern.txt'
+    source.write_text('The sun had gone down.\n\nChapter One · Rose\n\n'
+                      'I set the lantern on the step.\n\n“I’ll be here,” I said.',encoding='utf-8')
+    document = inspect_source(source)
+    previous = plan(document,policy,rule_revision='faithful-116')['utterances']
+    current = plan(document,policy)['utterances']
+    assert any('Rose I set' in row['text'] for row in previous)
+    header = next(row for row in current if row['text']=='Chapter One · Rose')
+    assert current[current.index(header)+1]['text'].startswith('I set the lantern on the step.')
+    assert header['sources']==[document.blocks[1].id]
+    assert header['pause_samples']==14400
+    assert ' '.join(row['text'] for row in previous)==' '.join(row['text'] for row in current)
+
+
+@pytest.mark.parametrize(('report','last','owners'),[
+    ('I boomed, every syllable a note of triumph.', '“Keep the light.”', ('Leena','Leena')),
+    ('I admitted. I’d taken a careless turn at the gate.', '“Where do I go?”', ('Leena','Leena')),
+    ('I hazarded.', '“Keep the light.”', ('Leena','Leena')),
+    ('I admitted Vera to the room.', '“Where do I go?”', (None,None)),
+    ('I admitted. I waited for her reply.', '“Where do I go?”', ('Leena',None)),
+    ('I admitted. I looked up as Vera approached.', '“Where do I go?”', ('Leena',None)),
+    ('I boomed, every syllable a note of triumph.', '“Keep the light,” said Vera.', ('Leena','Vera')),
+    ('I boomed, every syllable a note of triumph.', '\n\n“Keep the light.”', ('Leena',None)),
+])
+def test_attached_reporting_verbs_and_owned_asides_preserve_the_viewpoint(tmp_path,report,last,owners):
+    source = tmp_path/'lantern.txt'
+    source.write_text(f'Chapter One · Leena\n\nI put down my bag. “Very well,” {report} {last}',encoding='utf-8')
+    doc = inspect_source(source)
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-113')
+    after = plan(doc,{'full_cast':{}})
+    roles = {row['id']:row['label'] for row in after['full_cast']['roles']}
+    fragments = after['full_cast']['quotation_fragments']
+    assert tuple(roles.get(item['speaker']) for item in fragments)==owners
+    assert [item['parts'] for item in fragments]==[
+        item['parts'] for item in before['full_cast']['quotation_fragments']]
+    assert [word for unit in after['utterances'] for word in unit['text'].split()]==[
+        word for unit in before['utterances'] for word in unit['text'].split()]
+    narrated = ' '.join(unit['text'] for unit in after['utterances'] if unit['cast']['speaker']=='narrator')
+    assert report in narrated
+    if owners==('Leena','Leena'):
+        assert fragments[0]['turn']==fragments[1]['turn']
+
+
+@pytest.mark.parametrize('address',["Ma'am",'Ma’am','Madam'])
+def test_courtesy_address_does_not_give_a_narrator_a_name(tmp_path,address):
+    path = tmp_path/'departure.txt'
+    path.write_text(f'Chapter One\n\nI went to the door and waited. He bowed and said to me, '
+                    f'“Come here, {address}.”\n\n'
+                    '“Very well,” I admitted. I’d almost missed the train. “Can we go now?”\n\n'
+                    f'He looked up and said to me, “Listen, {address}.”\n\n'
+                    '“I see,” I said.',encoding='utf-8')
+    doc = inspect_source(path)
+    previous = plan(doc,{'full_cast':{}},rule_revision='faithful-114')['full_cast']
+    current = plan(doc,{'full_cast':{}})['full_cast']
+    old_roles = {row['id']:row['label'] for row in previous['roles']}
+    assert any(old_roles[row['speaker']]==address for row in previous['viewpoints'].values())
+    assert not current['viewpoints']
+    assert not any(row['label']==address for row in current['roles'])
+    assert [row['parts'] for row in current['quotation_fragments']]==[
+        row['parts'] for row in previous['quotation_fragments']]
+
+
+def test_unnamed_first_person_tags_can_anchor_a_named_reply(tmp_path):
+    path = tmp_path/'door.txt'
+    path.write_text('I walked to the door.\n\n'
+                    '“May I come in?” asked Nell.\n\n'
+                    '“Give me a moment,” I said.\n\n'
+                    '“I can wait by the door.”\n\n'
+                    '“Please do,” I answered.',encoding='utf-8')
+    doc = inspect_source(path)
+    previous = plan(doc,{'full_cast':{}},rule_revision='faithful-115')['full_cast']
+    current = plan(doc,{'full_cast':{}})['full_cast']
+    roles = {row['id']:row['label'] for row in current['roles']}
+    fragments = current['quotation_fragments']
+    assert [row['speaker'] for row in previous['quotation_fragments']][1:]==[None,None,None]
+    assert [roles.get(row['speaker']) for row in fragments]==['Nell',None,'Nell',None]
+    assert not current['viewpoints']
+    assert [row['parts'] for row in fragments]==[row['parts'] for row in previous['quotation_fragments']]
+
+
+@pytest.mark.parametrize(('source','target'),[
+    ('“Your plan is neat,” said Nell; “but I would wait by the door.”\n\n'
+     '“How would that help us?”\n\n“We could listen in the hall,” said I.',2),
+    ('“I have reached the fort,” said Nell.\n\n“I can guide you into town.”\n\n'
+     '“Then please lead us,” I said.\n\n“We will all walk together.”\n\n'
+     '“I will get my bag,” I replied.',3),
+])
+def test_unnamed_narrator_does_not_supply_a_missing_named_turn(tmp_path,source,target):
+    path = tmp_path/'arrival.txt'
+    path.write_text(source,encoding='utf-8')
+    document = inspect_source(path)
+    previous = plan(document,{'full_cast':{}},rule_revision='faithful-116')['full_cast']
+    current = plan(document,{'full_cast':{}})['full_cast']
+    old,new = previous['quotation_fragments'],current['quotation_fragments']
+    labels = {row['id']:row['label'] for row in previous['roles']}
+    assert labels[old[target]['speaker']]=='Nell'
+    assert new[target]['speaker'] is None
+    assert [row['parts'] for row in old]==[row['parts'] for row in new]
+
+
+def test_fronted_object_stays_in_the_report_instead_of_the_actor_name(tmp_path):
+    path = tmp_path/'decline.txt'
+    path.write_text('“To please their relatives, you suppose!” This he said with intense scorn.',encoding='utf-8')
+    document = inspect_source(path)
+    previous = plan(document,{'full_cast':{}},rule_revision='faithful-116')['full_cast']
+    result = plan(document,{'full_cast':{}})
+    current = result['full_cast']
+    assert any(row['label']=='This he' for row in previous['roles'])
+    assert {row['label'] for row in current['roles']}=={'Narrator'}
+    assert current['quotation_fragments'][0]['parts']==previous['quotation_fragments'][0]['parts']
+    assert ' '.join(row['text'] for row in result['utterances'])==document.blocks[0].source
+
+
+def test_first_person_vocatives_require_independent_evidence_and_never_recast_prose(tmp_path):
+    source = tmp_path / 'story.txt'
+    scene = ('I walked to the doorway.\n\n“Come along, Clara,” Neri said.\n\n“I will,” I said.\n\n'
+             '“Are you sure, Clara?” Neri asked.\n\n“I am ready,” I replied.\n\n')
+    source.write_text('Chapter One\n\n'+scene+'Chapter Two\n\n'+scene+
+                      'She turned to me. “A moment. Sit down, Evie.”\n\n“I waited,” I said.')
+    result = plan(inspect_source(source),{'full_cast':{}})['full_cast']
+    roles = {r['id']:r['label'] for r in result['roles']}
+    narrator_tags = [q for q in result['quotation_fragments'] if q.get('surface_label')=='I']
+    assert len(narrator_tags)==5
+    assert {roles[q['speaker']] for q in narrator_tags}=={'Clara'}
+    assert all(len(v['evidence'])>=2 for v in result['viewpoints'].values())
+
+
+def test_named_aliases_and_scene_scoped_roles_never_collapse_distinct_people(tmp_path):
+    source = tmp_path / 'keepers.txt'
+    source.write_text('“Wait,” said Mr. Smith.\n\n“Here,” said Mr Smith.\n\n'
+                      '“Hello,” said Mary Smith.\n\n“Who goes?” Smith asked.\n\n'
+                      '“Open it,” said the guard.\n\n* * *\n\n“Close it,” said the guard.')
+    cast = plan(inspect_source(source),{'full_cast':{}})['full_cast']
+    first,second,mary,ambiguous,north,south = cast['quotation_fragments']
+    assert first['speaker']==second['speaker'] and first['speaker']!=mary['speaker']
+    assert ambiguous['speaker'] is None and len(ambiguous['ambiguous_name'])==2
+    assert north['speaker']!=south['speaker']
+
+
+def test_answering_a_printed_name_call_supplies_exact_viewpoint_aliases(tmp_path):
+    source = tmp_path / 'scene.txt'
+    source.write_text('I got up. A voice called: “Holt! I say, Holt! Clara Holt!”\n\n'
+                      '“It’s a neighbor calling me,” I explained.\n\n'
+                      'I put down the book. “I will go,” I said.')
+    result = plan(inspect_source(source),{'full_cast':{}})['full_cast']
+    speaker = next(role for role in result['roles'] if role['label']=='Clara Holt')
+    assert set(speaker['aliases'])=={'Clara Holt','Holt'}
+    assert [q['speaker'] for q in result['quotation_fragments']]==[None,speaker['id'],speaker['id']]
+    evidence, = next(iter(result['viewpoints'].values()))['evidence']
+    assert evidence['kind']=='narrator_answers_name_call'
+    assert len(evidence['aliases'])==2
+
+
+def test_printed_self_address_names_the_viewpoint_only_in_its_source_frame(tmp_path):
+    source = tmp_path/'diary.txt'
+    source.write_text('Chapter One\n\nI opened the window. “Martha Lee,” I kept telling myself, '
+                      '“you should keep a light on.”\n\n“I have a match,” I said.\n\n'
+                      'Chapter Two\n\nI checked the lamp. “Elena Winn,” he told himself. '
+                      '“It is dark,” I said.',encoding='utf-8')
+    document = inspect_source(source)
+    previous = plan(document,{'full_cast':{}},rule_revision='faithful-77')['full_cast']
+    assert not previous['viewpoints']
+    cast = plan(document,{'full_cast':{}})['full_cast']
+    principal = next(role for role in cast['roles'] if role['label']=='Martha Lee')
+    assert all(role['label']!='Elena Winn' for role in cast['roles'])
+    reports = [row for row in cast['quotation_fragments'] if row.get('surface_label')=='I'
+               or row.get('first_person_report')]
+    assert [row['speaker'] for row in reports]==[principal['id'],None]
+    viewpoint, = cast['viewpoints'].values()
+    witness, = viewpoint['evidence']
+    assert witness['kind']=='narrator_addresses_self'
+    blocks = {block.id:block.source for block in document.blocks}
+    fragments = {name:blocks[part['block']][part['start']:part['end']].strip()
+                 for name,part in ((name,witness[name]) for name in ('source','report'))}
+    assert fragments=={'source':'Martha Lee','report':'I kept telling myself'}
+
+
+def test_unreported_self_name_offers_a_candidate_without_inheriting_dialogue(tmp_path):
+    from audiobook.cast_analysis import targets
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'door.txt'
+    source.write_text('I saw the stranger.\n\n“Would you hear me out?” he said.\n\n'
+                      '“I can bring it to you. Your servant, Adrian P. Ward.”\n\n'
+                      '“He said ‘I am Edith Hall.’” said Alice Browne.',encoding='utf-8')
+    document = inspect_source(source)
+    casting = Analysis(document,{},shared_speech=True)
+    opening,claim,citation = casting.discovery['quotation_fragments']
+    labels = {role['label']:role for role in casting.roles.values()}
+    assert 'Edith Hall' not in labels
+    role = labels['Adrian P. Ward']
+    assert role['discovery']=='printed_name_candidate'
+    assert opening['speaker'] is None and claim['speaker'] is None
+    assert citation['speaker']==labels['Alice Browne']['id']
+    selected = {row['id']:row for row in targets(casting)}
+    assert role['id'] in selected[opening['id']]['roles']
+    assert role['id'] in selected[claim['id']]['roles']
+    name, = (row for row in casting.discovery['mentions'] if row['entity']==role['id'])
+    assert casting.blocks[name['block']].source[name['start']:name['end']]=='Adrian P. Ward'
+
+
+def test_printed_name_candidate_preserves_established_surname_reports(tmp_path):
+    source = tmp_path/'ward.txt'
+    source.write_text('Chapter One\n\n“Close the door,” Ward said.\n\n“It’s cold,” said Mr. Ward.\n\n'
+                      'Chapter Two\n\nA stranger came into the hall.\n\n“I am Adrian P. Ward.”',
+                      encoding='utf-8')
+    document = inspect_source(source)
+    policy = {'full_cast':{}}
+    previous = plan(document,policy,rule_revision='faithful-77')['full_cast']
+    current = plan(document,policy)['full_cast']
+    assert {e['id']:e['speaker'] for e in previous['quotation_fragments']}=={
+        e['id']:e['speaker'] for e in current['quotation_fragments']}
+    assert current['quotation_fragments'][0]['speaker'] is not None
+    assert any(role['label']=='Adrian P. Ward' and role['discovery']=='printed_name_candidate'
+               for role in current['roles'])
+
+
+@pytest.mark.parametrize('extension',['txt','md'])
+def test_name_question_grounds_a_viewpoint_without_recasting_other_work_or_neighboring_quotes(tmp_path,extension):
+    source = tmp_path / f'lantern.{extension}'
+    original = (
+        '# Chapter One\n\nI took the stairs. “Is the lamp lit?” I asked. I laughed softly.\n\n'
+        '# Chapter Two\n\nI approached the desk.\n\n“Name?” said the man at the desk, who had a blue scarf.\n\n'
+        '“Ari . . . ” I began, but I could not remember the rest.\n\n'
+        '“Sam Bell,” said the clerk.\n\n'
+        '# Chapter Three\n\nI set down my keys and rubbed my eyes. “Hey, Ari!” said Neri. “Coming,” I said.\n\n'
+        '“Neri does all the work around here.”\n\n'
+        '# Chapter Four\n\nI heard steps behind me and turned my head. “At last, Ari. The lamp is lit,” said Neri. “Good,” I said.\n\n'
+        '# About the Author\n\nNotes about this book.\n\n'
+        '# Preview\n\nI crossed the harbor. “Who left the boat here?” I asked. I laughed.\n')
+    source.write_text(original if extension=='md' else original.replace('# ',''),encoding='utf-8')
+    document = inspect_source(source)
+    compiled = plan(document,{'full_cast':{}})
+    before = plan(document,{'full_cast':{}},rule_revision='faithful-39')
+    cast = compiled['full_cast']
+    narrator = next(role for role in cast['roles'] if role['label']=='Ari')
+    first,second,*middle,last = cast['quotation_fragments']
+    assert [q['speaker'] for q in cast['quotation_fragments'] if q.get('surface_label')=='I']==[narrator['id']]*4
+    assert last['speaker'] is None and last['first_person_report']
+    old_by_id = {q['id']:q for q in before['full_cast']['quotation_fragments']}
+    assert all(q['speaker']==old_by_id[q['id']]['speaker'] for q in [second,*middle]
+               if q.get('surface_label')!='I')
+    assert all(row['label']!='Ari' for row in before['full_cast']['roles'])
+    earliest = next(unit for unit in compiled['utterances'] if unit['cast']['speaker']==first['speaker'])
+    assert earliest['cast']['label']=='Viewpoint speaker'
+    assert any(unit['cast']['label']=='Ari' for unit in compiled['utterances'])
+    assert all(unit['cast']['speaker']=='narrator' for unit in compiled['utterances'] if 'I approached the desk.' in unit['text'])
+    blocks = {block.id:block.source for block in document.blocks}
+    evidence = next(iter(cast['viewpoints'].values()))['evidence'][0]
+    assert evidence['kind']=='narrator_answers_name_question'
+    for field,expected in (('source','Ari'),('question','“Name?”')):
+        span = evidence[field]
+        assert blocks[span['block']][span['start']:span['end']]==expected
+    reactions = [(unit['cast']['speaker'],reaction) for unit in compiled['utterances']
+                 for reaction in unit.get('reactions_after',())]
+    assert [(voice,action['speaker'],action['presentation_label']) for voice,action in reactions]==[
+        ('narrator',narrator['id'],'Viewpoint speaker')]
+
+
+def test_conflicting_first_person_name_answers_stay_in_their_printed_sections(tmp_path):
+    source = tmp_path/'narrators.txt'
+    source.write_text('Chapter One\n\nI listened. “What’s your name?” asked Ben. “I’m Rhea,” I said.\n\n'
+                      'Chapter Two\n\nI looked up. “I will leave,” I said.\n\n'
+                      'Chapter Three\n\nI stood up. “Your name?” asked Ben. “Oren,” I said.\n\n'
+                      'Chapter Four\n\nI stopped. “What’s his name?” asked Ben. “Sal!” I said.\n\n'
+                      '“Move!” I began to run.',encoding='utf-8')
+    cast=plan(inspect_source(source),{'full_cast':{}})['full_cast']
+    roles={role['id']:role['label'] for role in cast['roles']}
+    spoken=[roles.get(q['speaker']) for q in cast['quotation_fragments']]
+    assert spoken==['Ben','Rhea',None,'Ben','Oren','Ben',None,None]
+    assert 'Sal' not in roles.values()
+
+
+@pytest.mark.parametrize('extension',['txt','md'])
+def test_a_source_introduction_names_the_locally_reported_speaker(tmp_path,extension):
+    from audiobook.cast_evidence import evidence_index
+    from audiobook.full_cast import Analysis
+
+    path = tmp_path/f'arrival.{extension}'
+    path.write_text('“Stop!” exclaimed the guide, her voice loud and high-pitched. '
+                    '“Welcome aboard. My name is Rhea, and I keep the keys.”\n\n'
+                    '“My name is Sable,” said Vera.\n\n'
+                    '“No talking,” said the porter. He stepped off the boat. '
+                    '“My name is Milo.”\n\n'
+                    '“She wrote, ‘The door is open. My name is Jasper.’” said the reader.\n\n'
+                    '“All aboard,” exclaimed Vera.',encoding='utf-8')
+    doc = inspect_source(path)
+    current = plan(doc,{'full_cast':{}})
+    previous = plan(doc,{'full_cast':{}},rule_revision='faithful-40')
+    cast = current['full_cast']
+    quotes = cast['quotation_fragments']
+    roles = {r['id']:r['label'] for r in cast['roles']}
+    assert [roles.get(q['speaker']) for q in quotes]==['Rhea','Rhea','Vera','the porter',None,'the reader','Vera']
+    assert {'Sable','Milo','Jasper','the guide'}.isdisjoint(roles.values())
+    assert [q['id'] for q in quotes]==[q['id'] for q in previous['full_cast']['quotation_fragments']]
+    assert ''.join(''.join(u['text'].split()) for u in current['utterances'])==''.join(
+        ''.join(u['text'].split()) for u in previous['utterances'])
+    assert quotes[0]['turn']==quotes[1]['turn']
+    witness = quotes[1]['identity_evidence']
+    assert witness==quotes[0]['identity_evidence'] and witness['kind']=='spoken_self_name'
+    name = witness['source']
+    block = next(b for b in doc.blocks if b.id==name['block'])
+    assert block.source[name['start']:name['end']]=='Rhea'
+    assert any(u['cast']['speaker']=='narrator' and 'her voice loud and high-pitched' in u['text']
+               for u in current['utterances'])
+    material = evidence_index(Analysis(doc,{}))[quotes[1]['speaker']]
+    assert any(weight==3 and 'her voice loud and high-pitched' in row['source']['text']
+               for row,weight in material.values())
+    assert not cast['dossiers'][quotes[1]['speaker']]['voice_descriptions']
+
+
+def test_introduction_context_stays_evidence_for_the_role_without_claiming_narration(tmp_path):
+    from audiobook.cast_evidence import evidence_index, introductory_context, packets, ROLE_EVIDENCE_REVISION
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'arrival.txt'
+    source.write_text('The girl had never known her birthplace and could not have been older than twenty.\n\n'
+                      '“Stop!” exclaimed the girl, her voice loud and high-pitched. '
+                      '“My name is Rhea, and I keep the keys.”\n\n'
+                      '“The door is open,” said Rhea.',encoding='utf-8')
+    doc = inspect_source(source)
+    result = Analysis(doc,{})
+    role = next(i for i,r in result.roles.items() if r['label']=='Rhea')
+    rows = sorted(evidence_index(result)[role].values(),
+                  key=lambda entry:result.block_order[entry[0]['source']['block']])
+    index = introductory_context(rows,role,result.block_order)
+    assert index==0
+    adjacent,weight = rows[index]
+    assert weight==0 and not adjacent['speech'] and not adjacent['mentions']
+    packet, = [p for p in packets(result,2048,role_evidence_revision=ROLE_EVIDENCE_REVISION) if p['role']==role]
+    assert packet['evidence'][0]['source']['text']==adjacent['source']['text']
+
+
+@pytest.mark.parametrize('prior,gap,expected',[
+    ("An undead girl who couldn't have been older than 20 when she had died stood there.",'','death'),
+    ("A girl who looked no older than 19 stood beside the window.",'','introduction'),
+    ("A girl who looked no older than 19, stood beside the window. Another girl entered.",'',None),
+    ("A girl who looked no older than 19, stood beside the window. She walked away.",'',None),
+    ("A girl who looked no older than 19 stood beside the window. Someone else stepped forward.",'',None),
+    ("The portrait showed a girl who looked no older than 19.",'',None),
+    ("A girl who looked no older than 19, stood beside the window. “Wait,” someone said.",'',None),
+    ("A girl who looked no older than 19, stood beside the window.",'***\n\n',None),
+    ("A girl who looked no older than 19, stood beside the window.",'Someone else took the keys. ',None),
+])
+def test_adjacent_narrated_age_is_bound_only_to_the_proven_introduction(tmp_path,prior,gap,expected):
+    from audiobook import cast_claims, cast_evidence, cast_persona
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'named.md'
+    source.write_text(prior+'\n\n'+gap+'“Wait!” exclaimed the girl, her voice bright. '
+                      '“My name is Rhea, and I keep the keys.”',encoding='utf-8')
+    doc = inspect_source(source)
+    analysis = Analysis(doc,{})
+    role = next(role for role,row in analysis.roles.items() if row['label']=='Rhea')
+    ledger = {'revision':cast_claims.REVISION,'packets':{},'personas':{}}
+    legacy = list(cast_evidence.packets(analysis,2048,role_evidence_revision=1))
+    assert all(not row['claims'] for row in cast_claims.accepted(legacy,ledger).values())
+    packets = list(cast_evidence.packets(analysis,2048,
+                                         role_evidence_revision=cast_evidence.ROLE_EVIDENCE_REVISION))
+    claims = cast_claims.accepted(packets,ledger)[role]['claims']
+    if expected is None:
+        assert not claims
+        assert not any('narrated_introduction' in row for packet in packets for row in packet['evidence'])
+        return
+    observed, = claims.values()
+    assert observed['source_observation']['at']==expected
+    assert observed['source_observation']['upper_bound']==(20 if expected=='death' else 19)
+    if expected=='death':
+        assert observed['statement']=='The narrator estimates that Rhea was no older than 20 at death.'
+    biography = dict(cast_persona.biographies(cast_claims.accepted(packets,ledger),ledger))[role]
+    assert [w['text'] for w in biography['claims'][0]['witnesses']][1:]==['the girl','Rhea']
+    plan_result = plan(doc,{'full_cast':{}})
+    assert any(unit['cast']['speaker']=='narrator' and 'older than' in unit['text']
+               for unit in plan_result['utterances'])
+
+
+@pytest.mark.parametrize('description,expected',[
+    ('A scarred guide held the keys.',None),
+    ('A guide who was 24 years old when she died held the keys.','Rhea was 24 years old at death.'),
+    ('A guide who looked about 24 years old stood at the door.','Rhea looks about 24 years old at the introduction.'),
+    ('A guide who was 24 years old when the king died held the keys.',None),
+])
+def test_narrated_subject_link_is_independent_of_a_supported_age_claim(tmp_path,description,expected):
+    from audiobook import cast_claims, cast_evidence
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'named.md'
+    source.write_text(description+'\n\n“Wait!” exclaimed the guide. '
+                      '“My name is Rhea, and I keep the keys.”',encoding='utf-8')
+    analysis = Analysis(inspect_source(source),{})
+    role = next(role for role,row in analysis.roles.items() if row['label']=='Rhea')
+    packet, = [p for p in cast_evidence.packets(analysis,2048,role_evidence_revision=2) if p['role']==role]
+    row, = [row for row in packet['evidence'] if 'narrated_introduction' in row]
+    linked = row['narrated_introduction']
+    source_phrase = row['source']['text'][linked['start']:linked['end']]
+    assert 'guide' in source_phrase
+    accepted = cast_claims.accepted([packet],{'revision':cast_claims.REVISION,'packets':{}})
+    assert [r['statement'] for r in accepted[role]['claims'].values()]==([expected] if expected else [])
+
+
+def test_continuing_dialogue_crosses_real_text_paragraphs_before_chapter_selection(tmp_path):
+    path=tmp_path/'conversation.txt'
+    path.write_text('Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.')
+    document=inspect_source(path)
+    result=plan(document,{'full_cast':{}})
+    spoken=[(u['text'],u['cast']['label']) for u in result['utterances']]
+    assert any('First, the road was empty.' in text and actor=='Anna' for text,actor in spoken)
+    assert any('Then the rain came.' in text and actor=='Anna' for text,actor in spoken)
+    assert any('Ben shut the window.' in text and actor=='Narrator' for text,actor in spoken)
+
+
+def test_performed_words_keep_reader_and_borrowed_identity_separate(tmp_path):
+    from audiobook.cast_claims import witness_supports_actor
+    from audiobook.cast_evidence import packets
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'letter.md'
+    source.write_text(
+        '“I will wait,” Ilya said.\n\n'
+        'Mara read Ilya’s letter aloud:\n\n'
+        '“My name is Ilya. I will return before winter.\n\n'
+        '“Leave the lamp lit for me.”\n\n'
+        'Mara recited the old sailor’s verse: “The gulls go home when the light goes out.”\n\n'
+        '“I have finished,” Mara said.', encoding='utf-8')
+    document = inspect_source(source)
+    cast = plan(document,{'full_cast':{}})
+    single = plan(document)
+    assert ' '.join(u['text'] for u in cast['utterances']) == ' '.join(u['text'] for u in single['utterances'])
+    by_block = {b.id:b.source for b in document.blocks}
+    spoken = [u for u in cast['utterances'] if u['cast'].get('spoken_forms')]
+    assert len(spoken)>=3 and all(u['cast']['label']=='Mara' for u in spoken)
+    assert {f['kind'] for u in spoken for f in u['cast']['spoken_forms']} == {'spoken_letter','recited_verse'}
+    assert all(digest(by_block[w['block']][w['start']:w['end']].encode())==w['sha256']
+               for u in spoken for f in u['cast']['spoken_forms'] for w in f['source'])
+    assert next(u for u in cast['utterances'] if 'read Ilya’s letter' in u['text'])['cast']['label']=='Narrator'
+    assert next(u for u in cast['utterances'] if 'I have finished' in u['text'])['cast']['label']=='Mara'
+    assert not cast['full_cast'].get('identity_links')
+    analysis = Analysis(document,{})
+    role = spoken[0]['cast']['speaker']
+    evidence = next(p['evidence'] for p in packets(analysis,8192,role_evidence_revision=3) if p['role']==role)
+    for row in evidence:
+        text = row['source']['text']
+        claims = [mark for mark in row['speech'] if 'My name is Ilya' in text[mark['start']:mark['end']]]
+        if claims:
+            mark, = claims
+            assert mark['basis']=='performed_text'
+            proof = [{'evidence':row['id'],'start':mark['start'],'end':mark['end']}]
+            for basis in ('self_report','third_party_report','inference'):
+                assert not witness_supports_actor({'role':role,'basis':basis},proof,{row['id']:row})
+            break
+    else:
+        pytest.fail('Expected the borrowed statement in the evidence packet.')
+
+
+def test_wrapped_and_following_readings_keep_the_original_actor(tmp_path):
+    path = tmp_path/'printed.txt'
+    path.write_text(
+        'Charles, to steady them\nfurther, read the enclosure out\nloud: “All is safe.”\n\n'
+        '“It came from Ilya,” said Jane, and then read it aloud.\n\n'
+        '“Leave the lamp lit.”\n\n“Good,” said Charles.',encoding='utf-8')
+    cast = plan(inspect_source(path),{'full_cast':{}})
+    spoken = [u for u in cast['utterances'] if u['cast'].get('spoken_forms')]
+    assert [(u['text'],u['cast']['label']) for u in spoken] == [
+        ('“All is safe.”','Charles'),('“Leave the lamp lit.”','Jane')]
+    assert all(u['cast']['label']=='Narrator' for u in cast['utterances']
+               if 'out loud' in u['text'] or 'and then read it aloud' in u['text'])
+    previous = next(u for u in cast['utterances'] if 'It came from Ilya' in u['text'])
+    assert previous['cast']['label']=='Jane' and 'spoken_forms' not in previous['cast']
+    assert previous['cast']['source_turns']!=spoken[1]['cast']['source_turns']
+
+
+@pytest.mark.parametrize(('beat','writer'), [
+    ('Avery was seated at the desk, scribbling into his notebook. His concentration was evident.', 'Avery'),
+    ('Avery wrote a few lines on foolscap.', 'Avery'),
+    ('Avery watched at the desk. Ben wrote a few lines on foolscap.', 'Ben'),
+    ('Avery was seated at the desk, watching Ben. Ben was writing furiously.', 'Ben'),
+    ('Avery wrote a letter. Ben was writing furiously.', None),
+    ('Avery wrote on foolscap while another secretary was writing beside him.', None),
+    ('Avery wrote on foolscap. A secretary joined him.', None),
+])
+def test_reading_back_a_written_line_requires_matching_local_actor(tmp_path,beat,writer):
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'notes.txt'
+    source.write_text(f'{beat} “We arrived at dawn,” he read aloud as he wrote.\n\n'
+                      '“The hour is late,” said Avery.\n\n“Let us go,” said Ben.',encoding='utf-8')
+    doc = inspect_source(source)
+    analysis = Analysis(doc,{})
+    fragment = next(q for q in analysis.discovery['quotation_fragments'] if 'spoken_form' in q)
+    assert analysis.roles.get(fragment['speaker'],{}).get('label')==writer
+    if writer:
+        evidence = next(e for e in fragment['candidates'][0]['evidence'] if e['kind']=='writing_subject')
+        proof = evidence['source']
+        assert analysis.blocks[proof['block']].source[proof['start']:proof['end']].strip().startswith(writer)
+        result = plan(doc,{'full_cast':{}})
+        assert next(u for u in result['utterances'] if 'We arrived' in u['text'])['cast']['label']==writer
+        assert next(u for u in result['utterances'] if 'he read aloud' in u['text'])['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize('lead', [
+    'Mara read Ilya’s letter silently:',
+    'If Mara read Ilya’s letter aloud:',
+    'Mara did not recite the poem:',
+    'Mara imagined that Ilya read the letter aloud:',
+    '“You ought to read the letter aloud,” Mara said.',
+])
+def test_imagined_silent_or_instructed_reading_has_no_performed_speaker(tmp_path, lead):
+    path = tmp_path/'passage.txt'
+    path.write_text(lead+' “The bells are silent.”',encoding='utf-8')
+    cast = plan(inspect_source(path),{'full_cast':{}})
+    assert not any(u['cast'].get('spoken_forms') for u in cast['utterances'])
+    assert not any('spoken_form' in q for q in cast['full_cast']['quotation_fragments'])
+
+
+@pytest.mark.parametrize('extension',['txt','md','html','pdf'])
+def test_cast_directions_bind_without_a_heading_through_normal_queue(tmp_path,extension):
+    from audiobook import performance
+    from audiobook.core import writejson
+
+    text='“Stay behind me,” Ben whispered, “until the footsteps pass.”'
+    source=tmp_path/('scene.'+extension)
+    if extension=='pdf':
+        from reportlab.pdfgen import canvas
+        pdf=canvas.Canvas(str(source))
+        pdf.setFont('Times-Roman',12)
+        pdf.drawString(72,700,text)
+        pdf.save()
+    else:
+        source.write_text('<html><body><p>'+text+'</p></body></html>' if extension=='html' else text)
+    result=plan(inspect_source(source),{'full_cast':{}})
+    assert result['performance']['candidates']==2
+    assert not result['performance']['bound']
+    runtime,models,archives=performance.pinned_backends()
+    store=Store(tmp_path/'state')
+    writejson(store.root/'settings.json',{'profile':'cpu-q8','runtime_revision':runtime,
+        'runtime_archive_sha256':archives['linux_x86_64'],'model_sha256':models['cpu-q8'],
+        'settings':{'device':'cpu'}})
+    created=create(store,source,voice='cast:james-burke',policy={'full_cast':{}})
+    job=store.get(created['job'])
+    assert job['plan']['performance']['bound'] and job['plan']['performance']['active']==2
+    quotes=[u for u in job['plan']['utterances'] if u['cast']['speaker']!='narrator']
+    assert len(quotes)==2
+    for unit in quotes:
+        assert unit['performance_state']=='automatic'
+        text,options=performance.request(unit)
+        assert text==unit['text']
+        assert options['instruction']==(
+            'Whisper the entire line in a close, breathy, almost unvoiced whisper. '
+            'Keep the character and every word clear.'
+        )
+    narrator=next(u for u in job['plan']['utterances'] if u['cast']['speaker']=='narrator')
+    assert 'performance' not in narrator
+
+
+def test_source_turn_identity_survives_normalized_reading_and_request_splitting(tmp_path):
+    text='“There are 57 gates,” Ben whispered.'
+    document=Document('The gates','text','snapshot',[Block('line',text,{})])
+    first=plan(document,{'full_cast':{}})
+    second=plan(document,{'full_cast':{}},aliases={'gates':'doors'})
+    one=next(u for u in first['utterances'] if u['cast']['speaker']!='narrator')
+    two=next(u for u in second['utterances'] if u['cast']['speaker']!='narrator')
+    assert one['text']!=two['text'] and one['cast']['source_turns']==two['cast']['source_turns']
+    assert len(one['cast']['source_turns'])==1
+    raw_turn,=first['full_cast']['quotation_fragments']
+    assert raw_turn['id']==one['cast']['source_turns'][0]
+    part,=raw_turn['parts']
+    assert text[part['start']:part['end']]=='“There are 57 gates,”'
+    source=tmp_path/'continuing.txt'
+    source.write_text('Anna said, “First, the road was empty.\n\n“Then the rain came.”')
+    continued=plan(inspect_source(source),{'full_cast':{}})
+    quotes=[u for u in continued['utterances'] if u['cast']['speaker']!='narrator']
+    assert len(quotes)>=2 and len({turn for u in quotes for turn in u['cast']['source_turns']})==1
+
+
+def test_actor_can_use_narrator_voice_without_losing_identity_on_repair(tmp_path):
+    source=tmp_path/'scene.txt'
+    source.write_text('“Yes,” Ada said, “there is still time.”')
+    discovered=plan(inspect_source(source),{'full_cast':{}})
+    role=next(r['id'] for r in discovered['full_cast']['roles'] if r['label']=='Ada')
+    assert len(discovered['full_cast']['mentions'])==1
+    store=Store(tmp_path/'state')
+    created=create(store,source,voice='cast:james-burke',policy={'full_cast':{'roles':{role:'narrator'}}})
+    job=store.get(created['job'])
+    actor=next(u for u in job['plan']['utterances'] if u['cast']['speaker']==role)
+    assert effective_voice(job,actor)==job['voice']
+    assert actor['cast']['label']=='Ada' and actor['cast']['speaker']!='narrator'
+    repair(store,job['id'],voice='cast:garak',expect_revision=1)
+    updated=store.get(job['id'])
+    actor=next(u for u in updated['plan']['utterances'] if u['cast']['speaker']==role)
+    assert effective_voice(updated,actor)==updated['voice']!=job['voice']
+    assert updated['cast_voices'][role]==updated['voice']
+
+
+def test_discovery_preserves_explicit_voice_label_and_brief_for_automatic_roles(tmp_path):
+    source=tmp_path/'scene.txt'
+    source.write_text('“Stay,” Ada said.\n\n“Why?” Ben asked.')
+    discovered=plan(inspect_source(source),{'full_cast':{}})
+    roles={role['label']:role['id'] for role in discovered['full_cast']['roles']}
+    config={'roles':{roles['Ada']:{'label':'The guide','voice':'cast:sylvanas','brief':'Patient and decisive.'},
+                     roles['Ben']:'cast:garak'}}
+    store=Store(tmp_path/'state')
+    job=store.get(create(store,source,voice='cast:james-burke',policy={'full_cast':config})['job'])
+    guide=next(role for role in job['plan']['full_cast']['roles'] if role['id']==roles['Ada'])
+    assert guide['label']=='The guide' and guide['brief']=='Patient and decisive.' and 'Ada' in guide['aliases']
+    assert job['cast_voices'][roles['Ada']]['character']=='sylvanas'
+    assert job['cast_voices'][roles['Ben']]['character']=='garak'
+    before={u['id']:clip_key(u,job) for u in job['plan']['utterances']}
+    config['roles'][roles['Ada']]['voice']='cast:cave-johnson'
+    repair(store,job['id'],cast_policy=config,expect_revision=1)
+    revised=store.get(job['id'])
+    changed={u['id'] for u in revised['plan']['utterances'] if clip_key(u,revised)!=before[u['id']]}
+    assert changed=={u['id'] for u in job['plan']['utterances'] if u['cast']['speaker']==roles['Ada']}
+
+
+def test_interrupted_turn_groups_quotes_without_stealing_the_reporting_words():
+    source='“Stay here,” Ada said, “until it is safe.” “Then leave,” Ada said.'
+    result=plan(Document('The gate','text','snapshot',[Block('line',source,{})]),{'full_cast':{}})
+    fragments=result['full_cast']['quotation_fragments']
+    turns=result['full_cast']['dialogue_turns']
+    assert len(fragments)==3 and len(turns)==2
+    assert fragments[0]['turn']==fragments[1]['turn']!=fragments[2]['turn']
+    assert len({fragment['id'] for fragment in fragments})==3
+    quotes=[u for u in result['utterances'] if u['cast']['speaker']!='narrator']
+    assert len(quotes)==2  # Consecutive speech by the same actor stays together.
+    assert quotes[0]['cast']['source_turns']==[fragments[0]['turn']]
+    assert quotes[1]['cast']['source_turns']==[fragments[1]['turn'],fragments[2]['turn']]
+    assert all(u['cast']['speaker']=='narrator' for u in result['utterances'] if 'Ada said' in u['text'])
+    assert ' '.join(u['text'] for u in result['utterances'])==source
+
+
+def test_cli_exports_an_editable_cast_recipe_and_a_working_guarded_action(tmp_path,capsys):
+    import shlex
+    from audiobook.core import loadjson
+
+    source=tmp_path/'scene.txt'
+    source.write_text('“Stay,” Ada said.\n\n“Why?” Ben asked.')
+    store=Store(tmp_path/'state')
+    job=store.get(create(store,source,voice='cast:james-burke',policy={'full_cast':{}})['job'])
+    argv=['--home',str(store.root),'cast','export',job['id']]
+    assert main(argv)==0
+    recipe=json.loads(capsys.readouterr().out)
+    assert recipe['source_sha256']==job['document']['source_sha256']
+    assert len(recipe['roles'])==2 and 'narrator' not in recipe['roles']
+    target=tmp_path/'cast choices.json'
+    assert main([*argv,'--output',str(target)])==0
+    confirmation=json.loads(capsys.readouterr().out)
+    assert loadjson(target)==recipe
+    action=shlex.split(confirmation['action'])
+    start=action.index('--home')
+    assert action[start:]==['--home',str(store.root),'repair',job['id'],'--cast-file',str(target),
+                             '--expect-revision','1']
+    # Re-import exactly what the user exported through the printed command.
+    assert main(action[start:])==0
+    assert capsys.readouterr().out.startswith(job['id']+' · queued')
+    current=store.get(job['id'])
+    assert current['revision']==2
+    assert [clip_key(u,current) for u in current['plan']['utterances']]==[
+        clip_key(u,job) for u in job['plan']['utterances']]
+    saved=target.read_bytes()
+    assert main([*argv,'--output',str(target),'--json'])==2
+    assert json.loads(capsys.readouterr().out)['error']['code']=='cast_export_exists'
+    assert target.read_bytes()==saved
+
+
+def test_verified_named_species_is_recoverable_from_the_fresh_dossier():
+    from audiobook import cast_actor, cast_claims, cast_evidence, cast_persona
+    from audiobook.full_cast import Analysis
+
+    lines = [
+        'Lin had an orc as a tutor.',
+        '“Lin was a siren,” said Bram.',
+        'Lin was a banshee in the play.',
+        'Bram was a tall orc.',
+        '“Come back,” said Bram.',
+        '“I am waiting,” said Lin.',
+    ]
+    doc = Document('Door','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    analysis = Analysis(doc,{})
+    roles = {row['label']:row['id'] for row in analysis.roles.values()}
+    prior = list(cast_evidence.packets(analysis,2048,role_evidence_revision=7))
+    current = list(cast_evidence.packets(analysis,2048,role_evidence_revision=8))
+    assert [row for row in prior if row['role']==roles['Lin']]==[
+        row for row in current if row['role']==roles['Lin']]
+    ledger = {'packets':{},'personas':{}}
+    bios = dict(cast_persona.biographies(cast_claims.accepted(current,ledger),ledger))
+    bram,_ = cast_actor.project(analysis.roles[roles['Bram']],bios[roles['Bram']])
+    lin,_ = cast_actor.project(analysis.roles[roles['Lin']],bios[roles['Lin']])
+    assert 'body' not in lin
+    assert bram['body']['name']=='orc'
+    proof, = [claim for claim in bios[roles['Bram']]['claims']
+              if claim['id'] in bram['body']['sources']]
+    assert proof['source_observation']=={'body':'orc'}
+    assert proof['witnesses'][0]['text']=='Bram was a tall orc'

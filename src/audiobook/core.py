@@ -108,9 +108,11 @@ def state_root():
 
 class Store:
     def __init__(self,root:Path|None=None):
-        self.root=Path(root if root is not None else state_root()).absolute()
-        if self.root.is_symlink() or self.root.is_junction(): raise Error('unsafe_path','App state root cannot be a symlink or junction.')
-        self.root.mkdir(parents=True,exist_ok=True,mode=0o700)
+        requested = Path(root if root is not None else state_root()).absolute()
+        if requested.is_symlink() or requested.is_junction():
+            raise Error('unsafe_path','App state root cannot be a symlink or junction.')
+        requested.mkdir(parents=True,exist_ok=True,mode=0o700)
+        self.root = requested.resolve()
         if not (self.root/'.audiobook-owned').exists():
             if any(self.root.iterdir()): raise Error('unowned_directory','State directory is not empty and has no ownership marker.')
             atomic(self.root/'.audiobook-owned',b'audiobook v1\n')

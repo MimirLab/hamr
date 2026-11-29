@@ -4,6 +4,7 @@ from collections import Counter
 from pathlib import Path,PurePosixPath
 from urllib.parse import urlsplit,unquote
 from bs4 import BeautifulSoup
+from bs4.dammit import EncodingDetector
 from lxml import etree
 from markdown_it import MarkdownIt
 from mdit_py_plugins.dollarmath.index import math_inline_dollar
@@ -327,8 +328,14 @@ def epub(data:bytes|Path)->Document:
     def soup(path):
         if path in fonts:raise Error('protected_epub','EPUB references an obfuscated font as a text resource.')
         if path not in soups:
-            try: soups[path]=BeautifulSoup(z.read(path),'xml')
+            try: raw=z.read(path)
             except KeyError: raise Error('unreadable_epub','Missing EPUB spine/note resource.')
+            # XML defaults to UTF-8 when the member has no encoding declaration
+            # or UTF-16/32 signature. Decode valid bytes before charset guessing.
+            if b'\0' not in raw[:4] and not EncodingDetector.find_declared_encoding(raw):
+                try: raw=raw.decode('utf-8-sig')
+                except UnicodeDecodeError: pass
+            soups[path]=BeautifulSoup(raw,'xml')
             from .epub_styles import apply
             def css(href):
                 target,_=document_reference(path,href)
@@ -360,7 +367,7 @@ def epub(data:bytes|Path)->Document:
                 if src and label:
                     target,anchor=archive_path(posixpath.dirname(path),src[0]); chapter_labels[(target,anchor)]=label[0]
                     navigation.append({'path':target,'anchor':anchor,'label':label[0],'origin':path})
-    from .epub_semantics import AUDIT_SPANS,EMBEDDED,NON_TEXT,describe,language,uncertainty,hidden,accessible_label,decorative_image,note_container,table_headers
+    from .epub_semantics import AUDIT_SPANS,EMBEDDED,HEADING_ORDINAL,NON_TEXT,describe,language,uncertainty,hidden,accessible_label,decorative_image,note_container,table_headers,heading_groups
     from .epub_notes import EpubNotes
     from .epub_semantics import noteref
     from .source_numbering import bind_ordered, html_ordered_items
@@ -381,6 +388,7 @@ def epub(data:bytes|Path)->Document:
         chapter=chapter_labels.get((path,''),chapter)
         found=0; start=len(out); positions={}; covered=set(); initial_chapter=chapter
         ranks={id(node):rank for rank,node in enumerate(body.descendants)}
+        grouped = heading_groups(body,ranks)
         identifiers=Counter(tag.get('id') for tag in s.find_all(id=True))
         for idx,node in enumerate(body.find_all(['h1','h2','h3','h4','p','pre','table','figcaption','math','img','image','svg'])):
             if node.find_parent(['table','pre']): continue
@@ -484,6 +492,8 @@ def epub(data:bytes|Path)->Document:
                     table_cells=[r.find_all(['th','td']) for r in node.find_all('tr')]
                     loc['rows']=[[html_text(c).strip() for c in row] for row in table_cells]
             out.append(block(text,loc,role,chapter,['EPUB spine occurrence and DOM element'],issue,links)); found+=1
+            if role in ('body','heading') and id(node) in grouped:
+                loc['heading_group'] = grouped[id(node)]
             bind_ordered(out[-1],node,ordered_items)
             if node.find_parent('blockquote') is not None:out[-1].locator['block_quote']=True
             if leaves and text==base_text and role in ('body','heading','caption'):
@@ -546,6 +556,14 @@ def epub(data:bytes|Path)->Document:
                 anchor=next((a.get('id') for a in ancestors if hasattr(a,'get') and a.get('id')),None)
                 loc={'format':'epub','occurrence':occurrence,'path':path,'anchor':anchor,'text_node_rank':first_rank,'exact':raw}
                 b=block(text,loc,role,initial_chapter,['Independent DOM text-occurrence coverage audit','Recovered inline leaves with original whitespace'])
+                if role=='body' and id(container) in grouped:
+                    loc['heading_group'] = grouped[id(container)]
+                if role=='body' and container.name in ('h5','h6'):
+                    heading,spans = describe(container)
+                    ordinals = [s for s in spans if s['kind']==HEADING_ORDINAL]
+                    if ordinals and heading==text:
+                        loc['inline_semantics'] = ordinals
+                        b.role = 'heading'
                 bind_ordered(b,container,ordered_items)
                 if leaves and role=='body':loc['text_leaves']=leaves
                 out.append(b); positions[b.id]=first_rank; fallback_ids.add(b.id); found+=1
@@ -590,8 +608,9 @@ def epub(data:bytes|Path)->Document:
         inventory.append({'occurrence':occurrence,'path':path,'fallback_chain':chain,'recovered_inline_runs':len(fallback_ids)-len(opaque),'represented_blocks':len(ordered),'text_coverage':'Every non-script/style DOM text occurrence is assigned to a supported block or a recovered inline run.'})
         if opaque:inventory[-1]['embedded_objects']=opaque
         if not found: out.append(block('',{'format':'epub','path':path,'occurrence':occurrence},'unreadable',chapter,issue='Image-only or empty spine resource requires visual review.'))
-    from .epub_navigation import route
+    from .epub_navigation import route, heading_group_passages
     out,nav_records,warnings=route(out,navigation,soup)
+    heading_group_passages(out,nav_records)
     # Addressable auxiliary source is separate from the primary spine. Link
     # every calling occurrence to one local companion target with backlinks.
     auxiliary=[];target_ids={};auxiliary_chars=0
@@ -955,7 +974,7 @@ def inspect(path:Path)->Document:
     return inspect_source(path)
 
 
-IMPORT_REVISION='import-59'
+IMPORT_REVISION='import-63'
 def cached_inspect(path:Path,cache:Path)->Document:
     from .intake import inspect_source
 

@@ -14,6 +14,8 @@ from audiobook.backend import validate_pcm
 
 PREFIX='During the summer the young animals wait at the den for their parents to return with food. Then the adult frequently takes one or'
 ENDING='several of the young on exploratory trips away from the site.'
+STORM_PASSAGE = ('After the family returned from the storm, the caretaker explained '
+                 'that the door was locked and the windows were secure.')
 
 
 def caption_document(folio='59)',rect=None):
@@ -69,7 +71,7 @@ def test_tail_review_abstains_for_recovered_endings_short_losses_and_unrelated_a
     assert not missing_final_words('The same few words repeat here. '*6,'The same few words repeat here. '*4)
 
 
-@pytest.mark.parametrize('corroborated',[False,True])
+@pytest.mark.parametrize('corroborated',[False,True,'stray ending'])
 def test_low_wer_truncation_stays_held_and_automatic_retakes_need_corroboration_and_stop_at_budget(tmp_path,monkeypatch,corroborated):
     prefix='The observer followed the animals through the forest during a quiet summer afternoon and watched their progress from a sheltered station beside the familiar clearing. '+PREFIX
     expected=prefix+' '+ENDING
@@ -82,6 +84,8 @@ def test_low_wer_truncation_stays_held_and_automatic_retakes_need_corroboration_
         for u in utterances:
             receipt=jobs.valid_clip(store,jobs.clip_key(u,job))
             text=u['text'] if model.name=='second' and not corroborated else prefix
+            if model.name=='second' and corroborated=='stray ending':
+                text=prefix+' done so.'
             rows.append({'utterance':u['id'],'text':text,'segments':[{'start':0,'end':receipt['seconds'],'text':text}],'audio_seconds':receipt['seconds'],'audio_samples':receipt['samples'],'pcm_sha256':receipt['sha256']})
         return rows,{'model_files':{'model.bin':str(model)}},{}
     monkeypatch.setattr('audiobook.qa_cache.observe',observe)
@@ -98,8 +102,62 @@ def test_low_wer_truncation_stays_held_and_automatic_retakes_need_corroboration_
     state=json.loads((s.path(j)/'pipeline.json').read_text())
     assert result['status']=='needs_review' and state['phase']=='speech_review'
     assert len(state['retakes'])==(2 if corroborated else 0)
+    if corroborated:
+        assert state['retakes'][0]['word_disagreement']['sites']==[[len(prefix.split()),len(expected.split()),[]]]
+        assert state['retakes'][0]['previous_clip']==original
     assert not jobs.final_path(s.get(j['id'])).exists()
     assert jobs.valid_clip(s,original) and not s.get(j['id']).get('audio_acceptances')
+
+
+def test_global_retake_budget_prioritizes_missing_source_words(tmp_path, monkeypatch):
+    quantity = 'There were five lanterns on the far side of the old landing.'
+    source = tmp_path/'book.md'
+    source.write_text(quantity+'\n\n'+PREFIX+' '+ENDING+'\n\n'
+        'The next chapter begins with a new scene in the empty house.\n\n'
+        'The caretaker looked out the window and closed the shutters.')
+    store,job = prepared(tmp_path,source)
+    first,second,third,fourth = job['plan']['utterances']
+    for unit in (third,fourth):
+        store.safe_remove(store.root/'clips'/jobs.clip_key(unit,job))
+    rendered = []
+
+    def observe(store, job, utterances, python, model):
+        rows = []
+        for unit in utterances:
+            receipt = jobs.valid_clip(store,jobs.clip_key(unit,job))
+            text = unit['text']
+            if unit['id']==first['id']:
+                text = text.replace('five','nine')
+            elif unit['id']==second['id'] and unit.get('seed',42)==42:
+                text = PREFIX if model.name=='first' else PREFIX+' done so.'
+            rows.append({'utterance':unit['id'],'text':text,'audio_seconds':receipt['seconds'],
+                         'audio_samples':receipt['samples'],'pcm_sha256':receipt['sha256'],
+                         'segments':[{'text':text,'start':0,'end':receipt['seconds']}]})
+        return rows,{'model_files':{'model.bin':str(model)}},{}
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,text,voice,seed=42):
+            rendered.append((text,seed))
+            tone = (np.sin(np.arange(6000)*2*np.pi*(440+seed)/24000)*10000).astype('<i2').tobytes()
+            return validate_pcm(tone)
+
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    monkeypatch.setattr(pipeline.qa_cache,'observe',observe)
+    monkeypatch.setattr(pipeline.qa_cache,'observer_identity',lambda _,model,*a:{'model_files':{'model.bin':str(model)}})
+    args = (store,job['id'],Path('/unused'),Path('/first'))
+    options = {'second_model':Path('/second'),'max_retakes':1}
+    pipeline.run(*args,max_new_takes=1,**options)
+    assert rendered==[(third['text'],42)] and not store.get(job['id'])['automatic_retakes']
+    result = pipeline.run(*args,**options)
+    saved = store.get(job['id'])
+    assert result['status']=='needs_review'
+    assert rendered==[(third['text'],42),(fourth['text'],42),(second['text'],43)]
+    retake, = saved['automatic_retakes']
+    assert retake['utterance']==second['id'] and 'tail' in retake['reasons']
+    assert [row['utterance'] for row in saved['audio_review']]==[first['id']]
 
 
 @pytest.mark.parametrize('expected,observed,flag',[
@@ -153,6 +211,23 @@ def test_word_substitution_needs_the_same_anchored_source_word():
     assert pipeline.substitution_sites(expected,'Jane cried loudly.') == set()
 
 
+def test_adjacent_substitutions_keep_only_corroborated_source_positions():
+    from audiobook.speech_compare import aligned_substitutions,shared_adjacent_substitutions,stable_replacement_sites
+
+    original = 'We leave at dawn.'
+    first = aligned_substitutions(original,'We leave it, Don.')
+    second = aligned_substitutions(original,'We leave it done.')
+    assert shared_adjacent_substitutions(first,second)=={(2,3,('it',))}
+    assert shared_adjacent_substitutions(second,second)=={(2,3,('it',)),(3,4,('done',))}
+    assert shared_adjacent_substitutions(first,aligned_substitutions(original,'We leave it dawn.'))=={(2,3,('it',))}
+    assert not shared_adjacent_substitutions(first,aligned_substitutions(original,'We leave in daylight.'))
+    assert aligned_substitutions(original,original) is None
+    assert aligned_substitutions('We will leave at dawn.',"We'll leave at dawn.") is None
+    assert aligned_substitutions('Go left then right.','Go right then left.') is None
+    # Replacing both middle words ties with aligning a shifted copy of red.
+    assert stable_replacement_sites('go red blue now'.split(),'go green red now'.split(),{1,2})==set()
+
+
 @pytest.mark.parametrize('observed,operation,expected_site,observed_site',[
     ('unlocked','replace',['locked'],['unlocked']),
     ('','delete',['locked'],[]),
@@ -186,13 +261,19 @@ def test_low_wer_residual_cannot_approve_a_take(tmp_path,monkeypatch,observed,op
     assert not store.get(job['id']).get('audio_gate_approved_takes')
 
 
-@pytest.mark.parametrize('second,retake',[
-    ('unlocked', True), ('locked', False), ('blocked', False),
+@pytest.mark.parametrize('expected,site,first,second,reason,witness_sites',[
+    (STORM_PASSAGE,'locked','unlocked','unlocked','residual_word_disagreement',[(14,15,['unlocked'])]),
+    (STORM_PASSAGE,'locked','unlocked','locked',None,[]),
+    (STORM_PASSAGE,'locked','unlocked','blocked',None,[]),
+    (STORM_PASSAGE,'locked and','unlocked but','unlocked while','adjacent_word_substitution',[(14,15,['unlocked'])]),
+    ('We leave at dawn.','at dawn','it Don','it done','adjacent_word_substitution',[(2,3,['it'])]),
+    ('We leave at dawn.','at dawn','it Don','at dawn',None,[]),
+    ('We leave at dawn.','at dawn','it Don','in daylight',None,[]),
 ])
-def test_residual_retake_corroboration_requires_separate_observers_and_the_same_edit(
-        tmp_path,monkeypatch,second,retake):
+def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit(
+        tmp_path,monkeypatch,expected,site,first,second,reason,witness_sites):
     source = tmp_path/'book.md'
-    source.write_text('After the family returned from the storm, the caretaker explained that the door was locked and the windows were secure.')
+    source.write_text(expected)
     store,job = prepared(tmp_path,source)
     old = jobs.clip_key(job['plan']['utterances'][0],job)
     primary = Path('/primary')
@@ -208,7 +289,7 @@ def test_residual_retake_corroboration_requires_separate_observers_and_the_same_
         pcm = jobs.valid_clip(store,clip)
         heard = unit['text']
         if clip==old:
-            heard = heard.replace('locked','unlocked' if model==primary else second)
+            heard = heard.replace(site,first if model==primary else second)
         seen.append((clip,model,heard))
         row = {'utterance':unit['id'],'text':heard,'audio_seconds':pcm['seconds'],
                'pcm_sha256':pcm['sha256'],'audio_samples':pcm['samples'],
@@ -226,7 +307,7 @@ def test_residual_retake_corroboration_requires_separate_observers_and_the_same_
     monkeypatch.setattr(pipeline.qa_cache,'observer_identity',identity)
     monkeypatch.setattr(pipeline.qa_cache,'observe',observe)
     monkeypatch.setattr(jobs,'Engine',Engine)
-    if retake:
+    if reason:
         def interrupt(point):
             if point=='after_automatic_retake_commit':
                 raise KeyboardInterrupt
@@ -241,17 +322,91 @@ def test_residual_retake_corroboration_requires_separate_observers_and_the_same_
     result = pipeline.run(store,job['id'],Path('/unused'),primary,second_model=secondary)
     state = store.get(job['id'])
     assert any(clip==old and model==secondary for clip,model,_ in seen)
-    assert bool(state['automatic_retakes'])==retake
-    assert result['status']==('ready' if retake else 'needs_review')
-    if retake:
+    assert bool(state['automatic_retakes'])==bool(reason)
+    assert result['status']==('ready' if reason else 'needs_review')
+    if reason:
         record, = state['automatic_retakes']
-        assert record['reasons']==['residual_word_disagreement'] and record['previous_clip']==old
+        assert record['reasons']==[reason] and record['previous_clip']==old
         witness = record['word_disagreement']
         assert witness['pcm_sha256']==jobs.valid_clip(store,old)['sha256']
-        assert len(set(witness['observer_sha256']))==2 and witness['sites'][0][2]==['unlocked']
+        assert len(set(witness['observer_sha256']))==2
+        assert witness['sites']==[list(row) for row in witness_sites]
         assert state['audio_gate_approved_takes']==jobs.take_signature(store,state)
     else:
         assert not state.get('audio_gate_approved_takes')
+
+
+@pytest.mark.parametrize('first,second,padded,retry',[
+    (' he','',' I','unstable_ending_observation'),
+    (' he','','','unstable_ending_observation'),
+    (' yes','',' yes',None),
+    (' yes',' yes',None,'terminal_word_insertion'),
+    (' yes','',' yes again',None),
+])
+def test_disputed_final_word_uses_padding_only_to_authorize_a_fresh_take(
+        tmp_path,monkeypatch,first,second,padded,retry):
+    from audiobook.core import digest
+
+    source = tmp_path/'scene.txt'
+    source.write_text('The window stayed open while the rain fell on the floor.')
+    store,job = prepared(tmp_path,source)
+    unit, = job['plan']['utterances']
+    clip = jobs.clip_key(unit,job)
+    original = (store.root/'clips'/clip/'audio.pcm').read_bytes()
+    primary,secondary = Path('/primary'),Path('/secondary')
+    calls = []
+    probes = []
+
+    def identity(python,model,worker):
+        return {'model_files':{'model.bin':model.name}}
+
+    def observe(store,job,utterances,python,model):
+        speech, = utterances
+        key = jobs.clip_key(speech,job)
+        receipt = jobs.valid_clip(store,key)
+        extra = (first if model==primary else second) if key==clip else ''
+        spoken = speech['text']+extra
+        return [{'utterance':speech['id'],'text':spoken,'audio_seconds':receipt['seconds'],
+                 'pcm_sha256':receipt['sha256'],'audio_samples':receipt['samples'],
+                 'segments':[{'text':spoken,'start':0,'end':receipt['seconds']}]}],identity(python,model,None),{}
+
+    def decode_padding(python,model,clips):
+        item, = clips
+        data = Path(item['path']).read_bytes()
+        assert padded is not None and model==primary
+        assert data==original+bytes(pipeline.qa_cache.ENDING_PAD_SAMPLES*2)
+        assert item['receipt']=={'samples':len(data)//2,'sha256':digest(data)}
+        probes.append(item['receipt'])
+        return [{'text':unit['text']+padded,'timing_kind':'unavailable','segments':[],'seconds':0}]
+
+    class Engine:
+        def __init__(self,*a): pass
+        def __enter__(self): return self
+        def __exit__(self,*a): pass
+        def speech(self,text,voice,seed=42):
+            calls.append((text,seed))
+            return validate_pcm((np.sin(np.arange(6000)*2*np.pi*(440+seed)/24000)*10000).astype('<i2').tobytes())
+
+    monkeypatch.setattr(pipeline.qa_cache,'observer_identity',identity)
+    monkeypatch.setattr(pipeline.qa_cache,'observe',observe)
+    monkeypatch.setattr(pipeline.qa_cache,'recognize',decode_padding)
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    result = pipeline.run(store,job['id'],Path('/unused'),primary,second_model=secondary)
+    final = store.get(job['id'])
+    assert result['status']==('ready' if retry else 'needs_review')
+    assert bool(probes)==(padded is not None)
+    assert (store.root/'clips'/clip/'audio.pcm').read_bytes()==original
+    assert not final.get('audio_acceptances')
+    if retry:
+        record, = final['automatic_retakes']
+        assert calls==[(unit['text'],record['seed'])]
+        assert record['reasons']==[retry] and record['previous_clip']==clip
+        assert record['word_disagreement']['pcm_sha256']==digest(original)
+        assert final['audio_gate_approved_takes']==jobs.take_signature(store,final)
+        if probes:
+            assert record['word_disagreement']['ending_probe']['padded_pcm_sha256']==probes[0]['sha256']
+    else:
+        assert not calls and not final.get('automatic_retakes') and not final.get('audio_gate_approved_takes')
 
 
 def test_copied_model_cannot_confirm_its_own_disagreement(tmp_path,monkeypatch):

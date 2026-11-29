@@ -18,7 +18,7 @@ def snapshot_take(store, job_id, utterance, path):
         if unit is None:
             raise Error('unknown_utterance','Choose an utterance in the saved plan.')
         clip = jobs.clip_key(unit,job)
-        receipt = jobs.valid_clip(store,clip)
+        receipt = jobs.valid_take(store,job,unit,clip)
         if not receipt:
             raise Error('qa_missing_clip','This passage has no committed verified audio.')
         copyfile(store.root/'clips'/clip/'audio.pcm',path)

@@ -2,39 +2,57 @@
 
 Bounded cardinal, negation and contextual abbreviation readings are
 canonicalized. Decimal/version strings and leading zeros remain distinct.
-Homophones such as for/four and know/no are deliberately not equated.
+Counts and negation retain their distinct comparison tokens.
 """
 from calendar import monthrange
 from difflib import SequenceMatcher
 import re,unicodedata
-from .abbreviations import EMAIL_HEAD
+from .abbreviations import EMAIL_HEAD, TITLES
 from .context_forms import MONTHS, duration_pair, money_words
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
+from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 
-POLICY='bounded-english-composed-scale-typed-v53'
+POLICY='bounded-english-composed-scale-typed-v66'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
+PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',re.I)
 SPECIAL_NEGATIVES={"can't":'can',"won't":'will',"shan't":'shall'}
+HAVE_CONTRACTIONS = {word+"'ve":(word,'have') for word in
+                     ('i','you','we','they','could','should','would','might','must')}
 SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored','harbouring':'harboring',
-                   'café':'cafe','cafés':'cafes','fulfilment':'fulfillment','fulfilments':'fulfillments',
+                   'café':'cafe','cafés':'cafes','cádiz':'cadiz','señor':'senor',
+                   'fulfilment':'fulfillment','fulfilments':'fulfillments',
                    'colour':'color','colours':'colors','coloured':'colored','colouring':'coloring',
                    'dialogue':'dialog','dialogues':'dialogs',
                    'behaviour':'behavior','behaviours':'behaviors',
                    'defence':'defense','defences':'defenses',
                    'favour':'favor','favours':'favors','favourable':'favorable',
+                   'grey':'gray','blonde':'blond',
                    'gonorrhoea':'gonorrhea','mould':'mold','moulds':'molds',
                    'odour':'odor','odours':'odors',
                    'maximise':'maximize','recognise':'recognize',
-                   'traveller':'traveler','travellers':'travelers'}
+                   'traveller':'traveler','travellers':'travelers',
+                   'travelled':'traveled','travelling':'traveling',
+                   'syphon':'siphon','syphons':'siphons','syphoned':'siphoned','syphoning':'siphoning',
+                   'gipsy':'gypsy','gipsies':'gypsies','moustache':'mustache','armour':'armor',
+                   # CMUdict gives both surname spellings the phones R IY1 D.
+                   'reid':'reed'}
 COMPOUND_SPELLINGS={'dustbowl':('dust','bowl'),'mathml':('math','ml'),'dtbook':('dt','book'),
                     'textbox':('text','box'),'textboxes':('text','boxes'),
                     'shortname':('short','name'),'shortnames':('short','names'),
                     'reflog':('ref','log'),'reflogs':('ref','logs'),
                     'wordstar':('word','star'),'touchtypable':('touch','typable'),
-                    'filename':('file','name')}
+                    'filename':('file','name'),'dockhand':('dock','hand'),
+                    'dockhands':('dock','hands'),'stonemason':('stone','mason'),
+                    'stonemasons':('stone','masons'),
+                    'everybody':('every','body'),"everybody's":('every',"body's"),
+                    'today':('to','day'),'tomorrow':('to','morrow'),'forever':('for','ever'),
+                    'daresay':('dare','say'),'onto':('on','to'),'someday':('some','day'),
+                    'goodbye':('good','bye'),'goldfish':('gold','fish'),
+                    'sandpit':('sand','pit'),'gatehouse':('gate','house')}
 ORDINALS={word:i for i,word in enumerate(['zeroth','first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth','thirteenth','fourteenth','fifteenth','sixteenth','seventeenth','eighteenth','nineteenth','twentieth'])}
 ORDINALS.update(thirtieth=30,fortieth=40,fiftieth=50,sixtieth=60,seventieth=70,eightieth=80,ninetieth=90)
 SCALES={'thousand':1000,'million':10**6,'billion':10**9}
@@ -75,10 +93,20 @@ SPOKEN_CODE_PAIR=re.compile(
     rf'\b({SPOKEN_DIGIT}(?: {SPOKEN_DIGIT}){{0,3}}) ([A-Z](?: [A-Z]){{1,5}}), '
     rf'({SPOKEN_DIGIT}(?: {SPOKEN_DIGIT}){{1,7}}), (and|or) '
     rf'({SPOKEN_DIGIT}(?: {SPOKEN_DIGIT}){{1,7}})\b')
-NAME_OBSERVATIONS = ((re.compile(r'\bSymPy\b'),re.compile(r'\bsimpy\b',re.I)),)
+SYSTEM_NAME = re.compile(r'\bSymPy\b')
+DIALECT_FORMS = {
+    'alvays': 'always', 'bloo': 'blew', 'bordy': 'body', 'chust': 'just',
+    'coom': 'come', "dat's": "that's", 'dey': 'they', "dere's": "there's",
+    'haff': 'have', 'joo': 'you', 'noos': 'news', 'orl': 'all',
+    'tinking': 'thinking', 'troo': 'true', 've': 'we', 'vorks': 'works',
+    'vy': 'why', "yoo'd": "you'd",
+}
+DIALECT_CONTEXT_FORMS = {'de': ('the',), 'ja': ('yeah', 'yah', 'ya'), 'ya': ('yeah', 'yah')}
 LEGACY_POSSESSIVE = re.compile(r"(?<=[A-Za-z])\u0313(?=[sS](?!\w))")
 APOSTROPHE_S = re.compile(r"(?P<stem>[a-z]{2,})(?P<mark>['’]?)s", re.I)
 DOTTED_US = re.compile(r'(?<![\w.])U\.S\.(?!\w)')
+HONORIFIC_SPELLINGS = {short:TITLES[short].casefold() for short in ('mr','mrs','dr')}
+PERIODLESS_HONORIFIC = re.compile(r'(?<![\w.@/\-])(?:mr|mrs|dr)(?=\s)',re.I)
 SECONDS_MERIDIEM = re.compile(r'(\bseconds?[ \t]+)([AP])[. \t]+M\.?(?!\w)',re.I)
 SHA_LABEL = re.compile(r'(?<!\w)sha[-‐‑– \t]?(1|2|3(?:-(?:224|256|384|512))?|224|256|384|512(?:/(?:224|256))?)'
                        r'(s?)(?!\w|[-/][0-9])',re.I)
@@ -179,12 +207,92 @@ def filename_notation(expected, observed):
     return WRITTEN_FILENAME.sub(exact_spelling, observed)
 
 
-def name_observation(expected,observed):
-    for source,alternate in NAME_OBSERVATIONS:
-        spellings = {context:match[0] for match in source.finditer(expected)
-                     if any(context:=word_context(expected,*match.span()))}
-        if spellings:
-            observed = alternate.sub(lambda match:spellings.get(word_context(observed,*match.span()),match[0]),observed)
+def dialect_spelling_matches(reference, index, observed):
+    printed = reference[index]
+    if printed in DIALECT_CONTEXT_FORMS:
+        return observed in DIALECT_CONTEXT_FORMS[printed]
+    if DIALECT_FORMS.get(printed) != observed:
+        return False
+    before = reference[index-1] if index else ''
+    after = reference[index+1] if index+1<len(reference) else ''
+    # These spellings can also represent the word half or a ringing sound.
+    if printed == 'haff':
+        return before in ('alvays', 'always', 'better') or (
+            after == 'to' and before in ('dey', 'he', 'i', 'she', 'they', 've', 'we', 'yoo', 'you'))
+    if printed == 'tinking':
+        return before == 'stop' and after == 'about'
+    return True
+
+
+def source_spelling_observation(expected, observed, name_roles=None):
+    """Resolve known phonetic renderings only at their printed word sites."""
+    from .dialogue_analysis import quotations
+
+    def surface(match):
+        return match[0].lower().replace('’', "'")
+
+    expected_words = list(SOURCE_WORD.finditer(expected))
+    heard_words = list(SOURCE_WORD.finditer(observed))
+    reference = list(map(surface, expected_words))
+    heard = list(map(surface, heard_words))
+    if reference == heard:
+        return observed
+    roles = name_roles or {}
+    candidates = {i for i, other, name in name_observation_spellings(expected)
+                  if i < len(heard) and heard[i] == other
+                  and not (name in roles and other in roles and roles[name]!=roles[other])}
+    if DIALECT_FORMS.keys() & set(reference):
+        for quote in quotations(expected).quotations:
+            sites = [i for i, match in enumerate(expected_words)
+                     if quote.start < match.start() and match.end() < quote.end]
+            # Accept written dialect evidence inside one printed quotation.
+            # A lone spelling also occurs in names, headings and other languages.
+            if len(DIALECT_FORMS.keys() & {reference[i] for i in sites}) < 2:
+                continue
+            candidates.update(i for i in sites if i < len(heard)
+                              and dialect_spelling_matches(reference, i, heard[i]))
+    if not candidates or not any(a == b for a, b in zip(reference, heard)):
+        return observed
+    sites = stable_replacement_sites(reference, heard, candidates)
+    for i in sorted(sites, reverse=True):
+        start, end = heard_words[i].span()
+        observed = observed[:start] + expected_words[i][0] + observed[end:]
+    return observed
+
+
+def name_observation(expected, observed, name_roles=None):
+    contexts = {context for match in SYSTEM_NAME.finditer(expected)
+                if any(context := word_context(expected, *match.span()))}
+    if contexts:
+        observed = re.sub(r'\bsimpy\b', lambda match: 'SymPy' if
+                          word_context(observed, *match.span()) in contexts else match[0], observed, flags=re.I)
+    return source_spelling_observation(expected, observed, name_roles)
+
+
+def honorific_observation(expected, observed):
+    """Match a recognizer's abbreviated title before the same printed name."""
+    if not PERIODLESS_HONORIFIC.search(observed):
+        return observed
+
+    written = list(LEX.finditer(expected))
+    spoken = list(LEX.finditer(observed))
+    reference = [match[0].casefold().replace('’',"'") for match in written]
+    heard = [match[0].casefold().replace('’',"'") for match in spoken]
+    candidates = set()
+    for index,(title,other) in enumerate(zip(written[:-1],spoken[:-1])):
+        if (HONORIFIC_SPELLINGS.get(heard[index]) != reference[index]
+                or reference[index+1] != heard[index+1]
+                or not PERIODLESS_HONORIFIC.match(observed,other.start())):
+            continue
+        name = written[index+1]
+        if (len(name[0])>1 and name[0][0].isupper()
+                and expected[title.end():name.start()].isspace()
+                and observed[other.end():spoken[index+1].start()].isspace()):
+            candidates.add(index)
+    if candidates:
+        for index in sorted(stable_replacement_sites(reference,heard,candidates),reverse=True):
+            start,end = spoken[index].span()
+            observed = observed[:start]+written[index][0]+observed[end:]
     return observed
 
 
@@ -267,10 +375,10 @@ def reference_range_observation(expected, observed):
 
 
 def contextual_clock_observation(expected, observed):
-    from .typed_readings import clock_words
+    from .typed_readings import CLOCK_DESIGNATOR, clock_words
 
     def matching_time(match):
-        spoken = clock_words(*match.groups())
+        spoken = clock_words(*match.groups(),has_designator=bool(CLOCK_DESIGNATOR.match(observed,match.end())))
         pattern = r'\b' + r'[ \-]+'.join(map(re.escape,spoken.split())).replace('’',"[’']") + r'\b'
         context = word_context(observed,*match.span())
         if not any(context):
@@ -282,14 +390,15 @@ def contextual_clock_observation(expected, observed):
     return WRITTEN_CLOCK.sub(matching_time,observed)
 
 
-def notation_observation(expected, observed):
+def notation_observation(expected, observed, *, name_roles=None):
     """Resolve ASR formatting that represents the chosen spoken reading."""
     observed=spoken_currency_observation(expected,observed)
     observed=contextual_years(expected,observed)
     observed=domain_notation(expected,observed)
     observed=email_notation(expected,observed)
     observed=filename_notation(expected,observed)
-    observed=name_observation(expected,observed)
+    observed=name_observation(expected,observed,name_roles)
+    observed=honorific_observation(expected,observed)
     observed=apostrophe_s_observation(expected,observed)
     observed=keyboard_observation(expected,observed,word_context)
     observed=code_pair_observation(expected,observed)
@@ -561,6 +670,7 @@ def comparison_tokens(text):
     text=SHA_LABEL.sub(lambda match:'sha'+match[1].replace('-','_').replace('/','_')+match[2],text)
     text=SPOKEN_PERCENT.sub('percent',PRINTED_PERCENT.sub(' percent',text))
     text=SPOKEN_PARENTHESIS.sub(r'\1 parenthesis',text)
+    text=PENCE_COMPOUND.sub(r'\1 pence',text)
     text=text.lower().replace('’',"'").replace('±',' plus or minus ')
     ts=[];end=0
     for match in LEX.finditer(text):
@@ -591,6 +701,7 @@ def comparison_tokens(text):
         elif t=='cannot':out.extend(['can','not'])
         elif t.endswith("n't") and t!="ain't":out.extend([t[:-3],'not'])
         elif t=="ain't":out.append(t)
+        elif t in HAVE_CONTRACTIONS:out.extend(HAVE_CONTRACTIONS[t])
         elif t=="it's":out.append('its')
         elif t=='alright':out.extend(('all','right'))
         elif t in COMPOUND_SPELLINGS:out.extend(COMPOUND_SPELLINGS[t])
@@ -637,7 +748,67 @@ def shared_residual_sites(expected, first, second):
     return sites(first)&sites(second)
 
 
-UNITS=r'(?:centi|milli|kilo)?met(?:er|re)s?|milligrams?|kilograms?|grams?|pounds?|yards?|seconds?|degrees?|inch(?:es)?|feet|foot|cm|mm|mg|kg|lbs?|(?:milli|micro)?volts?|kilopascals?|megabytes?|megabits?|kilobytes?|kilobits?|cups?|teaspoons?|tablespoons?|lit(?:er|re)s?|millilit(?:er|re)s?|celsius|fahrenheit|kelvin|ounces?|hours?|minutes?'
+def aligned_substitutions(expected, observed):
+    """Find equal-length replacement runs bounded by matching source words."""
+    reference = comparison_tokens(expected)
+    heard = comparison_tokens(notation_observation(expected,observed))
+    if len(reference)!=len(heard):
+        return None
+    edits = SequenceMatcher(None,reference,heard,autojunk=False).get_opcodes()
+    if any(action not in ('equal','replace') or i!=k or j!=l for action,i,j,k,l in edits):
+        return None
+    spans = [(i,j) for action,i,j,_,_ in edits if action=='replace'
+             and ((i and reference[i-1]==heard[i-1]) or (j<len(reference) and reference[j]==heard[j]))]
+    return (reference,heard,spans) if spans else None
+
+
+def isolated_substitutions(alignment):
+    return {start for start,end in alignment[2] if end==start+1} if alignment else set()
+
+
+def stable_replacement_sites(reference, heard, candidates):
+    """Keep a positional replacement only if every shortest edit path uses it."""
+    wanted = sum(1<<index for index in candidates)
+    costs = list(range(len(heard)+1))
+    witnesses = [0]*len(costs)
+    for i,word in enumerate(reference,1):
+        next_costs,next_witnesses = [i],[0]
+        for j,other in enumerate(heard,1):
+            diagonal = costs[j-1]+(word!=other)
+            deletion = costs[j]+1
+            insertion = next_costs[-1]+1
+            best = min(diagonal,deletion,insertion)
+            # Intersect the witnesses from all equally good predecessor paths.
+            shared = wanted
+            if diagonal==best:
+                positional = wanted & (1<<(i-1)) if i==j and word!=other else 0
+                shared &= witnesses[j-1]|positional
+            if deletion==best:
+                shared &= witnesses[j]
+            if insertion==best:
+                shared &= next_witnesses[-1]
+            next_costs.append(best)
+            next_witnesses.append(shared)
+        costs,witnesses = next_costs,next_witnesses
+    return {index for index in candidates if witnesses[-1] & (1<<index)}
+
+
+def shared_adjacent_substitutions(first, second):
+    """Require both recognizers to agree on a word within a replacement run."""
+    reference,heard,left = first
+    _,other,right = second
+    first_sites = {i for start,end in left for i in range(start,end)}
+    second_sites = {i for start,end in right for i in range(start,end)}
+    adjacent = {i for start,end in (*left,*right) if end>start+1 for i in range(start,end)}
+    candidates = {i for i in first_sites & second_sites & adjacent if heard[i]==other[i]}
+    if candidates:
+        candidates = stable_replacement_sites(reference,heard,candidates)
+    if candidates:
+        candidates = stable_replacement_sites(reference,other,candidates)
+    return {(i,i+1,(heard[i],)) for i in candidates}
+
+
+UNITS=r'(?:centi|milli|kilo)?met(?:er|re)s?|milligrams?|kilograms?|grams?|pounds?|yards?|seconds?|degrees?|inch(?:es)?|feet|foot|cm|mm|mg|kg|lbs?|(?:milli|micro)?volts?|kilopascals?|megabytes?|megabits?|kilobytes?|kilobits?|cups?|teaspoons?|tablespoons?|lit(?:er|re)s?|millilit(?:er|re)s?|celsius|fahrenheit|kelvin|ounces?|hours?|minutes?|pence'
 UNIT_WORD=re.compile(UNITS)
 
 
@@ -678,7 +849,7 @@ def mathematical_markers(text):
     from collections import Counter
     from .abbreviations import expand
     from .linguistic import comparison_text
-    text=comparison_text(text)
+    text=PENCE_COMPOUND.sub(r'\1 pence',comparison_text(text))
     # Observers often transcribe a dimension's “by” as x. A written
     # length unit and two complete values own this equivalence.
     span=r'(?<![\w.])[0-9]{1,9}(?:\.[0-9]+)?(?:\s*[x×]\s*[0-9]{1,9}(?:\.[0-9]+)?){1,2}(?=\s*(?:mm|cm|km|m|(?:milli|centi|kilo)?met(?:er|re)s?)\b)'

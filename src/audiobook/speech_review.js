@@ -126,7 +126,7 @@ function passage(row) {
 function renderFlags() {
   const query = get('search').value.trim().toLowerCase();
   const rows = passages().filter(row => ['reason', 'chapter', 'pattern'].every(field => !get(field).value || row[field] === get(field).value)
-    && (!query || [row.utterance, row.intended, row.transcript, ...row.source.map(b => b.text)]
+    && (!query || [row.utterance, row.intended, row.transcript, row.second_transcript, ...row.source.map(b => b.text)]
       .some(value => value && value.toLowerCase().includes(query))));
   const patterns = new Map();
   for (const row of rows) {

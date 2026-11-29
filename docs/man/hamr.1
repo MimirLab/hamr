@@ -1,4 +1,4 @@
-.TH HAMR 1 "2026-11-24" "hamr 0.4.9.dev46" "User Commands"
+.TH HAMR 1 "2026-11-25" "hamr 0.4.9.dev90" "User Commands"
 .SH NAME
 hamr \- turn EPUB, PDF, Markdown and plain-text documents into local audiobooks
 .SH SYNOPSIS
@@ -54,6 +54,18 @@ to add OCR during ordinary setup.
 sets up local voice preparation. Use
 .BI \-\-wash-profile " PROFILE"
 to choose an exact preparation profile.
+.B \-\-cast-analysis
+checks local character retrieval and text analysis models on this hardware and saves their recipes.
+Use
+.BI \-\-cast-profile " PROFILE"
+to select an exact candidate shown by
+.B "hamr doctor \-\-json"
+or
+.BI \-\-cast-context " TOKENS"
+to request a larger complete context.
+Use
+.BI \-\-embedding-profile " PROFILE"
+to choose the encoder explicitly.
 .TP
 .B "doctor, profiles"
 Describe this installation and hardware, or list speech profiles.
@@ -76,11 +88,63 @@ to request an installed treatment. Use
 .BI \-\-channel " NUMBER"
 to choose a source channel numbered from one.
 .TP
+.B "\-\-cast-analysis enhanced, \-\-cast-analysis code"
+Full Cast uses a configured local model in
+.BR plan ,
+.BR queue ,
+or
+.B open
+after
+.BR "hamr setup \-\-cast-analysis" .
+Use
+.B enhanced
+to require local analysis or
+.B code
+to skip new model calls. The model reviews uncertain identities and speakers.
+Hamr retrieves evidence for each character and releases the encoder before
+writing dossiers with the text model. Authored and manual assignments take
+precedence. Before rendering, Breeze records a reference for each automatically
+cast actor with a supported profile. The local speech checker verifies its
+script. Resume reuses the committed references and analysis.
+.TP
+.B "cast inspect, cast export"
+Inspect a saved book's character assignments and pinned references, or export
+an editable source-bound cast recipe. Use
+.B "hamr cast export JOB \-\-output cast.json"
+to write a new file and print its revision-checked repair command.
+Change a role's voice, display label or brief in that file, then apply the
+printed command and resume the job. The voice value
+.B narrator
+uses the narrator's reference while preserving the character identity.
+.TP
+.B "cast dossier JOB"
+List characters and their planned speech. Use
+.BI \-\-role " NAME"
+for source descriptions, nearby dialogue, a suggested voice brief and
+preview commands. The output describes the complete book for new plans,
+including chapters outside the render selection.
+With local analysis configured, the dossier includes a cited biography.
+Use \fB\-\-json\fR for the exact source evidence, claim scope, and
+unresolved judgments.
+.TP
+.B "cast review JOB \-\-serve"
+Open a local browser editor for the saved cast. Find speaker evidence and
+saved recordings, change an actor or brief, or reassign an exact dialogue
+occurrence. Link a series actor to reuse an exact saved voice from another book.
+Preview the affected speech requests before applying a new
+revision. Use
+.B "hamr resume JOB"
+to render the revised book.
+.TP
 .BI "open " DOCUMENT
 Review the plan, render, check and assemble a book.
 Use
 .BI \-\-voice " cast:CHARACTER"
 to select a voice for this book,
+.B \-\-full-cast
+to give recognized speaking roles individual voices, or
+.BI \-\-cast-file " FILE"
+to supply source-bound assignments,
 .B \-\-yes
 to confirm in advance, and
 .B \-\-play
@@ -135,8 +199,10 @@ Use
 followed by
 .B "hamr resume JOB --no-synthesis"
 to master a new edition from the saved and checked recordings.
-The default mastering applies one gain to the whole book and checks the
-encoded playback peaks. Timing and the previous edition are preserved.
+Default mastering calibrates each voice's ordinary speech, then adjusts
+explicit quiet and forceful delivery relative to it. Verified mixed dialogue
+and reporting scopes receive separate level control. The encoded speech levels
+and peaks are checked. Timing and the previous edition are preserved.
 .TP
 .B "pause, cancel, cleanup"
 Mark an idle job paused or cancelled, or inspect unreferenced data.

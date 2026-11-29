@@ -1,14 +1,36 @@
 from __future__ import annotations
-import argparse,json,os,signal,subprocess,sys,time,wave
+import argparse,json,os,signal,subprocess,sys,tempfile,time,wave
 from pathlib import Path
-from . import __version__
-from .core import Error,Store,RATE,atomic,dumps,loadjson,writejson
+from . import __version__,quote_timing
+from .core import Error,Store,RATE,atomic,digest,dumps,filehash,loadjson,writejson,key
 from .importers import inspect,cached_inspect
 from .planner import plan
 from .backend import Engine,doctor,save_voice,setup
 from .cast import preference
-from .jobs import bind_speech,cleanup,create,render,repair,speak,summary,excerpt
+from .jobs import bind_speech,clip_key,cleanup,create,render,repair,speak,summary,excerpt,valid_take
 from .installation import command, shell_command
+
+
+def save_passage_preview(store, job, unit, data, receipt):
+    root = store.path(job)
+    presentation = {'mode': 'off'}
+    with tempfile.TemporaryDirectory(prefix='preview-', dir=root) as staging:
+        wave_path = Path(staging) / 'audio.wav'
+        if job.get('mastering') == 'natural':
+            from .mastering_levels import preview_wav
+            presentation = preview_wav(store, job, unit, data, receipt, wave_path)
+        else:
+            with wave.open(str(wave_path), 'wb') as output:
+                output.setparams((1, 2, RATE, 0, 'NONE', 'not compressed'))
+                output.writeframes(data)
+        audio = wave_path.read_bytes()
+    checksum = digest(audio)
+    destination = root / f'preview-{unit["id"]}-{checksum}.wav'
+    if destination.is_symlink() or destination.exists() and not destination.is_file():
+        raise Error('unsafe_path', 'The passage preview path must be a regular file.')
+    if not destination.exists() or filehash(destination) != checksum:
+        atomic(destination, audio)
+    return destination, checksum, presentation
 
 
 def emit(value,json_mode=False):
@@ -16,17 +38,67 @@ def emit(value,json_mode=False):
     if isinstance(value,dict) and 'job' in value:
         error=value.get('error') or {}
         status=value['status']
+        cast_progress=value.get('cast_progress')
+        references=value.get('actor_reference_progress')
+        if status=='queued' and cast_progress:
+            status='Full Cast preparation'
+        elif status=='queued' and references:
+            status='Character voice preparation'
         if status=='needs_review':
             status={'speech_qa_pending':'Speech check pending', 'speech_qa_review':'Listening review needed',
                     'listening_review':'Listening review needed', 'source_review':'Source review needed'}.get(error.get('code'),'Needs review')
         print(f'{value["job"]} · {status} · {value.get("title","")}')
+        if value['status']!='ready' and (verified:=value.get('verified_clips')):
+            total = value.get('total_unique_takes')
+            count = f'{verified:,} of {total:,}' if total is not None else f'{verified:,}'
+            print(f'Saved audio matches {count} takes in the current plan.')
+        if cast_progress and 'roles_to_refresh' in cast_progress:
+            count = cast_progress['roles_to_refresh']
+            print(f'Character evidence refresh · {count:,} affected {"role" if count==1 else "roles"}')
+        if cast_progress and cast_progress['phase']!='starting':
+            label=cast_progress['label']
+            if 'total' in cast_progress:
+                label+=f' · {cast_progress["completed"]:,} of {cast_progress["total"]:,} saved'
+            elif 'roles_to_refresh' in cast_progress and cast_progress['phase'] in ('saved','dossiers'):
+                label+=f' · {cast_progress["dossier_packets"]:,} dossier packets saved'
+            elif cast_progress['phase']=='saved':
+                label+=f' · {cast_progress["speaker_proposals"]:,} proposals · {cast_progress["speaker_reviews"]:,} speaker checks'
+            print(label)
+        if cast_progress:
+            if analysis := cast_progress.get('analysis_profile'):
+                print('Saved local analysis route · '+analysis['profile'])
+            if profile := cast_progress.get('embedding_profile'):
+                print('Saved character retrieval · '+profile)
+            if profile := cast_progress.get('breeze_profile'):
+                print('Configured Breeze rendering · '+profile)
+        if references:
+            counts = (f'{references["recorded_roles"]:,} of {references["total_roles"]:,} recorded'
+                      f' · {references["verified_roles"]:,} speech-verified')
+            if references['attempted_roles']>references['recorded_roles']:
+                counts+=f' · {references["attempted_roles"]:,} attempted'
+            if references['fallback_roles']:
+                counts+=f' · {references["fallback_roles"]:,} fell back to assigned voices'
+            print('Saved character voice references · '+counts)
         if value.get('output'): print(Path(value['output']) / 'book.m4b')
+        if fallback:=value.get('cast_analysis_fallback'):
+            print('Full Cast used code-based speaker attribution. '+fallback['message'])
+            if fallback.get('action'):
+                print(fallback['action'])
+        if (checks:=value.get('mastering_checks')) and checks['unresolved_delivery_regions']:
+            print(f'Hamr kept the model\'s volume changes in {checks["unresolved_passages"]} passage(s) because timing or loudness was uncertain.')
+            print(f'Level report: {checks["report"]}\nPreview the first affected passage:\n{checks["preview"]}')
         if (delivery:=value.get('performance')) and delivery['fallbacks']:
             print(f'Ordinary reading used after a speech check on {delivery["fallbacks"]} directed passage(s).')
+        if reactions:=value.get('reaction_omissions'):
+            print(f'Kept the narration for {len(reactions)} character reaction(s) after speech checks found extra words.')
+            if value.get('output'): print(Path(value['output']) / 'companion.json')
         if error.get('message'): print(error['message'])
         if value['status']=='needs_review' and value.get('planned_output'):
             print(f'Current audiobook publication is on hold. Planned file: {value["planned_output"]}')
         if error.get('action'): print(error['action'])
+        if (refresh:=value.get('cast_dossier_refresh')) and not error.get('action'):
+            print('If interrupted, resume the saved book.')
+            print(refresh['resume'])
         if detail:=value.get('speech_review'):
             names=', '.join(detail['first_passages'])
             if names:
@@ -84,6 +156,21 @@ def print_doctor(result):
         print(f'  {washing["reason"]}')
         if not names and washing['recommended_profile']:
             print(f'  {washing["setup_command"]}')
+    if analysis:=result.get('cast_analysis'):
+        active=analysis['active']
+        print(f'Local cast analysis runtime: {active["identity"]["profile"] if active else "optional setup available" if analysis["recommended"] else "unavailable"}.')
+        print(f'  {analysis["reason"]}')
+        if choice:=analysis['recommended']:
+            print(f'  Setup candidate {choice["profile"]} · {choice["context"]} tokens · '
+                  f'{choice["cache_key"]}/{choice["cache_value"]} cache · {choice["decoding"]} decoding.')
+        if analysis['setup_command'] and not analysis['ready']:
+            print(f'  {analysis["setup_command"]}')
+    if retrieval:=result.get('cast_embedding'):
+        installed = retrieval['active']
+        label = installed['identity']['profile'] if installed else 'setup available' if retrieval['recommended'] else 'unavailable'
+        print(f'Full Cast character retrieval: {label}.')
+        if not installed and retrieval['setup_command']:
+            print('  '+retrieval['setup_command'])
     for gpu in host['gpus']:
         memory=gpu.get('available_vram_bytes')
         detail=f'{memory/1024**3:.1f} GiB available budget/free memory' if memory is not None else 'shared or unknown memory'
@@ -174,6 +261,10 @@ def choose_backend(store, json_mode, *, automatic=False, advanced=False, include
         print('Please enter a listed number or model ID, or q to cancel.')
 
 def add_source(p):
+    p.add_argument('--full-cast',action='store_true',help='Give speaking characters distinct voices')
+    p.add_argument('--cast-file',type=Path,help='Source-bound character assignments and voice choices as JSON')
+    p.add_argument('--cast-analysis',choices=['enhanced','code'],
+                   help='Require local text analysis or skip new model calls. Full Cast uses a configured model by default.')
     p.add_argument('--entry',help='Publication ID when a directory or archive contains more than one book')
     p.add_argument('--format',dest='source_format',help='Reader to use for an ambiguous file type')
     p.add_argument('--encoding',help='Known encoding of plain text, AsciiDoc, Org, LaTeX, reStructuredText, TextBundle or compiled HTML Help')
@@ -214,6 +305,10 @@ def policy(a):
     if getattr(a,'chapters',None) is not None:
         from .selection import parse
         selected['chapters']=parse(a.chapters)
+    if getattr(a,'cast_file',None):
+        selected['full_cast']=loadjson(a.cast_file)
+    elif getattr(a,'full_cast',False):
+        selected['full_cast']={}
     return selected
 
 def parser():
@@ -242,6 +337,10 @@ def parser():
     scope.add_argument('--diagnostic-asr',choices=('auto','fluid-int8'),help='Install only the optional local speech diagnostic')
     scope.add_argument('--ocr-only',action='store_true',help='Set up offline OCR for scanned PDFs')
     scope.add_argument('--wash-only',action='store_true',help='Set up local preparation of custom voice references')
+    scope.add_argument('--cast-analysis',action='store_true',help='Set up local Full Cast character retrieval and analysis')
+    q.add_argument('--cast-profile',help='Select an exact local analysis profile from hamr doctor --json')
+    q.add_argument('--embedding-profile',help='Select an exact Full Cast embedding profile from hamr doctor --json')
+    q.add_argument('--cast-context',type=int,help='Analysis context tokens. By default, setup chooses a window that fits.')
     q.add_argument('--wash-profile',help='Voice preparation profile from hamr doctor (default: auto)')
     from .checks_setup import PROFILES as asr_profiles
     q.add_argument('--asr-profile',choices=asr_profiles,help='Choose offline speech verification (default: auto)')
@@ -270,6 +369,7 @@ def parser():
     q.add_argument('--mastering',choices=mastering_modes,help='Reassemble using the accepted narration with this mastering mode')
     q.add_argument('--chapters',help='Replace source chapter occurrence selection; all restores complete source order.')
     q.add_argument('--expect-revision',type=int,help='Apply only to the specified job revision')
+    q.add_argument('--cast-file',type=Path,help='Replace the source-bound character assignments and cast')
     for state in ['pause','cancel']:
         q=sub(state,'Mark a non-running job '+state+'d'); q.add_argument('job')
     q=sub('cleanup','Report or remove unreferenced owned scratch/cache'); q.add_argument('--apply',action='store_true'); q.add_argument('--purge-job')
@@ -315,6 +415,26 @@ def parser():
             z.add_argument('--reference',type=Path,required=True)
             z.add_argument('--wash',default='auto',help='Use an installed qualified treatment when needed, off, or an explicit profile')
             z.add_argument('--channel',type=int,help='Use one source channel, numbered from 1')
+    q=sub('cast','Inspect and edit a book’s character assignments')
+    cast_commands=q.add_subparsers(dest='cast_command',required=True)
+    z=cast_commands.add_parser('inspect',help='Show a saved book cast and voice fingerprints')
+    z.add_argument('job')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('dossier',help='Read character evidence and suggested voice briefs')
+    z.add_argument('job')
+    z.add_argument('--role',help='Show one character by name or exact role ID')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('export',help='Write an editable, source-bound cast recipe')
+    z.add_argument('job')
+    z.add_argument('--output',type=Path,help='Write a new cast file; omit to print the JSON recipe')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('review',help='Review and edit a saved cast')
+    z.add_argument('job')
+    modes=z.add_mutually_exclusive_group()
+    modes.add_argument('--serve',action='store_true',help='Open a local browser review')
+    modes.add_argument('--edit',type=Path,help='Preview a revision-bound JSON edit')
+    z.add_argument('--apply',action='store_true',help='Apply the previously previewed JSON edit')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     sub('completion','Print shell completion').add_argument('shell',choices=('bash','zsh','fish'))
     from .operator_cli import add_commands
     add_commands(subs)
@@ -459,6 +579,8 @@ def dispatch(argv=None):
             from .setup_progress import SetupProgress
             progress=SetupProgress()
             asr_options={'asr_profile':a.asr_profile} if a.asr_profile else {}
+            if not a.cast_analysis and (a.cast_profile is not None or a.cast_context is not None or a.embedding_profile is not None):
+                raise Error('setup_scope','--cast-profile, --cast-context, and --embedding-profile require --cast-analysis.')
             if a.wash_profile and not a.wash_only:
                 raise Error('setup_scope','--wash-profile requires --wash-only.')
             if a.wash_only and (a.asr_profile or a.ocr_profile or a.backend_profile or a.auto or a.choose):
@@ -467,7 +589,16 @@ def dispatch(argv=None):
                 raise Error('setup_scope','--asr-profile requires ordinary setup or --checks-only.')
             if a.ocr_profile and (a.checks_only or a.engine_only or a.diagnostic_asr):
                 raise Error('setup_scope','--ocr-profile needs ordinary setup or --ocr-only.')
-            if a.wash_only:
+            if a.cast_analysis:
+                if a.asr_profile or a.ocr_profile or a.backend_profile or a.auto or a.choose:
+                    raise Error('setup_scope','--cast-analysis installs character retrieval and analysis independently.')
+                from .cast_setup import provision as provision_cast
+                from .embedding_setup import provision as provision_embeddings
+                with s.lock('pipeline'):
+                    embedding = provision_embeddings(s,progress,a.cache,a.embedding_profile)
+                    analysis = provision_cast(s,progress,a.cache,a.cast_profile,a.cast_context)
+                result={'schema_version':1,'cast_analysis':analysis,'cast_embedding':embedding}
+            elif a.wash_only:
                 from .wash_setup import provision as provision_wash
                 with s.lock():
                     result={'schema_version':1,'voice_preparation':provision_wash(s,progress,a.cache,a.wash_profile or 'auto')}
@@ -529,6 +660,10 @@ def dispatch(argv=None):
                 if result.get('ocr'): print('Offline scanned PDF support ready.')
                 if result.get('voice_preparation'):
                     print(f'Local voice preparation ready: {result["voice_preparation"]["profile"]}.')
+                if analysis:=result.get('cast_analysis'):
+                    installed=analysis['qualification']['identity']
+                    print(f'Local cast analysis runtime verified: {installed["profile"]} · {installed["context"]} tokens.')
+                    print(f'Local character evidence retrieval verified: {result["cast_embedding"]["identity"]["profile"]}.')
                 if result.get('speech_diagnostic'):
                     print('Fluid diagnostic ready. Use hamr transcribe CLIP.wav to compare local recognizers.')
                 elif result.get('speech_diagnostic_advice'):
@@ -544,14 +679,22 @@ def dispatch(argv=None):
             from .intake import extract_location
             emit(extract_location(a.book,a.location,a.output),jm)
         elif a.command=='plan':
+            from .cast_analysis import mode, prepare
             from .intake import inspect_source
+            selected = policy(a)
+            cast_mode = mode(s,selected,a.cast_analysis)
             doc=inspect_source(a.source,s.root/'extractions',entry=a.entry,format=a.source_format,offline=a.offline,
                                encoding=a.encoding)
-            result = plan(doc,policy(a),a.aliases,context_reviewer=a.context_review_endpoint)
+            if cast_mode:
+                with s.lock('pipeline'):
+                    selected = prepare(s,doc,selected,cast_mode)
+            result = plan(doc,selected,a.aliases,context_reviewer=a.context_review_endpoint)
             emit(result,True)
         elif a.command in ('queue','open'):
             from .book_flow import check_source, finish_book, play_output, preflight
+            from .cast_analysis import mode
             from .intake import inspect_source
+            cast_mode = mode(s,policy(a),a.cast_analysis)
             source_options = {'entry':a.entry,'format':a.source_format,'offline':a.offline,'encoding':a.encoding}
             check_source(a.source,**source_options)
             preview_sha = None
@@ -575,6 +718,8 @@ def dispatch(argv=None):
                     if counts['code']: print(f'{counts["code"]} literal blocks: {p["policy"]["code"]}. Exact commands remain in the timed companion. Enter c to change.',file=sys.stderr)
                     if delivery:=p.get('performance'):
                         print(f'Delivery cues identified: {delivery["candidates"]} ({delivery["mode"]}).',file=sys.stderr)
+                    if cast_mode:
+                        print('After confirmation, the installed local model will review uncertain dialogue before synthesis.',file=sys.stderr)
                     print(f'{len(p["issues"])} locations need review.',file=sys.stderr)
                     try: answer=input('Start recommended? [y/N, t tables, c literals] ').strip().lower()
                     except EOFError: return 0
@@ -584,8 +729,9 @@ def dispatch(argv=None):
                     break
             result=create(s,a.source,voice,policy(a),a.output,a.aliases,label=a.label,parallel=a.parallel,
                           context_reviewer=a.context_review_endpoint,mastering_mode=a.mastering,
-                          source_options=source_options,announce=not jm,preview_sha=preview_sha)
-            if a.command=='open' and result['status']!='needs_review': result=finish_book(s,result['job'],announce=not jm)
+                          source_options=source_options,announce=not jm,preview_sha=preview_sha,
+                          cast_analysis=cast_mode)
+            if a.command=='open' and result['status']=='queued': result=finish_book(s,result['job'],announce=not jm)
             if not jm: emit(result)
             if a.command=='open' and a.play and result['status']=='ready': play_output(result,quiet=jm)
             if jm: emit(result,True)
@@ -594,7 +740,19 @@ def dispatch(argv=None):
             if not a.no_synthesis and a.max_new_takes is None:
                 from .book_flow import finish_book
                 result=finish_book(s,a.job,output=a.output,announce=not jm)
-            else: result=render(s,a.job,a.output,allow_synthesis=not a.no_synthesis,max_new_takes=a.max_new_takes)
+            else:
+                from . import cast_reference, jobs
+                current=s.get(a.job)
+                if jobs.needs_preparation(current):
+                    result=jobs.finish_intake(s,a.job)
+                    if result['status']!='queued':
+                        emit(result,jm)
+                        return 3 if result['status']=='needs_review' else 0
+                    current=s.get(a.job)
+                if not a.no_synthesis and not current['plan']['issues']:
+                    cast_reference.prepare_request(s,current)
+                with s.lock('pipeline'):
+                    result=render(s,a.job,a.output,allow_synthesis=not a.no_synthesis,max_new_takes=a.max_new_takes)
             emit(result,jm)
             if result['status']=='needs_review': return 3
         elif a.command=='run':
@@ -605,19 +763,130 @@ def dispatch(argv=None):
             if result['status']=='needs_review':return 3
         elif a.command=='status':
             result=summary(s,s.get(a.job)) if a.job else {'schema_version':1,'jobs':[summary(s,j) for j in s.jobs()]}; emit(result,jm)
+        elif a.command=='cast':
+            j=s.get(a.job)
+            if 'full_cast' not in j['plan']:
+                raise Error('cast_required','This book uses a single narrator.',
+                            'Use --full-cast for a new book or repair --cast-file FILE for this job.')
+            if a.cast_command=='review':
+                from . import cast_review
+                if a.apply and not a.edit:
+                    raise Error('cast_operation','Use --edit FILE with --apply.')
+                if a.serve:
+                    from .cast_review_server import serve
+                    serve(s,j['id'])
+                elif a.edit:
+                    value=loadjson(a.edit)
+                    if not isinstance(value,dict):
+                        raise Error('cast_operation','Supply a JSON object with revision and operation.')
+                    args=s,j['id'],value.get('revision'),value.get('operation')
+                    result=(cast_review.apply(*args,value.get('preview_sha256')) if a.apply
+                            else cast_review.preview(*args))
+                    emit(result,True)
+                else:
+                    emit(cast_review.snapshot(s,j),True)
+            elif a.cast_command=='dossier':
+                from .cast_dossier import inspect as dossier
+                result = dossier(j,a.role,lambda uid:command(s.root,'preview',j['id'],'--utterance',uid,'--play'))
+                if jm:
+                    emit(result,True)
+                else:
+                    print(f'{result["title"]} · Cast dossiers · revision {result["revision"]}')
+                    if result['scope']=='saved_selection':
+                        print('This older plan supplies dialogue evidence for its saved chapter selection.')
+                    for role in result['roles']:
+                        words = role.get('spoken_words',0)
+                        print(f'{role["label"]} · {words:,} planned words · {role["id"]}')
+                        if a.role is None:
+                            continue
+                        actor = role.get('actor_binding',{})
+                        if actor.get('status')=='verified':
+                            print(f'  Voice  {actor["name"]} · designed for this book')
+                        elif actor.get('status')=='series_locked':
+                            print(f'  Voice  {actor["name"]} · from saved job {actor["continuity"]["job"]}')
+                        elif voice:=role.get('voice'):
+                            print(f'  Voice  {voice}')
+                            if actor.get('status')=='palette_fallback':
+                                print(f'  {actor["reason"]}')
+                        if brief:=role.get('brief'):
+                            print(f'  Saved brief\n  {brief}')
+                        if suggested:=role['suggested_brief']:
+                            print(f'  Suggested brief\n  {suggested}')
+                        if proposal:=role.get('actor_proposal'):
+                            if direction:=proposal.get('reference_direction'):
+                                print(f'  Proposed actor direction\n  {direction}')
+                            else:
+                                print(f'  Actor direction · {proposal["status"].replace("_"," ")}')
+                        if request:=role.get('reference_request'):
+                            if request['status']=='recorded':
+                                print(f'  Recorded Breeze instruction\n  {request["instruction"]}')
+                                print(f'  {request["device"]} · Seed {request["seed"]} · Guidance {request["guidance"]}')
+                            elif request['status']=='not_recorded':
+                                print('  This older reference predates saved Breeze requests.')
+                            else:
+                                print('  The saved Breeze request could not be verified for this reference.')
+                        if register:=role.get('reference_register_check'):
+                            if register['status']=='retry_selected':
+                                print(f'  Register check · Selected a checked retake at {register["retry_hz"]:g} Hz '
+                                      f'(original {register["baseline_hz"]:g} Hz).')
+                            else:
+                                print('  Register check · No checked retake met the selection criteria.')
+                        if biography:=role.get('biography'):
+                            if biography['sections']:
+                                print('  Character biography')
+                                for section in biography['sections']:
+                                    print(f'  {section["text"]}')
+                            remaining = set(biography['unsummarized_claims'])
+                            for claim in biography['claims']:
+                                if claim['id'] in remaining:
+                                    print(f'  Source finding  {claim["statement"]}')
+                            if count:=len(biography['unresolved']):
+                                print(f'  {count} unresolved dossier observations · Use --json for their evidence.')
+                        for description in role.get('voice_descriptions',[]):
+                            print(f'  Source description  {description["source"]["text"]}')
+                        for relation in role.get('nearby_roles',[])[:4]:
+                            print(f'  Nearby dialogue with {relation["label"]} · {relation["nearby_dialogue_count"]}')
+                        for example in role.get('examples',[]):
+                            print(f'  {example["chapter"]} · {example["spoken"]}')
+                            if example.get('preview'):
+                                print(f'  {example["preview"]}')
+                    if a.role is None:
+                        print('Show a character’s voice brief and representative lines with --role NAME.')
+            elif a.cast_command=='export':
+                from .full_cast import export_assignments
+                recipe=export_assignments(j)
+                if a.output is None:
+                    emit(recipe,True)
+                else:
+                    target=a.output.absolute()
+                    if target.exists() or target.is_symlink():
+                        raise Error('cast_export_exists',f'A cast file already exists at {target}.',
+                                    'Choose a new output filename to preserve existing edits.')
+                    writejson(target,recipe)
+                    emit({'schema_version':1,'job':j['id'],'revision':j['revision'],'file':str(target),
+                          'roles':len(recipe['roles']),
+                          'message':'Edit the voice, label or brief for a role, then apply the saved cast.',
+                          'action':command(s.root,'repair',j['id'],'--cast-file',str(target),
+                                           '--expect-revision',str(j['revision']))},True)
+            else:
+                emit({'schema_version':1,'job':j['id'],'revision':j['revision'],'cast':j['plan']['full_cast'],
+                      'voices':{role:{'name':voice['name'],'reference_sha256':voice['reference_sha256']}
+                                for role,voice in j.get('cast_voices',{}).items() if voice is not None}},True)
         elif a.command=='show':
             j=s.get(a.job); emit({'schema_version':1,'job':j['id'],'plan':j['plan']} if a.content else summary(s,j),True)
         elif a.command=='repair':
             if a.block and not a.text_file: raise Error('repair_text','--block requires --text-file containing a verified reading.')
-            if not any([a.pronounce,a.block,a.voice,a.retake,a.repackage,a.reimport,a.upgrade_rules,a.document_policy,a.metadata,a.chapters,a.context,a.context_review,a.context_review_endpoint,a.performance,a.mastering]): raise Error('repair_required','Specify a scoped repair, --document-policy, --context, --metadata, --chapters, --performance or --mastering.')
+            if not any([a.pronounce,a.block,a.voice,a.retake,a.repackage,a.reimport,a.upgrade_rules,a.document_policy,a.metadata,a.chapters,a.context,a.context_review,a.context_review_endpoint,a.performance,a.mastering,a.cast_file]): raise Error('repair_required','Specify a scoped repair, --cast-file, --document-policy, --context, --metadata, --chapters, --performance or --mastering.')
             from .context_config import read as read_context
             emit(repair(s,a.job,a.pronounce,a.block,a.text_file.read_text() if a.text_file else None,a.voice,a.retake,a.reimport,a.upgrade_rules,loadjson(a.document_policy) if a.document_policy else None,loadjson(a.metadata) if a.metadata else None,chapters=a.chapters,expect_revision=a.expect_revision,
                         context=read_context(a.context) if a.context else None,context_review=read_context(a.context_review) if a.context_review else None,
-                        context_reviewer=a.context_review_endpoint,performance_mode=a.performance,mastering_mode=a.mastering),jm)
+                        context_reviewer=a.context_review_endpoint,performance_mode=a.performance,mastering_mode=a.mastering,
+                        cast_policy=loadjson(a.cast_file) if a.cast_file else None),jm)
         elif a.command in ('pause','cancel'):
             with s.lock():
                 j=s.get(a.job); j['status']='paused' if a.command=='pause' else 'cancelled'
-                if a.command=='pause':j['error']={'code':'user_paused','message':'Paused by request.','action':f'hamr resume {a.job}, or hamr run with the saved observer options.'}
+                if a.command=='pause':j['error']={'code':'user_paused','message':'Paused by request.',
+                    'action':command(s.root,'resume',a.job)}
                 s.save(j); emit(summary(s,j),jm)
         elif a.command=='cleanup': emit(cleanup(s,a.purge_job,a.apply),jm)
         elif a.command=='voice':
@@ -729,8 +998,8 @@ def dispatch(argv=None):
                                 'Run qa without --recheck to use a different verifier.')
                 result=check(s,a.job,None,None,recheck=True)
             else:
-                python,model,_=observer(s,a.asr_python,a.asr_model,use_second=False)
-                result=check(s,a.job,python,model,a.all,a.require_review)
+                python,model,second=observer(s,a.asr_python,a.asr_model,use_second=a.require_review)
+                result=check(s,a.job,python,model,a.all,a.require_review,second_model=second)
             if jm:
                 emit(result,True)
             else:
@@ -759,22 +1028,38 @@ def dispatch(argv=None):
                 print(result['assessment'])
         elif a.command=='excerpt': emit(excerpt(s,a.job,a.start,a.count,a.output),True)
         elif a.command=='preview':
-            with s.lock():
+            from .cast_reference import prepare_request
+
+            current=s.get(a.job)
+            unit=next((row for row in current['plan']['utterances'] if row['id']==a.utterance),None)
+            if current.get('voice') and unit and 'cast' in unit:
+                prepare_request(s,current,only={unit['cast']['speaker']})
+            with s.lock('pipeline'), s.lock():
                 j=s.get(a.job); u=next((u for u in j['plan']['utterances'] if u['id']==a.utterance),None)
                 if not u: raise Error('unknown_utterance','Unknown utterance ID.')
                 if not j['voice']: raise Error('voice_required','Preview needs a saved narrator.')
                 # Audition the same request that would be bound by render.
-                # Preview leaves a queued job unbound until actual rendering.
                 bind_speech(s,j)
                 if a.compare:
                     from .preview_compare import audition, read_controls
                     comparison = audition(s, j, u, read_controls(a.compare))
                 else:
-                    with Engine(s,j['backend']) as e: data,receipt=speak(e,u,j['voice'])
-                    dest=s.path(j)/'preview.wav'
-                    with wave.open(str(dest),'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE); w.writeframes(data)
-                    emit({'schema_version':1,'preview':str(dest),'ready':False,'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],'receipt':receipt},True)
-                    if a.play: subprocess.run(['mpv','--no-video',str(dest)],check=True)
+                    from .full_cast import effective_voice
+                    selected_voice = effective_voice(j,u)
+                    k=clip_key(u,j)
+                    receipt=valid_take(s,j,u,k)
+                    cached = receipt is not None
+                    if cached:
+                        data=(s.root/'clips'/k/'audio.pcm').read_bytes()
+                    else:
+                        with Engine(s,j['backend']) as e:
+                            if quote_timing.active(j,u):
+                                data,receipt=quote_timing.render(s,j,u,k,
+                                    lambda text,options:e.speech(text,selected_voice,**options))
+                            else:
+                                data,receipt=speak(e,u,selected_voice)
+                    dest,checksum,presentation=save_passage_preview(s,j,u,data,receipt)
+                    emit({'schema_version':1,'preview':str(dest),'audio_sha256':checksum,'ready':False,'cached_recording':cached,'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],'receipt':receipt,'mastering':presentation},True)
             if a.compare:
                 if jm:
                     emit(comparison,True)
@@ -787,6 +1072,9 @@ def dispatch(argv=None):
                 if a.play:
                     sys.stdout.flush()
                     subprocess.run(['mpv','--no-video','--really-quiet',*[take['audio'] for take in comparison['takes']]],check=True)
+            elif a.play:
+                sys.stdout.flush()
+                subprocess.run(['mpv','--no-video',str(dest)],check=True)
         elif a.command=='play':
             j=s.get(a.job); result=summary(s,j)
             if result['status']!='ready': raise Error('not_ready','Only a verified ready output can be played.','Resume or repair the job first.')

@@ -5,7 +5,7 @@ from urllib.parse import quote, unquote
 
 from lxml import etree
 
-from .core import Error
+from .core import Error, key
 from .document_intake import FORMULA_ELEMENTS, XML_LANG, html_read, name, xml_formula
 from .xml_projection import XML_SPACE, XMLProjection, append_text, element_text, identifier, normal_text
 
@@ -45,10 +45,13 @@ class Edition(XMLProjection):
             if (name(node) and self.local(node) not in ('app','listApp','standOff')
                     and not any(self.local(parent) in ('app','listApp','standOff') for parent in node.iterancestors())):
                 self.base_elements.add(node)
+        verse_lines = [node for node in self.base.iter(self.tag('l')) if node in self.base_elements]
+        self.verse_following = dict(zip(verse_lines,verse_lines[1:]))
         for node in root.iter():
             if name(node) and (ident:=identifier(node)):
                 self.ids[ident].append(node)
         self.definitions = {}
+        self.speakers = {}
         self.note_order = []
         self.links = {unquote(ref) for node in self.base.iter() if self.local(node) in ('ref','ptr')
                       for ref in node.get('target','').split() if ref.startswith('#')}
@@ -67,6 +70,37 @@ class Edition(XMLProjection):
                 yield from self.readings(child)
             elif self.local(child) in ('lem','rdg'):
                 yield child
+
+    def speech_owner(self,node):
+        if node.get('aloud')=='false' or node.get('direct')=='false':
+            return {'speaker':'narrator','basis':'tei_unspoken_or_indirect'}
+        pointers = node.get('who','').split()
+        fallback = {'speaker':'narrator','basis':'tei_unresolved_who','pointers':pointers}
+        if not pointers or any(not pointer.startswith('#') for pointer in pointers):
+            return fallback
+        candidates = [self.speech_role(pointer,grouped=len(pointers)>1) for pointer in pointers]
+        if not all(candidates) or len({role['id'] for role in candidates})!=len(pointers):
+            return fallback
+        if len(candidates)>1:
+            return {**fallback,'joint_members':candidates}
+        role, = candidates
+        identity = role['id']
+        self.speakers.setdefault(identity,role)
+        return {'speaker':identity,'basis':'tei_who','pointer':pointers[0]}
+
+    def speech_role(self,pointer,*,grouped=False):
+        anchor = unquote(pointer[1:])
+        matches = self.ids.get(anchor,[])
+        if len(matches)!=1:
+            return None
+        target = matches[0]
+        location = self.location(self.root)
+        identity = 'tei:'+key([location['source_file'],location['xml_path'],anchor])[:24]
+        name_tags = ('persName','roleName','role') if grouped else ('persName','roleName')
+        names = [element_text(child) for child in target.iter() if self.local(child) in name_tags]
+        label = next((value for value in names if value),anchor)
+        return {'id':identity,'label':label,'aliases':list(dict.fromkeys([anchor,*names])),
+                'authored_id':anchor,'source_locator':self.location(target)}
 
     def note_id(self,node):
         if ident:=identifier(node):
@@ -205,6 +239,16 @@ class Edition(XMLProjection):
         literal = node.get(XML_SPACE)=='preserve' or kind=='eg' or literal and node.get(XML_SPACE)!='default'
         depth += kind=='div'
         attrs,evidence = {},{}
+        if kind=='sp':
+            evidence['speech_owner'] = self.speech_owner(node)
+        elif kind in ('stage','speaker'):
+            evidence['speech_owner'] = {'speaker':'narrator','basis':'tei_'+kind}
+        elif kind in ('said','q') and (node.get('who') or node.get('aloud')=='false' or node.get('direct')=='false'):
+            evidence['reading_span'] = {'kind':'speech_owner',**self.speech_owner(node)}
+        elif kind=='quote':
+            source = {**self.location(node),'pointers':node.get('source','').split()}
+            evidence['tei_quotation'] = source
+            evidence['reading_span'] = {'kind':'tei_quotation','quotation_source':source}
         if kind=='head':
             tag = 'p' if self.local(node.getparent()) in ('list','table','note') else f'h{min(max(depth,1),6)}'
         elif kind=='list':
@@ -217,6 +261,10 @@ class Edition(XMLProjection):
             tag = HTML.get(kind) or ('div' if kind in BLOCKS else 'span')
         if kind=='l':
             evidence['authored_line_breaks'] = True
+            verse = {'enjambment':node.get('enjamb')}
+            if verse['enjambment'] in ('yes','weak','strong') and (following:=self.verse_following.get(node)) is not None:
+                verse['continues_to'] = self.location(following)['xml_path']
+            evidence['tei_verse_line'] = verse
         if kind=='bibl' and any(self.local(parent)=='listBibl' for parent in node.iterancestors()):
             evidence['source_role'] = 'reference'
         return self.children(node,self.element(node,tag,attributes=attrs,**evidence),depth=depth,literal=literal)
@@ -257,4 +305,6 @@ def read_tei(root,builder,part,*,collect_resources=False):
         edition = Edition(book,part)
         html_read(edition.html(),builder,metadata=False,where=part,collect_resources=collect_resources,
                   source_annotations=edition.annotations)
+        if edition.speakers:
+            doc.metadata.setdefault('authored_speakers',[]).extend(edition.speakers.values())
         doc.inventory.extend(edition.variants)

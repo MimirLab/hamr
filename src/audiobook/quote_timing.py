@@ -10,6 +10,7 @@ import subprocess
 from . import asr_fluid, performance
 from .boundaries import sentence_spans
 from .core import Error, RATE, atomic, digest, fault, filehash, key, loadjson, writejson
+from .pronunciation import SOURCE_WORD, WORD, name_observation_spellings, words
 
 
 VERSION = 1
@@ -25,9 +26,6 @@ FRAME = performance.FRAME_GUIDANCE_CAPABILITY['frame_samples']
 ANCHOR = {'start_frame': 0, 'end_frame': 1, 'scale': 0, 'base_scale': 0}
 WORKER = Path(__file__).with_name('timing_worker.py')
 MODEL_FILES = ('model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt')
-WORD = re.compile(r"[a-z]+(?:'[a-z]+)?|\d+")
-SOURCE_WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)?|\d+")
-NAME_SPELLINGS = Path(__file__).with_name('timing_name_spellings.json')
 OBSERVER_WORD_BREAKS = {'alright': ('all','right'), 'maybe': ('may','be')}
 OBSERVER_PHRASES = '|'.join(r'[ \t]+'.join(parts) for parts in OBSERVER_WORD_BREAKS.values())
 OBSERVER_ALTERNATIVES = {
@@ -89,40 +87,6 @@ def owned_whisper_turn(text, context_version):
                         found.append(((offsets,),reporting))
                     break
     return found[0] if len(found) == 1 else None
-
-
-def words(text):
-    return WORD.findall(text.lower().replace('’', "'"))
-
-
-@lru_cache(maxsize=1)
-def name_spelling_groups():
-    return {name:group for group in loadjson(NAME_SPELLINGS)['groups'] for name in group}
-
-
-def name_observation_spellings(text):
-    """Match verified name spellings at their original word positions."""
-    tokens = list(SOURCE_WORD.finditer(text))
-    observed_words = [match[0].lower().replace('’',"'") for match in tokens]
-    if observed_words!=words(text):
-        return []
-    names = {}
-    groups = name_spelling_groups()
-    for index,match in enumerate(tokens):
-        start,end = match.span()
-        if ((start and (text[start-1].isalnum() or text[start-1]=='_'))
-                or (end<len(text) and (text[end].isalnum() or text[end]=='_'))):
-            continue
-        surface = match[0].replace('’',"'")
-        stem = surface.removesuffix("'s")
-        name = stem.lower()
-        if stem.istitle() and name in groups:
-            names[index] = name,surface[len(stem):]
-    # Keep explicitly distinct written forms distinct within the same take.
-    written = {name for name,_ in names.values()}
-    return [[index,other+suffix,name+suffix] for index,(name,suffix) in names.items()
-            if written.intersection(groups[name])=={name}
-            for other in groups[name] if other!=name]
 
 
 def source_spellings(decisions, *, include_names=False):
@@ -499,38 +463,44 @@ def bind(store, job):
             or not (job.get('voice') or {}).get('reference_sha256')
             or not any(unit.get('quote_timing') for unit in job['plan']['utterances'])):
         return
-    from .checks_setup import configured, configured_fluid
+    if recipe:=alignment_models(store):
+        has_opening = any(target.get('version')==OPENING_VERSION and 'quotation' in target
+                          for unit in job['plan']['utterances'] if (target:=unit.get('quote_timing')))
+        revision = 11 if has_opening else 9 if supports_inline_whisper(job['backend']) else 7
+        job['quote_timing_models'] = {**recipe,'timing_algorithm':revision,'narrator_return':NARRATOR_RETURN_VERSION}
+        if job.get('mastering_contract',1)>=3:
+            # Freeze synthesis selection independently of later output modes.
+            job['quote_timing_models']['level_owner'] = 'mastering-v1'
 
-    if saved:=configured(store):
-        try:
-            models = []
-            for field in ('second_model', 'model'):
-                directory = Path(saved[field])
-                models.append({'path':str(directory), 'files':{name:fingerprint(directory/name) for name in MODEL_FILES}})
-            if models[0]['files']['model.bin'] != models[1]['files']['model.bin']:
-                has_opening = any(
-                    target.get('version')==OPENING_VERSION and 'quotation' in target
-                    for unit in job['plan']['utterances'] if (target:=unit.get('quote_timing')))
-                revision = 11 if has_opening else 9 if supports_inline_whisper(job['backend']) else 7
-                job['quote_timing_models'] = {'worker':fingerprint(WORKER), 'python':saved['python'],
-                                              'models':models, 'timing_algorithm':revision,
-                                              'narrator_return':NARRATOR_RETURN_VERSION}
-                if saved.get('requested_profile')!='whisper' and (fluid:=configured_fluid(saved)):
-                    try:
-                        _, identity = asr_fluid.observer_identity()
-                        job['quote_timing_models']['fluid'] = {
-                            'observer_sha256':identity, 'model':fluid['model'], 'python':fluid['python'],
-                        }
-                    except Error:
-                        pass
-        except OSError:
-            return
+
+def alignment_models(store):
+    """Use the same installed observers for post-synthesis word-bound analysis."""
+    from .checks_setup import configured, configured_fluid
+    saved = configured(store)
+    if not saved:
+        return None
+    try:
+        models = [{'path':saved[field], 'files':{name:fingerprint(Path(saved[field])/name) for name in MODEL_FILES}}
+                  for field in ('second_model','model')]
+        if models[0]['files']['model.bin']==models[1]['files']['model.bin']:
+            return None
+        recipe = {'worker':fingerprint(WORKER),'python':saved['python'],'models':models,'timing_algorithm':11}
+        if saved.get('requested_profile')!='whisper' and (fluid:=configured_fluid(saved)):
+            try:
+                _,identity = asr_fluid.observer_identity()
+                recipe['fluid']={'observer_sha256':identity,'model':fluid['model'],'python':fluid['python']}
+            except Error:
+                pass
+        return recipe
+    except OSError:
+        return None
 
 
 def active(job, unit):
+    from .full_cast import effective_voice
     target = unit.get('quote_timing')
     backend = job.get('backend') or {}
-    if not (target and job.get('quote_timing_models') and (job.get('voice') or {}).get('reference_sha256')):
+    if not (target and job.get('quote_timing_models') and (effective_voice(job,unit) or {}).get('reference_sha256')):
         return False
     direction = unit.get('performance') or {}
     if target.get('direction')=='softened':
@@ -731,9 +701,17 @@ def verified_edges(job, trial, receipt, text, quotations, target):
         return [],[]
 
 
+def engine_level_control(job):
+    return job.get('quote_timing_models',{}).get('level_owner')=='mastering-v1'
+
+
 def check_narrator_return(checkpoint, job, text, ordinary, target, quotations, synthesize, anchors):
     """Compare a weak reporting phrase with an ordinary take at the same seed."""
     recipe = job['quote_timing_models']
+    if engine_level_control(job):
+        # This comparison diagnoses level, not phonation. Verified reporting
+        # regions receive ordinary gain independently during natural mastering.
+        return None
     if recipe.get('narrator_return')!=NARRATOR_RETURN_VERSION:
         return None
     version = job['plan'].get('performance',{}).get('context_version',performance.CONTEXT_VERSION)
@@ -828,7 +806,7 @@ def decoder_take(trial, job, text, ordinary, target, quotations, instruction, sy
     # around it is a poor automatic substitution. Keep the timed fallback.
     opening = target.get('version') == OPENING_VERSION
     limit = QUIET_QUOTE_POWER if opening else 1
-    if contrast is None or contrast>limit:
+    if not engine_level_control(job) and (contrast is None or contrast>limit):
         reason = 'insufficient_contrast' if opening else 'whisper_louder_than_opening'
         return None,{**report,'reason':reason}
     if check_return and not check_return(trial,result,options,report):
@@ -911,7 +889,7 @@ def inline_take(checkpoint, job, text, ordinary, target, quotations, instruction
         if corroborated:
             report['fluid_corroborated_quotes'] = corroborated
         report['maximum_quote_power_ratio'] = contrast = maximum_quote_power(data,measured)
-        if contrast is None or contrast>QUIET_QUOTE_POWER:
+        if not engine_level_control(job) and (contrast is None or contrast>QUIET_QUOTE_POWER):
             report['reason'] = 'insufficient_contrast'
             break
         if (len(windows)==len(quotations) and (index or
@@ -940,7 +918,7 @@ def causal_take(checkpoint, job, text, ordinary, target, quotations, instruction
     power = attempt.get('maximum_quote_power_ratio')
     if (job['quote_timing_models'].get('timing_algorithm',3)>=8 and supports_inline_whisper(job['backend'])
             and attempt.get('reason')!='quote_guidance_unavailable'
-            and (decoded is None or power is None or power>QUIET_QUOTE_POWER)):
+            and (decoded is None or not engine_level_control(job) and (power is None or power>QUIET_QUOTE_POWER))):
         inline, trials = inline_take(checkpoint,job,text,ordinary,target,quotations,instruction,synthesize,check_return)
         reports['inline_attempts'] = trials
         if inline is not None:
@@ -1036,7 +1014,7 @@ def render(store, job, unit, clip, synthesize):
     schedule = ANCHOR
     seed = ordinary['seed']
     anchors = {}
-    ordinary_anchor = opening and not multiple and recipe.get('timing_algorithm',3)>=10
+    ordinary_anchor = opening and not multiple and recipe.get('timing_algorithm',3)>=10 and not engine_level_control(job)
     attempts = 4 if multiple or ordinary_anchor else 3
     allow_short_taper = multiple and recipe.get('timing_algorithm',3)>=4
     allow_exit_overlap = recipe.get('timing_algorithm',3)>=5
@@ -1109,7 +1087,7 @@ def render(store, job, unit, clip, synthesize):
                 tapered = (not contained and multiple and index >= attempts-1
                            and all(edges.contains(window,allow_tapered_tail=True) for edges,window in pairs))
                 if contained or tapered:
-                    if opening:
+                    if opening and not engine_level_control(job):
                         contrast = maximum_quote_power(data,measured)
                         history[-1]['maximum_quote_power_ratio'] = contrast
                         if contrast is None or contrast>QUIET_QUOTE_POWER:

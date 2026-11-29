@@ -1,0 +1,546 @@
+"""Book-relative actor references stay fixed across the ordinary job lifecycle."""
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from audiobook import cast_reference, cli, full_cast, jobs
+from audiobook.core import Store, key
+from audiobook.cast_review import apply, edited_recipe, preview
+
+
+def prepared(tmp_path):
+    source=tmp_path/'scenes.txt'
+    source.write_text('“Bring the lantern,” Mira said.\n\n“Keep it high,” Jon replied to Mira.\n')
+    store=Store(tmp_path/'state')
+    queued=jobs.create(store,source,'cast:nigel-thornberry',{'full_cast':{}})
+    job=store.get(queued['job'])
+    roles={row['label']:row['id'] for row in job['plan']['full_cast']['roles'] if row['id']!='narrator'}
+    assert {'Mira','Jon'} <= roles.keys()
+    for name,role in roles.items():
+        job['plan']['full_cast']['dossiers'][role]['actor_proposal']={
+            'status':'proposed','input_sha256':key(name),
+            'reference_direction':f'An expressive, natural delivery for {name}.'}
+    job['backend']={'test':'Breeze'}
+    store.save(job)
+    return store,job,roles
+
+
+def test_status_checks_binding_receipts_and_keeps_bound_takes_during_preparation(tmp_path):
+    from audiobook.backend import validate_pcm
+    from audiobook.core import RATE, atomic, writejson
+
+    store,job,roles = prepared(tmp_path)
+    mira = next(u for u in job['plan']['utterances'] if u['cast']['speaker']==roles['Mira'])
+    jon = next(u for u in job['plan']['utterances'] if u['cast']['speaker']==roles['Jon'])
+    data = (10000*np.sin(np.arange(RATE)*2*np.pi*220/RATE)).astype('<i2').tobytes()
+    for unit in (mira,jon):
+        clip = jobs.clip_key(unit,job)
+        directory = store.root/'clips'/clip
+        _,receipt = validate_pcm(data)
+        fingerprint = key(full_cast.voice_identity(full_cast.effective_voice(job,unit)))
+        atomic(directory/'audio.pcm',data)
+        writejson(directory/'receipt.json',{**receipt,'key':clip,
+            'voice_sha256':fingerprint if unit is mira else key('different actor')})
+    complete = jobs.summary(store,job)
+    assert complete['verified_clips']==1 and complete['total_unique_takes']>=2
+    del job['cast_voices'][roles['Jon']]
+    del job['cast_voice_selections'][roles['Jon']]
+    store.save(job)
+    incomplete = jobs.summary(store,job)
+    assert incomplete['verified_clips']==1 and incomplete['total_unique_takes'] is None
+    assert store.get(job['id'])==job
+
+
+def fake_transport(monkeypatch, heard=None):
+    events=[]
+    class Engine:
+        def __init__(self,store,backend):
+            self.parallel=backend.get('settings',{}).get('parallel',1)
+        def __enter__(self):
+            events.append('start')
+            return self
+        def __exit__(self,*_):
+            events.append('stop')
+        def speech(self,text,voice=None,instruction=None,seed=42,*,cfg_scale=1):
+            events.append(('take',instruction,seed,cfg_scale,self.parallel))
+            hz=220 if 'Mira' in instruction else 240
+            frames=np.arange(5*cast_reference.RATE)
+            data=(np.sin(frames*(hz+seed)*2*np.pi/cast_reference.RATE)*12000).astype('<i2').tobytes()
+            request = {'transport':'simulated-speech','fields':{'text':text,'instruction':instruction,
+                       'seed':str(seed),'cfg_scale':format(cfg_scale,'g')}}
+            return data,{'request':request,'request_sha256':key(request),'actual_device':'test'}
+
+    def recognize(python,model,clips):
+        assert events[-1]!='start'
+        assert events.count('start')==events.count('stop')
+        events.append(('check',model,len(clips)))
+        return [{'text':heard if heard is not None else cast_reference.SCRIPT,'timing_kind':'unavailable'}
+                for _ in clips]
+    monkeypatch.setattr(cast_reference.qa_cache,'recognize',recognize)
+    monkeypatch.setattr(cast_reference.qa_cache,'observer_identity',lambda *args:{'test':args[1]})
+    return events,Engine
+
+
+def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeypatch,capsys):
+    store,job,roles=prepared(tmp_path)
+    events,factory=fake_transport(monkeypatch)
+    def fail(point):
+        if point=='after_cast_reference_verified':
+            raise InterruptedError(point)
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(cast_reference,'fault',fail)
+        with pytest.raises(InterruptedError):
+            cast_reference.prepare(store,job,'python','asr',None,factory)
+    assert events.count('start')==1
+    assert len([e for e in events if isinstance(e,tuple) and e[0]=='take'])==2
+    assert 'actor_references' not in store.get(job['id'])
+    args=['--home',str(store.root),'status',job['id']]
+    assert cli.main([*args,'--json'])==0
+    status=json.loads(capsys.readouterr().out)
+    assert status['actor_reference_progress']=={'total_roles':2,'attempted_roles':2,
+        'recorded_roles':2,'verified_roles':1,'fallback_roles':0}
+    assert status['verified_clips']==0
+    assert cli.main(args)==0
+    printed=capsys.readouterr().out
+    assert 'Character voice preparation' in printed and '2 of 2 recorded · 1 speech-verified' in printed
+    assert events.count('start')==1
+    wav=next((store.path(job)/'actor-references').glob('*/*.wav'))
+    original=wav.read_bytes()
+    wav.write_bytes(original[:44])
+    counts=cast_reference.saved_progress(store,store.get(job['id']))
+    assert counts['recorded_roles']==1
+    wav.write_bytes(original)
+    resumed=store.get(job['id'])
+    assert cast_reference.prepare(store,resumed,'python','asr',None,factory)
+    assert events.count('start')==1
+    full_cast.bind(store,resumed)
+    for label,role in roles.items():
+        voice=resumed['cast_voices'][role]
+        assert voice['origin']=='book_actor' and Path(voice['reference']).is_file()
+        assert resumed['plan']['full_cast']['actor_bindings'][role]['name']==label
+        take = resumed['actor_references'][role]['take']
+        assert take['request_sha256']==key(take['request']) and take['actual_device']=='test'
+        assert take['request']['fields']['instruction']==cast_reference.proposed(resumed,role)['reference_direction']
+        unit=next(unit for unit in resumed['plan']['utterances'] if unit['cast']['speaker']==role)
+        assert full_cast.effective_voice(resumed,unit)==voice
+    assert not cast_reference.pending(resumed)
+    mira = resumed['actor_references'][roles['Mira']]['take']
+    jon = resumed['actor_references'][roles['Jon']]['take']
+    jon.pop('request')
+    jon.pop('request_sha256')
+    store.save(resumed)
+    dossier = ['--home',str(store.root),'cast','dossier',resumed['id'],'--role']
+    assert cli.main([*dossier,'Mira','--json'])==0
+    record, = json.loads(capsys.readouterr().out)['roles']
+    assert record['reference_request']=={'status':'recorded','instruction':'An expressive, natural delivery for Mira.',
+        'seed':'42','guidance':'1','device':'test','request_sha256':mira['request_sha256']}
+    assert cli.main([*dossier,'Jon'])==0
+    assert 'This older reference predates saved Breeze requests.' in capsys.readouterr().out
+    mira['request']['fields']['instruction'] = 'A different voice entirely.'
+    store.save(resumed)
+    assert cli.main([*dossier,'Mira','--json'])==0
+    record, = json.loads(capsys.readouterr().out)['roles']
+    assert record['reference_request']=={'status':'unavailable'}
+
+
+def test_explicit_brief_refreshes_only_its_automatic_actor(tmp_path,monkeypatch):
+    store,job,roles=prepared(tmp_path)
+    events,factory=fake_transport(monkeypatch)
+    assert cast_reference.prepare(store,job,'python','asr',None,factory)
+    full_cast.bind(store,job)
+    store.save(job)
+    affected = roles['Mira']
+    other = roles['Jon']
+    brief = 'Adult masculine voice with low pitch and chest resonance.'
+    operation = {'action':'role','role':affected,'brief':brief}
+    proposal = preview(store,job['id'],job['revision'],operation)
+    assert proposal['affected'] and proposal['same_requests']<proposal['total_requests']
+    assert all(row['after']['speaker']==affected and row['after']['reference_pending']
+               and row['after']['request'] is None for row in proposal['affected'])
+    assert store.get(job['id'])['actor_references']==job['actor_references']
+
+    apply(store,job['id'],job['revision'],operation,proposal['preview_sha256'])
+    revised = store.get(job['id'])
+    assert revised['actor_references']=={other:job['actor_references'][other]}
+    assert list(cast_reference.pending(revised))==[affected]
+    expected = 'Adult masculine speaking voice. Use low pitch. Use chest-centered resonance.'
+    assert cast_reference.proposed(revised,affected)['reference_direction']==expected
+    assert cast_reference.prepare(store,revised,'python','asr',None,factory)
+    full_cast.bind(store,revised)
+    assert revised['actor_references'][affected]['take']['request']['fields']['instruction']==expected
+    assert revised['cast_voices'][other]==job['cast_voices'][other]
+    assert any(event[:2]==('take',expected) for event in events if isinstance(event,tuple))
+    store.save(revised)
+
+    choose = {**operation,'voice':'cast:garak'}
+    explicit = preview(store,job['id'],revised['revision'],choose)
+    assert all(row['after'].get('reference_pending') is None for row in explicit['affected'])
+    apply(store,job['id'],revised['revision'],choose,explicit['preview_sha256'])
+    pinned = store.get(job['id'])
+    updated_brief = {**operation,'brief':'Use a high-pitched speaking voice.'}
+    locked = preview(store,job['id'],pinned['revision'],updated_brief)
+    assert locked['same_requests']==locked['total_requests'] and not locked['affected']
+    apply(store,job['id'],pinned['revision'],updated_brief,locked['preview_sha256'])
+    edited = store.get(job['id'])
+    assert edited['cast_voices'][affected]==pinned['cast_voices'][affected]
+    assert not cast_reference.pending(edited,{affected})
+
+
+@pytest.mark.parametrize('issue',['changed_direction','missing_direction','missing_receipt','changed_digest'])
+def test_actor_reference_requires_a_matching_transport_receipt(tmp_path,monkeypatch,issue):
+    from audiobook.core import Error
+
+    store,job,_=prepared(tmp_path)
+    _,factory=fake_transport(monkeypatch)
+
+    class UnverifiedRequest(factory):
+        def speech(self,*args,**kwargs):
+            data,receipt=super().speech(*args,**kwargs)
+            request=receipt['request']
+            if issue=='missing_receipt':
+                return data,{'actual_device':'test'}
+            if issue=='changed_digest':
+                receipt['request_sha256']='invalid'
+            else:
+                if issue=='missing_direction':
+                    del request['fields']['instruction']
+                else:
+                    request['fields']['instruction']='A different reference direction.'
+                receipt['request_sha256']=key(request)
+            return data,receipt
+
+    with pytest.raises(Error) as caught:
+        cast_reference.prepare(store,job,'python','asr',None,UnverifiedRequest)
+    assert caught.value.code=='cast_reference_request'
+    directory = store.path(job)/'actor-references'
+    assert not list(directory.glob('*/*.wav'))
+    report, = directory.glob('*/*-request-mismatch.json')
+    evidence = json.loads(report.read_text())
+    if issue=='missing_receipt':
+        assert evidence['actual'] is None
+    elif issue=='changed_digest':
+        assert evidence['request_sha256']!=key(evidence['actual'])
+    else:
+        assert evidence['expected']['instruction']!=evidence['actual']['fields'].get('instruction')
+
+
+@pytest.mark.parametrize('checkpoint',['after_cast_reference_take','after_cast_reference_verified'])
+@pytest.mark.parametrize('issue',['changed_direction','missing_receipt'])
+def test_resume_rebuilds_a_cached_actor_take_with_the_wrong_request(tmp_path,monkeypatch,checkpoint,issue):
+    from audiobook.core import loadjson, writejson
+
+    store,job,roles = prepared(tmp_path)
+    events,factory = fake_transport(monkeypatch)
+
+    def interrupt(point):
+        if point==checkpoint:
+            raise InterruptedError(point)
+
+    with monkeypatch.context() as stopped:
+        stopped.setattr(cast_reference,'fault',interrupt)
+        with pytest.raises(InterruptedError):
+            cast_reference.prepare(store,job,'python','asr',None,factory,only={roles['Mira']})
+
+    stamp, = (store.path(job)/'actor-references').glob('*/42.json')
+    receipt = loadjson(stamp)
+    original = receipt['request'].copy()
+    if issue=='missing_receipt':
+        del receipt['request'], receipt['request_sha256']
+    else:
+        receipt['request'] = {**original,'fields':{**original['fields'],'instruction':'Another actor.'}}
+        receipt['request_sha256'] = key(receipt['request'])
+    writejson(stamp,receipt)
+    verified = stamp.with_name('verified.json')
+    if verified.is_file():
+        writejson(verified,{**loadjson(verified),'take':receipt})
+
+    recovered = store.get(job['id'])
+    assert cast_reference.saved_progress(store,recovered)['recorded_roles']==0
+    assert cast_reference.prepare(store,recovered,'python','asr',None,factory,only={roles['Mira']})
+    assert [event[1] for event in events if isinstance(event,tuple) and event[0]=='take']==[
+        original['fields']['instruction']]*2
+    assert recovered['actor_references'][roles['Mira']]['take']['request']==original
+    full_cast.bind(store,recovered)
+    assert recovered['cast_voices'][roles['Mira']]['origin']=='book_actor'
+
+
+@pytest.mark.parametrize('complete',[True,False])
+@pytest.mark.parametrize('peer_count',[0,8])
+def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypatch,capsys,complete,peer_count):
+    from audiobook import cast_register
+    from audiobook.core import RATE, digest
+
+    names = 'Alice Beth Claire Diane Emma Fiona Grace Helen Isla'.split()[:peer_count+1]
+    source = tmp_path/'scene.txt'
+    source.write_text('\n\n'.join(f'{name} said, “The lamp is still burning.”' for name in names),encoding='utf-8')
+    store = Store(tmp_path/'state')
+    jid = jobs.create(store,source,'cast:nigel-thornberry',{'full_cast':{}})['job']
+    job = store.get(jid)
+    roles = {row['label']:row['id'] for row in job['plan']['full_cast']['roles'] if row['id']!='narrator'}
+    for name,role in roles.items():
+        job['plan']['full_cast']['dossiers'][role]['actor_proposal'] = {
+            'status':'proposed','input_sha256':key(name),'reference_direction':name,
+            'profile':{'pitch':'low','placement':'masculine','age':'adult','resonance':'chest-centered'},
+        }
+    job['backend'] = {'test':'Breeze'}
+    store.save(job)
+    heard, pitches, calls, active = {}, {}, [], []
+
+    class Engine:
+        def __init__(self,*_):
+            pass
+
+        def __enter__(self):
+            active.append(self)
+            return self
+
+        def __exit__(self,*_):
+            active.pop()
+
+        def speech(self,text,voice=None,instruction=None,seed=42,*,cfg_scale=1):
+            if voice:
+                hz, prior = pitches[voice['reference_sha256']]
+                words = 'The lamp is.' if prior==43 and not complete else text
+            else:
+                hz = (193 if seed==42 else 113) if instruction=='Alice' else 102+3*names.index(instruction)
+                words = text
+            frames = np.arange((3 if voice else 5)*RATE)
+            pcm = (np.sin(frames*hz*2*np.pi/RATE)*12000).astype('<i2').tobytes()
+            heard[digest(pcm)] = words
+            pitches[digest(cast_reference.wav_bytes(pcm))] = (hz,seed)
+            fields = {'text':text,'seed':str(seed),'cfg_scale':format(cfg_scale,'g')}
+            if voice:
+                fields['ref_text'] = voice['transcript']
+            else:
+                fields['instruction'] = instruction
+            request = {'fields':fields,'reference_audio_sha256':voice['reference_sha256'] if voice else None}
+            calls.append((text,seed))
+            return pcm,{'request':request,'request_sha256':key(request)}
+
+    def recognize(python,model,clips):
+        assert not active
+        return [{'text':heard[digest(Path(clip['path']).read_bytes())],'timing_kind':'unavailable'} for clip in clips]
+
+    monkeypatch.setattr(cast_reference.qa_cache,'recognize',recognize)
+    monkeypatch.setattr(cast_reference.qa_cache,'observer_identity',lambda *args:{'test':args[1]})
+    def break_after_comparison(_):
+        raise RuntimeError('stopped after saving the voice comparison')
+
+    monkeypatch.setattr(cast_register,'fault',break_after_comparison)
+    if not peer_count:
+        original_plan_rule = job['plan']['rule_revision']
+        job['plan']['rule_revision'] = 'faithful-133'
+        cast_reference.prepare(store,job,'python','one','two',Engine)
+        assert len(calls)==1 and 'register_comparison' not in job['actor_references'][roles['Alice']]
+        job = store.get(jid)
+        assert job['plan']['rule_revision']==original_plan_rule
+    with pytest.raises(RuntimeError,match='stopped after saving'):
+        cast_reference.prepare(store,job,'python','one','two',Engine)
+    assert len(calls)==len(names)+3
+    monkeypatch.setattr(cast_register,'fault',lambda _:None)
+    recovered = store.get(jid)
+    assert cast_reference.prepare(store,recovered,'python','one','two',Engine)
+    assert len(calls)==len(names)+3
+    actors = recovered['actor_references']
+    alice = actors[roles['Alice']]
+    assert alice['take']['seed']==(43 if complete else 42)
+    assert alice['register_comparison']['status']==('retry_selected' if complete else 'original_retained')
+    proof, = alice['register_comparison']['actual_lines']
+    assert proof['text']=='“The lamp is still burning.”'
+    assert proof['lower_register'] and proof['complete_retry_reading']==complete
+    assert alice['register_comparison']['basis']==('comparable_cast' if peer_count else 'low_adult_reference')
+    assert all('register_comparison' not in actors[role] for name,role in roles.items() if name!='Alice')
+    full_cast.bind(store,recovered)
+    store.save(recovered)
+    assert cli.main(['--home',str(store.root),'cast','dossier',jid,'--role','Alice','--json'])==0
+    report, = json.loads(capsys.readouterr().out)['roles']
+    assert report['reference_register_check']['status']==alice['register_comparison']['status']
+    assert report['reference_request']['seed']==str(alice['take']['seed'])
+
+
+def test_equal_printed_voice_directions_use_distinct_recoverable_seeds(tmp_path,monkeypatch):
+    from audiobook.intake import inspect_source
+    from audiobook.planner import plan
+
+    source=tmp_path/'twovoices.txt'
+    source.write_text('Mira had a low-pitched voice.\n\n“Bring the lantern,” Mira said.\n\n'
+                      'Jon had a low-pitched voice.\n\n“Keep it high,” Jon replied to Mira.\n')
+    store=Store(tmp_path/'state')
+    policy={'full_cast':{}}
+    job=store.get(jobs.create(store,source,'cast:nigel-thornberry',policy)['job'])
+    job['backend']={'test':'Breeze'}
+    actors=cast_reference.pending(job)
+    assert len(actors)==2
+    prior=plan(inspect_source(source),policy,rule_revision='faithful-103')
+    previous={role:prior['full_cast']['dossiers'][role]['actor_proposal'] for role in actors}
+    assert all('reference_seed_offset' not in row for row in previous.values())
+    assert len({row['reference_direction'] for row in actors.values()})==1
+    assert sorted(row.get('reference_seed_offset',0) for row in actors.values())==[0,2]
+
+    # A single-role preview has the same recipe as the complete render.
+    events,factory=fake_transport(monkeypatch)
+    shifted=next(role for role,row in actors.items() if row.get('reference_seed_offset'))
+    with monkeypatch.context() as interrupted:
+        def fail(point):
+            if point=='after_cast_reference_take':
+                raise InterruptedError(point)
+        interrupted.setattr(cast_reference,'fault',fail)
+        with pytest.raises(InterruptedError):
+            cast_reference.prepare(store,job,'python','asr',None,factory,only={shifted})
+    expected={'total_roles':2,'attempted_roles':1,'recorded_roles':1,
+              'verified_roles':0,'fallback_roles':0}
+    assert cast_reference.saved_progress(store,job)==expected
+
+    assert cast_reference.prepare(store,job,'python','asr',None,factory)
+    samples=[row for row in events if isinstance(row,tuple) and row[0]=='take']
+    assert sorted(row[2] for row in samples)==[42,44]
+    assert all(row['status']=='verified' for row in job['actor_references'].values())
+    full_cast.bind(store,job)
+    assert len({job['cast_voices'][role]['reference_sha256'] for role in actors})==2
+
+
+def test_other_cast_edits_retain_reference_and_explicit_voice_overrides_it(tmp_path,monkeypatch):
+    store,job,roles=prepared(tmp_path)
+    _,factory=fake_transport(monkeypatch)
+    assert cast_reference.prepare(store,job,'python','asr',None,factory)
+    full_cast.bind(store,job)
+    store.save(job)
+    before={role:job['cast_voices'][role]['reference_sha256'] for role in roles.values()}
+    recipe=edited_recipe(job,{'action':'role','role':roles['Mira'],'label':'Mira Reed'})
+    assert not any('voice' in record for record in recipe['roles'].values())
+    jobs.repair(store,job['id'],cast_policy=recipe)
+    unchanged=store.get(job['id'])
+    assert all(unchanged['cast_voices'][role]['reference_sha256']==value for role,value in before.items())
+    also_automatic=edited_recipe(unchanged,{'action':'role','role':roles['Mira'],'voice':'cast:peggy-hill'})
+    jobs.repair(store,job['id'],cast_policy=also_automatic)
+    changed=store.get(job['id'])
+    assert changed['cast_voices'][roles['Mira']]['origin']=='clone'
+    assert changed['cast_voices'][roles['Jon']]['reference_sha256']==before[roles['Jon']]
+    assert not cast_reference.pending(changed)
+
+
+def test_failed_reference_retakes_report_palette_fallback(tmp_path,monkeypatch):
+    store,job,roles=prepared(tmp_path)
+    events,factory=fake_transport(monkeypatch,heard='The window is open.')
+    before={role:job['cast_voices'][role]['reference_sha256'] for role in roles.values()}
+    assert cast_reference.prepare(store,job,'python','primary','secondary',factory)
+    full_cast.bind(store,job)
+    assert events.count('start')==2
+    counts=cast_reference.saved_progress(store,store.get(job['id']))
+    assert counts['fallback_roles']==2 and counts['verified_roles']==0
+    for role in roles.values():
+        assert job['cast_voices'][role]['reference_sha256']==before[role]
+        assert job['plan']['full_cast']['actor_bindings'][role]['status']=='palette_fallback'
+    assert not cast_reference.pending(job)
+
+
+def test_palettes_leave_current_roles_available_for_original_design(tmp_path):
+    _,job,roles=prepared(tmp_path)
+    job['plan']['policy']['full_cast']['palette']=['cast:nigel-thornberry']
+    assert set(cast_reference.pending(job))==set(roles.values())
+    job['plan']['policy']['full_cast']['palette']=['my-local-voice']
+    assert set(cast_reference.pending(job))==set(roles.values())
+    job['plan']['policy']['full_cast'].pop('palette')
+    unit=next(u for u in job['plan']['utterances'] if u['cast']['speaker']==roles['Mira'])
+    job['clips'][unit['id']]='existing'
+    assert set(cast_reference.pending(job))=={roles['Jon']}
+
+
+@pytest.mark.parametrize('miras_voice',['cast:peggy-hill','my-local-voice'])
+def test_legacy_automatic_clone_binding_requires_a_direct_choice(tmp_path,miras_voice):
+    from audiobook.cast import resolve_voice
+    from audiobook.core import writejson
+
+    store,job,roles=prepared(tmp_path)
+    if not miras_voice.startswith('cast:'):
+        folder = store.root/'voices'/miras_voice
+        folder.mkdir()
+        reference = resolve_voice(store,'cast:peggy-hill')
+        reference.pop('character')
+        writejson(folder/'voice.json',{**reference,'name':miras_voice})
+    mira=roles['Mira']
+    jon=roles['Jon']
+    job['plan']['rule_revision']='faithful-62'
+    selected={mira:miras_voice,jon:'cast:hal-9000'}
+    policy=job['plan']['policy']['full_cast']
+    policy['roles']={jon:selected[jon]}
+    for role in job['plan']['full_cast']['roles']:
+        if role['id'] in selected:
+            role['voice']=selected[role['id']]
+    job['cast_voice_selections']=selected.copy()
+    job['cast_voices']={role:resolve_voice(store,voice) for role,voice in selected.items()}
+    unit=next(unit for unit in job['plan']['utterances'] if unit['cast']['speaker']==mira)
+    prior=jobs.clip_key(unit,job)
+    job['clips'][unit['id']]=prior
+    assert set(cast_reference.pending(job))=={mira}
+    assert 'voice' not in full_cast.export_assignments(job)['roles'][mira]
+    full_cast.bind(store,job,preserve_choices=True)
+    assert jobs.clip_key(unit,job)!=prior
+    assert job['cast_voice_selections']=={mira:'narrator',jon:'cast:hal-9000'}
+    assert full_cast.effective_voice(job,unit)==job['voice']
+    assert job['plan']['full_cast']['voice_allocation']['narrated_roles']==[mira]
+
+
+def test_recorded_narrator_fallback_does_not_prevent_preparing_a_new_original_actor(tmp_path):
+    _,job,roles = prepared(tmp_path)
+    role = roles['Mira']
+    job['plan']['policy']['full_cast'].pop('palette',None)
+    job['cast_voice_selections'][role] = 'narrator'
+    job['plan']['full_cast']['dossiers'][role]['actor_proposal']['method'] = 'editorial_baseline'
+    unit = next(unit for unit in job['plan']['utterances'] if unit['cast']['speaker']==role)
+    job['clips'][unit['id']] = jobs.clip_key(unit,job)
+    assert role in cast_reference.pending(job)
+    job['plan']['policy']['full_cast']['roles'] = {role:'narrator'}
+    assert role not in cast_reference.pending(job)
+
+
+def test_consensus_repairs_a_reference_determiner_only(tmp_path,monkeypatch):
+    store,job,roles=prepared(tmp_path)
+    text=cast_reference.SCRIPT.replace('Bring the small','Bring this small')
+    events,factory=fake_transport(monkeypatch,heard=text)
+    assert cast_reference.prepare(store,job,'python','primary','secondary',factory)
+    full_cast.bind(store,job)
+    assert events.count('start')==1
+    for role in roles.values():
+        voice=job['cast_voices'][role]
+        assert voice['origin']=='book_actor' and voice['transcript']==text
+        assert job['actor_references'][role]['transcript_verification']=='consensus_determiner'
+    assert cast_reference.verified_transcript([
+        {'text':text,'observer_sha256':'same'},{'text':text,'observer_sha256':'same'}]) is None
+    for altered in (text.replace('window','door'),cast_reference.SCRIPT.removeprefix('The ')):
+        assert cast_reference.verified_transcript([
+            {'text':altered,'observer_sha256':'first'},{'text':altered,'observer_sha256':'second'}]) is None
+
+    # A cold process verifies the saved receipt with the actual transcript
+    # and does not start another synthesis worker.
+    reused=store.get(job['id'])
+    assert cast_reference.prepare(store,reused,'python','primary','secondary',factory)
+    assert events.count('start')==1
+    assert all(reused['actor_references'][role]['voice']['transcript']==text for role in roles.values())
+
+
+def test_stronger_reference_guidance_keeps_parallel_book_and_plain_reference_recipe(tmp_path,monkeypatch):
+    store,job,roles = prepared(tmp_path)
+    guided,plain = roles['Mira'],roles['Jon']
+    job['backend']['settings'] = {'parallel':2}
+    drafts = job['plan']['full_cast']['dossiers']
+    drafts[guided]['actor_proposal']['reference_guidance'] = 3
+    proposal = drafts[plain]['actor_proposal']
+    old_recipe = key([cast_reference.REVISION,plain,job['backend'],proposal['input_sha256'],
+                      proposal['reference_direction'],cast_reference.SCRIPT])
+    store.save(job)
+    events,factory = fake_transport(monkeypatch)
+    assert cast_reference.prepare(store,job,'python','primary','secondary',factory)
+    assert [event[3:] for event in events if isinstance(event,tuple) and event[0]=='take']==[(1,2),(3,1)]
+    assert events.count('start')==events.count('stop')==2
+    assert job['backend']['settings']['parallel']==2
+    assert job['actor_references'][plain]['recipe_sha256']==old_recipe
+    stronger = job['actor_references'][guided]
+    assert stronger['reference_settings']=={'cfg_scale':3,'parallel':1}
+    assert cast_reference.actor_report(stronger)['reference_settings']==stronger['reference_settings']
+    resumed = store.get(job['id'])
+    assert cast_reference.prepare(store,resumed,'python','primary','secondary',factory)
+    assert events.count('start')==2
+    assert resumed['actor_references'][guided]==stronger

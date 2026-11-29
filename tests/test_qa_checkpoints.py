@@ -5,6 +5,7 @@ import numpy as np,pytest
 from audiobook.core import Store,Error,RATE,atomic,writejson,loadjson,key
 from audiobook.jobs import create,clip_key,valid_clip,repair,cleanup,render
 from audiobook.backend import validate_pcm
+from audiobook.full_cast import effective_voice,voice_identity
 from audiobook.qa import check,missing_parenthetical_counts,accept
 import audiobook.qa_cache as cache
 
@@ -20,7 +21,10 @@ def case(tmp_path,monkeypatch):
         for u in j['plan']['utterances']:
             k=clip_key(u,j);p=s.root/'clips'/k;p.mkdir(exist_ok=True)
             data=(np.sin(np.arange(RATE*3)*2*np.pi*200/RATE)*10000).astype('<i2').tobytes()
-            _,receipt=validate_pcm(data);receipt['key']=k;atomic(p/'audio.pcm',data);writejson(p/'receipt.json',receipt)
+            _,receipt=validate_pcm(data);receipt['key']=k
+            if 'cast' in u:
+                receipt['voice_sha256']=key(voice_identity(effective_voice(j,u)))
+            atomic(p/'audio.pcm',data);writejson(p/'receipt.json',receipt)
     jid=j['id'];clips();profile={'model_files':{'model.bin':'fake control'},'worker':'control; no real speech'}
     monkeypatch.setattr(cache,'observer_identity',lambda *args:dict(profile))
     calls=[]
@@ -36,6 +40,155 @@ def case(tmp_path,monkeypatch):
 def qa(case,**kwargs):
     s,jid,*_=case
     return check(s,jid,Path('/not-executed'),Path('/not-executed-model'),all_clips=True,**kwargs)
+
+
+def test_cast_name_spellings_keep_pcm_bound_evidence_and_other_word_holds(case, monkeypatch):
+    from audiobook import cast_name_qa
+
+    s, jid, primary, _, _, clips = case
+    job = s.get(jid)
+    old = job['plan']['utterances'][0]
+    samples = [('“Jon,”', 'John', 'John'), ('Mira said,', 'Mirror said', 'Mira said'),
+               ('Mira said she would return.', 'Mirror said she would retreat.', 'Mira said she would return.'),
+               ('Mira whispered.', 'Maria whispered.', 'Mira whispered.'),
+               ('Mira cried.', 'Mirror cried.', 'Mirror cried.')]
+    units = [{**old, 'id': f'u{i:05d}', 'text': printed, 'cast': {'speaker':'narrator','reading_parts':[{}]}}
+             for i, (printed, _, _) in enumerate(samples)]
+    job['plan']['utterances'] = units
+    job['plan']['full_cast'] = {'roles': [{'id': f'character:{name}', 'label': name} for name in ('Mira','Jon')]}
+    job['plan']['plan_sha256'] = key(job['plan'])
+    job['voice'].update(reference_sha256='test reference', transcript='read by a synthetic observer')
+    s.save(job)
+    clips()
+    second = {'model_files': {'model.bin': 'distinct test observer'}}
+    def raw(text):
+        return {'text':text, 'segments':[], 'seconds':3, 'timing_kind':'unavailable'}
+    for u, (_, first_text, second_text) in zip(units, samples):
+        k = clip_key(u,job)
+        receipt = valid_clip(s,k)
+        cache.write_observation(s,k,receipt,primary,raw(first_text))
+        cache.write_observation(s,k,receipt,second,raw(second_text))
+    monkeypatch.setattr(cast_name_qa,'observer_identity',lambda *args:second)
+    assert qa(case,require_review=True,second_model=Path('/control-second'))['flagged_passages'] == 3
+    report = loadjson(s.path(job)/'qa-r1.json')
+    jon, mira, *holds = report['rows']
+    assert jon['text'] == 'John' and jon['cast_name_resolution']['kind'] == 'same_dictionary_pronunciation'
+    assert mira['raw_word_errors'] == 1 and mira['word_errors'] == 0
+    assert mira['cast_name_resolution']['observation']['text'] == 'Mira said'
+    assert all(row['flags'] and 'cast_name_resolution' not in row for row in holds)
+    assert not s.get(jid).get('audio_acceptances')
+
+    def unavailable(*args, **kwargs):
+        pytest.fail('Recheck unexpectedly loaded an observer')
+    monkeypatch.setattr(cast_name_qa,'observer_identity',unavailable)
+    monkeypatch.setattr(cast_name_qa,'recognize',unavailable)
+    assert check(s,jid,None,None,recheck=True)['flagged_passages'] == 3
+
+
+def test_cast_name_spelling_does_not_merge_distinct_printed_roles():
+    from audiobook.cast_name_qa import spelling_candidate
+    from audiobook.speech_compare import notation_observation
+
+    unit = {'text':'“Jon,”', 'cast':{'reading_parts':[{}]}}
+    row = {'comparison_text':'John', 'word_errors':1, 'observation_warnings':[]}
+    assert spelling_candidate(unit,row,{'jon'})
+    assert spelling_candidate(unit,row,{'jon','john'}) is None
+    assert spelling_candidate({'text':'“Jon,”'},row,{'jon'}) is None
+    assert notation_observation('Jon asked for tea.', 'John asked for tea.',
+                                name_roles={'jon':{'character:a'}, 'john':{'character:b'}}) == 'John asked for tea.'
+    assert notation_observation('Jon asked for tea.', 'John asked for tea.',
+                                name_roles={'jon':{'character:a'}, 'john':{'character:a'}}) == 'Jon asked for tea.'
+
+def test_name_corroboration_checks_exact_audio_and_retains_real_conflicts(case,monkeypatch):
+    from audiobook import cast_name_qa, checks_setup
+    from audiobook.speech_review import snapshot
+
+    store,jid,primary,_,_,add_clips = case
+    primary['profile'] = 'fluid-int8'
+    second = {'model_files':{'model.bin':'second weights'}}
+    third = {'model_files':{'model.bin':'third weights'}}
+    samples = [
+        ('Anthea said.','Anthea said.','And Thea said.','Anthea said.','Anthea said.'),
+        ('I called Falmouth.','I called Falmouth.','I called Fulmouth.','I called Falmouth.','I called Fulmouth.'),
+        ('Ramon nodded.','Ramon nodded.','Raymond nodded.','Ramon nodded.','Ramon nodded.'),
+        ('Robert came home.','Robert came home.','Robot came home.','Robert came later.','Robert came home.'),
+        ('Robert asked us to bring it home.','Robert asked us to bring it home.','Robert asked us.','',''),
+        ('Poiccart stopped.','Pwah-cart stopped.','Paw card stopped.','Pockart stopped.','Pockart stopped.'),
+        ('Anthea saw Anthea.','Anthea saw Anthea.','And Thea saw And Thea.','Anthea saw Anthea.','Anthea saw Anthea.'),
+        ('Falmouth told Ramon.','Falmouth told Ramon.','Fulmouth told Ramone.','Falmouth told Ramon.','Fulmouth told Ramon.'),
+        ('Robert called Ramon.','Robert called Ramon.','Robot called Raymond.','Robert called Ramon.','Robert called Ramon.'),
+        ('Will will see Ramon.','Will will see Ramon.','Will wheel see Ramone.','Will will see Ramon.','Will will see Ramon.'),
+        ('Robert went to Falmouth.','Robert went to Falmouth.','Robot went to Fulmouth.','Robert went to Falmouth.','Robert went to Falmouth.'),
+        ('Robert asked that Ramon would come early.','Robert asked that Ramon would come early.',
+         'Robot asked that Ramone would come.','Robert asked that Ramon would come early.','Robert asked that Ramon would come early.'),
+    ]
+    job = store.get(jid)
+    template = job['plan']['utterances'][0]
+    blocks = []
+    units = []
+    for index,(original,planned,*_) in enumerate(samples):
+        identifier = f'b{index}'
+        blocks.append({**job['document']['blocks'][0],'id':identifier,'source':original})
+        units.append({**template,'id':f'u{index:05d}','text':planned,'sources':[identifier],
+            'cast':{'speaker':'narrator','reading_parts':[{'block':identifier,'start':0,'end':len(original)}]}})
+    job['document']['blocks'] = blocks
+    job['plan']['utterances'] = units
+    job['plan']['full_cast'] = {'roles':[{'id':f'character:{name}','label':name}
+        for name in ('Anthea','Falmouth','Ramon','Raymond','Robert','Poiccart','Will')]}
+    job['plan']['aliases'] = {'Poiccart':'Pwah-cart'}
+    job['plan']['plan_sha256'] = key(job['plan'])
+    job['voice'].update(reference_sha256='test reference',transcript='Neutral recording.')
+    store.save(job)
+    add_clips()
+    for unit,(_,_,*observations) in zip(units,samples,strict=True):
+        clip = clip_key(unit,job)
+        receipt = valid_clip(store,clip)
+        for identity,text in zip((primary,second,third),observations,strict=True):
+            cache.write_observation(store,clip,receipt,identity,
+                {'text':text,'segments':[],'seconds':3,'timing_kind':'unavailable'})
+    monkeypatch.setattr(cast_name_qa,'observer_identity',lambda python,model,worker:
+                        second if Path(model).name=='small' else third)
+    monkeypatch.setattr(checks_setup,'configured',lambda store:{'model':'base'})
+
+    report = qa(case,require_review=True,second_model=Path('small'))
+    assert report['flagged_passages']==9
+    saved = loadjson(store.path(job)/'qa-r1.json')
+    valid,other,competing,single,missing,pronounced,repeated,multi,changed,modal,corroborated,clipped = saved['rows']
+    assert valid['raw_word_errors']==2 and valid['word_errors']==0
+    assert valid['cast_name_resolution']['kind']=='corroborated_name_reading'
+    assert saved['word_errors']==sum(row['word_errors'] for row in saved['rows'])
+    assert other['cast_name_dispute']['second_observation']['matches_reading']
+    assert not other['cast_name_dispute']['third_observation']['matches_reading']
+    assert competing['cast_name_dispute']['different_cast_name']
+    assert 'third_observation' not in single['cast_name_dispute']
+    assert 'third_observation' not in competing['cast_name_dispute']
+    assert 'cast_name_dispute' not in missing
+    assert pronounced['cast_name_dispute']['printed']=='Poiccart'
+    assert repeated['flags']==[] and [site['printed'] for site in repeated['cast_name_resolution']['sites']]==['Anthea','Anthea']
+    assert multi['cast_name_dispute']['printed']=='Falmouth, Ramon' and multi['flags']
+    assert changed['cast_name_dispute']['different_cast_name'] and changed['flags']
+    assert 'third_observation' not in changed['cast_name_dispute']
+    assert 'cast_name_dispute' not in modal and modal['flags']
+    assert corroborated['flags']==[] and len(corroborated['cast_name_resolution']['sites'])==2
+    assert 'cast_name_dispute' not in clipped and clipped['flags']
+    current = snapshot(store,store.get(jid))
+    group, = [g for g in current['groups'] if g['reason']=='name']
+    assert {p['pattern'] for p in group['passages']}=={'Falmouth','Robert','Poiccart','Falmouth, Ramon'}
+    read, = [p for p in group['passages'] if p['pattern']=='Poiccart']
+    assert read['second_transcript']=='Pockart stopped.'
+    two_names, = [p for p in group['passages'] if p['pattern']=='Falmouth, Ramon']
+    assert two_names['listen_for']==['Falmouth','Ramon']
+
+    def unavailable(*args):
+        pytest.fail('Comparison-only recheck should use the existing receipts')
+    monkeypatch.setattr(cast_name_qa,'observer_identity',unavailable)
+    monkeypatch.setattr(cast_name_qa,'recognize',unavailable)
+    after = qa(case,recheck=True)
+    assert after['flagged_passages']==9
+    assert after['observation_checkpoints']['recognized_unique_takes']==0
+    restored = loadjson(store.path(job)/'qa-r1.json')
+    assert restored['rows']==saved['rows']
+
 
 def test_repeat_qa_reuses_only_raw_observations_and_rescores(case):
     s,jid,profile,calls,_,_=case;qa(case,require_review=True);first=len(calls);result=qa(case,require_review=True)
@@ -58,6 +211,9 @@ def test_interrupted_batch_resumes_completed_observations(case,monkeypatch):
     with pytest.raises(Error,match='retained'):qa(case)
     progress=loadjson(s.path(s.get(jid))/'qa-progress.json');assert progress['completed_unique_takes']==1
     assert progress['phase']=='interrupted_or_failed'
+    import shlex
+    recovery=shlex.split(progress['resume'])
+    assert recovery[-4:]==['--home',str(s.root),'resume',jid]
     monkeypatch.setattr(cache.subprocess,'run',run);before=len(calls);qa(case)
     assert len(calls)-before==len(s.get(jid)['plan']['utterances'])-1
 
@@ -176,6 +332,44 @@ def test_planned_reading_and_recording_findings_are_independent(case):
     with pytest.raises(Error, match='planned reading problem'):
         repair(s, jid, retake=first)
     repair(s, jid, retake=second)
+
+
+def test_review_shows_cached_secondary_for_current_take(case, capsys):
+    from audiobook.cli import main
+    from audiobook.qa import flag
+
+    s, jid, primary, calls, _, _ = case
+    qa(case, require_review=True)
+    job = s.get(jid)
+    unit = job['plan']['utterances'][0]
+    flag(s, jid, unit['id'], 'Check the final words.')
+    clip = clip_key(unit, job)
+    receipt = valid_clip(s, clip)
+    secondary = {'model_files': {'model.bin': 'distinct verifier'}}
+    observation = {'text': 'The second verifier heard this.', 'segments': [],
+                   'seconds': 0.1, 'timing_kind': 'unavailable'}
+    cache.write_observation(s, clip, {**receipt, 'sha256': '1'*64}, secondary,
+                            {**observation, 'text': 'Text from another recording.'})
+    cache.write_observation(s, clip, receipt, {'model_files': {}},
+                            {**observation, 'text': 'Text from another verifier.'})
+    checkpoint = s.path(job)/'pipeline.json'
+    state = {'job': jid, 'plan_sha256': job['plan']['plan_sha256'],
+             'observer_sha256': key(primary), 'second_observer_sha256': key(secondary)}
+    writejson(checkpoint, state)
+
+    def review():
+        assert main(['--home', str(s.root), 'review', jid, '--json']) == 0
+        data = json.loads(capsys.readouterr().out)
+        assert data['count'] == 1
+        return data['groups'][0]['passages'][0]
+
+    assert review()['second_transcript'] is None
+    cache.write_observation(s, clip, receipt, secondary, observation)
+    row = review()
+    assert row['second_transcript'] == observation['text'] and row['pcm_sha256'] == receipt['sha256']
+    writejson(checkpoint, {**state, 'plan_sha256': '2'*64})
+    assert review()['second_transcript'] is None
+    assert len(calls) == 1 and not s.get(jid).get('audio_acceptances')
 
 
 def test_local_review_exact_audio_and_decision_history(case):

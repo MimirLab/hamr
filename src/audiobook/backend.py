@@ -1,17 +1,18 @@
 from __future__ import annotations
-import contextlib,hashlib,http.client,json,os,platform,shutil,socket,stat,subprocess,sys,tempfile,threading,time,urllib.request,uuid,wave
+import contextlib,hashlib,http.client,json,os,platform,re,shutil,socket,stat,subprocess,sys,tempfile,threading,time,urllib.request,uuid,wave
 from pathlib import Path
 import httpx,numpy as np
 from .core import Error,RATE,atomic,digest,filehash,key,loadjson,run,writejson
 from .deadlines import wall_budget
 from .setup_progress import size_text
-from .platform_support import spawn_owned,close_windows_job
+from .platform_support import spawn_owned,close_windows_job,stop_owned
 from .runtime_catalog import runtime_key,extract_hoppou,hoppou_archives
 
 CATALOG=Path(__file__).with_name('catalog.json')
 DOWNLOAD_STALL_SECONDS=90
 DOWNLOAD_TOTAL_SECONDS=7200
 DOWNLOAD_POLL_SECONDS=.1
+SPEECH_MAX_FRAMES=1500
 
 
 def transfer_asset(url,part,offset,size,*,progress=None,label=None):
@@ -50,6 +51,8 @@ def doctor(store):
     from .intake import capabilities as describe_intake
     from .asr_fluid import advice as speech_diagnostic
     from .wash_setup import describe as describe_washing
+    from .cast_setup import advise as cast_advice
+    from .embedding_setup import advise as embedding_advice
     host=inspect_host();advice=advise(host,loadjson(CATALOG))
     if choice:=advice['recommended_profile']:
         choice['command']=command(store.root,'setup','--profile',choice['profile'])
@@ -58,7 +61,7 @@ def doctor(store):
     installation,installation_issues=inspect_installation()
     if not dependencies['mpv']:
         issues.append({'code':'missing_player','executable':'mpv','action':'Install mpv to use hamr playback commands.'})
-    return {'schema_version':1,'issues':issues+installation_issues,'os':platform.platform(),'arch':host['arch'],'gpus':host['gpus'],'ram_available_kib':(host['ram_available_bytes'] or 0)//1024,'disk_free':shutil.disk_usage(store.root).free,'dependencies':dependencies,'private_ocr':str(Path.home()/'.local/share/audiobook-tools/ocr/usr/bin/tesseract') if (Path.home()/'.local/share/audiobook-tools/ocr/usr/bin/tesseract').exists() else None,'setup':(store.root/'settings.json').exists(),'speech_checks_ready':configured(store) is not None,'speech_diagnostic':speech_diagnostic(store,host),'speech_verifier':speech_advice(store,host),'installation':installation,'state':str(store.root),'automatic_profile':None,'qualification':'Recommendations are advisory; setup validates model startup before activation.','hardware':host,'ocr':describe_ocr(store,host),'intake':describe_intake(),'voice_preparation':describe_washing(store,host),**advice}
+    return {'schema_version':1,'issues':issues+installation_issues,'os':platform.platform(),'arch':host['arch'],'gpus':host['gpus'],'ram_available_kib':(host['ram_available_bytes'] or 0)//1024,'disk_free':shutil.disk_usage(store.root).free,'dependencies':dependencies,'private_ocr':str(Path.home()/'.local/share/audiobook-tools/ocr/usr/bin/tesseract') if (Path.home()/'.local/share/audiobook-tools/ocr/usr/bin/tesseract').exists() else None,'setup':(store.root/'settings.json').exists(),'speech_checks_ready':configured(store) is not None,'speech_diagnostic':speech_diagnostic(store,host),'speech_verifier':speech_advice(store,host),'installation':installation,'state':str(store.root),'automatic_profile':None,'qualification':'Recommendations are advisory; setup validates model startup before activation.','hardware':host,'ocr':describe_ocr(store,host),'intake':describe_intake(),'voice_preparation':describe_washing(store,host),'cast_analysis':cast_advice(store,host),'cast_embedding':embedding_advice(store,host),**advice}
 
 def bound_partial(dst,wanted):
     part=dst.with_suffix(dst.suffix+'.part'); identity=part.with_suffix(part.suffix+'.json')
@@ -125,6 +128,28 @@ def asset_destination(root,record):
     return destination,False
 
 
+def installed_weights(root, catalog, record, profile):
+    """Find already verified weights with the same pin in another engine profile."""
+    for installed in catalog['profiles']:
+        if installed['id']==profile or installed['runtime']!='hoppou':
+            continue
+        other = catalog['packages'][installed['packages'][0]]['files'][0]
+        if (other['sha256'],other['bytes'])!=(record['sha256'],record['bytes']):
+            continue
+        directory = root/installed['id']
+        pinned = directory/'pinned'/other['sha256']
+        if directory.is_symlink() or directory.is_junction():
+            continue
+        candidates = [directory/other['path']]
+        if not any(path.is_symlink() or path.is_junction() for path in (pinned.parent,pinned)):
+            candidates.append(pinned/other['path'])
+        for candidate in candidates:
+            if (not candidate.is_symlink() and candidate.is_file()
+                    and candidate.stat().st_size==record['bytes'] and filehash(candidate)==record['sha256']):
+                return candidate
+    return None
+
+
 def runtime_tree(directory):
     files={}
     for path in directory.rglob('*'):
@@ -140,8 +165,8 @@ def runtime_tree(directory):
     return files
 
 
-def verified_runtime(root,archive,archive_sha,variant,progress):
-    if progress: progress.stage('Checking the Breeze runtime against its pinned archive')
+def verified_runtime(root,archive,archive_sha,variant,progress,*,program='breeze-server'):
+    if progress: progress.stage(f'Checking {program} against its pinned archive')
     stage=root/f'.runtime-{archive_sha}.partial'
     if stage.is_symlink() or stage.is_junction() or stage.exists() and not stage.is_dir():
         raise Error('unsafe_path','The runtime staging path must be an owned Hamr directory.')
@@ -152,9 +177,10 @@ def verified_runtime(root,archive,archive_sha,variant,progress):
     try:
         extract_hoppou(archive,stage,variant)
         windows=variant=='windows_x86_64'
-        candidates=list(stage.rglob('breeze-server.exe' if windows else 'breeze-server'))
+        executable=program+('.exe' if windows else '')
+        candidates=list(stage.rglob(executable))
         if len(candidates)!=1 or not candidates[0].is_file():
-            raise Error('runtime_layout','Expected one breeze-server executable.')
+            raise Error('runtime_layout',f'Expected one {executable} executable.')
         relative=candidates[0].relative_to(stage)
         if not windows: candidates[0].chmod(0o755)
         expected=runtime_tree(stage)
@@ -186,6 +212,18 @@ def setup(store,profile,cache=None,*,progress=None,before_activate=None,before_o
         license_file=next(f for f in c['packages']['official']['files'] if f['path']=='LICENSE')
         files=[dict(r,path=r['filename']),*package['files'],dict(license_file,path='MODEL-LICENSE')]
         destinations=[asset_destination(root,f) for f in files]
+        model,checked=destinations[1]
+        if not checked and (existing:=installed_weights(root.parent,c,files[1],profile)):
+            # Keep the requested profile path whenever the filesystem supports
+            # hard links. Both paths use the same validated immutable artifact.
+            if not model.exists():
+                try:
+                    os.link(existing,model,follow_symlinks=False)
+                    existing=model
+                except OSError:
+                    pass
+            destinations[1]=(existing,True)
+            if progress: progress.stage(f'Reusing installed {files[1]["path"]} ({size_text(files[1]["bytes"])})')
         cache_paths=[Path(cache)/f['path'] if cache else None for f in files[:-1]]+[None]
         required=sum(f['bytes'] if src and src.exists() else remaining_bytes(f['url'],dst,f['sha256'],f['bytes'])
                      for f,(dst,validated),src in zip(files,destinations,cache_paths) if not validated and not dst.exists())
@@ -320,6 +358,49 @@ class ResidentEngineSession:
         yield self
 
 
+class SpeechProgress:
+    """Match the single-stream native audio counter to received PCM."""
+    UPDATE = re.compile(
+        rb'\r[ 0-9]{3}%\|[^|\r\n]{24,72}\| ([0-9]{1,3})\.([0-9])/[0-9]{1,3}\.[0-9]s '
+        rb'\[[0-9]{1,3}:[0-9]{2}<[0-9]{1,3}:[0-9]{2}, [0-9]+\.[0-9] fps, [0-9]+\.[0-9]{2}x\]  ')
+    READ_BYTES = 64 * 1024
+    # Breeze emits 80 ms of speech per generation frame.
+    MAX_TENTHS = SPEECH_MAX_FRAMES * 8 // 10
+
+    def __init__(self,logpath,offset,pcm):
+        self.logpath = logpath
+        self.offset = offset
+        self.pcm = pcm
+        self.tail = b''
+        self.native_tenths = self.verified_tenths = 0
+
+    def __call__(self):
+        try:
+            with self.logpath.open('rb') as log:
+                end = log.seek(0,2)
+                start = max(self.offset,end-self.READ_BYTES)
+                if start<end:
+                    log.seek(start)
+                    new = log.read(end-start)
+                    data = (self.tail if start==self.offset else b'')+new
+                    self.offset = start+len(new)
+                    self.tail = data[max(data.rfind(b'\r'),len(data)-256):]
+                    for match in self.UPDATE.finditer(data):
+                        tenths = 10*int(match[1])+int(match[2])
+                        if 0<tenths<=self.MAX_TENTHS:
+                            self.native_tenths = max(self.native_tenths,tenths)
+        except OSError:
+            return False
+        # The console counter is rounded to a tenth. A received frame can
+        # therefore support the next tenth by at most half a tenth.
+        received = (len(self.pcm)+RATE//10)//(2*RATE//10)
+        verified = min(received,self.native_tenths)
+        if verified<=self.verified_tenths:
+            return False
+        self.verified_tenths = verified
+        return True
+
+
 class Engine:
     STARTUP_SECONDS=180
     REQUEST_SECONDS=600
@@ -366,23 +447,12 @@ class Engine:
         except BaseException:
             self.__exit__(None,None,None); raise
     def _stop_backend(self):
-        import signal
         if not hasattr(self,'_stop_lock'):self._stop_lock=threading.Lock()
         with self._stop_lock:
             process=getattr(self,'process',None)
             job=getattr(self,'_windows_job',None)
-            if job is not None:
-                self._windows_job=None
-                close_windows_job(job)
-                if process: process.wait(5)
-                return
-            if process and process.poll() is None:
-                # This session was created by this Engine, never discovered by name.
-                with contextlib.suppress(ProcessLookupError):os.killpg(process.pid,signal.SIGTERM)
-                try:process.wait(self.TERMINATE_SECONDS)
-                except subprocess.TimeoutExpired:
-                    with contextlib.suppress(ProcessLookupError):os.killpg(process.pid,signal.SIGKILL)
-                    process.wait(5)
+            self._windows_job=None
+            stop_owned(process,job,grace=self.TERMINATE_SECONDS)
     def __exit__(self,*_):
         self._stop_backend()
         if hasattr(self,'client'): self.client.close()
@@ -460,31 +530,50 @@ class Engine:
             applied['X-Breeze-Narration-Conditioning'] = str(NARRATION_CONDITIONING_VERSION)
         logpath=self.store.root/'runtime'/'backend.log' if getattr(self,'store',None) is not None else None
         log_offset=logpath.stat().st_size if logpath and logpath.exists() else 0
-        fields={'text':text,'split_chars':'0','max_new_tokens':'1500','seed':str(seed),'cfg_scale':format(cfg_scale,'g')}
+        fields={'text':text,'split_chars':'0','max_new_tokens':str(SPEECH_MAX_FRAMES),'seed':str(seed),'cfg_scale':format(cfg_scale,'g')}
         fields.update(guidance_fields)
         if sampling:
             fields.update({name:str(value) for name,value in validated_sampling(sampling).items()})
-        files=None; fh=None
+        files = reference_sha256 = None
         if voice:
-            ref=Path(voice['reference'])
-            if filehash(ref)!=voice['reference_sha256']: raise Error('voice_changed','Saved voice reference changed.')
-            fh=ref.open('rb'); files={'ref_audio':('reference.wav',fh,'audio/wav')}; fields['ref_text']=voice['transcript']
+            from .cast import MAX_AUDIO_BYTES
+
+            ref = Path(voice['reference'])
+            try:
+                with ref.open('rb') as source:
+                    reference = source.read(MAX_AUDIO_BYTES + 1)
+            except FileNotFoundError as exc:
+                raise Error('voice_missing', f'Saved voice reference is missing at {ref}.',
+                            'Restore the saved reference or choose a replacement voice.') from exc
+            reference_sha256 = digest(reference)
+            if len(reference) > MAX_AUDIO_BYTES or reference_sha256 != voice['reference_sha256']:
+                raise Error('voice_changed', f'Saved voice reference changed at {ref}.',
+                            'Restore the saved reference or choose a replacement voice.')
+            files = {'ref_audio': ('reference.wav', reference, 'audio/wav')}
+            fields['ref_text'] = voice['transcript']
             if instruction:fields['instruction']=instruction
         else: fields['instruction']=instruction or 'A calm, clear English audiobook narrator.'
+        data=bytearray()
+        progress = (SpeechProgress(logpath,log_offset,data)
+                    if logpath and identity.get('settings',{}).get('parallel',1)==1 else None)
+        # For the single owned stream the watchdog covers reads as well as
+        # generation. Letting httpx time out first would discard live work.
+        options = ({'timeout':httpx.Timeout(self.REQUEST_SECONDS,connect=2,read=None)}
+                   if progress is not None else {})
+        budget_message = ('Breeze stopped making verified speech progress.' if progress is not None
+                          else 'Breeze exceeded its speech request wall-clock budget.')
         try:
-            with wall_budget(self.REQUEST_SECONDS,self._stop_backend,'speech_deadline','Breeze exceeded its speech request wall-clock budget.'):
-                with self.client.stream('POST','/v1/audio/speech',data=fields,files=files) as r:
+            with wall_budget(self.REQUEST_SECONDS,self._stop_backend,'speech_deadline',budget_message,progress=progress):
+                with self.client.stream('POST','/v1/audio/speech',data=fields,files=files,**options) as r:
                     if r.status_code!=200: raise Error('speech_http',f'Breeze speech failed with HTTP {r.status_code}.','Resume; the job retains verified clips.')
                     if r.headers.get('x-sample-rate')!=str(RATE) or r.headers.get('x-sample-format')!='s16le': raise Error('pcm_format','Unexpected streamed PCM format.')
                     if any(r.headers.get(header) != value for header, value in applied.items()):
                         code = 'quote_guidance_unconfirmed' if quote_guidance else 'frame_guidance_unconfirmed'
                         raise Error(code, 'The backend did not confirm the requested guidance.')
-                    data=bytearray()
                     for chunk in r.iter_bytes():
                         data.extend(chunk)
                         if len(data)>RATE*2*125+(1506 if quote_guidance else 0):
                             raise Error('audio_limit','Breeze exceeded the bounded take duration.')
-                import re
                 logtext=self.read_log()
                 # Pinned Hoppou catches generation exceptions and still sends a
                 # normal chunked EOF. Such PCM must never become a good take.
@@ -514,14 +603,14 @@ class Engine:
                     receipt['frame_guidance'] = {**frame_guidance, 'generated_frames':frames,
                                                  'chunk_frames':FRAME_GUIDANCE_CAPABILITY['chunk_frames']}
                 request={'transport':'hoppou-http','endpoint':'/v1/audio/speech','fields':dict(fields),
-                         'reference_audio_sha256':voice['reference_sha256'] if voice else None,
+                         'reference_audio_sha256':reference_sha256,
                          'scope':'Exact logical request fields; encoding is checked independently, not a raw wire capture.'}
                 receipt['request']=request;receipt['request_sha256']=key(request)
                 receipt['completion']={'HTTP_stream_finished':True,'backend_generation_error_reported':False,'backend_log_from_byte':log_offset,'policy':'Reject newly logged pinned-server generation exceptions, including a clean HTTP EOF; content still requires unprompted verification.'}
+                if progress is not None:
+                    receipt['completion']['verified_progress_ms'] = progress.verified_tenths*100
                 return data,receipt
         except httpx.TransportError as e: raise Error('truncated_stream','Breeze stream did not finish successfully.','Resume to retry this take.') from e
-        finally:
-            if fh: fh.close()
 
 def validate_pcm(data,text=''):
     if not data or len(data)%2: raise Error('invalid_pcm','PCM must have positive even byte length.')

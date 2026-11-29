@@ -1,0 +1,286 @@
+"""Inspect and preview source-bound changes to a saved cast."""
+from collections import defaultdict, deque
+
+from .core import Error, check_revision, digest, key
+from .full_cast import (NARRATOR, authored_ownership, effective_voice, export_assignments,
+                        requires_direct_selection, selected_role_voice)
+from .jobs import clip_key, repair
+from .source_projection import SpanProjection
+
+
+def book(job):
+    cast = job['plan'].get('full_cast')
+    if cast is None:
+        raise Error('cast_required','This book uses a single narrator.',
+                    'Open or queue a full-cast book to review its roles.')
+    return cast
+
+
+def block_map(job):
+    return {block['id']:block for block in job['document']['blocks']}
+
+
+def source_parts(parts, blocks):
+    for part in parts:
+        start,end = part['start'],part['end']
+        block = blocks[part['block']]
+        source = block['source'][start:end]
+        yield {'block':part['block'],'start':start,'end':end,
+               'sha256':digest(source.encode()),'text':source,'chapter':block['chapter']}
+
+
+def span_id(parts):
+    return key([(p['block'],p['start'],p['end']) for p in parts])[:24]
+
+
+def targets(job):
+    """Yield independently addressable printed occurrences in source order."""
+    cast = book(job)
+    blocks = block_map(job)
+    redirects = {row['from_role']:row['role'] for row in cast.get('identity_links',())
+                 if row['kind']=='reader_merge'}
+    discovered = []
+    attribution = cast.get('analysis',{}).get('attribution_flags',())
+    changed = {flag['fragment'] for flag in attribution if flag['verdict']=='witness_changed'}
+    shared_names = {span_id(flag['parts']):flag['family_report'] for flag in attribution
+                    if 'family_report' in flag and flag['fragment'] not in changed}
+    for fragment in cast.get('quotation_fragments',[]):
+        parts = list(source_parts(fragment['parts'],blocks))
+        discovered.append((span_id(parts),parts,fragment.get('speaker'),fragment.get('basis'),
+                           fragment.get('candidates',[])))
+    reviewed = {}
+    authoritative = defaultdict(set)
+    units = job['plan']['utterances']
+    associated = defaultdict(set)
+    reading_ranges = defaultdict(list)
+    for unit in units:
+        for part in unit['cast'].get('reading_parts',[]):
+            reading_ranges[part['block']].append((part['start'],part['end'],unit['id']))
+        for part in unit['cast'].get('evidence',[]):
+            identity = span_id([part])
+            authoritative[identity].add(unit['cast']['speaker'])
+            associated[identity].add(unit['id'])
+            if unit['cast']['speaker']!=NARRATOR:
+                reviewed[identity] = list(source_parts([part],blocks))
+    quote_anchors = {span_id([part]) for _,parts,*_ in discovered for part in parts}
+    additional = {identity:(parts,None,'source_owned') for identity,parts in reviewed.items()}
+    if job['plan']['policy'].get('chapters'):
+        # Keep authored lines editable outside the saved render selection.
+        manual = defaultdict(list)
+        config = job['plan']['policy'].get('full_cast',{})
+        for span in config.get('spans',[]) if isinstance(config,dict) else ():
+            manual[span['block']].append({**span,'basis':'manual'})
+        for block_id,block in blocks.items():
+            if block_id in reading_ranges:
+                continue
+            hidden = [span for span in block['locator'].get('inline_semantics',[]) if span['kind']=='hidden']
+            for span in (*authored_ownership(block['source'],block['locator']),*manual[block_id]):
+                if not 0<=span['start']<span['end']<=len(block['source']) or any(
+                    h['source_start']<=span['start'] and span['end']<=h['source_end'] for h in hidden
+                ):
+                    continue
+                parts = list(source_parts([{**span,'block':block_id}],blocks))
+                identity = span_id(parts)
+                speaker = redirects.get(span['speaker'],span['speaker'])
+                additional[identity] = (parts,speaker,span.get('basis','authored'))
+                if span.get('basis')=='manual':
+                    authoritative[identity].add(speaker)
+    discovered.extend((identity,*row,[]) for identity,row in additional.items() if identity not in quote_anchors)
+    rank = {identifier:index for index,identifier in enumerate(blocks)}
+    readings = {row['block']:(row['spoken'],len(row.get('spoken_prefix','')))
+                for row in job['plan']['decisions'] if row['spoken']}
+    projections = {}
+    discovered.sort(key=lambda row:(rank[row[1][0]['block']],row[1][0]['start']))
+    seen = set()
+    for identity,parts,provisional,basis,candidates in discovered:
+        if identity in seen:
+            continue
+        seen.add(identity)
+        covered = [span_id([part]) for part in parts]
+        actual = set().union(*(authoritative[item] for item in covered))
+        speaker = next(iter(actual)) if len(actual)==1 else provisional if not actual else None
+        hits = set().union(*(associated[item] for item in covered))
+        if not hits:
+            # An unassigned quote can still have a narrator recording. Locate
+            # it by its source range rather than searching for repeated text.
+            for part in parts:
+                block = part['block']
+                if block not in readings or block not in reading_ranges:
+                    continue
+                spoken,offset = readings[block]
+                if block not in projections:
+                    projections[block] = SpanProjection(blocks[block]['source'],spoken)
+                if span:=projections[block].span(part['start'],part['end']):
+                    hits.update(uid for first,last,uid in reading_ranges[block]
+                                if first<offset+span[1] and offset+span[0]<last)
+        yield {'id':identity,'parts':parts,'speaker':speaker,'basis':basis,'candidates':candidates,
+               **({'shared_surname':family} if (family:=shared_names.get(identity)) else {}),
+               'mixed':len(actual)>1,'utterances':sorted(hits)}
+
+
+def snapshot(store, job):
+    from .cast import characters
+    from .cast_dossier import inspect as dossiers
+    from .installation import command
+
+    cast = book(job)
+    envelope = dossiers(job,None,lambda uid: command(store.root,'preview',job['id'],'--utterance',uid,'--play'))
+    policy = job['plan']['policy'].get('full_cast')
+    for role in envelope['roles']:
+        role['configured_voice'] = selected_role_voice(policy,role['id'])
+    saved = sorted(path.parent.name for path in (store.root/'voices').glob('*/voice.json')
+                   if not path.parent.name.startswith('.'))
+    inventory = [{'id':NARRATOR,'label':'Narrator'}]
+    inventory.extend({'id':'cast:'+row['id'],'label':row['name']} for row in characters())
+    inventory.extend({'id':name,'label':name} for name in saved)
+    rows = [{'id':unit['id'],'text':unit['text'],'speaker':unit['cast']['speaker'],
+             'label':unit['cast']['label'],'chapter':unit['chapter'],
+             'audio':f'audio/{job["revision"]}/{unit["id"]}.wav'}
+            for unit in job['plan']['utterances']]
+    disputes = list(targets(job))
+    disputes.sort(key=lambda row:(row['speaker'] not in (None,NARRATOR),-len(row['candidates'])))
+    return {**envelope,'plan_sha256':job['plan']['plan_sha256'],'inventory':inventory,
+            'passages':rows,'occurrences':disputes,'allocation':cast.get('voice_allocation'),
+            'resume':command(store.root,'resume',job['id'])}
+
+
+def replace_spans(existing, parts, speaker, reason, blocks):
+    """Replace only the selected interval and retain neighboring manual edits."""
+    for part in parts:
+        block,start,end = part['block'],part['start'],part['end']
+        kept = []
+        for span in existing:
+            old_start,old_end = span['start'],span['end']
+            if span['block']!=block or end<=old_start or old_end<=start:
+                kept.append(span)
+                continue
+            for left,right in ((old_start,min(start,old_end)),(max(end,old_start),old_end)):
+                if left<right:
+                    kept.append({**span,'start':left,'end':right,'expected_source_sha256':
+                                 digest(blocks[block]['source'][left:right].encode())})
+        kept.append({'block':block,'start':start,'end':end,'speaker':speaker,'reason':reason,
+                     'expected_source_sha256':part['sha256']})
+        existing = kept
+    return existing
+
+
+def edited_recipe(job, operation, *, store=None):
+    cast = book(job)
+    recipe = export_assignments(job)
+    if not isinstance(operation,dict):
+        raise Error('cast_operation','Supply a cast edit as a JSON object.')
+    action = operation.get('action')
+    role = operation.get('role')
+    available = {row['id'] for row in cast['roles']}-{NARRATOR}
+    fields = {'label','voice','brief'}
+    if action=='role':
+        edits = {field:operation[field] for field in fields if field in operation}
+        if not isinstance(role,str) or role not in available or not edits:
+            raise Error('cast_operation','Choose a speaking role and enter a voice, label or brief.')
+        if set(operation)-{'action','role',*fields}:
+            raise Error('cast_operation','This role edit contains unsupported fields.')
+        updated = {**recipe['roles'][role],**edits}
+        if 'brief' in edits and edits['brief']=='':
+            updated.pop('brief')
+        if edits.get('voice')=='':
+            updated.pop('voice')
+        recipe['roles'][role] = updated
+    elif action=='series':
+        from .cast_series import pin
+
+        if store is None or set(operation)!={'action','role','from_job','from_role'} or not all(
+            isinstance(operation[field],str) and operation[field] for field in ('role','from_job','from_role')
+        ) or role not in available or operation['from_job']==job['id']:
+            raise Error('cast_operation','Choose a role in this edition and a source role from another saved book.')
+        source = store.get(operation['from_job'])
+        recipe['roles'][role]['voice'] = pin(store,source,operation['from_role'])
+    elif action=='merge':
+        target = operation.get('into')
+        if (operation.keys()!={'action','role','into'} or not isinstance(role,str) or not isinstance(target,str)
+                or role==target or role not in available or target not in available):
+            raise Error('cast_operation','Choose two distinct speaking roles from this edition.')
+        recipe['role_merges'] = {**recipe.get('role_merges',{}),role:target}
+    elif action in ('reassign','split'):
+        allowed = {'action','role','occurrence','reason'} | (fields if action=='split' else set())
+        if operation.keys()-allowed:
+            raise Error('cast_operation','This source edit contains unsupported fields.')
+        target = next((row for row in targets(job) if row['id']==operation.get('occurrence')),None)
+        reason = operation.get('reason')
+        if target is None or not isinstance(reason,str) or not reason.strip():
+            raise Error('cast_operation','Choose a printed occurrence and enter a reason.')
+        if action=='split':
+            label = operation.get('label')
+            if not isinstance(label,str) or not label.strip():
+                raise Error('cast_operation','Name the new speaking role.')
+            speaker = 'character:'+key([cast['source_sha256'],target['id'],'editor-split',label])[:24]
+            if speaker in recipe['roles']:
+                raise Error('cast_operation','This split role is already present.')
+            prior = recipe['roles'].get(target['speaker'],{})
+            inherited = prior.get('voice',NARRATOR)
+            binding = job.get('cast_voices',{}).get(target['speaker'])
+            if requires_direct_selection({},speaker,inherited,binding):
+                inherited = NARRATOR
+            recipe['roles'][speaker] = {'label':label,'voice':operation.get('voice',inherited)}
+            if 'brief' in operation:
+                recipe['roles'][speaker]['brief'] = operation['brief']
+        elif isinstance(role,str) and (role==NARRATOR or role in available):
+            speaker = role
+        else:
+            raise Error('cast_operation','Choose the corrected speaker.')
+        recipe['spans'] = replace_spans(recipe.get('spans',[]),target['parts'],speaker,reason,block_map(job))
+    else:
+        raise Error('cast_operation','Choose a role edit, source reassignment, role merge, role split, or series link.')
+    return recipe
+
+
+def changes(before, after, recipe, *, reference_refresh=()):
+    def describe(job, unit):
+        voice = effective_voice(job,unit)
+        return {'utterance':unit['id'],'speaker':unit['cast']['speaker'],'label':unit['cast']['label'],
+                'text':unit['text'],'chapter':unit['chapter'],'voice':voice['name'] if voice else None,
+                'request':clip_key(unit,job)}
+
+    prior = defaultdict(deque)
+    for unit in before['plan']['utterances']:
+        identity = key(unit['cast'].get('reading_parts') or unit['sources'])
+        prior[identity].append(describe(before,unit))
+    affected = []
+    reused = 0
+    for unit in after['plan']['utterances']:
+        identity = key(unit['cast'].get('reading_parts') or unit['sources'])
+        previous = prior[identity].popleft() if prior[identity] else None
+        current = describe(after,unit)
+        if current['speaker'] in reference_refresh:
+            current.update(voice=current['label'],request=None,reference_pending=True)
+        if previous is not None:
+            same = previous['request']==current['request']
+            reused += same
+            if {k:v for k,v in previous.items() if k!='utterance'}=={
+                    k:v for k,v in current.items() if k!='utterance'}:
+                continue
+        affected.append({'before':previous,'after':current})
+    affected.extend({'before':row,'after':None} for remaining in prior.values() for row in remaining)
+    return {'schema_version':1,'job':before['id'],'revision':before['revision'],
+            'preview_sha256':key([before['revision'],before['plan']['plan_sha256'],recipe,
+                                  after['plan']['plan_sha256'],affected]),
+            'affected':affected,'same_requests':reused,
+            **({'cast_dossier_refresh':refresh} if (refresh:=after.get('cast_dossier_refresh')) else {}),
+            'total_requests':len(after['plan']['utterances']),'cast_file':recipe}
+
+
+def preview(store, jid, revision, operation):
+    if type(revision) is not int:
+        raise Error('cast_operation','Supply the saved job revision.')
+    job = store.get(jid)
+    check_revision(job,revision)
+    recipe = edited_recipe(job,operation,store=store)
+    return repair(store,jid,cast_policy=recipe,expect_revision=revision,cast_preview=True)
+
+
+def apply(store, jid, revision, operation, approval):
+    if type(revision) is not int or not isinstance(approval,str):
+        raise Error('cast_operation','Preview the exact change before applying it.')
+    job = store.get(jid)
+    check_revision(job,revision)
+    recipe = edited_recipe(job,operation,store=store)
+    return repair(store,jid,cast_policy=recipe,expect_revision=revision,expected_cast_preview=approval)

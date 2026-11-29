@@ -1,5 +1,6 @@
 """Host-specific process ownership and atomic file promotion."""
 import ctypes
+from contextlib import suppress
 import errno
 import os
 from pathlib import Path
@@ -118,3 +119,19 @@ def spawn_owned(args, *, parent_death=False, **kwargs):
 
         options['preexec_fn'] = set_parent_death
     return subprocess.Popen(args, **options, **kwargs), None
+
+
+def stop_owned(process, windows_handle, *, grace=10):
+    """Reap a worker started in its own session, including its child processes."""
+    if windows_handle is not None:
+        close_windows_job(windows_handle)
+        process.wait(5)
+    elif process is not None and process.poll() is None:
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid,signal.SIGTERM)
+        try:
+            process.wait(grace)
+        except subprocess.TimeoutExpired:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid,signal.SIGKILL)
+            process.wait(5)

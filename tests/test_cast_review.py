@@ -1,0 +1,309 @@
+"""Use exact source occurrences and guarded repairs through the local editor."""
+from contextlib import closing
+import json
+from pathlib import Path
+import shutil
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import pytest
+
+from audiobook import cast_review
+from audiobook.cli import main
+from audiobook.core import Error, Store, writejson
+from audiobook.intake import inspect_source
+from audiobook.jobs import cleanup, clip_key, create, repair
+from audiobook.planner import plan
+
+
+@pytest.fixture
+def saved_cast(tmp_path):
+    source = tmp_path/'scene.txt'
+    source.write_text('“Yes,” Ada said.\n\n“Yes,” Ben replied.\n\n“Wait,” Ada whispered.\n\n'
+                      '* * *\n\n“Can anyone hear me?”',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    voices={'Ada':'cast:peggy-hill','Ben':'cast:hal-9000'}
+    roles={role['id']:voices[role['label']]
+           for role in plan(inspect_source(source),{'full_cast':{}})['full_cast']['roles']
+           if role['label'] in voices}
+    with closing(store.db):
+        queued = create(store,source,voice='cast:james-burke',policy={'full_cast':{'roles':roles}})
+        yield store,store.get(queued['job'])
+
+
+def test_reassignment_preserves_distinct_identical_lines_and_requires_exact_preview(saved_cast):
+    store,job = saved_cast
+    roles = {r['label']:r['id'] for r in job['plan']['full_cast']['roles']}
+    rows = list(cast_review.targets(job))
+    matches = [row for row in rows if row['parts'][0]['text']=='“Yes,”']
+    assert len(matches)==2 and matches[0]['id']!=matches[1]['id']
+    assert matches[0]['speaker']==roles['Ada'] and matches[1]['speaker']==roles['Ben']
+    assert next(row for row in rows if 'anyone' in row['parts'][0]['text'])['utterances']
+    operation = {'action':'reassign','role':roles['Ben'],'occurrence':matches[0]['id'],
+                 'reason':'The first reply belongs to Ben.'}
+    before = {unit['id']:clip_key(unit,job) for unit in job['plan']['utterances']}
+    draft = cast_review.preview(store,job['id'],1,operation)
+    assert store.get(job['id'])==job
+    assert len(draft['affected'])==1
+    witness, = draft['affected']
+    assert witness['before']['speaker']==roles['Ada'] and witness['after']['speaker']==roles['Ben']
+    assert draft['same_requests']==len(before)-1
+    with pytest.raises(Error,match='changed after this preview'):
+        cast_review.apply(store,job['id'],1,{**operation,'reason':'A different edit.'},draft['preview_sha256'])
+    assert store.get(job['id'])==job
+    assert cast_review.apply(store,job['id'],1,operation,draft['preview_sha256'])['revision']==2
+    after = store.get(job['id'])
+    assert len(after['plan']['policy']['full_cast']['spans'])==1
+    assert [r['speaker'] for r in cast_review.targets(after) if r['parts'][0]['text']=='“Yes,”']==[roles['Ben']]*2
+    assert [u['id'] for u in after['plan']['utterances'] if clip_key(u,after)!=before[u['id']]]==[matches[0]['utterances'][0]]
+    with pytest.raises(Error):
+        cast_review.apply(store,job['id'],1,operation,draft['preview_sha256'])
+
+
+def test_exported_role_settings_restore_two_identically_named_scoped_speakers(tmp_path):
+    from audiobook.full_cast import export_assignments
+
+    source = tmp_path/'ships.txt'
+    source.write_text('“Lower the sails,” said the captain.\n\n* * *\n\n'
+                      '“Start the engines,” said the captain.',encoding='utf-8')
+    doc = inspect_source(source)
+    original = plan(doc,{'full_cast':True})
+    recipe = export_assignments({'plan':original,'document':doc.json()})
+    first = original['full_cast']['quotation_fragments']
+    assert len({row['speaker'] for row in first})==2 and all(row['speaker'] for row in first)
+    restored = plan(doc,{'full_cast':recipe})
+    assert restored['full_cast']['quotation_fragments']==first
+    assert [(row['text'],row['cast']['speaker']) for row in restored['utterances']]==[
+        (row['text'],row['cast']['speaker']) for row in original['utterances']]
+
+
+def test_whole_role_merge_persists_the_destination_voice_and_source(saved_cast):
+    from audiobook.full_cast import effective_voice, export_assignments
+
+    store,job = saved_cast
+    roles = {row['label']:row['id'] for row in job['plan']['full_cast']['roles']}
+    ada,ben = (roles[name] for name in ('Ada','Ben'))
+    operation = {'action':'merge','role':ada,'into':ben}
+    draft = cast_review.preview(store,job['id'],1,operation)
+    assert store.get(job['id'])==job
+    assert {row['before']['speaker'] for row in draft['affected']}=={ada}
+    assert {row['after']['speaker'] for row in draft['affected']}=={ben}
+    assert all(row['before']['text']==row['after']['text'] for row in draft['affected'])
+    cast_review.apply(store,job['id'],1,operation,draft['preview_sha256'])
+    after = store.get(job['id'])
+    cast = after['plan']['full_cast']
+    assert ada not in {row['id'] for row in cast['roles']}
+    assert all(row['speaker']==ben for row in cast['dialogue_turns'])
+    assert [row['text'] for row in after['plan']['utterances']]==[row['text'] for row in job['plan']['utterances']]
+    assert {effective_voice(after,row)['name'] for row in after['plan']['utterances']
+            if row['cast']['speaker']==ben}=={job['cast_voices'][ben]['name']}
+    replay = plan(inspect_source(Path(after['snapshot'])),{'full_cast':export_assignments(after)})
+    assert replay['full_cast']['dialogue_turns']==cast['dialogue_turns']
+
+
+def test_merging_identically_named_roles_keeps_a_third_scene_separate(tmp_path):
+    source = tmp_path/'roles.txt'
+    source.write_text('“Take the lift,” said the guide.\n\n* * *\n\n'
+                      '“Use these stairs,” said the guide.\n\n* * *\n\n'
+                      '“Welcome to Mars,” said the guide.',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    job = store.get(create(store,source,policy={'full_cast':True})['job'])
+    old = job['plan']['full_cast']['quotation_fragments']
+    origin,survivor,other = (row['speaker'] for row in old)
+    operation = {'action':'merge','role':origin,'into':survivor}
+    draft = cast_review.preview(store,job['id'],1,operation)
+    current = plan(inspect_source(source),{'full_cast':draft['cast_file']},rule_revision='faithful-98')
+    cast = current['full_cast']
+    assert [row['speaker'] for row in cast['quotation_fragments']]==[survivor,survivor,other]
+    role = next(row for row in cast['roles'] if row['id']==survivor)
+    assert role['scope_scenes']==sorted(row['scene'] for row in old[:2])
+    assert cast['dossiers'][survivor]['owned_source_turns']==2
+
+
+def test_role_merge_preserves_an_explicit_shared_line_until_corrected(tmp_path):
+    source = tmp_path/'shared.txt'
+    source.write_text('“Ready,” Mira and Jon said together.\n\n“Then go,” Jon said.',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    with closing(store.db):
+        job = store.get(create(store,source,policy={'full_cast':True})['job'])
+        roles = {row['label']:row['id'] for row in job['plan']['full_cast']['roles']}
+        merge = {'action':'merge','role':roles['Jon'],'into':roles['Mira']}
+        with pytest.raises(Error,match='shared line as separate speakers'):
+            cast_review.preview(store,job['id'],1,merge)
+        assert store.get(job['id'])==job
+        ready = next(row for row in cast_review.targets(job) if row['parts'][0]['text']=='“Ready,”')
+        edit = {'action':'reassign','role':roles['Mira'],'occurrence':ready['id'],
+                'reason':'The adjacent editorial attribution identifies a solo line.'}
+        preview = cast_review.preview(store,job['id'],1,edit)
+        cast_review.apply(store,job['id'],1,edit,preview['preview_sha256'])
+        preview = cast_review.preview(store,job['id'],2,merge)
+        cast_review.apply(store,job['id'],2,merge,preview['preview_sha256'])
+        units = store.get(job['id'])['plan']['utterances']
+        assert [unit['text'] for unit in units if unit['cast']['speaker']==roles['Mira']]==[
+            '“Ready,”','“Then go,”']
+        assert all('shared_take_of' not in unit for unit in units)
+
+
+def test_cli_split_preview_exports_exact_cast_recipe(saved_cast,tmp_path,capsys):
+    store,job = saved_cast
+    target = next(row for row in cast_review.targets(job) if row['parts'][0]['text']=='“Wait,”')
+    file = tmp_path/'operation.json'
+    writejson(file,{'revision':1,'operation':{'action':'split','occurrence':target['id'],
+        'label':'Disguised caller','voice':'cast:hal-9000','reason':'Independent voice in this line.'}})
+    prefix = ['--home',str(store.root)]
+    assert main([*prefix,'cast','review',job['id'],'--edit',str(file),'--json'])==0
+    result = json.loads(capsys.readouterr().out)
+    witness, = result['affected']
+    assert witness['after']['label']=='Disguised caller'
+    recipe = tmp_path/'recipe.json'
+    writejson(recipe,result['cast_file'])
+    assert main([*prefix,'repair',job['id'],'--cast-file',str(recipe),'--expect-revision','1','--json'])==0
+    capsys.readouterr()
+    current = store.get(job['id'])
+    split = next(u for u in current['plan']['utterances'] if u['cast']['label']=='Disguised caller')
+    assert split['text']=='“Wait,”' and split['cast']['delivery']=='whisper'
+
+
+def test_series_link_keeps_exact_actor_after_the_source_job_is_purged(saved_cast,tmp_path,capsys):
+    from audiobook import cast_series
+    from audiobook.full_cast import effective_voice, export_assignments, voice_identity
+
+    store,target = saved_cast
+    source = tmp_path/'volume one.txt'
+    source.write_text('“Open the door,” said Mara.',encoding='utf-8')
+    source_role = next(role['id'] for role in plan(inspect_source(source),{'full_cast':True})['full_cast']['roles']
+                       if role['label']=='Mara')
+    origin = store.get(create(store,source,voice='cast:james-burke',
+                              policy={'full_cast':{'roles':{source_role:'cast:hal-9000'}}})['job'])
+    reference = store.path(origin)/'source-reference.wav'
+    actor = origin['cast_voices'][source_role]
+    shutil.copyfile(actor['reference'],reference)
+    # A verified automatic actor can keep "narrator" as its fallback selector.
+    actor.update(origin='book_actor',reference=str(reference))
+    origin['cast_voice_selections'][source_role] = 'narrator'
+    store.save(origin)
+    target_role = next(role['id'] for role in target['plan']['full_cast']['roles'] if role['label']=='Ada')
+    assert cast_series.choices(store,target['id'])==[
+        {'id':origin['id'],'title':origin['document']['title'],'roles':[{'id':source_role,'label':'Mara'}]}]
+    edit = {'action':'series','role':target_role,'from_job':origin['id'],'from_role':source_role}
+    request = tmp_path/'link.json'
+    writejson(request,{'revision':target['revision'],'operation':edit})
+    command = ['--home',str(store.root),'cast','review',target['id'],'--edit',str(request),'--json']
+    assert main(command)==0
+    preview = json.loads(capsys.readouterr().out)
+    assert store.get(target['id'])==target
+    assert {row['after']['speaker'] for row in preview['affected']}=={target_role}
+    assert preview['same_requests']==preview['total_requests']-len(preview['affected'])
+
+    writejson(request,{'revision':target['revision'],'operation':edit,'preview_sha256':preview['preview_sha256']})
+    assert main([*command,'--apply'])==0
+    capsys.readouterr()
+    linked = store.get(target['id'])
+    selector = export_assignments(linked)['roles'][target_role]['voice']
+    assert selector.startswith('series:')
+    binding = linked['plan']['full_cast']['actor_bindings'][target_role]
+    assert binding['status']=='series_locked' and binding['continuity']['job']==origin['id']
+    for unit in linked['plan']['utterances']:
+        if unit['cast']['speaker']==target_role:
+            assert voice_identity(effective_voice(linked,unit))==voice_identity(actor)
+            assert unit['cast']['label']=='Ada'
+
+    cleanup(store,purge_job=origin['id'],apply=True)
+    assert not reference.exists()
+    assert cast_series.pin(store,linked,target_role)==selector
+    locked = cast_series.resolve(store,selector)
+    assert voice_identity(locked)==voice_identity(actor)
+    repair(store,linked['id'],cast_policy=export_assignments(linked),expect_revision=linked['revision'])
+    current = store.get(linked['id'])
+    assert voice_identity(current['cast_voices'][target_role])==voice_identity(actor)
+    occurrence = next(row for row in cast_review.targets(current) if row['speaker']==target_role)
+    drafted = cast_review.preview(store,current['id'],current['revision'],{
+        'action':'split','occurrence':occurrence['id'],'label':'A new speaker','reason':'A different character.'})
+    split, = (role for role in drafted['cast_file']['roles'].values() if role['label']=='A new speaker')
+    assert split['voice']=='narrator'
+    unlinked = cast_review.preview(store,current['id'],current['revision'],{
+        'action':'role','role':target_role,'voice':''})
+    assert 'voice' not in unlinked['cast_file']['roles'][target_role]
+    Path(locked['reference']).write_bytes(b'changed actor')
+    with pytest.raises(Error,match='missing, damaged'):
+        cast_series.resolve(store,selector)
+
+
+def test_authored_line_outside_render_selection_can_be_edited(tmp_path):
+    source = tmp_path/'scene.tei'
+    source.write_text("""<TEI xmlns="http://www.tei-c.org/ns/1.0">
+      <teiHeader><fileDesc><titleStmt><title>Two scenes</title></titleStmt></fileDesc>
+      <profileDesc><particDesc><listPerson>
+        <person xml:id="ada"><persName>Ada</persName></person>
+        <person xml:id="ben"><persName>Ben</persName></person>
+      </listPerson></particDesc></profileDesc></teiHeader>
+      <text><body>
+        <div type="chapter"><head>First</head><sp who="#ada"><p>Yes.</p></sp></div>
+        <div type="chapter"><head>Second</head><sp who="#ben"><p>Yes.</p></sp></div>
+      </body></text>
+    </TEI>""",encoding='utf-8')
+    store = Store(tmp_path/'state')
+    with closing(store.db):
+        queued = create(store,source,voice='cast:james-burke',policy={'full_cast':{},'chapters':[2]})
+        jid = queued['job']
+        job = store.get(jid)
+        by_chapter = {row['parts'][0]['chapter']:row for row in cast_review.targets(job)}
+        assert len(by_chapter)==2
+        first, second = by_chapter['First'], by_chapter['Second']
+        assert not first['utterances'] and second['utterances'] and first['speaker']!=second['speaker']
+        operation = {'action':'reassign','occurrence':first['id'],'role':second['speaker'],
+                     'reason':'Correct the source owner in chapter one.'}
+        draft = cast_review.preview(store,jid,1,operation)
+        assert draft['affected']==[] and draft['same_requests']==draft['total_requests']
+        cast_review.apply(store,jid,1,operation,draft['preview_sha256'])
+        assert next(row['speaker'] for row in cast_review.targets(store.get(jid))
+                    if row['id']==first['id'])==second['speaker']
+
+
+def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):
+    from audiobook.cast_review_server import server
+
+    store,job = saved_cast
+    httpd,url = server(store,job['id'])
+    thread = Thread(target=httpd.serve_forever,daemon=True)
+    thread.start()
+    try:
+        with urlopen(url,timeout=5) as response:
+            assert b'<title>Cast review' in response.read()
+            assert 'frame-ancestors' in response.headers['Content-Security-Policy']
+        with urlopen(url+'cast.js',timeout=5) as response:
+            assert b'textContent' in response.read()
+        with urlopen(url+'data',timeout=5) as response:
+            data = json.load(response)
+        with urlopen(url+'series',timeout=5) as response:
+            assert json.load(response)=={'books':[]}
+        ada = next(row for row in data['roles'] if row['label']=='Ada')
+        ben = next(row for row in data['roles'] if row['label']=='Ben')
+        edit = {'revision':data['revision'],'operation':{'action':'role','role':ada['id'],'brief':'A short brief.'}}
+        origin = url[:url.index('/',7)]
+
+        def post(path, payload, *, site=origin):
+            request = Request(url+path,json.dumps(payload).encode(),method='POST',
+                              headers={'Origin':site,'Content-Type':'application/json'})
+            with urlopen(request,timeout=5) as response:
+                return json.load(response)
+
+        with pytest.raises(HTTPError):
+            post('preview',edit,site='http://localhost')
+        draft = post('preview',edit)
+        assert draft['affected']==[] and draft['same_requests']==draft['total_requests']
+        assert store.get(job['id'])==job
+        assert post('apply',{**edit,'preview_sha256':draft['preview_sha256']})['revision']==2
+        with pytest.raises(HTTPError):
+            urlopen(url+data['passages'][0]['audio'],timeout=5)
+        with pytest.raises(HTTPError):
+            post('apply',{**edit,'preview_sha256':draft['preview_sha256']})
+        merge = {'revision':2,'operation':{'action':'merge','role':ada['id'],'into':ben['id']}}
+        preview = post('preview',merge)
+        assert {row['after']['speaker'] for row in preview['affected']}=={ben['id']}
+        assert post('apply',{**merge,'preview_sha256':preview['preview_sha256']})['revision']==3
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)

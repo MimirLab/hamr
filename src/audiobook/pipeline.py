@@ -6,13 +6,24 @@ import math,time
 from .core import Error,key,writejson,loadjson,filehash,fault
 from . import jobs,performance,qa,qa_cache
 from .asr_fluid import BOOK_RAM_HEADROOM, Recipe, memory_available
-from .speech_compare import comparison_tokens,quantities,negations,mathematical_markers,notation_observation,unit_sites,shared_residual_sites
+from .speech_compare import (aligned_substitutions, comparison_tokens, isolated_substitutions,
+                             mathematical_markers, negations, notation_observation, quantities,
+                             shared_adjacent_substitutions, shared_residual_sites, unit_sites)
+
+
+from .full_cast import effective_voice
+
+
+SOURCE_LOSSES = {'tail','internal_gap','measurement_instruction'}
+EARLY_RETAKES = SOURCE_LOSSES | {'negation','negation_scope','reference_leakage'}
 
 
 def binding(job):
+    from .full_cast import voice_identity
     speech=[{k:v for k,v in u.items() if k!='id'} for u in job['plan']['utterances']]
     return key({'document':job['document'],'speech':speech,'policy':job['plan']['policy'],
                 'aliases':job['plan']['aliases'],'voice':job['voice'],'backend':job['backend'],
+                **({'cast_voices':{role:voice_identity(voice) for role,voice in job['cast_voices'].items()}} if 'cast_voices' in job else {}),
                 **({'quote_timing_models':job['quote_timing_models']} if 'quote_timing_models' in job else {})})
 
 
@@ -32,7 +43,7 @@ def critical(expected,observed,protected=None,reference=None):
 
 
 def corroborated(expected,first,second,protected=None,reference=None):
-    """Both observers must dispute the same expected quantity/marker site."""
+    """Both observations must support the same source disagreement."""
     first,second=(notation_observation(expected,observed) for observed in (first,second))
     shared=critical(expected,first,protected,reference)&critical(expected,second,protected,reference)
     if not shared:return shared
@@ -58,20 +69,29 @@ def corroborated(expected,first,second,protected=None,reference=None):
     if 'internal_gap' in shared:
         sites['internal_gap']={tuple(gap['expected_token_range']) for gap in qa.content_gaps(expected,first)} & {
             tuple(gap['expected_token_range']) for gap in qa.content_gaps(expected,second)}
+    if 'tail' in shared:
+        sites['tail'] = shared_cutoff(ref,a,b)
     return {kind for kind in shared if sites.get(kind)}
+
+
+def shared_cutoff(expected,first,second):
+    left,right = (qa.final_word_cut(expected,heard) for heard in (first,second))
+    if left is not None and right is not None and abs(left-right)<=2:
+        return max(left,right),len(expected),()
+    return None
 
 
 def substitution_sites(expected, observed):
     """Find replacement words whose source positions have matching neighbors."""
-    reference = comparison_tokens(expected)
-    heard = comparison_tokens(notation_observation(expected,observed))
-    if len(reference)!=len(heard):
-        return set()
-    edits = SequenceMatcher(None,reference,heard,autojunk=False).get_opcodes()
-    if any(action not in ('equal','replace') or i!=k or j!=l for action,i,j,k,l in edits):
-        return set()
-    return {i for action,i,j,_,_ in edits if action=='replace' and j==i+1
-            and ((i and reference[i-1]==heard[i-1]) or (j<len(reference) and reference[j]==heard[j]))}
+    return isolated_substitutions(aligned_substitutions(expected,observed))
+
+
+def extra_final_word(reference, observed):
+    if reference and len(observed)==len(reference)+1 and observed[:-1]==reference:
+        word = observed[-1]
+        if any(letter.isalpha() for letter in word):
+            return word
+    return None
 
 
 def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,prepare_clear=False,max_new_takes=None,resident=False,batch_rest_seconds=0,overlap_batch_rest=False,report_progress=False):
@@ -83,9 +103,9 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
     if type(overlap_batch_rest) is not bool or (overlap_batch_rest and not (resident and batch_rest_seconds)):
         raise Error('pipeline_budget','Overlapping CPU review with rest requires resident mode and a positive batch rest.')
     job = store.get(jid)
-    if job.get('intake',{}).get('state')=='pending':
+    if jobs.needs_preparation(job):
         result = jobs.finish_intake(store,jid)
-        if result['status']=='needs_review':
+        if result['status']!='queued':
             return result
     path=store.path(job)/'pipeline.json'
     started = time.monotonic()
@@ -98,7 +118,26 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
         engine_session=resources.enter_context(ResidentEngineSession(store,factory=jobs.Engine)) if resident else None
         job=store.get(jid)
         starting_binding=binding(job)
+        starting_update=job['updated']
         performance_bound=jobs.bind_speech(store,job)
+        actors_prepared=False
+        if (not job['plan']['issues'] or prepare_clear) and job['status']!='cancelled':
+            from . import cast_reference
+
+            def reference_progress():
+                latest=store.get(jid)
+                if latest['updated']!=starting_update:
+                    raise Error('pipeline_plan_changed','The saved job changed during actor preparation.',
+                                'The completed voice references are retained for the next resume.')
+
+            if cast_reference.pending(job):
+                if report_progress:
+                    import sys
+                    print(f'{jid}: preparing voices for the book’s characters',file=sys.stderr,flush=True)
+                actors_prepared=cast_reference.prepare(
+                    store,job,python,model,second_model,jobs.Engine,guard=reference_progress)
+                if actors_prepared:
+                    jobs.bind_speech(store,job)
         owner=binding(job)
         try:state=loadjson(path)
         except FileNotFoundError:state={'retakes':[],'observed_pcm':{},'runs':[]}
@@ -117,6 +156,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
         def progress(phase,**fields):
             nonlocal last_phase
             labels = {'observing': 'Checking rendered speech', 'required_QA': 'Checking the full narration',
+                      'checking_disputed_endings': 'Checking disputed passage endings',
                       'assembling': 'Assembling the audiobook'}
             if report_progress and phase != last_phase and phase in labels:
                 import sys
@@ -178,7 +218,9 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
         def spoken_observation(row,unit):
             observed=qa_cache.audible_text(row,row['audio_seconds'])
             return performance.lexical_observation(unit,observed)
-        def retake_candidates(rows,j):
+        def retake_candidates(rows,j,*,final=False,incomplete=False):
+            from .cast_reactions import shared_speech
+
             nonlocal confirming_observer
             byid={u['id']:u for u in j['plan']['utterances']};candidates=[]
             source=j['document']['source_sha256']
@@ -193,21 +235,35 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 if (u.get('performance') or clip in listening or (clip,row['pcm_sha256']) in accepted
                         or planned_readings and qa.reading_identity(j,u) in planned_readings):continue
                 first=row['comparison_text']
-                mismatch=critical(u['text'],first,u.get('protected_counts'),(j.get('voice') or {}).get('transcript'))
-                sites = set()
+                if u.get('reaction'):
+                    # Check optional sounds after complete speech QA so they
+                    # never take retake budget from source-word faults.
+                    if final and comparison_tokens(first):
+                        candidates.append((row,None,False,False))
+                    continue
+                if len(state['retakes'])>=max_retakes or sum(t['identity']==identity for t in state['retakes'])>=2:
+                    continue
+                mismatch=critical(u['text'],first,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
+                if incomplete and mismatch.isdisjoint(EARLY_RETAKES):
+                    continue
+                alignment = None
+                check_ending = False
                 flags = row.get('flags')
                 residual = flags==[qa.RESIDUAL_WORD_REVIEW]
                 if residual or flags==[qa.WORD_ERROR_REVIEW]:
-                    receipt = jobs.valid_clip(store,clip)
+                    receipt = jobs.valid_take(store,j,u,clip)
                     timed = (receipt or {}).get('quote_timing',{})
                     if timed.get('selected')=='directed':
                         residual = False
-                    elif not residual:
-                        sites = substitution_sites(u['text'],first)
-                if (mismatch or sites or residual) and sum(t['identity']==identity for t in state['retakes'])<2:
-                    candidates.append((row,sites,residual))
+                    else:
+                        alignment = aligned_substitutions(u['text'],first)
+                        check_ending = final and bool(extra_final_word(
+                            comparison_tokens(u['text']),comparison_tokens(first)))
+                if mismatch or alignment or residual or check_ending:
+                    candidates.append((row,alignment,residual,check_ending))
             confirmed=[]
-            if second_model and candidates and len(state['retakes'])<max_retakes:
+            endings=[]
+            if second_model and candidates:
                 if confirming_observer is None:
                     primary=qa_cache.model_fingerprint(observer)
                     try:
@@ -223,7 +279,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 if not confirming_observer:return confirmed
                 progress('second_observer',candidates=len(candidates))
                 try:
-                    others,observed_identity=observe([byid[row['utterance']] for row,_,_ in candidates],second_model)
+                    others,observed_identity=observe([byid[row['utterance']] for row,_,_,_ in candidates],second_model)
                 except (FileNotFoundError,Error) as exc:
                     if isinstance(exc,Error) and exc.code not in ('asr_environment','asr_failed','asr_contract'):raise
                     confirming_observer=False
@@ -233,33 +289,109 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     confirming_observer=False
                     state['second_observer_status']='changed_model'
                     return confirmed
-                for (row,sites,residual),other in zip(candidates,others):
+                for (row,alignment,residual,check_ending),other in zip(candidates,others):
                     u=byid[row['utterance']]
                     if other['utterance']!=row['utterance'] or other['pcm_sha256']!=row['pcm_sha256']:
                         raise Error('qa_clip_changed','Speech changed between independent observations.',
                                     f'Run hamr resume {jid} to check the current takes.')
                     first,second=row['comparison_text'],spoken_observation(other,u)
-                    shared=corroborated(u['text'],first,second,u.get('protected_counts'),(j.get('voice') or {}).get('transcript'))
-                    if sites & substitution_sites(u['text'],second):
-                        shared.add('word_substitution')
-                    witness = None
-                    if residual and (aligned:=shared_residual_sites(u['text'],first,second)):
+                    if u.get('reaction'):
+                        if words:=shared_speech(first,second):
+                            confirmed.append((u,{'reaction_spoken_words'},
+                                              {'pcm_sha256':row['pcm_sha256'],'observer_sha256':[key(observer),key(confirming_observer)],
+                                               'matched_words':words}))
+                        continue
+                    shared=corroborated(u['text'],first,second,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
+                    sites = shared_residual_sites(u['text'],first,second) if residual else set()
+                    if sites:
                         shared.add('residual_word_disagreement')
+                    if 'tail' in shared:
+                        ref = comparison_tokens(u['text'])
+                        first_tokens,second_tokens = (
+                            comparison_tokens(notation_observation(u['text'],text)) for text in (first,second))
+                        if cutoff:=shared_cutoff(ref,first_tokens,second_tokens):
+                            sites.add(cutoff)
+                    if alignment and not sites and (confirmation:=aligned_substitutions(u['text'],second)):
+                        if not residual and isolated_substitutions(alignment) & isolated_substitutions(confirmation):
+                            shared.add('word_substitution')
+                        if adjacent:=shared_adjacent_substitutions(alignment,confirmation):
+                            shared.add('adjacent_word_substitution')
+                            sites.update(adjacent)
+                    if check_ending and not shared:
+                        expected = comparison_tokens(u['text'])
+                        added = extra_final_word(expected,comparison_tokens(first))
+                        alternative = comparison_tokens(notation_observation(u['text'],second))
+                        if added and extra_final_word(expected,alternative)==added:
+                            shared.add('terminal_word_insertion')
+                            sites.add((len(expected),len(expected),(added,)))
+                        elif added and alternative==expected and not any(
+                            retake['identity']==jobs.take_selection(u)
+                            and 'unstable_ending_observation' in retake.get('reasons',())
+                            for retake in state['retakes']
+                        ):
+                            endings.append((u,row['pcm_sha256'],expected,added))
+                    witness = None
+                    if sites:
                         witness = {'pcm_sha256':row['pcm_sha256'],
                                    'observer_sha256':[key(observer),key(confirming_observer)],
-                                   'sites':[[start,end,list(words)] for start,end,words in sorted(aligned)]}
+                                   'sites':[[start,end,list(words)] for start,end,words in sorted(sites)]}
                     if shared:confirmed.append((u,shared,witness))
+            if endings and len(confirmed)+len(state['retakes'])<max_retakes:
+                progress('checking_disputed_endings',candidates=len(endings))
+                try:
+                    with writer():
+                        probes = qa_cache.ending_padding(store,current(),
+                            [(unit,pcm) for unit,pcm,_,_ in endings],python,model,observer)
+                except Error as exc:
+                    if exc.code not in ('asr_environment','asr_failed','asr_contract',
+                                        'asr_diagnostic_memory','asr_diagnostic_failed'):
+                        raise
+                    state['ending_probe_error'] = exc.code
+                else:
+                    for unit,pcm,expected,added in endings:
+                        probe = probes[unit['id']]
+                        padded = comparison_tokens(notation_observation(unit['text'],probe['observed']))
+                        alternate = extra_final_word(expected,padded)
+                        if padded==expected or alternate and alternate!=added:
+                            witness = {'pcm_sha256':pcm,'observer_sha256':[key(observer),key(confirming_observer)],
+                                       'ending_probe':{**probe,'original_extra_word':added,
+                                                       'padded_extra_word':alternate}}
+                            confirmed.append((unit,{'unstable_ending_observation'},witness))
             return confirmed
-        def queue_retakes(confirmed):
+        def recover(confirmed, *, incomplete=False):
             nonlocal owner
-            for u,reasons,witness in confirmed[:max(0,max_retakes-len(state['retakes']))]:
+            omitted = []
+            changed = False
+            # Keep one attempt for the full comparison, where every passage can compete.
+            limit = max_retakes - int(incomplete)
+            def priority(item):
+                unit,reasons,_ = item
+                return bool(unit.get('reaction')), reasons.isdisjoint(SOURCE_LOSSES)
+
+            for u,reasons,witness in sorted(confirmed,key=priority):
+                identity=jobs.take_selection(u)
+                if len(state['retakes'])>=limit or sum(r['identity']==identity for r in state['retakes'])>=2:
+                    if u.get('reaction'):
+                        omitted.append((u['id'],witness))
+                    continue
                 before=current()
+                evidence = 'reaction_disagreement' if u.get('reaction') else 'word_disagreement'
                 wait_writer(lambda:jobs.repair(store,jid,retake=u['id'],expect_revision=before['revision'],
                                                automatic={'limit':max_retakes,'reasons':sorted(reasons),
-                                                          'word_disagreement':witness}))
+                                                          evidence:witness}))
                 fault('after_automatic_retake_commit')
                 j=store.get(jid);state['retakes']=j['automatic_retakes']
                 owner=binding(j);state.update(binding=owner,plan_sha256=j['plan']['plan_sha256']);progress('bounded_retake_queued')
+                changed = True
+            if omitted:
+                before=current()
+                j=wait_writer(lambda:jobs.omit_reactions(store,jid,omitted,expect_revision=before['revision']))
+                fault('after_reaction_omission_commit')
+                owner=binding(j)
+                state.update(binding=owner,plan_sha256=j['plan']['plan_sha256'])
+                progress('reaction_omitted',omitted_reactions=len(j['plan']['reaction_omissions']))
+                changed = True
+            return changed
         def source_hold():
             with writer():
                 j=current();j['status']='needs_review';j['error']={'code':'source_review','message':'Source regions remain unresolved; verified clear speech is retained.','action':'Inspect the source locations and apply a source-supported repair.'}
@@ -271,10 +403,14 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             latest=store.get(jid)
             if latest['revision']!=job['revision'] or binding(latest)!=starting_binding:
                 raise Error('pipeline_plan_changed','The saved job changed before this pipeline started.')
+            if actors_prepared:
+                reference_progress()
+                for field in ('actor_references','cast_voices','cast_voice_selections'):
+                    latest[field]=job[field]
             latest['backend']=job['backend']
             if 'quote_timing_models' in job:
                 latest['quote_timing_models']=job['quote_timing_models']
-            if performance_bound:
+            if performance_bound or actors_prepared:
                 latest['plan']=job['plan']
                 writejson(store.path(latest)/'plan.json',latest['plan'])
             job=latest
@@ -287,10 +423,10 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 batch_completed=None
                 j=current()
                 if j['plan']['issues'] and not prepare_clear:return source_hold()
-                required={jobs.clip_key(u,j) for u in j['plan']['utterances']}
-                missing={k for k in required if not jobs.valid_clip(store,k)}
+                required={jobs.clip_key(u,j):u for u in j['plan']['utterances']}
+                missing={k for k,u in required.items() if not jobs.valid_take(store,j,u,k)}
                 if existing_clips is None:
-                    existing_clips = required - missing
+                    existing_clips = required.keys() - missing
                 progress('rendering' if missing else 'observing',total_unique_takes=len(required),remaining_unique_takes=len(missing))
                 if missing:
                     budget=batch_takes if max_new_takes is None else min(batch_takes,max_new_takes-generated)
@@ -308,7 +444,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 for u in j['plan']['utterances']:
                     k=jobs.clip_key(u,j)
                     if k in seen:continue
-                    seen.add(k);receipt=jobs.valid_clip(store,k)
+                    seen.add(k);receipt=jobs.valid_take(store,j,u,k)
                     if not receipt:unrendered=True
                     if receipt and state['observed_pcm'].get(k)!=receipt['sha256']:selected.append(u)
                 if isinstance(model,Recipe) and engine_session is not None:
@@ -330,11 +466,13 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     # still partial evidence and never publication approval.
                     early=[{'utterance':r['utterance'],'pcm_sha256':r['pcm_sha256'],
                             'comparison_text':spoken_observation(r,u)} for r,u in zip(rows,selected)]
-                    confirmed=retake_candidates(early,current())
-                    if confirmed:queue_retakes(confirmed)
+                    early_capacity = unrendered and len(state['retakes'])<max_retakes-1
+                    if early_capacity or len(selected)==len(required):
+                        confirmed=retake_candidates(early,current(),incomplete=unrendered)
+                        recover(confirmed,incomplete=unrendered)
                 j=current()
-                required={jobs.clip_key(u,j) for u in j['plan']['utterances']}
-                remaining=[k for k in required if not jobs.valid_clip(store,k)]
+                required={jobs.clip_key(u,j):u for u in j['plan']['utterances']}
+                remaining=[k for k,u in required.items() if not jobs.valid_take(store,j,u,k)]
                 progress(state['phase'],remaining_unique_takes=len(remaining))
                 if remaining:
                     if max_new_takes is not None and generated>=max_new_takes:
@@ -358,7 +496,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     continue
                 if j['plan']['issues']:return source_hold()
                 progress('required_QA')
-                wait_writer(lambda:qa.check(store,jid,python,model,all_clips=True,require_review=True));j=current()
+                wait_writer(lambda:qa.check(store,jid,python,model,all_clips=True,require_review=True,
+                                            second_model=second_model));j=current()
                 if not j.get('audio_review'):
                     if engine_session is not None:
                         engine_session.release()
@@ -370,10 +509,10 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     return jobs.summary(store,current())
                 pending={r['utterance'] for r in j['audio_review']};report=loadjson(store.path(j)/f'qa-r{j["revision"]}.json')
                 flagged=[r for r in report['rows'] if r['utterance'] in pending]
-                confirmed=retake_candidates(flagged,j)
-                if not confirmed:
+                losses = [r for r in flagged if not qa.SOURCE_LOSS_REVIEWS.isdisjoint(r['flags'])]
+                confirmed=retake_candidates(losses,j,final=True) or retake_candidates(flagged,j,final=True)
+                if not recover(confirmed):
                     progress('speech_review',speech_locations=len(j['audio_review']),acceptances_added=0);return finish_without_publication()
-                queue_retakes(confirmed)
         except BaseException as exc:
             progress('interrupted' if isinstance(exc,KeyboardInterrupt) else 'stopped',error=str(exc),automatic_boot_resume=False)
             if isinstance(exc,KeyboardInterrupt):

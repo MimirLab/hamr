@@ -43,6 +43,18 @@ def has_authored_breaks(block):
         span['kind'] == 'line_break' for span in block.locator.get('inline_semantics', ()))
 
 
+def authored_verse_links(blocks):
+    """Follow an explicit running line only to its adjacent imported successor."""
+    links = {}
+    for left,right in zip(blocks,blocks[1:]):
+        first,last = left.locator,right.locator
+        target = first.get('tei_verse_line',{}).get('continues_to')
+        if (target and 'tei_verse_line' in last and last.get('xml_path')==target
+                and first.get('source_file')==last.get('source_file')):
+            links[left.id] = right.id
+    return links
+
+
 def flatten_layout(text):
     return text.replace('\n', ' ').replace('\r', ' ')
 
@@ -71,6 +83,36 @@ def prepared_paragraph(block, *, unified):
     return spoken_paragraph(block, layout=paginated(block) if unified else None)
 
 
+PROSE_WORD = r"[^\W\d_]+(?:[-’'][^\W\d_]+)*[.,;:!?]?"
+PLAIN_EMPHASIS = re.compile(
+    rf"(?<![\w\\/@=<`])_(?P<words>{PROSE_WORD}(?:[ \t\n]+{PROSE_WORD})*)_(?![\w\\/@=>`]|\.[^\W_])")
+CODE_SPAN = re.compile(r"`+[^`\n]*`+")
+IDENTIFIER_CONTEXT = re.compile(
+    r"\b(?:identifier|field|function|method|variable|parameter|option|filename|module|directory|attribute)"
+    r"(?:\s+(?:named|called))?\s+$",re.I)
+
+
+def plain_emphasis_delimiters(block, reading):
+    """Read paired prose italics without sending its delimiters to the voice."""
+    if block.role!='body' or block.locator.get('format')!='text':
+        return []
+    text = block.source
+    literals = [(match.start(),match.end()) for match in CODE_SPAN.finditer(text)]
+    literals.extend((span['source_start'],span['source_end'])
+                    for span in block.locator.get('inline_semantics',())
+                    if span['kind'] in ('literal','hidden'))
+    spans = [(a,b) for match in PLAIN_EMPHASIS.finditer(text)
+             if not any(match.start()<last and first<match.end() for first,last in literals)
+             and not IDENTIFIER_CONTEXT.search(text[max(0,match.start()-64):match.start()])
+             for a,b in ((match.start(),match.start()+1),(match.end()-1,match.end()))]
+    if not spans or reading==text:
+        return spans
+    from .source_projection import SpanProjection
+
+    projection = SpanProjection(text,reading)
+    return [pair for first,last in spans if (pair:=projection.span(first,last)) and reading[slice(*pair)]=='_']
+
+
 class SourceReadings:
     def __init__(self, block):
         from . import pdf_reading_spans
@@ -95,7 +137,7 @@ class SourceReadings:
         return bool(self.paragraph_spans) or any(span['kind'] in MATH_SPANS
                                                 for span in self.block.locator.get('inline_semantics',()))
 
-    def paragraph(self, note_policy, *, modern, contextual, unified, projected, extra_spans=()):
+    def paragraph(self, note_policy, *, modern, contextual, unified, projected, extra_spans=(), projection_audit=None):
         from .epub_semantics import reading
 
         block = self.block
@@ -103,7 +145,7 @@ class SourceReadings:
         if not projected:
             text = prepared_paragraph(block,unified=unified)
             if modern and authored:
-                return reading(block,note_policy,with_spans=True)
+                return reading(block,note_policy,with_spans=True,projection_audit=projection_audit)
             protected = [(0,len(text))] if contextual and block.locator.get('pdf_equation') else None
             return text,protected
         extras = [*(span for span,_ in self.paragraph_spans),*extra_spans]
@@ -117,7 +159,7 @@ class SourceReadings:
                 end = len(block.source)
                 extras.append({'kind':'layout_reading','source_start':end,'source_end':end,'source':'','reading':'.'})
         if authored or extras:
-            return reading(block,note_policy,with_spans=True,extra_spans=extras)
+            return reading(block,note_policy,with_spans=True,extra_spans=extras,projection_audit=projection_audit)
         return block.source,None
 
     def table(self, note_policy, column_headers, *, projected):

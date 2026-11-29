@@ -10,6 +10,55 @@ from audiobook.importers import inspect
 TEXT = 'The rain stopped. The room was empty. “Wait by the door,” she whispered. The lamps went out.'
 
 
+def test_engine_mastering_keeps_a_verified_loud_whisper_without_volume_only_retakes(tmp_path,monkeypatch):
+    from audiobook.mastering_levels import _edges
+    frame=quote_timing.FRAME
+    text='“Wait by the lamp,” she whispered. The rain stopped. No one came.'
+    unit={'text':text,'quote_timing':quote_timing.scope(text,text,25)}
+    store=Store(tmp_path/'state')
+    job={'id':'abc123','backend':{},'quote_timing_models':{'timing_algorithm':10,'level_owner':'mastering-v1'},
+         'mastering':'natural','mastering_contract':3}
+    store.path(job).mkdir(exist_ok=True)
+    measured=quote_timing.Edges(0,0,3*frame,4*frame)
+    directed=(500).to_bytes(2,'little')*(3*frame)+bytes(2*frame)+(200).to_bytes(2,'little')*(2*frame)
+    ordinary=(250).to_bytes(2,'little')*(6*frame)
+    calls=[]
+    def synthesize(text,options):
+        calls.append(options)
+        data=directed if 'frame_guidance' in options else ordinary
+        return data,{'sha256':digest(data),'samples':len(data)//2}
+    monkeypatch.setattr(quote_timing,'verified_models',lambda _:True)
+    monkeypatch.setattr(quote_timing,'measure_take',lambda *args:([measured],[]))
+    data,receipt=quote_timing.render(store,job,unit,'a'*64,synthesize)
+    assert data==directed and receipt['quote_timing']['selected']=='directed'
+    assert len(calls)==2  # Timing anchor and one directed request, no level retry.
+    assert _edges(unit,receipt)==[{'before':0,'start':0,'end':3*frame,'after':4*frame}]
+
+
+def test_mastering_changes_do_not_reselect_or_invalidate_speech():
+    from audiobook.jobs import clip_key
+    runtime,models,archives=performance.pinned_backends()
+    backend={'profile':'cpu-q8','runtime_revision':runtime,'runtime_platform':'linux_x86_64',
+             'runtime_archive_sha256':archives['linux_x86_64'],'model_sha256':models['cpu-q8'],
+             'settings':{'device':'cpu'},'frame_guidance':performance.FRAME_GUIDANCE_CAPABILITY}
+    unit={'text':TEXT,'language':'en','quote_timing':quote_timing.scope(TEXT,TEXT,25)}
+    legacy={'backend':backend,'voice':{'name':'Original','reference_sha256':'a'*64,'transcript':'Reference.'},
+            'mastering':'natural','mastering_contract':2,'quote_timing_models':{'timing_algorithm':11}}
+    assert quote_timing.active(legacy,unit)
+    original=clip_key(unit,legacy)
+    assert not quote_timing.engine_level_control(legacy)
+    legacy['mastering_contract']=3  # Explicitly remaster an old accepted recording.
+    assert not quote_timing.engine_level_control(legacy)
+    assert clip_key(unit,legacy)==original
+    current={**legacy,'quote_timing_models':{**legacy['quote_timing_models'],'level_owner':'mastering-v1'}}
+    selected=clip_key(unit,current)
+    assert selected!=original  # A newly pinned input-selection policy has its own identity.
+    assert quote_timing.engine_level_control(current)
+    current['mastering']='off'  # Raw export of the same frozen synthesis choice.
+    assert quote_timing.engine_level_control(current)
+    assert clip_key(unit,current)==selected
+
+
 @pytest.mark.parametrize('source,recipe,owner,affect',[
     ('“Stay here,” she whispered angrily.','whisper','she','quiet_anger'),
     ('“Stay here,” the tall man with a scar whispered.','whisper','the tall man with a scar',None),

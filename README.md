@@ -49,7 +49,7 @@ An eager whisper can carry a written sigh and a moment of emphasis in one contin
 
 On Linux with CPU Q8, Vulkan Q8, or Vulkan F16, Hamr can direct two whispered lines in the same passage and let the narrator return for the words between them. It follows where Breeze actually speaks the quoted words and can adjust the direction when a quote starts or ends at a different time. It checks the full passage before using the take. Run `hamr setup` to install the updated runtime. [Continuous dialogue and engine support](docs/ENGINES.md#timed-whispers)
 
-A whisper can also open the passage. Hamr can time it from an ordinary recording, then keep that recording if a directed take fails the word, timing, or level check.
+A whisper can also open the passage. Hamr can time it from an ordinary recording, then keep that recording if a directed take fails the word or timing check. Output mastering handles volume separately.
 
 ## EPUB to audiobook in three commands
 
@@ -63,7 +63,7 @@ hamr open "$HOME/Downloads/My book.epub" --voice cast:nigel-thornberry
 
 Review the reading plan and enter `y`. Hamr renders and checks the speech, then prints the job ID and the path to a chaptered `book.m4b` under `~/Audiobooks/JOB-r1/`. The folder includes the original document and a timed companion. The same command accepts PDF, Markdown, and text files.
 
-Hamr balances the finished book’s playback level while preserving the differences between whispers, narration, and shouts. It reduces isolated sharp mouth clicks and counts quiet margins at ordinary joins. [Audio mastering](docs/USAGE.md#audio-mastering)
+Hamr balances each voice, keeps whispers and forceful lines distinct, and checks the levels again after export. It accounts for quiet at joins and softens sharp bursts that can sound like microphone clicks. [Audio mastering](docs/USAGE.md#audio-mastering)
 
 Use `--output DIRECTORY` to choose a destination, `--play` to start listening when it finishes, or `--yes` to run unattended. If interrupted, run `hamr resume JOB` with the job ID it printed. [See how recovery works](#resume-and-repair)
 
@@ -84,6 +84,12 @@ e6ff67e457854bb6 · ready · Ravens in Winter
 </details>
 
 ## What hamr can do
+
+### A voice for each character
+
+Use `--full-cast` to give speaking roles individual voices while keeping a narrator for the prose. Hamr follows authored speaker labels and nearby cues, from “came the voice of Mira” to an action that connects two of her lines. Character dossiers show representative lines and voice descriptions. Open `hamr cast review JOB --serve` to listen to saved takes, change an actor or reassign an exact line, and see which recordings the edit will affect. [Cast a book](docs/CAST.md#a-cast-inside-one-book)
+
+For a sequel, choose **Link series actor** in cast review to carry a character's exact voice into the next book. [Voice continuity across books](docs/CAST.md#carry-a-voice-into-another-book)
 
 ### Scans and archives
 

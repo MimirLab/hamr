@@ -290,12 +290,15 @@ class Projection:
 
 class Resolver:
     def __init__(self, doc, policy, source_policy, aliases, *, unified, rule_revision):
+        from .planner import CONTINUITY_RULES
         from .source_passages import reading_evidence
 
         self.doc=doc
         self.policy=policy
-        self.opening_clocks=rule_revision=='faithful-37'
-        character_inventories=rule_revision in ('faithful-34','faithful-35','faithful-36','faithful-37')
+        continuity = int(rule_revision.removeprefix('faithful-')) if rule_revision in CONTINUITY_RULES else 0
+        self.opening_clocks=continuity>=37
+        self.explicit_clock_words=continuity>=142
+        character_inventories=continuity>=34
         self.narrative_clocks=character_inventories or rule_revision in ('faithful-32','faithful-33')
         keyboard=self.narrative_clocks or rule_revision=='faithful-31'
         self.config=context_config.effective(policy.get('context'),keyboard=keyboard,narrative_clocks=self.narrative_clocks,
@@ -304,6 +307,9 @@ class Resolver:
         self.readings={block.id:reading_evidence(block,unified=unified) for block in doc.blocks}
         saved = policy.get('context_implementation',self.implementation)
         if rule_revision=='faithful-27' and saved=='9eb1ab7e5840c74f079d2607510b89f92a03d0ca7434e005f310bbf0d5c4672d':
+            self.implementation = saved
+        if rule_revision=='faithful-48' and saved=='f3f7c083534b2e8ca6b0e24d56f79860df32ba191da192908cbe37feb1454221':
+            # The earlier build used the same source reader before QA moved shared name handling.
             self.implementation = saved
         if saved!=self.implementation:
             raise Error('context_rules_changed','The saved plan uses a different contextual reader.',
@@ -318,7 +324,7 @@ class Resolver:
                                              self.config['cues']['price_noun'],self.config['native_names'],
                                              precise_codes=keyboard or rule_revision in ('faithful-27','faithful-28','faithful-29','faithful-30'),
                                              keyboard=keyboard,character_inventories=character_inventories,
-                                             grouped_units=rule_revision in ('faithful-36','faithful-37'))
+                                             grouped_units=continuity>=36,explicit_clock_words=self.explicit_clock_words)
         self.definitions=defaultdict(list)
         self.chronologies=defaultdict(lambda:defaultdict(list))
         self.number_anchors=defaultdict(lambda:defaultdict(dict))
@@ -459,7 +465,7 @@ class Resolver:
         if related:row['related_event_ids']=related
         return row,winner['spoken']
 
-    def prepare(self, block, text, *, chapter, chapter_id, cells=(), prepared_spans=None):
+    def prepare(self, block, text, *, chapter, chapter_id, cells=(), prepared_spans=None, omit_delimiters=()):
         records=[];slots=[]
         if not text or block.role=='code':return Projection(text,slots,block.id),records
         literal_spans=[(s['source_start'],s['source_end']) for s in block.locator.get('inline_semantics',[]) if s['kind']=='literal']
@@ -550,6 +556,10 @@ class Resolver:
                     slots.append((a,b,spoken,result))
         if guard_slots and records:
             records.sort(key=lambda row:(row['view'].get('row',0),row['view'].get('column',0),row['expression_span']))
+        # Interpret contextual expressions on the original reading first.
+        # Delete style delimiters in the same offset-aware restore pass.
+        slots.extend((a,b,'',None) for a,b in omit_delimiters
+                     if not any(a<end and start<b for start,end,_,_ in slots))
         return Projection(text,slots,block.id),records
 
     def report(self, events):

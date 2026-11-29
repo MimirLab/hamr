@@ -33,6 +33,59 @@ def test_cached_pipeline_runs_required_qa_before_real_ffmpeg_publication(tmp_pat
     assert state['remaining_unique_takes']==0 and state['pending_unique_observations']==0
 
 
+def test_pipeline_replaces_take_with_a_different_cast_voice_receipt(tmp_path,monkeypatch):
+    from audiobook.core import Store, atomic, key, writejson
+    from audiobook.full_cast import effective_voice, voice_identity
+    from audiobook.intake import inspect_source
+    from audiobook.planner import plan
+
+    source = tmp_path/'scene.txt'
+    source.write_text('“Stay here,” said Mira.\n\n“Bring the lantern,” replied Jon.\n')
+    draft = plan(inspect_source(source),{'full_cast':{}})
+    roles = {role['id']:'cast:cave-johnson' for role in draft['full_cast']['roles']
+             if role['id']!='narrator'}
+    store = Store(tmp_path/'state')
+    output = tmp_path/'books'
+    output.mkdir()
+    created = jobs.create(store,source,voice='cast:james-burke',output=output,
+                          policy={'full_cast':{'roles':roles}})
+    job = store.get(created['job'])
+    job['backend'] = {'fixture':'transport-only control'}
+    store.save(job)
+    units = job['plan']['utterances']
+    suspect = next(unit for unit in units if unit['cast']['speaker'] in roles)
+    previous = {}
+    for unit in units:
+        clip = jobs.clip_key(unit,job)
+        tone = (10000*np.sin(np.arange(RATE)*2*np.pi*220/RATE)).astype('<i2').tobytes()
+        _, receipt = validate_pcm(tone)
+        voice = key(voice_identity(effective_voice(job,unit)))
+        path = store.root/'clips'/clip/'audio.pcm'
+        atomic(path,tone)
+        writejson(path.with_name('receipt.json'),{**receipt,'key':clip,
+                  'voice_sha256':key('wrong actor') if unit is suspect else voice})
+        previous[clip] = receipt['sha256']
+    observer(monkeypatch)
+    calls = []
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,text,voice,**options):
+            calls.append((text,voice['reference_sha256']))
+            repaired = (10000*np.sin(np.arange(RATE)*2*np.pi*330/RATE)).astype('<i2').tobytes()
+            return validate_pcm(repaired)
+
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    outcome = pipeline.run(store,job['id'],Path('/unused'),Path('/unused'))
+    assert outcome['status']=='ready' and outcome['metrics']['clips_rendered']==1
+    assert calls==[(suspect['text'],effective_voice(job,suspect)['reference_sha256'])]
+    changed = jobs.clip_key(suspect,job)
+    assert jobs.valid_clip(store,changed)['sha256']!=previous.pop(changed)
+    assert all(jobs.valid_clip(store,k)['sha256']==sha for k,sha in previous.items())
+
+
 def test_bounded_pipeline_resumes_cached_work_and_observations_without_resetting_budget_history(tmp_path,monkeypatch):
     source=tmp_path/'book.md';source.write_text('First complete source sentence.\n\nLast complete source sentence.')
     s,j=prepared(tmp_path,source);observer(monkeypatch)

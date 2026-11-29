@@ -1,0 +1,1656 @@
+"""Source-preserving observations for whole-book speaker attribution."""
+
+from bisect import bisect_right
+from dataclasses import dataclass, field
+from itertools import chain, pairwise
+import re
+
+from .core import digest, key
+from .dialogue_identity import PERSON_TOKEN, TITLES
+
+
+DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
+SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
+RECIPIENT_PREFIX = re.compile(r'\bto[ \t]+$',re.I)
+ELIDED_RECIPIENT = re.compile(r"[A-Z][^\W\d_]*(?:-[A-Z][^\W\d_]*)*(?=[.!?]+(?![.!?'’]))")
+CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
+NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*[,.!?;:—–]|[ \t]*$)')
+VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintly)\s*[,.;:!?…—–]*\s*$')
+REPORTING_ADVERB = re.compile(r'\s+(?:[a-z]+ly|right now|now)(?:\s+(?:[a-z]+ly|now))*$')
+COMPARATIVE_REPORTING_MANNER = re.compile(
+    r'\s*,\s+(?:(?:still|even|much|rather)\s+)?(?:more|less)\s+[a-z]+ly\.\s*')
+PARAGRAPH_SEPARATOR = re.compile(r'(?:\r?\n){2}')
+REPORTING_CONNECTIVE = re.compile(r'(?:And|But|Now|Presently|Then)[ \t]+')
+FRONTED_REPORT_SUBJECT = re.compile(r'(?:this|that)[ \t]+(?P<subject>he|she|they|i|we)',re.I)
+REPORTING_NAME_END = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
+CONTINUATION_ARTIFACT = re.compile(r'\b(?:chant|song|voice|message|recitation|refrain|letter|speech|story)$',re.I)
+TEMPORARY_NAME_MODIFIER = re.compile(r'(?i:the now)\s+[a-z-]+\s+')
+REPORTING_HEAD = re.compile(
+    r'\b(?:man|woman|boy|girl|lady|gentleman|child|person|fellow|bloke|stranger|companion|friend|'
+    r'father|mother|brother|sister|son|daughter|husband|wife|servant|maid|porter|clerk|detective|'
+    r'guard|soldier|priest|officer|nurse|teacher|tutor|croupier|chaplain|innkeeper|landlord|'
+    r'waiter|speaker|voice|baroness|count|countess|duke|duchess|prince|princess)$',re.I)
+REPORTING_GESTURE = re.compile(
+    r'\s+(?:fingering|stroking|twirling|smoothing|touching)\s+(?:the|his|her|their)\s+'
+    r'(?:(?:little|long|short|black|white|gr[ae]y|brown|curled)\s+){0,3}'
+    r'(?:mo?ustache|beard|chin|whiskers)\.\s*')
+CONTINUING_ACTION = re.compile(
+    r'\s*(?:beginning|starting)\s+to\s+(?:burrow|pace|nod|shrug|smile|walk|yawn)\.\s*')
+RESUMED_REPORT_ASIDE = re.compile(
+    r"\s*(?:rising|standing|sitting|smiling|nodding|sighing|after\s+a\s+(?:brief\s+)?pause),\s*")
+FIRST_PERSON_WORD = re.compile(r'\bI\b')
+SPEECH_SOUND_ASIDE = re.compile(
+    r'\s*(?:every|each)\s+(?:word|syllable)\s+(?:was\s+)?(?:a|an)\s+'
+    r'[a-z][a-z -]{1,110}\.\s*')
+SINCERITY_ASIDE = re.compile(
+    rf'\s*\ufeff?[—–]\s*(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})\s+was\s+'
+    r'(?:quite |perfectly |entirely |wholly |completely )?(?:sincere|in earnest)\.\s*')
+VIEWPOINT_ASIDE = re.compile(
+    r"\s*I(?:['’](?:d|m|ve))?\s+(?P<action>[^.!?;:“”\"\n]{1,180})\.\s*")
+ASIDE_OTHER_ACTOR = re.compile(
+    r"\b(?:[A-Z][a-z]+|he|she|they|we|him|her|them|his|their|another|someone|anyone)\b")
+ASIDE_TURN_CUE = re.compile(
+    r"\b(?:wait(?:ed|ing)?|listen(?:ed|ing)?|silent|silence|reply|replies|answer|uttered|spoke)\b",re.I)
+VOICE_LOCATION = re.compile(
+    r"[ \t]+(?:from|through|over)\s+(?:(?!(?:and|or|but|while|as|before|after|until|when|who|that|"
+    r"said|asked|replied|called)\b)[a-z]+(?:[ \t]+|(?=\.))){1,12}\.(?=[ \t]*$)")
+VOICE_APPOSITION = re.compile(
+    r'[ \t]*,[ \t]*an?[ \t]+[^,.!?;:\r\n]+?\bwith[ \t]+'
+    r'(?:an?|the|his|her|their)[ \t]+(?:\w+[ \t]+){0,3}'
+    r'(?:accent|brogue|drawl|tone|voice)\b'
+    r'(?![^.]*\b(?:and|but|while|said|asked|answered|replied|added|whispered|shouted)\b)'
+    r'[^,.!?;:\r\n]*\.[ \t]*$')
+
+
+def source_turn_id(source_sha256, parts):
+    """An original occurrence keeps its identity when readings are normalized."""
+    return key([source_sha256,parts])[:24]
+
+
+def visible_source(block):
+    """Exclude hidden spans from attribution while retaining native offsets."""
+    text = block.source
+    for span in block.locator.get('inline_semantics',[]):
+        if span['kind']=='hidden':
+            start,end = span['source_start'],span['source_end']
+            text = text[:start]+re.sub(r'[^\r\n]',' ',text[start:end])+text[end:]
+    return text
+
+
+@dataclass(frozen=True)
+class Quotation:
+    start: int
+    end: int
+    depth: int
+    parent_start: int | None
+    continued_at: tuple[int, ...] = ()
+    mixed_delimiters: bool = False
+
+
+@dataclass
+class QuoteScan:
+    quotations: list[Quotation] = field(default_factory=list)
+    unresolved: list[dict] = field(default_factory=list)
+
+
+def quotations(text, *, elided_recipients=False):
+    """Observe nested and continuing quotes at original Unicode offsets.
+
+    This recognizes punctuation. Speaker evidence establishes whether a range
+    represents dialogue, a cited title, a term, or somebody quoting earlier words.
+    """
+    result = QuoteScan()
+    stack = []
+    line_has_text = False
+    backslashes = 0
+    for position, character in enumerate(text):
+        escaped = bool(backslashes % 2)
+        backslashes = backslashes + 1 if character == '\\' else 0
+        if character == '\n':
+            line_has_text = False
+            continue
+        at_line_start = not line_has_text
+        line_has_text = line_has_text or not character.isspace()
+        if escaped:
+            continue
+        before = text[position-1] if position else ''
+        after = text[position+1] if position+1 < len(text) else ''
+        if character in ("'", '’'):
+            if before.isalnum() and after.isalnum():
+                continue
+            if character == "'" and before.isspace() and SPACED_CONTRACTION.match(text, position+1):
+                continue
+            if (elided_recipients and not stack and character=="'" and before.isspace()
+                    and RECIPIENT_PREFIX.search(text,max(0,position-12),position)
+                    and (recipient:=ELIDED_RECIPIENT.match(text,position+1))
+                    and recipient[0].casefold() not in TITLES):
+                continue
+        # A dialect apostrophe may have looked like a nested single quote.
+        # Close its enclosing double quotation at the real printed delimiter.
+        if (len(stack) >= 2 and stack[-1]['opening'] in ("'", '‘') and not after.isalnum()
+                and character in ('"', '”') and character == stack[-2]['closing']):
+            stack.pop()
+        if (stack and at_line_start and character == stack[-1]['opening']
+                and (character not in ('"', "'") or after and not after.isspace())):
+            stack[-1]['continued_at'].append(position)
+            continue
+        closes = bool(stack and character == stack[-1]['closing'])
+        mixed = False
+        if stack and character == '"' and stack[-1]['closing'] == '”' and before in '.!?,;:':
+            paragraph_end = text.find('\n\n', position)
+            paragraph_end = len(text) if paragraph_end < 0 else paragraph_end
+            # A real closing curly quote distinguishes a nested straight quote.
+            mixed = text.find('”', position+1, paragraph_end) < 0
+            closes = closes or mixed
+        if closes:
+            opening = stack.pop()
+            result.quotations.append(Quotation(
+                opening['start'], position+1, len(stack), stack[-1]['start'] if stack else None,
+                tuple(opening['continued_at']), mixed))
+            continue
+        if character not in DELIMITERS:
+            continue
+        if character in ('"', "'") and (before.isalnum() or before in ('′', '″')):
+            # Word apostrophes and measurement marks do not open speech.
+            continue
+        stack.append({'opening':character, 'closing':DELIMITERS[character], 'start':position,
+                      'continued_at':[]})
+    result.quotations.sort(key=lambda quote:(quote.start, -quote.end))
+    result.unresolved = [{'start':opening['start'], 'end':len(text), 'reason':'unclosed_quotation'}
+                         for opening in stack]
+    return result
+
+
+def additional_report_patterns(adverb):
+    from .performance import ATTRIBUTION, ROLE_DETERMINER, ROLE_TAIL, ROLE_WORD
+
+    # The first viable role boundary leaves an adverb like "smugly" with
+    # the narrator's reporting clause, outside the character's printed name.
+    actor = rf'(?P<actor>{ATTRIBUTION}|{ROLE_DETERMINER}\s+(?:{ROLE_WORD}\s+){{0,3}}?{ROLE_TAIL}{ROLE_WORD})'
+    verb = r'(?P<verb>intoned|interrupted|called(?:\s+out)?)(?!\w)'
+    origin = r'(?:[ \t]+(?:from|on seeing|on hearing|on receiving)[ \t]+[^,.!?;:\r\n“”"]{1,96})?'
+    profession = rf'(?:[ \t]+the[ \t]+(?:{ROLE_WORD}[ \t]+){{0,2}}{ROLE_WORD})?'
+    end = r'(?=[ \t]*[,.;!?…:—–]|\s*$)'
+    normal = rf'{actor}{adverb}\s+{verb}{adverb}{origin}'
+    inverted = rf'{verb}\s+{actor}{profession}{adverb}{origin}'
+    return (
+        re.compile(rf'(?<!\w){normal}\s*[:,]\s*$'),
+        re.compile(rf'\s*,?\s*{normal}{end}'),
+        re.compile(rf'\s*,?\s*{inverted}{end}'),
+        re.compile(rf'\s*,?\s*(?P<verb>went)\s+{actor}{adverb}{end}'),
+    )
+
+
+def vocal_inversion(actor):
+    from .dialogue_identity import person_name
+    from .dialogue_titles import OFFICES
+
+    head = actor.casefold().split()[-1]
+    return bool(person_name(actor) or head in OFFICES or head in {
+        'man','woman','person','child','boy','girl','priest','pastor','monk','nun','guard',
+        'teacher','tutor','soldier','narrator','voice','speaker','stranger','waiter','singer',
+    })
+
+
+def reporting_actor(match):
+    if not match:
+        return None
+    from .dialogue_titles import ABBREVIATIONS
+
+    actor = ' '.join(match['actor'].casefold().split())
+    if (actor in ('a voice','another voice','some voice') or actor.split()[-1].rstrip('.') in ABBREVIATIONS
+            or re.search(r'\b(?:some\s*one|somebody|anyone)\b',actor)):
+        return None
+    return match
+
+
+def nominal_report_end(actor, *, household_roles=False, established=frozenset()):
+    from .dialogue_identity import person_name
+    from .dialogue_titles import OFFICES
+    from .performance import ROLE_DETERMINER
+
+    if (not (determiner:=re.match(rf'{ROLE_DETERMINER}\s+',actor))
+            or not (adverb := REPORTING_ADVERB.search(actor))):
+        return len(actor)
+    subject = actor[:adverb.start()]
+    if re.search(rf'\s{ROLE_DETERMINER}\s',subject):
+        return len(actor)
+    head = subject.split()[-1].casefold()
+    distinct_name = (established and head not in ('other','lad','one')
+                     and ' '.join(subject.casefold().split()) in established
+                     and person_name(subject[determiner.end():]))
+    if (distinct_name or REPORTING_HEAD.search(subject) or head in OFFICES
+            or household_roles and head.rsplit('-',1)[-1] in ('master','mistress')):
+        return adverb.start()
+    return len(actor)
+
+
+def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, fixed, source_sha,
+                             *, household_roles=False, known_forms=False):
+    """Correct the name of an owned role without changing who owns a quotation."""
+    from .dialogue_identity import bind_names
+
+    replacements = {}
+    names_by_scene = {}
+    if known_forms:
+        for name,scope in bindings:
+            names_by_scene.setdefault(scope,set()).add(name)
+    for role,row in list(roles.items()):
+        label,scene = row['label'],row.get('scope_scene')
+        if role in fixed or scene is None:
+            continue
+        established = names_by_scene.get(scene,())
+        end = nominal_report_end(label,household_roles=household_roles,established=established)
+        if end==len(label):
+            continue
+        name = label[:end]
+        form = name.casefold(),scene
+        target = bindings.get(form)
+        if target not in roles:
+            learned,_ = bind_names({form:name},roles,source_sha)
+            target = learned.get(form)
+            bindings.update(learned)
+        if target and target!=role:
+            replacements[role] = target,name,established
+    if not replacements:
+        return
+
+    shortened = {}
+    for fragment in turns.values():
+        if replacement:=replacements.get(fragment['speaker']):
+            fragment['speaker'],name,established = replacement
+            if part:=fragment.get('mention'):
+                block,start,end = part['block'],part['start'],part['end']
+                raw = blocks[block].source[start:end]
+                limit = nominal_report_end(raw,household_roles=household_roles,established=established)
+                if ' '.join(raw[:limit].split()).casefold()==name.casefold():
+                    shortened[block,start,end] = start+limit
+                    fragment['mention'] = {**part,'end':start+limit}
+                    fragment['surface_label'] = name
+        if candidates:=fragment.get('candidates'):
+            unique = {}
+            for candidate in candidates:
+                role = candidate['speaker']
+                speaker = replacements.get(role,(role,None))[0]
+                unique.setdefault(speaker,{**candidate,'speaker':speaker})
+            fragment['candidates'] = list(unique.values())
+    for owned in spans.values():
+        for span in owned:
+            if replacement:=replacements.get(span['speaker']):
+                span['speaker'],name,_ = replacement
+                span['presentation_label'] = name
+    for mention in mentions:
+        if replacement:=replacements.get(mention['entity']):
+            location = mention['block'],mention['start'],mention['end']
+            mention.update(entity=replacement[0],end=shortened.get(location,mention['end']))
+    for role in replacements:
+        roles.pop(role)
+
+
+def interrupted_beginnings(text, outer, found, actor_pattern):
+    """A named onset inside one sentence owns both halves of the quotation."""
+    from .dialogue_identity import person_name
+
+    actor = rf'(?P<actor>{actor_pattern})'
+    onset = r'(?P<verb>began)\b'
+    modifier = r"(?:\s*[a-z]+ing\b[^.?!;:“”\"\r]{0,135},)?"
+    reports = [re.compile(rf'\s*,?\s*{clause}\s*,{modifier}\s*')
+               for clause in (rf'{actor}\s+{onset}',rf'{onset}\s+{actor}')]
+    anchored = {(row['quote'].start,row['quote'].end) for row in found}
+    for first,second in pairwise(outer):
+        if (first.end>=second.start or second.start-first.end>185
+                or (first.start,first.end) in anchored or (second.start,second.end) in anchored
+                or text[first.start]!=text[second.start]
+                or text[first.end-2:first.end-1]!=',' or not text[second.start+1:second.start+2].islower()):
+            continue
+        gap = text[first.end:second.start]
+        if '\n\n' in gap or re.search(
+            r'\b(?:said|asked|replied|answered|interrupted|shouted|cried|murmured|whispered|'
+            r'listening|waiting|fell silent)\b|\b(?:while|but|and)\s+(?:[A-Z]\w*|he|she|they|I)\b',gap):
+            continue
+        match = next((match for report in reports if (match:=report.fullmatch(gap))),None)
+        if not match or not person_name(match['actor']):
+            continue
+        start,end = match.span('actor')
+        report = {'actor':match['actor'],'verb':'began','basis':'explicit_reporting_clause',
+                  'mention_start':first.end+start,'mention_end':first.end+end,
+                  'reporting_start':first.end+min(start,match.start('verb')),
+                  'reporting_end':first.end+len(gap.rstrip())}
+        for quote in (first,second):
+            anchored.add((quote.start,quote.end))
+            yield {**report,'quote':quote}
+
+
+def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
+                    quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
+                    extended_reporting=False, vocal_manners=False, voice_sources=False,
+                    named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False,
+                    named_relatives=False, interjection_reports=False, complete_reporting=False,
+                    reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False,
+                    comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False,
+                    attached_speech_verbs=False, fronted_report=False, voice_origins=False,
+                    coordinated_voice_origins=False, leading_reporting_manner=False,
+                    wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False):
+    """Link a quote to an adjacent authored reporting mention, outside quotes."""
+    cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
+    if kinship_reports:
+        from .dialogue_identity import POSSESSIVE_KINSHIP
+        from .performance import ATTRIBUTION
+
+        actor_pattern = rf'(?:{ATTRIBUTION}{POSSESSIVE_KINSHIP}|{actor_pattern})'
+        relation = re.compile(rf'{ATTRIBUTION}{POSSESSIVE_KINSHIP}')
+    if named_relatives:
+        from .dialogue_identity import PERSON_TOKEN, person_name
+
+        title = r'(?:(?:Mr|Mrs|Ms|Miss|Dr|Sir|Lady)\.?[ \t]+)?'
+        appositive_name = re.compile(rf'(?:,\s+|[ \t]+)(?P<name>{title}{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+                                     r'(?=[ \t]*[,.;:!?—–]|\s*$)')
+    speaker = r'(?P<actor>'+actor_pattern+r')'
+    aux = r'(?:(?:had|has|have)\s+)?'
+    continuous = r'(?:was|were|is|are)\s+(?:saying|asking|replying|answering|responding)'
+    extra = r'cried|spoke|questioned|mused|responded|explained|broke in'
+    if exclaimed:
+        extra += '|exclaimed'
+    if reporting_cues:
+        extra += '|hissed'
+    first_person_onset = re.compile(r'\s*,?\s*(?P<actor>I)\s+(?P<verb>began)(?=\s*(?:[,;.!?—–]|$))')
+    verb = rf'(?P<verb>{continuous}|{cue_pattern}|{extra})(?!\w)'
+    adverb = r'(?:\s+(?:[a-z]+ly|once more))?'
+    forward = rf'{speaker}\s+{aux}{verb}{adverb}'
+    reverse = rf'{verb}\s+{speaker}{adverb}'
+    before = re.compile(rf'(?<!\w){forward}\s*[:,]\s*$')
+    before_inverted = re.compile(rf'(?<!\w){reverse}\s*[:,]\s*$')
+    # The named subject can reach a speech verb through a relative clause,
+    # as in “by Lydia, who, flying to her, cried in a half whisper”.
+    relative = r',\s+who(?:,\s+[^,.!?;:\r\n]{1,160},)?\s+'
+    manner = r'(?:\s+in\s+(?:a|an)\s+(?:[a-z]+[ -]){0,3}(?:voice|tone|whisper))?'
+    before_relative = re.compile(rf'(?<!\w){speaker}{relative}{aux}{verb}{adverb}{manner}\s*[:,]\s*$')
+    turn_onset = re.compile(rf'\b(?i:whereupon)\s+{speaker}\s+(?P<verb>spoke)\.\s*$') if reported_turn_onset else None
+    if named_speech_opening:
+        opens_turn = re.compile(rf'(?<!\w){speaker}\s+(?P<verb>spoke)(?:\s+again)?\s*:\s*$')
+        rises_to_speak = re.compile(rf'(?<!\w){speaker}\s+(?P<verb>rose to say)'
+                                    r'(?:\s+with\s+(?:[a-z-]+\s+){0,2}'
+                                    r'(?:elegance|dignity|solemnity|confidence))?\s*[:,]\s*$')
+    if standalone_report or reporting_names or continued_turn_reports:
+        from .dialogue_identity import person_name
+    if standalone_report:
+        from .performance import ATTRIBUTION
+
+        colon_report = re.compile(rf'\s*(?:(?:And|But|Then|Now)\s+)?(?P<actor>{ATTRIBUTION})'
+                                  r'(?:,[ \t]+[^,.!?;:\r\n]{1,140},)?\s+'
+                                  r'(?P<verb>resumed|continued|replied|answered|asked|added|said|explained)'
+                                  r'(?:[ \t]+[a-z]+ly)?\s*:\s*')
+    if descriptive_onsets:
+        from .performance import ATTRIBUTION
+
+        adjective = r"[a-z]+(?:[-’\x27][a-z]+)?"
+        descriptive_report = re.compile(
+            rf'(?:^|(?<=[.!?]))\s*(?:(?:For|And|But|Then|Now)\s+)?'
+            rf'(?P<actor>(?:the\s+)?{ATTRIBUTION}),\s+(?:who|which)\s+'
+            rf'(?:was|were|had been)\s+{adjective}(?:\s+{adjective}){{0,9}},\s+'
+            r'(?P<verb>resumed|continued|replied|answered|asked|added|said|explained)'
+            r'(?:\s+[a-z]+ly)?\s*(?::|--|[—–])\s*$')
+    after = re.compile(rf'\s*,?\s*{forward}')
+    inverted = re.compile(rf'\s*,?\s*{reverse}')
+    if continued_turn_reports:
+        boundary = r'(?=[ \t]*[,.;!?…:—–]|\s*$)'
+        neuter_actor = r'(?P<actor>[Ii]t)\b'
+        neuter_verb = r'(?P<verb>said|asked|answered|replied|continued)\b'
+        neuter_tail = adverb + (manner if extended_neuter else '') + boundary
+        neuter = re.compile(rf'\s*,?\s*{neuter_actor}\s+{neuter_verb}{neuter_tail}')
+        if extended_neuter:
+            neuter_inverted = re.compile(rf'\s*,?\s*{neuter_verb}\s+{neuter_actor}{neuter_tail}')
+        went_on = re.compile(rf'\s*,?\s*{speaker}\s+(?P<verb>went[ \t]+on){adverb}{boundary}')
+    complete_tags = []
+    closing = r'(?=[ \t]*[.!?;:]|\s*$)'
+    if interjection_reports:
+        complete_tags.append(re.compile(rf'\s*,?\s*{speaker}\s+(?P<verb>put in){closing}'))
+    if complete_reporting:
+        cue = r'(?P<verb>demanded|intimated)'
+        complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{closing}')
+                             for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
+    if leading_reporting_manner:
+        manner_verb = r'(?P<verb>said|asked|answered|replied|demanded|cried|exclaimed|whispered|murmured)'
+        manner_boundary = r'(?=[ \t]*(?:[,.;!?…:—–]|(?:from|through|over)\b|$))'
+        manner_inversion = re.compile(rf'\s*,?\s*(?P<manner>[a-z]+ly)[ \t]+'
+                                      rf'{manner_verb}[ \t]+{speaker}{manner_boundary}')
+    if attached_speech_verbs:
+        complete_tags.append(re.compile(
+            rf'\s*,?\s*{speaker}\s+(?P<verb>admitted|hazarded|boomed){adverb}'
+            r'(?=[ \t]*[,.;:!?—–]|\s*$)'))
+    voice_of = re.compile(rf'\s*,?\s*(?P<verb>came\s+the\s+voice\s+of)\s+{speaker}') if reporting_cues else None
+    if voice_sources:
+        from .performance import ATTRIBUTION
+
+        voice_quality = r'(?:(?:muffled|faint|soft|quiet|loud|familiar|hoarse|distant|low|high)\s+){0,2}'
+        boundary = r'(?=[ \t]*(?:[,.!?;:—–]|(?:from|through|over)\b|$))'
+        possessive_voice = re.compile(rf"\s*,?\s*(?P<verb>came)\s+(?P<actor>{ATTRIBUTION})['’]s\s+"
+                                      rf'{voice_quality}voice\b{boundary}')
+        modified_voice_of = re.compile(rf'\s*,?\s*(?P<verb>came\s+the\s+{voice_quality}voice\s+of)'
+                                       rf'\s+(?P<actor>{ATTRIBUTION}){boundary}')
+    if voice_origins:
+        origin_verb = r'(?P<verb>said|cried|asked|replied|answered|called|shouted|whispered|murmured|hissed|exclaimed)'
+        origin_end = r'(?=\s*(?:[,.!?;:—–]|(?:to|from|through|over|who|whom|whose)\b|$))'
+        voice_modifier = r'(?:[a-z-]+,?\s+){0,3}'
+        if coordinated_voice_origins:
+            # Keep a single modified noun. A comma can instead separate an
+            # already printed speaker from an adjoining manner of speech.
+            coordinated = r'[a-z-]+\s+(?:and|but)\s+(?:rather|very|quite|almost|slightly|still)\s+[a-z-]+\s+'
+            voice_modifier = rf'(?:{voice_modifier}|{coordinated})'
+        origin_report = re.compile(rf'\s*,?\s*{origin_verb}\s+the\s+{voice_modifier}voice\s+of\s+'
+                                   rf'{speaker}{origin_end}')
+    indirect = re.compile(
+        r'\s+(?:that(?!\s+(?:day|morning|afternoon|evening|night|week|month|year|time|moment)\b)'
+        r'|whether|if)\s+',re.IGNORECASE)
+    if spoken_forms:
+        from .cast_spoken_forms import CONTINUATION, form, reporting_patterns
+        reading_before,reading_after = reporting_patterns(actor_pattern)
+    if extended_reporting:
+        extra_before,extra_after,extra_inverted,went = additional_report_patterns(adverb)
+    outer = [quote for quote in quotes if quote.depth==0]
+    found = []
+    for index,quote in enumerate(outer):
+        previous = outer[index-1].end if index else 0
+        following = outer[index+1].start if index+1<len(outer) else len(text)
+        intervening = text[previous:quote.start]
+        prefix = intervening.rsplit('\n\n',1)[-1]
+        suffix = text[quote.end:following].split('\n\n',1)[0]
+        seam = quote.end+len(suffix)
+        if seam in native_label_wraps and seam<following and re.fullmatch(
+                r'\s*(?:said|asked|replied|answered) the',suffix):
+            # Spaces retain the two source offsets across the checked PDF wrap.
+            suffix += '  '+text[seam+2:following].split('\n\n',1)[0]
+        prefix_match = before.search(prefix) or before_inverted.search(prefix) or before_relative.search(prefix)
+        if prefix_match is None and turn_onset is not None:
+            prefix_match = turn_onset.search(prefix)
+        if prefix_match is None and named_speech_opening:
+            candidate = rises_to_speak.search(prefix) or opens_turn.search(prefix)
+            if candidate and person_name(candidate['actor']):
+                prefix_match = candidate
+        suffix_match = after.match(suffix) or inverted.match(suffix)
+        voice_source = False
+        wrapped_manner = False
+        if reporting_cues:
+            quote_words = text[quote.start+1:quote.end-1].rstrip()
+            attached = re.search(r'\w',quote_words) and (
+                quote_words.endswith((',', '?', '!', '…')) or suffix.lstrip().startswith(','))
+            if (voice_origins and attached and (origin:=reporting_actor(origin_report.match(suffix)))
+                    and not origin['actor'].casefold().startswith('its ')):
+                # The voice is the grammatical subject. Its printed owner is
+                # the speaking character and the reporting prose stays with the narrator.
+                suffix_match = origin
+                voice_source = True
+            elif suffix_match and suffix_match['verb']=='hissed':
+                if not attached or CAPITALIZED_DETERMINER.match(suffix_match['actor']):
+                    suffix_match = None
+            if suffix_match is None and attached:
+                suffix_match = next((candidate for pattern in complete_tags
+                                     if (candidate:=reporting_actor(pattern.match(suffix)))),None)
+                if suffix_match is None and leading_reporting_manner:
+                    manner_suffix = suffix
+                    seam = quote.end+len(suffix)
+                    if wrapped_leading_manner and seam in native_report_wraps and seam<following:
+                        # Preserve source offsets across a verified native line wrap.
+                        manner_suffix += '  '+text[seam+2:following].split('\n\n',1)[0]
+                    if ((candidate:=reporting_actor(manner_inversion.match(manner_suffix)))
+                            and vocal_inversion(candidate['actor'])):
+                        suffix_match = candidate
+                        wrapped_manner = candidate.end()>len(suffix)
+                        suffix = manner_suffix
+                if suffix_match is None and continued_turn_reports:
+                    suffix_match = neuter.match(suffix)
+                    if suffix_match is None and extended_neuter:
+                        suffix_match = neuter_inverted.match(suffix)
+                    if suffix_match is None and quote_words.endswith(',') and (continuation:=went_on.match(suffix)):
+                        subject = continuation['actor']
+                        if (subject.casefold() not in ('i','we','he','she','they','it')
+                                and not CONTINUATION_ARTIFACT.search(subject)):
+                            suffix_match = continuation
+                if suffix_match is None and voice_sources:
+                    suffix_match = possessive_voice.match(suffix) or modified_voice_of.match(suffix)
+                    voice_source = bool(suffix_match)
+                suffix_match = suffix_match or voice_of.match(suffix)
+            if extended_reporting:
+                if prefix_match is None:
+                    prefix_match = reporting_actor(extra_before.search(prefix))
+                if suffix_match is None and attached:
+                    suffix_match = reporting_actor(extra_after.match(suffix) or extra_inverted.match(suffix))
+                    if suffix_match is None and len(quote_words.split())>1:
+                        candidate = went.match(suffix)
+                        if candidate and vocal_inversion(candidate['actor']):
+                            suffix_match = candidate
+        if suffix_match is None and quoted_onset:
+            suffix_match = first_person_onset.match(suffix)
+        if suffix_match and indirect.match(suffix,suffix_match.end()):
+            suffix_match = None
+        prior_paragraph = False
+        if standalone_report and not (prefix_match or suffix_match or prefix.strip()) and '\n\n' in intervening:
+            previous_paragraph = intervening.rsplit('\n\n',2)[-2]
+            candidate = colon_report.fullmatch(previous_paragraph)
+            if candidate is None and named_speech_opening:
+                candidate = opens_turn.search(previous_paragraph)
+            named = candidate and person_name(candidate['actor'])
+            if not named and descriptive_onsets:
+                beginning = quote.start-len(prefix)-2-len(previous_paragraph)
+                for _ in range(2):
+                    wrap = beginning-2
+                    if wrap not in native_report_wraps or wrap<previous:
+                        break
+                    prior = text.rfind('\n\n',previous,wrap)
+                    beginning = previous if prior<0 else prior+2
+                    previous_paragraph = text[beginning:wrap]+'  '+previous_paragraph
+                candidate = descriptive_report.search(previous_paragraph)
+                named = candidate and person_name(candidate['actor'].removeprefix('the '))
+            if named:
+                prior_paragraph = True
+                prefix_match = candidate
+                prefix = previous_paragraph+'\n\n'+prefix
+        # Postposed reporting owns the preceding quote. A new preposed clause
+        # immediately before the next quote supplies that next turn's anchor.
+        match = suffix_match or prefix_match
+        speaking_form = None
+        if spoken_forms and match is None and re.search(r'\w',text[quote.start+1:quote.end-1]):
+            if not prefix.strip() and '\n\n' in intervening:
+                prefix = '\n\n'.join(intervening.rsplit('\n\n',2)[-2:])
+            for candidate,postposed in ((reading_after.match(suffix),True),(reading_before.search(prefix),False)):
+                if (candidate is not None and '\n\n' not in candidate[0].strip()
+                        and (speaking_form:=form(candidate))):
+                    match = candidate
+                    suffix_match = candidate if postposed else None
+                    break
+            if match is None and found:
+                preceding = found[-1]
+                start = preceding['reporting_end']
+                if (preceding['quote'].end==previous and previous<=start<quote.start
+                        and 'spoken_form' not in preceding
+                        and (continuation:=CONTINUATION.fullmatch(text[start:quote.start]))
+                        and (speaking_form:=form(continuation))):
+                    found.append({**preceding,'quote':quote,'verb':' '.join(continuation['verb'].split()),
+                                  'basis':'performed_text','spoken_form':speaking_form,
+                                  'reporting_end':start+len(continuation[0].rstrip())})
+        if match is None:
+            continue
+        offset = quote.end if suffix_match else quote.start-len(prefix)
+        first,last = match.span('actor')
+        actor = match['actor']
+        if fronted_report and suffix_match and (fronted:=FRONTED_REPORT_SUBJECT.fullmatch(actor)):
+            first += fronted.start('subject')
+            actor = fronted['subject']
+        if (continued_turn_reports and ' '.join(match['verb'].split())=='went on'
+                and (modifier:=TEMPORARY_NAME_MODIFIER.match(actor)) and person_name(actor[modifier.end():])):
+            first += modifier.end()
+            actor = actor[modifier.end():]
+        if (reporting_names and not suffix_match and (cue:=REPORTING_CONNECTIVE.match(actor))
+                and person_name(actor[cue.end():])):
+            first += cue.end()
+            actor = actor[cue.end():]
+        if (reporting_names and suffix_match and last==match.end() and suffix[last:last+1].isupper()
+                and (tail:=REPORTING_NAME_END.match(suffix,last)) and person_name(actor+tail[0])):
+            # An internal capital is part of the printed name, as in McBryde.
+            actor += tail[0]
+            last = tail.end()
+        if vocal_manners and (manner_cue:=VOCAL_MANNER.search(actor)):
+            actor = actor[:manner_cue.start()]
+            last = first+len(actor)
+        report_first = min(match.start('actor'),match.start('verb'))
+        if leading_reporting_manner and match.re is manner_inversion:
+            report_first = match.start('manner')
+        report_last = max(last,match.end())
+        kinship = kinship_reports and relation.fullmatch(actor)
+        kinship_name = None
+        if suffix_match:
+            if (named_relatives and kinship and match.start('verb')<first and last==report_last
+                    and (named:=appositive_name.match(suffix,last)) and person_name(named['name'])):
+                label = named['name']
+                kinship_name = {'label':label,'start':offset+named.start('name'),'end':offset+named.end('name')}
+                report_last = named.end()
+            if voice_source and (location:=VOICE_LOCATION.match(suffix,report_last)):
+                report_last = location.end()
+            if reporting_cues and last==report_last and match['actor'].casefold().startswith('the '):
+                if head:=NOMINAL_HEAD.match(suffix,last):
+                    # Keep the established actor label and finish the narrator's tag.
+                    report_last = head.end()
+            attachment = None
+            if reporting_cues and index+1<len(outer):
+                if '\n\n' not in text[quote.end:following]:
+                    attachment = VOICE_APPOSITION.fullmatch(suffix,report_last)
+                if comparative_reporting_manner and not (attachment or voice_source or speaking_form):
+                    start = offset+report_last
+                    if manner_attachment:=COMPARATIVE_REPORTING_MANNER.fullmatch(text,start,following):
+                        separators = [match.start() for match in PARAGRAPH_SEPARATOR.finditer(text,start,following)]
+                        if all(boundary in native_report_wraps for boundary in separators):
+                            attachment = manner_attachment
+                            wrapped_manner = wrapped_manner or bool(separators)
+            if attachment:
+                report_last += len(attachment[0].rstrip())
+            else:
+                report_last += len(re.match(r'\s*[,.;:!?—–]*',suffix[report_last:])[0])
+            if voice_source:
+                report_last = len(suffix[:report_last].rstrip())
+        found.append({'quote':quote, 'actor':actor, 'verb':' '.join(match['verb'].split()),
+                      'mention_start':offset+first, 'mention_end':offset+last,
+                      'reporting_start':offset+report_first,'reporting_end':offset+report_last,
+                      'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
+                      **({'wrapped_reporting_manner':True} if wrapped_manner else {}),
+                      **({'standalone_report':True} if prior_paragraph else {}),
+                      **({'voice_source':True} if voice_source else {}),
+                      **({'voice_origin':True} if voice_origins and match.re is origin_report else {}),
+                      **({'kinship_report':True} if kinship else {}),
+                      **({'kinship_name':kinship_name} if kinship_name else {}),
+                      **({'spoken_form':speaking_form} if speaking_form else {})})
+    if named_onsets:
+        found.extend(interrupted_beginnings(text,outer,found,actor_pattern))
+        found.sort(key=lambda row:row['quote'].start)
+    return found
+
+
+def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False,
+                           gestural_continuations=False, native_order=None, viewpoint_asides=False,
+                           resumed_asides=False, action_continuations=False):
+    """Fill an unowned final quote after a same-paragraph postposed report."""
+    from .dialogue_context import HANDOFF, REPORTING_HANDOFF, continues_native_paragraph, protected_ownership
+    from .dialogue_callbacks import attested_continuation
+    from .pdf_layout import adjacent_native_lines
+
+    for _,text,context,locations in scenes:
+        for index,(left,right) in enumerate(pairwise(context)):
+            first,second = left['fragment'],right['fragment']
+            narrated = first['id'] in antecedents
+            report = reports.get(first['id'])
+            following = reports.get(second['id'])
+            viewpoint = (viewpoint_asides and first.get('basis')=='first_person_viewpoint'
+                         and report and report['actor']=='I')
+            if (not (first.get('basis')=='explicit_reporting_clause' or narrated or viewpoint)
+                    or second['speaker'] is not None
+                    or not report or report.get('voice_source') or report.get('kinship_report')
+                    or second.get('narrative_use') or 'spoken_form' in second
+                    or any(f['continued'] or f['mixed_delimiters'] for f in (first,second))):
+                continue
+            resumed = resumed_asides and narrated and report['verb'] in ('continued','resumed')
+            stop = report['reporting_end']
+            words = text[right['start']+1:right['end']-1].strip()
+            gap = text[stop:right['start']]
+            same_subject_action = (
+                action_continuations and native_order and first.get('basis')=='explicit_reporting_clause'
+                and not following and text[stop-1]==',' and FIRST_PERSON_WORD.search(words)
+                and CONTINUING_ACTION.fullmatch(gap)
+                and attested_continuation(left,right,report,text,locations,native_order,gesture=CONTINUING_ACTION))
+            native_resume = False
+            if resumed and native_order:
+                line_ids = dict.fromkeys(p['block'] for p in (
+                    *first['parts'],*report['reporting_parts'],*second['parts']))
+                lines = [blocks[block] for block in line_ids]
+                native_resume = len(lines)>1 and all(native_order[a.id]+1==native_order[b.id]
+                    and adjacent_native_lines(a,b) for a,b in pairwise(lines))
+            if not (native_resume or same_subject_action):
+                if len(first['parts'])!=1 or first['parts'][0]['block']!=second['parts'][0]['block']:
+                    continue
+                if len(second['parts'])!=1:
+                    if not (native_order and narrated and report['actor'].casefold()=='it'):
+                        continue
+                    lines = [blocks[part['block']] for part in second['parts']]
+                    if any(native_order[a.id]+1!=native_order[b.id]
+                           or not continues_native_paragraph(a,b) for a,b in pairwise(lines)):
+                        continue
+            if following and (not narrated or following['scene_mention']!=report['scene_mention']):
+                continue
+            bridge = text[left['end']:right['start']]
+            later = context[index+2]['start'] if index+2<len(context) else len(text)
+            tail = text[right['end']:later].split('\n\n',1)[0].strip()
+            punctuation = text[stop-1]
+            ordered_aside = (report.get('ordered_subject') and punctuation in ',;'
+                             and text[left['end']-2]==',')
+            resumed = resumed and punctuation==','
+            resumed_aside = resumed and RESUMED_REPORT_ASIDE.fullmatch(gap)
+            gesture = (gestural_continuations and not following and punctuation==','
+                       and FIRST_PERSON_WORD.search(text[left['start']+1:left['end']-1])
+                       and FIRST_PERSON_WORD.match(words) and REPORTING_GESTURE.fullmatch(gap))
+            aside = False
+            if viewpoint and not following:
+                if punctuation==',':
+                    aside = bool(SPEECH_SOUND_ASIDE.fullmatch(gap))
+                elif punctuation=='.' and (owned := VIEWPOINT_ASIDE.fullmatch(gap)):
+                    action = owned['action']
+                    aside = not (ASIDE_OTHER_ACTOR.search(action) or ASIDE_TURN_CUE.search(action)
+                                 or HANDOFF.search(action) or REPORTING_HANDOFF.search(action))
+            if (not left['end']<=report['reporting_start']<stop<=right['start']
+                    or '\n\n' in bridge and not (native_resume or same_subject_action)
+                    or not (gesture or aside or resumed_aside or same_subject_action) and gap.strip()
+                    or text[left['start']]!=text[right['start']]
+                    or not words or (words[-1] not in '.!?' and not (
+                        (resumed or ordered_aside) and words.endswith(('—','–','--','…'))))
+                    or not (gesture or ordered_aside or (aside or same_subject_action or punctuation=='.') and words[0].isupper()
+                            or narrated and punctuation==',' and words[0].islower()
+                            or semicolon_continuations and punctuation==';' and words[0].islower())
+                    or tail not in ('','.','!','?')):
+                continue
+            if any(protected_ownership(blocks[part['block']],part) for part in second['parts']):
+                continue
+            yield second,first,report
+
+
+def narrated_speaker_continuations(scenes, reports, bindings, blocks):
+    """Resume a source-owned first-person turn after a comment on the speaker's sincerity."""
+    from .character_review import witness
+    from .dialogue_context import protected_ownership
+
+    for _,text,context,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for index,(left,right) in enumerate(pairwise(context)):
+            first,second = left['fragment'],right['fragment']
+            if (not first['speaker'] or second['speaker'] or reports.get(second['id'])
+                    or second.get('narrative_use') or 'spoken_form' in second
+                    or any(f['continued'] or f['mixed_delimiters'] for f in (first,second))
+                    or len(first['parts'])!=1 or len(second['parts'])!=1
+                    or first['parts'][0]['block']!=second['parts'][0]['block']
+                    or text[left['start']]!=text[right['start']]):
+                continue
+            aside = SINCERITY_ASIDE.fullmatch(text,left['end'],right['start'])
+            if not aside or '\n\n' in aside[0] or bindings.get((aside['actor'].casefold(),None))!=first['speaker']:
+                continue
+            previous = text[left['start']+1:left['end']-1].strip()
+            words = text[right['start']+1:right['end']-1].strip()
+            if (not FIRST_PERSON_WORD.search(previous) or not FIRST_PERSON_WORD.match(words)
+                    or words[-1:] not in '.!?'):
+                continue
+            anchor = left
+            if first.get('basis')!='explicit_reporting_clause':
+                if not index or not previous[:1].islower():
+                    continue
+                anchor = context[index-1]
+                origin = anchor['fragment']
+                report = reports.get(origin['id'])
+                if (origin.get('basis')!='explicit_reporting_clause' or origin['speaker']!=first['speaker']
+                        or not report or report.get('voice_source') or report.get('kinship_report')
+                        or not anchor['end']<=report['reporting_start']<report['reporting_end']<=left['start']
+                        or text[report['reporting_end']-1]!=',' or text[report['reporting_end']:left['start']].strip()):
+                    continue
+            if protected_ownership(blocks[second['parts'][0]['block']],second['parts'][0]):
+                continue
+            evidence = witness(locations,offsets,text,*aside.span())
+            if evidence:
+                yield second,first,anchor['fragment'],evidence
+
+
+def collapses_pair(fact, redirected):
+    if pair:=fact.get('distinct_roles'):
+        left,right = (redirected.get(role,(role,None))[0] for role in pair)
+        return left==right
+    return False
+
+
+def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None,
+             shared_speech=False, source_bound_roles=False):
+    """Discover speaking identities and resolve local evidence over a source edition."""
+    from .dialogue_context import (ORDERED_REFERENCE, acknowledged_neuter_replies, acknowledged_replies,
+                                   continues_native_paragraph, interrupted_reporting_subjects,
+                                   narrated_reporting_subjects, ordered_reporting_subjects, policy,
+                                   resolve_scene, resumed_report_subjects)
+    from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
+                                    narrated_family_members, normalize_name, printed_self_names,
+                                    self_introductions, viewpoints)
+    from .performance import CONTEXT_VERSION, attribution_actor
+
+    identity_revision = REVISION if identity_revision is None else identity_revision
+    mail_quotes = {}
+    if identity_revision>=58:
+        from .text_evidence import mail_headers
+
+        mail_quotes = {block.id:(match.start('opening'),*match.span('ending'))
+                       for block,match,_,_,_ in mail_headers(document.blocks)}
+    recipes,cue_pattern,_ = reporting_rules
+    actor_pattern = attribution_actor(CONTEXT_VERSION)
+    if identity_revision>=31:
+        actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'
+    roles = {identifier:dict(role) for identifier,role in initial_roles.items()}
+    observations = []
+    portrayal_witnesses = []
+    local_families = {}
+    scenes = []
+    turns = {}
+    unresolved = []
+    groups = []
+    pending = []
+    shared = []
+    source_positions = ({block.id:i for i,block in enumerate(document.blocks)}
+                        if shared_speech or identity_revision>=25 else {})
+    work_frames = [{}]
+    frames_by_scene = {}
+    frame = None
+    block_scenes = {}
+    scene = 0
+    previous_chapter = None
+    for block in document.blocks:
+        chapter = block.locator.get('chapter_id') or block.chapter
+        printed_boundary, viewpoint = heading(block)
+        standalone = block.source.strip()
+        supplement = identity_revision>=2 and (
+            chapter!=previous_chapter and SUPPLEMENT.fullmatch(block.chapter.strip())
+            or len(standalone)<=140 and '\n' not in standalone and SUPPLEMENT.fullmatch(standalone))
+        new_frame = frame is None or printed_boundary or chapter!=previous_chapter or supplement
+        boundary = (new_frame or block.role in ('scene_break','heading')
+                    or bool(re.fullmatch(r'(?:\*\s*){3,}',block.source.strip())))
+        if boundary:
+            if pending:
+                groups.append((scene,pending))
+                pending = []
+            scene += 1
+        if new_frame:
+            frame = block.id
+            if supplement and work_frames[-1]:
+                work_frames.append({})
+            work_frames[-1][frame] = viewpoint
+        frames_by_scene[scene] = frame
+        block_scenes[block.id] = scene
+        previous_chapter = chapter
+        if block.role!='body' or block.issue or printed_boundary and len(block.source.splitlines())==1:
+            continue
+        pending.append(block)
+    if pending:
+        groups.append((scene,pending))
+    for scene,blocks in groups:
+        visible = {block.id:visible_source(block) for block in blocks}
+        for block_id in visible.keys() & mail_quotes.keys():
+            first,start,end = mail_quotes[block_id]
+            reading = visible[block_id]
+            visible[block_id] = reading[:first]+' '+reading[first+1:start]+' '*(end-start)+reading[end:]
+        text = '\n\n'.join(visible[block.id] for block in blocks)
+        locations = []
+        position = 0
+        for block in blocks:
+            locations.append((block,position,position+len(block.source)))
+            position += len(block.source)+2
+        scan = quotations(text,elided_recipients=identity_revision>=47)
+        context = []
+        def source_parts(first,last):
+            return [{'block':block.id,'start':max(start,first)-start,'end':min(end,last)-start}
+                    for block,start,end in locations if start<last and first<end]
+        turn_ids = {}
+        local_quotes = {}
+        protected = {}
+        for quote in scan.quotations:
+            if quote.depth:
+                continue
+            parts = source_parts(quote.start,quote.end)
+            identifier = source_turn_id(document.source_sha256,parts)
+            turn_ids[quote.start,quote.end] = identifier
+            turns[identifier] = {'id':identifier,'scene':scene,'parts':parts,'speaker':None,
+                                 'kind':'quotation','continued':bool(quote.continued_at),
+                                 'mixed_delimiters':quote.mixed_delimiters}
+            part = parts[0]
+            raw = visible[part['block']]
+            bare = len(parts)==1 and not (raw[:part['start']].strip() or raw[part['end']:].strip())
+            if shared_speech and len(parts)==1:
+                local_quotes.setdefault(part['block'],[]).append((part['start'],part['end'],identifier))
+            if shared_speech:
+                for hit in parts:
+                    protected.setdefault(hit['block'],[]).append((hit['start'],hit['end']))
+            context.append({'start':quote.start,'end':quote.end,'fragment':turns[identifier],'bare':bare})
+        if shared_speech:
+            from .shared_dialogue import observes
+            for issue in scan.unresolved:
+                for hit in source_parts(issue['start'],issue['end']):
+                    protected.setdefault(hit['block'],[]).append((hit['start'],hit['end']))
+            previous = None
+            for block in blocks:
+                prior = ((previous,visible[previous]) if previous and
+                         source_positions[previous]+1==source_positions[block.id] else None)
+                for observed in observes(visible[block.id],local_quotes.get(block.id,()),
+                                          protected.get(block.id,()),prior):
+                    shared.append({**observed,'block':block,'scene':scene})
+                previous = block.id
+        if context:
+            scenes.append((frames_by_scene[scene],text,context,locations))
+        for issue in scan.unresolved:
+            for block,start,end in locations:
+                if start<=issue['start']<end:
+                    unresolved.append({'block':block.id,'start':issue['start']-start,'end':len(block.source),
+                                       'reason':issue['reason']})
+        native_report_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
+                               if identity_revision>=56 and source_positions[left.id]+1==source_positions[right.id]
+                               and continues_native_paragraph(left,right)}
+        native_label_wraps = ()
+        if identity_revision>=77 and document.format=='pdf':
+            from .dialogue_callbacks import wrapped_report_label
+
+            native_label_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
+                                  if source_positions[right.id]==source_positions[left.id]+1
+                                  and wrapped_report_label(left,right)}
+        direct = direct_evidence(text,scan.quotations,cue_pattern,actor_pattern,
+                                 quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
+                                 spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
+                                 extended_reporting=identity_revision>=9,vocal_manners=identity_revision>=12,
+                                 voice_sources=identity_revision>=13,named_onsets=identity_revision>=21,
+                                 standalone_report=identity_revision>=25,reporting_names=identity_revision>=26,
+                                 kinship_reports=identity_revision>=36,named_relatives=identity_revision>=37,
+                                 interjection_reports=identity_revision>=40,complete_reporting=identity_revision>=41,
+                                 reported_turn_onset=identity_revision>=43,named_speech_opening=identity_revision>=44,
+                                 continued_turn_reports=identity_revision>=50,
+                                 comparative_reporting_manner=identity_revision>=55,
+                                 native_report_wraps=native_report_wraps,
+                                 extended_neuter=identity_revision>=57,
+                                 attached_speech_verbs=identity_revision>=59,
+                                 fronted_report=identity_revision>=62,
+                                 voice_origins=identity_revision>=64,
+                                 coordinated_voice_origins=identity_revision>=65,
+                                 leading_reporting_manner=identity_revision>=69,
+                                 wrapped_leading_manner=identity_revision>=70,
+                                 native_label_wraps=native_label_wraps,descriptive_onsets=identity_revision>=78)
+        if identity_revision>=25:
+            for observed in direct[:]:
+                if observed.get('standalone_report'):
+                    anchor = (observed['reporting_end']-1 if identity_revision>=78 else
+                              observed['mention_start'])
+                    tagged, = source_parts(anchor,anchor+1)
+                    opened = source_parts(observed['quote'].start,observed['quote'].end)[0]
+                    if source_positions[opened['block']]!=source_positions[tagged['block']]+1:
+                        direct.remove(observed)
+        block_offsets = [start for _,start,_ in locations] if identity_revision>=19 else ()
+        quote_ends = [quote.end for quote in scan.quotations if quote.depth==0] if block_offsets else ()
+        open_quote = min((row['start'] for row in scan.unresolved),default=len(text))
+        if identity_revision>=53:
+            from .dialogue_portrayals import witnesses
+
+            portrayal_witnesses.extend(witnesses(text,context,locations,open_quote,scene))
+        if identity_revision>=9:
+            from .cast_quotation_use import witness
+
+            spoken = {(row['quote'].start,row['quote'].end) for row in direct}
+            group_turns = {row['turn'] for row in shared if row['scene']==scene}
+            for row in context:
+                first,last = row['start'],row['end']
+                fragment = row['fragment']
+                if (fragment['id'] in group_turns or (first,last) in spoken or len(fragment['parts'])!=1):
+                    continue
+                if use := witness(text,first,last):
+                    kind,start,end = use
+                    parts = source_parts(start,end)
+                    if len(parts)==1:
+                        fragment['narrative_use'] = {'kind':kind,'source':parts[0],
+                                                     'visible_sha256':digest(text[start:end].encode())}
+        for observed in direct:
+            quote = observed['quote']
+            parts = source_parts(quote.start,quote.end)
+            mention_start,mention_end = observed['mention_start'],observed['mention_end']
+            mention = next(((block,start) for block,start,end in locations
+                            if start<=mention_start and mention_end<=end),None)
+            if mention is None and mention_start+3 in native_label_wraps and text[mention_start:mention_start+3]=='the':
+                # Anchor the entity on the printed label. The report below
+                # retains the article and label as two exact source spans.
+                mention_start += 5
+                mention = next(((block,start) for block,start,end in locations
+                                if start==mention_start and mention_end<=end),None)
+            if not parts or mention is None:
+                continue
+            block,start = mention
+            if claim:=observed.pop('kinship_name',None):
+                phrase = source_parts(observed['mention_start'],claim['end'])
+                exact = text[observed['mention_start']:claim['end']]
+                if len(phrase)==1 and block.source[phrase[0]['start']:phrase[0]['end']]==exact:
+                    observed['kinship_name'] = {'label':claim['label'],'evidence':[{**phrase[0],
+                        'sha256':digest(exact.encode())}]}
+            turn = turn_ids[quote.start,quote.end]
+            if block_offsets and quote.start<=open_quote:
+                index = bisect_right(block_offsets,quote.start)-1
+                preceding = bisect_right(quote_ends,quote.start)
+                start_context = max(block_offsets[max(0,index-1)],quote_ends[preceding-1] if preceding else 0)
+                members = narrated_family_members(text,' '.join(observed['actor'].split()),start_context,quote.start)
+                if members:
+                    local_families[turn] = [(label,source_parts(first,last)[0]) for label,first,last in members]
+            report = source_parts(observed['reporting_start'],observed['reporting_end'])
+            if form:=observed.get('spoken_form'):
+                sources = {item.id:item.source for item,_,_ in locations if any(p['block']==item.id for p in report)}
+                witness = [{**part,'sha256':digest(sources[part['block']][part['start']:part['end']].encode())}
+                           for part in report]
+                turns[turn]['spoken_form'] = {'kind':form,'source':witness}
+            observations.append({**observed,'block':block.id,'scene':scene,'parts':parts,
+                                 'turn':turn,'reporting_parts':report,
+                                 'actor':' '.join(observed['actor'].split()),
+                                 'scene_mention':(observed['mention_start'],observed['mention_end']),
+                                 'mention_start':mention_start-start,'mention_end':mention_end-start})
+
+    portrayals = []
+    if portrayal_witnesses:
+        from .dialogue_portrayals import reconcile as reconcile_portrayals
+
+        portrayals = reconcile_portrayals(observations,portrayal_witnesses,document.blocks,
+                                          initial_roles,document.source_sha256,REPORTING_ADVERB)
+    names = {}
+    voice_names = {}
+    deferred_exclaim_names = set()
+    ordered_references = {}
+    pronouns = {'he','she','they','i','we','you','it'}
+    for observed in observations:
+        label = observed['actor']
+        folded = label.casefold()
+        if (identity_revision>=71 and not observed.get('voice_source')
+                and (ordinal:=ORDERED_REFERENCE.fullmatch(label))
+                and not any(folded in (role['label'].casefold(),*(form.casefold() for form in role.get('aliases',())))
+                            for role in initial_roles.values())):
+            ordered_references[observed['turn']] = int(ordinal[1]=='latter')
+            continue
+        if folded in pronouns or observed['turn'] in local_families:
+            continue
+        nominal = label[:1].islower() or folded.startswith(('the ','a ','an ','my ','your ','his ','her ','our ','their '))
+        scope = observed.get('portrayal_scope',observed['scene'] if nominal or observed.get('kinship_report') else None)
+        discovered_names = voice_names if 'voice_origin' in observed else names
+        discovered_names.setdefault((folded,scope),label)
+        if claim:=observed.get('kinship_name'):
+            full = claim['label']
+            names.setdefault((full.casefold(),None),full)
+        if observed['verb']=='exclaimed':
+            deferred_exclaim_names.add((folded,scope))
+    for observed in shared:
+        for label,_,_ in observed['names']:
+            names.setdefault((label.casefold(),None),label)
+
+    reports = {row['turn']:row for row in observations}
+    identity_reports = {turn:row for turn,row in reports.items() if 'spoken_form' not in row}
+    context_reports = {turn:row for turn,row in reports.items() if row['verb'] not in ('began','exclaimed')} if identity_revision>=2 else reports
+    for row in context_reports.values():
+        name = row['actor'].casefold()
+        deferred_exclaim_names.difference_update(((name,None),(name,row.get('portrayal_scope',row['scene']))))
+    def find_viewpoints(revision, source_reports):
+        return {frame:evidence for group in work_frames for frame,evidence in viewpoints(
+            [row for row in scenes if row[0] in group],source_reports,group,revision=revision).items()}
+
+    viewpoint_evidence = find_viewpoints(identity_revision,identity_reports)
+    independent_reports = {turn:row for turn,row in context_reports.items() if turn in identity_reports}
+    prior_viewpoints = (find_viewpoints(1,independent_reports)
+                        if identity_revision>=2 and viewpoint_evidence else viewpoint_evidence)
+    prior_names = {rows[0]['label'].casefold() for rows in prior_viewpoints.values()}
+    for evidence in viewpoint_evidence.values():
+        label = evidence[0]['label']
+        names.setdefault((label.casefold(),None),label)
+    known_names = set(names)
+    introductions = {}
+    if identity_revision>=3:
+        for _,text,context,locations in scenes:
+            introductions.update(self_introductions(text,context,locations,identity_reports))
+        for label,_,_ in introductions.values():
+            names.setdefault((label.casefold(),None),label)
+    bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,
+                                           replay_scoped=identity_revision>=48 or source_bound_roles,
+                                           keep_printed_scopes=identity_revision>=77 and source_bound_roles)
+    origin_roles = set()
+    if new_voices:={form:label for form,label in voice_names.items() if form not in names}:
+        # A newly heard title can name this speaker without making an independently
+        # printed earlier short name ambiguous elsewhere in the edition.
+        known_roles = set(roles)
+        heard,_ = bind_names(new_voices,roles,document.source_sha256,replay_scoped=True)
+        bindings.update(heard)
+        known_names.update(heard)
+        origin_roles = set(heard.values())-known_roles
+    from .shared_dialogue import distinct_speakers, visible_event
+
+    distinct = distinct_speakers(shared,bindings) if identity_revision>=54 and shared else None
+    family_names = {(label.casefold(),None):label for members in local_families.values() for label,_ in members}
+    already_bound = set(roles)
+    family_bindings,_ = bind_names(family_names,roles,document.source_sha256) if family_names else ({},{})
+    block_order = {b.id:index for index,b in enumerate(document.blocks)}
+    identity_questions = []
+    approved = []
+    if portrayals:
+        from .dialogue_portrayals import bind as bind_portrayals
+
+        approved.extend(bind_portrayals(portrayals,bindings,roles,observations))
+    source_aliases = {}
+    if identity_revision>=16:
+        from .character_review import witnessed_aliases
+
+        source_aliases = witnessed_aliases(scenes,identity_reports,bindings)
+    if identity_revision>=32:
+        from .character_review import addressed_first_names
+
+        witnessed_forms = {name for pair in source_aliases for name in pair}
+        for pair,proof in addressed_first_names(scenes,identity_reports,bindings,block_order).items():
+            if witnessed_forms.isdisjoint(pair):
+                source_aliases[pair] = proof
+    if identity is not None:
+        from .character_review import name_questions, resolve, viewpoint_questions
+
+        identity_questions = name_questions(names,reports,scenes,bindings,initial_roles,distinct=distinct)
+        identity_questions = [row for row in identity_questions if tuple(row['names']) not in source_aliases]
+        identity_questions.extend(viewpoint_questions(scenes,reports,viewpoint_evidence,names))
+        approved.extend(resolve(identity_questions,identity,bindings,roles,initial_roles,viewpoint_evidence,
+                                distinct=distinct))
+        for rows in viewpoint_evidence.values():
+            label = rows[0]['label']
+            binding = (label.casefold(),None)
+            if binding not in bindings:
+                added,_ = bind_names({binding:label},roles,document.source_sha256)
+                bindings.update(added)
+    viewpoint_roles = {}
+    explicit_names = {row['actor'].casefold() for row in observations}
+    for frame,evidence in viewpoint_evidence.items():
+        if identifier := bindings.get((evidence[0]['label'].casefold(),None)):
+            viewpoint_roles[frame] = {'speaker':identifier,'evidence':evidence}
+            prior = prior_viewpoints.get(frame)
+            if (identity_revision>=2 and evidence[0]['kind']!='local_viewpoint_address'
+                    and (prior is None or prior[0]['label']!=evidence[0]['label'])):
+                viewpoint_roles[frame]['reveal'] = min(
+                    (row['source'] for row in evidence),key=lambda row:(block_order[row['block']],row['start']))
+            aliases = [source['label'] for row in evidence for source in row.get('aliases',[])]
+            roles[identifier]['aliases'] = list(dict.fromkeys([*roles[identifier]['aliases'],*aliases]))
+            if evidence[0]['label'].casefold() not in explicit_names:
+                roles[identifier]['discovery'] = 'narrator_identity'
+
+    spans = {}
+    mentions = []
+    for turn,members in local_families.items():
+        turns[turn]['ambiguous_name'] = sorted({normalize_name(label) for label,_ in members})
+        for label,source in members:
+            if role:=family_bindings.get((label.casefold(),None)):
+                mentions.append({**source,'entity':role})
+                if role not in already_bound:
+                    roles[role]['discovery'] = 'narrated_family_member'
+
+    def attribute(fragment, identifier, basis, observed=None):
+        turn = fragment['id']
+        delivery = recipes.get(observed['verb']) if observed else None
+        if 'spoken_form' in fragment:
+            basis = 'performed_text'
+        fragment.update(kind='dialogue',speaker=identifier,basis=basis,delivery=delivery)
+        for part in fragment['parts']:
+            spans.setdefault(part['block'],[]).append({
+                'start':part['start'],'end':part['end'],'speaker':identifier,'basis':basis,
+                'delivery':delivery,'turn':turn})
+        if not observed:
+            return
+        mention = {'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']}
+        fragment.update(surface_label=observed.get('surface_actor',observed['actor']),mention=mention)
+        if observed.get('kinship_report'):
+            fragment['kinship_report'] = True
+        for part in observed['reporting_parts']:
+            spans.setdefault(part['block'],[]).append({
+                'start':part['start'],'end':part['end'],'speaker':'narrator','basis':'reporting_clause',
+                'reported_turns':[turn]})
+        mentions.append({**mention,'entity':identifier})
+
+    def remove_owned_span(fragment, observed=None):
+        turn = fragment['id']
+        for block in {part['block'] for part in fragment['parts']}:
+            spans[block] = [span for span in spans[block] if span.get('turn')!=turn]
+        if observed:
+            for block in {part['block'] for part in observed['reporting_parts']}:
+                spans[block] = [span for span in spans[block] if turn not in span.get('reported_turns',())]
+            if mention:=fragment.get('mention'):
+                former = {**mention,'entity':fragment['speaker']}
+                mentions[:] = [row for row in mentions if row!=former]
+
+    deferred_viewpoints = {}
+    deferred_exclaims = {}
+    self_named = {}
+    new_names = set()
+    replaced_roles = set()
+    for turn,(label,observed,evidence) in introductions.items():
+        name = (label.casefold(),None)
+        if identifier := bindings.get(name):
+            self_named[turn] = identifier,observed,evidence
+            original = bindings.get((observed['actor'].casefold(),observed['scene']))
+            if original and original!=identifier:
+                replaced_roles.add(original)
+            if name not in known_names and identifier not in initial_roles:
+                new_names.add(identifier)
+                roles[identifier]['discovery'] = 'spoken_self_name'
+    for turn,observed in reports.items():
+        if turn in self_named or turn in local_families or turn in ordered_references:
+            continue
+        folded = observed['actor'].casefold()
+        identifier = bindings.get((folded,None)) or bindings.get((folded,observed.get('portrayal_scope',observed['scene'])))
+        if identifier not in initial_roles and (claim:=observed.get('kinship_name')):
+            identifier = bindings.get((claim['label'].casefold(),None),identifier)
+        if identifier is not None:
+            if observed['verb']=='exclaimed':
+                deferred_exclaims[turn] = identifier
+            else:
+                attribute(turns[turn],identifier,observed['basis'],observed)
+        elif folded=='i' and (viewpoint := viewpoint_roles.get(frames_by_scene[observed['scene']])):
+            if 'reveal' in viewpoint or observed['verb']=='exclaimed':
+                deferred_viewpoints[turn] = viewpoint['speaker']
+            else:
+                attribute(turns[turn],viewpoint['speaker'],'first_person_viewpoint',observed)
+                turns[turn]['viewpoint'] = frames_by_scene[observed['scene']]
+    # A name inferred for the narrator can settle a printed first-person tag.
+    # Preserve the independent evidence used to resolve neighboring dialogue.
+    introduced = {role for role in deferred_viewpoints.values() if roles[role].get('discovery')=='narrator_identity'
+                  and role not in initial_roles and roles[role]['label'].casefold() not in prior_names}
+    new_report_roles = {bindings[name] for name in deferred_exclaim_names if name in bindings}-initial_roles.keys()
+    context_roles = {role:value for role,value in roles.items() if role not in introduced|new_names|new_report_roles
+                     and value.get('discovery')!='narrated_family_member'}
+    antecedents = set()
+    narrated_subjects = {}
+    source_blocks = {block.id:block for block in document.blocks} if identity_revision>=63 else None
+    for scene in scenes:
+        frame,text,context,locations = scene
+        if ordered_references:
+            for fragment,owner,evidence in ordered_reporting_subjects(
+                    text,context,locations,roles,reports,ordered_references):
+                turn = fragment['id']
+                if turn in self_named or turn in local_families:
+                    continue
+                observed = reports[turn]
+                attribute(fragment,owner,'cast_exchange',observed)
+                observed['ordered_subject'] = True
+                antecedents.add(turn)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':[
+                    *evidence,*({**part,'visible_sha256':digest(visible_source(source_blocks[part['block']])[
+                        part['start']:part['end']].encode())}
+                        for part in (*fragment['parts'],*observed['reporting_parts']))]}
+        anonymous = identity_revision>=61 and frame not in viewpoint_roles
+        continuations = ()
+        if source_blocks is not None and anonymous:
+            continuations = {fragment['id'] for fragment,_,report in reported_continuations(
+                (scene,),context_reports,source_blocks,(),semicolon_continuations=True)
+                if text[report['reporting_end']-1:report['reporting_end']]==';'}
+        ranked = resolve_scene(text,context,locations,context_roles,context_reports,
+                               performer_context=identity_revision>=6,action_context=identity_revision>=8,
+                               description_roles=roles if identity_revision>=10 else None,
+                               report_modifiers=identity_revision>=11,trace_alternation=identity_revision>=17,
+                               count_report_continuations=identity_revision>=27,protect_titles=identity_revision>=42,
+                               anonymous_viewpoint=anonymous,corroborate_anonymous=identity_revision>=62,
+                               semicolon_continuations=identity_revision==62,anonymous_continuations=continuations)
+        for turn,candidates in ranked.items():
+            if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims or turn in local_families:
+                continue
+            fragment = turns[turn]
+            fragment['candidates'] = candidates
+            best = candidates[0]
+            if best['score'] >= policy()['minimum_score']:
+                observed = reports.get(turn)
+                if observed is None:
+                    continuation = next((e['turn'] for e in best['evidence'] if e['kind']=='continued_after_report'),None)
+                    observed = reports.get(continuation)
+                exchange = any(e['kind']=='continued_after_description'
+                               or e['kind']=='continued_after_report' and 'source' in e
+                               for e in best['evidence'])
+                attribute(fragment,best['speaker'],'cast_exchange' if exchange else 'contextual_speaker',observed)
+        if identity_revision>=22:
+            visible = {block.id:visible_source(block) for block,_,_ in locations}
+            subjects = narrated_reporting_subjects(
+                        text,context,locations,context_roles,context_reports,block_order,
+                        communicative_report=identity_revision>=32,continued_speech=identity_revision>=33,
+                        neuter_context=identity_revision>=50,neuter_reactions=identity_revision>=51,
+                        neuter_self_actions=identity_revision>=57)
+            if identity_revision>=30:
+                subjects = chain(subjects,interrupted_reporting_subjects(
+                    text,context,locations,context_roles,context_reports))
+            if identity_revision>=34:
+                subjects = chain(subjects,acknowledged_replies(
+                    text,context,locations,context_roles,context_reports,block_order))
+            if identity_revision>=57:
+                subjects = chain(subjects,acknowledged_neuter_replies(
+                    text,context,locations,context_roles,context_reports,block_order))
+            if identity_revision>=66:
+                subjects = chain(subjects,resumed_report_subjects(
+                    text,context,locations,context_roles,context_reports,block_order))
+            for fragment,owner,evidence in subjects:
+                turn = fragment['id']
+                observed = context_reports[turn]
+                if fragment['speaker']:
+                    remove_owned_span(fragment,observed)
+                attribute(fragment,owner,'cast_exchange',observed)
+                antecedents.add(turn)
+                if identity_revision>=35:
+                    narrated_subjects[turn] = owner
+                fragment['attribution_witness'] = {'kind':'exchange','parts':[
+                    *evidence,*({**part,'visible_sha256':digest(visible[part['block']][
+                        part['start']:part['end']].encode())}
+                        for part in (*fragment['parts'],*observed['reporting_parts']))]}
+    for turn,identifier in deferred_viewpoints.items():
+        observed = reports[turn]
+        attribute(turns[turn],identifier,'first_person_viewpoint',observed)
+        turns[turn]['viewpoint'] = frames_by_scene[observed['scene']]
+    for turn,identifier in deferred_exclaims.items():
+        observed = reports[turn]
+        attribute(turns[turn],identifier,observed['basis'],observed)
+    for turn,(identifier,observed,evidence) in self_named.items():
+        attribute(turns[turn],identifier,'self_introduction',observed)
+        turns[turn]['identity_evidence'] = evidence
+        mentions.append({**evidence['source'],'entity':identifier})
+    redirected = {}
+    if identity_revision>=4:
+        from .dialogue_titles import reconcile_titles
+
+        fixed = (set(initial_roles)|replaced_roles|{row['speaker'] for row in viewpoint_roles.values()}
+                 |{row['role'] for row in approved if 'role' in row})
+        titled,redirected = reconcile_titles(scenes,reports,bindings,roles,fixed,distinct=distinct,
+                                             origin_roles=origin_roles)
+        approved.extend(titled)
+        if source_aliases:
+            from .character_review import merge_alias
+
+            for (short,long),(evidence,basis) in source_aliases.items():
+                preferred,alternate = (long,short) if basis=='addressed_full_name' else (short,long)
+                if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
+                                     basis=basis,redirected=redirected,distinct=distinct):
+                    approved.append(link)
+        if identity_revision>=72:
+            from .character_review import merge_alias, narrated_name_signs
+
+            for last,first,full_name,evidence in list(narrated_name_signs(scenes,identity_reports,bindings)):
+                if link:=merge_alias(bindings,roles,fixed,last,first,evidence,basis='narrated_name_sign',
+                                     redirected=redirected,distinct=distinct):
+                    owner = link['role']
+                    if full_name not in roles[owner]['aliases']:
+                        roles[owner]['aliases'].append(full_name)
+                    bindings[normalize_name(full_name),None] = owner
+                    link['forms'].append(full_name)
+                    approved.append(link)
+        if identity_revision>=37:
+            from .character_review import merge_alias, witnessed_kinship_names
+
+            for label,relative,scope,evidence in witnessed_kinship_names(identity_reports,bindings):
+                if link:=merge_alias(bindings,roles,fixed,label,relative,evidence,
+                                     basis='kinship_apposition',redirected=redirected,scope=scope,distinct=distinct):
+                    approved.append(link)
+        if identity_revision>=45:
+            from .character_review import narrated_kinship_names
+
+            for label,relative,scope,evidence in narrated_kinship_names(scenes,identity_reports,bindings):
+                if link:=merge_alias(bindings,roles,fixed,label,relative,evidence,
+                                     basis='narrated_kinship_name',redirected=redirected,scope=scope,distinct=distinct):
+                    approved.append(link)
+        if identity_revision>=52:
+            from .character_review import merge_alias, narrated_reporting_epithets
+
+            for name,description,scope,evidence in narrated_reporting_epithets(scenes,identity_reports,bindings):
+                if bindings[description,scope] in fixed:
+                    continue
+                if link:=merge_alias(bindings,roles,fixed,name,description,evidence,
+                                     basis='narrated_reporting_epithet',redirected=redirected,scope=scope,distinct=distinct):
+                    approved.append(link)
+        if identity_revision>=73:
+            from .character_review import interrupted_monologues, merge_alias
+
+            for name,label,scope,evidence,first,last in interrupted_monologues(
+                    scenes,identity_reports,bindings,block_order):
+                owner = bindings[name,None]
+                if name!=label and bindings[label,scope]!=owner:
+                    if bindings[label,scope] in fixed:
+                        continue
+                    link = merge_alias(bindings,roles,fixed,name,label,evidence,
+                                       basis='narrated_monologue_epithet',redirected=redirected,
+                                       scope=scope,distinct=distinct)
+                    if not link:
+                        continue
+                    approved.append(link)
+                for fragment in (first,last):
+                    if fragment['speaker'] is not None:
+                        if fragment.get('basis')!='contextual_speaker':
+                            continue
+                        remove_owned_span(fragment)
+                    attribute(fragment,owner,'narrated_monologue_continuation')
+                    fragment['attribution_witness'] = {'kind':'exchange','parts':[
+                        {**{key:value for key,value in part.items() if key!='sha256'},
+                         'visible_sha256':part['sha256']} for part in evidence]}
+        if identity_revision>=74:
+            from .character_review import (confirmed_descriptor, descriptor_glosses, merge_alias,
+                                           narrated_descriptor_glosses)
+
+            glosses = descriptor_glosses(scenes,native_wraps=identity_revision>=77,
+                                         lasting_descriptions=identity_revision>=79)
+
+            def record_descriptor(link, forms):
+                if descriptor:=confirmed_descriptor(glosses[2],forms):
+                    link['narrated_descriptor'] = descriptor
+                approved.append(link)
+
+            for name,description,scope,evidence in narrated_descriptor_glosses(glosses,identity_reports,bindings):
+                if link:=merge_alias(bindings,roles,fixed,name,description,evidence,
+                                     basis='narrated_descriptor_gloss',redirected=redirected,
+                                     scope=scope,preferred_scope=scope,distinct=distinct):
+                    record_descriptor({**link,'scene':scope},(name,description))
+        if identity_revision>=77:
+            from .dialogue_callbacks import recalled_agreements
+
+            for earlier,later,evidence,local_proof in recalled_agreements(
+                    scenes,identity_reports,bindings,roles,block_order,glosses[0],fixed,
+                    exported=initial_roles if source_bound_roles else {},link_outcome=identity_revision>=78):
+                retired = bindings[later.form,later.scene]
+                if link:=merge_alias(bindings,roles,fixed,earlier.form,later.form,evidence,
+                                     basis='recalled_agreement',redirected=redirected,
+                                     scope=later.scene,preferred_scope=earlier.scene,distinct=distinct,
+                                     join_scopes=True):
+                    record_descriptor({**link,'scenes':[earlier.scene,later.scene]},(earlier.form,later.form))
+                    replaced = {retired}
+                    local_role = bindings.get((earlier.form,later.scene))
+                    if local_proof and local_role not in fixed:
+                        local = merge_alias(
+                            bindings,roles,fixed,earlier.form,earlier.form,[*evidence,*local_proof],
+                            basis='restated_agreement_outcome',redirected=redirected,scope=later.scene,
+                            preferred_scope=earlier.scene,distinct=distinct,join_scopes=True)
+                        if local:
+                            approved.append({**local,'from_role':local_role,'scene':later.scene})
+                            replaced.add(local_role)
+                    for turn,speaker in narrated_subjects.items():
+                        if speaker in replaced:
+                            narrated_subjects[turn] = link['role']
+                    if earlier.assent:
+                        fragment,report = earlier.assent
+                        attribute(fragment,link['role'],'verified_cast_report',report)
+                        fragment.pop('candidates',None)
+                        fragment['attribution_witness'] = {'kind':'exchange','parts':[
+                            {**{key:value for key,value in part.items() if key!='sha256'},
+                             'visible_sha256':part['sha256']} for part in evidence]}
+        visits = []
+        if identity_revision>=18:
+            from .dialogue_visits import exchanges, reconcile
+
+            guest_links,visits = reconcile(scenes,identity_reports,bindings,roles,fixed,redirected)
+            approved.extend(guest_links)
+        for fragment in turns.values():
+            if replacement:=redirected.get(fragment['speaker']):
+                fragment['speaker'] = replacement[0]
+            if redirected and (candidates:=fragment.get('candidates')):
+                ranked = {}
+                invalidated = False
+                for candidate in candidates:
+                    speaker,_ = redirected.get(candidate['speaker'],(candidate['speaker'],None))
+                    evidence = [fact for fact in candidate['evidence'] if not collapses_pair(fact,redirected)]
+                    if len(evidence)!=len(candidate['evidence']):
+                        score = sum(fact['weight'] for fact in evidence)
+                        if speaker==fragment['speaker'] and score<policy()['minimum_score']:
+                            invalidated = True
+                        if not evidence:
+                            continue
+                        candidate = {**candidate,'score':score,'evidence':evidence}
+                    ranked.setdefault(speaker,{**candidate,'speaker':speaker})
+                fragment['candidates'] = list(ranked.values())
+                if invalidated and fragment.get('basis')=='contextual_speaker':
+                    fragment.update(kind='quotation',speaker=None)
+                    fragment.pop('basis')
+                    fragment.pop('delivery',None)
+                    remove_owned_span(fragment)
+        for owned in spans.values():
+            for span in owned:
+                if replacement:=redirected.get(span['speaker']):
+                    span['speaker'],label = replacement
+                    surface = turns.get(span.get('turn'),{}).get('surface_label',label)
+                    if identity_revision<32 or surface.casefold() not in pronouns:
+                        span['presentation_label'] = surface
+        for mention in mentions:
+            if replacement:=redirected.get(mention['entity']):
+                mention['entity'] = replacement[0]
+        if visits:
+            for fragment,role,observed,source in exchanges(visits,identity_reports):
+                if fragment['speaker']==role:
+                    continue
+                if fragment['speaker'] is not None:
+                    remove_owned_span(fragment,observed)
+                attribute(fragment,role,'cast_exchange',observed)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':source}
+    for observed in shared:
+        if not visible_event(observed):
+            continue
+        block = observed['block']
+        start,end = observed['start'],observed['end']
+        report_start,report_end = observed['report_start'],observed['report_end']
+        name_block = observed['name_block'] or block.id
+        members = {}
+        owned_names = []
+        for label,first,last in observed['names']:
+            identifier = bindings.get((label.casefold(),None))
+            identifier = redirected.get(identifier,(identifier,None))[0]
+            if identifier is None:
+                break
+            members[identifier] = {'speaker':identifier,'label':label}
+            owned_names.append({'block':name_block,'start':first,'end':last,'entity':identifier})
+        else:
+            if len(members)<2:
+                continue
+            part = {'block':block.id,'start':start,'end':end}
+            report = {'block':block.id,'start':report_start,'end':report_end}
+            turn = observed['turn'] or source_turn_id(document.source_sha256,[part])
+            fragment = turns.setdefault(turn,{
+                'id':turn,'scene':observed['scene'],'parts':[part],'speaker':None,
+                'kind':'reported_reply','quoted':False,'continued':False,'mixed_delimiters':False,
+            })
+            owned = spans.setdefault(block.id,[])
+            owned[:] = [entry for entry in owned if entry.get('turn')!=turn
+                        and turn not in entry.get('reported_turns',())]
+            primary = next(iter(members))
+            attribute(fragment,primary,'shared_reporting_clause')
+            delivery = recipes.get(observed['verb'])
+            shared_turn = {'id':turn,'members':list(members.values()),'edition_sha256':document.source_sha256,
+                           'simultaneous':observed['simultaneous'],
+                           'witness':{**report,'sha256':digest(block.source[report_start:report_end].encode())},
+                           'subjects':owned_names}
+            fragment.update(speakers=list(members),shared_dialogue=shared_turn,
+                            delivery=delivery,reporting_parts=[report])
+            owned[-1].update(shared_dialogue=shared_turn,delivery=delivery)
+            owned.append({'start':report_start,'end':report_end,'speaker':'narrator',
+                          'basis':'reporting_clause','reported_turns':[turn]})
+            mentions.extend(owned_names)
+    if identity_revision>=14:
+        blocks = {block.id:block for block in document.blocks}
+        for fragment,anchor,report in reported_continuations(
+            scenes,reports,blocks,antecedents,semicolon_continuations=identity_revision>=51,
+            gestural_continuations=identity_revision>=53,
+            native_order=block_order if identity_revision>=57 else None,
+            viewpoint_asides=identity_revision>=59,
+            resumed_asides=identity_revision>=66,
+            action_continuations=identity_revision>=78,
+        ):
+            attribute(fragment,anchor['speaker'],anchor['basis'],report)
+            if 'viewpoint' in anchor:
+                fragment['viewpoint'] = anchor['viewpoint']
+            if anchor['id'] in antecedents:
+                fragment['attribution_witness'] = {'kind':'exchange','parts':[
+                    *anchor['attribution_witness']['parts'],*(
+                        {**part,'visible_sha256':digest(visible_source(blocks[part['block']])[
+                            part['start']:part['end']].encode())} for part in fragment['parts'])]}
+    if identity_revision>=72:
+        for fragment,previous,anchor,aside in narrated_speaker_continuations(scenes,reports,bindings,blocks):
+            attribute(fragment,previous['speaker'],'narrated_speaker_continuation')
+            parts = [*anchor['parts'],*previous['parts'],*fragment['parts']]
+            if report:=reports.get(anchor['id']):
+                parts.extend(report['reporting_parts'])
+            unique = {(part['block'],part['start'],part['end']):part for part in parts}
+            witnesses = []
+            for (block,start,end),part in unique.items():
+                visible = visible_source(blocks[block])[start:end]
+                witnesses.append({**part,'visible_sha256':digest(visible.encode())})
+            witnesses.append({**aside,'visible_sha256':aside['sha256']})
+            fragment['attribution_witness'] = {'kind':'exchange','parts':witnesses}
+    if identity_revision>=15:
+        separate_reporting_manner(turns,roles,spans,mentions,bindings,blocks,
+                                  set(initial_roles)|replaced_roles,document.source_sha256,
+                                  household_roles=identity_revision>=49,known_forms=identity_revision>=51)
+    if identity_revision>=75:
+        from .dialogue_exchange import echoed_neuter_exchanges
+
+        basis = 'verified_cast_report' if identity_revision>=76 else 'cast_exchange'
+        for exchange,evidence in echoed_neuter_exchanges(scenes,reports,block_order):
+            for quote,owner in exchange:
+                fragment = quote['fragment']
+                report = reports.get(fragment['id'])
+                if fragment['speaker'] is not None:
+                    remove_owned_span(fragment,report)
+                attribute(fragment,owner,basis,report)
+                fragment.pop('candidates',None)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':evidence}
+    narrated_action_groups = {}
+    if identity_revision>=67:
+        from .dialogue_actions import observe
+
+        for fragment,parts in observe(scenes,block_order):
+            fragment.setdefault('narrated_actions',[]).extend(parts)
+            narrated_action_groups.setdefault(fragment['id'],[]).append(parts)
+    if replaced_roles:
+        used_roles = {fragment['speaker'] for fragment in turns.values()}
+        for role in replaced_roles-used_roles-initial_roles.keys():
+            roles.pop(role)
+    for turn,observed in reports.items():
+        if turns[turn]['speaker'] is None:
+            fragment = turns[turn]
+            fragment.update(delivery=recipes.get(observed['verb']),
+                            reporting_parts=observed['reporting_parts'])
+            if observed['actor'].casefold()=='i':
+                fragment['first_person_report'] = True
+            alternatives = ambiguous_names.get(observed['actor'].casefold())
+            if alternatives and not fragment.get('ambiguous_name'):
+                fragment['ambiguous_name'] = alternatives
+            unresolved.extend({**part,'reason':'unresolved_reporting_mention','mention':observed['actor']}
+                              for part in observed['parts'])
+    if identity_revision>=28:
+        known_forms = {normalize_name(form) for role in roles.values()
+                       for form in (role['label'],*role.get('aliases',()))}
+        candidate_names = {}
+        candidate_sources = []
+        for _,text,context,locations in scenes:
+            for label,source in printed_self_names(text,context,locations):
+                if normalize_name(label) not in known_forms:
+                    name = (label.casefold(),None)
+                    candidate_names.setdefault(name,label)
+                    candidate_sources.append((name,source))
+        # These names broaden local model choices after source ownership is settled.
+        # They cannot shadow an established full name or short reporting form.
+        offered,_ = bind_names(candidate_names,roles,document.source_sha256)
+        for name,source in candidate_sources:
+            if role:=offered.get(name):
+                roles[role]['discovery'] = 'printed_name_candidate'
+                mentions.append({**source,'entity':role})
+    for viewpoint in viewpoint_roles.values():
+        mentions.extend({**row['source'],'entity':viewpoint['speaker']}
+                        for row in viewpoint['evidence'])
+        mentions.extend({**alias['source'],'entity':viewpoint['speaker']}
+                        for row in viewpoint['evidence'] for alias in row.get('aliases',[]))
+    mentions = list({(row['block'],row['start'],row['end'],row['entity']):row for row in mentions}.values())
+    # A reporting mention between two quotation fragments can own one logical
+    # turn. Keep that relationship separate from the narrator's intervening
+    # words and from each immutable quotation occurrence.
+    grouped = {}
+    for fragment in turns.values():
+        fragment['turn'] = None
+        if fragment['speaker'] is None:
+            continue
+        mention = fragment.get('mention')
+        anchor = ((fragment['scene'],mention['block'],mention['start'],mention['end'],fragment['speaker'])
+                  if mention and 'spoken_form' not in fragment else (fragment['id'],))
+        grouped.setdefault(anchor,[]).append(fragment)
+    dialogue_turns = []
+    for fragments in grouped.values():
+        parts = [part for fragment in fragments for part in fragment['parts']]
+        identifier = source_turn_id(document.source_sha256,parts)
+        for fragment in fragments:
+            fragment['turn'] = identifier
+        dialogue_turns.append({'id':identifier,'speaker':fragments[0]['speaker'],'scene':fragments[0]['scene'],
+                               'fragments':[fragment['id'] for fragment in fragments],'parts':parts,
+                               **({'speakers':fragments[0]['speakers']} if 'speakers' in fragments[0] else {})})
+    for owned in spans.values():
+        for span in owned:
+            if 'turn' in span:
+                span['fragment'] = span['turn']
+                span['turn'] = turns[span['fragment']]['turn']
+            if 'reported_turns' in span:
+                span['reported_turns'] = list(dict.fromkeys(turns[item]['turn'] for item in span['reported_turns']))
+    return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved,
+            **({'narrated_action_groups':narrated_action_groups} if narrated_action_groups else {}),
+            'viewpoints':viewpoint_roles,
+            'identity_questions':identity_questions,'identity_links':approved,
+            'frames_by_scene':frames_by_scene,'narrated_subjects':narrated_subjects,
+            'block_scenes':block_scenes,
+            'identity_revision':identity_revision,
+            'context_revision':policy()['revision'],
+            'quotation_fragments':list(turns.values()),'dialogue_turns':dialogue_turns}

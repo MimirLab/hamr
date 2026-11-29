@@ -18,6 +18,12 @@ def job(tmp_path):
 def test_snapshot_path_replacement(job):
     s,j,source=job; source.write_text('Replaced source at same path'); assert Path(j['snapshot']).read_text().startswith('# First')
 
+def test_equivalent_state_path_reuses_existing_job_and_pinned_asset_root(job):
+    original, saved, _ = job
+    reopened = Store(original.root/'runtime'/'..')
+    assert reopened.root == original.root
+    assert reopened.get(saved['id']) == saved
+
 def test_publish_and_idempotent_resume(job):
     s,j,_=job; a=render(s,j['id']); assert a['status']=='ready'; b=render(s,j['id']); assert b['output']==a['output']; assert b['metrics']['clips_rendered']==0
     companion=json.loads((Path(a['output'])/'companion.json').read_text()); assert companion['chapters'][1]['start_sample']>companion['chapters'][0]['start_sample']
@@ -27,8 +33,13 @@ def test_cpu_only_resume_refuses_missing_take_before_engine(job,monkeypatch):
     s,j,_=job;k=clip_key(j['plan']['utterances'][0],j);s.safe_remove(s.root/'clips'/k)
     def forbidden(*args):raise AssertionError('CPU-only path must never initialize the speech backend')
     monkeypatch.setattr(module,'Engine',forbidden)
-    with pytest.raises(Error,match='CPU-only resume'):render(s,j['id'],allow_synthesis=False)
-    assert s.get(j['id'])['error']['code']=='synthesis_required'
+    with pytest.raises(Error,match='skipped speech synthesis'):
+        render(s,j['id'],allow_synthesis=False)
+    error = s.get(j['id'])['error']
+    assert error['code']=='synthesis_required'
+    from audiobook.installation import command
+    assert command(s.root,'resume',j['id']) in error['action']
+    assert 'saved speech profile' in error['action']
 
 def test_cpu_only_resume_assembles_cached_speech_without_engine(job,monkeypatch):
     import audiobook.jobs as module
@@ -64,6 +75,10 @@ def test_render_budget_closes_engine_and_resumes_without_repeating_completed_tak
     monkeypatch.setattr(module,'Engine',Fake)
     first=render(s,j['id'],max_new_takes=1)
     assert first['status']=='paused' and first['error']['code']=='render_batch_complete'
+    import shlex
+    recovery=shlex.split(first['error']['action'])
+    assert '--home' in recovery and recovery[recovery.index('--home')+1]==str(s.root)
+    assert recovery[-4:]==['resume',j['id'],'--max-new-takes','1']
     assert first['progress']['unique_takes_rendered_this_run']==1
     assert events[0]=='enter' and events[-1]=='exit'
     kept={k:valid_clip(s,k)['sha256'] for k in s.get(j['id'])['clips'].values()}
@@ -96,8 +111,18 @@ def test_no_clobber_directory_race(tmp_path):
     assert a.exists() and b.exists()
 
 def test_repair_reuses_unaffected_clip(job):
-    s,j,_=job; render(s,j['id']); old=[clip_key(u,j) for u in j['plan']['utterances']]; repair(s,j['id'],alias='0.08=zero point zero eight'); new=s.get(j['id']); newkeys=[clip_key(u,new) for u in new['plan']['utterances']]
+    s,j,_=job; render(s,j['id']); old=[clip_key(u,j) for u in j['plan']['utterances']]
+    repaired = repair(s,j['id'],alias='0.08=zero point zero eight')
+    new=s.get(j['id']); newkeys=[clip_key(u,new) for u in new['plan']['utterances']]
     assert old[0]!=newkeys[0] and old[-1]==newkeys[-1] and valid_clip(s,newkeys[-1])
+    assert new['clips']=={} and valid_clip(s,old[0]) and not valid_clip(s,newkeys[0])
+    assert repaired['verified_clips']==1 and repaired['total_unique_takes']==2
+    command = [sys.executable,'-m','hamr','--home',str(s.root),'status',j['id']]
+    plain = subprocess.check_output(command,text=True)
+    assert 'Saved audio matches 1 of 2 takes in the current plan.' in plain
+    status = json.loads(subprocess.check_output(command+['--json'],text=True))
+    assert (status['verified_clips'],status['total_unique_takes'])==(1,2)
+    assert s.get(j['id'])==new
 
 
 def test_abbreviation_upgrade_changes_only_affected_keys_and_invalidates_qa(job):
@@ -114,7 +139,7 @@ def test_abbreviation_upgrade_changes_only_affected_keys_and_invalidates_qa(job)
         k=clip_key(u,j);_,receipt=validate_pcm(data);receipt['key']=k
         atomic(s.root/'clips'/k/'audio.pcm',data);writejson(s.root/'clips'/k/'receipt.json',receipt)
     oldkeys=[clip_key(u,j) for u in j['plan']['utterances']];s.save(j)
-    repair(s,j['id'],upgrade_rules=True)
+    repaired = repair(s,j['id'],upgrade_rules=True)
     new=s.get(j['id']);newkeys=[clip_key(u,new) for u in new['plan']['utterances']]
     assert new['plan']['rule_revision']==RULES
     assert oldkeys[0]!=newkeys[0] and oldkeys[-1]==newkeys[-1]
@@ -122,6 +147,7 @@ def test_abbreviation_upgrade_changes_only_affected_keys_and_invalidates_qa(job)
     assert new['document']==j['document'] and new['voice']==j['voice']
     assert new['audio_gate'] and new['audio_gate_approved_plan'] is None
     assert new['audio_gate_approved_takes'] is None and new['audio_review']==[]
+    assert repaired['verified_clips']==1 and repaired['total_unique_takes']==2
 
 def test_cleanup_protects_symlink_and_pins(job,tmp_path):
     s,j,_=job; outside=tmp_path/'sentinel'; outside.mkdir(); (outside/'keep').write_text('keep'); (s.root/'clips'/'symlink').symlink_to(outside,target_is_directory=True)
@@ -216,6 +242,24 @@ def test_explicit_reimport_preserves_saved_verified_edit(job):
     s,j,_=job; b=j['document']['blocks'][1]
     repair(s,j['id'],block_id=b['id'],text='Keep the verified zero point zero eight milligrams.'); repair(s,j['id'],reimport=True)
     saved=s.get(j['id']); assert any(x['source']=='Keep the verified zero point zero eight milligrams.' for x in saved['document']['blocks']); assert saved['voice']==j['voice']
+
+
+def test_retake_keeps_the_saved_plan_even_when_its_context_reader_changed(job):
+    from copy import deepcopy
+    from audiobook.core import key
+
+    store,original,_ = job
+    original['plan']['policy']['context_implementation'] = 'previous-context-reader'
+    original['plan']['plan_sha256'] = key({k:v for k,v in original['plan'].items() if k!='plan_sha256'})
+    store.save(original)
+    selected = original['plan']['utterances'][0]
+    repair(store,original['id'],retake=selected['id'],expect_revision=original['revision'])
+    revised = store.get(original['id'])
+    expected = deepcopy(original['plan'])
+    expected['utterances'][0]['seed'] = selected.get('seed',42)+1
+    expected['plan_sha256'] = key({k:v for k,v in expected.items() if k!='plan_sha256'})
+    assert revised['plan']==expected and revised['document']==original['document']
+    assert revised['backend']==original['backend'] and revised['voice']==original['voice']
 
 
 def test_reimport_rebases_retaken_source_and_cleanup_keeps_the_new_audio_pin(job,monkeypatch):

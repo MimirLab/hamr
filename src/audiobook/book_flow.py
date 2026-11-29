@@ -39,9 +39,11 @@ def finish_book(store, jid, *, output=None, announce=False):
             return result
     if job['status'] == 'cancelled':
         raise Error('cancelled', 'This job was cancelled.', 'Repair the job or create a new one.')
-    if job.get('intake',{}).get('state')=='pending':
+    if jobs.needs_preparation(job):
+        if announce and job.get('cast_dossier_refresh'):
+            print(f'{jid}: refreshing character evidence after a speaker edit',file=sys.stderr,flush=True)
         result = jobs.finish_intake(store,jid)
-        if result['status']=='needs_review':
+        if result['status']!='queued':
             return result
         job = store.get(jid)
     if not job.get('voice'):
@@ -73,6 +75,9 @@ def finish_book(store, jid, *, output=None, announce=False):
         raise Error('output_unavailable',f'Output directory does not exist: {job["output_parent"]}',
                     f'Create it and run hamr resume {jid}, or choose a directory with --output.')
     if announce:
+        if fallback:=(job['plan'].get('full_cast') or {}).get('analysis_fallback'):
+            print(f'{jid}: continuing with code-based speaker attribution. {fallback["message"]}',
+                  file=sys.stderr,flush=True)
         print(f'{jid}: rendering and checking speech. If interrupted, run:\n{command(store.root, "resume", jid)}',
               file=sys.stderr, flush=True)
         print(f'Planned audiobook: {jobs.final_path(job) / "book.m4b"}', file=sys.stderr, flush=True)
