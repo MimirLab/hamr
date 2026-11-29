@@ -1,7 +1,10 @@
 """Read back audiobook presentation and metadata independently of encode exit."""
 import io
 import json
+import subprocess
+import tempfile
 import zipfile
+from fractions import Fraction
 from pathlib import Path
 from mutagen.mp4 import MP4,MP4Cover,MP4FreeForm
 from PIL import Image
@@ -106,29 +109,45 @@ def verify_container(path,chapters,samples):
     return probe
 
 
-def verify_audio_decode(path, expected_samples):
-    """Check the decoded sample clock independently of MP4 chapter duration."""
+def verify_audio_decode(path, expected_samples, *, probe=None):
+    """Check the audio track clock and count the PCM actually emitted by the decoder."""
+    if probe is None:
+        result=run(['ffprobe','-v','error','-select_streams','a:0','-show_streams','-of','json',path])
+        probe=json.loads(result.stdout)
     try:
-        result=run(['ffmpeg','-v','error','-xerror','-nostdin','-i',path,'-map','0:a:0',
-                    '-af','asetpts=N/SR/TB','-stats_period','60','-progress','pipe:1','-f','null','-'])
-    except Error as exc:
-        if exc.code!='subprocess_failed': raise
-        raise Error('audio_decode_failed','The finished M4B failed a full audio decode.') from exc
-    progress=dict(line.split('=',1) for line in result.stdout.decode(errors='replace').splitlines()
-                  if '=' in line)
+        stream, = (row for row in probe['streams'] if row['codec_type']=='audio')
+        clock=Fraction(stream['time_base'])*RATE
+        first=int(stream['start_pts'])*clock
+        samples=round(int(stream['duration_ts'])*clock)
+    except (KeyError,TypeError,ValueError,ZeroDivisionError) as exc:
+        raise Error('audio_decode_length','The finished audio track has no verifiable sample clock.') from exc
+    tolerance=RATE//1000  # A movie edit list can round to a 1 ms tick.
+    if samples<=0 or abs(first)>tolerance or abs(samples-expected_samples)>tolerance:
+        raise Error('audio_decode_length',f'The finished audio track declares {samples:,} samples. '
+                    f'The checked narration and pauses require {expected_samples:,} samples.')
+
+    command=['ffmpeg','-v','error','-xerror','-nostdin','-i',str(path),'-map','0:a:0',
+             '-c:a','pcm_s16le','-f','s16le','pipe:1']
     try:
-        if progress.get('progress')!='end':
-            raise ValueError
-        microseconds=int(progress['out_time_us'])
-        if microseconds<=0:
-            raise ValueError
-    except (KeyError,ValueError) as exc:
-        raise Error('audio_decode_failed','FFmpeg did not report the length of the finished audio.') from exc
-    decoded_samples=(microseconds*RATE+500_000)//1_000_000
-    # A movie edit-list tick can round by 1 ms. Some AAC decoders also
-    # emit the final frame's padding (up to 1023 samples).
+        with tempfile.TemporaryFile() as log, subprocess.Popen(command,stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,stderr=log) as decoder:
+            total=0
+            try:
+                while pcm:=decoder.stdout.read(256*1024):
+                    total+=len(pcm)
+                if decoder.wait() or total<=0 or total%2:
+                    raise Error('audio_decode_failed','The finished M4B failed a full audio decode.')
+            finally:
+                if decoder.poll() is None:
+                    decoder.kill()
+                    decoder.wait()
+    except FileNotFoundError as exc:
+        raise Error('missing_dependency','Missing executable: ffmpeg','Install ffmpeg, then run hamr doctor.') from exc
+    decoded_samples=total//2
     difference=decoded_samples-expected_samples
-    if difference < -RATE//1000 or difference > 1023+RATE//1000:
+    # Older decoders can return the final AAC-LC frame's full 1,024 samples.
+    if difference < -tolerance or difference > 1023+tolerance:
         raise Error('audio_decode_length',f'The finished audio decoded to {decoded_samples:,} samples. '
                     f'The checked narration and pauses require {expected_samples:,} samples.')
-    return {'samples':decoded_samples,'difference_from_timeline':difference}
+    return {'samples':decoded_samples,'difference_from_timeline':difference,'track_samples':samples,
+            'track_difference_from_timeline':samples-expected_samples}

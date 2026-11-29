@@ -223,7 +223,9 @@ def test_grouped_speech_publishes_once_and_retakes_only_one_actor(tmp_path,monke
     last=timestamp(max(row['end_sample'] for row in tracks))
     assert f'{first} --> {last}\n“Get down!”' in captions
     assert captions.count('“Get down!”')==1
-    assert verify_audio_decode(folder/'book.m4b',companion['samples'])['difference_from_timeline']==0
+    decoded = verify_audio_decode(folder/'book.m4b',companion['samples'])
+    assert abs(decoded['track_difference_from_timeline'])<=24
+    assert decoded['samples'] in {decoded['track_samples'],(decoded['track_samples']+1023)//1024*1024}
     before=store.get(job['id'])['clips']
     jobs.repair(store,job['id'],retake=secondary['id'])
     assert jobs.render(store,job['id'])['status']=='ready'

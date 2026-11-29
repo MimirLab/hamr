@@ -80,6 +80,23 @@ def test_stereo_phase_can_be_recovered_by_channel_selection(tmp_path):
     assert receipt['channel'] == 2
 
 
+def test_wash_off_keeps_an_already_compatible_reference_byte_for_byte(tmp_path):
+    store = Store(tmp_path/'state')
+    source = tmp_path/'reviewed.wav'
+    _, speech = samples()
+    write_wav(source,speech)
+    ready = save_voice(store,'reviewed',source,'A verified reference.',wash='off')
+    assert Path(ready['reference']).read_bytes()==source.read_bytes()
+    receipt = loadjson(Path(ready['preparation_receipt']))
+    assert receipt['source_sha256']==receipt['reference_sha256']==filehash(source)
+
+    stereo = tmp_path/'stereo.wav'
+    write_wav(stereo,np.column_stack((speech,speech)),channels=2)
+    converted = save_voice(store,'stereo',stereo,'A verified reference.',wash='off')
+    with wave.open(converted['reference']) as reference:
+        assert reference.getnchannels()==1 and reference.getframerate()==RATE
+
+
 def test_auto_candidate_changes_only_when_local_checks_pass(tmp_path, monkeypatch):
     store = Store(tmp_path/'state')
     hum, speech = samples()

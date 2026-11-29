@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import wave
 
@@ -202,13 +203,22 @@ def prepare(store, source, target, transcript, source_sha, requested, channel=No
     info = properties(source)
     if channel is not None and not 1 <= channel <= info['channels']:
         raise Error('reference_channel', f'The reference has {info["channels"]} audio channels.')
-    convert(source, target, channel=channel)
+    canonicalization = CANONICALIZATION
+    if (requested=='off' and channel is None and source.suffix.lower()=='.wav'
+            and (info['codec'],info['channels'],info['sample_rate'])==('pcm_s16le',1,RATE)):
+        with wave.open(str(source),'rb') as header:
+            if not 2*RATE<=header.getnframes()<=30*RATE:
+                raise Error('reference_duration','Reference must be 2–30 seconds of clean speech.')
+        shutil.copyfile(source,target)
+        canonicalization = 'preserved-pcm16-24khz-wav'
+    else:
+        convert(source, target, channel=channel)
     original = read_pcm(target)
     summary = diagnostics(original)
     receipt = {'schema_version': 1, 'status': 'baseline', 'reason': 'Washing disabled.',
                'requested': requested, 'source_sha256': source_sha, 'media': info, 'channel': channel,
                'span_seconds': [0, len(original)/RATE], 'transcript_sha256': digest(transcript.encode()),
-               'baseline_sha256': filehash(target), 'diagnostics': summary, 'canonicalization': CANONICALIZATION}
+               'baseline_sha256': filehash(target), 'diagnostics': summary, 'canonicalization': canonicalization}
     if requested == 'off':
         return receipt
     hum = electrical_hum(original)
