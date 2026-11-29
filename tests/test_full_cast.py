@@ -1899,6 +1899,19 @@ def test_monologue_keeps_its_actor_across_a_printed_gesture(case,resolved):
             assert unit['cast']['speaker']=='narrator'
         if 'I have lost my way.' in unit['text']:
             assert unit['cast']['speaker']==role
+    from audiobook.cast_evidence import scan
+    from audiobook.full_cast import Analysis
+
+    index,_ = scan(Analysis(doc,{}), verify_ownership=True)
+    story_windows = [(window,priority) for window,priority in index[role].values()
+                     if 'I have lost my way.' in window['source']['text']]
+    (window,priority), = story_windows
+    assert priority==3
+    assert any(mark['speaker']==role and mark['basis']=='narrated_monologue_continuation'
+               and 'I have lost my way.' in window['source']['text'][mark['start']:mark['end']]
+               for mark in window['speech'])
+    assert not any(gesture in window['source']['text'][mark['start']:mark['end']]
+                   for mark in window['speech'] if mark['speaker']==role)
 
 
 @pytest.mark.parametrize(('extra','ending','link_expected'), [

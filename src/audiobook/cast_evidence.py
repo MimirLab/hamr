@@ -34,7 +34,7 @@ AGE_STATED = re.compile(
     r"|(?=\s*(?:[,.;!?]|$|\b(?:stood|sat|waited|smiled)\b)))",re.I)
 DIRECT = {'explicit_reporting_clause', 'direct_attribution', 'first_person_viewpoint', 'self_introduction', 'manual',
           'authored', 'tei_speech', 'epub_speech', 'docx_speech', 'html_speech','shared_reporting_clause',
-          'verified_cast_report'}
+          'verified_cast_report', 'narrated_monologue_continuation'}
 QUESTIONS = {
     'formation': (
         ('embodiment', 'social_formation'),

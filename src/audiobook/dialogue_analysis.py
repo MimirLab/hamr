@@ -1324,8 +1324,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         continue
                     approved.append(link)
                 for fragment in (first,last):
-                    if fragment['speaker'] is None:
-                        attribute(fragment,owner,'narrated_monologue_continuation')
+                    if fragment['speaker'] is not None:
+                        if fragment.get('basis')!='contextual_speaker':
+                            continue
+                        remove_owned_span(fragment)
+                    attribute(fragment,owner,'narrated_monologue_continuation')
                     fragment['attribution_witness'] = {'kind':'exchange','parts':[
                         {**{key:value for key,value in part.items() if key!='sha256'},
                          'visible_sha256':part['sha256']} for part in evidence]}
