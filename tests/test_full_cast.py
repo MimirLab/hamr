@@ -1901,6 +1901,54 @@ def test_echoed_neuter_exchange_keeps_both_reported_replies(case):
                    for window,priority in packets[quote['speaker']].values())
 
 
+@pytest.mark.parametrize('case',['confirmed','missing_departure','different_speaker','different_question',
+                                'new_scene','authored_owner','unattached_continuation'])
+def test_injury_reply_uses_the_narrated_speaker_across_pronouns(case):
+    rows = [
+        '“Wait here,” said the lantern, “I can still catch up.”',
+        'Ada looked back.',
+        'The lantern caught its breath and drew back.',
+        '“I feel better,” it said, gasping slightly. “I can catch up.”',
+        '“Are you hurt?” said Ada.',
+        '“My hand, thanks,” said she, “but you were right to stop.”',
+        'It rubbed dust off its hand and left the room.',
+    ]
+    if case=='missing_departure':
+        rows[-1] = 'They went downstairs.'
+    elif case=='different_speaker':
+        rows[5] = rows[5].replace('said she','said Meg')
+    elif case=='different_question':
+        rows[4] = rows[4].replace('Are you hurt?','Who took it?')
+    elif case=='new_scene':
+        rows.insert(4,'* * *')
+    elif case=='unattached_continuation':
+        rows[5:6] = ['“My hand, thanks,” said she.', '“But you were right to stop.”']
+    doc = Document('Story','text','edition',[
+        Block(str(i),line,{'speech_owner':{'speaker':'ada'}} if case=='authored_owner' and i==5 else {})
+        for i,line in enumerate(rows)])
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-143')
+    new = plan(doc,{'full_cast':True})
+    previous,current = (p['full_cast']['quotation_fragments'] for p in (old,new))
+    assert [q['parts'] for q in previous]==[q['parts'] for q in current]
+    assert [d['source'] for d in old['decisions']]==[d['source'] for d in new['decisions']]
+    def spoken_words(p):
+        return re.findall(r"[\w]+(?:[’'][\w]+)?",' '.join(unit['text'] for unit in p['utterances']))
+
+    assert spoken_words(old)==spoken_words(new)
+    verified = [quote for quote in current if quote.get('basis')=='verified_cast_report']
+    if case!='confirmed':
+        assert not verified
+        return
+    assert len(verified)==4
+    actor, = (row['id'] for row in new['full_cast']['roles'] if row['label']=='the lantern')
+    assert {quote['speaker'] for quote in verified}=={actor}
+    for quote in verified:
+        for part in quote['attribution_witness']['parts']:
+            assert part['visible_sha256']==digest(rows[int(part['block'])][part['start']:part['end']].encode())
+    assert any(u['cast']['speaker']=='narrator' and 'said she,' in u['text'] for u in new['utterances'])
+    assert any(u['cast']['label']=='Ada' and 'Are you hurt?' in u['text'] for u in new['utterances'])
+
+
 @pytest.mark.parametrize('case',['confirmed','one_gloss','in_dialogue','distinct','another','either','explicit'])
 def test_narrated_gloss_merges_only_the_two_reports_in_its_scene(case):
     story = ['The children had found a Psammead, or Sand-fairy.',
