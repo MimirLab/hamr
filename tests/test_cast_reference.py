@@ -145,28 +145,42 @@ def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeyp
     assert record['reference_request']=={'status':'unavailable'}
 
 
-def test_actor_reference_rejects_a_different_transport_direction(tmp_path,monkeypatch):
+@pytest.mark.parametrize('issue',['changed_direction','missing_direction','missing_receipt','changed_digest'])
+def test_actor_reference_requires_a_matching_transport_receipt(tmp_path,monkeypatch,issue):
     from audiobook.core import Error
 
     store,job,_=prepared(tmp_path)
     _,factory=fake_transport(monkeypatch)
 
-    class DifferentDirection(factory):
+    class UnverifiedRequest(factory):
         def speech(self,*args,**kwargs):
             data,receipt=super().speech(*args,**kwargs)
             request=receipt['request']
-            request['fields']['instruction']='A different reference direction.'
-            receipt['request_sha256']=key(request)
+            if issue=='missing_receipt':
+                return data,{'actual_device':'test'}
+            if issue=='changed_digest':
+                receipt['request_sha256']='invalid'
+            else:
+                if issue=='missing_direction':
+                    del request['fields']['instruction']
+                else:
+                    request['fields']['instruction']='A different reference direction.'
+                receipt['request_sha256']=key(request)
             return data,receipt
 
     with pytest.raises(Error) as caught:
-        cast_reference.prepare(store,job,'python','asr',None,DifferentDirection)
+        cast_reference.prepare(store,job,'python','asr',None,UnverifiedRequest)
     assert caught.value.code=='cast_reference_request'
     directory = store.path(job)/'actor-references'
     assert not list(directory.glob('*/*.wav'))
     report, = directory.glob('*/*-request-mismatch.json')
     evidence = json.loads(report.read_text())
-    assert evidence['expected']['instruction']!=evidence['actual']['fields']['instruction']
+    if issue=='missing_receipt':
+        assert evidence['actual'] is None
+    elif issue=='changed_digest':
+        assert evidence['request_sha256']!=key(evidence['actual'])
+    else:
+        assert evidence['expected']['instruction']!=evidence['actual']['fields'].get('instruction')
 
 
 @pytest.mark.parametrize('complete',[True,False])

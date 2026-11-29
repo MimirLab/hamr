@@ -245,16 +245,18 @@ def reference_observations(store, python, model, second_model, takes):
 
 
 def require_request(directory, trace, seed, expected, reference_sha256=None):
-    if not (request:=trace.get('request')):
+    request = trace.get('request')
+    request_sha256 = trace.get('request_sha256')
+    fields = request.get('fields') if isinstance(request,dict) else None
+    if (isinstance(fields,dict) and request_sha256==key(request)
+            and request.get('reference_audio_sha256')==reference_sha256
+            and all(fields.get(field)==value for field,value in expected.items())):
         return
-    fields = request.get('fields',{})
-    if (request.get('reference_audio_sha256')!=reference_sha256
-            or any(fields.get(field)!=value for field,value in expected.items())):
-        report = directory/f'{seed}-request-mismatch.json'
-        writejson(report,{'expected':expected,'expected_reference_sha256':reference_sha256,
-                         'actual':request,'request_sha256':trace.get('request_sha256')})
-        raise Error('cast_reference_request','Breeze sent a different request during actor preparation.',
-                    f'Inspect {report}, then resume.')
+    report = directory/f'{seed}-request-mismatch.json'
+    writejson(report,{'expected':expected,'expected_reference_sha256':reference_sha256,
+                      'actual':request,'request_sha256':request_sha256})
+    raise Error('cast_reference_request','The Breeze receipt did not confirm the request used during actor preparation.',
+                f'Inspect {report}, then resume.')
 
 
 def verified_transcript(evidence):
