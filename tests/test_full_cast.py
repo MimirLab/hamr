@@ -1842,7 +1842,7 @@ def test_narrated_personal_sign_binds_existing_names_and_resumes_owned_speech(ge
         assert continuation['cast']['speaker']=='narrator'
 
 
-@pytest.mark.parametrize('case',['confirmed','one_gloss','in_dialogue','distinct','another','explicit'])
+@pytest.mark.parametrize('case',['confirmed','one_gloss','in_dialogue','distinct','another','either','explicit'])
 def test_narrated_gloss_merges_only_the_two_reports_in_its_scene(case):
     story = ['The children had found a Psammead, or Sand-fairy.',
              '“I can help,” said the Psammead.',
@@ -1858,6 +1858,9 @@ def test_narrated_gloss_merges_only_the_two_reports_in_its_scene(case):
         story[8] = 'They remembered their visit to the gravel-pit.'
     if case=='in_dialogue':
         story[8] = '“Do you remember the Psammead, or Sand-fairy, from the gravel-pit?”'
+    if case=='either':
+        story[0] = 'They wondered whether to call the Psammead, or Sand-fairy.'
+        story[8] = 'They were unsure whether they wanted the Psammead, or Sand-fairy.'
     if case=='distinct':
         story.insert(4,'The Psammead turned to the Sand-fairy.')
     if case=='another':

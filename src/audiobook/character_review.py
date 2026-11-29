@@ -69,6 +69,10 @@ PERSONAL_SIGN = re.compile(
 DESCRIPTOR_GLOSS = re.compile(
     rf"(?<![\w'’-])(?i:the|an?)\s+(?P<name>{PERSON_TOKEN}),\s+or\s+"
     rf"(?P<description>{PERSON_TOKEN})(?![\w'’-])")
+GLOSS_UNCERTAINTY = re.compile(
+    r"\b(?:whether|either|whichever|perhaps|maybe|possibly|unsure|uncertain|"
+    r"wonder(?:ed|ing|s)?|guess(?:ed|ing|es)?|might|could be|not sure|rather than)\b",re.I)
+GLOSS_SENTENCE_BREAK = re.compile(r'[.!?;]+')
 
 
 def question(kind, pair, evidence, passages, **details):
@@ -113,6 +117,11 @@ def narrated_descriptor_glosses(scenes, reports, bindings):
         offsets = [start for _,start,_ in locations]
         for match in DESCRIPTOR_GLOSS.finditer(prose):
             if (part:=witness(locations,offsets,text,*match.span())) is None:
+                continue
+            _,start,end = locations[bisect_right(offsets,match.start())-1]
+            before = GLOSS_SENTENCE_BREAK.split(prose[start:match.start()])[-1]
+            after = GLOSS_SENTENCE_BREAK.split(prose[match.end():end],maxsplit=1)[0]
+            if GLOSS_UNCERTAINTY.search(before+' '+after):
                 continue
             names = tuple('the '+match[field].casefold() for field in ('name','description'))
             if names[0]!=names[1]:
