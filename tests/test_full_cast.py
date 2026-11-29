@@ -1842,6 +1842,65 @@ def test_narrated_personal_sign_binds_existing_names_and_resumes_owned_speech(ge
         assert continuation['cast']['speaker']=='narrator'
 
 
+@pytest.mark.parametrize(('case','resolved'), [
+    ('described',True), ('named',True), ('different_pause',False), ('different_gesture',False),
+    ('written_pause',False), ('shared_surname',False), ('explicit_choice',False),
+    ('pdf_wrap',True), ('pdf_columns',False),
+])
+def test_monologue_keeps_its_actor_across_a_printed_gesture(case,resolved):
+    label = 'Finch' if case=='named' else 'the taciturn Finch'
+    gesture = 'she waved her hand' if case=='different_gesture' else 'he waved his hand'
+    beat = 'Holt stopped to sip his tea.' if case=='different_pause' else 'Finch stopped to sip his tea.'
+    if case=='written_pause':
+        beat = '“'+beat+'”'
+    story = (f'“Listen,” interrupted {label}; “once I had a visitor”\ufeff—{gesture}\ufeff'
+             '—“and I asked him why he had come. He said, ‘I have lost my way.’”')
+    lines = [story,beat,'“That was the beginning,” he said simply.',
+             '* * *','“I already told you,” said Finch.']
+    if case=='shared_surname':
+        lines.append('“Let me explain,” said Clara Finch.')
+    locators = [{} for line in lines]
+    opening_blocks = {'0'}
+    if case.startswith('pdf_'):
+        stop = story.index(' visitor')
+        lines[:1] = [story[:stop],story[stop+1:]]
+        first_x = 52 if case=='pdf_wrap' else 266
+        locators[:1] = [{'format':'pdf','page':1,'line':0,'rect':[52,612,200,624]},
+                        {'format':'pdf','page':1,'line':1,'rect':[first_x,596,512,608]}]
+        opening_blocks.add('1')
+    doc = Document('The visitor','text','edition',
+                   [Block(str(i),text,locators[i]) for i,text in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-134')
+    old = before['full_cast']
+    original = [quote['speaker'] for quote in old['quotation_fragments']
+                if quote['parts'][0]['block'] in opening_blocks]
+    options = {'roles':{original[0]:{'label':label,'voice':'narrator'}}} if case=='explicit_choice' else {}
+    after = plan(doc,{'full_cast':options})
+    cast = after['full_cast']
+    assert [quote['parts'] for quote in old['quotation_fragments']]==[
+        quote['parts'] for quote in cast['quotation_fragments']]
+    assert ''.join(''.join(unit['text'].split()) for unit in before['utterances'])==''.join(
+        ''.join(unit['text'].split()) for unit in after['utterances'])
+    opening,middle,end = [quote for quote in cast['quotation_fragments']
+                          if quote['parts'][0]['block'] in opening_blocks]
+    matches = [link for link in cast.get('identity_links',[]) if link.get('basis')=='narrated_monologue_epithet']
+    if not resolved:
+        assert not matches
+        assert [quote['speaker'] for quote in (opening,middle,end)]==original
+        return
+    role, = [row['id'] for row in cast['roles'] if row['label']=='Finch']
+    assert opening['speaker']==middle['speaker']==end['speaker']==role
+    assert len(matches)==int(case!='named')
+    for quote in (middle,end):
+        for part in quote['attribution_witness']['parts']:
+            assert part['visible_sha256']==digest(lines[int(part['block'])][part['start']:part['end']].encode())
+    for unit in after['utterances']:
+        if gesture in unit['text'] or f'interrupted {label}' in unit['text']:
+            assert unit['cast']['speaker']=='narrator'
+        if 'I have lost my way.' in unit['text']:
+            assert unit['cast']['speaker']==role
+
+
 @pytest.mark.parametrize(('extra','ending','link_expected'), [
     ('','I watched her until the white feather in her turban was out of sight.',True),
     ('','I kept my eyes on the white feather in another woman’s turban.',False),

@@ -1,6 +1,6 @@
 """Propose identity links with exact source anchors and scoped evidence."""
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from itertools import pairwise
 import json
@@ -45,6 +45,15 @@ REPORTING_EPITHET = re.compile(
     r'martyred|motionless|obstinate|persevering|scandali[sz]ed|sleepy|staring|'
     r'surprised|unsympathetic|vindictive|wary|worried)\s+'
     rf'(?P<name>{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}})')
+QUIET_EPITHET = re.compile(rf'(?i:the)\s+taciturn\s+(?P<name>{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}})')
+SPEAKER_GESTURE = re.compile(
+    r'[ \t\ufeff]*[—–][ \t]*(?P<subject>he|she) (?:waved|raised|lifted|lowered|moved|shook) '
+    r'(?P<possessive>his|her) (?:hand|arm|head|finger)[ a-z-]{0,85}[\ufeff]*[—–][ \t\ufeff]*')
+SPEAKER_PAUSE = re.compile(
+    rf'(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}) (?:stopped|paused) '
+    r'(?:to (?:sip|drink|breathe|think|look|cough)(?: [a-z-]+){0,8}|for (?:breath|a moment))\.')
+SPOKEN_LINK = re.compile(r'(?:and|but|or|for|while|before|when|although)\b')
+SPEAKER_SELF = re.compile(r'\b(?:I|me|my|myself)\b')
 FULL_NAME = re.compile(
     rf"(?<![\w'’\-])(?P<first>{PERSON_TOKEN})[ \t]+(?P<last>{PERSON_TOKEN})(?![\w'’\-])")
 PERSONAL_SIGN = re.compile(
@@ -132,6 +141,96 @@ def narrated_reporting_epithets(scenes, reports, bindings):
             if all(row and digest(original[row['block']][row['start']:row['end']].encode())==row['sha256']
                    for row in evidence):
                 yield name,label,scope,evidence
+
+
+def interrupted_monologues(scenes, reports, bindings, block_order):
+    """Prove a split turn with a printed gesture and a named break in the speech."""
+    from .dialogue_context import protected_ownership
+    from .dialogue_titles import OFFICES, interaction
+    from .pdf_layout import adjacent_native_lines
+
+    named = {name:role for (name,scope),role in bindings.items() if scope is None}
+    families = defaultdict(set)
+    for name,role in named.items():
+        families[name.split()[-1]].add(role)
+    direct = {}
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for quote in quotes:
+            report = reports.get(quote['fragment']['id'])
+            if not report or report['basis']!='explicit_reporting_clause' or report.get('voice_source'):
+                continue
+            label = report['actor'].casefold()
+            if label in named and label not in direct:
+                proof = witness(locations,offsets,text,*report['scene_mention'])
+                if proof:
+                    direct[label] = proof
+    for _,text,quotes,locations in scenes:
+        if '—' not in text and '–' not in text:
+            continue
+        offsets = [start for _,start,_ in locations]
+        for left,middle,right,resume in zip(quotes,quotes[1:],quotes[2:],quotes[3:]):
+            anchor,first,last,returning = (row['fragment'] for row in (left,middle,right,resume))
+            report = reports.get(anchor['id'])
+            follow = reports.get(returning['id'])
+            if (not report or not follow or anchor.get('basis')!='explicit_reporting_clause'
+                    or report.get('voice_source') or follow.get('voice_source')
+                    or first['id'] in reports or last['id'] in reports
+                    or any(f.get('narrative_use') or f.get('spoken_form') or f['continued'] or f['mixed_delimiters']
+                           for f in (anchor,first,last,returning))):
+                continue
+            stop = report['reporting_end']
+            if (not left['end']<=report['reporting_start']<stop<=middle['start']
+                    or text[stop-1:stop]!=';' or text[stop:middle['start']].strip()
+                    or len({text[row['start']] for row in (left,middle,right,resume)})!=1):
+                continue
+            aside = SPEAKER_GESTURE.fullmatch(' '.join(text[middle['end']:right['start']].split()))
+            before = text[middle['start']+1:middle['end']-1].strip()
+            after = text[right['start']+1:right['end']-1].strip()
+            if (not aside or (aside['subject'],aside['possessive']) not in (('he','his'),('she','her'))
+                    or follow['actor'].casefold()!=aside['subject']
+                    or follow['verb'] not in ('said','continued','resumed','went on')
+                    or not before[:1].islower() or before[-1:] in '.!?'
+                    or not SPOKEN_LINK.match(after) or after.rstrip("’›”\"'")[-1:] not in '.!?'
+                    or not SPEAKER_SELF.search(after)):
+                continue
+            index = bisect_left(offsets,right['end'])
+            begin = bisect_right(offsets,left['start'])-1
+            passage = locations[begin:index]
+            block,_,end = locations[index-1]
+            if (index+1>=len(locations) or text[right['end']:end].strip()
+                    or resume['start']!=locations[index+1][1]
+                    or any(block_order[a.id]+1!=block_order[b.id] or not adjacent_native_lines(a,b)
+                           for (a,_,_),(b,_,_) in pairwise(passage))):
+                continue
+            pause,begin,finish = locations[index]
+            resumed = locations[index+1][0]
+            if (block_order[pause.id]!=block_order[block.id]+1
+                    or block_order[resumed.id]!=block_order[pause.id]+1
+                    or not (beat:=SPEAKER_PAUSE.fullmatch(text,begin,finish))):
+                continue
+            label = report['actor'].casefold()
+            epithet = REPORTING_EPITHET.fullmatch(report['actor']) or QUIET_EPITHET.fullmatch(report['actor'])
+            name = epithet['name'].casefold() if epithet else label
+            owner = named.get(name)
+            scope = report['scene']
+            if (not owner or name not in direct or name in OFFICES or beat['name'].casefold()!=name
+                    or not person_name(beat['name']) or any(f['speaker'] not in (None,owner,anchor['speaker'])
+                                                          for f in (first,last,returning))
+                    or epithet and ((label,scope) not in bindings or interaction(text,name,label,{})
+                                    or ' ' not in name and families[name]!={owner})):
+                continue
+            proofs = []
+            for start,stop in ((left['start'],stop),(middle['start'],right['end'])):
+                for source,a,b in passage:
+                    lo,hi = max(start,a),min(stop,b)
+                    if lo<hi:
+                        proofs.append((source,witness(locations,offsets,text,lo,hi)))
+            proofs.extend((source,witness(locations,offsets,text,*span))
+                          for source,span in ((pause,beat.span()),(resumed,follow['scene_mention'])))
+            if all(proof and proof['block']==source.id and not protected_ownership(source,proof)
+                   for source,proof in proofs):
+                yield name,label,scope,[direct[name],*(part for _,part in proofs)],first,last
 
 
 def narrated_kinship_names(scenes, reports, bindings):

@@ -1308,6 +1308,27 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if link:=merge_alias(bindings,roles,fixed,name,description,evidence,
                                      basis='narrated_reporting_epithet',redirected=redirected,scope=scope,distinct=distinct):
                     approved.append(link)
+        if identity_revision>=73:
+            from .character_review import interrupted_monologues, merge_alias
+
+            for name,label,scope,evidence,first,last in interrupted_monologues(
+                    scenes,identity_reports,bindings,block_order):
+                owner = bindings[name,None]
+                if name!=label and bindings[label,scope]!=owner:
+                    if bindings[label,scope] in fixed:
+                        continue
+                    link = merge_alias(bindings,roles,fixed,name,label,evidence,
+                                       basis='narrated_monologue_epithet',redirected=redirected,
+                                       scope=scope,distinct=distinct)
+                    if not link:
+                        continue
+                    approved.append(link)
+                for fragment in (first,last):
+                    if fragment['speaker'] is None:
+                        attribute(fragment,owner,'narrated_monologue_continuation')
+                    fragment['attribution_witness'] = {'kind':'exchange','parts':[
+                        {**{key:value for key,value in part.items() if key!='sha256'},
+                         'visible_sha256':part['sha256']} for part in evidence]}
         visits = []
         if identity_revision>=18:
             from .dialogue_visits import exchanges, reconcile
