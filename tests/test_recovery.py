@@ -28,6 +28,23 @@ def test_publish_and_idempotent_resume(job):
     s,j,_=job; a=render(s,j['id']); assert a['status']=='ready'; b=render(s,j['id']); assert b['output']==a['output']; assert b['metrics']['clips_rendered']==0
     companion=json.loads((Path(a['output'])/'companion.json').read_text()); assert companion['chapters'][1]['start_sample']>companion['chapters'][0]['start_sample']
 
+
+def test_removing_a_pronunciation_restores_the_saved_reading_and_take(job):
+    store,original,_ = job
+    expected = [clip_key(unit,original) for unit in original['plan']['utterances']]
+    repair(store,original['id'],alias='Keep=Retain',expect_revision=1)
+    revised = store.get(original['id'])
+    assert revised['plan']['aliases']=={'Keep':'Retain'}
+    assert clip_key(revised['plan']['utterances'][0],revised) not in expected
+
+    repair(store,original['id'],alias='Keep=',expect_revision=2)
+    restored = store.get(original['id'])
+    assert restored['plan']['aliases']=={}
+    assert restored['plan']['utterances']==original['plan']['utterances']
+    assert [clip_key(unit,restored) for unit in restored['plan']['utterances']]==expected
+    result = render(store,original['id'],allow_synthesis=False)
+    assert result['status']=='ready' and result['metrics']['clips_rendered']==0
+
 def test_cpu_only_resume_refuses_missing_take_before_engine(job,monkeypatch):
     import audiobook.jobs as module
     s,j,_=job;k=clip_key(j['plan']['utterances'][0],j);s.safe_remove(s.root/'clips'/k)

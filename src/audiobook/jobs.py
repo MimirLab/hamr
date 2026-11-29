@@ -1224,8 +1224,11 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             doc=fresh; j['repairs'].append({'kind':'reimport','import_revision':IMPORT_REVISION,'source_sha256':doc.source_sha256,'previous_plan_sha256':j['plan']['plan_sha256'],'source_block_map':mapping})
         if alias:
             src,sep,dst=alias.partition('=')
-            if not sep or not src or not dst: raise Error('alias_format','Pronunciation format is SOURCE=SPOKEN.')
-            aliases[src]=dst
+            if not sep or not src: raise Error('alias_format','Use SOURCE=SPOKEN to set a pronunciation or SOURCE= to restore the printed reading.')
+            if dst:
+                aliases[src]=dst
+            else:
+                aliases.pop(src,None)
         if block_id:
             matches=[b for b in doc.blocks if b.id==block_id]
             if not matches: raise Error('unknown_block','Block ID does not belong to this source revision.')
