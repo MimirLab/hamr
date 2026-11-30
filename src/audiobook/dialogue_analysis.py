@@ -364,7 +364,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     attached_speech_verbs=False, fronted_report=False, voice_origins=False,
                     coordinated_voice_origins=False, leading_reporting_manner=False,
                     wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False,
-                    pronoun_resumptions=False, keep_reporting_subject=None):
+                    pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
 
@@ -454,6 +454,23 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         complete_tags.append(re.compile(
             rf'\s*,?\s*{speaker}\s+(?P<verb>admitted|hazarded|boomed){adverb}'
             r'(?=[ \t]*[,.;:!?—–]|\s*$)'))
+    rejoinder_patterns = ()
+    if rejoinder_reports:
+        # In prose “rejoined” can also mean returning to a place or group.
+        # Require a complete adjacent report, or a clause introducing the quote.
+        rejoinder = r'(?P<verb>(?i:rejoined|retorted))\b'
+        rejoinder_manner = r'(?:\s+(?:(?:a little|rather|very|quite)\s+)?[a-z]+ly)?'
+        subordinator = r'(?i:after|although|as|because|before|if|once|since|though|unless|until|when|whenever|where|while|whilst)\b'
+        subject = rf'(?!{subordinator}){speaker}'
+        rejoinders = (rf'{subject}\s+{rejoinder}{rejoinder_manner}',
+                      rf'{rejoinder}\s+{subject}{rejoinder_manner}')
+        rejoinder_closings = tuple(re.compile(rf'\s*,?\s*{tag}(?=[ \t]*[,.;:!?…—–]|\s*$)')
+                                  for tag in rejoinders)
+        rejoinder_openings = tuple(
+            re.compile(rf'(?:^|(?<=[.!?;]))\s*(?:(?:And|But|Then|So)\s+)?{tag}\s*[:,]\s*$')
+            for tag in rejoinders)
+        complete_tags.extend(rejoinder_closings)
+        rejoinder_patterns = (*rejoinder_closings,*rejoinder_openings)
     voice_of = re.compile(rf'\s*,?\s*(?P<verb>came\s+the\s+voice\s+of)\s+{speaker}') if reporting_cues else None
     if voice_sources:
         from .performance import ATTRIBUTION
@@ -497,6 +514,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             # Spaces retain the two source offsets across the checked PDF wrap.
             suffix += '  '+text[seam+2:following].split('\n\n',1)[0]
         prefix_match = before.search(prefix) or before_inverted.search(prefix) or before_relative.search(prefix)
+        if prefix_match is None and rejoinder_reports:
+            prefix_match = next((candidate for pattern in rejoinder_openings
+                                 if (candidate:=reporting_actor(pattern.search(prefix)))),None)
         if prefix_match is None and turn_onset is not None:
             prefix_match = turn_onset.search(prefix)
         if prefix_match is None and named_speech_opening:
@@ -679,6 +699,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       'mention_start':offset+first, 'mention_end':offset+last,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
+                      **({'rejoinder':True} if match.re in rejoinder_patterns else {}),
                       **({'wrapped_reporting_manner':True} if wrapped_manner else {}),
                       **({'standalone_report':True} if prior_paragraph else {}),
                       **({'voice_source':True} if voice_source else {}),
@@ -1003,7 +1024,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  wrapped_leading_manner=identity_revision>=70,
                                  native_label_wraps=native_label_wraps,descriptive_onsets=identity_revision>=78,
                                  pronoun_resumptions=identity_revision>=84,
-                                 keep_reporting_subject=keep_reporting_subject if identity_revision>=88 else None)
+                                 keep_reporting_subject=keep_reporting_subject if identity_revision>=88 else None,
+                                 rejoinder_reports=identity_revision>=89)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -1088,7 +1110,19 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     deferred_exclaim_names = set()
     ordered_references = {}
     pronouns = {'he','she','they','i','we','you','it'}
+    deferred_rejoinders = {}
+
+    def reported_name(observed):
+        label = observed['actor']
+        folded = label.casefold()
+        nominal = label[:1].islower() or folded.startswith(('the ','a ','an ','my ','your ','his ','her ','our ','their '))
+        scope = observed.get('portrayal_scope',observed['scene'] if nominal or observed.get('kinship_report') else None)
+        return folded,scope
+
     for observed in observations:
+        if observed.get('rejoinder'):
+            deferred_rejoinders[observed['turn']] = observed
+            continue
         label = observed['actor']
         folded = label.casefold()
         if (identity_revision>=71 and not observed.get('voice_source')
@@ -1099,20 +1133,19 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             continue
         if folded in pronouns or observed['turn'] in local_families:
             continue
-        nominal = label[:1].islower() or folded.startswith(('the ','a ','an ','my ','your ','his ','her ','our ','their '))
-        scope = observed.get('portrayal_scope',observed['scene'] if nominal or observed.get('kinship_report') else None)
+        name = reported_name(observed)
         discovered_names = voice_names if 'voice_origin' in observed else names
-        discovered_names.setdefault((folded,scope),label)
+        discovered_names.setdefault(name,label)
         if claim:=observed.get('kinship_name'):
             full = claim['label']
             names.setdefault((full.casefold(),None),full)
         if observed['verb']=='exclaimed':
-            deferred_exclaim_names.add((folded,scope))
+            deferred_exclaim_names.add(name)
     for observed in shared:
         for label,_,_ in observed['names']:
             names.setdefault((label.casefold(),None),label)
 
-    reports = {row['turn']:row for row in observations}
+    reports = {row['turn']:row for row in observations if not row.get('rejoinder')}
     identity_reports = {turn:row for turn,row in reports.items() if 'spoken_form' not in row}
     context_reports = {turn:row for turn,row in reports.items() if row['verb'] not in ('began','exclaimed')
                        and not row.get('account_resumption')} if identity_revision>=2 else reports
@@ -1628,6 +1661,53 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 fragment['attribution_witness'] = {'kind':'exchange','parts':parts}
                 if report:
                     antecedents.add(fragment['id'])
+    if deferred_rejoinders:
+        # Attach these explicit reports after resolving established names and
+        # contextual turns, keeping their title bindings and evidence intact.
+        additional_names = {}
+        for observed in deferred_rejoinders.values():
+            name = reported_name(observed)
+            if name[0] not in pronouns and name not in bindings:
+                additional_names.setdefault(name,observed['actor'])
+        added,ambiguities = bind_names(additional_names,roles,document.source_sha256,
+                                       replay_scoped=True,keep_printed_scopes=source_bound_roles)
+        bindings.update(added)
+        ambiguous_names.update(ambiguities)
+        unresolved_rejoinders = set()
+        for turn,observed in deferred_rejoinders.items():
+            name,scope = reported_name(observed)
+            fragment = turns[turn]
+            if fragment.get('shared_dialogue') or fragment.get('attribution_witness'):
+                continue
+            if name in pronouns:
+                if not fragment['speaker']:
+                    reports[turn] = observed
+                    if name=='i' and (viewpoint:=viewpoint_roles.get(frames_by_scene[observed['scene']])):
+                        attribute(fragment,viewpoint['speaker'],'first_person_viewpoint',observed)
+                        fragment['viewpoint'] = frames_by_scene[observed['scene']]
+                    else:
+                        unresolved_rejoinders.add(turn)
+                continue
+            if owner:=bindings.get((name,None)) or bindings.get((name,scope)):
+                if fragment['speaker']:
+                    remove_owned_span(fragment,observed)
+                fragment.pop('candidates',None)
+                attribute(fragment,owner,observed['basis'],observed)
+                reports[turn] = observed
+        if unresolved_rejoinders:
+            for _,text,context,locations in scenes:
+                targets = unresolved_rejoinders.intersection(row['fragment']['id'] for row in context)
+                if not targets:
+                    continue
+                ranked = resolve_scene(text,context,locations,roles,reports,protect_titles=True,targets=targets)
+                for turn,candidates in ranked.items():
+                    fragment = turns[turn]
+                    fragment['candidates'] = candidates
+                    winner = candidates[0]
+                    if (winner['score']>=policy()['minimum_score'] and any(
+                            evidence['kind'] in ('local_reporting_subject','speaking_action')
+                            for evidence in winner['evidence'])):
+                        attribute(fragment,winner['speaker'],'contextual_speaker',reports[turn])
     if identity_revision>=14:
         blocks = {block.id:block for block in document.blocks}
         for fragment,anchor,report in reported_continuations(

@@ -993,7 +993,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                   action_context=False, description_roles=None, report_modifiers=False,
                   trace_alternation=False, count_report_continuations=False, protect_titles=False,
                   anonymous_viewpoint=False, corroborate_anonymous=False, semicolon_continuations=False,
-                  anonymous_continuations=()):
+                  anonymous_continuations=(), targets=None):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -1099,6 +1099,8 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         if confirmed[index] or row['fragment'].get('narrative_use'):
             continue
         fragment = row['fragment']
+        if targets is not None and fragment['id'] not in targets:
+            continue
         first,last = row['start'],row['end']
         observed = reports.get(fragment['id'])
         pronoun = observed['actor'].casefold() if observed else None
