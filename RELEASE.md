@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev115
+# hamr 0.4.9.dev116
+
+- Full Cast keeps the same character when a reporting tag adds a phrase such as “with enthusiasm” or “in a soft voice.” The narrator still reads the complete tag, and saved voice choices remain in effect.
+
+## hamr 0.4.9.dev115
 
 - Full Cast recognizes attached reporting clauses such as “the coachman rejoined” and “retorted Richard.” The character reads the dialogue, and the narrator reads the tag. On a saved book, a reading-rule upgrade can correct these speaker assignments and reuse unaffected takes.
 

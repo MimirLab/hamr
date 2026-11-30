@@ -1172,6 +1172,34 @@ def test_known_reporting_title_does_not_borrow_a_neighboring_pronoun():
     assert all(row['speaker']!=professor['id'] for row in fragments[2:4])
 
 
+@pytest.mark.parametrize('manner',['with enthusiasm','in an argumentative manner','in a soft voice'])
+def test_reporting_manner_phrase_keeps_the_same_actor_and_exact_narrator_tag(manner):
+    report = f'rejoined the matron {manner},'
+    lines = ['“The lamps are ready,” said the matron.',
+             f'“I could bring the lantern,” {report} “and light the way down.”',
+             '“Take my place,” rejoined the boy with a wooden leg.',
+             '“May I enter?” rejoined the son of Moses.']
+    doc = Document('A reply','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-156')['full_cast']
+    result = plan(doc,{'full_cast':True})
+    fragments = result['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in before['quotation_fragments']]==[row['parts'] for row in fragments]
+    assert before['quotation_fragments'][0]['speaker']!=before['quotation_fragments'][1]['speaker']
+    assert len({row['speaker'] for row in fragments[:3]})==1
+    assert [row['surface_label'] for row in fragments]==[
+        'the matron','the matron','the matron','the boy with a wooden leg','the son of Moses']
+    for row in fragments:
+        mention = row['mention']
+        assert lines[int(mention['block'])][mention['start']:mention['end']]==row['surface_label']
+    assert [(row['cast']['label'],row['text']) for row in result['utterances'] if '1' in row['sources']]==[
+        ('the matron','“I could bring the lantern,”'),('Narrator',report),('the matron','“and light the way down.”')]
+    prior_actor = before['quotation_fragments'][1]['speaker']
+    saved = {'source_sha256':doc.source_sha256,'roles':{prior_actor:'cast:nigel-thornberry'}}
+    pinned = plan(doc,{'full_cast':saved})['full_cast']
+    assert all(row['speaker']==prior_actor for row in pinned['quotation_fragments'][1:3])
+    assert next(row['voice'] for row in pinned['roles'] if row['id']==prior_actor)=='cast:nigel-thornberry'
+
+
 @pytest.mark.parametrize(('line','owners','tag'),[
     ('“Stop your talk!” the coachman rejoined. “You don’t want any children.”',
      ['the coachman','the coachman'],'the coachman rejoined.'),
