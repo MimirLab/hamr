@@ -95,7 +95,7 @@ def refresh(store, doc, config, rules, checkpoint):
             runtime.start()
             return runtime
 
-        cast_analysis.complete_dossiers(acquire,analysis,packets,receipt,save,progress=progress)
+        cast_analysis.complete_dossiers(acquire,analysis,packets,receipt,save,profile=profile,progress=progress)
     save(complete=True)
     fault('after_cast_dossier_repair')
     return {**config,'analysis':{**receipt,'sha256':key(receipt)}}

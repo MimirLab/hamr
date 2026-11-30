@@ -397,6 +397,52 @@ def test_exchange_evidence_supports_delivery_without_claiming_the_speakers_histo
         assert not witness_supports_actor({**claim,**change},witness,{'line':row},source_roles=True)
 
 
+def test_dossier_review_group_keeps_completed_extraction_and_splits(tmp_path,monkeypatch):
+    from audiobook import cast_claims
+    from audiobook.core import Error, writejson
+
+    packets = [{'id':identifier,'role':'actor','evidence':[{'id':'a'},{'id':'b'}]}
+               for identifier in ('formation','disposition')]
+    receipt = {'packets':{}}
+    checkpoint = tmp_path/'receipt.json'
+    trace = []
+
+    def extract(runtime,packet,evidence):
+        trace.append(('extract',packet['id'],len(evidence)))
+        return [packet['id']],{}
+
+    def review(acquire,packet,evidence,claims,*,cache_prompt=False):
+        assert claims==[packet['id']]
+        trace.append(('review',packet['id'],len(evidence),cache_prompt))
+        if packet['id']=='formation' and len(evidence)>1:
+            raise local_text.ContextLimit('split')
+        if cache_prompt and packet['id']=='disposition':
+            raise Error('local_text_reply','Invalid cached answer.')
+        return {'fact':'supported'},{},{},{}
+
+    def save(stage=None):
+        writejson(checkpoint,receipt)
+        if len(trace)==2 and stage=='after_cast_claims':
+            raise InterruptedError
+
+    monkeypatch.setattr(cast_claims,'extract',extract)
+    monkeypatch.setattr(cast_claims,'review',review)
+    with pytest.raises(InterruptedError):
+        cast_claims.complete_packets(lambda:None,packets,receipt,save,reuse_review_prefix=True)
+    assert trace==[('extract','formation',2),('extract','disposition',2)]
+    receipt = loadjson(checkpoint)
+    cast_claims.complete_packets(lambda:None,packets,receipt,save,reuse_review_prefix=True)
+    assert trace[2:]==[
+        ('review','formation',2,True),
+        ('extract','formation',1),('review','formation',1,True),
+        ('extract','formation',1),('review','formation',1,True),
+        ('review','disposition',2,True),('review','disposition',2,False),
+    ]
+    assert all(entry['completed'] for entry in receipt['packets'].values())
+    assert sum(row.get('split',False) for row in receipt['packets']['formation']['windows'].values())==1
+    assert receipt==loadjson(checkpoint)
+
+
 def test_review_and_saved_dossier_keep_a_foreign_viewpoint_with_its_owner():
     from audiobook import cast_claims
     from audiobook.core import key

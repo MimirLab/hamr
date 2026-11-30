@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev92
+# hamr 0.4.9.dev93
+
+- The qualified Bonsai 2 4B Linux CPU recipe now reuses shared source context when checking several dossier topics for the same character. Extractions and reviews save independently, so a restart can pick up with the next unfinished check.
+
+## hamr 0.4.9.dev92
 
 - Full Cast recognizes a named listener in reporting clauses such as “said he to Temple,” including between two pieces of the same sentence. A shared surname requires separate speaker evidence before Hamr gives either possible listener the line.
 

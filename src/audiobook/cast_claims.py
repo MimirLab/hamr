@@ -1,5 +1,6 @@
 """Extract and review scoped character claims using local source evidence."""
 from collections import defaultdict
+from itertools import groupby
 import json
 import re
 
@@ -537,7 +538,7 @@ def viewpoint_scope(claim, proof, evidence, labels):
     return not first_person,proof
 
 
-def review(acquire, packet, evidence, claims):
+def review(acquire, packet, evidence, claims, *, cache_prompt=False):
     state,slots,_ = evidence_state(packet,evidence)
     source_roles = packet.get('source_role_witnesses',False)
     scoped = packet.get('claim_scope',False)
@@ -594,7 +595,8 @@ def review(acquire, packet, evidence, claims):
             instruction += ACTION_GUIDANCE
         messages = [{'role':'system','content':instruction},{'role':'user','content':json.dumps(
             {**state,'verdict_definitions':VERDICTS,'scope_definitions':scopes},ensure_ascii=False)}]
-        reply,observed = acquire().decide(messages,schema,62*len(eligible)+24)
+        options = {'cache_prompt':True} if cache_prompt else {}
+        reply,observed = acquire().decide(messages,schema,62*len(eligible)+24,**options)
         if reply.keys()!=eligible.keys():
             raise Error('local_text_reply','Local claim review returned an invalid claim ID.')
         for slot,row in eligible.items():
@@ -631,7 +633,33 @@ def review(acquire, packet, evidence, claims):
     return verdicts,validity,witnesses,observed
 
 
-def complete(acquire, packet, ledger, checkpoint):
+def review_prefix_fit(profile):
+    # Qualify the numerical behavior of the exact native recipe separately
+    # from its ability to cache. Cached extraction can change the claims.
+    return bool(profile and profile.get('profile')=='bonsai-4b-cpu'
+                and profile.get('decoding')=='ordinary'
+                and profile.get('context')==16384 and profile.get('threads')==4
+                and profile.get('cache_key')==profile.get('cache_value')=='f16'
+                and profile.get('archives')==[
+                    '78d3796781c8f6c350c2b102aec9811939d377b10c9301f3a28576f5ba633fb4',
+                    'd406b1e912c0d2a4c124ad10bf38a76ae662fdc4d24b176451403dc7b7f30409'])
+
+
+def complete_packets(acquire, packets, ledger, checkpoint, *, reuse_review_prefix=False):
+    def source(packet):
+        return packet['role'], tuple(row['id'] for row in packet['evidence'])
+
+    for _,group in groupby(packets,source):
+        pending = [packet for packet in group if not ledger['packets'].get(packet['id'],{}).get('completed')]
+        reuse = reuse_review_prefix and len(pending)>1
+        if reuse:
+            for packet in pending:
+                complete(acquire,packet,ledger,checkpoint,extract_only=True)
+        for packet in pending:
+            complete(acquire,packet,ledger,checkpoint,cache_review=reuse)
+
+
+def complete(acquire, packet, ledger, checkpoint, *, extract_only=False, cache_review=False):
     """Save extraction and judgment separately, retrying with smaller complete windows."""
     packets = ledger['packets']
     if packet['id'] not in packets:
@@ -658,8 +686,16 @@ def complete(acquire, packet, ledger, checkpoint):
             if 'claims' not in window:
                 window['claims'],window['extraction'] = extract(acquire(),packet,evidence)
                 checkpoint('after_cast_claims')
-            window['verdicts'],window['validity'],window['witnesses'],window['judgment'] = review(
-                acquire,packet,evidence,window['claims'])
+            if extract_only:
+                return
+            try:
+                result = (review(acquire,packet,evidence,window['claims'],cache_prompt=True) if cache_review
+                          else review(acquire,packet,evidence,window['claims']))
+            except Error as error:
+                if not cache_review or error.code!='local_text_reply':
+                    raise
+                result = review(acquire,packet,evidence,window['claims'])
+            window['verdicts'],window['validity'],window['witnesses'],window['judgment'] = result
             checkpoint('after_cast_claim_review')
         except ContextLimit:
             if midpoint:
@@ -677,8 +713,9 @@ def complete(acquire, packet, ledger, checkpoint):
             checkpoint()
 
     record(packet['evidence'])
-    entry['completed'] = True
-    checkpoint()
+    if not extract_only:
+        entry['completed'] = True
+        checkpoint()
 
 
 def linked_portrayals(packet,dossier):
