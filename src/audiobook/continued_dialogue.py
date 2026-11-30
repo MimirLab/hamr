@@ -9,7 +9,7 @@ from .core import Error, RATE, atomic, digest, fault, key, loadjson, writejson
 from .pronunciation import words
 
 
-REVISION = 1
+REVISION = 2
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 REJECTED_SIGNAL = {'invalid_pcm','take_duration','silent_take','clipped_take','take_pacing'}
@@ -55,7 +55,8 @@ def source_turns(plan):
 
 
 def bind(store, job):
-    if job.get('continued_dialogue_contract')!=REVISION or 'full_cast' not in job['plan']:
+    revision = job.get('continued_dialogue_contract')
+    if revision not in (1,REVISION) or 'full_cast' not in job['plan']:
         return
     possible = list(source_turns(job['plan']))
     if not possible:
@@ -84,9 +85,9 @@ def bind(store, job):
             if error.code!='speech_input_limit':
                 raise
             continue
-        binding = key([REVISION,turn,reference,job['backend'],recipe])
+        binding = key([revision,turn,reference,job['backend'],recipe])
         for index,unit in enumerate((first,second)):
-            units[unit['id']] = {**turn,'binding':binding,'side':index}
+            units[unit['id']] = {**turn,'binding':binding,'side':index,'revision':revision}
     job['continued_dialogue'] = {'observers':recipe,'units':units}
 
 
@@ -108,17 +109,17 @@ def sound_parts(path, receipt, parts, recipe):
     emissions = quote_timing.observe_fluid(recipe['fluid'],path,receipt)
     if not (groups := quote_timing.primary_word_groups(
             parts,[word['word'] for word in emissions]) if emissions else None):
-        return None
+        return {'split':None,'reason':'unconfirmed_token_alignment','sha256':receipt['sha256']}
     edge = len(groups[0])
     begin = round(emissions[edge-1]['last']*RATE)
     end = round(emissions[edge]['first']*RATE)
     pcm = np.frombuffer(data,dtype='<i2').astype(np.int32)
     if not 0<=begin<end<=len(pcm):
-        return None
+        return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256']}
     loud = (np.flatnonzero(np.abs(pcm[begin:end])>QUIET_PEAK)+begin).tolist()
     gaps = [(a+1,b) for a,b in zip([begin-1,*loud],[*loud,end]) if b-a-1>=2*CUT_GUARD]
     if not gaps:
-        return None
+        return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256']}
     start,stop = max(gaps,key=lambda interval:interval[1]-interval[0])
     split = (start+stop)//2
     checks = {**recipe,'models':recipe['models'][:1]}
@@ -135,23 +136,17 @@ def sound_parts(path, receipt, parts, recipe):
     return {'split':split,'quiet':[start,stop],'sha256':receipt['sha256']}
 
 
-def render(store, job, option, synthesize):
-    recipe = job['continued_dialogue']['observers']
-    root = store.path(job)/'continued-dialogue'
-    if not quote_timing.verified_models(recipe):
-        return None
-    quote_timing.owned_checkpoint(root)
-    path = root/option['binding']
+def render_seed(path, option, recipe, seed, synthesize):
     quote_timing.owned_checkpoint(path)
     identity = {'binding':option['binding'],'parts':option['parts']}
     text = ' '.join(option['parts'])
     try:
         (data,receipt),_ = quote_timing.checkpoint_take(
-            path,text,{'seed':42},synthesize,'after_continued_dialogue_synthesis',identity=identity)
+            path,text,{'seed':seed},synthesize,'after_continued_dialogue_synthesis',identity=identity)
     except Error as error:
         if error.code not in REJECTED_SIGNAL:
             raise
-        return None
+        return None,None,{'split':None,'reason':'signal'}
     state = path/'cut.json'
     try:
         cut = None if state.is_symlink() else loadjson(state)
@@ -173,13 +168,31 @@ def render(store, job, option, synthesize):
         cut = cut or {'sha256':receipt['sha256'],'split':None}
         writejson(state,cut)
         fault('after_continued_dialogue_cut')
+    return data,receipt,cut
+
+
+def render(store, job, option, synthesize):
+    recipe = job['continued_dialogue']['observers']
+    root = store.path(job)/'continued-dialogue'
+    if not quote_timing.verified_models(recipe):
+        return None
+    quote_timing.owned_checkpoint(root)
+    group = root/option['binding']
+    revision = option.get('revision',1)
+    if revision>=2:
+        quote_timing.owned_checkpoint(group)
+        data,receipt,cut = render_seed(group/'42',option,recipe,42,synthesize)
+        if cut.get('reason') in ('no_quiet_cut','unconfirmed_token_alignment'):
+            data,receipt,cut = render_seed(group/'43',option,recipe,43,synthesize)
+    else:
+        data,receipt,cut = render_seed(group,option,recipe,42,synthesize)
     if cut['split'] is None:
         return None
     split = cut['split']
     total = receipt['samples']
     start,end = (0,split) if option['side']==0 else (split,total)
     fragment,audio = validate_pcm(data[2*start:2*end],option['parts'][option['side']])
-    origin = {'revision':REVISION,'binding':option['binding'],'native_pcm_sha256':receipt['sha256'],
+    origin = {'revision':revision,'binding':option['binding'],'native_pcm_sha256':receipt['sha256'],
               'native_samples':total,'sample_range':[start,end],'quiet_range':cut['quiet'],
               'actor_turn':option['turn'],'reporting_utterance':option['reporter']}
     return fragment,{**receipt,**audio,'continued_dialogue':origin}

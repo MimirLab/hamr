@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev119
+# hamr 0.4.9.dev120
+
+- If an uninterrupted dialogue take passes the word check but offers no verified cut, Full Cast can try one new joint take before using the separate recordings.
+
+## hamr 0.4.9.dev119
 
 - Full Cast can render both sides of an interrupted dialogue sentence together. It restores the original narrator tag at a checked quiet boundary and keeps separate takes available when the audio check cannot verify a clean cut.
 

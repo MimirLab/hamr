@@ -89,3 +89,35 @@ def test_joined_speech_reuses_a_cut_checkpoint_and_keeps_all_original_samples(tm
         assert first[1]['continued_dialogue']['sample_range'][1]==second[1]['continued_dialogue']['sample_range'][0]
     else:
         assert first is second is None
+
+
+def test_checked_word_alignment_can_retry_with_another_joint_seed(tmp_path,monkeypatch):
+    from audiobook import quote_timing
+
+    store = Store(tmp_path/'state')
+    job = {'id':'1'*16,'continued_dialogue':{'observers':{}}}
+    store.path(job).mkdir()
+    option = {'binding':'b'*64,'parts':['I could bring the lantern,','and light the way down.'],
+              'turn':'attributed','reporter':'u2','side':1,'revision':2}
+    samples = RATE
+    segment = (np.sin(np.arange(samples)*.16)*5000).astype('<i2').tobytes()
+    pcm,receipt = validate_pcm(segment+segment)
+    monkeypatch.setattr(quote_timing,'verified_models',lambda recipe:True)
+    tried = []
+
+    def synthesize(text,options):
+        tried.append(options['seed'])
+        return pcm,receipt
+
+    def align(path,receipt,parts,recipe):
+        found = {'sha256':receipt['sha256']}
+        if path.name=='42':
+            return {**found,'split':None,'reason':'unconfirmed_token_alignment'}
+        return {**found,'split':RATE,'quiet':[RATE-1000,RATE+1000]}
+
+    monkeypatch.setattr(continued_dialogue,'sound_parts',align)
+    data,origin = continued_dialogue.render(store,job,option,synthesize)
+    assert tried==[42,43] and data==segment
+    assert origin['continued_dialogue']['revision']==2
+    assert continued_dialogue.render(store,job,option,synthesize)[0]==segment
+    assert tried==[42,43]
