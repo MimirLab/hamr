@@ -483,3 +483,49 @@ def test_alternate_cuts_require_one_verified_chain_on_the_same_audio(tmp_path,mo
         assert b''.join(pcm[2*a:2*b] for a,b in zip(edges,edges[1:]))==pcm
         assert calls==[3,3,3,1]
     assert not list(root.glob('cut-check-*'))
+
+
+@pytest.mark.parametrize('condition',['valley','weak_speech','step','wrong_words'])
+def test_low_level_cut_requires_both_local_signal_and_verified_slices(tmp_path,monkeypatch,condition):
+    from audiobook import quote_timing
+
+    parts = ['“There you are,”','she wanted to finish.']
+    sound = np.full(RATE//2,140 if condition=='weak_speech' else 1000,dtype='<i2')
+    guard = continued_dialogue.CUT_GUARD
+    valley = np.full(guard*2,55,dtype='<i2')
+    if condition=='step':
+        valley[guard] = 95
+    data = b''.join(section.tobytes() for section in (sound,valley,sound))
+    data,receipt = validate_pcm(data,' '.join(parts))
+    (tmp_path/'audio.pcm').write_bytes(data)
+    start,end = len(sound),len(sound)+len(valley)
+    expected = [words(part) for part in parts]
+
+    def timed(recipe,path,record,text,spellings):
+        return [[{'word':word} for word in words(text)] for _ in recipe['models']]
+
+    def fluid(recipe,path,record):
+        return [{'word':word,'first':point/RATE,'last':point/RATE}
+                for index,phrase in enumerate(expected)
+                for point in (start if index==0 else end,) for word in phrase]
+
+    def sliced(recipe,takes):
+        assert len(takes)==2
+        return [[{'word':word} for word in phrase]
+                for phrase in (expected if condition!='wrong_words' else (expected[0],['changed']))]
+
+    monkeypatch.setattr(quote_timing,'timed_transcripts',timed)
+    monkeypatch.setattr(quote_timing,'observe_fluid',fluid)
+    monkeypatch.setattr(quote_timing,'observe_fluid_many',sliced)
+    recipe = {'fluid':{},'models':['a','b']}
+    previous = continued_dialogue.sound_parts(tmp_path,receipt,parts,recipe,retry_positions=True)
+    assert previous['reason']=='no_quiet_cut'
+    observed = continued_dialogue.sound_parts(tmp_path,receipt,parts,recipe,retry_positions=True,quiet_valley=True)
+    if condition=='valley':
+        assert observed['split']==start+guard and observed['quiet']==[start,end]
+        assert observed['low_level_cuts']==[0]
+        edges,_ = continued_dialogue.cut_geometry(observed,receipt['samples'],2)
+        assert b''.join(data[2*a:2*b] for a,b in zip(edges,edges[1:]))==data
+    else:
+        assert observed['split'] is None
+        assert observed['reason']==('unconfirmed_fragment_words' if condition=='wrong_words' else 'no_quiet_cut')

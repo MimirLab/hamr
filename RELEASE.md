@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev128
+# hamr 0.4.9.dev129
+
+- Full Cast can keep a continuing thought together through a verified near-silent gap. Hamr checks the gap against the surrounding audio and verifies every original word on each side before restoring the narrator.
+
+## hamr 0.4.9.dev128
 
 - Full Cast can recover a verified actor take when the first cut produces an ambiguous fragment transcript. Hamr checks other positions in the same quiet interval, keeps every sample, and rechecks all affected fragments before assembling the book.
 
