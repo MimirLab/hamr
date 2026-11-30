@@ -372,7 +372,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     attached_speech_verbs=False, fronted_report=False, voice_origins=False,
                     coordinated_voice_origins=False, leading_reporting_manner=False,
                     wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False,
-                    pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False):
+                    pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False,
+                    wrapped_pronoun_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
 
@@ -521,6 +522,12 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 r'\s*(?:said|asked|replied|answered) the',suffix):
             # Spaces retain the two source offsets across the checked PDF wrap.
             suffix += '  '+text[seam+2:following].split('\n\n',1)[0]
+        if (wrapped_pronoun_reports and seam in native_report_wraps and not suffix.strip()
+                and text[quote.end-2:quote.end-1]==','):
+            continuation = text[seam+2:following].split('\n\n',1)[0]
+            if re.fullmatch(r'\s*(?:(?:he|she)\s+(?:said|added|continued)|(?:said|added|continued)\s+(?:he|she))'
+                            r'\s*[,.;]\s*',continuation,re.I):
+                suffix += '  '+continuation
         prefix_match = before.search(prefix) or before_inverted.search(prefix) or before_relative.search(prefix)
         if prefix_match is None and rejoinder_reports:
             prefix_match = next((candidate for pattern in rejoinder_openings
@@ -815,6 +822,70 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             yield second,first,report
 
 
+def repeated_pronoun_reports(scenes, reports, blocks, roles, native_order=None):
+    """Follow a comma continuation when its next reporting subject is a bare pronoun."""
+    from .dialogue_callbacks import source_parts
+    from .dialogue_context import compatible, continues_native_paragraph, protected_ownership
+    from .dialogue_identity import person_name, source_at
+
+    for _,text,context,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for left,right in pairwise(context):
+            first,second = left['fragment'],right['fragment']
+            prior = reports.get(first['id'])
+            following = reports.get(second['id'])
+            if (not prior or not following or first['speaker'] is None or second['speaker'] is not None
+                    or first.get('basis') not in ('explicit_reporting_clause','verified_cast_report')
+                    or any(q.get('continued') or q.get('mixed_delimiters') or q.get('narrative_use')
+                           or q.get('ambiguous_name') or 'spoken_form' in q or len(q['parts'])!=1
+                           for q in (first,second))):
+                continue
+            actor = prior['actor']
+            pronoun = following['actor'].casefold()
+            anchor = first.get('repeated_report_anchor')
+            if (pronoun not in ('he','she') or not compatible(roles[first['speaker']],pronoun)
+                    or prior.get('voice_source') or following.get('voice_source')
+                    or following.get('kinship_report')
+                    or (actor.casefold()!=pronoun if anchor else not person_name(actor))
+                    or prior['verb'] not in ('said','continued','added','went on')
+                    or following['verb'] not in ('said','continued','added','went on')):
+                continue
+            start,end = prior['reporting_start'],prior['reporting_end']
+            report_start,report_end = following['reporting_start'],following['reporting_end']
+            bridge = text[left['end']:right['start']]
+            words = text[right['start']+1:right['end']-1].strip()
+            if (text[left['end']-2:left['end']-1]!=',' or not bridge.rstrip().endswith(',')
+                    or not words[:1].islower() or text[left['start']]!=text[right['start']]
+                    or not left['end']<=start<end<=right['start']
+                    or not right['end']<=report_start<report_end
+                    or text[left['end']:start].strip() or text[right['end']:report_start].strip()):
+                continue
+            reflexive = 'himself' if pronoun=='he' else 'herself'
+            extra = text[end:right['start']]
+            verb = re.escape(following['verb'])
+            if (not re.fullmatch(rf'\s*(?:to\s+{reflexive}\s*)?,?\s*',extra,re.I)
+                    or not re.fullmatch(rf'(?:{pronoun}\s+{verb}|{verb}\s+{pronoun})\s*[,.;]?\s*',
+                                        text[report_start:report_end],re.I)):
+                continue
+            if protected_ownership(blocks[second['parts'][0]['block']],second['parts'][0]):
+                continue
+            whole = source_at(locations,offsets,left['start'],report_end)
+            if whole:
+                proof = [{**whole,'sha256':digest(text[left['start']:report_end].encode())}]
+            elif native_order:
+                proof = source_parts(text,locations,(left['start'],report_end))
+                sequence = [blocks[part['block']] for part in proof]
+                if len(sequence)<2 or any(native_order[a.id]+1!=native_order[b.id]
+                    or not continues_native_paragraph(a,b) for a,b in pairwise(sequence)):
+                    continue
+            else:
+                continue
+            tail = source_parts(text,locations,(end,right['start'])) if extra.strip() else ()
+            witnesses = [{'block':part['block'],'start':part['start'],'end':part['end'],
+                          'visible_sha256':part['sha256']} for part in proof]
+            yield first,second,following,tail,witnesses
+
+
 def narrated_speaker_continuations(scenes, reports, bindings, blocks):
     """Resume a source-owned first-person turn after a comment on the speaker's sincerity."""
     from .character_review import witness
@@ -1033,7 +1104,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  native_label_wraps=native_label_wraps,descriptive_onsets=identity_revision>=78,
                                  pronoun_resumptions=identity_revision>=84,
                                  keep_reporting_subject=keep_reporting_subject if identity_revision>=88 else None,
-                                 rejoinder_reports=identity_revision>=89)
+                                 rejoinder_reports=identity_revision>=89,
+                                 wrapped_pronoun_reports=identity_revision>=92)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -1769,6 +1841,19 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 attribute(fragment,owner,basis,report)
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':evidence}
+    if identity_revision>=91:
+        for first,second,report,tail,proof in repeated_pronoun_reports(
+                scenes,reports,blocks,roles,block_order if identity_revision>=92 else None):
+            attribute(second,first['speaker'],'verified_cast_report',report)
+            second['reporting_parts'] = report['reporting_parts']
+            second['repeated_report_anchor'] = first.get('repeated_report_anchor',first['id'])
+            second['attribution_witness'] = {'kind':'exchange','parts':proof}
+            if len(proof)>1:
+                second['native_continuation_blocks'] = [part['block'] for part in proof]
+            for part in tail:
+                spans.setdefault(part['block'],[]).append({
+                    'start':part['start'],'end':part['end'],'speaker':'narrator','basis':'reporting_clause',
+                    'reported_turns':[first['id']]})
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe
@@ -1820,6 +1905,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     # turn. Keep that relationship separate from the narrator's intervening
     # words and from each immutable quotation occurrence.
     grouped = {}
+    anchors = {}
     for fragment in turns.values():
         fragment['turn'] = None
         if fragment['speaker'] is None:
@@ -1827,15 +1913,21 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         mention = fragment.get('mention')
         anchor = ((fragment['scene'],mention['block'],mention['start'],mention['end'],fragment['speaker'])
                   if mention and 'spoken_form' not in fragment else (fragment['id'],))
+        if parent:=fragment.get('repeated_report_anchor'):
+            anchor = anchors[parent]
+        anchors[fragment['id']] = anchor
         grouped.setdefault(anchor,[]).append(fragment)
     dialogue_turns = []
     for fragments in grouped.values():
         parts = [part for fragment in fragments for part in fragment['parts']]
+        line_order = list(dict.fromkeys(block for fragment in fragments
+                                       for block in fragment.get('native_continuation_blocks',())))
         identifier = source_turn_id(document.source_sha256,parts)
         for fragment in fragments:
             fragment['turn'] = identifier
         dialogue_turns.append({'id':identifier,'speaker':fragments[0]['speaker'],'scene':fragments[0]['scene'],
                                'fragments':[fragment['id'] for fragment in fragments],'parts':parts,
+                               **({'native_continuation_blocks':line_order} if line_order else {}),
                                **({'speakers':fragments[0]['speakers']} if 'speakers' in fragments[0] else {})})
     for owned in spans.values():
         for span in owned:

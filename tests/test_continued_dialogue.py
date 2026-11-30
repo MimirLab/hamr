@@ -41,32 +41,102 @@ def test_same_source_turn_can_cross_its_tag_and_keeps_other_takes_independent(tm
     assert not continued_dialogue.selection(job,{**second,'seed':43})
 
 
-@pytest.mark.parametrize('quiet', [True,False])
-def test_joined_speech_reuses_a_cut_checkpoint_and_keeps_all_original_samples(tmp_path,monkeypatch,quiet):
+def test_repeated_pronouns_keep_an_entire_sentence_with_its_named_actor(tmp_path,monkeypatch):
+    from audiobook import full_cast, quote_timing
+
+    source = tmp_path/'speaker.md'
+    source.write_text('“I will take the lantern,” said Elias to himself, '
+                      '“and find the side door,” he said, “before the fog reaches the road,” '
+                      'he said. “The street is empty.”',encoding='utf-8')
+    doc = inspect(source)
+    reading = plan(doc,{'full_cast':{}})
+    groups = list(continued_dialogue.linked_groups(continued_dialogue.source_turns(reading)))
+    members,turn = groups[0]
+    assert len(groups)==1 and len(members)==3 and len(turn['reporters'])==2
+    assert [unit['cast']['label'] for unit in members]==['Elias']*3
+    assert [row['text'] for row in reading['utterances'] if row['id'] in turn['reporters']]==[
+        'said Elias to himself,','he said,']
+    assert all('The street is empty' not in unit['text'] for unit in members)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-157')
+    assert not any(len(members)>2 for members,_ in
+                   continued_dialogue.linked_groups(continued_dialogue.source_turns(old)))
+
+    job = {'plan':reading,'backend':{},'continued_dialogue_contract':continued_dialogue.REVISION}
+    voice = {'reference_sha256':'a'*64,'transcript':'The lantern is by the window.'}
+    monkeypatch.setattr(full_cast,'effective_voice',lambda *_:voice)
+    monkeypatch.setattr(quote_timing,'alignment_models',lambda *_:{'fluid':{}})
+    keys = {unit['id']:jobs.clip_key(unit,job) for unit in reading['utterances']}
+    continued_dialogue.bind(None,job)
+    options = [continued_dialogue.selection(job,unit) for unit in members]
+    assert len({option['binding'] for option in options})==1
+    assert [option['side'] for option in options]==[0,1,2]
+    assert all(jobs.clip_key(unit,job)==keys[unit['id']] for unit in reading['utterances']
+               if unit['id'] in turn['reporters'])
+
+
+@pytest.mark.parametrize('second_line_x,joined',[(60,True),(108,False)])
+def test_repeated_reporting_follows_contiguous_native_pdf_lines(tmp_path,second_line_x,joined):
+    from reportlab.pdfgen import canvas
+
+    source = tmp_path/'speaker.pdf'
+    first = '“I could bring the lantern,” said Elias to himself, “and light the way down,”'
+    second = 'he said, “before the fog covers the trail,” he said.'
+    pdf = canvas.Canvas(str(source))
+    pdf.setFont('Times-Roman',12)
+    pdf.drawString(60,740,first)
+    pdf.drawString(second_line_x,725.6,second)
+    pdf.save()
+    doc = inspect(source)
+    reading = plan(doc,{'full_cast':{}})
+    groups = list(continued_dialogue.linked_groups(continued_dialogue.source_turns(reading)))
+    assert any(len(actors)==3 for actors,_ in groups)==joined
+    assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(first+' '+second)
+    if joined:
+        actors,turn = groups[0]
+        assert [actor['cast']['label'] for actor in actors]==['Elias']*3
+        assert [unit['text'] for unit in reading['utterances'] if unit['id'] in turn['reporters']]==[
+            'said Elias to himself,','he said,']
+        old = plan(doc,{'full_cast':{}},rule_revision='faithful-158')
+        assert not list(continued_dialogue.source_turns(old))
+
+
+@pytest.mark.parametrize('gaps,rematch', [((True,),False),((False,),False),((True,True),False),
+                                        ((True,False),False),((True,True),True)])
+def test_joined_speech_reuses_a_cut_checkpoint_and_keeps_all_original_samples(tmp_path,monkeypatch,gaps,rematch):
     from audiobook import quote_timing
 
     store = Store(tmp_path/'state')
     job = {'id':'0'*16,'continued_dialogue':{'observers':{'fluid':{},'models':['a','b']}}}
     store.path(job).mkdir()
-    option = {'binding':'a'*64,'parts':['I could bring the lantern,','and light the way down.'],
+    part_count = len(gaps)+1
+    parts = ['I could bring the lantern,','and light the way down.']
+    if part_count==3:
+        parts.insert(1,'to find the side door,')
+    option = {'binding':'a'*64,'parts':parts,'revision':3 if part_count==3 else 1,
               'turn':'attributed','reporter':'u2','side':0}
-    # Short signals with a known silent interval between the two utterances.
+    # Keep the first pause intact when testing a failure at the second cut.
     sound = np.int16(np.sin(np.arange(RATE*3//5)*.16)*5000).astype('<i2').tobytes()
-    gap = bytes(RATE//5*2) if quiet else sound[:RATE//5*2]
-    pcm,receipt = validate_pcm(sound+gap+sound, ' '.join(option['parts']))
+    margins = [bytes(RATE//5*2) if quiet else sound[:RATE//5*2] for quiet in gaps]
+    pcm,receipt = validate_pcm(sound+b''.join(gap+sound for gap in margins),' '.join(parts))
     monkeypatch.setattr(quote_timing,'verified_models',lambda recipe:True)
 
     def timed(recipe,path,receipt,script,spellings):
+        if rematch and path.parent.name=='42' and path.name=='1':
+            return [[{'word':'misread'}]]
         return [[{'word':word} for word in words(script)] for _ in recipe['models']]
 
     def fluid(recipe,path,receipt):
-        script = option['parts'][int(path.name)] if path.name in ('0','1') else ' '.join(option['parts'])
-        return [{'word':word,'first':(0.85 if index>=5 else .05*index),
-                 'last':(0.85 if index>=5 else .11*index)}
-                for index,word in enumerate(words(script))]
+        sections = [parts[int(path.name)]] if path.name in ('0','1','2') else parts
+        return [{'word':word,'first':offset*.8+.11*index,'last':offset*.8+.11*index}
+                for offset,part in enumerate(sections) for index,word in enumerate(words(part))]
 
     monkeypatch.setattr(quote_timing,'timed_transcripts',timed)
     monkeypatch.setattr(quote_timing,'observe_fluid',fluid)
+    observed_batches = []
+    def batch(recipe,takes):
+        observed_batches.append(len(takes))
+        return [fluid(recipe,path,receipt) for path,receipt in takes]
+    monkeypatch.setattr(quote_timing,'observe_fluid_many',batch)
     attempts = []
 
     def synthesize(text,options):
@@ -80,15 +150,18 @@ def test_joined_speech_reuses_a_cut_checkpoint_and_keeps_all_original_samples(tm
     monkeypatch.setattr(continued_dialogue,'fault',interrupt)
     with pytest.raises(InterruptedError):
         continued_dialogue.render(store,job,option,synthesize)
-    first = continued_dialogue.render(store,job,option,synthesize)
-    second = continued_dialogue.render(store,job,{**option,'side':1},synthesize)
-    assert len(attempts)==1
-    if quiet:
-        assert first[0]+second[0]==pcm
-        assert first[1]['continued_dialogue']['native_pcm_sha256']==digest(pcm)
-        assert first[1]['continued_dialogue']['sample_range'][1]==second[1]['continued_dialogue']['sample_range'][0]
+    monkeypatch.setattr(continued_dialogue,'fault',lambda _:None)
+    rendered = [continued_dialogue.render(store,job,{**option,'side':i},synthesize)
+                for i in range(part_count)]
+    assert [options['seed'] for _,options in attempts]==([42,43] if rematch or gaps==(True,False) else [42])
+    if all(gaps):
+        assert b''.join(audio for audio,_ in rendered)==pcm
+        assert all(info['continued_dialogue']['native_pcm_sha256']==digest(pcm) for _,info in rendered)
+        ranges = [info['continued_dialogue']['sample_range'] for _,info in rendered]
+        assert all(left[1]==right[0] for left,right in zip(ranges,ranges[1:]))
+        assert observed_batches==[part_count]
     else:
-        assert first is second is None
+        assert all(result is None for result in rendered) and not observed_batches
 
 
 def test_checked_word_alignment_can_retry_with_another_joint_seed(tmp_path,monkeypatch):
