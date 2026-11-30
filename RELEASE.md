@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev127
+# hamr 0.4.9.dev128
+
+- Full Cast can recover a verified actor take when the first cut produces an ambiguous fragment transcript. Hamr checks other positions in the same quiet interval, keeps every sample, and rechecks all affected fragments before assembling the book.
+
+## hamr 0.4.9.dev127
 
 - Full Cast can keep a first-person sentence together when a reporting tag interrupts an opening such as “Before you go”. Hamr restores the narrator at the checked cut and keeps subsequent sentences in their original order under the same actor.
 
