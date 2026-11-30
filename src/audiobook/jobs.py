@@ -12,7 +12,7 @@ from .source_bundle import capture, copy_snapshot, original_name
 from .installation import command
 from .backend import Engine,validate_pcm,validate_request
 from .cast import resolve_voice
-from . import cast_mix,continued_dialogue,full_cast,mastering,mastering_continuity,performance,quote_timing
+from . import cast_mix,continued_dialogue,full_cast,mastering,mastering_continuity,performance,quote_timing,speech_text
 
 
 def rename_new(src,dst):
@@ -66,6 +66,7 @@ def create(store,source,voice=None,policy=None,output=None,aliases=None,label=No
              'output_parent':str(Path(output or Path.home()/'Audiobooks').absolute()),
              'clips':{},'repairs':[],'error':None,'created':time.time(),'speech_contract':2,
              'continued_dialogue_contract':continued_dialogue.REVISION,
+             'speech_text_revision':speech_text.REVISION,
              'audio_gate':True,'mastering':mastering_mode,'mastering_contract':3}
         expanded = selection.kind!='file' or selection.route not in ('epub','pdf','markdown','text') or selection.route_override
         if expanded or cast_analysis:
@@ -212,7 +213,7 @@ def bind_speech(store,job):
 def clip_key(u,j):
     text,options=performance.request(u)
     voice = full_cast.effective_voice(j,u)
-    identity={'text':text,'language':u['language'],'voice':full_cast.voice_identity(voice) if 'cast' in u else voice,'backend':j['backend'],
+    identity={'text':speech_text.clean(j,text),'language':u['language'],'voice':full_cast.voice_identity(voice) if 'cast' in u else voice,'backend':j['backend'],
               'seed':options['seed'],'split_chars':0,'max_new_tokens':1500,
               'cfg_scale':options.get('cfg_scale',1),'codec':'hoppou-s16le-24000',
               'receipt_revision':j.get('speech_contract',1)}
@@ -295,9 +296,14 @@ def omit_reactions(store,jid,observations,*,expect_revision):
         return job
 
 
-def speak(engine,unit,voice):
-    text,options=performance.request(unit)
+def speak_text(engine,job,text,voice,options):
+    text,options=speech_text.request(job,text,options)
     return engine.speech(text,voice,**options)
+
+
+def speak(engine,unit,voice,job=None):
+    text,options=performance.request(unit)
+    return speak_text(engine,job or {},text,voice,options)
 
 def valid_clip(store,k,*,voice_sha256=None):
     p=store.root/'clips'/k
@@ -563,7 +569,7 @@ def generate_takes(engine,j,todo,parallel):
         started=time.monotonic()
         for attempt in range(2):
             try:
-                data,receipt=speak(engine,u,full_cast.effective_voice(j,u))
+                data,receipt=speak(engine,u,full_cast.effective_voice(j,u),j)
                 receipt['request_wall_seconds']=time.monotonic()-started
                 return data,receipt,attempt
             except Error as exc:
@@ -612,7 +618,7 @@ def generate_with_timing(store, job, selected, parallel, engine_session):
         def synthesize(text,options):
             try:
                 with session.use(job['backend']) as engine:
-                    return engine.speech(text,full_cast.effective_voice(job,unit),**options)
+                    return speak_text(engine,job,text,full_cast.effective_voice(job,unit),options)
             finally:
                 # Speech recognition runs after the model releases memory.
                 session.release()
@@ -699,7 +705,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                 selected=list(todo.items())[:max_new_takes] if max_new_takes is not None else list(todo.items())
                 for _,take in selected:
                     request_text,options=performance.request(take)
-                    try:validate_request(request_text,full_cast.effective_voice(j,take),options.get('instruction'))
+                    try:validate_request(speech_text.clean(j,request_text),full_cast.effective_voice(j,take),options.get('instruction'))
                     except Error:
                         j['failed_take']={'utterance':take['id'],'key':clip_key(take,j),'seed':take.get('seed',42)};raise
                 with closing(generate_with_timing(

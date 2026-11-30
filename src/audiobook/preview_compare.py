@@ -4,7 +4,7 @@ from io import BytesIO
 import re
 import wave
 
-from . import performance
+from . import performance, speech_text
 from .backend import Engine, validate_request
 from .core import Error, RATE, atomic, digest, filehash, key, loadjson, writejson
 
@@ -21,7 +21,7 @@ def read_controls(path):
                     'Supply a readable JSON object mapping take names to their settings.') from exc
 
 
-def requests(unit, voice, backend, controls):
+def requests(unit, voice, backend, controls, *, job=None):
     if not isinstance(controls, dict) or not controls:
         raise Error('preview_compare', 'Supply a JSON object with at least one named take.')
     saved_text, saved_options = performance.request(unit)
@@ -68,6 +68,7 @@ def requests(unit, voice, backend, controls):
         })
         if sampling:
             options['sampling'] = sampling
+        text = speech_text.clean(job or {}, text)
         validate_request(text, voice, instruction)
         yield name, text, options
 
@@ -94,7 +95,7 @@ def audition(store, job, unit, controls):
     """Save checked transport receipts and preview WAVs outside the book."""
     from .full_cast import effective_voice
     voice, backend = effective_voice(job,unit), job['backend']
-    cases = list(requests(unit, voice, backend, controls))
+    cases = list(requests(unit, voice, backend, controls, job=job))
     root = store.path(job) / 'auditions'
     if root.is_symlink() or root.is_junction():
         raise Error('unsafe_path', 'The comparison directory cannot be a symlink or junction.')

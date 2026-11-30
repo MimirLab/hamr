@@ -1,0 +1,45 @@
+"""Prepare the speech payload while retaining the source's typography."""
+from bisect import bisect_left
+import re
+
+from .core import Error
+
+
+REVISION = 1
+WORD_JOINERS = "\ufeff\u2060"
+PUNCTUATION_LAYOUT = re.compile(r'(?<![\ufeff\u2060 \u200a])[\ufeff\u2060 \u200a]++[—…]')
+DROP_JOINERS = str.maketrans('', '', WORD_JOINERS)
+
+
+def clean(job, text):
+    if job.get('speech_text_revision') != REVISION or not any(mark in text for mark in WORD_JOINERS):
+        return text
+    return PUNCTUATION_LAYOUT.sub(lambda match: match[0].translate(DROP_JOINERS), text)
+
+
+def request(job, text, options):
+    cleaned = clean(job, text)
+    scopes = options.get('quote_guidance')
+    if cleaned == text or scopes is None:
+        return cleaned, options
+    if (not isinstance(scopes,list) or not 1<=len(scopes)<=8
+            or any(not isinstance(span,list) or len(span)!=2 for span in scopes)):
+        raise Error('quote_guidance','Supply an ordered list of quote byte ranges.')
+
+    # The planner still uses printed character coordinates. Convert the
+    # decoder's UTF-8 boundaries to the exact payload it will receive.
+    original = text.encode('utf-8')
+    removed = [match.start()+i for match in PUNCTUATION_LAYOUT.finditer(text)
+               for i,char in enumerate(match[0]) if char in WORD_JOINERS]
+
+    def project(point):
+        if type(point) is not int or not 0 <= point <= len(original):
+            raise Error('quote_guidance','Supply ordered quote ranges on UTF-8 boundaries.')
+        try:
+            characters = len(original[:point].decode('utf-8'))
+        except UnicodeDecodeError as exc:
+            raise Error('quote_guidance','Supply ordered quote ranges on UTF-8 boundaries.') from exc
+        return point - 3*bisect_left(removed, characters)
+
+    converted = [[project(start), project(end)] for start,end in scopes]
+    return cleaned, {**options,'quote_guidance':converted}

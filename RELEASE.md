@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev125
+# hamr 0.4.9.dev126
+
+- New jobs keep ebook layout marks next to em dashes and ellipses in the source and companion. Hamr leaves those marks out of the speech request so they do not interfere with delivery. Guided quotations still target the same words, and saved jobs keep their original synthesis requests.
+
+## hamr 0.4.9.dev125
 
 - Full Cast can recognize the same speaker on either side of a dash-delimited narrator aside, using an explicit speech cue or evidence from the surrounding exchange. Breeze can read the complete thought together while Hamr checks where the original aside can be inserted.
 
