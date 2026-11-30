@@ -908,6 +908,47 @@ def test_full_cast_preserves_emphasis_on_the_exact_owned_quote(tmp_path,monkeypa
     assert not any(unit.get('performance_candidate') for unit in off['utterances'])
 
 
+@pytest.mark.parametrize('style',['marked_word','all_italic','partial_word','upright'])
+def test_native_pdf_projects_only_usable_typography_onto_the_actor(tmp_path,monkeypatch,style):
+    from reportlab.pdfgen import canvas
+    from audiobook import pdf_geometry
+
+    path = tmp_path/'book.pdf'
+    page = canvas.Canvas(str(path),invariant=True)
+    line = page.beginText(60,740)
+    if style in ('marked_word','partial_word'):
+        line.setFont('Times-Roman',12)
+        line.textOut('"Is that the way ')
+        line.setFont('Times-Italic',12)
+        line.textOut('you' if style=='marked_word' else 'yo')
+        line.setFont('Times-Roman',12)
+        line.textOut(('' if style=='marked_word' else 'u')+' manage?" Alice asked.')
+    else:
+        line.setFont('Times-Italic' if style=='all_italic' else 'Times-Roman',12)
+        line.textOut('"Is that the way you manage?" Alice asked.')
+    page.drawText(line)
+    page.save()
+    doc = inspect(path)
+    block, = doc.blocks
+    glyph_marks = block.locator.get('pdf_font_styles',[])
+    assert [row['source'] for row in glyph_marks]=={
+        'marked_word':['you'],'all_italic':[block.source],'partial_word':['yo'],'upright':[]}[style]
+    result = planner.plan(doc,{'full_cast':{}})
+    actor,narrator = result['utterances']
+    assert [actor['text'],narrator['text']]==['"Is that the way you manage?"','Alice asked.']
+    assert actor['cast']['label']=='Alice' and narrator['cast']['speaker']=='narrator'
+    assert ('performance_candidate' in actor)==(style=='marked_word')
+    assert 'performance_candidate' not in narrator
+    old = planner.plan(doc,{'full_cast':{}},rule_revision='faithful-164')
+    assert not any(unit.get('performance_candidate') for unit in old['utterances'])
+    if style=='marked_word':
+        mark, = actor['performance_candidate']['evidence']
+        assert block.source[slice(*mark['target_span'])]=='you'
+    monkeypatch.setattr(pdf_geometry,'italic_glyph_spans',lambda *args:[])
+    baseline, = inspect(path).blocks
+    assert baseline.id==block.id and baseline.source==block.source
+
+
 @pytest.mark.parametrize('text',[
     '“Did you read *It* yesterday?” she asked.',
     '“Did *you*nger soldiers see you before dark?” she asked.',

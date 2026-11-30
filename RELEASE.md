@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev130
+# hamr 0.4.9.dev131
+
+- Native PDF intake carries visible italic runs into the existing emphasis rules. A supported marked pronoun can guide solo narration or its exact Full Cast actor while preserving every source word and its block identifier.
+
+## hamr 0.4.9.dev130
 
 - Full Cast can let one actor finish a thought across another speaker’s interjection when the printed dashes and source ownership establish the continuation. Hamr verifies the cut and keeps the other speaker and narrator in their original positions.
 - Full Cast keeps supported italics-based emphasis with the actor’s exact words after separating a quote from its narrator tag. A reporting instruction such as whispering can coexist with the marked stress.
