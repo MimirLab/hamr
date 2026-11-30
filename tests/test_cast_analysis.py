@@ -584,6 +584,83 @@ def test_a_narrated_action_supports_the_resumed_turn_without_inventing_a_habit(t
     assert directed==['--Do not you all agree?”']
 
 
+@pytest.mark.parametrize(('title','description','address','contact','seam','established'),[
+    ('Mr.','I am a weak old man.','father','his','\n\n',True),
+    ('Mrs.','I am a weak old woman.','mother','her','\n\n',True),
+    ('Mr.','I once met a weak old man.','father','his','\n\n',False),
+    ('Mr.','I am a weak old man.','father','her','\n\n',False),
+    ('Mr.','I am a weak old woman.','father','his','\n\n',False),
+    ('Mr.','I am a weak old man.','father','his','\n\nThe window rattled.\n\n',False),
+])
+def test_family_reply_binds_both_halves_of_the_report_in_source(
+    tmp_path,title,description,address,contact,seam,established,
+):
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    source = tmp_path/'bells.txt'
+    source.write_text(
+        f'{title} Bell said, “The window is still open.”\n\n'
+        'Miss Bell answered, “I can close it.”\n\n'
+        f'“Dear child,” said Bell, “you are very kind. {description} Let us sit here.”'
+        f'{seam}“Oh, my {address}!” cried Miss Bell, taking {contact} hand, “let me sit by you.”',
+        encoding='utf-8')
+    doc = inspect_source(source)
+    old = Analysis(doc,{},shared_speech=True,identity_revision=for_rules('faithful-145'))
+    current = Analysis(doc,{},shared_speech=True,identity_revision=for_rules(RULES))
+
+    def exchange(graph):
+        passages = cast_analysis.Passages(graph)
+        return [row for row in passages.fragments
+                if passages.text[slice(*passages.range(row))].startswith(('“Dear child,','“you are very kind.'))]
+
+    original,updated = exchange(old),exchange(current)
+    assert [row['parts'] for row in updated]==[row['parts'] for row in original]
+    assert len(updated)==2 and all(row['speaker'] is None for row in original)
+    if established:
+        assert {current.roles[row['speaker']]['label'] for row in updated}=={f'{title} Bell'}
+        assert len({row['turn'] for row in updated})==1
+        assert all(row['basis']=='cast_exchange' and all(
+            cast_analysis.valid_attribution_part(current,part) for part in row['attribution_witness']['parts']
+        ) for row in updated)
+        output = plan(doc,{'full_cast':True})
+        assert actor_rows(output,'“Dear child,”')==[f'{title} Bell']
+        assert any('said Bell' in row['text'] and row['cast']['speaker']=='narrator'
+                   for row in output['utterances'])
+    else:
+        assert all(row['speaker'] is None for row in updated)
+
+
+@pytest.mark.parametrize('next_column',[False,True])
+def test_family_reply_follows_verified_native_pdf_lines(next_column):
+    from audiobook.intake import Block, Document
+
+    lines = [
+        ('Mr. Bell said, “The window is still open.”','a'),
+        ('Miss Bell answered, “I can close it.”','b'),
+        ('“Dear child,” said Bell, “you are very kind. I am a','c'),
+        ('weak old man, and I have little time left.”','c'),
+        ('“Oh, my father!” cried Miss Bell, taking his hand, “let me sit by you.”','d'),
+    ]
+    blocks = [Block(str(i),line,{
+        'format':'pdf','page':1,'line':i,'tagged_paragraph':paragraph,
+        'rect':[320 if next_column and i==4 else 52,720-i*15,510,731-i*15],
+    }) for i,(line,paragraph) in enumerate(lines)]
+    book = plan(Document('The Bells','pdf','edition',blocks),{'full_cast':True})
+    lead,tail = book['full_cast']['quotation_fragments'][2:4]
+    assert [part['block'] for part in tail['parts']]==['2','3']
+    assert lead['speaker']==tail['speaker']
+    assert any('said Bell' in u['text'] and u['cast']['speaker']=='narrator'
+               for u in book['utterances'])
+    if next_column:
+        assert lead['speaker'] is None
+    else:
+        labels = {row['id']:row['label'] for row in book['full_cast']['roles']}
+        assert labels[lead['speaker']]=='Mr. Bell'
+        assert lead['turn']==tail['turn']
+
+
 def test_shared_surname_checks_the_review_without_turning_a_guess_into_a_fact(
     tmp_path,local_model,monkeypatch,
 ):
