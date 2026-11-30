@@ -17,7 +17,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 9
+REVISION = 10
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 VALLEY_PEAK = 128
@@ -56,9 +56,30 @@ def direct_spoken_turn(unit, turns, quotes):
     return turn if parts and parts==quote.get('parts') else None
 
 
-def interrupted_text(first, second):
-    left,right = (unit['text'].strip().strip('“”"').strip() for unit in (first,second))
-    if not (INTERRUPTED_END.search(left) and CONTINUED_START.match(right)) or any(mark in left+right for mark in '“”"'):
+def complete_quote_text(text):
+    """Use the source parser's paired delimiters and lexical apostrophes."""
+    from .dialogue_analysis import DELIMITERS, quotations
+
+    text = text.strip()
+    if len(text)<3 or DELIMITERS.get(text[0])!=text[-1]:
+        return ''
+    scan = quotations(text)
+    if scan.unresolved or len(scan.quotations)!=1:
+        return ''
+    quote, = scan.quotations
+    if quote.mixed_delimiters or quote.start!=0 or quote.end!=len(text):
+        return ''
+    return text[1:-1].strip()
+
+
+def interrupted_text(first, second, revision):
+    if revision>=10:
+        left,right = (complete_quote_text(unit['text']) for unit in (first,second))
+    else:
+        left,right = (unit['text'].strip().strip('“”"').strip() for unit in (first,second))
+        if any(mark in left+right for mark in '“”"'):
+            return None
+    if not (INTERRUPTED_END.search(left) and CONTINUED_START.match(right)):
         return None
     left = INTERRUPTED_END.sub('—',left)
     right = CONTINUED_START.sub('',right,count=1)
@@ -68,7 +89,7 @@ def interrupted_text(first, second):
     return [left,tail[:-1]+'.' if tail.endswith(',') else tail]
 
 
-def cross_speaker_links(plan):
+def cross_speaker_links(plan, revision=REVISION):
     """Connect an explicitly broken thought while keeping the interjecting turn independent."""
     cast = plan.get('full_cast',{})
     turns = {turn['id']:turn for turn in cast.get('dialogue_turns',())}
@@ -80,7 +101,7 @@ def cross_speaker_links(plan):
         a,b,c = (unit['cast']['speaker'] for unit in (first,reply,second))
         if a!=c or a==b or independently_directed(first) or independently_directed(second):
             continue
-        if not (parts:=interrupted_text(first,second)):
+        if not (parts:=interrupted_text(first,second,revision)):
             continue
         verified = [direct_spoken_turn(unit,turns,quotes) for unit in (first,reply,second)]
         if not all(verified) or len({turn['scene'] for turn in verified})!=1:
@@ -225,7 +246,7 @@ def source_turns(plan, revision=REVISION):
             left += '—'
         yield first,second,{'turn':turn,'reporter':tag['id'],'source':source,'parts':[left,right]}
     if revision>=9:
-        yield from cross_speaker_links(plan)
+        yield from cross_speaker_links(plan,revision)
 
 
 def cross_speaker_groups(pairs):
@@ -250,7 +271,7 @@ def cross_speaker_groups(pairs):
 
 def bind(store, job):
     revision = job.get('continued_dialogue_contract')
-    if revision not in (1,2,3,4,5,6,7,8,REVISION) or 'full_cast' not in job['plan']:
+    if revision not in (1,2,3,4,5,6,7,8,9,REVISION) or 'full_cast' not in job['plan']:
         return
     possible = list(source_turns(job['plan'],revision))
     if not possible:
@@ -292,8 +313,8 @@ def bind(store, job):
         contract = revision
         if revision==6 and all(part[:1].islower() for part in turn['parts'][1:]):
             contract = 5
-        if revision>=9 and 'interjections' not in turn:
-            contract = 8
+        if revision>=9:
+            contract = 9 if 'interjections' in turn else 8
         binding = key([contract,turn,reference,job['backend'],recipe])
         for index,unit in enumerate(members):
             units[unit['id']] = {**turn,'binding':binding,'side':index,'revision':contract}

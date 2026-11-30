@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev131
+# hamr 0.4.9.dev132
+
+- Full Cast uses the source quotation parser for interrupted thoughts across actors. An edition can use double quotes, single quotes or guillemets and keep the same continuation. Apostrophes inside the actor’s words stay in the synthesis request.
+
+## hamr 0.4.9.dev131
 
 - Native PDF intake carries visible italic runs into the existing emphasis rules. A supported marked pronoun can guide solo narration or its exact Full Cast actor while preserving every source word and its block identifier.
 

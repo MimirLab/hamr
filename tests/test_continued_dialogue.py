@@ -78,6 +78,20 @@ def test_reported_interjection_keeps_the_other_character_and_every_narrator_take
         assert not list(continued_dialogue.source_turns(reading))
 
 
+@pytest.mark.parametrize(('opening','closing'),[('‘','’'),('«','»'),('‹','›'),("'","'")])
+def test_interjections_use_balanced_printed_quotes_without_removing_lexical_apostrophes(tmp_path,opening,closing):
+    path = tmp_path/'dialogue.txt'
+    path.write_text(f'{opening}I don’t mind where--{closing} said Mira.\n\n'
+                    f'{opening}The lane is dark,{closing} said Owen.\n\n'
+                    f'{opening}--so long as I see you again,{closing} Mira added.',encoding='utf-8')
+    reading = plan(inspect(path),{'full_cast':{}})
+    assert not list(continued_dialogue.cross_speaker_links(reading,9))
+    first,second,link = next(continued_dialogue.cross_speaker_links(reading))
+    assert first['text'].startswith(opening) and second['text'].endswith(closing)
+    assert first['cast']['label']==second['cast']['label']=='Mira'
+    assert link['parts']==['I don’t mind where—','so long as I see you again.']
+
+
 @pytest.mark.parametrize('format',['txt','pdf'])
 def test_fronted_clause_brings_only_its_completed_thought_into_the_joint_take(tmp_path,format):
     source = tmp_path/f'lantern.{format}'
