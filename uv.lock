@@ -197,7 +197,7 @@ wheels = [
 
 [[package]]
 name = "hamr"
-version = "0.4.9.dev98"
+version = "0.4.9.dev99"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },

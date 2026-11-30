@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v69'
+POLICY='bounded-english-composed-scale-typed-v70'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -26,6 +26,10 @@ MASKED_YEAR_TRANSCRIPT=re.compile(
     r'(?<![\w.])(?:(?P<prefix>[1-9][0-9]{2})|(?P<century>[1-9][0-9])[ \t.,…-]+'
     rf'(?P<decade>{"|".join(MASKED_YEAR_DECADES)}))[ \t.,…-]+something\b',re.I)
 PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',re.I)
+BOUNDARY_COMPOUNDS=(('any','one'),('every','one'),('first','rate'),('two','score'),('pen','holder'))
+COMPOUND_FORMS=re.compile(r"(?<![\w'’\-‐‑])(?:"+'|'.join(
+    rf'(?P<{first}{last}>{first}(?:[^\S\r\n]+|[-‐‑])?{last})' for first,last in BOUNDARY_COMPOUNDS
+)+r")(?![\w'’\-‐‑])",re.I)
 SPECIAL_NEGATIVES={"can't":'can',"won't":'will',"shan't":'shall'}
 HAVE_CONTRACTIONS = {word+"'ve":(word,'have') for word in
                      ('i','you','we','they','could','should','would','might','must')}
@@ -144,6 +148,22 @@ def word_context(text,start,end):
         return re.sub(r'\W','',items[-1 if last else 0]).casefold() if items else ''
 
     return adjacent(text[max(0,start-90):start],True),adjacent(text[end:end+90],False)
+
+
+def compound_observation(expected,observed):
+    intended={}
+    for match in COMPOUND_FORMS.finditer(expected):
+        neighbors=word_context(expected,*match.span())
+        if any(neighbors):
+            intended.setdefault((match.lastgroup,neighbors),set()).add(match[0].casefold())
+    if not intended:
+        return observed
+
+    def match_form(match):
+        forms=intended.get((match.lastgroup,word_context(observed,*match.span())),())
+        return next(iter(forms)) if len(forms)==1 and match[0].casefold() not in forms else match[0]
+
+    return COMPOUND_FORMS.sub(match_form,observed)
 
 
 def contextual_years(expected,observed):
@@ -443,6 +463,7 @@ def contextual_clock_observation(expected, observed):
 def notation_observation(expected, observed, *, name_roles=None):
     """Resolve ASR formatting that represents the chosen spoken reading."""
     observed=spoken_currency_observation(expected,observed)
+    observed=compound_observation(expected,observed)
     observed=contextual_masked_years(expected,observed)
     observed=contextual_years(expected,observed)
     observed=domain_notation(expected,observed)
