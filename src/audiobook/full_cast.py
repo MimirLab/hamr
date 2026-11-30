@@ -644,7 +644,10 @@ class Analysis:
                                                narration=self.source_presentations.get(role,()),
                                                source_age=self.source_voice_fit>=9,
                                                source_voice_fit=self.source_voice_fit):
-                    dossiers[role]['actor_proposal'] = proposal
+                    field = ('actor_analysis' if self.source_voice_fit>=17
+                             and proposal['status'] in ('context_limit','local_text_reply')
+                             else 'actor_proposal')
+                    dossiers[role][field] = proposal
         source_reports = self.discovery['identity_revision']>=12
         scenes = receipt.get('scenes') if biographies else None
         if scenes or source_reports:

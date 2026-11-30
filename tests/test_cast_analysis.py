@@ -1512,6 +1512,57 @@ def test_source_only_character_dossier_survives_the_handoff_to_speech(tmp_path,l
     assert job['intake']['state']=='complete'
 
 
+@pytest.mark.parametrize('error', ['context_limit', 'local_text_reply'])
+def test_finished_actor_design_error_keeps_the_source_voice(tmp_path, local_model, monkeypatch, capsys, error):
+    from audiobook.cast_reference import pending
+    from audiobook.core import Error
+
+    source = tmp_path/'dialogue.txt'
+    source.write_text('Mira had a low-pitched voice.\n\n“Bring the lantern inside,” Mira said.\n\n'
+                      'Jon had a high-pitched voice.\n\n“I will light it,” Jon replied.', encoding='utf-8')
+    policy = {'full_cast':{}}
+    baseline = plan(inspect_source(source),policy)
+    roles = {row['label']:row['id'] for row in baseline['full_cast']['roles']}
+    model = local_text.LocalTextRuntime
+    original = model.decide
+    attempts = []
+
+    def decide(self, messages, schema, limit):
+        payload = json.loads(messages[1]['content'])
+        if 'accepted_claims' in payload:
+            return {'sections':[]},{}
+        if payload.get('pronunciation_fixed'):
+            if payload['character']=='Mira':
+                attempts.append(payload)
+                if error=='context_limit':
+                    raise local_text.ContextLimit('The reference design exceeds this context.')
+                raise Error(error,'The local model did not return the complete design.')
+            return {name:spec['enum'][0] for name,spec in schema['properties'].items()},{}
+        return original(self,messages,schema,limit)
+
+    monkeypatch.setattr(model,'decide',decide)
+    store = Store(tmp_path/'state')
+    job = store.get(jobs.create(store,source,'cast:james-burke',policy,cast_analysis='auto')['job'])
+    assert len(attempts)==2
+    assert job['intake']['state']=='complete'
+    plan_after = job['plan']
+    assert plan_after['utterances']==baseline['utterances']
+    dossiers = plan_after['full_cast']['dossiers']
+    mira,jon = roles['Mira'],roles['Jon']
+    assert dossiers[mira]['actor_analysis']['status']==error
+    assert dossiers[mira]['actor_proposal']==baseline['full_cast']['dossiers'][mira]['actor_proposal']
+    assert dossiers[mira]['actor_proposal']['profile']['pitch']=='low'
+    assert dossiers[jon]['actor_proposal']['status']=='proposed'
+    assert 'actor_analysis' not in dossiers[jon]
+    assert set(pending(job))=={mira,jon}
+    receipt = plan_after['policy']['full_cast']['analysis']
+    old = plan(inspect_source(source),{**policy,'full_cast':{'analysis':receipt}},rule_revision='faithful-152')
+    assert old['full_cast']['dossiers'][mira]['actor_proposal']['status']==error
+    assert cli.main(['--home',str(store.root),'cast','dossier',job['id'],'--role','Mira'])==0
+    out = capsys.readouterr().out
+    assert 'Proposed actor direction' in out and 'Local voice analysis' in out
+
+
 def test_reading_rule_upgrade_refreshes_changed_character_evidence(tmp_path,local_model,monkeypatch):
     source = tmp_path/'talk.txt'
     source.write_text('“Come,” said her mistress kindly, “You must tell me.”\n\n'
