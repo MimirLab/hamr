@@ -8,12 +8,21 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 10
+ROLE_EVIDENCE_REVISION = 11
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
     r'\b(?:born|grew up|years? old|older than|younger than|learning English|'
     r'learned to (?:speak|read)|came from|brought up|raised)\b', re.I)
+NAMED_FORMATION = re.compile(
+    r'\s*(?:,\s*who\s+)?(?:'
+    r'(?:trained\s+as|speciali[sz]ed\s+in)\b'
+    r'|(?:(?:is|was|had been)(?:,\s*as (?:has been|had been|was) '
+    r'(?:said|mentioned|hinted|noted),)?\s+|,\s*)'
+    r'an?\s+(?:(?:former\s+)?(?:student|pupil|scholar|apprentice|disciple|graduate)'
+    r'\s+(?:of|at|in|under|to|from)\b'
+    r'|(?:man|woman|person|gentleman|lady)\s+of\s+'
+    r'(?:[^\W\d_]+[ -]){1,4}(?:tastes|interests|learning)\b))', re.I)
 REPORTING_NOUN = re.compile(r'the (?P<head>[^\W\d_]+)',re.I)
 PLURALS = {'man':'men','woman':'women','person':'people','child':'children'}
 SUBJECT_LEAVES = re.compile(
@@ -328,7 +337,22 @@ def narrated_introduction(analysis,role,prior,anchor):
     return link
 
 
-def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False, prefer_owned=False):
+def authored_formation(row, role):
+    """Find an explicit formation cue governed by the target's narrated name."""
+    text = row['source']['text']
+    protected = (*row['speech'], *row.get('reporting', ()), *row.get('unresolved_reports', ()))
+    for mention in row['mentions']:
+        if mention['role']!=role:
+            continue
+        if found := NAMED_FORMATION.match(text,mention['end']):
+            if not any(part['start']<found.end() and mention['start']<part['end']
+                       for part in protected):
+                return True
+    return False
+
+
+def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False, prefer_owned=False,
+             formation_role=None):
     """Mix early, late, relevant and nearby evidence across the actual edition."""
     anchors = [index for index,(_,weight) in enumerate(rows) if weight]
     if prefer_owned:
@@ -343,6 +367,13 @@ def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False,
         chosen.append(context_index)
         if link_anchor and context_index+1 not in chosen:
             chosen.append(context_index+1)
+    if formation_role is not None:
+        # Keep a few explicit clues without replacing the ordinary source
+        # coverage or expanding the local model's packet.
+        anchors = [i for i,(row,weight) in enumerate(rows)
+                   if weight>=2 and authored_formation(row,formation_role)][:2]
+        available = max(0,count-len(chosen))
+        chosen.extend([i for i in anchors if i not in chosen][:available])
     for index in chosen:
         seen.add((rows[index][0]['chapter'],rows[index][0]['scene']))
     cue = re.compile(cue_pattern,re.I) if cue_pattern else None
@@ -459,7 +490,9 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
         for group,(wanted,cue,prompt) in groups.items():
             context_index = introduction if group in ('formation','character') else None
             evidence = retrieve(rows,cue,count,context_index=context_index,link_anchor=bool(link),
-                                prefer_owned=named_subjects and group in ('formation','voice_and_phases'))
+                                prefer_owned=named_subjects and group in ('formation','voice_and_phases'),
+                                formation_role=role if role_evidence_revision>=11
+                                and group in ('formation','character') else None)
             existing = {row['id'] for row in evidence}
             for hit in hits_by_group.get(group,()):
                 row = catalog.get(hit['id'])

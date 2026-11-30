@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev116
+# hamr 0.4.9.dev117
+
+- Full Cast keeps clear descriptions of a character’s education and interests in the material used to write their biography. It prioritizes evidence attached to the named character within the existing model budget.
+
+## hamr 0.4.9.dev116
 
 - Full Cast keeps the same character when a reporting tag adds a phrase such as “with enthusiasm” or “in a soft voice.” The narrator still reads the complete tag, and saved voice choices remain in effect.
 
