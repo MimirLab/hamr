@@ -216,6 +216,56 @@ def test_name_dispute_checks_the_complete_printed_name_around_the_changed_word()
     assert dispute('The artist waited at the door.','The painter waited at the door.') is None
 
 
+def test_review_finds_mentioned_names_without_changing_saved_speech_evidence(case, capsys):
+    from audiobook.cli import main
+    from audiobook.core import filehash
+
+    store, jid, primary, calls, _, add_clips = case
+    job = store.get(jid)
+    template = job['plan']['utterances'][0]
+    original = '“Thou art free. Wulfric de Talbot warreth not with babes, and Jakin here shall bear thee company.”'
+    samples = [
+        (original, original.replace('Wulfric', 'Wulfrig').replace('Jakin', 'Jacin'), original),
+        (original, original.replace('Talbot', 'Tolbert'), original),
+        (original, original.replace('Jakin', 'Simon'), original),
+        (original, original.replace('Jakin', 'Jacin').replace('bear', 'bring'), original),
+        (original, original.replace('Jakin', 'Jacin'), original.replace('Jakin', 'Jacin')),
+        ('Morning came too soon.', 'Warning came too soon.', 'Morning came too soon.'),
+        ('He called Us at the gate.', 'He called wuss at the gate.', 'He called Us at the gate.'),
+        ('She saw the Ptero-what-do-you-call-thems.', 'She saw the Tarot what do you call thems.',
+         'She saw the Ptero-what-do-you-call-thems.'),
+    ]
+    blocks, units = [], []
+    for index, (planned, _, source) in enumerate(samples):
+        block = f'b{index}'
+        blocks.append({**job['document']['blocks'][0], 'id':block, 'source':source})
+        units.append({**template, 'id':f'u{index:05d}', 'text':planned, 'seed':42+index, 'sources':[block],
+                      'cast':{'speaker':'narrator', 'reading_parts':[{'block':block, 'start':0, 'end':len(source)}]}})
+    job['document']['blocks'] = blocks
+    job['plan']['utterances'] = units
+    job['plan']['full_cast'] = {'roles':[{'id':'character:simon','label':'Simon'}]}
+    job['plan']['plan_sha256'] = key(job['plan'])
+    job['voice'].update(reference_sha256='test reference', transcript='Neutral recording.')
+    store.save(job)
+    add_clips()
+    for unit, (_, heard, _) in zip(units, samples, strict=True):
+        clip = clip_key(unit, job)
+        cache.write_observation(store, clip, valid_clip(store, clip), primary,
+                                {'text':heard, 'segments':[], 'seconds':3, 'timing_kind':'unavailable'})
+    assert qa(case, require_review=True)['flagged_passages'] == len(samples)
+    report = store.path(job)/'qa-r1.json'
+    digest = filehash(report)
+    before = store.get(jid)
+    assert main(['--home', str(store.root), 'review', jid, '--json']) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data['status'] == 'needs_review' and data['count'] == len(samples)
+    groups = {group['reason']:group['passages'] for group in data['groups']}
+    assert [entry['listen_for'] for entry in groups['name']] == [['Wulfric de Talbot', 'Jakin'], ['Wulfric de Talbot']]
+    assert [entry['utterance'] for entry in groups['words']] == [row['id'] for row in units[2:]]
+    assert groups['name'][0]['transcript'] == samples[0][1]
+    assert filehash(report) == digest and store.get(jid) == before and not calls
+
+
 def test_repeat_qa_reuses_only_raw_observations_and_rescores(case):
     s,jid,profile,calls,_,_=case;qa(case,require_review=True);first=len(calls);result=qa(case,require_review=True)
     assert len(calls)==first and result['flagged_passages']==0

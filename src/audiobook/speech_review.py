@@ -8,6 +8,7 @@ import tempfile
 import wave
 
 from .core import Error, RATE, digest, key, loadjson
+from .cast_name_qa import mentioned_name_sites, name_roles
 from .installation import command
 from .jobs import clip_key, final_path, valid_clip, valid_take
 from .qa_cache import saved_transcript
@@ -94,6 +95,7 @@ def snapshot(store, job):
     except (OSError, ValueError, TypeError, KeyError):
         pass
     blocks = {block['id']: block for block in job['document']['blocks']}
+    cast_names = name_roles(job)
     passages = {u['id']: u for u in job['plan']['utterances']}
     by_take = defaultdict(list)
     history = []
@@ -144,6 +146,12 @@ def snapshot(store, job):
                          '--output', f'hamr-review-{jid}-{uid}-r{rev}')
         repair = (command(store.root, 'show', jid, '--content') if reason == 'planned_reading'
                   else command(store.root, 'repair', jid, '--retake', uid, '--expect-revision', str(rev)))
+        name = row.get('cast_name_dispute', {})
+        mentioned = []
+        if reason == 'words' and not name and row:
+            mentioned = mentioned_name_sites(u, row, blocks, cast_names)
+            if mentioned:
+                reason = 'name'
         pattern = REASONS[reason][1]
         if reason == 'words' and len(edits) == 1:
             edit = edits[0]
@@ -154,11 +162,10 @@ def snapshot(store, job):
             listen_for = [' '.join(ending)]
         elif reason == 'meaning':
             pattern = pending['flags'][0]
-        name = row.get('cast_name_dispute',{})
         if reason=='name':
-            printed = name['printed']
+            listen_for = mentioned or list(dict.fromkeys(site['printed'] for site in name.get('sites',[name])))
+            printed = ', '.join(listen_for)
             pattern = name_patterns.setdefault(printed.casefold(),printed)
-            listen_for = list(dict.fromkeys(site['printed'] for site in name.get('sites',[name])))
         comparison = name.get('second_observation') or {}
         second = (comparison or row.get('replacement_ending_confirmation') or {}).get('text')
         if second is None:
@@ -168,6 +175,8 @@ def snapshot(store, job):
             if receipt and receipt['sha256']==pcm:
                 second = saved_transcript(store,clip,pcm,secondary)
         warnings = list(row.get('observation_warnings',[]))
+        if mentioned:
+            warnings.append('The disagreement falls on possible names printed in the source. Listen to verify their pronunciation.')
         if comparison.get('matches_reading'):
             warnings.append('The independent checker recovered the planned words from this take.')
         if third:=name.get('third_observation'):
