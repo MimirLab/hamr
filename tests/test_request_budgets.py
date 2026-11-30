@@ -1,3 +1,4 @@
+import shlex
 import subprocess
 import sys
 import time
@@ -102,7 +103,9 @@ def test_single_huge_token_is_rejected_before_transport(value):
 
 def test_startup_health_body_has_its_own_total_budget(tmp_path,monkeypatch):
     script=Path(__file__).with_name('owned_stream_server.py');binary=tmp_path/'fake-backend';model=tmp_path/'model';model.write_text('CPU-only fault control')
-    binary.write_text('#!'+sys.executable+'\nimport os,sys\nos.execv(sys.executable,[sys.executable,'+repr(str(script))+','+repr(str(tmp_path/'port'))+',"body","normal",*sys.argv[1:]])\n');binary.chmod(0o755)
+    command = shlex.join([sys.executable,str(script),str(tmp_path/'port'),'body','normal'])
+    binary.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+    binary.chmod(0o755)
     identity={'binary':str(binary),'binary_sha256':filehash(binary),'model':str(model),'model_sha256':filehash(model),'settings':{}}
     monkeypatch.setattr(Engine,'STARTUP_SECONDS',.35);monkeypatch.setattr(Engine,'TERMINATE_SECONDS',.05)
     engine=Engine(Store(tmp_path/'state'),identity);started=time.monotonic()

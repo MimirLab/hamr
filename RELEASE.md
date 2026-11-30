@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev90
+# hamr 0.4.9.dev91
+
+- Saved Full Cast text and embedding profiles keep working when you move their parent workspace and leave a directory link at the old location. Hamr still verifies the installed model bytes and runtime before use.
+
+## hamr 0.4.9.dev90
 
 - Full Cast can follow a narrated character through a question about an injury even when the text switches pronouns. Attached dialogue keeps the character’s voice, and the narrator reads the printed reporting words.
 - Full Cast speech review groups name differences when the verifier gets the surrounding title right, including a printed name shared by multiple cast roles. It still checks the complete spoken line and flags a different known cast name.

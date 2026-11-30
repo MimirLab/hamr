@@ -7,7 +7,8 @@ import numpy as np
 
 from .backend import remaining_bytes, runtime_tree, verified_runtime
 from .cast_profiles import CATALOG, MIB, accelerators, architecture, asset_path, fit, route_fingerprint
-from .cast_setup import check_archive, device_name, get_asset, owned_asset_directory, process_peak_rss
+from .cast_setup import (check_archive, device_name, get_asset, owned_asset_directory,
+                         pinned_executable, process_peak_rss)
 from .core import Error, filehash, key, loadjson, writejson
 from .hardware import inspect_host
 from .installation import command
@@ -179,13 +180,7 @@ def verified_recipe(store,record):
         if row['run_reason'] or record['identity']!=identity(row):
             raise Error('embedding_fit',row['run_reason'] or 'The selected embedding recipe has changed.',action)
         parent = asset_path(store,row['runtime']).parent
-        executable = Path(record['executable'])
-        tree = parent / executable.relative_to(parent).parts[0]
-        if (not executable.is_file() or any(path.is_symlink() or path.is_junction()
-                                           for path in (executable,tree,parent,parent.parent))
-                or not executable.resolve().is_relative_to(tree)
-                or key(runtime_tree(tree))!=record['runtime_tree_sha256']):
-            raise ValueError('runtime')
+        executable = pinned_executable(record['executable'],parent,record['runtime_tree_sha256'])
         target = asset_path(store,row['target'])
         if target.is_symlink() or target.parent.is_symlink() or target.parent.is_junction() or filehash(target)!=row['target']['sha256']:
             raise ValueError('model asset')
