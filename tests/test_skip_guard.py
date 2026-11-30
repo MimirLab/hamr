@@ -372,6 +372,7 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
     (' I said',' he said',None,None),
     (' I said',' I said again',None,None),
     (' I said','',None,None),
+    (' type',' time',None,'terminal_insertion_site'),
 ])
 def test_disputed_final_word_uses_padding_only_to_authorize_a_fresh_take(
         tmp_path,monkeypatch,first,second,padded,retry):
@@ -403,6 +404,10 @@ def test_disputed_final_word_uses_padding_only_to_authorize_a_fresh_take(
     def decode_padding(python,model,clips):
         item, = clips
         data = Path(item['path']).read_bytes()
+        if model==secondary:
+            assert retry in ('terminal_word_insertion','terminal_insertion_site')
+            assert data!=original
+            return [{'text':unit['text'],'timing_kind':'unavailable','segments':[],'seconds':0}]
         assert padded is not None and model==primary
         assert data==original+bytes(pipeline.qa_cache.ENDING_PAD_SAMPLES*2)
         assert item['receipt']=={'samples':len(data)//2,'sha256':digest(data)}
@@ -438,6 +443,10 @@ def test_disputed_final_word_uses_padding_only_to_authorize_a_fresh_take(
         if retry=='terminal_word_insertion':
             end = len(pipeline.comparison_tokens(unit['text']))
             assert record['word_disagreement']['sites']==[[end,end,pipeline.comparison_tokens(first)]]
+        if retry in ('terminal_word_insertion','terminal_insertion_site'):
+            evidence = record['word_disagreement']['terminal_endings']
+            assert evidence=={'expected_token_index':len(pipeline.comparison_tokens(unit['text'])),
+                              'primary':pipeline.comparison_tokens(first),'secondary':pipeline.comparison_tokens(second)}
     else:
         assert not calls and not final.get('automatic_retakes') and not final.get('audio_gate_approved_takes')
 

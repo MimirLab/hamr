@@ -92,6 +92,18 @@ def audible_text(row, seconds):
         return row['text']
     return ' '.join(s['text'].strip() for s in row['segments'] if s['start']<seconds+.1)
 
+
+def reading(unit,row,raw,role_names,identity):
+    from .speech_compare import comparison_tokens, notation_observation
+
+    text = audible_text(raw,row['audio_seconds'])
+    timing_valid = not any(seg['start']>=row['audio_seconds']+.1 or seg['end']>row['audio_seconds']+1
+                           for seg in raw['segments'])
+    compared = notation_observation(unit['text'],text,name_roles=role_names)
+    exact = timing_valid and comparison_tokens(compared)==comparison_tokens(unit['text'])
+    return {'observer_sha256':key(identity),'text':text,'matches_reading':exact,'timing_valid':timing_valid}
+
+
 def observation_path(store,k,pcm_sha256,identity):
     return store.root/'clips'/k/('asr-'+key({'identity':identity,'pcm_sha256':pcm_sha256})+'.json')
 
@@ -99,6 +111,52 @@ def read_observation(store,k,receipt,identity):
     p=observation_path(store,k,receipt['sha256'],identity)
     if p.is_symlink(): raise Error('unsafe_path','ASR observation cannot be a symlink.')
     return _read_saved_observation(p,receipt['sha256'],key(identity))
+
+
+def observe_subset(store, job, targets, python, model, existing, *, label, saved=None, recheck=False):
+    """Observe selected current takes with a distinct checker and cache each complete batch."""
+    if not targets or (model is None and saved is None):
+        return None, {}
+    try:
+        identity = saved if saved is not None else observer_identity(
+            python, model, Path(__file__).with_name('qa_worker.py'))
+    except (Error, OSError, ValueError):
+        return None, {}
+    if not isinstance(identity, dict):
+        return None, {}
+    fingerprint = model_fingerprint(identity)
+    if not fingerprint or None in existing or fingerprint in existing:
+        return None, {}
+
+    observations, pending, requested = {}, {}, {}
+    for unit, row in targets:
+        k = clip_key(unit, job)
+        receipt = valid_take(store, job, unit, k)
+        if not receipt or receipt['sha256'] != row['pcm_sha256']:
+            raise Error('qa_clip_changed', 'PCM changed during supplemental speech checking.')
+        if k not in observations and k not in pending:
+            if raw := read_observation(store, k, receipt, identity):
+                observations[k] = raw
+            elif not recheck:
+                pending[k] = ({'utterance': unit['id'], 'path': str(store.root/'clips'/k/'audio.pcm')}, receipt, unit)
+        requested[unit['id']] = k
+    work = list(pending.items())
+    total = len(observations)+len(work)
+    for offset in range(0, len(work), BATCH_SIZE):
+        batch = work[offset:offset+BATCH_SIZE]
+        try:
+            recognized = recognize(python, model, [clip for _,(clip,_,_) in batch])
+        except Error:
+            break
+        for (k, (_, receipt, unit)), raw in zip(batch, recognized, strict=True):
+            latest = valid_take(store, job, unit, k)
+            if not latest or latest['sha256'] != receipt['sha256']:
+                raise Error('qa_clip_changed', 'PCM changed during supplemental speech checking.')
+            write_observation(store, k, latest, identity, raw)
+            observations[k] = raw
+        print(f'{label}: {len(observations)}/{total} saved takes.', file=sys.stderr,flush=True)
+    return identity, {uid:observations[k] for uid,k in requested.items() if k in observations}
+
 
 def _read_saved_observation(path,pcm_sha256,observer_sha256):
     try:

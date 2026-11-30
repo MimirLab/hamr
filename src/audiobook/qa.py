@@ -2,7 +2,7 @@ from __future__ import annotations
 import re,time,unicodedata
 from difflib import SequenceMatcher
 from .core import Error,loadjson,writejson,key,check_revision
-from .jobs import clip_key,valid_take,summary,final_path,verify_publication,take_signature
+from .jobs import clip_key,valid_take,summary,final_path,verify_publication,take_signature,take_selection
 from .installation import command
 from .full_cast import effective_voice
 from .planner import count_words,SMALL,TENS,COUNT_RE
@@ -164,6 +164,7 @@ GAP_REVIEW = 'ASR misses an internal source phrase between recovered anchors; in
 MEASUREMENT_REVIEW = 'ASR loses the opening verb of a measurement instruction; inspect the sentence boundary.'
 CLAUSE_REVIEW = 'ASR stops near an earlier clause boundary; inspect a possibly missing final clause.'
 TAIL_REVIEW = 'ASR recovers a source prefix but misses its ending; inspect possible mid-sentence truncation.'
+RETAKEN_ENDING_REVIEW = 'An independent speech check has yet to confirm the replacement ending.'
 SOURCE_LOSS_REVIEWS = {GAP_REVIEW, MEASUREMENT_REVIEW, CLAUSE_REVIEW, TAIL_REVIEW}
 
 
@@ -200,6 +201,27 @@ def reading_identity(job, utterance):
     return key(values)
 
 
+def check_retaken_endings(store,job,utterances,rows,roles,primary,python,model,saved,recheck):
+    from .qa_cache import model_fingerprint, observe_subset, reading
+
+    attempts = {(entry['identity'],entry['seed']) for entry in job.get('automatic_retakes',())
+                if 'terminal_endings' in (entry.get('word_disagreement') or {})}
+    if not attempts:
+        return None
+    candidates = [(unit,row) for unit,row in zip(utterances,rows)
+                  if not row['flags'] and (take_selection(unit),unit.get('seed',42)) in attempts]
+    identity, observed = observe_subset(store,job,candidates,python,model,{model_fingerprint(primary)},
+                                        label='Speech QA replacement endings',saved=saved,recheck=recheck)
+    for unit,row in candidates:
+        raw = observed.get(unit['id'])
+        result = reading(unit,row,raw,roles,identity) if raw is not None else None
+        row['replacement_ending_confirmation'] = result
+        if (row['observation_warnings'] or comparison_tokens(row['comparison_text'])!=comparison_tokens(unit['text'])
+                or not result or not result['matches_reading']):
+            row['flags'].append(RETAKEN_ENDING_REVIEW)
+    return identity
+
+
 def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=False,second_model=None):
     with store.lock():
         j=store.get(jid); utterances=j['plan']['utterances']
@@ -215,10 +237,12 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         historical_challengers={}
         saved_name_observer=None
         saved_name_challenger=None
+        saved_retake_observer=None
         if recheck:
             previous=previous_report(store,j)
             saved_name_observer=previous.get('cast_name_observer')
             saved_name_challenger=previous.get('cast_name_challenger')
+            saved_retake_observer=previous.get('replacement_ending_observer')
             observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'])
             historical_challengers={(row['utterance'],row['pcm_sha256']):row['challenger_observation']
                                     for row in previous['rows'] if 'challenger_observation' in row}
@@ -308,11 +332,15 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 row['cast_name_resolution']['original_comparison_text'] = row['comparison_text']
                 row['comparison_text'] = row['expected']
                 row.pop('residual_word_edits', None)
+        retake_observer = check_retaken_endings(store,j,utterances,rows,roles,observer,python,second_model,
+                                               saved_retake_observer,recheck) if require_review else None
         report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'ASR disagreements are uncertain evidence. Recorded listening findings remain independent holds until the exact audio is accepted or replaced; a matching transcript cannot clear them.','rows':rows}
         if name_observer is not None:
             report['cast_name_observer'] = name_observer
         if name_challenger is not None:
             report['cast_name_challenger'] = name_challenger
+        if retake_observer is not None:
+            report['replacement_ending_observer'] = retake_observer
         report['primary_profile']=observer.get('profile','whisper')
         report['device']=observer.get('device','cpu')
         report['compute_type']=observer.get('compute_type','int8')

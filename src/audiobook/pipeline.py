@@ -240,22 +240,23 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 if len(state['retakes'])>=max_retakes or sum(t['identity']==identity for t in state['retakes'])>=2:
                     continue
                 mismatch=critical(u['text'],first,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
-                if directed and mismatch.isdisjoint(SOURCE_LOSSES):
-                    continue
+                if directed:
+                    mismatch &= SOURCE_LOSSES
                 if incomplete and mismatch.isdisjoint(EARLY_RETAKES):
                     continue
                 alignment = None
                 extra_ending = ()
                 flags = row.get('flags')
                 residual = not directed and flags==[qa.RESIDUAL_WORD_REVIEW]
-                if not directed and (residual or flags==[qa.WORD_ERROR_REVIEW]):
+                if flags in ([qa.RESIDUAL_WORD_REVIEW], [qa.WORD_ERROR_REVIEW]):
                     receipt = jobs.valid_take(store,j,u,clip)
                     timed = (receipt or {}).get('quote_timing',{})
                     if timed.get('selected')=='directed':
                         residual = False
                     else:
-                        alignment = aligned_substitutions(u['text'],first)
-                        if final:
+                        if not directed:
+                            alignment = aligned_substitutions(u['text'],first)
+                        if final and not row.get('observation_warnings') and not u.get('fragment_echo'):
                             extra_ending = extra_final_words(comparison_tokens(u['text']),comparison_tokens(first))
                 if mismatch or alignment or residual or extra_ending:
                     candidates.append((row,alignment,residual,extra_ending))
@@ -317,23 +318,36 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         if adjacent:=shared_adjacent_substitutions(alignment,confirmation):
                             shared.add('adjacent_word_substitution')
                             sites.update(adjacent)
-                    if extra_ending and not shared:
+                    terminal_endings = None
+                    if extra_ending and not shared and qa_cache.reading(u,row,other,{},confirming_observer)['timing_valid']:
                         expected = comparison_tokens(u['text'])
                         alternative = comparison_tokens(notation_observation(u['text'],second))
-                        if extra_final_words(expected,alternative)==extra_ending:
+                        suffix = extra_final_words(expected,alternative)
+                        if suffix==extra_ending:
                             shared.add('terminal_word_insertion')
                             sites.add((len(expected),len(expected),extra_ending))
-                        elif len(extra_ending)==1 and alternative==expected and not any(
+                        elif len(extra_ending)==len(suffix)==1 and all(word.isalpha() for word in (*extra_ending,*suffix)) and not any(
+                            retake['identity']==jobs.take_selection(u) and 'terminal_insertion_site' in retake.get('reasons',())
+                            for retake in state['retakes']
+                        ):
+                            shared.add('terminal_insertion_site')
+                        elif not u.get('performance') and len(extra_ending)==1 and alternative==expected and not any(
                             retake['identity']==jobs.take_selection(u)
                             and 'unstable_ending_observation' in retake.get('reasons',())
                             for retake in state['retakes']
                         ):
                             endings.append((u,row['pcm_sha256'],expected,extra_ending[0]))
+                        if shared & {'terminal_word_insertion','terminal_insertion_site'}:
+                            terminal_endings={'expected_token_index':len(expected),
+                                              'primary':list(extra_ending),'secondary':list(suffix)}
                     witness = None
-                    if sites:
+                    if sites or terminal_endings:
                         witness = {'pcm_sha256':row['pcm_sha256'],
-                                   'observer_sha256':[key(observer),key(confirming_observer)],
-                                   'sites':[[start,end,list(words)] for start,end,words in sorted(sites)]}
+                                   'observer_sha256':[key(observer),key(confirming_observer)]}
+                        if sites:
+                            witness['sites']=[[start,end,list(words)] for start,end,words in sorted(sites)]
+                        if terminal_endings:
+                            witness['terminal_endings']=terminal_endings
                     if shared:confirmed.append((u,shared,witness))
             if endings and len(confirmed)+len(state['retakes'])<max_retakes:
                 progress('checking_disputed_endings',candidates=len(endings))
