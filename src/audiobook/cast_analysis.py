@@ -484,7 +484,8 @@ def refresh_dossier_work(packets, receipt, changed):
         return
     ledger = receipt['dossier']
     current = {row['id'] for row in packets}
-    current.update(row['extraction_packet'] for row in packets if 'extraction_packet' in row)
+    current.update(row[field] for row in packets for field in ('extraction_packet','formation_prior_packet')
+                   if field in row)
     ledger['packets'] = {identifier:row for identifier,row in ledger['packets'].items()
                          if identifier in current}
     for role in changed:

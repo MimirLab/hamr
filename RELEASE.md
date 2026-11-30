@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev117
+# hamr 0.4.9.dev118
+
+- Full Cast revisits a clear narrator description of training or lasting interests when the first dossier pass leaves it out. The follow-up keeps durable background distinct from a character’s recollection or an action in one scene, and reuses previously checked passages.
+
+## hamr 0.4.9.dev117
 
 - Full Cast keeps clear descriptions of a character’s education and interests in the material used to write their biography. It prioritizes evidence attached to the named character within the existing model budget.
 

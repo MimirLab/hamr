@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 11
+ROLE_EVIDENCE_REVISION = 12
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -537,6 +537,12 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 ):
                     # The same extracted claims and selected lines can be checked again.
                     previous['check_viewpoint_subject'] = True
+                if role_evidence_revision>=12 and group in ('formation','character'):
+                    formation = [row['id'] for row in evidence
+                                 if not row['speech'] and authored_formation(row,role)][:2]
+                    if formation:
+                        previous['formation_prior_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                        boundary['formation_sources'] = formation
                 yield {'id':key([*packet_binding,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
                        'labels':labels,**boundary,**previous,

@@ -529,16 +529,64 @@ def test_formation_packets_keep_the_named_actors_training_among_unrelated_dialog
     assert matched==[passages[4],passages[6]]
 
     def formation(revision):
-        return next(packet['evidence'] for packet in packets(graph,3840,role_evidence_revision=revision)
+        return next(packet for packet in packets(graph,3840,role_evidence_revision=revision)
                     if packet['role']==role and packet['group']=='formation')
 
-    before,after = formation(10),formation(ROLE_EVIDENCE_REVISION)
+    candidate = formation(ROLE_EVIDENCE_REVISION)
+    before,after = formation(10)['evidence'],candidate['evidence']
     assert len(before)==len(after)==4
+    assert candidate['formation_prior_packet']==formation(11)['id']
+    assert set(candidate['formation_sources'])=={card['id'] for card in after
+                                                  if card['source']['text'].strip() in matched}
     assert all(any(text==card['source']['text'].strip() for card in after) for text in matched)
     assert all(all(text!=card['source']['text'].strip() for card in before) for text in matched)
     for card in after:
         part = card['source']
         assert graph.blocks[part['block']].source[part['start']:part['end']]==part['text']
+
+
+def test_missed_narrated_formation_resumes_without_repeating_an_accepted_source(monkeypatch):
+    from audiobook import cast_claims
+    from audiobook.core import key
+
+    excerpts = ('Elin was a pupil of the astronomer.', 'Elin had broad literary interests.')
+    evidence = [{'id':f'e{index}','source':{'text':text},'speech':[],'mentions':[]}
+                for index,text in enumerate(excerpts)]
+    previous = {'id':'prior','role':'elin','labels':{'elin':'Elin'},'evidence':evidence}
+    packet = {**previous,'id':'formation','formation_sources':['e0','e1'],
+              'formation_prior_packet':previous['id']}
+    ledger = {'revision':cast_claims.REVISION,'packets':{}}
+    calls = []
+
+    def extract(_,request,available):
+        extra = request.get('formation_only',False)
+        calls.append((extra,[row['id'] for row in available]))
+        source = available[0]
+        claim = {'role':'elin','facet':'social_formation','basis':'narrator_assertion',
+                 'scope':'identity','stance':'asserted','statement':source['source']['text'],
+                 'related_role':None,'support':[source['id']]}
+        return [{**claim,'id':key(claim)[:24]}],{}
+
+    def review(_,request,available,claims):
+        claim, = claims
+        proof = {'evidence':claim['support'][0],'start':0,'end':len(claim['statement'])}
+        identifier = claim['id']
+        return {identifier:'supported'},{identifier:'identity'},{identifier:[proof]},{}
+
+    def interrupt(stage=None):
+        if stage=='after_cast_claims' and len(calls)==2:
+            raise InterruptedError
+
+    monkeypatch.setattr(cast_claims,'extract',extract)
+    monkeypatch.setattr(cast_claims,'review',review)
+    cast_claims.complete(lambda:None,previous,ledger,lambda *_:None)
+    with pytest.raises(InterruptedError):
+        cast_claims.complete(lambda:None,packet,ledger,interrupt)
+    cast_claims.complete(lambda:None,packet,ledger,lambda *_:None)
+    final = cast_claims.accepted([packet],ledger)['elin']
+    assert calls==[(False,['e0','e1']),(True,['e1'])]
+    assert {row['statement'] for row in final['claims'].values()}==set(excerpts)
+    assert len(ledger['packets'][previous['id']]['windows'])==1
 
 
 def test_a_narrated_action_supports_the_resumed_turn_without_inventing_a_habit(tmp_path):
