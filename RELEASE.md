@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev94
+# hamr 0.4.9.dev95
+
+- Full Cast keeps both pieces of an interrupted reply in the same voice when a named speaker's reporting phrase contains an attached action. The narrator reads the reporting words and the action. A separate named speaker or a break in PDF reading order keeps its own boundary.
+
+## hamr 0.4.9.dev94
 
 - Full Cast can resolve a shared family name when the speaker identifies themselves and a named relative immediately recognizes them. An interrupted quote keeps one voice, and the printed reporting words stay with the narrator. The same check follows verified line breaks in native PDFs.
 

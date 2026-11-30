@@ -1339,6 +1339,53 @@ def test_reporting_gesture_can_keep_a_same_paragraph_first_person_continuation(g
                for row in reading['utterances'])
 
 
+@pytest.mark.parametrize(('aside','second','speaker'),[
+    (', tenderly taking his hand,','“be at peace, please.”','Mira'),
+    (' at parting, holding her hand,','“be at peace, please.”','Mira'),
+    (', grasping her meaning intuitively,','“be at peace, please.”','Mira'),
+    (', while Nelly was taking his hand,','“be at peace, please.”',None),
+    (', Nelly taking his hand,','“be at peace, please.”',None),
+    (', gently taking his hand.','“be at peace, please.”',None),
+    (', gently taking his hand,','“Be at peace, please.”',None),
+    (', gently taking his hand,','“be at peace, please,” said Jo.','Jo'),
+])
+def test_attached_action_preserves_reported_speech_ownership(aside,second,speaker):
+    line = f'“My dear friend!” cried Mira{aside} {second}'
+    doc = Document('The reply','text','edition',[Block('reply',line,{})])
+    previous,current = (plan(doc,{'full_cast':True},rule_revision=revision)
+                        for revision in ('faithful-146','faithful-147'))
+    prior = previous['full_cast']['quotation_fragments']
+    cast = current['full_cast']
+    lead,tail = cast['quotation_fragments']
+    assert [lead['parts'],tail['parts']]==[row['parts'] for row in prior]
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    assert roles[lead['speaker']]=='Mira'
+    assert roles.get(tail['speaker'])==speaker
+    if speaker=='Mira':
+        assert prior[1]['speaker'] is None
+        assert tail['basis']=='explicit_reporting_clause' and tail['turn']==lead['turn']
+        assert any(aside.strip(' ,') in row['text'] and row['cast']['speaker']=='narrator'
+                   for row in current['utterances'])
+
+
+@pytest.mark.parametrize('column_shift',[False,True])
+def test_attached_action_respects_native_pdf_reading_flow(column_shift):
+    lines = ('“My dear friend!” cried Mira, tenderly taking his hand,',
+             '“be at peace, my dear friend, and know that',
+             'I am listening.”')
+    blocks = [Block(str(i),text,{'format':'pdf','page':1,'line':i,'tagged_paragraph':'reply',
+        'rect':[345 if column_shift and i else 52,720-i*15,510,731-i*15]})
+        for i,text in enumerate(lines)]
+    reading = plan(Document('The reply','pdf','edition',blocks),{'full_cast':True})
+    lead,tail = reading['full_cast']['quotation_fragments']
+    assert [row['block'] for row in tail['parts']]==['1','2']
+    if column_shift:
+        assert tail['speaker'] is None
+    else:
+        assert tail['speaker']==lead['speaker'] and lead['speaker'] is not None
+        assert tail['turn']==lead['turn']
+
+
 def test_code_cast_uses_witnessed_portrayals_and_distinguishes_neighbors():
     from audiobook.cast_reference import pending
 
