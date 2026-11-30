@@ -13,6 +13,14 @@ NATURAL_CURRENCY_NAMES = {'USD':'dollar', 'GBP':'pound'}
 SYMBOLS = {'$': 'dollar sign', '€': 'euro sign', '£': 'pound sign'}
 MONTHS = ('', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
           'September', 'October', 'November', 'December')
+MONTH_PATTERN = '(?:'+'|'.join(MONTHS[1:])+')'
+DAY_WORDS = {ordinal(day):day for day in range(1, 32)}
+CALENDAR_DAY = (r'(?:[0-9]{1,2}(?:st|nd|rd|th)?|'+
+                '|'.join(sorted(DAY_WORDS,key=len,reverse=True)).replace(' ',r'[ -]')+')')
+MASKED_YEAR_DATE = re.compile(
+    rf'(?:(?P<first_month>{MONTH_PATTERN})[^\S\r\n]+(?P<after_day>{CALENDAR_DAY})|'
+    rf'(?P<before_day>{CALENDAR_DAY})[^\S\r\n]+(?:(?:day[^\S\r\n]+)?of[^\S\r\n]+)?(?P<last_month>{MONTH_PATTERN}))'
+    r',?[^\S\r\n]+(?P<year_prefix>[1-9][0-9]{2})‒(?![‒–—]|[^\S\r\n]*[0-9])',re.I)
 
 DIGITS = r'[0-9]{1,9}'
 DECIMAL = DIGITS + r'(?:\.[0-9]{1,12})?'
@@ -77,6 +85,12 @@ def year_words(year, technical=False):
     return number_spoken(year)
 
 
+def masked_year_words(prefix):
+    century,decade=divmod(int(prefix),10)
+    tail=number_spoken(str(decade*10)) if decade else 'oh'
+    return f'{number_spoken(str(century))}-{tail}-something'.replace(' ','-')
+
+
 def singular_unit(label):
     if label.startswith('degrees '):
         return label.replace('degrees ', 'degree ', 1)
@@ -111,6 +125,7 @@ def patterns(left,right,months):
         ('historical_money','CR-N014',r'£[0-9]{1,6}[ \t]+[0-9]{1,2}s[ \t]+[0-9]{1,2}d'),
         ('coded_money','CR-N013',r'(?:'+NAMED_CURRENCIES+r')[ \t]+'+SIGNED),
         ('telephone','CR-N027',r'[0-9]{3}-[0-9]{3}-[0-9]{4}(?:[ \t]+(?:ext\.?|extension)[ \t]+[0-9]{1,6})?'),
+        ('masked_year_date','CR-N025',rf'(?i:{MASKED_YEAR_DATE.pattern})'),
         ('date_range','CR-N044',month+r'[ \t]+[0-9]{1,2}\s*[–—-]\s*[0-9]{1,2}'),
         ('named_date','CR-N025',month+r'[ \t]+[0-9]{1,2}(?:st|nd|rd|th)?(?:,[ \t]+[1-9][0-9]{3})?'),
         ('uncertainty','CR-N034',UNCERTAINTY.pattern),
@@ -193,6 +208,27 @@ def expand(kind, raw, env):
             return [literal(raw)]
         digits=base.replace('-','');spoken=', '.join(identifier(part) for part in base.split('-'))
         return [Candidate('telephone',{'digits':digits,'extension':extension},spoken+(' extension '+identifier(extension) if extension else ''),('governor' if not extension else 'syntax',))]
+    if kind=='masked_year_date':
+        match = MASKED_YEAR_DATE.fullmatch(raw)
+        month = (match['first_month'] or match['last_month']).capitalize()
+        month_number = MONTHS.index(month)
+        source_day = (match['after_day'] or match['before_day']).lower()
+        if numeric := re.fullmatch(r'([0-9]{1,2})(st|nd|rd|th)?',source_day):
+            day = int(numeric[1])
+            if numeric[2] and numeric[2]!=('th' if 11<=day%100<=13 else {1:'st',2:'nd',3:'rd'}.get(day%10,'th')):
+                return [literal(raw)]
+        else:
+            day = DAY_WORDS[source_day.replace('-',' ')]
+        if not 1<=day<=monthrange(2000,month_number)[1] or env.literal_mention():
+            return [literal(raw)]
+        prefix = match['year_prefix']
+        date = raw[:match.start('year_prefix')]
+        if numeric:
+            start,end = match.span('after_day' if match['first_month'] else 'before_day')
+            date = date[:start]+ordinal(day)+date[end:]
+        speech = date+masked_year_words(prefix)
+        return [Candidate('partial_date',{'month':str(month_number),'day':str(day),'year':None,
+                                         'year_prefix':prefix},speech,('syntax',))]
     if kind in ('named_date','date_range'):
         month,first,tail=re.fullmatch(r'([A-Za-z]+)\s+([0-9]+)(.*)',raw).groups()
         month_num=str(MONTHS.index(month))
