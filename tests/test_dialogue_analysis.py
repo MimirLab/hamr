@@ -82,6 +82,30 @@ def test_mixed_ocr_delimiters_record_the_original_spelling():
     assert quote.mixed_delimiters
 
 
+def test_repeated_nested_opener_stops_at_its_printed_parent_close():
+    source = '‘Here is the song: “Hush, hush--“’\n\n‘Stay here,’ said Ada.'
+    assert quotations(source).unresolved
+    scan = quotations(source,repeated_nested_closer=True)
+    assert not scan.unresolved
+    parent,child,later = scan.quotations
+    assert (parent.depth,child.depth,later.depth)==(0,1,0)
+    assert child.parent_start==parent.start and child.mixed_delimiters
+    assert source[child.start:child.end]=='“Hush, hush--“'
+    assert source[later.start:later.end]=='‘Stay here,’'
+
+
+def test_nested_closer_recovery_keeps_continuations_and_requires_the_parent_mark():
+    continued = '‘Here is the song: “First verse.\n\n“Second verse.”’\n\n‘Stay here,’ said Ada.'
+    pair = quotations(continued,repeated_nested_closer=True).quotations
+    assert [q.depth for q in pair]==[0,1,0]
+    assert pair[1].continued_at==(continued.index('“Second'),)
+    unresolved = '‘Here is the song: “Hush! “Keep singing,” called Ada.'
+    scan = quotations(unresolved,repeated_nested_closer=True)
+    assert scan.unresolved and not any(q.mixed_delimiters for q in scan.quotations)
+    literal = '“I quoted the example “Empty string: “””” said Ada.'
+    assert quotations(literal,repeated_nested_closer=True)==quotations(literal)
+
+
 def test_titles_and_terms_are_observations_awaiting_speech_evidence():
     source = 'The term “latent heat” appears in “An Introduction to Thermodynamics.”'
     assert outer(source)==['“latent heat”','“An Introduction to Thermodynamics.”']

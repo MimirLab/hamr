@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev134
+# hamr 0.4.9.dev135
+
+- Full Cast can recover the boundary when a nested quote ends with a repeated opening mark next to the enclosing closing mark. This keeps later dialogue available for speaker attribution while preserving the printed punctuation and source offsets.
+
+## hamr 0.4.9.dev134
 
 - Full Cast can continue a thought across a narrator’s reporting clause in single quotes and guillemets. When a quote also contains a neighboring sentence, Hamr keeps that sentence in its own take and maps every word back to the printed edition.
 

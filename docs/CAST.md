@@ -121,6 +121,8 @@ Speech checkers estimate when a word starts. When an early timestamp crosses a r
 
 Full Cast recognizes single quotes and guillemets as well as double quotes around a thought interrupted by narration. Complete sentences next to that thought keep their own takes. The companion retains their exact source ranges and the narrator’s original position.
 
+When the enclosing closing mark makes a malformed nested quote boundary clear, Hamr can recover later speakers. The companion keeps the edition’s punctuation.
+
 Choose a built-in clone or a saved voice with `--voice VOICE` for the narrator, or assign it to a specific character in `roles` in a cast recipe. Use `cast:NAME` for a built-in or the saved voice ID for your own reference. Automatic cast roles use original designs from the book. Hamr reports shared conditioning and narrated roles under `voice_allocation` in `hamr cast inspect JOB --json`.
 
 Without text analysis, a clear description of the character's voice, presentation or physical form can still guide a book-specific Breeze voice. A phrase such as “in her usual deep voice” carries more weight than a pitch change described for one line. The dossier shows the exact source and any conflicting descriptions.
