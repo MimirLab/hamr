@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev113
+# hamr 0.4.9.dev114
+
+- Full Cast can keep the same character across tags such as “said the footman” and “said the footman sneeringly.” The narrator reads the entire tag. In a clause like “to his master he merely said,” Hamr can use the nearby scene to identify who spoke.
+
+## hamr 0.4.9.dev113
 
 - When a repair gives an automatic character a new voice recipe, Hamr tries that recipe even if the old one fell back to the narrator. Approved and explicitly chosen voices stay pinned. Unchanged speech can reuse its saved takes.
 

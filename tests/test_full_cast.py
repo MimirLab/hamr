@@ -1122,6 +1122,56 @@ def test_household_and_station_roles_leave_the_manner_in_the_reporting_clause():
     assert all(phrase in narrations for phrase in ('mistress kindly','station-master carelessly'))
 
 
+def test_reporting_adjuncts_keep_the_same_actor_and_the_printed_narration():
+    lines = [
+        '“No, you don’t,” said the footman.',
+        '“I should have thought,” said the footman sneeringly, “you had almost enough.”',
+        '“Is it the Mafia?” asked the Comet noisily, and went on to prove that it was.',
+        '“The carriage has arrived,” added Lady Kindly.',
+        '“Ready when you are,” said the family.',
+        '“You’re in luck,” said the lovely ally.',
+    ]
+    document = Document('A visit','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    old = plan(document,{'full_cast':True},rule_revision='faithful-154')['full_cast']
+    new = plan(document,{'full_cast':True})
+    fragments = new['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in fragments]==[row['parts'] for row in old['quotation_fragments']]
+    assert fragments[0]['speaker']==fragments[1]['speaker']==fragments[2]['speaker']
+    assert old['quotation_fragments'][0]['speaker']!=old['quotation_fragments'][1]['speaker']
+    assert [row['surface_label'] for row in fragments]==[
+        'the footman','the footman','the footman','the Comet','Lady Kindly','the family','the lovely ally']
+    for row in fragments:
+        part = row['mention']
+        assert lines[int(part['block'])][part['start']:part['end']]==row['surface_label']
+    assert [(row['cast']['label'],row['text']) for row in new['utterances'] if '1' in row['sources']]==[
+        ('the footman','“I should have thought,”'),('Narrator','said the footman sneeringly,'),
+        ('the footman','“you had almost enough.”')]
+    configured = plan(document,{'full_cast':{'roles':{'preferred':{'label':'the footman sneeringly'}}}})
+    assert all(row['speaker']=='preferred' for row in configured['full_cast']['quotation_fragments'][1:3])
+    old_actor = old['quotation_fragments'][1]['speaker']
+    pinned = plan(document,{'full_cast':{'source_sha256':document.source_sha256,
+                                        'roles':{old_actor:'cast:nigel-thornberry'}}})['full_cast']
+    assert all(row['speaker']==old_actor for row in pinned['quotation_fragments'][1:3])
+    assert next(row['voice'] for row in pinned['roles'] if row['id']==old_actor)=='cast:nigel-thornberry'
+
+
+def test_known_reporting_title_does_not_borrow_a_neighboring_pronoun():
+    lines = [
+        '“Will you tell me?” asked Syme with eager eyes.',
+        '“I will take you there,” said the Professor, and took down his own hat from a peg.',
+        'Syme stood looking at him with a sort of rigid excitement.',
+        '“What do you mean?” he asked sharply. “Will you join me? Will you take the risk?”',
+        '“Young man,” said the Professor pleasantly, “I am amused to observe that you think I am a coward.”',
+    ]
+    document = Document('The Man Who Was Thursday','text','edition',
+                        [Block(str(i),line,{}) for i,line in enumerate(lines)])
+    cast = plan(document,{'full_cast':True})['full_cast']
+    fragments = cast['quotation_fragments']
+    professor, = [row for row in cast['roles'] if row['label']=='the Professor']
+    assert [row['speaker'] for row in fragments[4:]]==[professor['id']]*2
+    assert all(row['speaker']!=professor['id'] for row in fragments[2:4])
+
+
 def test_neuter_report_recovers_a_character_named_in_the_following_continuation():
     from audiobook.core import digest
 

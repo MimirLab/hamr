@@ -31,7 +31,8 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-137':75,'faithful-138':76,'faithful-139':77,'faithful-140':78,
                   'faithful-141':79,'faithful-142':79,'faithful-143':79,'faithful-144':80,'faithful-145':81,
                   'faithful-146':82,'faithful-147':83,'faithful-148':83,'faithful-149':84,'faithful-150':85,
-                  'faithful-151':86,'faithful-152':87,'faithful-153':87,'faithful-154':87}
+                  'faithful-151':86,'faithful-152':87,'faithful-153':87,'faithful-154':87,
+                  'faithful-155':88}
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',
@@ -164,6 +165,10 @@ def heading(block):
     return bool(re.fullmatch(r'\s*[.]?\s*',rest) or subtitle or block.role=='heading'), None
 
 
+def source_role_id(source_sha, label, scope):
+    return 'character:'+key([source_sha,label.casefold(),scope])[:24]
+
+
 def bind_names(names, roles, source_sha, *, replay_scoped=False, keep_printed_scopes=False):
     """Keep scoped roles separate and reject ambiguous short family names."""
     entries = defaultdict(set)
@@ -174,7 +179,7 @@ def bind_names(names, roles, source_sha, *, replay_scoped=False, keep_printed_sc
             if scope is None:
                 continue
             label = min(names[surface,scope] for surface in surfaces)
-            identifier = 'character:'+key([source_sha,label.casefold(),scope])[:24]
+            identifier = source_role_id(source_sha,label,scope)
             if identifier in roles:
                 roles[identifier].setdefault('scope_scene',scope)
     role_names = defaultdict(set)
@@ -195,7 +200,7 @@ def bind_names(names, roles, source_sha, *, replay_scoped=False, keep_printed_sc
             ambiguities[normalized] = sorted(families[normalized])
             continue
         labels = sorted(names[surface,scope] for surface in surfaces)
-        printed_role = 'character:'+key([source_sha,labels[0].casefold(),scope])[:24]
+        printed_role = source_role_id(source_sha,labels[0],scope)
         ids = role_names.get((normalized,scope),set())
         # An authored role can be addressed by its exact label in any scene.
         if not ids and scope is not None:
