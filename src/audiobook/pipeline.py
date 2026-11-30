@@ -232,8 +232,12 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             for row in rows:
                 u=byid[row['utterance']];identity=jobs.take_selection(u)
                 clip=jobs.clip_key(u,j)
-                if (u.get('performance') or clip in listening or (clip,row['pcm_sha256']) in accepted
+                directed = u.get('performance')
+                if (clip in listening or (clip,row['pcm_sha256']) in accepted
                         or planned_readings and qa.reading_identity(j,u) in planned_readings):continue
+                if directed and (directed.get('event') or u.get('reaction') or u.get('fragment_echo')
+                                 or directed['synthesis']!=u['text']):
+                    continue
                 first=row['comparison_text']
                 if u.get('reaction'):
                     # Check optional sounds after complete speech QA so they
@@ -244,13 +248,15 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 if len(state['retakes'])>=max_retakes or sum(t['identity']==identity for t in state['retakes'])>=2:
                     continue
                 mismatch=critical(u['text'],first,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
+                if directed and mismatch.isdisjoint(SOURCE_LOSSES):
+                    continue
                 if incomplete and mismatch.isdisjoint(EARLY_RETAKES):
                     continue
                 alignment = None
                 extra_ending = ()
                 flags = row.get('flags')
-                residual = flags==[qa.RESIDUAL_WORD_REVIEW]
-                if residual or flags==[qa.WORD_ERROR_REVIEW]:
+                residual = not directed and flags==[qa.RESIDUAL_WORD_REVIEW]
+                if not directed and (residual or flags==[qa.WORD_ERROR_REVIEW]):
                     receipt = jobs.valid_take(store,j,u,clip)
                     timed = (receipt or {}).get('quote_timing',{})
                     if timed.get('selected')=='directed':
@@ -302,6 +308,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                                                'matched_words':words}))
                         continue
                     shared=corroborated(u['text'],first,second,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
+                    if u.get('performance'):
+                        shared &= SOURCE_LOSSES
                     sites = shared_residual_sites(u['text'],first,second) if residual else set()
                     if sites:
                         shared.add('residual_word_disagreement')
