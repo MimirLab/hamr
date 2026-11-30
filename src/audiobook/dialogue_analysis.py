@@ -36,6 +36,10 @@ REPORTING_GESTURE = re.compile(
     r'(?:mo?ustache|beard|chin|whiskers)\.\s*')
 CONTINUING_ACTION = re.compile(
     r'\s*(?:beginning|starting)\s+to\s+(?:burrow|pace|nod|shrug|smile|walk|yawn)\.\s*')
+ATTACHED_REPORT_ACTION = re.compile(
+    r'\s*(?P<departure>at\s+parting,\s+)?(?:[a-z]+ly\s+)?'
+    r'(?:(?:taking|holding|grasping|clasping)\s+(?:his|her|their)\s+hand|'
+    r'grasping\s+(?:his|her|their)\s+meaning)(?:\s+[a-z]+ly)?\s*,\s*')
 RESUMED_REPORT_ASIDE = re.compile(
     r"\s*(?:rising|standing|sitting|smiling|nodding|sighing|after\s+a\s+(?:brief\s+)?pause),\s*")
 FIRST_PERSON_WORD = re.compile(r'\bI\b')
@@ -646,7 +650,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
 
 def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False,
                            gestural_continuations=False, native_order=None, viewpoint_asides=False,
-                           resumed_asides=False, action_continuations=False):
+                           resumed_asides=False, action_continuations=False, participial_continuations=False):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     from .dialogue_context import HANDOFF, REPORTING_HANDOFF, continues_native_paragraph, protected_ownership
     from .dialogue_callbacks import attested_continuation
@@ -668,13 +672,20 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                 continue
             resumed = resumed_asides and narrated and report['verb'] in ('continued','resumed')
             stop = report['reporting_end']
+            punctuation = text[stop-1]
             words = text[right['start']+1:right['end']-1].strip()
             gap = text[stop:right['start']]
-            same_subject_action = (
-                action_continuations and native_order and first.get('basis')=='explicit_reporting_clause'
-                and not following and text[stop-1]==',' and FIRST_PERSON_WORD.search(words)
-                and CONTINUING_ACTION.fullmatch(gap)
-                and attested_continuation(left,right,report,text,locations,native_order,gesture=CONTINUING_ACTION))
+            action = None
+            if native_order and first.get('basis')=='explicit_reporting_clause' and not following:
+                if (action_continuations and punctuation==',' and FIRST_PERSON_WORD.search(words)
+                        and CONTINUING_ACTION.fullmatch(gap)):
+                    action = CONTINUING_ACTION
+                elif (participial_continuations and words[:1].islower() and text[left['end']-2] in ',?!'
+                      and (attached:=ATTACHED_REPORT_ACTION.fullmatch(gap))
+                      and (punctuation==',' or attached['departure'])):
+                    action = ATTACHED_REPORT_ACTION
+            same_subject_action = action and attested_continuation(
+                left,right,report,text,locations,native_order,gesture=action)
             native_resume = False
             if resumed and native_order:
                 line_ids = dict.fromkeys(p['block'] for p in (
@@ -697,7 +708,6 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             bridge = text[left['end']:right['start']]
             later = context[index+2]['start'] if index+2<len(context) else len(text)
             tail = text[right['end']:later].split('\n\n',1)[0].strip()
-            punctuation = text[stop-1]
             ordered_aside = (report.get('ordered_subject') and punctuation in ',;'
                              and text[left['end']-2]==',')
             resumed = resumed and punctuation==','
@@ -720,6 +730,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     or not words or (words[-1] not in '.!?' and not (
                         (resumed or ordered_aside) and words.endswith(('—','–','--','…'))))
                     or not (gesture or ordered_aside or (aside or same_subject_action or punctuation=='.') and words[0].isupper()
+                            or same_subject_action and action is ATTACHED_REPORT_ACTION
                             or narrated and punctuation==',' and words[0].islower()
                             or semicolon_continuations and punctuation==';' and words[0].islower())
                     or tail not in ('','.','!','?')):
@@ -1534,6 +1545,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             viewpoint_asides=identity_revision>=59,
             resumed_asides=identity_revision>=66,
             action_continuations=identity_revision>=78,
+            participial_continuations=identity_revision>=83,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if 'viewpoint' in anchor:
