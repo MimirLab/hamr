@@ -3,7 +3,7 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=148
+RULE_NUMBER=149
 RULES=f'faithful-{RULE_NUMBER}'
 
 

@@ -15,6 +15,9 @@ from .pdf_layout import adjacent_native_lines
 
 NARRATED_ACTION = re.compile(
     r'''\s*(?P<subject>He|She|They)\s+[a-z]+\b(?:[^.!?;:"“”‘’]|(?<=\w)’(?=\w)){0,175}\.\s*''')
+UNADDRESSED_LISTENER = re.compile(
+    rf'\s*\ufeff?[—–]\s*(?P<pronoun>he|she|they)\s+(?:did not|didn[’\']t)\s+address\s+'
+    rf'(?P<listener>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})\s*\ufeff?[—–]\s*')
 HANDOFF = re.compile(r'\b(?:listened|listening|waited|waiting|fell silent|said no more)\b',re.I)
 OTHER_SUBJECT = re.compile(r"\b(?:as|while|but|and)\s+(?P<subject>[A-Z][\w’'-]*|he|she|they)\s+")
 SHORT_REPLY = re.compile(r'\s*(?:yes|no|thanks|thank you|of course|certainly)[.!?…]*\s*',re.I)
@@ -446,6 +449,61 @@ def resumed_report_subjects(text, quotes, locations, roles, reports, block_order
         checked = (*parts,*fragment['parts'],*after['reporting_parts'])
         if not any(protected_ownership(by_block[part['block']][0],part) for part in checked):
             yield fragment,owner,parts
+
+
+def account_aside(text, joined_end, aside_start, aside_end, resumed_start, pronoun):
+    listener = UNADDRESSED_LISTENER.fullmatch(text,joined_end,aside_start)
+    beat = NARRATED_ACTION.fullmatch(text,aside_end,resumed_start)
+    if (listener and beat and listener['pronoun']==beat['subject'].casefold()==pronoun
+            and not (HANDOFF.search(beat[0]) or REPORTING_HANDOFF.search(beat[0]) or SUBJECT_CHANGE.search(beat[0]))):
+        return listener['listener'],beat[0]
+
+
+def reported_account_subjects(text, quotes, locations, roles, reports, block_order):
+    """Follow a named speaker through an aside about whom they did not address."""
+    if len(quotes)<4 or ' address ' not in text:
+        return
+    offsets = [start for _,start,_ in locations]
+    names = named_roles(roles,quotes[0]['fragment']['scene'])
+    name_pattern = re.compile(r'\b(?:'+'|'.join(map(re.escape,names))+r')\b') if names else None
+    for lead,joined,aside,resumed in zip(quotes,quotes[1:],quotes[2:],quotes[3:]):
+        first,second,third,fourth = (row['fragment'] for row in (lead,joined,aside,resumed))
+        owner = first['speaker']
+        before,after = reports.get(first['id']),reports.get(fourth['id'])
+        if (owner not in roles or owner!=second['speaker'] or first.get('basis')!='explicit_reporting_clause'
+                or third['speaker'] or fourth['speaker'] or reports.get(third['id'])
+                or not before or before.get('kinship_report') or before.get('voice_source')
+                or not after or after['verb'] not in ('went on','continued','resumed')
+                or any(part.get('spoken_form') or part.get('narrative_use') or part['mixed_delimiters']
+                       or part['continued'] for part in (first,second,third,fourth))):
+            continue
+        if (not lead['end']<=before['reporting_start']<before['reporting_end']<=joined['start']
+                or text[before['reporting_end']-1]!=',' or text[before['reporting_end']:joined['start']].strip()
+                or not resumed['end']<=after['reporting_start']<after['reporting_end']
+                or not re.fullmatch(r'[\s,]*',text[resumed['end']:after['reporting_start']])
+                or len({text[row['start']] for row in (lead,joined,aside,resumed)})!=1):
+            continue
+        pronoun = after['actor'].casefold()
+        bridge = account_aside(text,joined['end'],aside['start'],aside['end'],resumed['start'],pronoun)
+        if (not bridge or not compatible(roles[owner],pronoun) or names.get(bridge[0]) in (None,owner)
+                or name_pattern and name_pattern.search(bridge[1])):
+            continue
+        words = [text[row['start']+1:row['end']-1] for row in (aside,resumed)]
+        if any(not re.search(r'\bI\b',line) or SELF_NAME.search(line) or addressed_role(line,names)==owner
+               for line in words):
+            continue
+        start,end = lead['start'],after['reporting_end']
+        lines = locations[bisect_right(offsets,start)-1:bisect_left(offsets,end)]
+        if any(block_order[a.id]+1!=block_order[b.id] or not continues_native_paragraph(a,b)
+               for (a,_,_),(b,_,_) in pairwise(lines)):
+            continue
+        parts = [{'block':block.id,'start':max(start,left)-left,'end':min(end,right)-left,
+                  'visible_sha256':digest(text[max(start,left):min(end,right)].encode())}
+                 for block,left,right in lines]
+        if any(protected_ownership(block,part) for (block,_,_),part in zip(lines,parts,strict=True)):
+            continue
+        yield third,owner,None,parts
+        yield fourth,owner,after,parts
 
 
 def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,

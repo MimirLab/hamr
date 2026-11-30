@@ -71,14 +71,36 @@ def test_tail_review_abstains_for_recovered_endings_short_losses_and_unrelated_a
     assert not missing_final_words('The same few words repeat here. '*6,'The same few words repeat here. '*4)
 
 
-@pytest.mark.parametrize('corroborated',[False,True,'stray ending'])
-def test_low_wer_truncation_stays_held_and_automatic_retakes_need_corroboration_and_stop_at_budget(tmp_path,monkeypatch,corroborated):
+@pytest.mark.parametrize(('corroborated','directed','retaken'),[
+    (False,None,False),(True,None,True),('stray ending',None,True),
+    ('stray ending','breath',True),(False,'breath',False),('stray ending','authored_sound',False),
+])
+def test_low_wer_truncation_stays_held_and_automatic_retakes_need_corroboration_and_stop_at_budget(
+        tmp_path,monkeypatch,corroborated,directed,retaken):
     prefix='The observer followed the animals through the forest during a quiet summer afternoon and watched their progress from a sheltered station beside the familiar clearing. '+PREFIX
     expected=prefix+' '+ENDING
     assert len(ENDING.split())/len(expected.split())<.2
     source=tmp_path/'book.md';source.write_text(expected)
     s,j=prepared(tmp_path,source);assert len(j['plan']['utterances'])==1
-    original=jobs.clip_key(j['plan']['utterances'][0],j)
+    unit=j['plan']['utterances'][0]
+    original=jobs.clip_key(unit,j)
+    direction=None
+    if directed:
+        from audiobook.core import atomic, writejson
+
+        direction={'recipe':'cast_scene','synthesis':unit['text'],'instruction':'Use short natural breaths.',
+                   'cfg_scale':1,'revision':1}
+        if directed=='authored_sound':
+            direction['event']={'kind':'laugh','position':'after','asr_annotations':['laugh'],'asr_labels':['laugh'],
+                                'word_offset':len(unit['text'].split())}
+        unit['performance']=direction
+        old=s.root/'clips'/original
+        previous=jobs.valid_clip(s,original)
+        original=jobs.clip_key(unit,j)
+        atomic(s.root/'clips'/original/'audio.pcm',(old/'audio.pcm').read_bytes())
+        writejson(s.root/'clips'/original/'receipt.json',{**previous,'key':original})
+        s.save(j)
+    instructions=[]
     def observe(store,job,utterances,python,model):
         rows=[]
         for u in utterances:
@@ -94,17 +116,21 @@ def test_low_wer_truncation_stays_held_and_automatic_retakes_need_corroboration_
         def __init__(self,*a):pass
         def __enter__(self):return self
         def __exit__(self,*a):pass
-        def speech(self,text,voice,seed=42):
+        def speech(self,text,voice,seed=42,**options):
+            instructions.append(options.get('instruction'))
             data=(np.sin(np.arange(6000)*2*np.pi*(440+seed)/24000)*10000).astype('<i2').tobytes()
             return validate_pcm(data)
     monkeypatch.setattr(jobs,'Engine',Engine)
     result=pipeline.run(s,j['id'],Path('/unused'),Path('/first'),second_model=Path('/second'))
     state=json.loads((s.path(j)/'pipeline.json').read_text())
     assert result['status']=='needs_review' and state['phase']=='speech_review'
-    assert len(state['retakes'])==(2 if corroborated else 0)
-    if corroborated:
+    assert len(state['retakes'])==(2 if retaken else 0)
+    if retaken:
         assert state['retakes'][0]['word_disagreement']['sites']==[[len(prefix.split()),len(expected.split()),[]]]
         assert state['retakes'][0]['previous_clip']==original
+        if direction:
+            assert instructions==[direction['instruction']]*2
+            assert all(row['performance']==direction for row in state['retakes'])
     assert not jobs.final_path(s.get(j['id'])).exists()
     assert jobs.valid_clip(s,original) and not s.get(j['id']).get('audio_acceptances')
 

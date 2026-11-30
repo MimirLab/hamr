@@ -334,8 +334,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False,
                     attached_speech_verbs=False, fronted_report=False, voice_origins=False,
                     coordinated_voice_origins=False, leading_reporting_manner=False,
-                    wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False):
+                    wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False,
+                    pronoun_resumptions=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
+    from .dialogue_context import account_aside
+
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
         from .dialogue_identity import POSSESSIVE_KINSHIP
@@ -473,6 +476,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 prefix_match = candidate
         suffix_match = after.match(suffix) or inverted.match(suffix)
         voice_source = False
+        account_resumption = False
         wrapped_manner = False
         if reporting_cues:
             quote_words = text[quote.start+1:quote.end-1].rstrip()
@@ -507,7 +511,12 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                         suffix_match = neuter_inverted.match(suffix)
                     if suffix_match is None and quote_words.endswith(',') and (continuation:=went_on.match(suffix)):
                         subject = continuation['actor']
-                        if (subject.casefold() not in ('i','we','he','she','they','it')
+                        account_resumption = (pronoun_resumptions and index>=3
+                                  and index+1<len(outer) and text[following+1:following+2].islower()
+                                  and re.fullmatch(r'[ \t]*,[ \t]*',suffix[continuation.end():])
+                                  and account_aside(text,outer[index-2].end,outer[index-1].start,
+                                                    outer[index-1].end,quote.start,subject.casefold()))
+                        if (account_resumption or subject.casefold() not in ('i','we','he','she','they','it')
                                 and not CONTINUATION_ARTIFACT.search(subject)):
                             suffix_match = continuation
                 if suffix_match is None and voice_sources:
@@ -639,6 +648,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       **({'standalone_report':True} if prior_paragraph else {}),
                       **({'voice_source':True} if voice_source else {}),
                       **({'voice_origin':True} if voice_origins and match.re is origin_report else {}),
+                      **({'account_resumption':True} if account_resumption else {}),
                       **({'kinship_report':True} if kinship else {}),
                       **({'kinship_name':kinship_name} if kinship_name else {}),
                       **({'spoken_form':speaking_form} if speaking_form else {})})
@@ -670,7 +680,8 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     or second.get('narrative_use') or 'spoken_form' in second
                     or any(f['continued'] or f['mixed_delimiters'] for f in (first,second))):
                 continue
-            resumed = resumed_asides and narrated and report['verb'] in ('continued','resumed')
+            resumed = resumed_asides and narrated and (
+                report['verb'] in ('continued','resumed') or report.get('account_resumption'))
             stop = report['reporting_end']
             punctuation = text[stop-1]
             words = text[right['start']+1:right['end']-1].strip()
@@ -796,7 +807,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     from .dialogue_context import (ORDERED_REFERENCE, acknowledged_neuter_replies, acknowledged_parent_reports,
                                    acknowledged_replies, continues_native_paragraph, interrupted_reporting_subjects,
                                    narrated_reporting_subjects, ordered_reporting_subjects, policy,
-                                   resolve_scene, resumed_report_subjects)
+                                   reported_account_subjects, resolve_scene, resumed_report_subjects)
     from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
                                     narrated_family_members, normalize_name, printed_self_names,
                                     self_introductions, viewpoints)
@@ -946,7 +957,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  coordinated_voice_origins=identity_revision>=65,
                                  leading_reporting_manner=identity_revision>=69,
                                  wrapped_leading_manner=identity_revision>=70,
-                                 native_label_wraps=native_label_wraps,descriptive_onsets=identity_revision>=78)
+                                 native_label_wraps=native_label_wraps,descriptive_onsets=identity_revision>=78,
+                                 pronoun_resumptions=identity_revision>=84)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -1057,7 +1069,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
     reports = {row['turn']:row for row in observations}
     identity_reports = {turn:row for turn,row in reports.items() if 'spoken_form' not in row}
-    context_reports = {turn:row for turn,row in reports.items() if row['verb'] not in ('began','exclaimed')} if identity_revision>=2 else reports
+    context_reports = {turn:row for turn,row in reports.items() if row['verb'] not in ('began','exclaimed')
+                       and not row.get('account_resumption')} if identity_revision>=2 else reports
     for row in context_reports.values():
         name = row['actor'].casefold()
         deferred_exclaim_names.difference_update(((name,None),(name,row.get('portrayal_scope',row['scene']))))
@@ -1536,6 +1549,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             owned.append({'start':report_start,'end':report_end,'speaker':'narrator',
                           'basis':'reporting_clause','reported_turns':[turn]})
             mentions.extend(owned_names)
+    if identity_revision>=84:
+        for _,text,context,locations in scenes:
+            for fragment,owner,report,parts in reported_account_subjects(
+                    text,context,locations,roles,reports,block_order):
+                attribute(fragment,owner,'verified_cast_report',report)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':parts}
+                if report:
+                    antecedents.add(fragment['id'])
     if identity_revision>=14:
         blocks = {block.id:block for block in document.blocks}
         for fragment,anchor,report in reported_continuations(

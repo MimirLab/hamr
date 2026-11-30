@@ -1889,6 +1889,61 @@ def test_narrated_personal_sign_binds_existing_names_and_resumes_owned_speech(ge
         assert continuation['cast']['speaker']=='narrator'
 
 
+@pytest.mark.parametrize('aside,beat,report,linked', [
+    ('—he did not address Thery—', 'He seemed anxious to exculpate himself from the unspoken charge.',
+     'he went on breathlessly', True),
+    ('—he did address Thery—', 'He seemed anxious to exculpate himself from the unspoken charge.',
+     'he went on breathlessly', False),
+    ('—he did not address Thery—', 'He waited for Thery to answer.', 'he went on breathlessly', False),
+    ('—he did not address Thery—', 'He seemed anxious to exculpate himself from the unspoken charge.',
+     'she went on breathlessly', False),
+    ('—he did not address Thery—', 'Thery seemed anxious to give his account.', 'he went on breathlessly', False),
+])
+def test_unaddressed_listener_stays_out_of_the_resumed_account(aside,beat,report,linked):
+    lines = ['“I am listening,” said Thery.',
+             '“Only once,” interrupted Leon quickly, “and not by my wish”'+aside+
+             '“I advised against it. You remember?” '+beat+
+             ' “It was a miserable little thing, and I was in Madrid,” '+report+
+             ', “and they came to me from a factory.”']
+    doc = Document('The factory','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    baseline = plan(doc,{'full_cast':True},rule_revision='faithful-148')
+    candidate = plan(doc,{'full_cast':True})
+    previous = baseline['full_cast']['quotation_fragments']
+    fragments = candidate['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in fragments]==[row['parts'] for row in previous]
+    lead,joined,third,fourth,last = [row for row in fragments if row['parts'][0]['block']=='1']
+    assert lead['speaker']==joined['speaker'] and lead['speaker']!=fragments[0]['speaker']
+    if linked:
+        assert all(row['speaker']==lead['speaker'] and row['basis']=='verified_cast_report'
+                   for row in (third,fourth,last))
+        for row in (third,fourth,last):
+            assert row['attribution_witness']['parts']
+        for printed in ('did not address Thery', 'exculpate himself', 'went on breathlessly'):
+            assert all(u['cast']['speaker']=='narrator' for u in candidate['utterances'] if printed in u['text'])
+    else:
+        assert all(row.get('basis')!='verified_cast_report' for row in (third,fourth,last))
+
+
+@pytest.mark.parametrize('indent',[40,72])
+def test_resumed_account_uses_verified_pdf_wraps(tmp_path,indent):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path=tmp_path/'The Account.pdf'
+    pdf=Canvas(str(path),pagesize=(2100,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(40,752,'“I am listening,” said Thery.')
+    pdf.drawString(40,708,'“Only once,” interrupted Leon quickly, “and not by my wish”—he did not address Thery—'
+                   '“I advised against it. You remember?” He seemed anxious to exculpate himself. '
+                   '“It was a miserable little thing, and I was in Madrid,” he went on breathlessly,')
+    pdf.drawString(indent,689,'“and they came to me from a factory.”')
+    pdf.save()
+    result=plan(inspect_source(path),{'full_cast':True})
+    _,lead,joined,third,resumed,tail=result['full_cast']['quotation_fragments']
+    assert lead['speaker']==joined['speaker']==third['speaker']==resumed['speaker']
+    assert resumed['basis']=='verified_cast_report'
+    assert tail['speaker']==(lead['speaker'] if indent==40 else None)
+
+
 @pytest.mark.parametrize('case',['confirmed','different_caller','third_actor','echo_mismatch','different_tag',
                                 'new_scene','authored_owner','new_paragraph'])
 def test_echoed_neuter_exchange_keeps_both_reported_replies(case):

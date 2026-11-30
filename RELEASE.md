@@ -1,4 +1,9 @@
-# hamr 0.4.9.dev97
+# hamr 0.4.9.dev98
+
+- Full Cast can follow a named speaker’s account through a narrated aside about a listener and an explicit resumption such as “he went on.” The narrator reads the aside and the reporting words. The supported speech becomes evidence for the speaker’s dossier.
+- When two speech checkers locate the same missing words in a passage whose performance direction leaves its spoken script intact, Hamr can retake it with the same actor and direction.
+
+## hamr 0.4.9.dev97
 
 - Hamr keeps an intentionally unspecified year in a printed date. For example, it reads “August 190‒” in a dated passage as “August nineteen-oh-something” and preserves the original date in the companion.
 
