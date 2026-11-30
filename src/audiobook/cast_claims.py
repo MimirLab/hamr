@@ -2,6 +2,7 @@
 from collections import defaultdict
 from itertools import groupby
 import json
+from operator import itemgetter
 import re
 
 from .boundaries import sentence_spans
@@ -646,20 +647,35 @@ def review_prefix_fit(profile):
 
 
 def complete_packets(acquire, packets, ledger, checkpoint, *, reuse_review_prefix=False):
-    def source(packet):
-        return packet['role'], tuple(row['id'] for row in packet['evidence'])
+    primed = False
 
-    for _,group in groupby(packets,source):
+    def review_window(acquire,packet,evidence,claims):
+        nonlocal primed
+        full_window = evidence is packet['evidence']
+        reuse = full_window and primed
+        primed = False
+        try:
+            result = review(acquire,packet,evidence,claims,cache_prompt=reuse)
+        except Error as error:
+            if not reuse or error.code!='local_text_reply':
+                raise
+            result = review(acquire,packet,evidence,claims)
+        primed = full_window and result[-1] is not None
+        return result
+
+    for _,group in groupby(packets,itemgetter('role')):
         pending = [packet for packet in group if not ledger['packets'].get(packet['id'],{}).get('completed')]
         reuse = reuse_review_prefix and len(pending)>1
         if reuse:
+            # Source order and each request stay intact. Extraction always runs cold.
             for packet in pending:
                 complete(acquire,packet,ledger,checkpoint,extract_only=True)
+        primed = False
         for packet in pending:
-            complete(acquire,packet,ledger,checkpoint,cache_review=reuse)
+            complete(acquire,packet,ledger,checkpoint,review_window=review_window if reuse else None)
 
 
-def complete(acquire, packet, ledger, checkpoint, *, extract_only=False, cache_review=False):
+def complete(acquire, packet, ledger, checkpoint, *, extract_only=False, review_window=None):
     """Save extraction and judgment separately, retrying with smaller complete windows."""
     packets = ledger['packets']
     if packet['id'] not in packets:
@@ -671,6 +687,7 @@ def complete(acquire, packet, ledger, checkpoint, *, extract_only=False, cache_r
     entry = packets[packet['id']]
     if entry['completed']:
         return
+    verify = review_window or review
 
     def record(evidence):
         ids = [row['id'] for row in evidence]
@@ -688,13 +705,7 @@ def complete(acquire, packet, ledger, checkpoint, *, extract_only=False, cache_r
                 checkpoint('after_cast_claims')
             if extract_only:
                 return
-            try:
-                result = (review(acquire,packet,evidence,window['claims'],cache_prompt=True) if cache_review
-                          else review(acquire,packet,evidence,window['claims']))
-            except Error as error:
-                if not cache_review or error.code!='local_text_reply':
-                    raise
-                result = review(acquire,packet,evidence,window['claims'])
+            result = verify(acquire,packet,evidence,window['claims'])
             window['verdicts'],window['validity'],window['witnesses'],window['judgment'] = result
             checkpoint('after_cast_claim_review')
         except ContextLimit:

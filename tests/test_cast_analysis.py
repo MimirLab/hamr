@@ -401,8 +401,10 @@ def test_dossier_review_group_keeps_completed_extraction_and_splits(tmp_path,mon
     from audiobook import cast_claims
     from audiobook.core import Error, writejson
 
-    packets = [{'id':identifier,'role':'actor','evidence':[{'id':'a'},{'id':'b'}]}
-               for identifier in ('formation','disposition')]
+    packets = [{'id':identifier,'role':role,'evidence':[{'id':'a'},{'id':end}]}
+               for identifier,role,end in [('formation','actor','b'),('disposition','actor','c'),
+                                           ('voice','actor','d'),('history','other','e'),
+                                           ('relationships','other','f')]]
     receipt = {'packets':{}}
     checkpoint = tmp_path/'receipt.json'
     trace = []
@@ -416,7 +418,7 @@ def test_dossier_review_group_keeps_completed_extraction_and_splits(tmp_path,mon
         trace.append(('review',packet['id'],len(evidence),cache_prompt))
         if packet['id']=='formation' and len(evidence)>1:
             raise local_text.ContextLimit('split')
-        if cache_prompt and packet['id']=='disposition':
+        if cache_prompt and packet['id']=='voice':
             raise Error('local_text_reply','Invalid cached answer.')
         return {'fact':'supported'},{},{},{}
 
@@ -433,10 +435,12 @@ def test_dossier_review_group_keeps_completed_extraction_and_splits(tmp_path,mon
     receipt = loadjson(checkpoint)
     cast_claims.complete_packets(lambda:None,packets,receipt,save,reuse_review_prefix=True)
     assert trace[2:]==[
-        ('review','formation',2,True),
-        ('extract','formation',1),('review','formation',1,True),
-        ('extract','formation',1),('review','formation',1,True),
-        ('review','disposition',2,True),('review','disposition',2,False),
+        ('extract','voice',2),('review','formation',2,False),
+        ('extract','formation',1),('review','formation',1,False),
+        ('extract','formation',1),('review','formation',1,False),
+        ('review','disposition',2,False),('review','voice',2,True),('review','voice',2,False),
+        ('extract','history',2),('extract','relationships',2),
+        ('review','history',2,False),('review','relationships',2,True),
     ]
     assert all(entry['completed'] for entry in receipt['packets'].values())
     assert sum(row.get('split',False) for row in receipt['packets']['formation']['windows'].values())==1
