@@ -504,6 +504,33 @@ def test_qa_accepts_masked_year_notation_only_when_the_date_reading_matches():
         assert comparison_tokens(notation_observation(expected,heard))!=comparison_tokens(expected)
 
 
+@pytest.mark.parametrize(('expected','heard','changed'),[
+    ('They can tell anyone a word about it.', 'They can tell any one a word about it.',
+     'They can tell any two a word about it.'),
+    ('Every one now turned out his pockets.', 'Everyone now turned out his pockets.',
+     'Everyone turned out his pockets.'),
+    ('I know a firstrate yearling when I see one.', 'I know a first-rate yearling when I see one.',
+     'I know a second-rate yearling when I see one.'),
+    ('There were twoscore detectives within call.', 'There were two score detectives within call.',
+     'There were three score detectives within call.'),
+    ('He played with the penholder on the desk.', 'He played with the pen holder on the desk.',
+     'He played with the pen on the desk.'),
+])
+def test_qa_matches_attested_compound_spacing_at_the_same_spoken_site(expected,heard,changed):
+    words=comparison_tokens(expected)
+    assert comparison_tokens(notation_observation(expected,heard))==words
+    assert comparison_tokens(notation_observation(expected,changed))!=words
+    assert comparison_tokens(notation_observation(heard,expected))==comparison_tokens(heard)
+
+
+def test_qa_does_not_align_compounds_at_a_different_site_or_in_an_identifier():
+    expected='Both came forward. They would speak to anyone next.'
+    assert 'any one' in notation_observation(expected,'They would speak to any one first.')
+    exact='Copy penholder_notes from the table.'
+    heard='Copy pen holder notes from the table.'
+    assert comparison_tokens(notation_observation(exact,heard))!=comparison_tokens(exact)
+
+
 def test_qa_holds_a_lost_measurement_instruction_at_matching_date_and_fraction():
     exact='The hearing is scheduled for April third. Add one quarter cup of water.'
     assert 'measurement_instruction' in critical(exact,'The hearing is scheduled for April 3rd and one quarter cup of water.')
