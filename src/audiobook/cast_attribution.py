@@ -3,6 +3,7 @@ import json
 import re
 
 from .core import Error, digest, key
+from .dialogue_identity import PERSON_TOKEN, TITLES
 
 
 ATTRIBUTION_GUIDANCE = (
@@ -35,6 +36,10 @@ CONTRAST_GUIDANCE = (
     'The printed report of that line describes a different person speaking.'
 )
 ADDRESSEE_GUIDANCE = ' The addressed_person marks a printed name used to speak to that person.'
+AMBIGUOUS_ADDRESSEE_GUIDANCE = (
+    ' The possible_addressees share a printed name used for a listener. '
+    'To name one as speaker, look for separate evidence that distinguishes them from the listener.'
+)
 REPORTING_WITNESS = re.compile(
     r'\b(?:said|says|asked|answered|replied|called|interrupted|intoned|exclaimed|'
     r'whispered|cried|shouted|murmured|hissed|responded|continued|added|remarked|ventured|broke in)\b',re.I)
@@ -52,6 +57,10 @@ TURN_TO_LISTENER = re.compile(
 PRONOUN_TAG = re.compile(
     rf'\s*(?:(?P<before>he|she)\s+{REPORTING_WITNESS.pattern}'
     rf'|{REPORTING_WITNESS.pattern}\s+(?P<after>he|she))\b',re.I)
+REPORT_RECIPIENT = re.compile(
+    rf'\s+(?i:to)\s+(?P<name>(?:(?i:{"|".join(sorted(TITLES))})\.?\s+)?'
+    rf'{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}})(?=\s*(?:[,.;:!?—–]|$))')
+ATTACHED_REPORT = re.compile(r'[ \t]*,?[ \t]*')
 SHORT_REPORT_TAIL = re.compile(r'(?:[ \t]+[^\W\d_]+ly)?[ \t,.;:!?—–]*',re.I)
 NARRATIVE_HANDOFF = re.compile(
     r'(?:\b(?:and|but|yet|then)\s+|[;,—]\s*)([A-Z][\w’-]*|he|she|they|we|you)\s+')
@@ -123,6 +132,38 @@ def ambiguity(passages,target,speaker):
             and not passages.text[start:end].rstrip('”’"\'').endswith(('?','!'))):
         return 'short_quote_inside_prose'
     return None
+
+
+def reported_addressees(passages,target,names):
+    """Find the roles that could own an explicitly printed listener name."""
+    from .dialogue_context import addressed_owners
+
+    if not target.get('quoted',True) or target.get('narrative_use'):
+        return set()
+    block = target['parts'][-1]['block']
+    limit = passages.starts[block]+len(passages.analysis.blocks[block].source)
+    text = passages.text
+    start,end = passages.range(target)
+
+    def recipient_after(left,right):
+        gap = ATTACHED_REPORT.match(text,right,limit)
+        punctuated = text[left+1:right-1].rstrip().endswith((',', '?', '!', '…'))
+        if punctuated or ',' in gap[0]:
+            if report:=PRONOUN_TAG.match(text,gap.end(),limit):
+                return REPORT_RECIPIENT.match(text,report.end(),limit)
+        return None
+
+    if recipient:=recipient_after(start,end):
+        return addressed_owners(recipient['name'],names)
+    index = passages.fragment_indices[target['id']]
+    if index and text[start+1:start+2].islower():
+        previous = passages.fragments[index-1]
+        if previous['parts'][-1]['block']==block and not previous.get('narrative_use'):
+            left,right = passages.range(previous)
+            if text[left]==text[start] and (recipient:=recipient_after(left,right)):
+                if re.fullmatch(r'[ \t]*,[ \t]*',text[recipient.end():start]):
+                    return addressed_owners(recipient['name'],names)
+    return set()
 
 
 def reporting_witnesses(passages,target):
@@ -448,6 +489,8 @@ def identify(runtime, passages, candidates, context, *, bounds=None):
         guidance += CONTRAST_GUIDANCE
     if payload.get('addressed_person'):
         guidance += ADDRESSEE_GUIDANCE
+    if payload.get('possible_addressees'):
+        guidance += AMBIGUOUS_ADDRESSEE_GUIDANCE
     prompt = [{'role':'system','content':ATTRIBUTION_REVIEW+guidance},
               {'role':'user','content':json.dumps(payload,ensure_ascii=False)}]
     shape = {slot:{'type':'object','properties':{
@@ -513,9 +556,8 @@ def identify(runtime, passages, candidates, context, *, bounds=None):
                 anchor = paragraph[1]['paragraph_anchor']
                 narrative = paragraph[1]['parts'][0]['block']
                 local_groups.setdefault((anchor,narrative),[]).append((target,proposal))
-        listener = passages.addressee(target) if not witness else None
-        listener_collision = listener is not None and (
-            speaker==listener or revision>=46 and proposal==listener)
+        listeners = passages.addressees(target) if not witness else set()
+        listener_collision = speaker in listeners or (revision>=46 and proposal in listeners)
         if witness:
             verdict = 'recovered' if speaker!=proposal else 'supported'
         elif value['speaker']=='prose' and ambiguity(passages,target,target['speaker'])=='short_quote_inside_prose':

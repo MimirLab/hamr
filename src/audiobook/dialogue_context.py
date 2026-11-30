@@ -149,14 +149,19 @@ def addressed_role(line, names, *, greeting=False, leading_greeting=False):
     """Resolve a printed form when the complete or titled name has one owner."""
     if not (named:=address(line,greeting=greeting,leading_greeting=leading_greeting)):
         return None
-    spoken = normalize_name(named[0])
+    owners = addressed_owners(named[0],names)
+    return next(iter(owners)) if len(owners)==1 else None
+
+
+def addressed_owners(name, names):
+    spoken = normalize_name(name)
     owners = set()
     for label,role in names.items():
         form = normalize_name(label)
         title, _, surname = form.partition(' ')
         if form==spoken or (' ' not in spoken and title in TITLES and surname==spoken):
             owners.add(role)
-    return next(iter(owners)) if len(owners)==1 else None
+    return owners
 
 
 def acknowledged_replies(text, quotes, locations, roles, reports, block_order):

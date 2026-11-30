@@ -172,7 +172,7 @@ def test_short_polite_name_answer_does_not_mark_the_speaker_as_addressee(tmp_pat
     analysis = Analysis(inspect_source(source),{})
     passages = cast_analysis.Passages(analysis)
     answer, = [row for row in cast_analysis.targets(analysis) if passages.text[slice(*passages.range(row))]=='“Pip, sir.”']
-    assert passages.addressee(answer) is None
+    assert not passages.addressees(answer)
 
 
 @pytest.mark.parametrize('quote',[
@@ -194,7 +194,7 @@ def test_greeted_addressee_needs_a_witness_even_when_only_proposed(tmp_path,quot
     passages = cast_analysis.Passages(analysis)
     target, = [row for row in cast_analysis.targets(analysis) if passages.text[slice(*passages.range(row))]==quote]
     listener, = [role for role,row in analysis.roles.items() if row['label']=='Mrs Gildea']
-    assert passages.addressee(target)==listener
+    assert passages.addressees(target)=={listener}
 
     class Verifier:
         def decide(self,messages,schema,budget):
@@ -205,6 +205,85 @@ def test_greeted_addressee_needs_a_witness_even_when_only_proposed(tmp_path,quot
 
     evidence,_ = identify(Verifier(),passages,[(target,listener)],4096)
     assert evidence[target['id']]['reason']=='speaker_is_addressee'
+
+
+@pytest.mark.parametrize(('report','marked'),[
+    ('said he to Temple,',True),
+    ('he said to Mr. Temple,',True),
+    ('said he to himself,',False),
+    ('said he to Temple’s father,',False),
+    ('said he, “to Temple we shall travel.”',False),
+])
+def test_printed_recipient_requires_the_attached_reporting_clause(tmp_path,report,marked):
+    from audiobook.cast_attribution import identify
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    quote = '“This is a strange place,”'
+    source = tmp_path/'report.txt'
+    source.write_text('“Have a chair,” said Mr. Temple.\n\n“I shall stand,” said Eldridge.\n\n'
+                      f'{quote} {report}',encoding='utf-8')
+    doc = inspect_source(source)
+    for rules in ('faithful-144',RULES):
+        analysis = Analysis(doc,{},identity_revision=for_rules(rules))
+        passages = cast_analysis.Passages(analysis)
+        target, = [row for row in cast_analysis.targets(analysis) if passages.text[slice(*passages.range(row))]==quote]
+        listener, = [role for role,row in analysis.roles.items() if row['label']=='Mr. Temple']
+        protected = marked and rules==RULES
+        assert passages.addressees(target)==({listener} if protected else set())
+
+        class Verifier:
+            def decide(self,messages,schema,budget):
+                request = json.loads(messages[1]['content'])
+                slot, = [code for code,row in request['roles'].items() if row['name']=='Mr. Temple']
+                assert request.get('addressed_person')==({'q1':slot} if protected else None)
+                return {'q1':{'speaker':slot,'witness':'none'}},{}
+
+        evidence,_ = identify(Verifier(),passages,[(target,listener)],4096)
+        reviewed = evidence[target['id']]
+        assert reviewed['verdict']==('unclear' if protected else 'tentative')
+        if protected:
+            assert reviewed['reason']=='speaker_is_addressee'
+        else:
+            assert reviewed['reviewed_speaker']==listener
+
+
+def test_shared_recipient_surname_on_both_sides_of_report(tmp_path):
+    from audiobook.cast_attribution import identify
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    source = tmp_path/'report.txt'
+    source.write_text('“Have a chair,” said Mr. Temple.\n\n“Thank you,” said Mrs. Temple.\n\n'
+                      '“I shall stand,” said Eldridge.\n\n'
+                      '“This is a strange place,” said he to Temple, “to receive visitors.”',encoding='utf-8')
+    analysis = Analysis(inspect_source(source),{},identity_revision=for_rules(RULES))
+    passages = cast_analysis.Passages(analysis)
+    targets = [row for row in cast_analysis.targets(analysis)
+               if passages.text[slice(*passages.range(row))] in (
+                   '“This is a strange place,”','“to receive visitors.”')]
+    assert len(targets)==2
+    roles = {row['label']:role for role,row in analysis.roles.items()}
+    listeners = {roles['Mr. Temple'],roles['Mrs. Temple']}
+    assert all(passages.addressees(target)==listeners for target in targets)
+
+    class Verifier:
+        def decide(self,messages,schema,budget):
+            request = json.loads(messages[1]['content'])
+            labels = {code:row['name'] for code,row in request['roles'].items()}
+            assert all({labels[code] for code in options}=={'Mr. Temple','Mrs. Temple'}
+                       for options in request['possible_addressees'].values())
+            choices = {name:code for code,name in labels.items()}
+            return {'q1':{'speaker':choices['Mr. Temple'],'witness':'none'},
+                    'q2':{'speaker':choices['Eldridge'],'witness':'none'}},{}
+
+    evidence,_ = identify(Verifier(),passages,
+                          list(zip(targets,(roles['Mr. Temple'],roles['Eldridge']),strict=True)),4096)
+    assert evidence[targets[0]['id']]['reason']=='speaker_is_addressee'
+    assert evidence[targets[0]['id']]['verdict']=='unclear'
+    assert evidence[targets[1]['id']]['verdict']=='tentative'
 
 
 @pytest.mark.parametrize('with_embedding',[False,True])
@@ -218,6 +297,7 @@ def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_
         'Jon answered, “I have an idea.”\n\n'
         '“I keep the keys,” ventured Mira.\n\n'
         'Mira grew up in Bristol. “I secretly trained lions.”\n\n'
+        '“I taught eagles,” she said to Jon.\n\n'
         'Mira looked at “The Count” Whittaker and watched the door.',
         encoding='utf-8')
     calls = []
@@ -278,7 +358,8 @@ def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_
     assert calls[:len(sequence)]==sequence
     assert local_model.count('started')==local_model.count('closed')==(2 if with_embedding else 1)
     assert actor_rows(result,'“I keep the keys,”')==['Mira']
-    assert len(result['full_cast']['analysis']['attribution_flags'])==1
+    flags = result['full_cast']['analysis']['attribution_flags']
+    assert len(flags)==2 and any(row.get('reason')=='speaker_is_addressee' for row in flags)
     analysis = Analysis(doc,policy['full_cast'])
     mira = next(role for role,row in analysis.roles.items() if row['label']=='Mira')
     jon = next(role for role,row in analysis.roles.items() if row['label']=='Jon')
@@ -286,9 +367,12 @@ def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_
     rows = {row['id']:row for packet in packets for row in packet['evidence']}
     verified = next(row for row in rows.values() if 'ventured Mira' in row['source']['text'])
     anonymous = next(row for row in rows.values() if 'trained lions' in row['source']['text'])
+    addressed = next(row for row in rows.values() if 'taught eagles' in row['source']['text'])
     assert any(mark['speaker']==mira and mark['basis']=='verified_cast_report' for mark in verified['speech'])
     assert not any(mark['speaker']==jon for mark in anonymous['speech'])
     assert any(mark['basis']=='unverified_dialogue' for mark in anonymous['speech'])
+    assert any(mark['basis']=='unverified_dialogue' for mark in addressed['speech'])
+    assert not any(mark['speaker']==jon for mark in addressed['speech'])
     packet = next(row for row in packets if row['role']==mira and anonymous in row['evidence'])
     state,slots,_ = cast_claims.evidence_state(packet,packet['evidence'])
     excerpt = next(state['evidence'][slot] for slot,row in slots.items() if row==anonymous)
