@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev124
+# hamr 0.4.9.dev125
+
+- Full Cast can recognize the same speaker on either side of a dash-delimited narrator aside, using an explicit speech cue or evidence from the surrounding exchange. Breeze can read the complete thought together while Hamr checks where the original aside can be inserted.
+
+## hamr 0.4.9.dev124
 
 - Full Cast can record a continuing thought together when the individual quotes themselves wrap across adjacent PDF lines. Hamr preserves the original speaker and every source range.
 

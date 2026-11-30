@@ -4,8 +4,8 @@ from bisect import bisect_left, bisect_right
 from itertools import pairwise
 import re
 
-from .dialogue_context import compatible, continues_native_paragraph, protected_ownership
-from .dialogue_identity import KINSHIP_HEADS, person_name
+from .dialogue_context import addressed_owners, compatible, continues_native_paragraph, named_roles, protected_ownership
+from .dialogue_identity import KINSHIP_HEADS, normalize_name, person_name
 from .pdf_layout import adjacent_native_lines
 
 
@@ -29,6 +29,19 @@ SPEAKER_GESTURE = re.compile(
     r'(?:hand|paw)(?:\s+(?:round|around))?|'
     r'(?:(?:gently|immediately)\s+)?(?:taking\s+(?:his|her|their)\s+hand|'
     r'drawing\s+(?:his|her|their)\s+arm\s+within\s+(?:his|hers|theirs)))',re.I)
+DASH_ASIDE = re.compile(r'[\s\ufeff]*(?P<dash>—|--)(?P<aside>.+?)(?P=dash)[\s\ufeff]*',re.S)
+DASH_SPEECH = re.compile(
+    r"(?P<name>.+?)(?:\s+(?:said|spoke|continued|went on|replied|asked|answered)(?:\s+[a-z]+ly)?|"
+    r"['’]s voice (?:shook|trembled|rose|fell)(?: a little)?|"
+    r"\s+(?:examin(?:es|ed)|look(?:s|ed) at|check(?:s|ed)) it as (?:he|she) (?:speaks?|spoke))")
+DASH_GESTURE = re.compile(
+    r'(?P<name>.+?) (?:nodded|turned|pointed|gestured|jerked (?:his|her|their) head) '
+    r'(?:toward(?:s)?|at|to|in the direction of) (?P<target>.+?)(?: and laughed)?')
+DASH_SPEAKER_ACTION = re.compile(
+    r"(?P<name>.+?) (?:smiled|nodded|laughed|paused(?: (?:a|for a) moment)?|"
+    r"(?:shook|hung) (?:his|her|their) head|looked at (?:his|her|their) watch|"
+    r"scratched (?:his|her|their) palm)")
+DASH_REFERENCE = re.compile(r'\b(?:here|there|this|that|these|those)\b',re.I)
 
 
 def is_action(words, before, after):
@@ -100,6 +113,90 @@ def continuations(scenes, reports, roles, order):
                 continue
             proof = source_parts(text,lines,(left['start'],right['end']))
             yield first,second,aside,proof
+
+
+def interrupted_gesture(clause, reference, tail, followers, reports, text, names):
+    """Require a cut-off reply that addresses the person in the gesture."""
+    gesture = DASH_GESTURE.fullmatch(clause)
+    if not (gesture and DASH_REFERENCE.search(reference)
+            and tail.rstrip(' \ufeff').endswith(('—','--')) and followers
+            and all(person_name(gesture[part]) for part in ('name','target'))):
+        return None
+    reply = followers[0]
+    report = reports.get(reply['fragment']['id'])
+    speaker = reply['fragment']['speaker']
+    if not (speaker and report and report['verb']=='interrupted'):
+        return None
+    actor, target = gesture['name'],gesture['target']
+    if speaker in addressed_owners(actor,names) or normalize_name(actor)==normalize_name(report['actor']):
+        return None
+    # The following fragment can resume the same reply after its own report.
+    if len(followers)>1 and followers[1]['fragment']['speaker']==speaker and text[
+            report['reporting_end']:followers[1]['start']].strip(' ,\t')=='':
+        reply = followers[1]
+    spoken = text[reply['start']+1:reply['end']-1]
+    targets = addressed_owners(target,names)
+    if (targets and targets!={speaker}
+            or not re.search(rf'\b(?:you|thou)\s+[^,.;:!?]{{1,32}},\s*{re.escape(actor)}(?=\s*[,;.!?]|\s*$)',spoken)):
+        return None
+    return actor, (followers[0]['start'],reply['end'])
+
+
+def dashed_continuations(scenes, reports, roles, order):
+    """Keep authored quote ranges while identifying the owner of one broken sentence."""
+    from .dialogue_callbacks import source_parts
+
+    for scene,text,quotes,locations in scenes:
+        if '—' not in text and '--' not in text:
+            continue
+        offsets = [first for _,first,_ in locations]
+        names = None
+        for i,(left,right) in enumerate(pairwise(quotes)):
+            first,second = left['fragment'],right['fragment']
+            start,stop = left['end'],right['start']
+            if (stop-start>190 or not (aside:=DASH_ASIDE.fullmatch(text[start:stop]))
+                    or any(q.get('continued') or q.get('mixed_delimiters') or q.get('narrative_use')
+                           or q.get('ambiguous_name') or q.get('shared_dialogue') or 'spoken_form' in q
+                           for q in (first,second))
+                    or second.get('aside_anchor') or second.get('repeated_report_anchor')
+                    or text[left['start']]!=text[right['start']]):
+                continue
+            lead,tail = (text[row['start']+1:row['end']-1].strip() for row in (left,right))
+            if not lead or lead.rstrip(' \ufeff')[-1:] in '.!?;:' or not tail[:1].islower():
+                continue
+            lines = locations[bisect_right(offsets,left['start'])-1:bisect_left(offsets,right['end'])]
+            if any(order[a.id]+1!=order[b.id] or not adjacent_native_lines(a,b)
+                   for (a,_,_),(b,_,_) in pairwise(lines)):
+                continue
+            proof = source_parts(text,lines,(left['start'],right['end']))
+            blocks = {block.id:block for block,_,_ in lines}
+            if any(protected_ownership(blocks[part['block']],part) for part in proof):
+                continue
+            clause = ' '.join(aside['aside'].replace('\ufeff','').split()).strip(' ,')
+            if names is None:
+                names = named_roles(roles,scene)
+            owners = {q['speaker'] for q in (first,second) if q['speaker']}
+            if len(owners)>1 or any(q['id'] in reports and not q['speaker'] for q in (first,second)):
+                continue
+            speech = DASH_SPEECH.fullmatch(clause)
+            label = speech['name'] if speech and person_name(speech['name']) else None
+            extra = []
+            if not label and owners:
+                gesture = DASH_SPEAKER_ACTION.fullmatch(clause) or DASH_GESTURE.fullmatch(clause)
+                if not (gesture and person_name(gesture['name'])):
+                    continue
+                label = gesture['name']
+            if not label:
+                if not (witness:=interrupted_gesture(clause,lead,tail,quotes[i+2:i+4],reports,text,names)):
+                    continue
+                label,(begin,end) = witness
+                extra = source_parts(text,locations[bisect_right(offsets,begin)-1:bisect_left(offsets,end)],
+                                     (begin,end))
+            named = addressed_owners(label,names)
+            if len(named)>1 or owners and owners!=named:
+                continue
+            owners.update(named)
+            yield first,second,next(iter(owners),None),label,source_parts(text,lines,(start,stop)),proof,extra
 
 
 def observe(scenes, block_order):

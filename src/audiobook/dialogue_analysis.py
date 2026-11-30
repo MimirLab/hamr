@@ -1876,6 +1876,31 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 spans.setdefault(part['block'],[]).append({
                     'start':part['start'],'end':part['end'],'speaker':'narrator','basis':'narrated_action',
                     'reported_turns':[first['id']]})
+    if identity_revision>=95:
+        from .dialogue_actions import dashed_continuations
+
+        for first,second,speaker,label,aside,proof,extra in dashed_continuations(
+                scenes,reports,roles,block_order):
+            if speaker is None:
+                name = (label.casefold(),None)
+                named,_ = bind_names({name:label},roles,document.source_sha256)
+                if not (speaker:=named.get(name)):
+                    continue
+            evidence = {'kind':'exchange','parts':[
+                {'block':part['block'],'start':part['start'],'end':part['end'],
+                 'visible_sha256':part['sha256']} for part in (*proof,*extra)]}
+            for fragment in (first,second):
+                if fragment['speaker'] is None:
+                    attribute(fragment,speaker,'verified_cast_report')
+                    fragment.pop('candidates',None)
+                    fragment['attribution_witness'] = evidence
+            second['aside_anchor'] = first['id']
+            if len(proof)>1:
+                second['native_continuation_blocks'] = [part['block'] for part in proof]
+            for part in aside:
+                spans.setdefault(part['block'],[]).append({
+                    'start':part['start'],'end':part['end'],'speaker':'narrator','basis':'narrated_action',
+                    'reported_turns':[first['id']]})
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe
