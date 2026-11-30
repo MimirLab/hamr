@@ -2,13 +2,10 @@
 from collections import defaultdict
 from pathlib import Path
 import re
-import sys
 
-from .core import Error, key
-from .jobs import clip_key, valid_take
+from .core import key
 from .pronunciation import SOURCE_WORD, name_observation_spellings, words
-from .qa_cache import (BATCH_SIZE, audible_text, model_fingerprint, observer_identity,
-                       read_observation, recognize, write_observation)
+from .qa_cache import model_fingerprint, observe_subset, reading
 from .speech_compare import comparison_tokens, notation_observation
 
 # CMUdict 74790861: M IH1 R AH0 / M IH1 R ER0. The distinct endings
@@ -147,60 +144,6 @@ def name_dispute(unit, row, forms, blocks):
             'different_cast_name':any(site['different_cast_name'] for site in sites),'sites':sites}
 
 
-def observe_disputes(store,job,targets,python,model,existing,*,saved=None,recheck=False):
-    if not targets or (model is None and saved is None):
-        return None,{}
-    try:
-        identity = saved if saved is not None else observer_identity(
-            python, model, Path(__file__).with_name('qa_worker.py'))
-    except (Error, OSError, ValueError):
-        return None,{}
-    if not isinstance(identity, dict):
-        return None,{}
-    fingerprint = model_fingerprint(identity)
-    if not fingerprint or None in existing or fingerprint in existing:
-        return None,{}
-
-    observations, pending, requested = {}, {}, {}
-    for unit, row, _ in targets:
-        k = clip_key(unit, job)
-        receipt = valid_take(store, job, unit, k)
-        if not receipt or receipt['sha256'] != row['pcm_sha256']:
-            raise Error('qa_clip_changed', 'PCM changed during cast name confirmation.')
-        if k not in observations and k not in pending:
-            if raw := read_observation(store, k, receipt, identity):
-                observations[k] = raw
-            elif not recheck:
-                pending[k] = ({'utterance': unit['id'], 'path': str(store.root/'clips'/k/'audio.pcm')}, receipt, unit)
-        requested[unit['id']] = k
-    work = list(pending.items())
-    total = len(observations)+len(work)
-    for offset in range(0, len(work), BATCH_SIZE):
-        batch = work[offset:offset+BATCH_SIZE]
-        try:
-            recognized = recognize(python, model, [clip for _,(clip,_,_) in batch])
-        except Error:
-            break
-        for (k, (_, receipt, unit)), raw in zip(batch, recognized, strict=True):
-            latest = valid_take(store, job, unit, k)
-            if not latest or latest['sha256'] != receipt['sha256']:
-                raise Error('qa_clip_changed', 'PCM changed during cast name confirmation.')
-            write_observation(store, k, latest, identity, raw)
-            observations[k] = raw
-        print(f'Speech QA name checks: {len(observations)}/{total} saved takes.',
-              file=sys.stderr,flush=True)
-    return identity,{uid:observations[k] for uid,k in requested.items() if k in observations}
-
-
-def reading(unit,row,raw,role_names,identity):
-    text = audible_text(raw,row['audio_seconds'])
-    timing_valid = not any(seg['start']>=row['audio_seconds']+.1 or seg['end']>row['audio_seconds']+1
-                           for seg in raw['segments'])
-    compared = notation_observation(unit['text'],text,name_roles=role_names)
-    exact = timing_valid and comparison_tokens(compared)==comparison_tokens(unit['text'])
-    return {'observer_sha256':key(identity),'text':text,'matches_reading':exact,'timing_valid':timing_valid}
-
-
 def check_spellings(store, job, disputes, role_names, primary, python, model, *, saved_observer=None,
                     saved_challenger=None,recheck=False):
     """Leave literal observations intact and verify a disputed name on its exact take."""
@@ -221,8 +164,8 @@ def check_spellings(store, job, disputes, role_names, primary, python, model, *,
         if candidate or detail:
             targets.append((unit,row,candidate))
     identities = {model_fingerprint(primary)}
-    identity,observations = observe_disputes(store,job,targets,python,model,identities,
-                                            saved=saved_observer,recheck=recheck)
+    identity,observations = observe_subset(store,job,[(unit,row) for unit,row,_ in targets],python,model,identities,
+                                           label='Speech QA name checks',saved=saved_observer,recheck=recheck)
     challenged = []
     for unit,row,candidate in targets:
         if (raw:=observations.get(unit['id'])) is None:
@@ -234,7 +177,7 @@ def check_spellings(store, job, disputes, role_names, primary, python, model, *,
         if candidate and result['timing_valid'] and words(unit['text'])==words(result['text']):
             row['cast_name_resolution'] = {**candidate, 'observer_sha256':key(identity),'observation':raw}
         elif detail and result['matches_reading'] and not detail['different_cast_name']:
-            challenged.append((unit,row,None))
+            challenged.append((unit,row))
 
     if not challenged:
         return identity,None
@@ -242,9 +185,9 @@ def check_spellings(store, job, disputes, role_names, primary, python, model, *,
     third = None
     if not recheck and primary.get('profile')=='fluid-int8' and (configuration:=configured(store)):
         third = Path(configuration['model'])
-    challenger,observations = observe_disputes(store,job,challenged,python,third,identities,
-                                               saved=saved_challenger,recheck=recheck)
-    for unit,row,_ in challenged:
+    challenger,observations = observe_subset(store,job,challenged,python,third,identities,
+                                             label='Speech QA name checks',saved=saved_challenger,recheck=recheck)
+    for unit,row in challenged:
         if (raw:=observations.get(unit['id'])) is None:
             continue
         detail = row['cast_name_dispute']

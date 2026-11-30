@@ -43,8 +43,6 @@ def qa(case,**kwargs):
 
 
 def test_cast_name_spellings_keep_pcm_bound_evidence_and_other_word_holds(case, monkeypatch):
-    from audiobook import cast_name_qa
-
     s, jid, primary, _, _, clips = case
     job = s.get(jid)
     old = job['plan']['utterances'][0]
@@ -68,7 +66,8 @@ def test_cast_name_spellings_keep_pcm_bound_evidence_and_other_word_holds(case, 
         receipt = valid_clip(s,k)
         cache.write_observation(s,k,receipt,primary,raw(first_text))
         cache.write_observation(s,k,receipt,second,raw(second_text))
-    monkeypatch.setattr(cast_name_qa,'observer_identity',lambda *args:second)
+    monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
+                        second if Path(model).name=='control-second' else primary)
     assert qa(case,require_review=True,second_model=Path('/control-second'))['flagged_passages'] == 3
     report = loadjson(s.path(job)/'qa-r1.json')
     jon, mira, *holds = report['rows']
@@ -80,8 +79,8 @@ def test_cast_name_spellings_keep_pcm_bound_evidence_and_other_word_holds(case, 
 
     def unavailable(*args, **kwargs):
         pytest.fail('Recheck unexpectedly loaded an observer')
-    monkeypatch.setattr(cast_name_qa,'observer_identity',unavailable)
-    monkeypatch.setattr(cast_name_qa,'recognize',unavailable)
+    monkeypatch.setattr(cache,'observer_identity',unavailable)
+    monkeypatch.setattr(cache,'recognize',unavailable)
     assert check(s,jid,None,None,recheck=True)['flagged_passages'] == 3
 
 
@@ -100,7 +99,7 @@ def test_cast_name_spelling_does_not_merge_distinct_printed_roles():
                                 name_roles={'jon':{'character:a'}, 'john':{'character:a'}}) == 'Jon asked for tea.'
 
 def test_name_corroboration_checks_exact_audio_and_retains_real_conflicts(case,monkeypatch):
-    from audiobook import cast_name_qa, checks_setup
+    from audiobook import checks_setup
     from audiobook.speech_review import snapshot
 
     store,jid,primary,_,_,add_clips = case
@@ -146,8 +145,8 @@ def test_name_corroboration_checks_exact_audio_and_retains_real_conflicts(case,m
         for identity,text in zip((primary,second,third),observations,strict=True):
             cache.write_observation(store,clip,receipt,identity,
                 {'text':text,'segments':[],'seconds':3,'timing_kind':'unavailable'})
-    monkeypatch.setattr(cast_name_qa,'observer_identity',lambda python,model,worker:
-                        second if Path(model).name=='small' else third)
+    monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
+                        {'small':second,'base':third}.get(Path(model).name,primary))
     monkeypatch.setattr(checks_setup,'configured',lambda store:{'model':'base'})
 
     report = qa(case,require_review=True,second_model=Path('small'))
@@ -181,8 +180,8 @@ def test_name_corroboration_checks_exact_audio_and_retains_real_conflicts(case,m
 
     def unavailable(*args):
         pytest.fail('Comparison-only recheck should use the existing receipts')
-    monkeypatch.setattr(cast_name_qa,'observer_identity',unavailable)
-    monkeypatch.setattr(cast_name_qa,'recognize',unavailable)
+    monkeypatch.setattr(cache,'observer_identity',unavailable)
+    monkeypatch.setattr(cache,'recognize',unavailable)
     after = qa(case,recheck=True)
     assert after['flagged_passages']==9
     assert after['observation_checkpoints']['recognized_unique_takes']==0
@@ -535,3 +534,44 @@ def test_speech_review_groups_reported_suffixes_and_preserves_priority_and_pcm(c
     stale = snapshot(s,job)
     assert [[row['utterance'] for row in group['passages']] for group in stale['groups']
             if group['reason']=='extra_audio']==[[units[1]['id']]]
+
+
+@pytest.mark.parametrize('extra', ['', ' please', None])
+def test_review_rechecks_the_exact_replacement_ending_with_two_observers(case,monkeypatch,extra):
+    from audiobook.jobs import take_selection
+    from audiobook.qa import RETAKEN_ENDING_REVIEW
+    from audiobook.speech_review import snapshot
+
+    store,jid,primary,_,_,add_clips = case
+    job = store.get(jid)
+    unit = job['plan']['utterances'][0]
+    unit.update(text='We came from the shore.',seed=43)
+    job['plan']['plan_sha256'] = key(job['plan'])
+    job['automatic_retakes'] = [{'identity':take_selection(unit),'seed':43,
+                                'word_disagreement':{'terminal_endings':{'primary':['rose'],'secondary':['roads']}}}]
+    store.save(job)
+    add_clips()
+    secondary = {'model_files':{'model.bin':'separate weights'}}
+    if extra is not None:
+        clip = clip_key(unit,job)
+        text = unit['text']+extra
+        cache.write_observation(store,clip,valid_clip(store,clip),secondary,
+                                {'text':text,'timing_kind':'unavailable','segments':[],'seconds':0})
+    monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
+                        secondary if model==Path('second') else primary)
+    assert qa(case,require_review=True,second_model=Path('second') if extra is not None else None)['flagged_passages']==int(extra!='')
+    report = loadjson(store.path(job)/'qa-r1.json')
+    row = report['rows'][0]
+    assert row['flags']==([RETAKEN_ENDING_REVIEW] if extra!='' else [])
+    assert row['replacement_ending_confirmation']==(None if extra is None else {
+        'observer_sha256':key(secondary),'text':unit['text']+extra,'matches_reading':extra=='','timing_valid':True})
+    if extra:
+        assert snapshot(store,store.get(jid))['groups'][0]['passages'][0]['second_transcript']==unit['text']+extra
+    assert not store.get(jid).get('audio_acceptances')
+
+    def unavailable(*args,**kwargs):
+        pytest.fail('Rechecking an ending must reuse the exact saved observations')
+    monkeypatch.setattr(cache,'observer_identity',unavailable)
+    monkeypatch.setattr(cache,'recognize',unavailable)
+    assert qa(case,recheck=True)['flagged_passages']==int(extra!='')
+    assert loadjson(store.path(job)/'qa-r1.json')['rows']==report['rows']

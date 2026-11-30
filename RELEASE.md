@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev100
+# hamr 0.4.9.dev101
+
+- Hamr can retake an intact but extended passage when two speech checkers hear an extra final word at the same source position, even if they transcribe that word differently. The retake keeps the speaker and delivery, retains the original recording, and requires both checkers to recover the intended ending before automatic publication.
+
+## hamr 0.4.9.dev100
 
 - Speech review groups reports of extra words after a complete passage under possible extra speech and shows the words to listen for. The original recordings, transcripts and review decisions remain available.
 

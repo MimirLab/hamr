@@ -153,7 +153,7 @@ A stray “T” at the start of a quote can be re-read against two larger crops.
 
 ### Offline speech-to-text (STT)
 
-“Do open the hatch” is a different instruction from “Do **not** open the hatch.” Before making the M4B, Hamr listens back with local speech recognizers. It checks for dropped or repeated words, changed numbers and units, and missing negations. Two recognizers can corroborate a critical error before Hamr retries a take. An uncertain transcription of an authored laugh can be flagged for listening while the performance is kept.
+“Do open the hatch” is a different instruction from “Do **not** open the hatch.” Before making the M4B, Hamr listens back with local speech recognizers. It checks for dropped or repeated words, changed numbers and units, and missing negations. If two checkers hear an added word after the complete intended reading, Hamr can retake the passage with the same delivery and confirm the new ending with both. An uncertain transcription of an authored laugh can be flagged for listening while the performance is kept.
 
 Setup chooses the checker independently of the voice and speech model. Fluid INT8 runs on eligible Linux systems, and the lighter Whisper pair serves lower-memory machines and Windows x64. Both run on the CPU. `hamr transcribe JOB --utterance u00003 --json` inspects a saved take, and `hamr transcribe "sample.wav" --json` works on a local recording. Refresh an existing checker with `hamr setup --checks-only`. [Checker presets and review](docs/USAGE.md#speech-verifier-presets)
 

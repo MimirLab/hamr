@@ -160,7 +160,7 @@ def snapshot(store, job):
             pattern = name_patterns.setdefault(printed.casefold(),printed)
             listen_for = list(dict.fromkeys(site['printed'] for site in name.get('sites',[name])))
         comparison = name.get('second_observation') or {}
-        second = comparison.get('text')
+        second = (comparison or row.get('replacement_ending_confirmation') or {}).get('text')
         if second is None:
             second = (row.get('challenger_observation') or {}).get('text')
         if second is None and row and secondary and clip_key(u,job)==clip:
