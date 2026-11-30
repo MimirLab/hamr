@@ -17,9 +17,13 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 7
+REVISION = 8
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
+VALLEY_PEAK = 128
+VALLEY_RMS = 64
+VALLEY_MAX_STEP = 32
+VALLEY_FLANK = RATE // 10
 REJECTED_SIGNAL = {'invalid_pcm','take_duration','silent_take','clipped_take','take_pacing'}
 FRONTED_CLAUSE = re.compile(r'^(?:before|when|while|whenever|until|unless|if|once|after|as soon as|'
                             r'although|even though|even if|provided that)\s+\w',re.IGNORECASE)
@@ -143,7 +147,7 @@ def source_turns(plan, revision=REVISION):
 
 def bind(store, job):
     revision = job.get('continued_dialogue_contract')
-    if revision not in (1,2,3,4,5,6,REVISION) or 'full_cast' not in job['plan']:
+    if revision not in (1,2,3,4,5,6,7,REVISION) or 'full_cast' not in job['plan']:
         return
     possible = list(source_turns(job['plan'],revision))
     if not possible:
@@ -208,13 +212,37 @@ def selection(job, unit):
     return None
 
 
-def quiet_boundary(pcm, begin, end):
+def quiet_intervals(pcm, begin, end, ceiling):
     if not 0<=begin<end<=len(pcm):
-        return None
-    loud = (np.flatnonzero(np.abs(pcm[begin:end])>QUIET_PEAK)+begin).tolist()
-    gaps = [(a+1,b) for a,b in zip([begin-1,*loud],[*loud,end]) if b-a-1>=2*CUT_GUARD]
+        return []
+    loud = (np.flatnonzero(np.abs(pcm[begin:end])>ceiling)+begin).tolist()
+    return [(a+1,b) for a,b in zip([begin-1,*loud],[*loud,end]) if b-a-1>=2*CUT_GUARD]
+
+
+def quiet_boundary(pcm, begin, end):
+    gaps = quiet_intervals(pcm,begin,end,QUIET_PEAK)
     if gaps:
         return list(max(gaps,key=lambda interval:interval[1]-interval[0]))
+    return None
+
+
+def low_level_boundary(pcm, begin, end):
+    """Check for a bounded, near-silent valley between independently observed words."""
+    accepted = []
+    for start,stop in quiet_intervals(pcm,begin,end,VALLEY_PEAK):
+        cut = (start+stop)//2
+        a,b = cut-CUT_GUARD,cut+CUT_GUARD
+        if a<VALLEY_FLANK or b+VALLEY_FLANK>len(pcm) or abs(pcm[cut]-pcm[cut-1])>VALLEY_MAX_STEP:
+            continue
+        before,center,after = (np.mean(np.square(section.astype(np.float64))) for section in
+                               (pcm[a-VALLEY_FLANK:a],pcm[a:b],pcm[b:b+VALLEY_FLANK]))
+        if center<=VALLEY_RMS**2 and 9*center<=min(before,after):
+            accepted.append((center,a,b))
+    if accepted:
+        # The evidence covers this particular point. Do not treat the wider
+        # low-level run as interchangeable when retrying other boundaries.
+        _,a,b = min(accepted)
+        return [a,b]
     return None
 
 
@@ -285,7 +313,7 @@ def verified_alternative(path, data, parts, checks, quiet):
     return list(reachable[samples][1][:-1])
 
 
-def sound_parts(path, receipt, parts, recipe, *, retry_positions=False):
+def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_valley=False):
     """Require independent words and an ordered quiet cut at every narrator insertion."""
     data = (path/'audio.pcm').read_bytes()
     transcript = ' '.join(parts)
@@ -301,11 +329,16 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False):
     edge = 0
     quiet = []
     splits = []
+    valleys = []
     for group in groups[:-1]:
         edge += len(group)
         begin = round(emissions[edge-1]['last']*RATE)
         end = round(emissions[edge]['first']*RATE)
         interval = quiet_boundary(pcm,begin,end)
+        if not interval and quiet_valley:
+            interval = low_level_boundary(pcm,begin,end)
+            if interval:
+                valleys.append(len(splits))
         if not interval or quiet and quiet[-1][1]>interval[0]:
             return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256']}
         quiet.append(interval)
@@ -319,6 +352,8 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False):
             return {'split':None,'reason':'unconfirmed_fragment_words','sha256':receipt['sha256']}
         splits = alternative
         placement = {'placement':'verified_alternative'}
+    if valleys:
+        placement['low_level_cuts'] = valleys
     if len(splits)==1:
         return {'split':splits[0],'quiet':quiet[0],'sha256':receipt['sha256'],**placement}
     return {'split':splits,'quiet':quiet,'sha256':receipt['sha256'],**placement}
@@ -364,7 +399,9 @@ def render_seed(path, option, recipe, seed, synthesize):
         cut = None
     if cut is None:
         try:
-            if option.get('revision',1)>=7:
+            if option.get('revision',1)>=8:
+                cut = sound_parts(path,receipt,option['parts'],recipe,retry_positions=True,quiet_valley=True)
+            elif option.get('revision',1)>=7:
                 cut = sound_parts(path,receipt,option['parts'],recipe,retry_positions=True)
             else:
                 cut = sound_parts(path,receipt,option['parts'],recipe)
@@ -407,4 +444,6 @@ def render(store, job, option, synthesize):
         origin['reporting_utterances'] = reporters
     if cut.get('placement')=='verified_alternative':
         origin['cut_placement'] = cut['placement']
+    if valleys:=cut.get('low_level_cuts'):
+        origin['low_level_cuts'] = valleys
     return fragment,{**receipt,**audio,'continued_dialogue':origin}
