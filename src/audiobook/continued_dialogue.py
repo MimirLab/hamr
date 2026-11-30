@@ -3,6 +3,8 @@ import re
 import subprocess
 from collections import Counter
 from itertools import pairwise
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -15,7 +17,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 6
+REVISION = 7
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 REJECTED_SIGNAL = {'invalid_pcm','take_duration','silent_take','clipped_take','take_pacing'}
@@ -141,7 +143,7 @@ def source_turns(plan, revision=REVISION):
 
 def bind(store, job):
     revision = job.get('continued_dialogue_contract')
-    if revision not in (1,2,3,4,5,REVISION) or 'full_cast' not in job['plan']:
+    if revision not in (1,2,3,4,5,6,REVISION) or 'full_cast' not in job['plan']:
         return
     possible = list(source_turns(job['plan'],revision))
     if not possible:
@@ -171,8 +173,8 @@ def bind(store, job):
             if error.code!='speech_input_limit':
                 raise
             continue
-        # The request and checkpoints are identical for already supported cases.
-        contract = min(revision,5) if all(part[:1].islower() for part in turn['parts'][1:]) else revision
+        # Revision 6 shared the earlier acoustic recipe on lowercase continuations.
+        contract = 5 if revision==6 and all(part[:1].islower() for part in turn['parts'][1:]) else revision
         binding = key([contract,turn,reference,job['backend'],recipe])
         for index,unit in enumerate(members):
             units[unit['id']] = {**turn,'binding':binding,'side':index,'revision':contract}
@@ -216,7 +218,74 @@ def quiet_boundary(pcm, begin, end):
     return None
 
 
-def sound_parts(path, receipt, parts, recipe):
+def fragment_take(path, data, part, start, stop):
+    quote_timing.owned_checkpoint(path)
+    chunk,record = validate_pcm(data[2*start:2*stop],part)
+    atomic(path/'audio.pcm',chunk)
+    return path,record
+
+
+def exact_fragment(part, observation):
+    return bool(observation and quote_timing.primary_word_groups(
+        (part,),[word['word'] for word in observation]))
+
+
+def timed_fragment(checks, part, take):
+    readers = quote_timing.timed_transcripts(checks,*take,part,[])
+    return len(readers)==1 and exact_fragment(part,readers[0])
+
+
+def midpoint_verified(path, data, parts, checks, edges):
+    takes = []
+    for index,(part,start,stop) in enumerate(zip(parts,edges[:-1],edges[1:],strict=True)):
+        take = fragment_take(path/str(index),data,part,start,stop)
+        if not timed_fragment(checks,part,take):
+            return False
+        takes.append(take)
+    independent = quote_timing.observe_fluid_many(checks['fluid'],takes)
+    return all(exact_fragment(part,observed) for part,observed in zip(parts,independent,strict=True))
+
+
+def alternate_positions(quiet):
+    begin,end = quiet
+    first,last = begin+CUT_GUARD,end-CUT_GUARD
+    inset = round((last-first)*.15)
+    return tuple(dict.fromkeys((sum(quiet)//2,first+inset,last-inset)))
+
+
+def verified_alternative(path, data, parts, checks, quiet):
+    """Find a chain of independently read slices, testing each boundary pair once."""
+    samples = len(data)//2
+    destinations = [*(alternate_positions(interval) for interval in quiet),(samples,)]
+    if all(len(positions)==1 for positions in destinations):
+        return None
+    reachable = {0:(0,())}
+    for part,positions in zip(parts,destinations,strict=True):
+        # Each layer has at most nine slices. Keep temporary PCM and recognizer
+        # outputs bounded to one layer even for a long multipart turn.
+        with TemporaryDirectory(prefix='cut-check-',dir=path) as scratch:
+            trials = []
+            for start,(cost,prior) in reachable.items():
+                for rank,stop in enumerate(positions):
+                    try:
+                        take = fragment_take(Path(scratch)/f'{start}-{stop}',data,part,start,stop)
+                    except Error as error:
+                        if error.code not in REJECTED_SIGNAL:
+                            raise
+                        continue
+                    trials.append(((cost+bool(rank),(*prior,stop)),take))
+            reachable = {}
+            observed = quote_timing.observe_fluid_many(checks['fluid'],[take for _,take in trials])
+            for (route,take),words in sorted(zip(trials,observed,strict=True),key=lambda pair:pair[0][0]):
+                stop = route[1][-1]
+                if stop not in reachable and exact_fragment(part,words) and timed_fragment(checks,part,take):
+                    reachable[stop] = route
+        if not reachable:
+            return None
+    return list(reachable[samples][1][:-1])
+
+
+def sound_parts(path, receipt, parts, recipe, *, retry_positions=False):
     """Require independent words and an ordered quiet cut at every narrator insertion."""
     data = (path/'audio.pcm').read_bytes()
     transcript = ' '.join(parts)
@@ -243,26 +312,16 @@ def sound_parts(path, receipt, parts, recipe):
         splits.append(sum(interval)//2)
     checks = {**recipe,'models':recipe['models'][:1]}
     edges = [0,*splits,len(pcm)]
-    takes = []
-    for index,(part,start,stop) in enumerate(zip(parts,edges[:-1],edges[1:],strict=True)):
-        fragment = path/str(index)
-        quote_timing.owned_checkpoint(fragment)
-        chunk = data[2*start:2*stop]
-        _,record = validate_pcm(chunk,part)
-        atomic(fragment/'audio.pcm',chunk)
-        readers = quote_timing.timed_transcripts(checks,fragment,record,part,[])
-        if len(readers)!=1 or not quote_timing.primary_word_groups(
-                (part,),[word['word'] for word in readers[0]]):
+    placement = {}
+    if not midpoint_verified(path,data,parts,checks,edges):
+        alternative = verified_alternative(path,data,parts,checks,quiet) if retry_positions else None
+        if alternative is None:
             return {'split':None,'reason':'unconfirmed_fragment_words','sha256':receipt['sha256']}
-        takes.append((fragment,record))
-    independent = quote_timing.observe_fluid_many(recipe['fluid'],takes)
-    if not all(observed and quote_timing.primary_word_groups(
-            (part,),[word['word'] for word in observed])
-            for part,observed in zip(parts,independent,strict=True)):
-        return {'split':None,'reason':'unconfirmed_fragment_words','sha256':receipt['sha256']}
+        splits = alternative
+        placement = {'placement':'verified_alternative'}
     if len(splits)==1:
-        return {'split':splits[0],'quiet':quiet[0],'sha256':receipt['sha256']}
-    return {'split':splits,'quiet':quiet,'sha256':receipt['sha256']}
+        return {'split':splits[0],'quiet':quiet[0],'sha256':receipt['sha256'],**placement}
+    return {'split':splits,'quiet':quiet,'sha256':receipt['sha256'],**placement}
 
 
 def cut_geometry(cut, samples, part_count):
@@ -305,7 +364,10 @@ def render_seed(path, option, recipe, seed, synthesize):
         cut = None
     if cut is None:
         try:
-            cut = sound_parts(path,receipt,option['parts'],recipe)
+            if option.get('revision',1)>=7:
+                cut = sound_parts(path,receipt,option['parts'],recipe,retry_positions=True)
+            else:
+                cut = sound_parts(path,receipt,option['parts'],recipe)
         except (Error,OSError,ValueError,TypeError,KeyError,OverflowError,subprocess.SubprocessError):
             cut = None
         cut = cut or {'sha256':receipt['sha256'],'split':None}
@@ -343,4 +405,6 @@ def render(store, job, option, synthesize):
               'actor_turn':option['turn'],'reporting_utterance':option['reporter']}
     if reporters:=option.get('reporters'):
         origin['reporting_utterances'] = reporters
+    if cut.get('placement')=='verified_alternative':
+        origin['cut_placement'] = cut['placement']
     return fragment,{**receipt,**audio,'continued_dialogue':origin}

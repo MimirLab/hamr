@@ -420,3 +420,66 @@ def test_checked_word_alignment_can_retry_with_another_joint_seed(tmp_path,monke
     assert origin['continued_dialogue']['revision']==2
     assert continued_dialogue.render(store,job,option,synthesize)[0]==segment
     assert tried==[42,43]
+
+
+@pytest.mark.parametrize('failure',[None,'middle','whole'])
+def test_alternate_cuts_require_one_verified_chain_on_the_same_audio(tmp_path,monkeypatch,failure):
+    from audiobook import quote_timing
+
+    parts = ['the gate','opens softly','after dusk']
+    samples = RATE*3//5
+    gap = RATE//5
+    voice = (np.cos(np.arange(samples)*.16)*5000).astype('<i2').tobytes()
+    pcm,receipt = validate_pcm(voice+bytes(gap*2)+voice+bytes(gap*2)+voice,' '.join(parts))
+    quiet = [[samples,samples+gap],[samples*2+gap,samples*2+gap*2]]
+    _,earlier,_ = continued_dialogue.alternate_positions(quiet[0])
+    _,_,later = continued_dialogue.alternate_positions(quiet[1])
+    total = receipt['samples']
+    needs = {(0,earlier):0,(earlier,later):1,(later,total):2}
+    root = tmp_path/'joint'
+    root.mkdir()
+    (root/'audio.pcm').write_bytes(pcm)
+    calls = []
+
+    def timed(recipe,path,record,text,spellings):
+        if failure=='middle' and path.name==f'{earlier}-{later}':
+            return [[{'word':'changed'}]]
+        return [[{'word':word} for word in words(text)] for _ in recipe['models']]
+
+    def complete(recipe,path,record):
+        assert path==root
+        points = [0,quiet[0][0],quiet[0][1],quiet[1][0],quiet[1][1],total-1]
+        result = [{'word':word,'first':point/RATE,'last':point/RATE}
+                  for word,point in zip(words(' '.join(parts)),points,strict=True)]
+        return [*result,{'word':'extra','first':total/RATE,'last':total/RATE}] if failure=='whole' else result
+
+    def fragments(recipe,takes):
+        calls.append(len(takes))
+        result = []
+        for path,record in takes:
+            index = None
+            if '-' in path.name:
+                edges = tuple(map(int,path.name.split('-')))
+                assert (path/'audio.pcm').read_bytes()==pcm[2*edges[0]:2*edges[1]]
+                index = needs.get(edges)
+            result.append([{'word':word} for word in words(parts[index])] if index is not None
+                          else [{'word':'changed'}])
+        return result
+
+    monkeypatch.setattr(quote_timing,'timed_transcripts',timed)
+    monkeypatch.setattr(quote_timing,'observe_fluid',complete)
+    monkeypatch.setattr(quote_timing,'observe_fluid_many',fragments)
+    checks = {'fluid':{},'models':['a','b']}
+    cut = continued_dialogue.sound_parts(root,receipt,parts,checks,retry_positions=True)
+    if failure:
+        assert cut['split'] is None
+        if failure=='whole':
+            assert cut['reason']=='unconfirmed_token_alignment' and not calls
+        else:
+            assert cut['reason']=='unconfirmed_fragment_words'
+    else:
+        assert cut['split']==[earlier,later] and cut['placement']=='verified_alternative'
+        edges,_ = continued_dialogue.cut_geometry(cut,total,len(parts))
+        assert b''.join(pcm[2*a:2*b] for a,b in zip(edges,edges[1:]))==pcm
+        assert calls==[3,3,3,1]
+    assert not list(root.glob('cut-check-*'))
