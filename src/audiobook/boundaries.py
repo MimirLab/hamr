@@ -12,6 +12,12 @@ DAYS={'Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'}
 SPEECH_VERBS=r'(?:said|asked|replied|whispered|shouted|answered|murmured|added)\b'
 ATTRIBUTION=re.compile(r'^(?:(?:Dr|Mr|Mrs|Ms|Prof)\.\s+)?(?:[A-Z][\w’\'-]*\s+){1,4}'+SPEECH_VERBS)
 TOKEN=old.TOKEN.replace(r'(?![\w./@-])',r'(?![^\W\d]|[./@-])')
+SENTENCE_CLOSERS = r'''["”’')\]]'''
+GUILLEMET_CLOSERS = r'''(?:["”’')\]]|[ \t]*[»›])'''
+SENTENCE_STOPS = re.compile(r'[.!?]'+SENTENCE_CLOSERS+r'*\s+')
+GUILLEMET_STOPS = re.compile(r'[.!?]'+GUILLEMET_CLOSERS+r'*\s+(?!\s*[»›])')
+SENTENCE_END = re.compile(r'[.!?]'+SENTENCE_CLOSERS+r'*$')
+GUILLEMET_END = re.compile(r'[.!?]'+GUILLEMET_CLOSERS+r'*$')
 
 
 def following(text):
@@ -42,12 +48,13 @@ def period_stop(text,end,token):
     return True
 
 
-def sentence_spans(text):
+def sentence_spans(text, *, guillemets=False):
     start=0
-    for match in re.finditer(r'''[.!?](?:["”’')\]]*)\s+''',text):
+    stops = GUILLEMET_STOPS if guillemets else SENTENCE_STOPS
+    for match in stops.finditer(text):
         punctuation=text[match.start()];stop=match.start()+1
         if punctuation=='.':
-            prefix=text[:stop];token=prefix.split()[-1].lstrip('([“"')
+            prefix=text[:stop];token=prefix.split()[-1].lstrip('([“"«‹' if guillemets else '([“"')
             if not period_stop(text,stop,token):continue
         elif text[stop:match.end()].strip() and ATTRIBUTION.match(text[match.end():]):
             # A quoted question plus attribution is one grammatical sentence;

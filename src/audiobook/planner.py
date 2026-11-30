@@ -1,9 +1,10 @@
 from __future__ import annotations
 import re
 from .abbreviations import EMAIL_LOCAL
+from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=165
+RULE_NUMBER=166
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -29,6 +30,7 @@ SIGNOFF_READING_RULES=rules_since(154)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
+NARRATED_THOUGHT_RULES=rules_since(166)
 CORROBORATED_CHARACTER_RULES=rules_since(112)
 SPARSE_REGISTER_SCREEN_RULES=rules_since(134)
 VIEWPOINT_HEADING_RULES=rules_since(117)
@@ -196,6 +198,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         return reviewed_plan(doc,policy,aliases,rule_revision,context_reviewer,automatic_prose=automatic_prose,
                              delivery_context=delivery_context)
     if rule_revision not in KNOWN_RULES:raise Error('newer_rules','This narration rule revision is not supported by this build.','Use the matching or newer application; the saved job and approved plan are retained.')
+    guillemets = rule_revision in NARRATED_THOUGHT_RULES
+    sentence_end = GUILLEMET_END if guillemets else SENTENCE_END
     if doc.format=='pdf' and rule_revision in NATIVE_PDF_STYLE_RULES:
         from .pdf_reading_spans import include_font_styles
 
@@ -359,7 +363,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                         rule_revision in ('faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE) or anchor=='paragraph'),
                     max_sentence_words=sentence_limit,whole_sentences=whole_sentences,
                     protected=[(a-start,b-start) for a,b in protected if start<=a and b<=end],
-                    balance_tail=balance_tail)]
+                    balance_tail=balance_tail,guillemets=guillemets)]
             else:pieces=[{'text':part,'boundary':'legacy','over_budget':False} for part in split(joined,rule_revision=rule_revision)]
             if casting:
                 pieces = list(casting.split(joined,buffer,source_ids,pieces))
@@ -395,7 +399,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                         utterance['reactions_after'] = planned
                     if piece.get('cast_seam'):
                         utterance['cast_seam'] = True
-                        if not re.search(r'[.!?]["”’\')\]]*$',part):
+                        if not sentence_end.search(part):
                             utterance['pause_samples'] = 960
                 if continuous:
                     utterance['delivery_boundary'] = piece['boundary']
@@ -753,7 +757,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         from .continued_dialogue import partition_following_sentences
 
         readings = {row['block']:row.get('spoken_prefix','')+row['spoken'] for row in decisions}
-        utterances = partition_following_sentences(utterances,casting.discovery['dialogue_turns'],readings)
+        utterances = partition_following_sentences(utterances,casting.discovery['dialogue_turns'],readings,
+                                                   whole_thought=rule_revision in NARRATED_THOUGHT_RULES)
         for i,unit in enumerate(utterances,1):
             unit['id']=f'u{i:05d}'
     catalog=None

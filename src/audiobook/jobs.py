@@ -1345,6 +1345,8 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             j['document']=doc.json(); j['plan']=plan(doc,selected_policy,aliases,rule_revision=revision,
                                                    context_reviewer=context_reviewer,automatic_prose=automatic_prose,
                                                    delivery_context=delivery_context)
+            if upgrade_rules and 'full_cast' in j['plan']:
+                j['continued_dialogue_contract'] = continued_dialogue.REVISION
             if cast_policy is not None and _dossier_refresh_from is None:
                 from .cast_reference import discard_edited_references
 
