@@ -3,7 +3,7 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=162
+RULE_NUMBER=163
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -26,6 +26,7 @@ CAPTION_READING_RULES=rules_since(82)
 PUBLISHER_CAPTION_RULES=rules_since(126)
 PUBLISHER_EMPHASIS_RULES=rules_since(143)
 SIGNOFF_READING_RULES=rules_since(154)
+CONTINUED_SENTENCE_RULES=rules_since(163)
 CORROBORATED_CHARACTER_RULES=rules_since(112)
 SPARSE_REGISTER_SCREEN_RULES=rules_since(134)
 VIEWPOINT_HEADING_RULES=rules_since(117)
@@ -742,6 +743,13 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         location=next(b.locator for b in doc.blocks if b.id==issue['block'])
         issues.append({**issue,'location':location,'repair':'Use a verified reading for this exact source occurrence.'})
     cast_report=casting.report(utterances) if casting else None
+    if casting and rule_revision in CONTINUED_SENTENCE_RULES:
+        from .continued_dialogue import partition_following_sentences
+
+        readings = {row['block']:row.get('spoken_prefix','')+row['spoken'] for row in decisions}
+        utterances = partition_following_sentences(utterances,casting.discovery['dialogue_turns'],readings)
+        for i,unit in enumerate(utterances,1):
+            unit['id']=f'u{i:05d}'
     catalog=None
     if 'chapters' in policy:
         if rule_revision not in SOURCE_STRUCTURE:raise Error('selection_rules','Chapter selection requires an explicit narration-rules upgrade.')

@@ -854,6 +854,8 @@ def dispatch(argv=None):
                         for example in role.get('examples',[]):
                             print(f'  {example["chapter"]} · {example["spoken"]}')
                             if example.get('preview'):
+                                if spoken := example.get('preview_spoken'):
+                                    print(f'  Preview · {spoken}')
                                 print(f'  {example["preview"]}')
                     if a.role is None:
                         print('Show a character’s voice brief and representative lines with --role NAME.')
