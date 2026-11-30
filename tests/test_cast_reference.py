@@ -145,6 +145,45 @@ def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeyp
     assert record['reference_request']=={'status':'unavailable'}
 
 
+@pytest.mark.parametrize(('occupied_by','tagged'),[('narrator',False),('narrator',True),('explicit_role',False)])
+def test_resumed_reference_yields_to_a_pinned_voice(tmp_path,monkeypatch,occupied_by,tagged):
+    from audiobook.core import filehash
+
+    store,job,roles = prepared(tmp_path)
+    events,factory = fake_transport(monkeypatch)
+    assert cast_reference.prepare(store,job,'python','asr',None,factory)
+    mira = roles['Mira']
+    jon = roles['Jon']
+    first = job['actor_references'][mira]
+    pinned = first['voice']
+    if tagged:
+        data = Path(pinned['reference']).read_bytes()
+        chunk = b'JUNK\x04\x00\x00\x00test'
+        marked = tmp_path/'marked.wav'
+        marked.write_bytes(data[:4]+(len(data)+len(chunk)-8).to_bytes(4,'little')+data[8:12]+chunk+data[12:])
+        pinned = {**pinned,'reference':str(marked),'reference_sha256':filehash(marked)}
+
+    resumed = store.get(job['id'])
+    if occupied_by=='narrator':
+        resumed['voice'] = pinned
+        expected = {'total_roles':2,'attempted_roles':2,'recorded_roles':2,'verified_roles':1,'fallback_roles':0}
+    else:
+        resumed['plan']['policy']['full_cast']['roles'] = {jon:{'voice':'chosen-voice'}}
+        resumed['cast_voices'][jon] = pinned
+        resumed['cast_voice_selections'][jon] = 'chosen-voice'
+        expected = {'total_roles':1,'attempted_roles':1,'recorded_roles':1,'verified_roles':0,'fallback_roles':0}
+    assert cast_reference.saved_progress(store,resumed)==expected
+    events.clear()
+    assert cast_reference.prepare(store,resumed,'python','asr',None,factory)
+    assert [row[2] for row in events if isinstance(row,tuple) and row[0]=='take']==[43]
+    replacement = resumed['actor_references'][mira]
+    assert replacement['take']['pcm_sha256']!=first['take']['pcm_sha256']
+    assert replacement['voice']['transcript']==first['voice']['transcript']
+    assert Path(pinned['reference']).is_file()
+    if occupied_by=='explicit_role':
+        assert resumed['cast_voices'][jon]==pinned and jon not in resumed['actor_references']
+
+
 def test_explicit_brief_refreshes_only_its_automatic_actor(tmp_path,monkeypatch):
     store,job,roles=prepared(tmp_path)
     events,factory=fake_transport(monkeypatch)

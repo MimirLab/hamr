@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev111
+# hamr 0.4.9.dev112
+
+- Full Cast reserves the narrator’s recording and any explicitly chosen voices when designing automatic actors. When a new or recovered take repeats an occupied recording, Hamr tries the next reference candidate while keeping the chosen voice.
+
+## hamr 0.4.9.dev111
 
 - Hamr gives a printed “(Signed)” its own spoken phrase when the edition marks the sender or signature. The companion preserves the original wording and punctuation. In Full Cast, a character already identified as reading the letter aloud keeps the sign-off.
 
