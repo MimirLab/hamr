@@ -74,6 +74,32 @@ def test_repeated_pronouns_keep_an_entire_sentence_with_its_named_actor(tmp_path
                if unit['id'] in turn['reporters'])
 
 
+@pytest.mark.parametrize('second_line_x,joined',[(60,True),(108,False)])
+def test_repeated_reporting_follows_contiguous_native_pdf_lines(tmp_path,second_line_x,joined):
+    from reportlab.pdfgen import canvas
+
+    source = tmp_path/'speaker.pdf'
+    first = '“I could bring the lantern,” said Elias to himself, “and light the way down,”'
+    second = 'he said, “before the fog covers the trail,” he said.'
+    pdf = canvas.Canvas(str(source))
+    pdf.setFont('Times-Roman',12)
+    pdf.drawString(60,740,first)
+    pdf.drawString(second_line_x,725.6,second)
+    pdf.save()
+    doc = inspect(source)
+    reading = plan(doc,{'full_cast':{}})
+    groups = list(continued_dialogue.linked_groups(continued_dialogue.source_turns(reading)))
+    assert any(len(actors)==3 for actors,_ in groups)==joined
+    assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(first+' '+second)
+    if joined:
+        actors,turn = groups[0]
+        assert [actor['cast']['label'] for actor in actors]==['Elias']*3
+        assert [unit['text'] for unit in reading['utterances'] if unit['id'] in turn['reporters']]==[
+            'said Elias to himself,','he said,']
+        old = plan(doc,{'full_cast':{}},rule_revision='faithful-158')
+        assert not list(continued_dialogue.source_turns(old))
+
+
 @pytest.mark.parametrize('gaps,rematch', [((True,),False),((False,),False),((True,True),False),
                                         ((True,False),False),((True,True),True)])
 def test_joined_speech_reuses_a_cut_checkpoint_and_keeps_all_original_samples(tmp_path,monkeypatch,gaps,rematch):

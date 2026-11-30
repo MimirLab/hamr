@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev121
+# hamr 0.4.9.dev122
+
+- Full Cast follows a continuing thought across verified line wraps in a PDF. Both reporting tags keep their original words and narrator voice.
+
+## hamr 0.4.9.dev121
 
 - Full Cast can carry a named speaker through repeated pronoun tags in one sentence. Breeze can read the full thought together, and Hamr restores each narrator tag only when both the words and all cut boundaries check out.
 

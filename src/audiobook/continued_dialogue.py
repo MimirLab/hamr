@@ -19,6 +19,9 @@ REJECTED_SIGNAL = {'invalid_pcm','take_duration','silent_take','clipped_take','t
 def source_turns(plan):
     """Find a single spelled-out continuation around its own reporting tag."""
     units = plan['utterances']
+    line_orders = {row['id']:{block:index for index,block in enumerate(row['native_continuation_blocks'])}
+                   for row in plan.get('full_cast',{}).get('dialogue_turns',())
+                   if row.get('native_continuation_blocks')}
     for first, tag, second in zip(units, units[1:], units[2:]):
         candidates = first, tag, second
         if any(unit.get('performance') or unit.get('performance_candidate')
@@ -43,8 +46,12 @@ def source_turns(plan):
         if any(len(row)!=1 for row in parts):
             continue
         x,y,z = (part[0] for part in parts)
-        if (len({part['block'] for part in (x,y,z)})!=1
-                or not x['end']<=y['start']<y['end']<=z['start']):
+        blocks = [part['block'] for part in (x,y,z)]
+        order = {blocks[0]:0} if len(set(blocks))==1 else line_orders.get(turn[0],{})
+        if any(block not in order for block in blocks):
+            continue
+        a,b,c = (order[block] for block in blocks)
+        if not (a,x['end'])<=(b,y['start'])<(b,y['end'])<=(c,z['start']):
             continue
         left,right = (unit['text'].strip().strip('“”"').strip() for unit in (first,second))
         if (not left.endswith(',') or not right[:1].islower()
