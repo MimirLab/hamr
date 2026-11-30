@@ -3,7 +3,7 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=164
+RULE_NUMBER=165
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -28,6 +28,7 @@ PUBLISHER_EMPHASIS_RULES=rules_since(143)
 SIGNOFF_READING_RULES=rules_since(154)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
+NATIVE_PDF_STYLE_RULES=rules_since(165)
 CORROBORATED_CHARACTER_RULES=rules_since(112)
 SPARSE_REGISTER_SCREEN_RULES=rules_since(134)
 VIEWPOINT_HEADING_RULES=rules_since(117)
@@ -195,6 +196,10 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         return reviewed_plan(doc,policy,aliases,rule_revision,context_reviewer,automatic_prose=automatic_prose,
                              delivery_context=delivery_context)
     if rule_revision not in KNOWN_RULES:raise Error('newer_rules','This narration rule revision is not supported by this build.','Use the matching or newer application; the saved job and approved plan are retained.')
+    if doc.format=='pdf' and rule_revision in NATIVE_PDF_STYLE_RULES:
+        from .pdf_reading_spans import include_font_styles
+
+        doc = include_font_styles(doc)
     publisher_emphasis = False
     if rule_revision in PUBLISHER_CAPTION_RULES:
         from .text_source import gutenberg_plain_text, project_illustrations

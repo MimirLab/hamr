@@ -685,7 +685,7 @@ def epub(data:bytes|Path)->Document:
 def pdf(data:bytes|Path,ocr_cache:Path|None=None,ocr_config=None)->Document:
     import pypdfium2 as pdfium
     from .pdf_visual import Observer, authored_artifact, bind_captions, merge_regions, regional_images
-    from .pdf_geometry import asciidoctor_tips,crop_glyphs,glyph_baseline,redundant_note_icons
+    from .pdf_geometry import asciidoctor_tips,crop_glyphs,glyph_baseline,italic_glyph_spans,redundant_note_icons
     from .epub_semantics import uncertainty
     from .pdf_scripts import raised_digits, spans as script_spans
     from .pdf_tagged_tables import TaggedTables, outer_tables
@@ -821,6 +821,7 @@ def pdf(data:bytes|Path,ocr_cache:Path|None=None,ocr_config=None)->Document:
                 if target is None: target={'y':baseline,'chars':[]}; lines.append(target)
                 target['chars'].append((l,r,ch,rect,index))
             segments=outside_panels
+            fonts = {}
             for line in sorted(lines,key=lambda a:-a['y']):
                 seq=sorted(line['chars'],key=lambda x:(x[0],x[4])); chunks=[]; current=[]; last=None
                 for x in seq:
@@ -828,7 +829,7 @@ def pdf(data:bytes|Path,ocr_cache:Path|None=None,ocr_config=None)->Document:
                     current.append(x); last=x[1]
                 if current: chunks.append(current)
                 for chunk in chunks:
-                    text=''; last=None;previous=None; scripts=[]
+                    text=''; last=None;previous=None; scripts=[]; glyph_positions=[]
                     for l,r,ch,rect,index in chunk:
                         if ch.isspace():text+=' '
                         else:
@@ -837,6 +838,7 @@ def pdf(data:bytes|Path,ocr_cache:Path|None=None,ocr_config=None)->Document:
                             if previous is not None and index!=previous+1 and last is not None and l-last>2 and not text.endswith(' '):text+=' '
                             if index in raised:
                                 scripts.append((len(text),len(text)+len(ch),index,raised[index]))
+                            glyph_positions.append((len(text),len(text)+len(ch),index))
                             text+=ch
                         last=r;previous=index
                     if text.strip():
@@ -844,8 +846,8 @@ def pdf(data:bytes|Path,ocr_cache:Path|None=None,ocr_config=None)->Document:
                         if full_geometry and not (overlays or table_tags):
                             segment['glyphs'] = chunk
                         spans = []
+                        padding = len(text)-len(text.lstrip())
                         if scripts:
-                            padding = len(text)-len(text.lstrip())
                             spans = prepare_scripts(segment['text'],script_spans(segment['text'],(
                                 (a-padding,b-padding,index,base) for a,b,index,base in scripts)))
                         first_glyph = next((glyph[-1] for glyph in chunk if glyph[2].strip()),None)
@@ -855,6 +857,8 @@ def pdf(data:bytes|Path,ocr_cache:Path|None=None,ocr_config=None)->Document:
                         if spans:
                             segment['locator'] = {'inline_semantics':spans}
                             segment['issue'] = uncertainty(spans)
+                        if style:=list(italic_glyph_spans(tp,glyph_positions,segment['text'],padding,fonts)):
+                            segment['glyph_styles'] = style
                         if table_tags:
                             segment['table_glyphs'] = {x[4] for x in chunk if x[2].strip()}
                         if authorship and (paragraph := line_paragraph(tp, chunk, authorship)) is not None:
@@ -894,6 +898,8 @@ def pdf(data:bytes|Path,ocr_cache:Path|None=None,ocr_config=None)->Document:
                     if any(x1>l and x0<r and y1>b and y0<t for x0,y0,x1,y1 in (m['rect'] for m in marks)):
                         local_issue='A raster mark overlaps this native line. Verify the original before speech.'
                 out.append(block(s['text'],locator,s.get('role','body'),chapter,['PDF glyph geometry',entry['route'],'Native whitespace and punctuation retained'],local_issue))
+                if not local_issue and (style:=s.get('glyph_styles')):
+                    locator['pdf_font_styles'] = style
                 if indices:=s.get('table_glyphs'):
                     tagged.line(n+1,out[-1].id,indices,artifacts is not None and indices<=artifacts)
                 if local_issue:continue
