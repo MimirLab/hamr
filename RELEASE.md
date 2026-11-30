@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev120
+# hamr 0.4.9.dev121
+
+- Full Cast can carry a named speaker through repeated pronoun tags in one sentence. Breeze can read the full thought together, and Hamr restores each narrator tag only when both the words and all cut boundaries check out.
+
+## hamr 0.4.9.dev120
 
 - If an uninterrupted dialogue take passes the word check but offers no verified cut, Full Cast can try one new joint take before using the separate recordings.
 

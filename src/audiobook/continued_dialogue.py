@@ -1,5 +1,6 @@
 """Render one attributed thought and keep its original listening order."""
 import subprocess
+from collections import Counter
 
 import numpy as np
 
@@ -9,7 +10,7 @@ from .core import Error, RATE, atomic, digest, fault, key, loadjson, writejson
 from .pronunciation import words
 
 
-REVISION = 2
+REVISION = 3
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 REJECTED_SIGNAL = {'invalid_pcm','take_duration','silent_take','clipped_take','take_pacing'}
@@ -56,7 +57,7 @@ def source_turns(plan):
 
 def bind(store, job):
     revision = job.get('continued_dialogue_contract')
-    if revision not in (1,REVISION) or 'full_cast' not in job['plan']:
+    if revision not in (1,2,REVISION) or 'full_cast' not in job['plan']:
         return
     possible = list(source_turns(job['plan']))
     if not possible:
@@ -66,18 +67,18 @@ def bind(store, job):
     if not recipe or 'fluid' not in recipe:
         return
     units = {}
-    occurrences = {unit['id']:0 for first,second,_ in possible for unit in (first,second)}
-    for first,second,_ in possible:
-        for unit in (first,second):
-            occurrences[unit['id']] += 1
-    for first,second,turn in possible:
-        if any(occurrences[unit['id']]!=1 for unit in (first,second)):
-            continue
-        voice = full_cast.effective_voice(job,first)
+    if revision>=3:
+        groups = linked_groups(possible)
+    else:
+        occurrences = Counter(unit['id'] for first,second,_ in possible for unit in (first,second))
+        groups = [((first,second),turn) for first,second,turn in possible
+                  if all(occurrences[unit['id']]==1 for unit in (first,second))]
+    for members,turn in groups:
+        voice = full_cast.effective_voice(job,members[0])
         if not voice or not voice.get('reference_sha256'):
             continue
         reference = full_cast.voice_identity(voice)
-        if reference!=full_cast.voice_identity(full_cast.effective_voice(job,second)):
+        if any(reference!=full_cast.voice_identity(full_cast.effective_voice(job,unit)) for unit in members[1:]):
             continue
         try:
             validate_request(' '.join(turn['parts']),voice)
@@ -86,9 +87,28 @@ def bind(store, job):
                 raise
             continue
         binding = key([revision,turn,reference,job['backend'],recipe])
-        for index,unit in enumerate((first,second)):
+        for index,unit in enumerate(members):
             units[unit['id']] = {**turn,'binding':binding,'side':index,'revision':revision}
     job['continued_dialogue'] = {'observers':recipe,'units':units}
+
+
+def linked_groups(pairs):
+    members = []
+    turn = None
+    for first,second,edge in pairs:
+        if members and (members[-1]['id']!=first['id'] or turn['turn']!=edge['turn']):
+            yield members,turn
+            members = []
+        if not members:
+            turn = edge
+            members = [first,second]
+            continue
+        members.append(second)
+        turn = {**turn,'parts':[*turn['parts'],edge['parts'][-1]],
+                'source':[*turn['source'],*edge['source'][1:]],
+                'reporters':[*turn.get('reporters',[turn['reporter']]),edge['reporter']]}
+    if members:
+        yield members,turn
 
 
 def selection(job, unit):
@@ -98,8 +118,18 @@ def selection(job, unit):
     return None
 
 
+def quiet_boundary(pcm, begin, end):
+    if not 0<=begin<end<=len(pcm):
+        return None
+    loud = (np.flatnonzero(np.abs(pcm[begin:end])>QUIET_PEAK)+begin).tolist()
+    gaps = [(a+1,b) for a,b in zip([begin-1,*loud],[*loud,end]) if b-a-1>=2*CUT_GUARD]
+    if gaps:
+        return list(max(gaps,key=lambda interval:interval[1]-interval[0]))
+    return None
+
+
 def sound_parts(path, receipt, parts, recipe):
-    """Require independent words plus a measurable quiet margin for the cut."""
+    """Require independent words and an ordered quiet cut at every narrator insertion."""
     data = (path/'audio.pcm').read_bytes()
     transcript = ' '.join(parts)
     notes = quote_timing.timed_transcripts(recipe,path,receipt,transcript,[])
@@ -110,30 +140,59 @@ def sound_parts(path, receipt, parts, recipe):
     if not (groups := quote_timing.primary_word_groups(
             parts,[word['word'] for word in emissions]) if emissions else None):
         return {'split':None,'reason':'unconfirmed_token_alignment','sha256':receipt['sha256']}
-    edge = len(groups[0])
-    begin = round(emissions[edge-1]['last']*RATE)
-    end = round(emissions[edge]['first']*RATE)
     pcm = np.frombuffer(data,dtype='<i2').astype(np.int32)
-    if not 0<=begin<end<=len(pcm):
-        return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256']}
-    loud = (np.flatnonzero(np.abs(pcm[begin:end])>QUIET_PEAK)+begin).tolist()
-    gaps = [(a+1,b) for a,b in zip([begin-1,*loud],[*loud,end]) if b-a-1>=2*CUT_GUARD]
-    if not gaps:
-        return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256']}
-    start,stop = max(gaps,key=lambda interval:interval[1]-interval[0])
-    split = (start+stop)//2
+    edge = 0
+    quiet = []
+    splits = []
+    for group in groups[:-1]:
+        edge += len(group)
+        begin = round(emissions[edge-1]['last']*RATE)
+        end = round(emissions[edge]['first']*RATE)
+        interval = quiet_boundary(pcm,begin,end)
+        if not interval or quiet and quiet[-1][1]>interval[0]:
+            return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256']}
+        quiet.append(interval)
+        splits.append(sum(interval)//2)
     checks = {**recipe,'models':recipe['models'][:1]}
-    for index,(chunk,part) in enumerate(zip((data[:2*split],data[2*split:]),parts,strict=True)):
+    edges = [0,*splits,len(pcm)]
+    takes = []
+    for index,(part,start,stop) in enumerate(zip(parts,edges[:-1],edges[1:],strict=True)):
         fragment = path/str(index)
         quote_timing.owned_checkpoint(fragment)
+        chunk = data[2*start:2*stop]
         _,record = validate_pcm(chunk,part)
         atomic(fragment/'audio.pcm',chunk)
         readers = quote_timing.timed_transcripts(checks,fragment,record,part,[])
-        independent = quote_timing.observe_fluid(recipe['fluid'],fragment,record)
-        if len(readers)!=1 or not independent or not all(quote_timing.primary_word_groups(
-                (part,),[word['word'] for word in observed]) for observed in (*readers,independent)):
+        if len(readers)!=1 or not quote_timing.primary_word_groups(
+                (part,),[word['word'] for word in readers[0]]):
+            return {'split':None,'reason':'unconfirmed_fragment_words','sha256':receipt['sha256']}
+        takes.append((fragment,record))
+    independent = quote_timing.observe_fluid_many(recipe['fluid'],takes)
+    if not all(observed and quote_timing.primary_word_groups(
+            (part,),[word['word'] for word in observed])
+            for part,observed in zip(parts,independent,strict=True)):
+        return {'split':None,'reason':'unconfirmed_fragment_words','sha256':receipt['sha256']}
+    if len(splits)==1:
+        return {'split':splits[0],'quiet':quiet[0],'sha256':receipt['sha256']}
+    return {'split':splits,'quiet':quiet,'sha256':receipt['sha256']}
+
+
+def cut_geometry(cut, samples, part_count):
+    splits,quiet = cut.get('split'),cut.get('quiet')
+    if type(splits) is int:
+        splits,quiet = [splits],[quiet]
+    if (not isinstance(splits,list) or not isinstance(quiet,list)
+            or len(splits)!=len(quiet) or len(splits)!=part_count-1):
+        return None
+    previous = 0
+    for split,interval in zip(splits,quiet,strict=True):
+        if (not isinstance(interval,list) or len(interval)!=2
+                or not all(type(value) is int for value in [split,*interval])
+                or not 0<=previous<=interval[0]<interval[0]+CUT_GUARD<=split
+                <=interval[1]-CUT_GUARD<interval[1]<=samples):
             return None
-    return {'split':split,'quiet':[start,stop],'sha256':receipt['sha256']}
+        previous = interval[1]
+    return [0,*splits,samples],quiet
 
 
 def render_seed(path, option, recipe, seed, synthesize):
@@ -152,12 +211,8 @@ def render_seed(path, option, recipe, seed, synthesize):
         cut = None if state.is_symlink() else loadjson(state)
         if not isinstance(cut,dict) or cut.get('sha256')!=receipt['sha256'] or 'split' not in cut:
             cut = None
-        elif cut['split'] is not None:
-            quiet = cut.get('quiet')
-            if (not isinstance(quiet,list) or len(quiet)!=2 or
-                    not all(type(value) is int for value in [cut['split'],*quiet]) or
-                    not 0<=quiet[0]+CUT_GUARD<=cut['split']<=quiet[1]-CUT_GUARD<receipt['samples']):
-                cut = None
+        elif cut['split'] is not None and cut_geometry(cut,receipt['samples'],len(option['parts'])) is None:
+            cut = None
     except (OSError,ValueError):
         cut = None
     if cut is None:
@@ -182,17 +237,22 @@ def render(store, job, option, synthesize):
     if revision>=2:
         quote_timing.owned_checkpoint(group)
         data,receipt,cut = render_seed(group/'42',option,recipe,42,synthesize)
-        if cut.get('reason') in ('no_quiet_cut','unconfirmed_token_alignment'):
+        reason = cut.get('reason')
+        if (reason in ('no_quiet_cut','unconfirmed_token_alignment')
+                or revision>=3 and reason=='unconfirmed_fragment_words'):
             data,receipt,cut = render_seed(group/'43',option,recipe,43,synthesize)
     else:
         data,receipt,cut = render_seed(group,option,recipe,42,synthesize)
-    if cut['split'] is None:
+    if not (cut['split'] is not None and (geometry:=cut_geometry(cut,receipt['samples'],len(option['parts'])))):
         return None
-    split = cut['split']
+    edges,_ = geometry
     total = receipt['samples']
-    start,end = (0,split) if option['side']==0 else (split,total)
-    fragment,audio = validate_pcm(data[2*start:2*end],option['parts'][option['side']])
+    side = option['side']
+    start,end = edges[side:side+2]
+    fragment,audio = validate_pcm(data[2*start:2*end],option['parts'][side])
     origin = {'revision':revision,'binding':option['binding'],'native_pcm_sha256':receipt['sha256'],
               'native_samples':total,'sample_range':[start,end],'quiet_range':cut['quiet'],
               'actor_turn':option['turn'],'reporting_utterance':option['reporter']}
+    if reporters:=option.get('reporters'):
+        origin['reporting_utterances'] = reporters
     return fragment,{**receipt,**audio,'continued_dialogue':origin}

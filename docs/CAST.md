@@ -113,7 +113,7 @@ Hamr can carry a temporary delivery change through the supported turn or scene. 
 
 A voice change regenerates that role's affected requests. Other checked recordings remain reusable. A label or brief change keeps the same conditioning audio. `hamr preview JOB --utterance ID --play` auditions a planned passage with its selected actor. The companion records who spoke each segment and which voice reference was used.
 
-When a reporting tag interrupts the same actor’s continuing sentence, Hamr can let Breeze read the thought in one pass. It checks the words and looks for a quiet place to restore the narrator’s tag in the printed order. If the cut cannot be verified, Hamr uses separate takes. The book’s `report.json` records the sample ranges used for verified cuts.
+When one or more reporting tags interrupt the same actor’s continuing sentence, Hamr can let Breeze read the thought in one pass. It checks the words and looks for a quiet place at each boundary so it can restore the narrator’s tags in the printed order. If any cut cannot be verified, Hamr uses separate takes. The book’s `report.json` records the sample ranges used for verified cuts.
 
 Choose a built-in clone or a saved voice with `--voice VOICE` for the narrator, or assign it to a specific character in `roles` in a cast recipe. Use `cast:NAME` for a built-in or the saved voice ID for your own reference. Automatic cast roles use original designs from the book. Hamr reports shared conditioning and narrated roles under `voice_allocation` in `hamr cast inspect JOB --json`.
 

@@ -582,17 +582,32 @@ def verified_models(recipe):
         return False
 
 
-def observe_fluid(recipe, path, receipt):
+def observe_fluid_many(recipe, takes):
+    """Share the token observer across the slices that still need a readback."""
     if asr_fluid.observer_identity()[1] != recipe['observer_sha256']:
-        return None
-    cache = path/'fluid-tokens.json'
-    row = asr_fluid.cached_observation(cache,recipe['observer_sha256'],receipt)
-    if row is None:
-        row = asr_fluid.observe(recipe,path/'audio.pcm',receipt,timestamps=True)
-        writejson(cache,{'observation':row, 'observation_sha256':key(row)})
-    if row.get('timing_kind') == 'tokens':
-        return emitted_words(row)
-    return None
+        return [None for _ in takes]
+    rows = []
+    pending = []
+    for index,(path,receipt) in enumerate(takes):
+        cache = path/'fluid-tokens.json'
+        row = asr_fluid.cached_observation(cache,recipe['observer_sha256'],receipt)
+        rows.append(row)
+        if row is None:
+            pending.append((index,cache,{'pcm':str(path/'audio.pcm'),'samples':receipt['samples'],
+                                         'pcm_sha256':receipt['sha256']}))
+    if pending:
+        model = asr_fluid.Recipe(recipe['python'],recipe['model'])
+        observed = asr_fluid.observe_many(model,[clip for _,_,clip in pending],timestamps=True)
+        for (index,cache,_),row in zip(pending,observed,strict=True):
+            if row['observer_sha256']==recipe['observer_sha256']:
+                writejson(cache,{'observation':row,'observation_sha256':key(row)})
+                rows[index] = row
+    return [emitted_words(row) if row and row.get('timing_kind')=='tokens' else None for row in rows]
+
+
+def observe_fluid(recipe, path, receipt):
+    result, = observe_fluid_many(recipe,[(path,receipt)])
+    return result
 
 
 def timed_transcripts(recipe, trial, receipt, text, spellings):
