@@ -41,6 +41,43 @@ def test_same_source_turn_can_cross_its_tag_and_keeps_other_takes_independent(tm
     assert not continued_dialogue.selection(job,{**second,'seed':43})
 
 
+@pytest.mark.parametrize('ending,joins',[('“--so long as I see you again,”',True),
+                                       ('“Actually, I know where we should go,”',False),
+                                       ('“so long as I see you again,”',False)])
+def test_reported_interjection_keeps_the_other_character_and_every_narrator_take(tmp_path,monkeypatch,ending,joins):
+    from audiobook import full_cast, quote_timing
+
+    path = tmp_path/'exchange.txt'
+    path.write_text('“I don’t mind where--” said Mira.\n\n'
+                    '“The lane is dark,” said Owen.\n\n'
+                    f'{ending} Mira added as an explanation.',encoding='utf-8')
+    reading = plan(inspect(path),{'full_cast':{}})
+    units = reading['utterances']
+    first,tag,reply,second_tag,second,closing = units
+    assert [unit['cast']['label'] for unit in units]==['Mira','Narrator','Owen','Narrator','Mira','Narrator']
+    assert [unit['text'] for unit in units if unit['cast']['speaker']=='narrator']==[
+        'said Mira.','said Owen.','Mira added as an explanation.']
+    voice = {'reference_sha256':'a'*64,'transcript':'I was in the garden before dawn.'}
+    monkeypatch.setattr(full_cast,'effective_voice',lambda *_:voice)
+    monkeypatch.setattr(quote_timing,'alignment_models',lambda *_:{'fluid':{}})
+    previous = {'plan':reading,'backend':{},'continued_dialogue_contract':8}
+    continued_dialogue.bind(None,previous)
+    assert all(not continued_dialogue.selection(previous,unit) for unit in units)
+    job = {**previous,'continued_dialogue_contract':continued_dialogue.REVISION}
+    continued_dialogue.bind(None,job)
+    selected = [unit for unit in units if continued_dialogue.selection(job,unit)]
+    assert selected==([first,second] if joins else [])
+    assert all(jobs.clip_key(unit,job)==jobs.clip_key(unit,previous) for unit in (tag,reply,second_tag,closing))
+    if joins:
+        left,right = [continued_dialogue.selection(job,unit) for unit in selected]
+        assert left['binding']==right['binding'] and (left['side'],right['side'])==(0,1)
+        assert left['parts']==['I don’t mind where—','so long as I see you again.']
+        assert left['interjections'][0]['inserted_utterances']==[tag['id'],reply['id'],second_tag['id']]
+        assert left['actor_turns']==[first['cast']['source_turns'][0],second['cast']['source_turns'][0]]
+        first['performance_candidate'] = {'recipe':'contrastive_emphasis'}
+        assert not list(continued_dialogue.source_turns(reading))
+
+
 @pytest.mark.parametrize('format',['txt','pdf'])
 def test_fronted_clause_brings_only_its_completed_thought_into_the_joint_take(tmp_path,format):
     source = tmp_path/f'lantern.{format}'
