@@ -8,10 +8,11 @@ import numpy as np
 from . import full_cast, quote_timing
 from .backend import validate_pcm, validate_request
 from .core import Error, RATE, atomic, digest, fault, key, loadjson, writejson
+from .dialogue_actions import DASH_ASIDE
 from .pronunciation import words
 
 
-REVISION = 4
+REVISION = 5
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 REJECTED_SIGNAL = {'invalid_pcm','take_duration','silent_take','clipped_take','take_pacing'}
@@ -58,17 +59,20 @@ def source_turns(plan, revision=REVISION):
                for left,right in pairwise(source)):
             continue
         left,right = (unit['text'].strip().strip('“”"').strip() for unit in (first,second))
-        if (not left.endswith(',') or not right[:1].islower()
+        dash = revision>=5 and DASH_ASIDE.fullmatch(tag['text'])
+        if (not (left.endswith(',') or dash) or not right[:1].islower()
                 or any(mark in left+right for mark in '“”"')
                 or not words(left) or not words(right)):
             continue
+        if dash and not left.endswith((',', '—', '--')):
+            left += '—'
         yield first,second,{'turn':turn[0],'reporter':tag['id'],
                             'source':source,'parts':[left,right]}
 
 
 def bind(store, job):
     revision = job.get('continued_dialogue_contract')
-    if revision not in (1,2,3,REVISION) or 'full_cast' not in job['plan']:
+    if revision not in (1,2,3,4,REVISION) or 'full_cast' not in job['plan']:
         return
     possible = list(source_turns(job['plan'],revision))
     if not possible:

@@ -147,6 +147,83 @@ def test_narrator_parenthetical_can_wrap_to_next_native_pdf_line(tmp_path,second
     assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(first+' '+second)
 
 
+@pytest.mark.parametrize(('aside','suffix','expected'), [
+    ('Mira spoke', '', 'Mira'),
+    ('Mira’s voice shook a little', '', 'Mira'),
+    ('Mira examined it as she spoke', '', 'Mira'),
+    ('Mira shook her head', ' said Mira.', 'Mira'),
+    ('Mira looked at Elias as he spoke', '', None),
+    ('Mira looked at Elias', '', None),
+    ('Mira spoke', ' said Elias.', None),
+    ('Mira smiled', ' said Elias.', None),
+    ('Mira gave her own assessment of', ' said Elias.', None),
+])
+def test_dashed_aside_needs_speaker_evidence(tmp_path,aside,suffix,expected):
+    path = tmp_path/'dashed.txt'
+    ending = ',”'+suffix if suffix else '.”'
+    printed = f'“I think”—{aside}—“we can wait{ending}'
+    path.write_text(printed,encoding='utf-8')
+    document = inspect(path)
+    reading = plan(document,{'full_cast':{}})
+    old = plan(document,{'full_cast':{}},rule_revision='faithful-161')
+    assert [row['parts'] for row in reading['full_cast']['quotation_fragments']]==[
+        row['parts'] for row in old['full_cast']['quotation_fragments']]
+    assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(printed)
+    groups = list(continued_dialogue.source_turns(reading))
+    assert not list(continued_dialogue.source_turns(reading,4))
+    if expected:
+        (first,second,turn), = groups
+        assert first['cast']['label']==second['cast']['label']==expected
+        assert turn['parts']==['I think—','we can wait,' if suffix else 'we can wait.']
+        reporting = next(unit for unit in reading['utterances'] if unit['id']==turn['reporter'])
+        assert reporting['cast']['speaker']=='narrator'
+        assert reporting['text']==f'—{aside}—'
+    else:
+        assert not groups
+
+
+@pytest.mark.parametrize(('addressee','verb','joins'), [
+    ('Mira','interrupted',True),
+    ('Jon','interrupted',False),
+    ('Mira','said',False),
+])
+def test_cut_off_dialogue_checks_the_reply_for_its_previous_speaker(tmp_path,addressee,verb,joins):
+    path = tmp_path/'interrupted.txt'
+    path.write_text('“Our friend here”\ufeff—Mira pointed in the direction of Elias\ufeff—'
+                    f'“our friend has seen and—”\n\n“Only once,” {verb} Elias, '
+                    f'“and you remember, {addressee}; it was late.”',encoding='utf-8')
+    reading = plan(inspect(path),{'full_cast':{}})
+    groups = [(a,b,turn) for a,b,turn in continued_dialogue.source_turns(reading)
+              if a['text']=='“Our friend here”']
+    assert bool(groups)==joins
+    if joins:
+        (first,second,_), = groups
+        assert first['cast']['label']==second['cast']['label']=='Mira'
+        assert [unit['cast']['label'] for unit in reading['utterances']
+                if unit['cast']['kind']=='dialogue']==['Mira','Mira','Elias','Elias']
+
+
+@pytest.mark.parametrize('indent', [60,108])
+def test_dashed_aside_keeps_a_verified_pdf_line_wrap(tmp_path,indent):
+    from reportlab.pdfgen import canvas
+
+    path = tmp_path/'dashed.pdf'
+    first,second = '“The next thing”—Mira spoke—','“we need is a lantern.”'
+    pdf = canvas.Canvas(str(path))
+    pdf.setFont('Times-Roman',12)
+    pdf.drawString(60,740,first)
+    pdf.drawString(indent,725.6,second)
+    pdf.save()
+    reading = plan(inspect(path),{'full_cast':{}})
+    groups = list(continued_dialogue.source_turns(reading))
+    assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(first+' '+second)
+    assert bool(groups)==(indent==60)
+    if groups:
+        (a,b,turn), = groups
+        assert a['cast']['label']==b['cast']['label']=='Mira'
+        assert len({part['block'] for part in turn['source']})==2
+
+
 @pytest.mark.parametrize('indent', [60,108])
 def test_a_native_pdf_thought_preserves_all_ranges_within_wrapped_actor_passages(tmp_path,indent):
     from reportlab.pdfgen import canvas
