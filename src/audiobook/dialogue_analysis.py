@@ -1944,6 +1944,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         parts = [part for fragment in fragments for part in fragment['parts']]
         line_order = list(dict.fromkeys(block for fragment in fragments
                                        for block in fragment.get('native_continuation_blocks',())))
+        if identity_revision>=94 and len(fragments)>1 and any(len(f['parts'])>1 for f in fragments):
+            from .pdf_layout import adjacent_native_lines
+
+            covered = set(line_order)|{part['block'] for part in parts}
+            ordered = sorted(covered,key=block_order.__getitem__)
+            if len(ordered)>1 and all(
+                    block_order[a]+1==block_order[b] and adjacent_native_lines(blocks[a],blocks[b])
+                    for a,b in pairwise(ordered)):
+                line_order = ordered
         identifier = source_turn_id(document.source_sha256,parts)
         for fragment in fragments:
             fragment['turn'] = identifier

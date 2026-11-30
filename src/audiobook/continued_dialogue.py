@@ -1,6 +1,7 @@
 """Render one attributed thought and keep its original listening order."""
 import subprocess
 from collections import Counter
+from itertools import pairwise
 
 import numpy as np
 
@@ -10,13 +11,13 @@ from .core import Error, RATE, atomic, digest, fault, key, loadjson, writejson
 from .pronunciation import words
 
 
-REVISION = 3
+REVISION = 4
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 REJECTED_SIGNAL = {'invalid_pcm','take_duration','silent_take','clipped_take','take_pacing'}
 
 
-def source_turns(plan):
+def source_turns(plan, revision=REVISION):
     """Find a single spelled-out continuation around its own reporting tag."""
     units = plan['utterances']
     line_orders = {row['id']:{block:index for index,block in enumerate(row['native_continuation_blocks'])}
@@ -43,15 +44,18 @@ def source_turns(plan):
                 or any(row.get('shared_dialogue') for row in (a,b,c))):
             continue
         parts = [row.get('reading_parts',()) for row in (a,b,c)]
-        if any(len(row)!=1 for row in parts):
+        if any(not row or revision<4 and len(row)!=1 for row in parts):
             continue
-        x,y,z = (part[0] for part in parts)
-        blocks = [part['block'] for part in (x,y,z)]
+        source = [part for row in parts for part in row]
+        blocks = [part['block'] for part in source]
         order = {blocks[0]:0} if len(set(blocks))==1 else line_orders.get(turn[0],{})
         if any(block not in order for block in blocks):
             continue
-        a,b,c = (order[block] for block in blocks)
-        if not (a,x['end'])<=(b,y['start'])<(b,y['end'])<=(c,z['start']):
+        if any(part['start']>=part['end'] for part in source):
+            continue
+        if any((order[left['block']],left['end'])>(order[right['block']],right['start'])
+               or revision>=4 and order[right['block']]-order[left['block']]>1
+               for left,right in pairwise(source)):
             continue
         left,right = (unit['text'].strip().strip('“”"').strip() for unit in (first,second))
         if (not left.endswith(',') or not right[:1].islower()
@@ -59,14 +63,14 @@ def source_turns(plan):
                 or not words(left) or not words(right)):
             continue
         yield first,second,{'turn':turn[0],'reporter':tag['id'],
-                            'source':[x,y,z],'parts':[left,right]}
+                            'source':source,'parts':[left,right]}
 
 
 def bind(store, job):
     revision = job.get('continued_dialogue_contract')
-    if revision not in (1,2,REVISION) or 'full_cast' not in job['plan']:
+    if revision not in (1,2,3,REVISION) or 'full_cast' not in job['plan']:
         return
-    possible = list(source_turns(job['plan']))
+    possible = list(source_turns(job['plan'],revision))
     if not possible:
         job.pop('continued_dialogue',None)
         return
@@ -111,8 +115,9 @@ def linked_groups(pairs):
             members = [first,second]
             continue
         members.append(second)
+        shared_ranges = len(first['cast']['reading_parts'])
         turn = {**turn,'parts':[*turn['parts'],edge['parts'][-1]],
-                'source':[*turn['source'],*edge['source'][1:]],
+                'source':[*turn['source'],*edge['source'][shared_ranges:]],
                 'reporters':[*turn.get('reporters',[turn['reporter']]),edge['reporter']]}
     if members:
         yield members,turn

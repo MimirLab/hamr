@@ -147,6 +147,44 @@ def test_narrator_parenthetical_can_wrap_to_next_native_pdf_line(tmp_path,second
     assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(first+' '+second)
 
 
+@pytest.mark.parametrize('indent', [60,108])
+def test_a_native_pdf_thought_preserves_all_ranges_within_wrapped_actor_passages(tmp_path,indent):
+    from reportlab.pdfgen import canvas
+
+    source = tmp_path/'wrapped.pdf'
+    lines = (
+        '“I could bring the',
+        'lantern,” said Mira, “and light',
+        'the way down,”',
+        '(she might well say this), “before the fog covers',
+        'the trail.”',
+    )
+    pdf = canvas.Canvas(str(source))
+    pdf.setFont('Times-Roman',12)
+    for i,text in enumerate(lines):
+        pdf.drawString(indent if i==1 else 60,740-14.4*i,text)
+    pdf.save()
+    doc = inspect(source)
+    reading = plan(doc,{'full_cast':{}})
+    prior = plan(doc,{'full_cast':{}},rule_revision='faithful-160')
+    groups = list(continued_dialogue.linked_groups(continued_dialogue.source_turns(reading)))
+    prior_groups = continued_dialogue.linked_groups(continued_dialogue.source_turns(prior))
+    assert not list(continued_dialogue.source_turns(reading,3))
+    assert not any(len(actors)==3 for actors,_ in prior_groups)
+    assert words(' '.join(row['text'] for row in reading['utterances']))==words(' '.join(lines))
+    assert reading['full_cast']['quotation_fragments']==prior['full_cast']['quotation_fragments']
+    if indent==60:
+        (actors,group), = groups
+        assert [actor['cast']['label'] for actor in actors]==['Mira']*3
+        assert [len(actor['cast']['reading_parts']) for actor in actors]==[2,2,2]
+        assert group['parts']==['I could bring the lantern,','and light the way down,',
+                                'before the fog covers the trail.']
+        assert group['source']==[part for unit in reading['utterances']
+                                 for part in unit['cast']['reading_parts']]
+    else:
+        assert not groups
+
+
 @pytest.mark.parametrize('gaps,rematch', [((True,),False),((False,),False),((True,True),False),
                                         ((True,False),False),((True,True),True)])
 def test_joined_speech_reuses_a_cut_checkpoint_and_keeps_all_original_samples(tmp_path,monkeypatch,gaps,rematch):
