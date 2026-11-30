@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev107
+# hamr 0.4.9.dev108
+
+- Speech review now recognizes common compound spelling variants at the same source position, including “motorcar” and “motor car.” Recheck a held book to apply the comparison to its saved recordings. The original script, audio, verifier transcript and listening findings stay available.
+
+## hamr 0.4.9.dev107
 
 - When local voice analysis exhausts its context or returns an unusable design, Full Cast uses the available source-based voice. The character keeps their lines, and the dossier records why the alternate design was used.
 

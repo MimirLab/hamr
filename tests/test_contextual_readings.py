@@ -515,6 +515,14 @@ def test_qa_accepts_masked_year_notation_only_when_the_date_reading_matches():
      'There were three score detectives within call.'),
     ('He played with the penholder on the desk.', 'He played with the pen holder on the desk.',
      'He played with the pen on the desk.'),
+    ('The motorcar was already outside.', 'The motor car was already outside.',
+     'The motor car was outside.'),
+    ('We saw an iron-work railing.', 'We saw an ironwork railing.',
+     'We saw an iron railing.'),
+    ('Send the plainclothes officer here.', 'Send the plain clothes officer here.',
+     'Send the officer here.'),
+    ('Close the portcullis now.', 'Close the port cullis now.',
+     'Close the port now.'),
 ])
 def test_qa_matches_attested_compound_spacing_at_the_same_spoken_site(expected,heard,changed):
     words=comparison_tokens(expected)
@@ -529,6 +537,11 @@ def test_qa_does_not_align_compounds_at_a_different_site_or_in_an_identifier():
     exact='Copy penholder_notes from the table.'
     heard='Copy pen holder notes from the table.'
     assert comparison_tokens(notation_observation(exact,heard))!=comparison_tokens(exact)
+    assert notation_observation('Open the motorcar.json report.', 'Open the motor car.json report.')==(
+        'Open the motor car.json report.')
+    assert notation_observation('Select asset.motorcar from the menu.', 'Select asset.motor car from the menu.')==(
+        'Select asset.motor car from the menu.')
+    assert notation_observation('The lookout spoke.', 'The look out spoke.')=='The look out spoke.'
 
 
 def test_qa_resolves_the_same_spoken_adverb_in_a_reporting_phrase():

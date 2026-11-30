@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v71'
+POLICY='bounded-english-composed-scale-typed-v72'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -26,10 +26,20 @@ MASKED_YEAR_TRANSCRIPT=re.compile(
     r'(?<![\w.])(?:(?P<prefix>[1-9][0-9]{2})|(?P<century>[1-9][0-9])[ \t.,…-]+'
     rf'(?P<decade>{"|".join(MASKED_YEAR_DECADES)}))[ \t.,…-]+something\b',re.I)
 PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',re.I)
-BOUNDARY_COMPOUNDS=(('any','one'),('every','one'),('first','rate'),('two','score'),('pen','holder'))
-COMPOUND_FORMS=re.compile(r"(?<![\w'’\-‐‑])(?:"+'|'.join(
+# These forms have the same spoken words in the observed source phrases.
+# Keep the neighboring-word check and leave ambiguous splits such as "look out" alone.
+BOUNDARY_COMPOUNDS=(
+    ('ante','room'),('any','one'),('arm','chair'),('bake','house'),('every','one'),
+    ('farm','hand'),('first','rate'),('iron','work'),('letter','press'),('man','servant'),
+    ('mid','air'),('mid','day'),('motor','car'),('note','paper'),('pen','holder'),
+    ('pigeon','holes'),('pin','cushion'),('plain','clothes'),('plain','spoken'),
+    ('pocket','book'),('port','cullis'),('pow','wow'),('rain','water'),('school','books'),
+    ('spy','glasses'),('stable','yard'),('table','cloth'),('tea','pot'),('title','page'),
+    ('trades','people'),('trap','door'),('two','score'),('waste','paper'),('window','sill'),
+)
+COMPOUND_FORMS=re.compile(r"(?<![\w'’\-‐‑])(?<!\w[./\\])(?:"+'|'.join(
     rf'(?P<{first}{last}>{first}(?:[^\S\r\n]+|[-‐‑])?{last})' for first,last in BOUNDARY_COMPOUNDS
-)+r")(?![\w'’\-‐‑])",re.I)
+)+r")(?![\w'’\-‐‑])(?![./\\]\w)",re.I)
 # Cambridge /ˈhɔːrs.li/ and CMUdict HH AO1 R S L IY0 describe the same
 # speech. A recognizer may choose the surname after a speaker name.
 HOARSE_REPORT=re.compile(r"\b(?:said|asked|answered|spoke|replied|added|continued)"
