@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev108
+# hamr 0.4.9.dev109
+
+- On the qualified 4B CPU route, Full Cast now reuses shared source context between different questions about the same character. Each question keeps its source order and saved checkpoint. A resumed job starts its first pending review with a fresh prompt.
+
+## hamr 0.4.9.dev108
 
 - Speech review now recognizes common compound spelling variants at the same source position, including “motorcar” and “motor car.” Recheck a held book to apply the comparison to its saved recordings. The original script, audio, verifier transcript and listening findings stay available.
 
