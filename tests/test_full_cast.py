@@ -1944,6 +1944,77 @@ def test_resumed_account_uses_verified_pdf_wraps(tmp_path,indent):
     assert tail['speaker']==(lead['speaker'] if indent==40 else None)
 
 
+@pytest.mark.parametrize('case',['reading','named_action','third_speaker','new_subject','intervening_reply',
+                                 'changed_report','authored_question'])
+def test_directed_question_keeps_the_actor_and_the_named_listener_distinct(case):
+    blocks = [
+        '“Let me see,” said Ada.',
+        'The two friends leaned over it, and Ada took it up and examined it closely.',
+        '“The conservatory,” she read the inscription, and then, looking at the back of the card, '
+        'she stared in amazement, and at last turned to Luca with a look of surprise.',
+        '“Do you know what you have found?” she said.',
+        '“A letter from my aunt,” said Luca.',
+    ]
+    if case=='named_action':
+        blocks[2] = 'Ada turned to Luca with a smile.'
+    elif case=='third_speaker':
+        blocks.insert(1, '“Let me help,” said Ellen.')
+        blocks[-1] = blocks[-1].replace('Luca','Ellen')
+        blocks.insert(1, '“I will wait,” said Luca.')
+    elif case=='new_subject':
+        blocks[2] = blocks[2].replace('she stared','Ellen stared')
+        blocks.insert(1, '“Let me help,” said Ellen.')
+    elif case=='intervening_reply':
+        blocks.insert(-1,'Luca looked down and Ellen moved between them.')
+    elif case=='changed_report':
+        blocks[-2] = blocks[-2].replace('she said','he said')
+    doc = Document('The letter','text','edition',[Block(str(i),value,{}) for i,value in enumerate(blocks)])
+    if case=='authored_question':
+        doc.blocks[-2].locator['speech_owner'] = {'speaker':'character:editor'}
+        doc.metadata['authored_speakers'] = [{'id':'character:editor','label':'Ellen'}]
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-150')['full_cast']
+    result = plan(doc,{'full_cast':True})
+    cast = result['full_cast']
+    old, new = previous['quotation_fragments'],cast['quotation_fragments']
+    assert [quote['parts'] for quote in old]==[quote['parts'] for quote in new]
+    roles = {role['label']:role['id'] for role in cast['roles']}
+    if case in {'reading','named_action'}:
+        question, answer = new[-2:]
+        assert question['speaker']==roles['Ada'] and answer['speaker']==roles['Luca']
+        assert question['basis']=='verified_cast_report'
+        assert len(question['attribution_witness']['parts']) == (4 if case=='reading' else 3)
+        narrator_lines = [u['text'] for u in result['utterances'] if u['cast']['speaker']=='narrator']
+        assert any('she said' in line for line in narrator_lines)
+    else:
+        assert [quote['speaker'] for quote in old]==[quote['speaker'] for quote in new]
+
+
+@pytest.mark.parametrize('indent',[40,72])
+def test_directed_question_accepts_only_a_verified_pdf_wrap(tmp_path,indent):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'The Letter.pdf'
+    pdf = Canvas(str(path),pagesize=(1100,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(40,752,'“Let me see,” said Ada.')
+    pdf.drawString(40,712,'Ada opened the letter.')
+    pdf.drawString(40,672,'“The conservatory,” she read the inscription, and then, looking at the back of the card,')
+    pdf.drawString(indent,653,'she stared in amazement, and at last turned to Luca with a look of surprise.')
+    pdf.drawString(40,613,'“Do you know what you have found?” she said.')
+    pdf.drawString(40,573,'“A letter from my aunt,” said Luca.')
+    pdf.save()
+    result = plan(inspect_source(path),{'full_cast':True})['full_cast']
+    question,answer = result['quotation_fragments'][-2:]
+    labels = {role['id']:role['label'] for role in result['roles']}
+    assert labels[answer['speaker']]=='Luca'
+    if indent==40:
+        assert labels[question['speaker']]=='Ada'
+        assert question['basis']=='verified_cast_report'
+        assert len(question['attribution_witness']['parts'])==5
+    else:
+        assert question.get('basis')!='verified_cast_report'
+
+
 @pytest.mark.parametrize('case',['same_speaker','named_interruption','other_pronoun','new_paragraph'])
 def test_added_reports_preserve_a_named_speaker_after_an_impersonal_outcome(case):
     lead = '“This to my face!” replied Sir Wulfric. But the appeal seemed to have gone home.'

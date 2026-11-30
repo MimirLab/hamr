@@ -120,6 +120,23 @@ RECIPROCAL_BEAT = re.compile(
     r'(?:(?:touched|clinked|raised)\s+(?:our\s+)?glasses'
     r'|shook hands|exchanged\s+(?:a glance|smiles))\.\s*$')
 PERSON_WORDS = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+TURN_TO_LISTENER = re.compile(
+    rf'(?<![\w’\x27-])(?P<actor>(?i:he|she)|{PERSON_WORDS})\s+'
+    r'(?:(?:stared|frowned|smiled|hesitated|paused)(?:\s+in\s+[a-z]+)?,?\s+and\s+)?'
+    r'(?:(?:at last|then|finally)\s+)?(?:turned|looked|glanced)\s+(?:to|at|towards?)\s+'
+    rf'(?P<listener>{PERSON_WORDS})(?:\s+with\s+a\s+(?:look|smile|nod|glance)'
+    r'(?:\s+of\s+[a-z-]+)?)?\.\s*$')
+READING_BEFORE_TURN = re.compile(
+    r'[\s,]*(?P<pronoun>he|she)\s+read(?:\s+(?:aloud|out))?\s+(?:the|its)\s+'
+    r'(?:legend|inscription|label|words|message|line|note|letter|address|title),?\s+'
+    r'(?:and\s+)?then(?:,\s+(?:looking|glancing)\s+at\s+(?:the|its)\s+'
+    r'[^,.!?;:“”"\d]{1,64})?,?\s+',re.I)
+PICKS_UP_READING = re.compile(
+    rf'(?:^|(?<=[.!?])\s+|[,;]\s+(?:and|but)\s+)(?P<actor>{PERSON_WORDS})\s+'
+    r'(?:picked up|took up|took|examined|studied|unfolded|opened)\s+'
+    r'(?:it(?:\s+up)?|(?:the|a|an)\s+(?:coin|card|note|letter|label|paper|book|sign|tablet))'
+    r'(?:\s+and\s+(?:examined|studied|unfolded|opened)\s+it)?'
+    r'(?:\s+(?:closely|carefully|thoughtfully))?\.\s*$')
 NAME_TITLE = re.compile(r'(?<![\w’\x27-])(?:'+
     '|'.join(title.title() for title in sorted(TITLES))+r')\.?[ \t]+$')
 ACKNOWLEDGES_CALL = re.compile(
@@ -473,6 +490,88 @@ def paragraph_report_witness(text, locations, offsets, start, end, block_order):
              for block,left,right in lines]
     if not any(protected_ownership(block,part) for (block,_,_),part in zip(lines,parts,strict=True)):
         return parts
+
+
+def directed_question_subjects(text, quotes, locations, roles, reports, block_order):
+    """Distinguish the actor who turns and asks from the named person who answers."""
+    if len(quotes)<2:
+        return
+    names = named_roles(roles,quotes[0]['fragment']['scene'])
+    offsets = [start for _,start,_ in locations]
+
+    def paragraph_start(index):
+        while index and continues_native_paragraph(locations[index-1][0],locations[index][0]):
+            index -= 1
+        return index
+
+    for i,(question,answer) in enumerate(pairwise(quotes)):
+        ask,reply = question['fragment'],answer['fragment']
+        before,after = reports.get(ask['id']),reports.get(reply['id'])
+        if (not before or not after or ask.get('basis') not in (None,'contextual_speaker')
+                or not reply['speaker'] or reply.get('basis')!='explicit_reporting_clause' or after.get('kinship_report')
+                or any(row['continued'] or row['mixed_delimiters'] or row.get('narrative_use')
+                       or row.get('spoken_form') for row in (ask,reply))):
+            continue
+        pronoun = before['actor'].casefold()
+        if (pronoun not in ('he','she') or before['verb'] not in ('said','asked','inquired')
+                or before.get('voice_source') or after.get('voice_source')
+                or not question['end']<=before['reporting_start']<before['reporting_end']<=answer['start']
+                or after['reporting_start']<answer['end']
+                or not re.fullmatch(r'[\s,]*',text[question['end']:before['reporting_start']])
+                or text[before['reporting_end']:answer['start']].strip()
+                or not re.fullmatch(r'[\s,]*',text[answer['end']:after['reporting_start']])):
+            continue
+        words = text[question['start']+1:question['end']-1]
+        if not words.rstrip().endswith('?') or SELF_NAME.search(words):
+            continue
+        first = question['start']
+        block_index = bisect_right(offsets,first)-1
+        if text[offsets[block_index]:first].strip()=='':
+            block_index -= 1
+        if block_index<0:
+            continue
+        opening = paragraph_start(block_index)
+        start = offsets[opening]
+        motion = TURN_TO_LISTENER.search(text,max(start,first-320),first)
+        if not motion or names.get(' '.join(motion['listener'].split()))!=reply['speaker']:
+            continue
+        actor = motion['actor']
+        lead = text[start:motion.start()].rstrip()
+        evidence = []
+        if actor.casefold()==pronoun:
+            if (not i or not opening or quotes[i-1]['start']!=start
+                    or not (read:=READING_BEFORE_TURN.fullmatch(text,quotes[i-1]['end'],motion.start()))
+                    or read['pronoun'].casefold()!=pronoun):
+                continue
+            earlier = paragraph_start(opening-1)
+            earlier_start,earlier_end = offsets[earlier],locations[opening-1][2]
+            prepare = PICKS_UP_READING.search(text[earlier_start:earlier_end])
+            if not prepare or not (evidence:=paragraph_report_witness(
+                    text,locations,offsets,earlier_start+prepare.start('actor'),earlier_end,block_order)):
+                continue
+            actor = prepare['actor']
+        elif lead and not lead.endswith(('.','!','?')):
+            continue
+        owner = names.get(' '.join(actor.split()))
+        if (not owner or owner==reply['speaker'] or ask['speaker'] not in (None,owner,reply['speaker'])
+                or addressed_role(words,names)==owner or not compatible(roles[owner],pronoun)):
+            continue
+        read_start = start if evidence else motion.start()
+        source = paragraph_report_witness(text,locations,offsets,read_start,
+                                          min(locations[block_index][2],first),block_order)
+        if not source:
+            continue
+        witnesses = evidence+source
+        last = after['reporting_end']
+        nearby = locations[bisect_right(offsets,read_start)-1:bisect_left(offsets,last)]
+        if any(block_order[a.id]+1!=block_order[b.id] for (a,_,_),(b,_,_) in pairwise(nearby)):
+            continue
+        if evidence and block_order[evidence[-1]['block']]+1!=block_order[source[0]['block']]:
+            continue
+        asking = paragraph_report_witness(text,locations,offsets,first,before['reporting_end'],block_order)
+        response = paragraph_report_witness(text,locations,offsets,answer['start'],last,block_order)
+        if asking and response:
+            yield ask,owner,before,witnesses+asking+response
 
 
 def added_report_subjects(text, quotes, locations, roles, reports, block_order):

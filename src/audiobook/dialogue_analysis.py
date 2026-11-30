@@ -805,7 +805,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
              shared_speech=False, source_bound_roles=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import (ORDERED_REFERENCE, acknowledged_neuter_replies, acknowledged_parent_reports,
-                                   acknowledged_replies, added_report_subjects, continues_native_paragraph, interrupted_reporting_subjects,
+                                   acknowledged_replies, added_report_subjects, continues_native_paragraph,
+                                   directed_question_subjects, interrupted_reporting_subjects,
                                    narrated_reporting_subjects, ordered_reporting_subjects, policy,
                                    reported_account_subjects, resolve_scene, resumed_report_subjects)
     from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
@@ -1554,7 +1555,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             subjects = reported_account_subjects(text,context,locations,roles,reports,block_order)
             if identity_revision>=85:
                 subjects = chain(subjects,added_report_subjects(text,context,locations,roles,reports,block_order))
+            if identity_revision>=86:
+                subjects = chain(subjects,directed_question_subjects(
+                    text,context,locations,roles,reports,block_order))
             for fragment,owner,report,parts in subjects:
+                if identity_revision>=86 and fragment['speaker'] is not None:
+                    remove_owned_span(fragment,report)
+                    fragment.pop('candidates',None)
                 attribute(fragment,owner,'verified_cast_report',report)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':parts}
                 if report:
