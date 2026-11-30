@@ -86,12 +86,12 @@ def substitution_sites(expected, observed):
     return isolated_substitutions(aligned_substitutions(expected,observed))
 
 
-def extra_final_word(reference, observed):
-    if reference and len(observed)==len(reference)+1 and observed[:-1]==reference:
-        word = observed[-1]
-        if any(letter.isalpha() for letter in word):
-            return word
-    return None
+def extra_final_words(reference, observed):
+    if reference and observed[:len(reference)]==reference:
+        ending = tuple(observed[len(reference):])
+        if any(letter.isalpha() for word in ending for letter in word):
+            return ending
+    return ()
 
 
 def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,prepare_clear=False,max_new_takes=None,resident=False,batch_rest_seconds=0,overlap_batch_rest=False,report_progress=False):
@@ -239,7 +239,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     # Check optional sounds after complete speech QA so they
                     # never take retake budget from source-word faults.
                     if final and comparison_tokens(first):
-                        candidates.append((row,None,False,False))
+                        candidates.append((row,None,False,()))
                     continue
                 if len(state['retakes'])>=max_retakes or sum(t['identity']==identity for t in state['retakes'])>=2:
                     continue
@@ -247,7 +247,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 if incomplete and mismatch.isdisjoint(EARLY_RETAKES):
                     continue
                 alignment = None
-                check_ending = False
+                extra_ending = ()
                 flags = row.get('flags')
                 residual = flags==[qa.RESIDUAL_WORD_REVIEW]
                 if residual or flags==[qa.WORD_ERROR_REVIEW]:
@@ -257,10 +257,10 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         residual = False
                     else:
                         alignment = aligned_substitutions(u['text'],first)
-                        check_ending = final and bool(extra_final_word(
-                            comparison_tokens(u['text']),comparison_tokens(first)))
-                if mismatch or alignment or residual or check_ending:
-                    candidates.append((row,alignment,residual,check_ending))
+                        if final:
+                            extra_ending = extra_final_words(comparison_tokens(u['text']),comparison_tokens(first))
+                if mismatch or alignment or residual or extra_ending:
+                    candidates.append((row,alignment,residual,extra_ending))
             confirmed=[]
             endings=[]
             if second_model and candidates:
@@ -289,7 +289,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     confirming_observer=False
                     state['second_observer_status']='changed_model'
                     return confirmed
-                for (row,alignment,residual,check_ending),other in zip(candidates,others):
+                for (row,alignment,residual,extra_ending),other in zip(candidates,others):
                     u=byid[row['utterance']]
                     if other['utterance']!=row['utterance'] or other['pcm_sha256']!=row['pcm_sha256']:
                         raise Error('qa_clip_changed','Speech changed between independent observations.',
@@ -317,19 +317,18 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         if adjacent:=shared_adjacent_substitutions(alignment,confirmation):
                             shared.add('adjacent_word_substitution')
                             sites.update(adjacent)
-                    if check_ending and not shared:
+                    if extra_ending and not shared:
                         expected = comparison_tokens(u['text'])
-                        added = extra_final_word(expected,comparison_tokens(first))
                         alternative = comparison_tokens(notation_observation(u['text'],second))
-                        if added and extra_final_word(expected,alternative)==added:
+                        if extra_final_words(expected,alternative)==extra_ending:
                             shared.add('terminal_word_insertion')
-                            sites.add((len(expected),len(expected),(added,)))
-                        elif added and alternative==expected and not any(
+                            sites.add((len(expected),len(expected),extra_ending))
+                        elif len(extra_ending)==1 and alternative==expected and not any(
                             retake['identity']==jobs.take_selection(u)
                             and 'unstable_ending_observation' in retake.get('reasons',())
                             for retake in state['retakes']
                         ):
-                            endings.append((u,row['pcm_sha256'],expected,added))
+                            endings.append((u,row['pcm_sha256'],expected,extra_ending[0]))
                     witness = None
                     if sites:
                         witness = {'pcm_sha256':row['pcm_sha256'],
@@ -351,7 +350,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     for unit,pcm,expected,added in endings:
                         probe = probes[unit['id']]
                         padded = comparison_tokens(notation_observation(unit['text'],probe['observed']))
-                        alternate = extra_final_word(expected,padded)
+                        padded_ending = extra_final_words(expected,padded)
+                        alternate = padded_ending[0] if len(padded_ending)==1 else None
                         if padded==expected or alternate and alternate!=added:
                             witness = {'pcm_sha256':pcm,'observer_sha256':[key(observer),key(confirming_observer)],
                                        'ending_probe':{**probe,'original_extra_word':added,

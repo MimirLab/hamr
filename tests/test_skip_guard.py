@@ -342,6 +342,10 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
     (' yes','',' yes',None),
     (' yes',' yes',None,'terminal_word_insertion'),
     (' yes','',' yes again',None),
+    (' I said',' I said',None,'terminal_word_insertion'),
+    (' I said',' he said',None,None),
+    (' I said',' I said again',None,None),
+    (' I said','',None,None),
 ])
 def test_disputed_final_word_uses_padding_only_to_authorize_a_fresh_take(
         tmp_path,monkeypatch,first,second,padded,retry):
@@ -405,6 +409,9 @@ def test_disputed_final_word_uses_padding_only_to_authorize_a_fresh_take(
         assert final['audio_gate_approved_takes']==jobs.take_signature(store,final)
         if probes:
             assert record['word_disagreement']['ending_probe']['padded_pcm_sha256']==probes[0]['sha256']
+        if retry=='terminal_word_insertion':
+            end = len(pipeline.comparison_tokens(unit['text']))
+            assert record['word_disagreement']['sites']==[[end,end,pipeline.comparison_tokens(first)]]
     else:
         assert not calls and not final.get('automatic_retakes') and not final.get('audio_gate_approved_takes')
 
