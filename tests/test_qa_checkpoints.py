@@ -586,42 +586,48 @@ def test_speech_review_groups_reported_suffixes_and_preserves_priority_and_pcm(c
             if group['reason']=='extra_audio']==[[units[1]['id']]]
 
 
-@pytest.mark.parametrize('extra', ['', ' please', None])
-def test_review_rechecks_the_exact_replacement_ending_with_two_observers(case,monkeypatch,extra):
+@pytest.mark.parametrize('edge', ['opening','ending'])
+@pytest.mark.parametrize('other_result', ['matches','disagrees','unavailable'])
+def test_review_rechecks_the_exact_replacement_boundary_with_two_observers(case,monkeypatch,edge,other_result):
     from audiobook.jobs import take_selection
-    from audiobook.qa import RETAKEN_ENDING_REVIEW
+    from audiobook.qa import RETAKEN_ENDING_REVIEW, RETAKEN_OPENING_REVIEW
     from audiobook.speech_review import snapshot
 
     store,jid,primary,_,_,add_clips = case
     job = store.get(jid)
     unit = job['plan']['utterances'][0]
-    unit.update(text='We came from the shore.',seed=43)
+    original = 'This morning we came from the sandy shore.'
+    unit.update(text=original,seed=43)
     job['plan']['plan_sha256'] = key(job['plan'])
-    job['automatic_retakes'] = [{'identity':take_selection(unit),'seed':43,
-                                'word_disagreement':{'terminal_endings':{'primary':['rose'],'secondary':['roads']}}}]
+    history = {'reasons':['opening_loss']} if edge=='opening' else {
+        'word_disagreement':{'terminal_endings':{'primary':['rose'],'secondary':['roads']}}}
+    job['automatic_retakes'] = [{'identity':take_selection(unit),'seed':43,**history}]
     store.save(job)
     add_clips()
     secondary = {'model_files':{'model.bin':'separate weights'}}
-    if extra is not None:
+    observed = original if other_result=='matches' else (
+        'We came from the sandy shore.' if edge=='opening' else original+' Please.')
+    if other_result!='unavailable':
         clip = clip_key(unit,job)
-        text = unit['text']+extra
         cache.write_observation(store,clip,valid_clip(store,clip),secondary,
-                                {'text':text,'timing_kind':'unavailable','segments':[],'seconds':0})
+                                {'text':observed,'timing_kind':'unavailable','segments':[],'seconds':0})
     monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
                         secondary if model==Path('second') else primary)
-    assert qa(case,require_review=True,second_model=Path('second') if extra is not None else None)['flagged_passages']==int(extra!='')
+    model = Path('second') if other_result!='unavailable' else None
+    assert qa(case,require_review=True,second_model=model)['flagged_passages']==int(other_result!='matches')
     report = loadjson(store.path(job)/'qa-r1.json')
     row = report['rows'][0]
-    assert row['flags']==([RETAKEN_ENDING_REVIEW] if extra!='' else [])
-    assert row['replacement_ending_confirmation']==(None if extra is None else {
-        'observer_sha256':key(secondary),'text':unit['text']+extra,'matches_reading':extra=='','timing_valid':True})
-    if extra:
-        assert snapshot(store,store.get(jid))['groups'][0]['passages'][0]['second_transcript']==unit['text']+extra
+    hold = RETAKEN_OPENING_REVIEW if edge=='opening' else RETAKEN_ENDING_REVIEW
+    assert row['flags']==([] if other_result=='matches' else [hold])
+    assert row[f'replacement_{edge}_confirmation']==(None if other_result=='unavailable' else {
+        'observer_sha256':key(secondary),'text':observed,'matches_reading':other_result=='matches','timing_valid':True})
+    if other_result=='disagrees':
+        assert snapshot(store,store.get(jid))['groups'][0]['passages'][0]['second_transcript']==observed
     assert not store.get(jid).get('audio_acceptances')
 
     def unavailable(*args,**kwargs):
-        pytest.fail('Rechecking an ending must reuse the exact saved observations')
+        pytest.fail('Rechecking a retake must reuse the exact saved observations')
     monkeypatch.setattr(cache,'observer_identity',unavailable)
     monkeypatch.setattr(cache,'recognize',unavailable)
-    assert qa(case,recheck=True)['flagged_passages']==int(extra!='')
+    assert qa(case,recheck=True)['flagged_passages']==int(other_result!='matches')
     assert loadjson(store.path(job)/'qa-r1.json')['rows']==report['rows']

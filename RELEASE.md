@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev109
+# hamr 0.4.9.dev110
+
+- Speech review raises a missing opening phrase beside other possible omissions. When both installed speech checkers agree on the missing phrase and recover the rest of the passage, Hamr can retry the same reading and voice. Both checkers must confirm the replacement before it can publish automatically.
+
+## hamr 0.4.9.dev109
 
 - On the qualified 4B CPU route, Full Cast now reuses shared source context between different questions about the same character. Each question keeps its source order and saved checkpoint. A resumed job starts its first pending review with a fresh prompt.
 

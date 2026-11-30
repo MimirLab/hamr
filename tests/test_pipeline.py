@@ -16,6 +16,17 @@ def observer(monkeypatch):
     monkeypatch.setattr('audiobook.qa_cache.observer_identity',lambda *a:{'model_files':{'control':'Substitute ASR control only'}})
 
 
+def test_opening_loss_requires_two_matching_observations_of_the_complete_remaining_text():
+    source = 'At sunrise Nora drew a line in the ledger.'
+    shortened = 'Nora drew a line in the ledger.'
+
+    assert pipeline.corroborated(source,shortened,shortened)=={'opening_loss'}
+    for other in (source,'Sunrise, Nora drew a line in the ledger.',
+                  'Nora drew a word in the ledger.', 'Drew a line in the ledger.'):
+        assert 'opening_loss' not in pipeline.corroborated(source,shortened,other)
+    assert 'opening_loss' not in pipeline.critical('The sky is clear. The ship is home.', 'The ship is home.')
+
+
 def test_cached_pipeline_runs_required_qa_before_real_ffmpeg_publication(tmp_path,monkeypatch):
     source=tmp_path/'book.md';source.write_text('First complete source sentence.\n\nLast complete source sentence.')
     s,j=prepared(tmp_path,source);observer(monkeypatch)
