@@ -6,7 +6,7 @@ import math,time
 from .core import Error,key,writejson,loadjson,filehash,fault
 from . import jobs,performance,qa,qa_cache
 from .asr_fluid import BOOK_RAM_HEADROOM, Recipe, memory_available
-from .speech_compare import (aligned_substitutions, comparison_tokens, isolated_substitutions,
+from .speech_compare import (aligned_substitutions, comparison_tokens, extra_final_words, isolated_substitutions,
                              mathematical_markers, negations, notation_observation, quantities,
                              shared_adjacent_substitutions, shared_residual_sites, unit_sites)
 
@@ -84,14 +84,6 @@ def shared_cutoff(expected,first,second):
 def substitution_sites(expected, observed):
     """Find replacement words whose source positions have matching neighbors."""
     return isolated_substitutions(aligned_substitutions(expected,observed))
-
-
-def extra_final_words(reference, observed):
-    if reference and observed[:len(reference)]==reference:
-        ending = tuple(observed[len(reference):])
-        if any(letter.isalpha() for word in ending for letter in word):
-            return ending
-    return ()
 
 
 def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,prepare_clear=False,max_new_takes=None,resident=False,batch_rest_seconds=0,overlap_batch_rest=False,report_progress=False):

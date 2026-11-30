@@ -493,3 +493,45 @@ def test_review_prioritizes_short_cutoffs_and_shows_missing_words():
     edits = residual_edits(comparison_tokens(intended), comparison_tokens(observed))
     assert category([], [], edits, intended, {}) == 'cutoff'
     assert edits[-1]['expected'] == ['caw','rattled','twice','then','whistled']
+
+
+def test_speech_review_groups_reported_suffixes_and_preserves_priority_and_pcm(case):
+    from audiobook.speech_review import markdown, snapshot
+
+    s, jid, primary, _, _, add_clips = case
+    job = s.get(jid)
+    template = job['plan']['utterances'][0]
+    pairs = [
+        ('He turned toward the door.', 'He turned toward the door, she replied.'),
+        ('Come in.', 'Come in, he called.'),
+        ('I walked home.', 'I walked slowly home.'),
+        ('One bird went caw, rattled twice, then whistled.', 'One bird went.'),
+        ('Let it go.', 'Let it go, never.'),
+    ]
+    units = [{**template, 'id': f'u{i:05d}', 'text': planned} for i,(planned,_) in enumerate(pairs,1)]
+    job['plan']['utterances'] = units
+    job['plan']['plan_sha256'] = key(job['plan'])
+    s.save(job)
+    add_clips()
+    for unit, (_, observed) in zip(units,pairs,strict=True):
+        clip = clip_key(unit,job)
+        cache.write_observation(s,clip,valid_clip(s,clip),primary,
+                                {'text':observed,'segments':[],'seconds':3,'timing_kind':'unavailable'})
+    assert qa(case,require_review=True)['flagged_passages']==len(pairs)
+    job = s.get(jid)
+    result = snapshot(s,job)
+    assert [group['reason'] for group in result['groups']]==['cutoff','meaning','extra_audio','words']
+    additions = result['groups'][2]['passages']
+    assert [row['listen_for'] for row in additions]==[['she replied'],['he called']]
+    assert {row['pattern'] for row in additions}=={'Words after the planned ending'}
+    assert [row['transcript'] for row in additions]==[record[1] for record in pairs[:2]]
+    assert 'Listen for: she replied' in markdown(result)
+    assert len(job['audio_review'])==len(pairs) and not job.get('audio_acceptances')
+
+    path = s.path(job)/f'qa-r{job["revision"]}.json'
+    report = loadjson(path)
+    report['rows'][0]['pcm_sha256'] = '0'*64
+    writejson(path,report)
+    stale = snapshot(s,job)
+    assert [[row['utterance'] for row in group['passages']] for group in stale['groups']
+            if group['reason']=='extra_audio']==[[units[1]['id']]]

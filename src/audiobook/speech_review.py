@@ -11,7 +11,7 @@ from .core import Error, RATE, digest, key, loadjson
 from .installation import command
 from .jobs import clip_key, final_path, valid_clip, valid_take
 from .qa_cache import saved_transcript
-from .speech_compare import comparison_tokens
+from .speech_compare import comparison_tokens, extra_final_words
 
 
 REASONS = {
@@ -27,7 +27,7 @@ REASONS = {
 }
 
 
-def category(flags, findings, edits, intended, row):
+def category(flags, findings, edits, intended, row, ending=()):
     open_kinds = {finding.get('kind', 'recording') for finding in findings if finding['status'] == 'open'}
     if 'planned_reading' in open_kinds:
         return 'planned_reading'
@@ -47,7 +47,7 @@ def category(flags, findings, edits, intended, row):
         return 'omission'
     if any(term in flags for term in ('quantity', 'negation', 'count not recovered', 'operator', 'checklist status')):
         return 'meaning'
-    if any(term in flags for term in ('extra speech', 'unplanned words', 'reference-only phrase')):
+    if ending or any(term in flags for term in ('extra speech', 'unplanned words', 'reference-only phrase')):
         return 'extra_audio'
     values = row.get('comparison_quantities_expected')
     both_values_match = values and values == row.get('comparison_quantities_observed')
@@ -129,7 +129,9 @@ def snapshot(store, job):
         findings = [finding for finding in findings if not finding.get('reading_sha256')
                     or finding.get('reading_sha256')==reading]
         edits = row.get('residual_word_edits') or pending.get('residual_word_edits', [])
-        reason = pending.get('kind') or category(pending['flags'], findings, edits, intended, row)
+        compared = row.get('comparison_text')
+        ending = extra_final_words(comparison_tokens(intended), comparison_tokens(compared)) if compared else ()
+        reason = pending.get('kind') or category(pending['flags'], findings, edits, intended, row, ending)
         listen_for = []
         for edit in edits:
             if edit['expected']:
@@ -147,6 +149,9 @@ def snapshot(store, job):
             edit = edits[0]
             if 0 < len(edit['expected']) + len(edit['observed']) <= 4:
                 pattern = (' '.join(edit['expected']) or 'No planned words') + ' → ' + (' '.join(edit['observed']) or 'Omitted')
+        elif reason == 'extra_audio' and ending:
+            pattern = 'Words after the planned ending'
+            listen_for = [' '.join(ending)]
         elif reason == 'meaning':
             pattern = pending['flags'][0]
         name = row.get('cast_name_dispute',{})

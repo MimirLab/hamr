@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev99
+# hamr 0.4.9.dev100
+
+- Speech review groups reports of extra words after a complete passage under possible extra speech and shows the words to listen for. The original recordings, transcripts and review decisions remain available.
+
+## hamr 0.4.9.dev99
 
 - Speech review reconciles joined, hyphenated, and spaced spellings of supported compounds at the same spoken phrase. A transcript that writes “any one” for “anyone” no longer introduces a count error. Changed values and missing words still go to review.
 

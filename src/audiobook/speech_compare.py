@@ -728,6 +728,15 @@ def money_tokens(tokens):
     return comparable
 
 
+def extra_final_words(reference, observed):
+    """Find words after an otherwise complete planned token sequence."""
+    if reference and observed[:len(reference)]==reference:
+        ending = tuple(observed[len(reference):])
+        if any(letter.isalpha() for word in ending for letter in word):
+            return ending
+    return ()
+
+
 def comparison_tokens(text):
     from .abbreviations import expand
     from .linguistic import comparison_text
