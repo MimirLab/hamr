@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev101
+# hamr 0.4.9.dev102
+
+- Speech review can reconcile “Horsley” with the source's “hoarsely” in an otherwise matching spoken reporting phrase. Hamr keeps the printed text, original recording, and raw verifier transcript.
+
+## hamr 0.4.9.dev101
 
 - Hamr can retake an intact but extended passage when two speech checkers hear an extra final word at the same source position, even if they transcribe that word differently. The retake keeps the speaker and delivery, retains the original recording, and requires both checkers to recover the intended ending before automatic publication.
 
