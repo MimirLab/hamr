@@ -475,6 +475,50 @@ def test_failed_reference_retakes_report_palette_fallback(tmp_path,monkeypatch):
     assert not cast_reference.pending(job)
 
 
+def test_changed_failed_recipe_retries_after_existing_narration_and_recovers(tmp_path,monkeypatch):
+    store,job,roles = prepared(tmp_path)
+    _,engine = fake_transport(monkeypatch,'An incomplete reading.')
+    assert cast_reference.prepare(store,job,'python','asr',None,engine)
+    full_cast.bind(store,job)
+    target = roles['Mira']
+    retained = roles['Jon']
+    previous = job['actor_references'].copy()
+    old_recipe = previous[target]['recipe_sha256']
+    unit = next(u for u in job['plan']['utterances'] if u['cast']['speaker']==target)
+    old_key = jobs.clip_key(unit,job)
+    job['clips'][unit['id']] = old_key
+    assert not cast_reference.pending(job)
+
+    job['plan']['full_cast']['dossiers'][target]['actor_proposal']['reference_seed_offset'] = 4
+    job['plan']['full_cast']['dossiers'][target]['actor_proposal']['input_sha256'] = key('separated seeds')
+    job['status'] = 'ready'
+    assert not cast_reference.pending(job)
+    job['status'] = 'queued'
+    job['plan']['policy']['full_cast']['roles'] = {target:'narrator'}
+    assert not cast_reference.pending(job)
+    del job['plan']['policy']['full_cast']['roles']
+    assert list(cast_reference.pending(job))==[target]
+    store.save(job)
+    events,engine = fake_transport(monkeypatch)
+    def fail(point):
+        if point=='after_cast_reference_verified':
+            raise InterruptedError(point)
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(cast_reference,'fault',fail)
+        with pytest.raises(InterruptedError):
+            cast_reference.prepare(store,job,'python','asr',None,engine)
+    resumed = store.get(job['id'])
+    assert resumed['actor_references']==previous
+    assert cast_reference.prepare(store,resumed,'python','asr',None,engine)
+    full_cast.bind(store,resumed)
+    assert [row[2] for row in events if isinstance(row,tuple) and row[0]=='take']==[46]
+    assert resumed['actor_references'][retained]==previous[retained]
+    assert resumed['actor_references'][target]['status']=='verified'
+    assert (store.path(job)/'actor-references'/old_recipe/'verified.json').is_file()
+    assert jobs.clip_key(unit,resumed)!=old_key
+    assert not cast_reference.pending(resumed)
+
+
 def test_palettes_leave_current_roles_available_for_original_design(tmp_path):
     _,job,roles=prepared(tmp_path)
     job['plan']['policy']['full_cast']['palette']=['cast:nigel-thornberry']

@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev112
+# hamr 0.4.9.dev113
+
+- When a repair gives an automatic character a new voice recipe, Hamr tries that recipe even if the old one fell back to the narrator. Approved and explicitly chosen voices stay pinned. Unchanged speech can reuse its saved takes.
+
+## hamr 0.4.9.dev112
 
 - Full Cast reserves the narrator’s recording and any explicitly chosen voices when designing automatic actors. When a new or recovered take repeats an occupied recording, Hamr tries the next reference candidate while keeping the chosen voice.
 

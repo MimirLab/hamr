@@ -61,9 +61,12 @@ def discard_edited_references(job, prior_cast):
 def pending(job, only=None):
     from .full_cast import requires_direct_selection
 
-    existing = {role for role,row in job.get('actor_references', {}).items()
+    records = job.get('actor_references', {})
+    existing = {role for role,row in records.items()
                 if row['status']=='verified' or row.get('transcript_review')==TRANSCRIPT_REVIEW}
     roles = {unit['cast']['speaker'] for unit in job['plan']['utterances'] if 'cast' in unit}
+    designs = {role:proposal for role in sorted(roles)
+               if (only is None or role in only) and automatic(job,role) and (proposal:=proposed(job,role))}
     recorded = {unit['cast']['speaker'] for unit in job['plan']['utterances']
                 if 'cast' in unit and unit['id'] in job.get('clips', {})}
     if job.get('status')!='ready':
@@ -72,10 +75,17 @@ def pending(job, only=None):
             policy,role,job.get('cast_voice_selections',{}).get(role),job.get('cast_voices',{}).get(role))}
         recorded = {role for role in recorded if not (
             job.get('cast_voice_selections',{}).get(role)=='narrator'
-            and (proposed(job,role) or {}).get('method')=='editorial_baseline')}
-    return {role:proposal for role in sorted(roles-recorded-existing)
-            if (only is None or role in only) and automatic(job,role)
-            and (proposal:=proposed(job, role))}
+            and designs.get(role,{}).get('method')=='editorial_baseline')}
+        failed = {role:proposal for role,proposal in designs.items()
+                  if (previous:=records.get(role,{})).get('status')=='palette_fallback' and previous.get('recipe_sha256')}
+        if failed and (backend:=job.get('backend')):
+            _,_,recipes = reference_recipes(backend,failed)
+            changed = {role for role,recipe in recipes.items() if records[role]['recipe_sha256']!=recipe}
+            # A failed recipe does not own the role. Keep the old references
+            # and audio in their caches while the new recipe is checked.
+            existing.difference_update(changed)
+            recorded.difference_update(changed)
+    return {role:proposal for role,proposal in designs.items() if role not in recorded and role not in existing}
 
 
 def separate_identical_directions(dossiers, roles):
