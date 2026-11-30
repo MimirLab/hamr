@@ -686,7 +686,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                 if len(first['parts'])!=1 or first['parts'][0]['block']!=second['parts'][0]['block']:
                     continue
                 if len(second['parts'])!=1:
-                    if not (native_order and narrated and report['actor'].casefold()=='it'):
+                    if not (native_order and narrated and (report['actor'].casefold()=='it' or report.get('parent_subject'))):
                         continue
                     lines = [blocks[part['block']] for part in second['parts']]
                     if any(native_order[a.id]+1!=native_order[b.id]
@@ -782,8 +782,8 @@ def collapses_pair(fact, redirected):
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None,
              shared_speech=False, source_bound_roles=False):
     """Discover speaking identities and resolve local evidence over a source edition."""
-    from .dialogue_context import (ORDERED_REFERENCE, acknowledged_neuter_replies, acknowledged_replies,
-                                   continues_native_paragraph, interrupted_reporting_subjects,
+    from .dialogue_context import (ORDERED_REFERENCE, acknowledged_neuter_replies, acknowledged_parent_reports,
+                                   acknowledged_replies, continues_native_paragraph, interrupted_reporting_subjects,
                                    narrated_reporting_subjects, ordered_reporting_subjects, policy,
                                    resolve_scene, resumed_report_subjects)
     from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
@@ -1284,6 +1284,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if identity_revision>=66:
                 subjects = chain(subjects,resumed_report_subjects(
                     text,context,locations,context_roles,context_reports,block_order))
+            if identity_revision>=82:
+                subjects = chain(subjects,acknowledged_parent_reports(
+                    text,context,locations,roles,context_reports,ambiguous_names))
             for fragment,owner,evidence in subjects:
                 turn = fragment['id']
                 observed = context_reports[turn]

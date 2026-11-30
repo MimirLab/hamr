@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev93
+# hamr 0.4.9.dev94
+
+- Full Cast can resolve a shared family name when the speaker identifies themselves and a named relative immediately recognizes them. An interrupted quote keeps one voice, and the printed reporting words stay with the narrator. The same check follows verified line breaks in native PDFs.
+
+## hamr 0.4.9.dev93
 
 - The qualified Bonsai 2 4B Linux CPU recipe now reuses shared source context when checking several dossier topics for the same character. Extractions and reviews save independently, so a restart can pick up with the next unfinished check.
 

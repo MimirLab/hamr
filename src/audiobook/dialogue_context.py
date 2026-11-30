@@ -1,6 +1,6 @@
 """Rank source-linked speaker evidence without recycling guessed turns."""
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from functools import cache
 from itertools import pairwise
@@ -78,6 +78,12 @@ THANKS_FOR_ASKING = re.compile(r"\bthank(?:s|\s+you)\s+for\s+asking\b",re.I)
 SUBJECT_CHANGE = re.compile(r'\b(?:and|but|while|when|then)\s+(?:[A-Z][\w’-]*|he|she|they|I)\b')
 REPORTING_HANDOFF = re.compile(r'\b(?:said|asked|answered|replied|shouted|whispered|interrupted)\b',re.I)
 PERSON_OBJECT = re.compile(r'\b(?:at|to|with|before|towards?|about|behind|beside)\s*$',re.I)
+PARENT_ADDRESS = re.compile(r'\s*(?:oh,\s*)?my (father|mother)!\s*',re.I)
+PARENT_SELF_DESCRIPTION = re.compile(
+    r"(?:^|[.!?;:]\s+)I(?:\s+am|['’]m)\s+(?:a|an)\s+(?:[a-z-]+\s+){0,5}"
+    r"(man|woman|father|mother)(?=[\s,.;:!?—–]|$)",re.I)
+PARENT_CONTACT = re.compile(
+    r'\s*(?:[a-z]+ly\s+)?(?:taking|clasping|grasping) (his|her) hand\s*,\s*',re.I)
 SELF_ACTION = re.compile(
     r'\s+(?:(?:had|has)\s+)?(?:'
     r'(?:lifted|raised|lowered|opened|closed|shut|rubbed|wiped|shook|tilted|bowed|turned)\s+'
@@ -296,6 +302,78 @@ def protected_ownership(block, part):
     return block.locator.get('speech_owner') or any(
         span['kind'] in ('hidden','speech_owner') and span['source_start']<part['end']
         and part['start']<span['source_end'] for span in block.locator.get('inline_semantics',()))
+
+
+def acknowledged_parent_reports(text, quotes, locations, roles, reports, ambiguous_names):
+    """Resolve a shared surname through an immediate, witnessed family reply."""
+    from .dialogue_identity import KINSHIP_PRESENTATION
+
+    offsets = [start for _,start,_ in locations]
+    blocks = {block.id:block for block,_,_ in locations}
+    names = None
+    for left,right,call,reply in zip(quotes,quotes[1:],quotes[2:],quotes[3:]):
+        first,last,child,answer = (row['fragment'] for row in (left,right,call,reply))
+        tag,tail,child_tag = (reports.get(row['id']) for row in (first,last,child))
+        if (first['speaker'] or last['speaker'] or not tag or not tail or not child_tag
+                or tag['scene_mention']!=tail['scene_mention']
+                or child.get('basis')!='explicit_reporting_clause'
+                or any(row.get('narrative_use') or row.get('spoken_form') or row.get('continued')
+                       or row.get('mixed_delimiters') for row in (first,last,child,answer))):
+            continue
+        forms = first.get('ambiguous_name') or ambiguous_names.get(tag['actor'].casefold(),())
+        if len(forms)<2:
+            continue
+        start,stop = tag['reporting_start'],tag['reporting_end']
+        if (not left['end']<=start<stop<=right['start']
+                or text[left['end']-2:left['end']-1]!=','
+                or text[left['end']:start].strip() or text[stop:right['start']].strip()
+                or not text[start:stop].rstrip().endswith(',')
+                or not text[right['start']+1:right['start']+2].islower()
+                or text[left['start']]!=text[right['start']]
+                or text[right['end']:call['start']]!='\n\n'
+                or not call['end']<=child_tag['reporting_start']<child_tag['reporting_end']<=reply['start']
+                or text[call['end']:child_tag['reporting_start']].strip(' ,\t')
+                or not (parent:=PARENT_ADDRESS.fullmatch(text[call['start']+1:call['end']-1]))):
+            continue
+        if names is None:
+            names = defaultdict(set)
+            for label,role in named_roles(roles,first['scene']).items():
+                names[normalize_name(label)].add(role)
+        if any(len(names[form])!=1 for form in forms):
+            continue
+        family = {next(iter(names[form])) for form in forms}
+        if len(family)<2 or child['speaker'] not in family:
+            continue
+        presentation = KINSHIP_PRESENTATION[parent[1].casefold()]
+        titles = ('mr','sir') if presentation=='masculine' else ('mrs','ms','lady')
+        owners = {next(iter(names[form])) for form in forms if form.split()[0] in titles} - {child['speaker']}
+        descriptions = {'man':'masculine','woman':'feminine',**KINSHIP_PRESENTATION}
+        self_descriptions = {descriptions[match[1].casefold()] for match in PARENT_SELF_DESCRIPTION.finditer(
+            text[right['start']+1:right['end']-1])}
+        contact = PARENT_CONTACT.fullmatch(text,child_tag['reporting_end'],reply['start'])
+        if (len(owners)!=1 or self_descriptions!={presentation} or not contact
+                or contact[1].casefold()!=('his' if presentation=='masculine' else 'her')):
+            continue
+        contact_part = source_at(locations,offsets,call['start'],reply['start'])
+        if not contact_part:
+            continue
+        first_line = bisect_right(offsets,left['start'])-1
+        last_line = bisect_right(offsets,right['end']-1)-1
+        lines = locations[first_line:last_line+1]
+        if any(not continues_native_paragraph(a,b) for (a,_,_),(b,_,_) in pairwise(lines)):
+            continue
+        end_block = lines[-1][0]
+        if (end_block.locator.get('format')=='pdf'
+                and not adjacent_native_lines(end_block,blocks[contact_part['block']],same_paragraph=False)):
+            continue
+        parts = [*first['parts'],*tag['reporting_parts'],*last['parts'],contact_part]
+        if any(protected_ownership(blocks[part['block']],part) for part in parts):
+            continue
+        starts = {block.id:a for block,a,_ in (*lines,locations[bisect_right(offsets,call['start'])-1])}
+        tag['parent_subject'] = True
+        owner, = owners
+        yield first,owner,[{**part,'visible_sha256':digest(text[starts[part['block']]+part['start']:
+                         starts[part['block']]+part['end']].encode())} for part in parts]
 
 
 def resumed_report_subjects(text, quotes, locations, roles, reports, block_order):
