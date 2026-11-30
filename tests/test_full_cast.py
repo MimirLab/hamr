@@ -1172,6 +1172,50 @@ def test_known_reporting_title_does_not_borrow_a_neighboring_pronoun():
     assert all(row['speaker']!=professor['id'] for row in fragments[2:4])
 
 
+@pytest.mark.parametrize(('line','owners','tag'),[
+    ('“Stop your talk!” the coachman rejoined. “You don’t want any children.”',
+     ['the coachman','the coachman'],'the coachman rejoined.'),
+    ('“As to all that,” rejoined Sir Walter coolly, “supposing I were induced to let my house.”',
+     ['Sir Walter','Sir Walter'],'rejoined Sir Walter coolly,'),
+    ('“Only in that case,” Mira retorted a little anxiously, “would it be proper.”',
+     ['Mira','Mira'],'Mira retorted a little anxiously,'),
+    ('The argument was over. Aziz retorted, “Very well, and we have no use for you.”',
+     ['Aziz'],'Aziz retorted,'),
+    ('“Wait here,” Mira rejoined the group on the carriage steps.',[None],None),
+    ('When Mira rejoined, “All aboard!” The conductor waved.',[None],None),
+    ('“What was it?” asked Jane as Tuppence rejoined her.',['Jane'],None),
+])
+def test_rejoinder_requires_an_attached_speech_report(line,owners,tag):
+    doc = Document('A dispute','text','edition',[Block('line',line,{})])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-155')
+    after = plan(doc,{'full_cast':True})
+    revised = after['full_cast']
+    fragments = revised['quotation_fragments']
+    labels = {row['id']:row['label'] for row in revised['roles']}
+    assert [labels.get(row['speaker']) for row in fragments]==owners
+    assert [row['parts'] for row in fragments]==[
+        row['parts'] for row in before['full_cast']['quotation_fragments']]
+    assert ''.join(''.join(row['text'].split()) for row in after['utterances'])==''.join(line.split())
+    if tag:
+        for row in fragments:
+            mention = row['mention']
+            assert line[mention['start']:mention['end']]==row['surface_label']
+        assert any(row['cast']['speaker']=='narrator' and tag in row['text'] for row in after['utterances'])
+
+
+def test_rejoinder_pronoun_uses_the_adjacent_named_subject():
+    lines = ['“First,” said Omar.','“Wait,” said Robin.','Omar stepped forward.','“Leave now,” he retorted.']
+    doc = Document('A dispute','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-155')['full_cast']
+    after = plan(doc,{'full_cast':True})['full_cast']
+    a,b = (cast['quotation_fragments'] for cast in (before,after))
+    assert a[:-1]==b[:-1]
+    assert a[-1]['speaker'] is None
+    assert b[-1]['speaker']==b[0]['speaker']
+    assert lines[3][b[-1]['mention']['start']:b[-1]['mention']['end']]=='he'
+    assert any(row['kind']=='local_reporting_subject' for row in b[-1]['candidates'][0]['evidence'])
+
+
 def test_neuter_report_recovers_a_character_named_in_the_following_continuation():
     from audiobook.core import digest
 

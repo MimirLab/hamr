@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev114
+# hamr 0.4.9.dev115
+
+- Full Cast recognizes attached reporting clauses such as “the coachman rejoined” and “retorted Richard.” The character reads the dialogue, and the narrator reads the tag. On a saved book, a reading-rule upgrade can correct these speaker assignments and reuse unaffected takes.
+
+## hamr 0.4.9.dev114
 
 - Full Cast can keep the same character across tags such as “said the footman” and “said the footman sneeringly.” The narrator reads the entire tag. In a clause like “to his master he merely said,” Hamr can use the nearby scene to identify who spoke.
 
