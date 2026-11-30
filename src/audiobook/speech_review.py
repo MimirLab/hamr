@@ -44,7 +44,7 @@ def category(flags, findings, edits, intended, row, ending=()):
         if (end == length and end-first >= 3 and first >= 3 and len(edits[-1]['observed']) <= 1
                 and earlier_edits <= min(2, first//5)):
             return 'cutoff'
-    if 'internal source phrase' in flags or 'opening verb' in flags:
+    if any(term in flags for term in ('internal source phrase','opening verb','opening words')):
         return 'omission'
     if any(term in flags for term in ('quantity', 'negation', 'count not recovered', 'operator', 'checklist status')):
         return 'meaning'
@@ -167,7 +167,8 @@ def snapshot(store, job):
             printed = ', '.join(listen_for)
             pattern = name_patterns.setdefault(printed.casefold(),printed)
         comparison = name.get('second_observation') or {}
-        second = (comparison or row.get('replacement_ending_confirmation') or {}).get('text')
+        second = (comparison or row.get('replacement_opening_confirmation')
+                  or row.get('replacement_ending_confirmation') or {}).get('text')
         if second is None:
             second = (row.get('challenger_observation') or {}).get('text')
         if second is None and row and secondary and clip_key(u,job)==clip:

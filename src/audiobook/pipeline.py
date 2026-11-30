@@ -14,7 +14,7 @@ from .speech_compare import (aligned_substitutions, comparison_tokens, extra_fin
 from .full_cast import effective_voice
 
 
-SOURCE_LOSSES = {'tail','internal_gap','measurement_instruction'}
+SOURCE_LOSSES = {'tail','internal_gap','measurement_instruction','opening_loss'}
 EARLY_RETAKES = SOURCE_LOSSES | {'negation','negation_scope','reference_leakage'}
 
 
@@ -39,6 +39,7 @@ def critical(expected,observed,protected=None,reference=None):
     if unit_sites(ref,hyp) or mathematical_markers(expected)!=mathematical_markers(observed):result.add('math_or_unit')
     if qa.missing_parenthetical_counts(expected,observed,protected):result.add('count')
     if qa.missing_final_clause(expected,observed) or qa.missing_final_words(expected,observed):result.add('tail')
+    if qa.opening_word_cut(ref,hyp) is not None:result.add('opening_loss')
     return result
 
 
@@ -240,6 +241,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 if len(state['retakes'])>=max_retakes or sum(t['identity']==identity for t in state['retakes'])>=2:
                     continue
                 mismatch=critical(u['text'],first,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
+                if not final or qa.OPENING_REVIEW not in row.get('flags',()) or row.get('observation_warnings'):
+                    mismatch.discard('opening_loss')
                 if directed:
                     mismatch &= SOURCE_LOSSES
                 if incomplete and mismatch.isdisjoint(EARLY_RETAKES):
@@ -312,6 +315,14 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             comparison_tokens(notation_observation(u['text'],text)) for text in (first,second))
                         if cutoff:=shared_cutoff(ref,first_tokens,second_tokens):
                             sites.add(cutoff)
+                    if 'opening_loss' in shared:
+                        if (not final or qa.OPENING_REVIEW not in row.get('flags',()) or row.get('observation_warnings')
+                                or not qa_cache.reading(u,row,other,{},confirming_observer)['timing_valid']):
+                            shared.discard('opening_loss')
+                        else:
+                            ref = comparison_tokens(u['text'])
+                            heard = comparison_tokens(notation_observation(u['text'],first))
+                            sites.add((0,len(ref)-len(heard),()))
                     if alignment and not sites and (confirmation:=aligned_substitutions(u['text'],second)):
                         if not residual and isolated_substitutions(alignment) & isolated_substitutions(confirmation):
                             shared.add('word_substitution')
