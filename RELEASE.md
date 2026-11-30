@@ -1,4 +1,20 @@
-# hamr 0.4.9.dev116
+# hamr 0.4.9.dev120
+
+- If an uninterrupted dialogue take passes the word check but offers no verified cut, Full Cast can try one new joint take before using the separate recordings.
+
+## hamr 0.4.9.dev119
+
+- Full Cast can render both sides of an interrupted dialogue sentence together. It restores the original narrator tag at a checked quiet boundary and keeps separate takes available when the audio check cannot verify a clean cut.
+
+## hamr 0.4.9.dev118
+
+- Full Cast revisits a clear narrator description of training or lasting interests when the first dossier pass leaves it out. The follow-up keeps durable background distinct from a character’s recollection or an action in one scene, and reuses previously checked passages.
+
+## hamr 0.4.9.dev117
+
+- Full Cast keeps clear descriptions of a character’s education and interests in the material used to write their biography. It prioritizes evidence attached to the named character within the existing model budget.
+
+## hamr 0.4.9.dev116
 
 - Full Cast keeps the same character when a reporting tag adds a phrase such as “with enthusiasm” or “in a soft voice.” The narrator still reads the complete tag, and saved voice choices remain in effect.
 

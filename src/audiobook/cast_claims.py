@@ -1,5 +1,6 @@
 """Extract and review scoped character claims using local source evidence."""
 from collections import defaultdict
+from copy import deepcopy
 from itertools import groupby
 import json
 from operator import itemgetter
@@ -50,6 +51,13 @@ FRAMED_SPEECH = re.compile(
     r"(?:intended|intends?|planned|plans?|wanted|wants?|hoped|hopes?)\s+to|would|might|could)\b",re.I)
 BASIS = ('narrator_assertion','self_report','third_party_report','observed_behavior','inference')
 STANCE = ('asserted','claimed','denied','hypothetical','inferred')
+FORMATION_GUIDANCE = (
+    ' Established tutelage, formal training or an expressly enduring interest is a background '
+    'identity fact even when mentioned during one event. A single action cannot prove training '
+    'or a settled interest. Keep those separate.')
+FORMATION_QUESTION = (
+    'What does the narrator explicitly say about this character’s training, education or '
+    'long-term interests? Keep the stated field or teacher when given. Exclude activity in this scene.')
 VALIDITY = {
     'event':'A discrete act, utterance, injury onset, recovery, or other occurrence.',
     'temporary_state':'A transient condition such as soreness during an episode.',
@@ -191,14 +199,20 @@ def evidence_state(packet, evidence):
 
 def extract(runtime, packet, evidence):
     state,slots,relationships = evidence_state(packet,evidence)
-    fields = {'facet':enumeration(packet['facets']),'basis':enumeration(BASIS),'stance':enumeration(STANCE),
-              'scope':enumeration(VALIDITY),'statement':{'type':'string','maxLength':260},
+    formation = packet.get('formation_only')
+    fields = {'facet':enumeration(packet['facets']),
+              'basis':enumeration(('narrator_assertion',) if formation else BASIS),
+              'stance':enumeration(STANCE),
+              'scope':enumeration(('identity',) if formation else VALIDITY),
+              'statement':{'type':'string','maxLength':260},
               'support':{'type':'array','items':enumeration(slots),'minItems':1,'maxItems':3},
               'related':enumeration(['none',*relationships])}
     fields_schema = {'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
     schema = {'type':'object','properties':{'claims':{'type':'array','maxItems':4,'items':fields_schema}},
               'required':['claims'],'additionalProperties':False}
     instruction = EXTRACT + SOURCE_ROLE_GUIDANCE if packet.get('source_role_witnesses') else EXTRACT
+    if formation:
+        instruction += FORMATION_GUIDANCE
     if any(row.get('narrated_actions') for row in evidence):
         instruction += ACTION_GUIDANCE
     messages = [{'role':'system','content':instruction},{'role':'user','content':json.dumps({
@@ -592,6 +606,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False):
             slot:{'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
             for slot,fields in shape.items()},'required':list(eligible),'additionalProperties':False}
         instruction = REVIEW + VIEWPOINT_GUIDANCE if packet.get('check_viewpoint_subject') else REVIEW
+        if packet.get('formation_only'):
+            instruction += FORMATION_GUIDANCE
         if any(row.get('narrated_actions') for row in evidence):
             instruction += ACTION_GUIDANCE
         messages = [{'role':'system','content':instruction},{'role':'user','content':json.dumps(
@@ -611,6 +627,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False):
             verdict = value['verdict']
             if scope=='other_character' or verdict=='supported' and not value['witnesses']:
                 verdict = 'unsupported'
+            if packet.get('formation_only') and verdict=='supported' and scope!='identity':
+                verdict = 'ambiguous'
             if scope in VALIDITY:
                 validity[row['id']] = scope
             witnesses[row['id']] = [lines[line] for line in dict.fromkeys(value['witnesses'])]
@@ -683,37 +701,41 @@ def complete(acquire, packet, ledger, checkpoint, *, extract_only=False, review_
         extracted = {identifier:{field:value for field,value in row.items()
                                  if field in ('evidence','claims','extraction','split')}
                      for identifier,row in prior.get('windows',{}).items() if 'claims' in row or 'split' in row}
+        if earlier := packets.get(packet.get('formation_prior_packet')):
+            extracted = deepcopy(earlier['windows'])
         packets[packet['id']] = {'role':packet['role'],'completed':False,'windows':extracted}
     entry = packets[packet['id']]
     if entry['completed']:
         return
     verify = review_window or review
 
-    def record(evidence):
+    def record(evidence, request=packet):
         ids = [row['id'] for row in evidence]
-        window = entry['windows'].setdefault(key(ids)[:24],{'evidence':ids})
+        binding = ids if request is packet else ['narrator_formation',ids]
+        window = entry['windows'].setdefault(key(binding)[:24],{
+            'evidence':ids, **({'formation_only':True} if request is not packet else {})})
         if 'verdicts' in window or 'error' in window:
             return
         midpoint = len(evidence)//2
         if 'split' in window:
-            record(evidence[:midpoint])
-            record(evidence[midpoint:])
+            record(evidence[:midpoint],request)
+            record(evidence[midpoint:],request)
             return
         try:
             if 'claims' not in window:
-                window['claims'],window['extraction'] = extract(acquire(),packet,evidence)
+                window['claims'],window['extraction'] = extract(acquire(),request,evidence)
                 checkpoint('after_cast_claims')
             if extract_only:
                 return
-            result = verify(acquire,packet,evidence,window['claims'])
+            result = verify(acquire,request,evidence,window['claims'])
             window['verdicts'],window['validity'],window['witnesses'],window['judgment'] = result
             checkpoint('after_cast_claim_review')
         except ContextLimit:
             if midpoint:
                 window['split'] = True
                 checkpoint()
-                record(evidence[:midpoint])
-                record(evidence[midpoint:])
+                record(evidence[:midpoint],request)
+                record(evidence[midpoint:],request)
             else:
                 window['error'] = 'context_limit'
                 checkpoint()
@@ -725,6 +747,21 @@ def complete(acquire, packet, ledger, checkpoint, *, extract_only=False, review_
 
     record(packet['evidence'])
     if not extract_only:
+        if packet.get('formation_sources'):
+            primary = {'windows':{identifier:window for identifier,window in entry['windows'].items()
+                                  if not window.get('formation_only')}}
+            initial = {**ledger,'packets':{packet['id']:primary}}
+            resolved = accepted([packet],initial)[packet['role']]['claims']
+            witnessed = {span['evidence'] for claim in resolved.values()
+                         if (claim['facet'],claim['basis'],claim['scope'],claim['stance'])
+                         ==('social_formation','narrator_assertion','identity','asserted')
+                         for span in claim.get('witnesses',())}
+            missing = set(packet['formation_sources'])-witnessed
+            evidence = [row for row in packet['evidence'] if row['id'] in missing]
+            if evidence:
+                request = {**packet,'question':FORMATION_QUESTION,'facets':['social_formation'],
+                           'formation_only':True}
+                record(evidence,request)
         entry['completed'] = True
         checkpoint()
 
