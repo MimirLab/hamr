@@ -19,6 +19,10 @@ UNADDRESSED_LISTENER = re.compile(
     rf'\s*\ufeff?[—–]\s*(?P<pronoun>he|she|they)\s+(?:did not|didn[’\']t)\s+address\s+'
     rf'(?P<listener>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})\s*\ufeff?[—–]\s*')
 HANDOFF = re.compile(r'\b(?:listened|listening|waited|waiting|fell silent|said no more)\b',re.I)
+APPEAL_OUTCOME = re.compile(
+    r'\s*(?:(?:but|yet|still)\s+)?the\s+(?:appeal|argument|plea|protest|objection|request|warning)\s+'
+    r'(?:went home|took effect|made an impression|'
+    r'(?:had|seemed to have) (?:gone home|taken effect|made an impression))\.\s*', re.I)
 OTHER_SUBJECT = re.compile(r"\b(?:as|while|but|and)\s+(?P<subject>[A-Z][\w’'-]*|he|she|they)\s+")
 SHORT_REPLY = re.compile(r'\s*(?:yes|no|thanks|thank you|of course|certainly)[.!?…]*\s*',re.I)
 REPORT_MODIFIER = re.compile(
@@ -459,6 +463,62 @@ def account_aside(text, joined_end, aside_start, aside_end, resumed_start, prono
         return listener['listener'],beat[0]
 
 
+def paragraph_report_witness(text, locations, offsets, start, end, block_order):
+    lines = locations[bisect_right(offsets,start)-1:bisect_left(offsets,end)]
+    if any(block_order[a.id]+1!=block_order[b.id] or not continues_native_paragraph(a,b)
+           for (a,_,_),(b,_,_) in pairwise(lines)):
+        return None
+    parts = [{'block':block.id,'start':max(start,left)-left,'end':min(end,right)-left,
+              'visible_sha256':digest(text[max(start,left):min(end,right)].encode())}
+             for block,left,right in lines]
+    if not any(protected_ownership(block,part) for (block,_,_),part in zip(lines,parts,strict=True)):
+        return parts
+
+
+def added_report_subjects(text, quotes, locations, roles, reports, block_order):
+    """Carry the named speaker through an impersonal outcome and two additions."""
+    from .dialogue_identity import person_name
+
+    if len(quotes)<3 or not APPEAL_OUTCOME.search(text):
+        return
+    offsets = [start for _,start,_ in locations]
+    names = named_roles(roles,quotes[0]['fragment']['scene'])
+    for lead,first,second in zip(quotes,quotes[1:],quotes[2:]):
+        anchor,left,right = (row['fragment'] for row in (lead,first,second))
+        owner = anchor['speaker']
+        named,added,continued = (reports.get(row['id']) for row in (anchor,left,right))
+        if (owner not in roles or anchor.get('basis')!='explicit_reporting_clause'
+                or left['speaker'] or right['speaker'] or not (named and added and continued)
+                or any(row.get('spoken_form') or row.get('narrative_use') or row['continued']
+                       or row['mixed_delimiters'] for row in (anchor,left,right))
+                or named.get('kinship_report') or named.get('voice_source') or not person_name(named['actor'])
+                or any(report['verb'].partition(' ')[0]!='added' for report in (added,continued))):
+            continue
+        pronoun = added['actor'].casefold()
+        if (pronoun not in ('he','she') or continued['actor'].casefold()!=pronoun
+                or not compatible(roles[owner],pronoun)
+                or not lead['end']<=named['reporting_start']<named['reporting_end']<=first['start']
+                or not first['end']<=added['reporting_start']<added['reporting_end']<=second['start']
+                or not second['end']<=continued['reporting_start']<continued['reporting_end']
+                or text[named['reporting_end']-1]!='.' or text[added['reporting_end']-1]!='.'
+                or not APPEAL_OUTCOME.fullmatch(text,named['reporting_end'],first['start'])
+                or text[added['reporting_end']:second['start']].strip()
+                or text[first['end']:added['reporting_start']].strip()
+                or text[second['end']:continued['reporting_start']].strip()
+                or len({text[row['start']] for row in (lead,first,second)})!=1):
+            continue
+        leading = text[lead['start']+1:lead['end']-1].rstrip()
+        replies = (text[quote['start']+1:quote['end']-1] for quote in (first,second))
+        if leading.endswith('?') or any(SELF_NAME.search(line) or addressed_role(line,names)==owner for line in replies):
+            continue
+        parts = paragraph_report_witness(text,locations,offsets,lead['start'],
+                                         continued['reporting_end'],block_order)
+        if parts:
+            yield left,owner,added,parts
+            continued['added_subject'] = True
+            yield right,owner,continued,parts
+
+
 def reported_account_subjects(text, quotes, locations, roles, reports, block_order):
     """Follow a named speaker through an aside about whom they did not address."""
     if len(quotes)<4 or ' address ' not in text:
@@ -492,18 +552,10 @@ def reported_account_subjects(text, quotes, locations, roles, reports, block_ord
         if any(not re.search(r'\bI\b',line) or SELF_NAME.search(line) or addressed_role(line,names)==owner
                for line in words):
             continue
-        start,end = lead['start'],after['reporting_end']
-        lines = locations[bisect_right(offsets,start)-1:bisect_left(offsets,end)]
-        if any(block_order[a.id]+1!=block_order[b.id] or not continues_native_paragraph(a,b)
-               for (a,_,_),(b,_,_) in pairwise(lines)):
-            continue
-        parts = [{'block':block.id,'start':max(start,left)-left,'end':min(end,right)-left,
-                  'visible_sha256':digest(text[max(start,left):min(end,right)].encode())}
-                 for block,left,right in lines]
-        if any(protected_ownership(block,part) for (block,_,_),part in zip(lines,parts,strict=True)):
-            continue
-        yield third,owner,None,parts
-        yield fourth,owner,after,parts
+        parts = paragraph_report_witness(text,locations,offsets,lead['start'],after['reporting_end'],block_order)
+        if parts is not None:
+            yield third,owner,None,parts
+            yield fourth,owner,after,parts
 
 
 def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,

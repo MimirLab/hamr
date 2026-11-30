@@ -1944,6 +1944,51 @@ def test_resumed_account_uses_verified_pdf_wraps(tmp_path,indent):
     assert tail['speaker']==(lead['speaker'] if indent==40 else None)
 
 
+@pytest.mark.parametrize('case',['same_speaker','named_interruption','other_pronoun','new_paragraph'])
+def test_added_reports_preserve_a_named_speaker_after_an_impersonal_outcome(case):
+    lead = '“This to my face!” replied Sir Wulfric. But the appeal seemed to have gone home.'
+    rest = ('“Yet thou sayest sooth,” he added thoughtfully. '
+            '“Go where thou wilt,” he added nobly, “thou art free.”')
+    if case=='named_interruption':
+        lead += ' Jakin strode forwards.'
+    elif case=='other_pronoun':
+        rest = rest.replace('he added nobly','she added nobly')
+    lines = [lead,rest] if case=='new_paragraph' else [lead+' '+rest]
+    document = Document('The appeal','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    policy = {'full_cast':True}
+    before = plan(document,policy,rule_revision='faithful-149')
+    after = plan(document,policy)
+    previous = before['full_cast']['quotation_fragments']
+    fragments = after['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in previous]==[row['parts'] for row in fragments]
+    if case=='same_speaker':
+        lead_quote,*additions = fragments
+        assert all(row['speaker']==lead_quote['speaker'] and row['basis']=='verified_cast_report'
+                   for row in additions)
+        assert all(row['attribution_witness']['parts'] for row in additions)
+        assert all(row['cast']['speaker']=='narrator' for row in after['utterances']
+                   if 'added ' in row['text'] or 'the appeal' in row['text'])
+    else:
+        assert [row['speaker'] for row in previous]==[row['speaker'] for row in fragments]
+
+
+@pytest.mark.parametrize('indent',[40,72])
+def test_added_reports_keep_a_tail_through_verified_native_pdf_wraps(tmp_path,indent):
+    from reportlab.pdfgen.canvas import Canvas
+
+    document=tmp_path/'The Appeal.pdf'
+    pdf=Canvas(str(document),pagesize=(2100,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(40,752,'“This to my face!” replied Sir Wulfric. But the appeal seemed to have gone home. '
+                   '“Yet thou sayest sooth,” he added thoughtfully. “Go where thou wilt,” he added nobly,')
+    pdf.drawString(indent,733,'“thou art free.”')
+    pdf.save()
+    result=plan(inspect_source(document),{'full_cast':True})
+    lead,first,second,tail=result['full_cast']['quotation_fragments']
+    assert first['speaker']==second['speaker']==lead['speaker']
+    assert tail['speaker']==(lead['speaker'] if indent==40 else None)
+
+
 @pytest.mark.parametrize('case',['confirmed','different_caller','third_actor','echo_mismatch','different_tag',
                                 'new_scene','authored_owner','new_paragraph'])
 def test_echoed_neuter_exchange_keeps_both_reported_replies(case):

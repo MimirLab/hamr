@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev102
+# hamr 0.4.9.dev103
+
+- Full Cast can follow a named speaker through an impersonal reaction and two matching “he added” or “she added” reports. The character keeps the continued dialogue, and the narrator reads the reaction and reporting words.
+
+## hamr 0.4.9.dev102
 
 - Speech review can reconcile “Horsley” with the source's “hoarsely” in an otherwise matching spoken reporting phrase. Hamr keeps the printed text, original recording, and raw verifier transcript.
 
