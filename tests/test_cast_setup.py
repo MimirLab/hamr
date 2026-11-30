@@ -171,7 +171,9 @@ def test_automatic_setup_records_rejected_profile_before_activating_next(tmp_pat
 
 
 def test_verified_recipe_rejects_same_size_replaced_assets(tmp_path,monkeypatch):
-    store = Store(tmp_path/'state')
+    original = tmp_path/'work'
+    relocated = tmp_path/'Project hamr'
+    store = Store(original/'state')
     host = cpu_host(4*hardware.GIB)
     monkeypatch.setattr(cast_setup,'inspect_host',lambda:host)
     target = {'sha256':digest(b'gguf'), 'bytes':4, 'path':'model.gguf'}
@@ -194,10 +196,35 @@ def test_verified_recipe_rejects_same_size_replaced_assets(tmp_path,monkeypatch)
     writejson(store.root/cast_setup.SETTINGS,{'schema_version':1,'qualification':record,'fingerprint':key(record)})
     recipe, _ = cast_setup.verified_recipe(store)
     assert recipe.model==model and recipe.executable==executable
+    embedding = {**row,'profile':'test-embedding','architecture':'test','pooling':'mean',
+                 'dimensions':1,'run_reason':None}
+    monkeypatch.setattr(embedding_setup,'inspect_host',lambda:host)
+    monkeypatch.setattr(embedding_setup,'profiles',lambda *args:{'test-embedding':embedding})
+    encoder = {'identity':embedding_setup.identity(embedding),'executable':str(executable),
+               'runtime_tree_sha256':record['runtime_tree_sha256']}
+    settings = (store.root/cast_setup.SETTINGS).read_bytes()
+    store.db.close()
+    original.rename(relocated)
+    original.symlink_to(relocated,target_is_directory=True)
+
+    for path in (original/'state',relocated/'state'):
+        resumed = Store(path)
+        assert cast_setup.installed_assets(resumed,record,row)
+        text_recipe, _ = cast_setup.verified_recipe(resumed)
+        embedding_recipe, _, _ = embedding_setup.verified_recipe(resumed,encoder)
+        for recipe in (text_recipe,embedding_recipe):
+            assert recipe.model==model.resolve() and recipe.executable==executable.resolve()
+        assert (resumed.root/cast_setup.SETTINGS).read_bytes()==settings
+        resumed.db.close()
+
+    resumed = Store(original/'state')
     model.write_bytes(b'bad!')
     with pytest.raises(Error) as corrupted:
-        cast_setup.verified_recipe(store)
+        cast_setup.verified_recipe(resumed)
     assert corrupted.value.code=='cast_analysis_integrity'
+    with pytest.raises(Error) as corrupted_embedding:
+        embedding_setup.verified_recipe(resumed,encoder)
+    assert corrupted_embedding.value.code=='embedding_integrity'
 
 
 def test_qualification_reports_structured_kvarn_body_and_tail():

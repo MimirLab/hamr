@@ -52,16 +52,32 @@ def active(store):
     return None
 
 
+def receipt_file(value):
+    """Resolve moved parent directories while requiring a regular asset at the leaf."""
+    path = Path(value)
+    if not path.is_absolute() or not path.is_file() or path.is_symlink() or path.is_junction():
+        raise ValueError('asset path')
+    return path.parent.resolve(strict=True)/path.name
+
+
+def pinned_executable(value, parent, tree_sha256):
+    executable = receipt_file(value)
+    tree = parent / executable.relative_to(parent).parts[0]
+    if (any(path.is_symlink() or path.is_junction() for path in (tree,parent,parent.parent))
+            or not tree.is_dir() or key(runtime_tree(tree))!=tree_sha256):
+        raise ValueError('runtime')
+    return executable
+
+
 def installed_assets(store,record,row):
     try:
         recipe = record['recipe']
-        if recipe['model']!=str(asset_path(store,row['target'])):
+        if receipt_file(recipe['model'])!=asset_path(store,row['target']):
             return False
-        if recipe['draft']!=(str(asset_path(store,row['draft'])) if row['draft'] else None):
+        draft = recipe['draft']
+        if (receipt_file(draft) if draft is not None else None)!=(asset_path(store,row['draft']) if row['draft'] else None):
             return False
-        executable = Path(recipe['executable'])
-        if (not executable.resolve().is_relative_to(asset_path(store,row['runtime']).parent)
-                or not executable.is_file() or executable.is_symlink()):
+        if not receipt_file(recipe['executable']).is_relative_to(asset_path(store,row['runtime']).parent):
             return False
         for artifact in files(row)[1:]:
             path = asset_path(store,artifact)
@@ -94,14 +110,8 @@ def verified_recipe(store):
         raise Error('cast_analysis_fit',reason,command(store.root,'doctor'))
     recipe = record['recipe']
     archive_directory = asset_path(store,row['runtime']).parent
-    executable = Path(recipe['executable'])
     try:
-        tree = archive_directory / executable.relative_to(archive_directory).parts[0]
-        if (any(folder.is_symlink() or folder.is_junction()
-                 for folder in (tree,archive_directory,archive_directory.parent))
-                or not tree.is_dir() or not executable.resolve().is_relative_to(tree)
-                or key(runtime_tree(tree))!=record['runtime_tree_sha256']):
-            raise ValueError('runtime')
+        executable = pinned_executable(recipe['executable'],archive_directory,record['runtime_tree_sha256'])
         targets = {field:asset_path(store,row[pin]) if row[pin] else None
                    for field,pin in (('model','target'),('draft','draft'))}
         for field,pin in (('model','target'),('draft','draft')):
