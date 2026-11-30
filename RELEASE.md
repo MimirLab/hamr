@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev103
+# hamr 0.4.9.dev104
+
+- Speech review highlights possible names mentioned in Full Cast books, including characters who have no lines. Open the existing review to see the printed names alongside the saved recording and verifier transcript. The same spoken-word checks still apply.
+
+## hamr 0.4.9.dev103
 
 - Full Cast can follow a named speaker through an impersonal reaction and two matching “he added” or “she added” reports. The character keeps the continued dialogue, and the narrator reads the reaction and reporting words.
 

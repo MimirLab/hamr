@@ -4,14 +4,18 @@ from pathlib import Path
 import re
 
 from .core import key
+from .dialogue_identity import NON_NAMES
 from .pronunciation import SOURCE_WORD, name_observation_spellings, words
 from .qa_cache import model_fingerprint, observe_subset, reading
-from .speech_compare import comparison_tokens, notation_observation
+from .speech_compare import LEX, comparison_tokens, notation_observation
 
 # CMUdict 74790861: M IH1 R AH0 / M IH1 R ER0. The distinct endings
 # require a matching second transcription of the same audio.
 NEAR_SPELLINGS = {('mira', 'mirror')}
 ARTICLES = {'a','an','the'}
+NAME_PARTICLES = {'da', 'das', 'de', 'del', 'di', 'dos', 'du', 'van', 'von'}
+NAME_CASE_EXCLUSIONS = NON_NAMES | {'me', 'us', 'them', 'him', 'it', 'our', 'your', 'their'}
+WORD_LINKS = ('-', '‐', '‑')
 
 
 def name_roles(job):
@@ -142,6 +146,61 @@ def name_dispute(unit, row, forms, blocks):
     return {'printed':', '.join(dict.fromkeys(site['printed'] for site in sites)),
             'recognized':', '.join(site['recognized'] for site in sites),
             'different_cast_name':any(site['different_cast_name'] for site in sites),'sites':sites}
+
+
+def mentioned_name_sites(unit, row, blocks, cast_names):
+    """Find possible printed names for display in listening review."""
+    edits = row.get('residual_word_edits', [])
+    parts = (unit.get('cast') or {}).get('reading_parts', [])
+    if (not parts or not edits or row.get('observation_warnings') or row.get('expected_intentional_event')
+            or any(edit['operation'] != 'replace' for edit in edits)):
+        return []
+    text = unit['text']
+    matches = list(LEX.finditer(text))
+    surfaces = [match[0] for match in matches]
+    tokens = [surface.lower().replace('’', "'") for surface in surfaces]
+    if tokens != comparison_tokens(text) or len(tokens) < 3:
+        return []
+    witnesses = [' '.join(blocks[part['block']]['source'][part['start']:part['end']].split())
+                 for part in parts if part.get('block') in blocks]
+
+    def has_name_case(surface):
+        return len(surface) > 1 and surface.isalpha() and surface.istitle()
+
+    candidates = []
+    for index, surface in enumerate(surfaces):
+        if ((candidates and index < candidates[-1][1]) or not has_name_case(surface)
+                or tokens[index] in NAME_CASE_EXCLUSIONS):
+            continue
+        end = index + 1
+        if (index + 2 < len(tokens) and tokens[index+1] in NAME_PARTICLES
+                and has_name_case(surfaces[index+2])
+                and all(text[matches[i].end():matches[i+1].start()].isspace() for i in (index,index+1))):
+            end = index + 3
+        # Single title-cased words require an interior position after ordinary
+        # words. A sentence opener or a heading alone supplies no name evidence.
+        elif (index == 0 or not surfaces[index-1].islower()
+              or not text[matches[index-1].end():matches[index].start()].isspace()):
+            continue
+        start_pos, end_pos = matches[index].start(), matches[end-1].end()
+        if text[start_pos-1:start_pos] in WORD_LINKS or text.startswith(WORD_LINKS, end_pos):
+            continue
+        printed = ' '.join(surfaces[index:end])
+        if any(re.search(r"(?<![\w'’])"+re.escape(printed)+r"(?![\w'’])", part) for part in witnesses):
+            candidates.append((index,end,printed))
+
+    result = []
+    for edit in edits:
+        first,last = edit['expected_token_range']
+        matches = [(start,end,name) for start,end,name in candidates if start <= first < last <= end]
+        if len(matches) != 1:
+            return []
+        start,end,name = matches[0]
+        replacement = ' '.join(tokens[start:first] + edit['observed'] + tokens[last:end])
+        if replacement in cast_names or ' '.join(edit['observed']) in cast_names:
+            return []
+        result.append(name)
+    return list(dict.fromkeys(result))
 
 
 def check_spellings(store, job, disputes, role_names, primary, python, model, *, saved_observer=None,
