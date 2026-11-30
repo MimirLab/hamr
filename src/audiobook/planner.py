@@ -3,7 +3,7 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=153
+RULE_NUMBER=154
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -25,6 +25,7 @@ PLAIN_EMPHASIS_RULES=rules_since(62)
 CAPTION_READING_RULES=rules_since(82)
 PUBLISHER_CAPTION_RULES=rules_since(126)
 PUBLISHER_EMPHASIS_RULES=rules_since(143)
+SIGNOFF_READING_RULES=rules_since(154)
 CORROBORATED_CHARACTER_RULES=rules_since(112)
 SPARSE_REGISTER_SCREEN_RULES=rules_since(134)
 VIEWPOINT_HEADING_RULES=rules_since(117)
@@ -438,9 +439,15 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         labels = numbered.get(b.id,()) if b.id not in overrides else ()
         label_spans = [label.span(b.source) for label in labels]
         numbered_body = bool(labels) and b.role=='body'
+        signoff_spans = ()
+        if rule_revision in SIGNOFF_READING_RULES and b.role=='body' and b.id not in overrides:
+            from .epub_semantics import signoff_reading
+
+            signoff_spans = signoff_reading(b)
         reading_projection = {} if casting else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
-                                                      unified=unified_source,projected=projected_source,extra_spans=label_spans,
+                                                      unified=unified_source,projected=projected_source,
+                                                      extra_spans=[*label_spans,*signoff_spans],
                                                       projection_audit=reading_projection)
         if numbered_body and any(label.start for label in labels):
             text = text.replace('\r','\n')
@@ -594,6 +601,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             decisions[-1]['spoken_prefix']=prefix
         if rule_revision in SOURCE_STRUCTURE:decisions[-1].update(chapter=block_chapter,chapter_occurrence=block_chapter_id or block_chapter)
         if label_spans and action=='speak':decisions[-1]['source_numbering']=label_spans
+        if signoff_spans and action=='speak':decisions[-1]['source_signoff']=list(signoff_spans)
         if normalization_audit:
             decisions[-1]['normalization']=normalization_audit
         if normalization_audit or context_spans:
@@ -616,7 +624,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             if continuous and utterances:utterances[-1]['pause_samples']=36000
             chapter=block_chapter;chapter_id=block_chapter_id
         verse = (preserve_lines and b.role=='body' and action=='speak' and bool(spoken)
-                 and not overrides.get(b.id,{}).get('placement') and not b.locator.get('standalone_passage')
+                 and not overrides.get(b.id,{}).get('placement') and not b.locator.get('standalone_passage') and not signoff_spans
                  and (b.id in verse_links or b.id==verse_next))
         if verse_next and (b.id!=verse_next or not verse):
             flush()
@@ -642,7 +650,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             if not continuous or not buffer:
                 flush_captions()
             continue
-        if placement is None and action=='speak' and b.locator.get('standalone_passage'):
+        if placement is None and action=='speak' and (b.locator.get('standalone_passage') or signoff_spans):
             placement = 'standalone'
         if continuous and placement=='caption_after_paragraph':
             captions.append((spoken,b.id));continue

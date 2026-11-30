@@ -8,8 +8,10 @@ EMBEDDED = ('audio', 'canvas', 'embed', 'iframe', 'object', 'video')
 NON_TEXT = (Comment, Declaration, Doctype, ProcessingInstruction)
 HEADING_TAGS=('h1','h2','h3','h4','h5','h6')
 HEADING_ORDINAL='heading_ordinal'
+LETTER_SIGNOFF='letter_signoff'
 AUDIT_SPANS={'hyperlink','title_style','emphasis','display_case','font_style','math_script','math_vector',
-             'abbreviation_label',HEADING_ORDINAL}
+             'abbreviation_label',HEADING_ORDINAL,LETTER_SIGNOFF}
+SIGNED=re.compile(r'''["“‘']?(\(signed\),?)(?=\s)''',re.I)
 HAN_NAMES=('CJK UNIFIED IDEOGRAPH','CJK COMPATIBILITY IDEOGRAPH')
 KANA_NAMES=('HIRAGANA LETTER','KATAKANA LETTER')
 KANA_MARKS={'KATAKANA-HIRAGANA PROLONGED SOUND MARK','HIRAGANA ITERATION MARK','HIRAGANA VOICED ITERATION MARK',
@@ -62,6 +64,57 @@ def qualify_heading_ordinals(node, source, spans):
             span['reading'] = name+span['reading']
         retained.append(span)
     return retained
+
+
+def signoff_roles(node):
+    if node.name!='p':
+        return ()
+    footer = node.find_parent(('footer','blockquote'))
+    if footer is None or footer.name!='footer':
+        return ()
+    quotation = footer.find_parent('blockquote')
+    if quotation is None:
+        return ()
+    if 'z3998:letter' in quotation.get('epub:type','').split():
+        return ('z3998:sender','z3998:signature')
+    return ('z3998:signature',)
+
+
+def signoff_label(source, spans, signers, origin):
+    """Bind a printed signature label to the immediately following marked name."""
+    if not (label:=SIGNED.match(source)):
+        return None
+    blockers = [(s['source_start'],s['source_end']) for s in spans
+                if s['kind'] in ('hidden','literal','note_reference','pronunciation_hint')]
+    start,end = label.span(1)
+    if any(a<end and b>start for a,b in blockers):
+        return None
+    for first,last in signers:
+        first = max(end,first)
+        if source[end:first].strip() or any(a<=first and b>=last for a,b in blockers):
+            continue
+        if any(c.isalnum() and not any(a<=i<b for a,b in blockers)
+               for i,c in enumerate(source[first:last],first)):
+            return {'kind':LETTER_SIGNOFF,'source_start':start,'source_end':end,'source':label[1],'origin':origin}
+    return None
+
+
+def signoff_reading(block):
+    """Change pause punctuation for speech while retaining the printed sign-off."""
+    for span in block.locator.get('inline_semantics',()):
+        if span['kind']!=LETTER_SIGNOFF:
+            continue
+        source = block.source
+        match = SIGNED.match(source)
+        if match is None or (span['source_start'],span['source_end'],span['source'])!=(*match.span(1),match[1]):
+            continue
+        edits = [{**span,'kind':'typed_reading','reading':'Signed,'}]
+        end = len(source.rstrip('”’"\'»)]'))
+        if source[end-1:end] not in ('.','!','?','…',':',';',',','—'):
+            edits.append({'kind':'typed_reading','source_start':end,'source_end':end,'source':'','reading':'.',
+                          'origin':span['origin']})
+        return edits
+    return ()
 
 
 def noteref(node):
@@ -191,9 +244,12 @@ def ruby_base(node):
                    for child in node.children if not isinstance(child,NON_TEXT))
 
 
-def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_markup=None, note_body=False, children=None):
+def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_markup=None, note_body=False,
+             children=None, signoff_origin=None):
     pieces=[];spans=[];position=0
     root_children=children
+    signoff = signoff_roles(node) if children is None else ()
+    signers = []
     def note_target(tag):
         if note_markup:
             if id(tag) in note_markup.wrappers:
@@ -232,6 +288,9 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         if end<=start:return
         if paragraph:mark_boundary(end)
         data={'source_start':start,'source_end':end}
+        if (n is node and signoff_origin or
+                signoff and any(tag in n.get('epub:type','').split() for tag in signoff)):
+            signers.append((start,end))
         if projected and (semantic:=projected.get(id(n))) and semantic['kind'] in ('speech_owner','tei_quotation'):
             spans.append({**semantic,**data})
         if n.get('id'):spans.append({**data,'kind':'anchor','id':n['id']})
@@ -335,6 +394,11 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         span['source']=source[span['source_start']:span['source_end']]
     if any(span['kind']==HEADING_ORDINAL for span in spans):
         spans = qualify_heading_ordinals(node,source,spans)
+    if signers:
+        ranges = [(max(0,a-left),min(len(source),b-left)) for a,b in signers]
+        origin = signoff_origin or 'Printed label in a quotation footer with an explicit sender or signature'
+        if label:=signoff_label(source,spans,ranges,origin):
+            spans.append(label)
     from .source_scripts import prepare
 
     return source,prepare(source,spans)

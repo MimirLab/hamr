@@ -267,6 +267,8 @@ class Edition(XMLProjection):
             evidence['tei_verse_line'] = verse
         if kind=='bibl' and any(self.local(parent)=='listBibl' for parent in node.iterancestors()):
             evidence['source_role'] = 'reference'
+        if kind=='signed':
+            evidence['signoff_origin'] = 'Printed label in a TEI signed element'
         return self.children(node,self.element(node,tag,attributes=attrs,**evidence),depth=depth,literal=literal)
 
     def html(self):
