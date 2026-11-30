@@ -100,6 +100,53 @@ def test_repeated_reporting_follows_contiguous_native_pdf_lines(tmp_path,second_
         assert not list(continued_dialogue.source_turns(old))
 
 
+@pytest.mark.parametrize('aside,ending,expected',[
+    ('(she might well say this),','“before the fog reaches the road.”',True),
+    ('fixing her eyes upon Elias,','“before the fog reaches the road.”',True),
+    ('turning to Elias,','“before the fog reaches the road.”',True),
+    ('turning to her brother,','“before the fog reaches the road.”',True),
+    ('then Elias stepped forward.','“Before the fog reaches the road.”',False),
+    ('turning to Elias,','“before the fog reaches the road,” said Elias.',False),
+])
+def test_continuing_dialogue_keeps_its_printed_narrator_aside(tmp_path,aside,ending,expected):
+    source = tmp_path/'dialogue.md'
+    text = f'“I will take the lantern,” said Mira, “and find the side door,” {aside} {ending}'
+    source.write_text(text,encoding='utf-8')
+    document = inspect(source)
+    reading = plan(document,{'full_cast':{}})
+    groups = list(continued_dialogue.linked_groups(continued_dialogue.source_turns(reading)))
+    triple = [(members,group) for members,group in groups if len(members)==3]
+    assert bool(triple)==expected
+    assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(text)
+    if expected:
+        (actors,turn), = triple
+        assert [actor['cast']['label'] for actor in actors]==['Mira']*3
+        reporters = [unit for unit in reading['utterances'] if unit['id'] in turn['reporters']]
+        assert [tag['text'] for tag in reporters]==['said Mira,',aside]
+        assert all(tag['cast']['speaker']=='narrator' for tag in reporters)
+        old = plan(document,{'full_cast':{}},rule_revision='faithful-159')
+        assert not any(len(members)==3 for members,_ in
+                       continued_dialogue.linked_groups(continued_dialogue.source_turns(old)))
+
+
+@pytest.mark.parametrize('second_line_x,joined',[(60,True),(108,False)])
+def test_narrator_parenthetical_can_wrap_to_next_native_pdf_line(tmp_path,second_line_x,joined):
+    from reportlab.pdfgen import canvas
+
+    source = tmp_path/'aside.pdf'
+    first = '“I will take the lantern,” said Mira, “and find the side door,”'
+    second = '(she might well say this), “before the fog reaches the road.”'
+    pdf = canvas.Canvas(str(source))
+    pdf.setFont('Times-Roman',12)
+    pdf.drawString(60,740,first)
+    pdf.drawString(second_line_x,725.6,second)
+    pdf.save()
+    reading = plan(inspect(source),{'full_cast':{}})
+    groups = list(continued_dialogue.linked_groups(continued_dialogue.source_turns(reading)))
+    assert any(len(actors)==3 for actors,_ in groups)==joined
+    assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(first+' '+second)
+
+
 @pytest.mark.parametrize('gaps,rematch', [((True,),False),((False,),False),((True,True),False),
                                         ((True,False),False),((True,True),True)])
 def test_joined_speech_reuses_a_cut_checkpoint_and_keeps_all_original_samples(tmp_path,monkeypatch,gaps,rematch):

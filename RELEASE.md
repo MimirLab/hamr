@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev122
+# hamr 0.4.9.dev123
+
+- Full Cast can carry a character’s continuing sentence across a narrator’s parenthetical comment or an attached gesture. The narrator reads the aside at its printed position, and Hamr checks the actor’s audio before using the cut.
+
+## hamr 0.4.9.dev122
 
 - Full Cast follows a continuing thought across verified line wraps in a PDF. Both reporting tags keep their original words and narrator voice.
 
