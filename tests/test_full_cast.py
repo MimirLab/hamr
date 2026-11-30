@@ -1000,6 +1000,84 @@ def test_title_only_witness_stays_in_its_scene_and_respects_pinned_roles():
     assert any(r['id']==dawn_captain and r['voice']=='cast:hal-9000' for r in pinned['full_cast']['roles'])
 
 
+@pytest.mark.parametrize('case',['linked','different_long_name','explicitly_distinct','relative',
+                                 'separate_scene','protected_witness','pinned_actors'])
+def test_narrated_title_contraction_requires_the_same_person(case):
+    lines = [
+        'Theo became the associate of Mr. Adrian Vale, who lived nearby. '
+        'Theo painted the mountains, while Vale painted the sea.',
+        'One morning Mr. Vale sat at his easel. Vale looked out at the sea.',
+        '“The light is wonderful, Vale,” said Theo.',
+        '“It will last all day,” said Mr. Vale.',
+        '“We should start early,” said Vale.',
+    ]
+    if case=='different_long_name':
+        lines.append('Mr. Edward Vale waited by the door.')
+    elif case=='explicitly_distinct':
+        lines.append('The following spring Mr. Adrian Vale visited. Mr. Adrian Vale greeted Mr. Vale.')
+    elif case=='relative':
+        lines[0] = lines[0].replace('who lived nearby','whose son also lived nearby')
+    blocks = [Block(str(i),line,{},chapter='Part Two' if case=='separate_scene' and i else 'Part One')
+              for i,line in enumerate(lines)]
+    if case=='protected_witness':
+        blocks[0].locator['speech_owner'] = {'speaker':'lecturer'}
+    doc = Document('By the sea','text','edition',blocks)
+    if case=='protected_witness':
+        doc.metadata['authored_speakers'] = [{'id':'lecturer','label':'Lecturer'}]
+    legacy = plan(doc,{'full_cast':True},rule_revision='faithful-151')
+    policy = {}
+    if case=='pinned_actors':
+        voice = {'Vale':'cast:hal-9000','Mr. Vale':'cast:nigel-thornberry'}
+        policy = {'roles':{role['id']:{'label':role['label'],'voice':voice[role['label']]}
+                           for role in legacy['full_cast']['roles'] if role['label'] in voice}}
+    result = plan(doc,{'full_cast':policy})
+    casting = result['full_cast']
+    forms = {role['label']:role for role in casting['roles']}
+    assert [item['parts'] for item in casting['quotation_fragments']]==[
+        item['parts'] for item in legacy['full_cast']['quotation_fragments']]
+    if case=='linked':
+        link, = [row for row in casting['identity_links'] if row.get('basis')=='narrated_title_contraction']
+        assert set(link['forms'])==set(forms['Vale']['aliases'])=={'Vale','Mr. Vale','Mr. Adrian Vale'}
+        assert forms['Vale']['id']==link['role'] and 'Mr. Vale' not in forms
+        assert [item['cast']['label'] for item in result['utterances'] if item['cast']['speaker']==link['role']]==[
+            'Mr. Vale','Vale']
+        assert casting['dossiers'][link['role']]['spoken_words']==9
+        for part in link['evidence']:
+            assert part['sha256']==digest(lines[int(part['block'])][part['start']:part['end']].encode())
+        from audiobook.dialogue_identity import for_rules
+        from audiobook.full_cast import Analysis
+        from audiobook.planner import RULES
+
+        analysis = Analysis(doc,{},identity={},identity_revision=for_rules(RULES),shared_speech=True)
+        assert not any(set(row['pair'])=={'Vale','Mr. Vale'} for row in analysis.discovery['identity_questions'])
+    else:
+        if case=='separate_scene':
+            assert [row['speaker'] for row in casting['quotation_fragments']]==[
+                row['speaker'] for row in legacy['full_cast']['quotation_fragments']]
+        else:
+            assert {'Vale','Mr. Vale'} <= forms.keys()
+        assert not any(row.get('basis')=='narrated_title_contraction' for row in casting.get('identity_links',[]))
+
+
+@pytest.mark.parametrize('indent',[40,76])
+def test_narrated_title_contraction_uses_only_verified_pdf_wraps(tmp_path,indent):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'By the sea.pdf'
+    pdf = Canvas(str(path),pagesize=(1100,792))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(40,751,'Theo became the associate of Mr. Adrian Vale, who lived nearby. Theo painted the mountains,')
+    pdf.drawString(indent,732,'while Vale painted the sea.')
+    pdf.drawString(40,692,'One morning Mr. Vale sat at his easel. Vale looked out at the sea.')
+    pdf.drawString(40,651,'“The light is wonderful, Vale,” said Theo.')
+    pdf.drawString(40,611,'“It will last all day,” said Mr. Vale.')
+    pdf.drawString(40,571,'“We should start early,” said Vale.')
+    pdf.save()
+    result = plan(inspect_source(path),{'full_cast':True})['full_cast']
+    titles = [row for row in result.get('identity_links',[]) if row.get('basis')=='narrated_title_contraction']
+    assert bool(titles)==(indent==40)
+
+
 def test_full_cast_reporting_manner_stays_out_of_nominal_identity():
     lines = [
         '“Walk on,” said the General moodily.',

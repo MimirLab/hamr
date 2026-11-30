@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev105
+# hamr 0.4.9.dev106
+
+- Full Cast keeps one voice and dossier when the narration and dialogue establish that a full titled name, its shorter titled form, and its surname refer to the same person. The book retains the printed name at each occurrence. Distinct family members and separately pinned actors keep their own voices.
+
+## hamr 0.4.9.dev105
 
 - Full Cast can follow the person who turns to someone and asks a question, including a short reading and action with a clear continuing subject. The question and named answer keep separate voices, and character dossiers use the corrected speaker evidence.
 
