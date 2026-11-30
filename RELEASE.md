@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev95
+# hamr 0.4.9.dev96
+
+- Speech checking can automatically replace a take when two independent checkers hear the same extra words after the complete planned passage. Hamr retains the original recording and the exact observations, and checks the new take before export.
+
+## hamr 0.4.9.dev95
 
 - Full Cast keeps both pieces of an interrupted reply in the same voice when a named speaker's reporting phrase contains an attached action. The narrator reads the reporting words and the action. A separate named speaker or a break in PDF reading order keeps its own boundary.
 
