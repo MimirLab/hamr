@@ -879,6 +879,35 @@ def test_markdown_pronoun_emphasis_reaches_the_default_request(tmp_path,monkeypa
     assert 'Stress the word you' in performance.request(unit)[1]['instruction']
 
 
+@pytest.mark.parametrize('report,recipe',[('asked','contrastive_emphasis'),('whispered','whisper')])
+def test_full_cast_preserves_emphasis_on_the_exact_owned_quote(tmp_path,monkeypatch,report,recipe):
+    monkeypatch.setattr(performance.sys,'platform','linux')
+    path=tmp_path/'book.md'
+    path.write_text(f'“Is that the way *you* manage?” Alice {report}.',encoding='utf-8')
+    doc=inspect(path)
+    current=planner.plan(doc,{'full_cast':{}})
+    saved=planner.plan(doc,{'full_cast':{}},rule_revision='faithful-163')
+    assert current['full_cast']==saved['full_cast']
+    actor,narrator = current['utterances']
+    assert actor['text']=='“Is that the way you manage?”' and actor['cast']['label']=='Alice'
+    assert narrator['text']==f'Alice {report}.' and narrator['cast']['speaker']=='narrator'
+    assert 'performance_candidate' not in narrator
+    assert all(evidence['kind']!='typographic_emphasis'
+               for evidence in saved['utterances'][0].get('performance_candidate',{}).get('evidence',[]))
+    cue = actor['performance_candidate']
+    assert cue['recipe']==recipe and cue['speech']==actor['text']
+    mark = next(row for row in cue['evidence'] if row['kind']=='typographic_emphasis')
+    assert mark['speaker']==actor['cast']['speaker']
+    block = next(block for block in doc.blocks if block.id==mark['block'])
+    assert block.source[slice(*mark['target_span'])]=='you'
+    voice = {'name':'Fixture voice','reference_sha256':'a'*64,'transcript':'I have an answer.'}
+    assert performance.bind(current,pinned_linux_profile('vulkan-q8'),voice)
+    speech,direction = performance.request(actor)
+    assert speech==actor['text'] and 'word you' in direction['instruction']
+    off = planner.plan(doc,{'full_cast':{},'performance':'off'})
+    assert not any(unit.get('performance_candidate') for unit in off['utterances'])
+
+
 @pytest.mark.parametrize('text',[
     '“Did you read *It* yesterday?” she asked.',
     '“Did *you*nger soldiers see you before dark?” she asked.',

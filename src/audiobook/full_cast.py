@@ -716,7 +716,41 @@ class Analysis:
                 'dialogue_turns':self.discovery['dialogue_turns']}
 
 
-def annotate_performance(plan, document):
+def cast_focus(unit, blocks, decisions, disabled, config, version):
+    """Find eligible printed emphasis within the exact words this actor owns."""
+    from .performance import attribution_actor, eligible, typographic_focus
+
+    cast = unit['cast']
+    if (version<9 or cast['kind']!='dialogue' or cast.get('shared_dialogue')
+            or len(cast['evidence'])!=1 or len(cast['source_turns'])!=1):
+        return None
+    part, = cast['evidence']
+    owner, start, end = part['block'], part['start'], part['end']
+    block = blocks[owner]
+    if not eligible(block,decisions[owner],disabled):
+        return None
+    source = block.source[start:end]
+    if digest(source.encode())!=part['sha256']:
+        return None
+    semantics = [{**row,'source_start':max(start,row['source_start'])-start,
+                  'source_end':min(end,row['source_end'])-start}
+                 for row in block.locator.get('inline_semantics',())
+                 if start<row['source_end'] and row['source_start']<end]
+    if not semantics:
+        return None
+    focus = typographic_focus(source,unit['text'],semantics,config,attribution_actor(version),
+                              owned_span=(0,len(source)))
+    if not focus:
+        return None
+    phrase, evidence = focus
+    evidence = {**evidence,'block':owner,'speaker':cast['speaker'],
+                'span':[start+i for i in evidence['span']],
+                'target_span':[start+i for i in evidence['target_span']],
+                'quotation_spans':[[start,end]]}
+    return phrase,evidence
+
+
+def annotate_performance(plan, document, *, owned_focus=False):
     """Keep an authored direction with the quote's actor after a cast split."""
     from .performance import RULES_FILE, candidate_id, performance_preferences
 
@@ -726,20 +760,40 @@ def annotate_performance(plan, document):
     if preference=='off':
         return
     registry = loadjson(RULES_FILE)
+    registry_sha = key(registry)
+    blocks = {block.id:block for block in document.blocks}
+    decisions = {row['block']:row for row in plan['decisions']}
+    version = plan.get('performance',{}).get('context_version',1) if owned_focus else 1
+    emphasis = registry['context']['emphasis']
     for unit in plan['utterances']:
         cast = unit['cast']
-        recipe = cast.get('delivery')
-        if (recipe is None or cast['speaker']==NARRATOR or 'performance_candidate' in unit
+        if (cast['speaker']==NARRATOR or 'performance_candidate' in unit
                 or any(block in disabled for block in unit['sources'])):
             continue
-        direction = registry['directions'][recipe]
+        recipe = cast.get('delivery')
+        focus = cast_focus(unit,blocks,decisions,disabled,emphasis,version)
+        if not (recipe or focus):
+            continue
+        if recipe:
+            direction = registry['directions'][recipe]
+            instruction = direction.get('cast_instruction',direction['instruction'])
+            evidence = [{'kind':'direct_attribution','form':'cast_owned_quote',
+                         'speaker':cast['speaker'],'source_spans':cast['evidence']}]
+        else:
+            recipe = 'contrastive_emphasis'
+            instruction = emphasis['typographic_instruction'].format(phrase=focus[0])
+            evidence = []
         candidate = {'recipe':recipe,'speech':unit['text'],'synthesis':unit['text'],
-                     'instruction':direction.get('cast_instruction',direction['instruction']),'cfg_scale':1,
+                     'instruction':instruction,'cfg_scale':1,
                      'source':{'parts':cast['evidence'], 'reading_parts':cast['reading_parts']},
-                     'evidence':[{'kind':'direct_attribution','form':'cast_owned_quote',
-                                  'speaker':cast['speaker'],'source_spans':cast['evidence']}],
-                     'contextual':True,'neutral':unit['text'],'registry_sha256':key(registry),
+                     'evidence':evidence,'contextual':True,'neutral':unit['text'],'registry_sha256':registry_sha,
                      'revision':registry['schema_version']}
+        if focus:
+            phrase, target = focus
+            evidence.append(target)
+            if cast.get('delivery'):
+                candidate['instruction'] += ' '+registry['composition']['focus'].format(phrase=phrase)
+                candidate['composition'] = {'delivery':recipe,'focus':phrase}
         candidate['id'] = candidate_id(document.source_sha256,candidate)
         unit['performance_candidate'] = candidate
         plan['performance']['candidates'] += 1

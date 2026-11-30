@@ -1,4 +1,9 @@
-# hamr 0.4.9.dev129
+# hamr 0.4.9.dev130
+
+- Full Cast can let one actor finish a thought across another speaker’s interjection when the printed dashes and source ownership establish the continuation. Hamr verifies the cut and keeps the other speaker and narrator in their original positions.
+- Full Cast keeps supported italics-based emphasis with the actor’s exact words after separating a quote from its narrator tag. A reporting instruction such as whispering can coexist with the marked stress.
+
+## hamr 0.4.9.dev129
 
 - Full Cast can keep a continuing thought together through a verified near-silent gap. Hamr checks the gap against the surrounding audio and verifies every original word on each side before restoring the narrator.
 

@@ -3,7 +3,7 @@ import re
 from .abbreviations import EMAIL_LOCAL
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=163
+RULE_NUMBER=164
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -27,6 +27,7 @@ PUBLISHER_CAPTION_RULES=rules_since(126)
 PUBLISHER_EMPHASIS_RULES=rules_since(143)
 SIGNOFF_READING_RULES=rules_since(154)
 CONTINUED_SENTENCE_RULES=rules_since(163)
+CAST_FOCUS_RULES=rules_since(164)
 CORROBORATED_CHARACTER_RULES=rules_since(112)
 SPARSE_REGISTER_SCREEN_RULES=rules_since(134)
 VIEWPOINT_HEADING_RULES=rules_since(117)
@@ -771,7 +772,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if casting:
         from .full_cast import annotate_performance
         from .cadence import annotate as annotate_cadence
-        annotate_performance(result,doc)
+        annotate_performance(result,doc,owned_focus=rule_revision in CAST_FOCUS_RULES)
         annotate_cadence(result)
         if rule_revision in SHARED_SPEECH_RULES:
             from .shared_dialogue import expand

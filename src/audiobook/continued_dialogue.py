@@ -17,7 +17,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 8
+REVISION = 9
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 VALLEY_PEAK = 128
@@ -29,6 +29,87 @@ FRONTED_CLAUSE = re.compile(r'^(?:before|when|while|whenever|until|unless|if|onc
                             r'although|even though|even if|provided that)\s+\w',re.IGNORECASE)
 FIRST_PERSON = re.compile(r"^[\"“]?I(?:\s|['’](?:m|d|ll|ve)\b)")
 SENTENCE_END = re.compile(r'''(?:[!?]|(?<!\.)\.)["”]?$''')
+INTERRUPTING_DASH = r'(?:--|—|–)'
+INTERRUPTED_END = re.compile(INTERRUPTING_DASH+r'$')
+CONTINUED_START = re.compile(INTERRUPTING_DASH+r'\s*(?=[a-z])')
+
+
+def independently_directed(unit):
+    return (any(unit.get(name) for name in ('performance','performance_candidate','performance_state',
+                 'quote_timing','reaction','reactions_after','fragment_echo','literal_repeat',
+                 'protected_counts','authored_pause_samples'))
+            or unit.get('delivery_boundary') in ('authored_lines','incomplete')
+            or unit['cast'].get('delivery') or unit['cast'].get('shared_dialogue'))
+
+
+def direct_spoken_turn(unit, turns, quotes):
+    cast = unit['cast']
+    identifiers = cast.get('source_turns',())
+    if len(identifiers)!=1 or not (turn:=turns.get(identifiers[0])) or len(turn['fragments'])!=1:
+        return None
+    quote = quotes.get(turn['fragments'][0],{})
+    if (quote.get('basis') not in ('explicit_reporting_clause','direct_attribution')
+            or quote.get('speaker')!=cast['speaker'] or turn['speaker']!=cast['speaker']
+            or any(quote.get(field) for field in ('continued','mixed_delimiters','shared_dialogue','spoken_form'))):
+        return None
+    parts = [{field:part[field] for field in ('block','start','end')} for part in cast.get('evidence',())]
+    return turn if parts and parts==quote.get('parts') else None
+
+
+def interrupted_text(first, second):
+    left,right = (unit['text'].strip().strip('“”"').strip() for unit in (first,second))
+    if not (INTERRUPTED_END.search(left) and CONTINUED_START.match(right)) or any(mark in left+right for mark in '“”"'):
+        return None
+    left = INTERRUPTED_END.sub('—',left)
+    right = CONTINUED_START.sub('',right,count=1)
+    if not words(left) or not words(right) or any(len(list(sentence_spans(text)))!=1 for text in (left,right)):
+        return None
+    tail = INTERRUPTED_END.sub('—',right)
+    return [left,tail[:-1]+'.' if tail.endswith(',') else tail]
+
+
+def cross_speaker_links(plan):
+    """Connect an explicitly broken thought while keeping the interjecting turn independent."""
+    cast = plan.get('full_cast',{})
+    turns = {turn['id']:turn for turn in cast.get('dialogue_turns',())}
+    quotes = {quote['id']:quote for quote in cast.get('quotation_fragments',())}
+    block_order = {row['block']:index for index,row in enumerate(plan.get('decisions',()))}
+    units = plan['utterances']
+    speech = [(index,unit) for index,unit in enumerate(units) if unit.get('cast',{}).get('kind')=='dialogue']
+    for (start,first),(middle,reply),(stop,second) in zip(speech,speech[1:],speech[2:]):
+        a,b,c = (unit['cast']['speaker'] for unit in (first,reply,second))
+        if a!=c or a==b or independently_directed(first) or independently_directed(second):
+            continue
+        if not (parts:=interrupted_text(first,second)):
+            continue
+        verified = [direct_spoken_turn(unit,turns,quotes) for unit in (first,reply,second)]
+        if not all(verified) or len({turn['scene'] for turn in verified})!=1:
+            continue
+        lead,interruption,follow = (turn['id'] for turn in verified)
+        if len({lead,interruption,follow})!=3:
+            continue
+        window = units[start:stop+1]
+        if (len({unit.get('chapter_id') or unit['chapter'] for unit in window})!=1
+                or len({unit['language'] for unit in window})!=1
+                or any(unit.get('cast',{}).get('shared_dialogue') for unit in window)):
+            continue
+        tags = [*((unit,{lead,interruption}) for unit in units[start+1:middle]),
+                *((unit,{interruption,follow}) for unit in units[middle+1:stop])]
+        if any(unit.get('cast',{}).get('kind')!='reporting_clause'
+               or unit['cast']['speaker']!=full_cast.NARRATOR
+               or not unit['cast'].get('reported_turns') or not set(unit['cast']['reported_turns'])<=allowed
+               for unit,allowed in tags):
+            continue
+        boundaries = [unit['cast'].get('reading_parts',()) for unit in window]
+        source = [part for row in boundaries for part in row]
+        if any(not row for row in boundaries) or any(p['block'] not in block_order or p['start']>=p['end'] for p in source):
+            continue
+        if any((block_order[a['block']],a['end'])>(block_order[b['block']],b['start'])
+               or block_order[b['block']]-block_order[a['block']]>1 for a,b in pairwise(source)):
+            continue
+        yield first,second,{'turn':lead,'actor_turns':[lead,follow],'parts':parts,'source':source,
+                            'interjections':[{'utterance':reply['id'],'turn':interruption,'speaker':b,
+                                              'inserted_utterances':[unit['id'] for unit in window[1:-1]]}]}
 
 
 def source_links(units, turns, revision):
@@ -127,7 +208,7 @@ def partition_following_sentences(units, turns, readings):
 
 
 def source_turns(plan, revision=REVISION):
-    """Find a single spelled-out continuation around its own reporting tag."""
+    """Find source-owned continuations around narration or independently owned replies."""
     turns = plan.get('full_cast',{}).get('dialogue_turns',())
     for _,first,tag,second,turn,source in source_links(plan['utterances'],turns,revision):
         left,right = (unit['text'].strip().strip('“”"').strip() for unit in (first,second))
@@ -143,11 +224,33 @@ def source_turns(plan, revision=REVISION):
         if dash and not left.endswith((',', '—', '--')):
             left += '—'
         yield first,second,{'turn':turn,'reporter':tag['id'],'source':source,'parts':[left,right]}
+    if revision>=9:
+        yield from cross_speaker_links(plan)
+
+
+def cross_speaker_groups(pairs):
+    """Carry compatible pickup fragments through more than one interjection."""
+    after = {first['id']:(first,second,edge) for first,second,edge in pairs}
+    joined = {second['id'] for _,second,edge in pairs
+              if (following:=after.get(second['id'])) and edge['parts'][-1]==following[2]['parts'][0]}
+    for first,second,edge in pairs:
+        if first['id'] in joined:
+            continue
+        members = [first,second]
+        while second['id'] in joined:
+            first,second,next_edge = after[second['id']]
+            members.append(second)
+            shared = len(first['cast']['reading_parts'])
+            edge = {**edge,'parts':[*edge['parts'],next_edge['parts'][-1]],
+                    'actor_turns':[*edge['actor_turns'],next_edge['actor_turns'][-1]],
+                    'interjections':[*edge['interjections'],*next_edge['interjections']],
+                    'source':[*edge['source'],*next_edge['source'][shared:]]}
+        yield members,edge
 
 
 def bind(store, job):
     revision = job.get('continued_dialogue_contract')
-    if revision not in (1,2,3,4,5,6,7,REVISION) or 'full_cast' not in job['plan']:
+    if revision not in (1,2,3,4,5,6,7,8,REVISION) or 'full_cast' not in job['plan']:
         return
     possible = list(source_turns(job['plan'],revision))
     if not possible:
@@ -157,13 +260,21 @@ def bind(store, job):
     if not recipe or 'fluid' not in recipe:
         return
     units = {}
-    if revision>=3:
+    if revision>=9:
+        groups = list(linked_groups(pair for pair in possible if 'interjections' not in pair[2]))
+        occupied = {unit['id'] for members,_ in groups for unit in members}
+        cross = [pair for pair in possible if 'interjections' in pair[2]
+                 and all(unit['id'] not in occupied for unit in pair[:2])]
+        groups.extend(cross_speaker_groups(cross))
+    elif revision>=3:
         groups = linked_groups(possible)
     else:
         occurrences = Counter(unit['id'] for first,second,_ in possible for unit in (first,second))
         groups = [((first,second),turn) for first,second,turn in possible
                   if all(occurrences[unit['id']]==1 for unit in (first,second))]
     for members,turn in groups:
+        if revision>=9 and any(unit['id'] in units for unit in members):
+            continue
         voice = full_cast.effective_voice(job,members[0])
         if not voice or not voice.get('reference_sha256'):
             continue
@@ -178,7 +289,11 @@ def bind(store, job):
                 raise
             continue
         # Revision 6 shared the earlier acoustic recipe on lowercase continuations.
-        contract = 5 if revision==6 and all(part[:1].islower() for part in turn['parts'][1:]) else revision
+        contract = revision
+        if revision==6 and all(part[:1].islower() for part in turn['parts'][1:]):
+            contract = 5
+        if revision>=9 and 'interjections' not in turn:
+            contract = 8
         binding = key([contract,turn,reference,job['backend'],recipe])
         for index,unit in enumerate(members):
             units[unit['id']] = {**turn,'binding':binding,'side':index,'revision':contract}
@@ -439,9 +554,13 @@ def render(store, job, option, synthesize):
     fragment,audio = validate_pcm(data[2*start:2*end],option['parts'][side])
     origin = {'revision':revision,'binding':option['binding'],'native_pcm_sha256':receipt['sha256'],
               'native_samples':total,'sample_range':[start,end],'quiet_range':cut['quiet'],
-              'actor_turn':option['turn'],'reporting_utterance':option['reporter']}
+              'actor_turn':option['turn']}
+    if 'reporter' in option:
+        origin['reporting_utterance'] = option['reporter']
     if reporters:=option.get('reporters'):
         origin['reporting_utterances'] = reporters
+    if 'interjections' in option:
+        origin.update(actor_turns=option['actor_turns'],interjections=option['interjections'])
     if cut.get('placement')=='verified_alternative':
         origin['cut_placement'] = cut['placement']
     if valleys:=cut.get('low_level_cuts'):
