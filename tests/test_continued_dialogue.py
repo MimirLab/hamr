@@ -112,7 +112,7 @@ def test_fronted_clause_brings_only_its_completed_thought_into_the_joint_take(tm
     reading = plan(document,{'full_cast':{}})
     assert prior['utterances'][-1]['text']==f'{right} {tail}'
     assert [unit['text'] for unit in reading['utterances']]==[left,tag,right,tail]
-    assert reading['full_cast']==prior['full_cast']
+    assert {**reading['full_cast'],'identity_revision':prior['full_cast']['identity_revision']}==prior['full_cast']
     first,second,option = next(continued_dialogue.source_turns(reading))
     narrator = reading['utterances'][1]
     assert option['parts']==['Before you go,','I want to show you the letter.']

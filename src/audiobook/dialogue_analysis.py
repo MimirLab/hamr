@@ -104,7 +104,7 @@ class QuoteScan:
     unresolved: list[dict] = field(default_factory=list)
 
 
-def quotations(text, *, elided_recipients=False):
+def quotations(text, *, elided_recipients=False, repeated_nested_closer=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -147,7 +147,13 @@ def quotations(text, *, elided_recipients=False):
             continue
         closes = bool(stack and character == stack[-1]['closing'])
         mixed = False
-        if stack and character == '"' and stack[-1]['closing'] == '”' and before in '.!?,;:':
+        if (repeated_nested_closer and len(stack)>=2 and character=='“' and stack[-1]['opening']=='“'
+                and after!='”' and after==stack[-2]['closing']
+                and (before in '.!?,;:—–…' or text.endswith('--',0,position))):
+            # The parent closes at the following mark. This repeated opener
+            # closes the child while its printed glyph and offsets stay intact.
+            closes = mixed = True
+        elif stack and character == '"' and stack[-1]['closing'] == '”' and before in '.!?,;:':
             paragraph_end = text.find('\n\n', position)
             paragraph_end = len(text) if paragraph_end < 0 else paragraph_end
             # A real closing curly quote distinguishes a nested straight quote.
@@ -1026,7 +1032,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for block in blocks:
             locations.append((block,position,position+len(block.source)))
             position += len(block.source)+2
-        scan = quotations(text,elided_recipients=identity_revision>=47)
+        scan = quotations(text,elided_recipients=identity_revision>=47,
+                          repeated_nested_closer=identity_revision>=96)
         context = []
         def source_parts(first,last):
             return [{'block':block.id,'start':max(start,first)-start,'end':min(end,last)-start}
