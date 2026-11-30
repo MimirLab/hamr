@@ -60,6 +60,21 @@ def test_running_line_respects_a_change_of_performer_or_missing_source(tmp_path)
     assert len(result['issues'])==1 and 'missing text' in result['issues'][0]['reason']
 
 
+def test_tei_signed_line_retains_the_authored_performer(tmp_path):
+    path = tmp_path/'letter.tei'
+    path.write_text(tei(
+        '<sp who="#m"><p>We shall soon be home.</p><closer><signed>(Signed) <persName>Nora Vale</persName></signed></closer></sp>'
+        '<p>The original lay beside the lamp.</p>',
+        appendix='<standOff><listPerson><person xml:id="m"><persName>Mara</persName></person></listPerson></standOff>'),
+        encoding='utf-8')
+    result = plan(inspect_source(path),{'full_cast':{}})
+    signoff, = [row for row in result['decisions'] if 'source_signoff' in row]
+    assert signoff['source']=='(Signed) Nora Vale'
+    assert signoff['source_signoff'][0]['origin']=='Printed label in a TEI signed element'
+    unit, = [u for u in result['utterances'] if signoff['block'] in u['sources']]
+    assert (unit['text'],unit['cast']['label'])==('Signed, Nora Vale.','Mara')
+
+
 def test_long_running_verse_splits_between_lines_with_exact_sources(tmp_path):
     long_line = ' '.join('the river moves below the cliffs'.split()*14)
     path = tmp_path/'verses.tei'

@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev110
+# hamr 0.4.9.dev111
+
+- Hamr gives a printed “(Signed)” its own spoken phrase when the edition marks the sender or signature. The companion preserves the original wording and punctuation. In Full Cast, a character already identified as reading the letter aloud keeps the sign-off.
+
+## hamr 0.4.9.dev110
 
 - Speech review raises a missing opening phrase beside other possible omissions. When both installed speech checkers agree on the missing phrase and recover the rest of the passage, Hamr can retry the same reading and voice. Both checkers must confirm the replacement before it can publish automatically.
 
