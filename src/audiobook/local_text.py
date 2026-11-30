@@ -136,12 +136,13 @@ class DecisionSession:
     def exhausted(self):
         return self.consecutive_timeouts >= 3
 
-    def decide(self, messages, schema, max_tokens, *, retry_timeout=True):
+    def decide(self, messages, schema, max_tokens, *, retry_timeout=True, cache_prompt=False):
         previous = None
+        options = {'cache_prompt':True} if cache_prompt else {}
         while True:
             self.start()
             try:
-                value, observed = self.runtime.decide(messages,schema,max_tokens)
+                value, observed = self.runtime.decide(messages,schema,max_tokens,**options)
             except DecisionTimeout as error:
                 self.release()
                 self.consecutive_timeouts += 1
@@ -193,7 +194,7 @@ class LocalTextRecipe:
             if self.device is None:
                 args.extend(('--device','none','--no-op-offload'))
         else:
-            # Decide requests already set cache_prompt=False.
+            # Reuse, when requested, stays in the single resident slot.
             args.extend(('--cache-ram','0'))
         if self.draft is None:
             args.extend(('--spec-type','none'))
@@ -403,12 +404,12 @@ class LocalTextRuntime:
         except (httpx.HTTPError,KeyError,IndexError,TypeError,ValueError,RecursionError) as error:
             raise Error('embedding_reply','The local runtime did not return complete compatible embeddings.') from error
 
-    def decide(self,messages,schema,max_tokens):
+    def decide(self,messages,schema,max_tokens,*,cache_prompt=False):
         if type(max_tokens) is not int or not 0<max_tokens<self.recipe.context:
             raise ContextLimit('The requested decision cannot fit in the selected context.')
         template = {'messages':messages,'chat_template_kwargs':{'enable_thinking':False}}
         payload = {**template,'stream':False,'temperature':0,'seed':42,
-                   'cache_prompt':False,'max_tokens':max_tokens,
+                   'cache_prompt':cache_prompt,'max_tokens':max_tokens,
                    'response_format':{'type':'json_schema','json_schema':{
                        'name':'source_decision','strict':True,'schema':schema}}}
         prompt_tokens = None

@@ -499,15 +499,14 @@ def refresh_dossier_work(packets, receipt, changed):
         scenes['complete'] = False
 
 
-def complete_dossiers(acquire, analysis, packets, receipt, save, *, progress=None):
+def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None, progress=None):
     from . import cast_actor, cast_claims, cast_persona, cast_scene
 
     ledger,actors,scenes = (receipt[name] for name in ('dossier','actors','scenes'))
     if progress:
         progress('dossiers',len(packets))
-    for packet in packets:
-        if not ledger['packets'].get(packet['id'],{}).get('completed'):
-            cast_claims.complete(acquire,packet,ledger,save)
+    cast_claims.complete_packets(acquire,packets,ledger,save,
+                                 reuse_review_prefix=cast_claims.review_prefix_fit(profile))
     evidence = cast_claims.accepted(packets,ledger)
     if not ledger.get('complete') and any(row['claims'] for row in evidence.values()):
         if progress:
@@ -808,7 +807,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                     save('after_cast_embedding')
                 packets = list(dossier_packets(analysis,receipt))
                 refresh_dossier_work(packets,receipt,missing_dossier_roles(packets,receipt))
-                complete_dossiers(acquire,analysis,packets,receipt,save,progress=progress)
+                complete_dossiers(acquire,analysis,packets,receipt,save,profile=profile,progress=progress)
         save(complete=True)
         fault('after_cast_analysis')
     return {**policy,'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}}
