@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev132
+# hamr 0.4.9.dev133
+
+- Full Cast can recover a quiet cut when a speech checker’s early token timestamp marks only part of a real pause. Hamr corroborates the word timing, stays inside the same quiet interval, and checks the words in every original slice.
+
+## hamr 0.4.9.dev132
 
 - Full Cast uses the source quotation parser for interrupted thoughts across actors. An edition can use double quotes, single quotes or guillemets and keep the same continuation. Apostrophes inside the actor’s words stay in the synthesis request.
 

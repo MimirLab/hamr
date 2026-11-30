@@ -117,6 +117,8 @@ When the narrator interrupts the same actor’s continuing sentence with a repor
 
 A printed cutoff and a dashed lowercase pickup can carry that same thought across another actor’s reply. When all speakers have corroborating source ownership, the first actor’s words can share a take. The reply and reporting tags keep their own recordings and place in the script. A changed delivery on either continuation fragment keeps its own request. The continuation report records the interjecting turn and the restored passage order.
 
+Speech checkers estimate when a word starts. When an early timestamp crosses a real pause, Hamr can check a little farther into that same quiet stretch using another checker’s timing. It verifies the words of each slice before using the cut and records which boundary used this adjustment.
+
 Choose a built-in clone or a saved voice with `--voice VOICE` for the narrator, or assign it to a specific character in `roles` in a cast recipe. Use `cast:NAME` for a built-in or the saved voice ID for your own reference. Automatic cast roles use original designs from the book. Hamr reports shared conditioning and narrated roles under `voice_allocation` in `hamr cast inspect JOB --json`.
 
 Without text analysis, a clear description of the character's voice, presentation or physical form can still guide a book-specific Breeze voice. A phrase such as “in her usual deep voice” carries more weight than a pitch change described for one line. The dossier shows the exact source and any conflicting descriptions.

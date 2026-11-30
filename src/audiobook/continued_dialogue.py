@@ -2,7 +2,7 @@
 import re
 import subprocess
 from collections import Counter
-from itertools import pairwise
+from itertools import accumulate, pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -17,9 +17,10 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 10
+REVISION = 11
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
+TOKEN_WINDOW = RATE * 80 // 1000
 VALLEY_PEAK = 128
 VALLEY_RMS = 64
 VALLEY_MAX_STEP = 32
@@ -271,7 +272,7 @@ def cross_speaker_groups(pairs):
 
 def bind(store, job):
     revision = job.get('continued_dialogue_contract')
-    if revision not in (1,2,3,4,5,6,7,8,9,REVISION) or 'full_cast' not in job['plan']:
+    if revision not in range(1,REVISION+1) or 'full_cast' not in job['plan']:
         return
     possible = list(source_turns(job['plan'],revision))
     if not possible:
@@ -313,7 +314,7 @@ def bind(store, job):
         contract = revision
         if revision==6 and all(part[:1].islower() for part in turn['parts'][1:]):
             contract = 5
-        if revision>=9:
+        if 9<=revision<=10:
             contract = 9 if 'interjections' in turn else 8
         binding = key([contract,turn,reference,job['backend'],recipe])
         for index,unit in enumerate(members):
@@ -359,6 +360,21 @@ def quiet_boundary(pcm, begin, end):
     gaps = quiet_intervals(pcm,begin,end,QUIET_PEAK)
     if gaps:
         return list(max(gaps,key=lambda interval:interval[1]-interval[0]))
+    return None
+
+
+def token_edge_boundary(pcm, begin, end, left, right, corroborating):
+    """Recover a strict quiet interval truncated at an early token timestamp."""
+    spoken_end = round(left['end']*RATE)
+    onset = round(right['start']*RATE)
+    second_onset = round(corroborating['start']*RATE)
+    if not (spoken_end<=end<onset and abs(second_onset-end)<=2*TOKEN_WINDOW):
+        return None
+    # The token timestamp is quantized. Search only as far as the next
+    # plausible onset, and only in the quiet stretch that crosses the token.
+    for low,high in quiet_intervals(pcm,max(begin,spoken_end),min(onset,end+TOKEN_WINDOW),QUIET_PEAK):
+        if low<end<high:
+            return [low,high]
     return None
 
 
@@ -449,25 +465,26 @@ def verified_alternative(path, data, parts, checks, quiet):
     return list(reachable[samples][1][:-1])
 
 
-def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_valley=False):
+def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_valley=False,
+                token_edge=False):
     """Require independent words and an ordered quiet cut at every narrator insertion."""
     data = (path/'audio.pcm').read_bytes()
     transcript = ' '.join(parts)
     notes = quote_timing.timed_transcripts(recipe,path,receipt,transcript,[])
-    if len(notes)!=2 or not all(quote_timing.primary_word_groups(
-            parts,[word['word'] for word in observation]) for observation in notes):
+    word_groups = [quote_timing.primary_word_groups(parts,[word['word'] for word in row]) for row in notes]
+    if len(notes)!=2 or not all(word_groups):
         return None
     emissions = quote_timing.observe_fluid(recipe['fluid'],path,receipt)
     if not (groups := quote_timing.primary_word_groups(
             parts,[word['word'] for word in emissions]) if emissions else None):
         return {'split':None,'reason':'unconfirmed_token_alignment','sha256':receipt['sha256']}
     pcm = np.frombuffer(data,dtype='<i2').astype(np.int32)
-    edge = 0
     quiet = []
     splits = []
     valleys = []
-    for group in groups[:-1]:
-        edge += len(group)
+    token_edges = []
+    boundaries = [accumulate(map(len,group[:-1])) for group in (groups,*word_groups)]
+    for edge,primary,secondary in zip(*boundaries,strict=True):
         begin = round(emissions[edge-1]['last']*RATE)
         end = round(emissions[edge]['first']*RATE)
         interval = quiet_boundary(pcm,begin,end)
@@ -475,6 +492,10 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
             interval = low_level_boundary(pcm,begin,end)
             if interval:
                 valleys.append(len(splits))
+        if not interval and token_edge:
+            interval = token_edge_boundary(pcm,begin,end,notes[0][primary-1],notes[0][primary],notes[1][secondary])
+            if interval:
+                token_edges.append(len(splits))
         if not interval or quiet and quiet[-1][1]>interval[0]:
             return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256']}
         quiet.append(interval)
@@ -490,6 +511,8 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
         placement = {'placement':'verified_alternative'}
     if valleys:
         placement['low_level_cuts'] = valleys
+    if token_edges:
+        placement['token_edge_cuts'] = token_edges
     if len(splits)==1:
         return {'split':splits[0],'quiet':quiet[0],'sha256':receipt['sha256'],**placement}
     return {'split':splits,'quiet':quiet,'sha256':receipt['sha256'],**placement}
@@ -536,7 +559,8 @@ def render_seed(path, option, recipe, seed, synthesize):
     if cut is None:
         try:
             if option.get('revision',1)>=8:
-                cut = sound_parts(path,receipt,option['parts'],recipe,retry_positions=True,quiet_valley=True)
+                cut = sound_parts(path,receipt,option['parts'],recipe,retry_positions=True,quiet_valley=True,
+                                  token_edge=option.get('revision',1)>=11)
             elif option.get('revision',1)>=7:
                 cut = sound_parts(path,receipt,option['parts'],recipe,retry_positions=True)
             else:
@@ -586,4 +610,6 @@ def render(store, job, option, synthesize):
         origin['cut_placement'] = cut['placement']
     if valleys:=cut.get('low_level_cuts'):
         origin['low_level_cuts'] = valleys
+    if token_edges:=cut.get('token_edge_cuts'):
+        origin['token_edge_cuts'] = token_edges
     return fragment,{**receipt,**audio,'continued_dialogue':origin}

@@ -580,3 +580,49 @@ def test_low_level_cut_requires_both_local_signal_and_verified_slices(tmp_path,m
     else:
         assert observed['split'] is None
         assert observed['reason']==('unconfirmed_fragment_words' if condition=='wrong_words' else 'no_quiet_cut')
+
+
+@pytest.mark.parametrize('condition',['recovered','no_acoustic_gap','distant_observer','wrong_slice'])
+def test_early_token_timestamp_can_truncate_a_real_pause(tmp_path,monkeypatch,condition):
+    from audiobook import quote_timing
+
+    parts = ('Wait here—','until I return.')
+    speech = np.full(RATE//2,1000,dtype='<i2')
+    pause = np.full(RATE//20,160 if condition=='no_acoustic_gap' else 0,dtype='<i2')
+    pcm,receipt = validate_pcm(speech.tobytes()+pause.tobytes()+speech.tobytes(),' '.join(parts))
+    (tmp_path/'audio.pcm').write_bytes(pcm)
+    onset = .5+len(pause)/RATE
+    early_emission = .51
+    names = [words(part) for part in parts]
+
+    def timed(recipe,path,record,text,spellings):
+        if len(recipe['models'])==1:
+            return [[{'word':word} for word in words(text)]]
+        previous = [{'word':word,'end':.49} for word in names[0]]
+        return [previous+[{'word':word,'start':begin} for word in names[1]]
+                for begin in (onset,.18 if condition=='distant_observer' else .48)]
+
+    def emissions(recipe,path,record):
+        return [{'word':word,'first':point,'last':point}
+                for part,point in zip(names,(.48,early_emission),strict=True) for word in part]
+
+    def sliced(recipe,takes):
+        assert len(takes)==2
+        return [[{'word':word} for word in group]
+                for group in (names if condition!='wrong_slice' else (names[0],['wrong']))]
+
+    monkeypatch.setattr(quote_timing,'timed_transcripts',timed)
+    monkeypatch.setattr(quote_timing,'observe_fluid',emissions)
+    monkeypatch.setattr(quote_timing,'observe_fluid_many',sliced)
+    recipe = {'fluid':{},'models':['primary','secondary']}
+    options = {'quiet_valley':True}
+    assert continued_dialogue.sound_parts(tmp_path,receipt,parts,recipe,**options)['reason']=='no_quiet_cut'
+    cut = continued_dialogue.sound_parts(tmp_path,receipt,parts,recipe,token_edge=True,**options)
+    if condition=='recovered':
+        assert cut['token_edge_cuts']==[0]
+        assert cut['quiet']==[len(speech),len(speech)+len(pause)]
+        geometry = continued_dialogue.cut_geometry(cut,receipt['samples'],2)
+        assert geometry and b''.join(pcm[2*a:2*b] for a,b in zip(geometry[0],geometry[0][1:]))==pcm
+    else:
+        assert cut['split'] is None
+        assert cut['reason']==('unconfirmed_fragment_words' if condition=='wrong_slice' else 'no_quiet_cut')
