@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev104
+# hamr 0.4.9.dev105
+
+- Full Cast can follow the person who turns to someone and asks a question, including a short reading and action with a clear continuing subject. The question and named answer keep separate voices, and character dossiers use the corrected speaker evidence.
+
+## hamr 0.4.9.dev104
 
 - Speech review highlights possible names mentioned in Full Cast books, including characters who have no lines. Open the existing review to see the printed names alongside the saved recording and verifier transcript. The same spoken-word checks still apply.
 
