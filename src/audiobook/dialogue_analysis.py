@@ -17,6 +17,11 @@ CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
 NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*[,.!?;:—–]|[ \t]*$)')
 VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintly)\s*[,.;:!?…—–]*\s*$')
 REPORTING_ADVERB = re.compile(r'\s+(?:[a-z]+ly|right now|now)(?:\s+(?:[a-z]+ly|now))*$')
+REPORTING_SUBJECT_HEADS = frozenset((
+    'chief','commissioner','creature','editor','electrician','footman','groom','inspector',
+    'leader','listener','member','minister','secretary',
+))
+REPORTING_SUBJECT_PRONOUN = re.compile(r'\s+(he|she|they|we|I|it)$')
 COMPARATIVE_REPORTING_MANNER = re.compile(
     r'\s*,\s+(?:(?:still|even|much|rather)\s+)?(?:more|less)\s+[a-z]+ly\.\s*')
 PARAGRAPH_SEPARATOR = re.compile(r'(?:\r?\n){2}')
@@ -229,6 +234,30 @@ def nominal_report_end(actor, *, household_roles=False, established=frozenset())
     return len(actor)
 
 
+def reporting_subject(actor, inverted):
+    """Locate the subject inside a broad capture of a reporting clause."""
+    from .dialogue_identity import person_name
+    from .performance import ROLE_DETERMINER
+
+    determiner = re.match(rf'{ROLE_DETERMINER}\s+',actor)
+    adverb = REPORTING_ADVERB.search(actor)
+    if determiner is None or adverb is None or determiner.end()>=adverb.start():
+        return 0,len(actor)
+    subject = actor[determiner.end():adverb.start()]
+    if inverted:
+        # Existing nominal rules resolve these roles after nearby speech is attributed.
+        # Moving those bindings earlier can give a neighboring pronoun the wrong speaker.
+        if nominal_report_end(actor,household_roles=True)!=len(actor):
+            return 0,len(actor)
+        if not re.search(rf'\s{ROLE_DETERMINER}\s',subject) and (
+                subject.split()[-1].casefold() in REPORTING_SUBJECT_HEADS
+                or subject.casefold() not in ('other','one','former','latter') and person_name(subject)):
+            return 0,adverb.start()
+    elif pronoun:=REPORTING_SUBJECT_PRONOUN.search(actor[:adverb.start()]):
+        return pronoun.span(1)
+    return 0,len(actor)
+
+
 def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, fixed, source_sha,
                              *, household_roles=False, known_forms=False):
     """Correct the name of an owned role without changing who owns a quotation."""
@@ -335,7 +364,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     attached_speech_verbs=False, fronted_report=False, voice_origins=False,
                     coordinated_voice_origins=False, leading_reporting_manner=False,
                     wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False,
-                    pronoun_resumptions=False):
+                    pronoun_resumptions=False, keep_reporting_subject=None):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
 
@@ -605,6 +634,12 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         if vocal_manners and (manner_cue:=VOCAL_MANNER.search(actor)):
             actor = actor[:manner_cue.start()]
             last = first+len(actor)
+        if keep_reporting_subject is not None:
+            start,end = reporting_subject(actor,match.start('verb')<match.start('actor'))
+            if (start or end!=len(actor)) and not keep_reporting_subject(actor):
+                actor = actor[start:end]
+                last = first+end
+                first += start
         report_first = min(match.start('actor'),match.start('verb'))
         if leading_reporting_manner and match.re is manner_inversion:
             report_first = match.start('manner')
@@ -811,7 +846,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                    reported_account_subjects, resolve_scene, resumed_report_subjects)
     from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
                                     narrated_family_members, normalize_name, printed_self_names,
-                                    self_introductions, viewpoints)
+                                    self_introductions, source_role_id, viewpoints)
     from .performance import CONTEXT_VERSION, attribution_actor
 
     identity_revision = REVISION if identity_revision is None else identity_revision
@@ -826,6 +861,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity_revision>=31:
         actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'
     roles = {identifier:dict(role) for identifier,role in initial_roles.items()}
+    protected_subjects = {' '.join(label.casefold().split()) for role in initial_roles.values()
+                          for label in (role['label'],*role.get('aliases',()))}
+
+    def keep_reporting_subject(actor):
+        label = ' '.join(actor.casefold().split())
+        return label in protected_subjects or any(
+            source_role_id(document.source_sha256,label,scope) in initial_roles for scope in (scene,None))
+
     observations = []
     portrayal_witnesses = []
     local_families = {}
@@ -959,7 +1002,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  leading_reporting_manner=identity_revision>=69,
                                  wrapped_leading_manner=identity_revision>=70,
                                  native_label_wraps=native_label_wraps,descriptive_onsets=identity_revision>=78,
-                                 pronoun_resumptions=identity_revision>=84)
+                                 pronoun_resumptions=identity_revision>=84,
+                                 keep_reporting_subject=keep_reporting_subject if identity_revision>=88 else None)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
