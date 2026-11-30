@@ -531,6 +531,28 @@ def test_qa_does_not_align_compounds_at_a_different_site_or_in_an_identifier():
     assert comparison_tokens(notation_observation(exact,heard))!=comparison_tokens(exact)
 
 
+def test_qa_resolves_the_same_spoken_adverb_in_a_reporting_phrase():
+    for source,raw in (
+        ('asked Terry hoarsely,','asked Terry Horsley.'),
+        ('“I heard you,” she answered hoarsely.','I heard you. She answered Horsley.'),
+        ('Horsley turned, then asked Terry hoarsely.','Horsley turned then asked Terry Horsley.'),
+    ):
+        assert comparison_tokens(notation_observation(source,raw))==comparison_tokens(source)
+
+
+def test_qa_preserves_a_changed_word_and_an_actual_horsley_name():
+    for source,raw in (
+        ('asked Terry hoarsely,','asked Terry harshly.'),
+        ('asked Terry hoarsely,','asked Terry Harshley.'),
+        ('asked Terry hoarsely,','Terry Horsley.'),
+        ('asked Terry hoarsely,','asked Larry Horsley.'),
+        ('asked Terry hoarsely,','asked Terry Horsley, then stopped.'),
+        ('Only Horsley answered.','Only Huxley answered.'),
+        ('The word hoarsely is printed here.','The word Horsley is printed here.'),
+    ):
+        assert notation_observation(source,raw)==raw
+
+
 def test_qa_holds_a_lost_measurement_instruction_at_matching_date_and_fraction():
     exact='The hearing is scheduled for April third. Add one quarter cup of water.'
     assert 'measurement_instruction' in critical(exact,'The hearing is scheduled for April 3rd and one quarter cup of water.')

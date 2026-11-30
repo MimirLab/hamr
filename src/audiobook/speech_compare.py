@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v70'
+POLICY='bounded-english-composed-scale-typed-v71'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -30,6 +30,11 @@ BOUNDARY_COMPOUNDS=(('any','one'),('every','one'),('first','rate'),('two','score
 COMPOUND_FORMS=re.compile(r"(?<![\w'’\-‐‑])(?:"+'|'.join(
     rf'(?P<{first}{last}>{first}(?:[^\S\r\n]+|[-‐‑])?{last})' for first,last in BOUNDARY_COMPOUNDS
 )+r")(?![\w'’\-‐‑])",re.I)
+# Cambridge /ˈhɔːrs.li/ and CMUdict HH AO1 R S L IY0 describe the same
+# speech. A recognizer may choose the surname after a speaker name.
+HOARSE_REPORT=re.compile(r"\b(?:said|asked|answered|spoke|replied|added|continued)"
+                        r"(?:[ \t,]+[\w'’\-]+){0,3}[ \t,]+(?P<adverb>hoarsely)(?![\w'’\-])",re.I)
+HORSLEY=re.compile(r"(?<![\w'’\-])horsley(?![\w'’\-])",re.I)
 SPECIAL_NEGATIVES={"can't":'can',"won't":'will',"shan't":'shall'}
 HAVE_CONTRACTIONS = {word+"'ve":(word,'have') for word in
                      ('i','you','we','they','could','should','would','might','must')}
@@ -164,6 +169,15 @@ def compound_observation(expected,observed):
         return next(iter(forms)) if len(forms)==1 and match[0].casefold() not in forms else match[0]
 
     return COMPOUND_FORMS.sub(match_form,observed)
+
+
+def reporting_adverb_observation(expected,observed):
+    sites = {word_context(expected,*match.span('adverb')) for match in HOARSE_REPORT.finditer(expected)}
+    if not sites or not HORSLEY.search(observed):
+        return observed
+    candidate = HORSLEY.sub(lambda match:'hoarsely' if word_context(observed,*match.span()) in sites
+                            else match[0],observed)
+    return candidate if candidate!=observed and comparison_tokens(candidate)==comparison_tokens(expected) else observed
 
 
 def contextual_years(expected,observed):
@@ -477,6 +491,7 @@ def notation_observation(expected, observed, *, name_roles=None):
     observed=revision_id_observation(expected,observed)
     observed=reference_range_observation(expected,observed)
     observed=contextual_clock_observation(expected,observed)
+    observed=reporting_adverb_observation(expected,observed)
     families = {match[1]+match[2].lower() for match in SHA_LABEL.finditer(expected)}
     if families:
         spellings = {'one':'1','two':'2','three':'3'}
