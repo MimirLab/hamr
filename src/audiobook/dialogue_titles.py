@@ -1,9 +1,10 @@
 """Follow printed titles without treating an office as a book-wide name."""
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 import re
 
 from .core import digest
-from .dialogue_identity import NON_NAMES, address, source_at
+from .dialogue_identity import NON_NAMES, address, normalize_name, source_at
 
 
 TITLES = {
@@ -23,6 +24,8 @@ NAME_SEQUENCE = re.compile(r'\s+('+PERSON+r')')
 REPLACEMENT = re.compile(r'\b(?:another|new|former|next|acting|deputy)\s+([a-z]+)\b',re.I)
 JURISDICTION = re.compile(r'\s+(?:of|from|for)\s+',re.I)
 REPLY_VERBS = {'answered','replied','responded'}
+NAME_RELATION = re.compile(
+    r"\b(?:father|mother|son|daughter|brother|sister|wife|husband|junior|senior|namesake)\b",re.I)
 
 
 def styled(form):
@@ -81,6 +84,130 @@ def interaction(text, title_form, short_form, by_label):
                         and following-end<=100 and not text[end:following].strip()):
                     return True
     return False
+
+
+def title_contractions(scenes, reports, bindings, block_order, *, distinct=None):
+    """Link a full title and its shorter reports through narrated name changes."""
+    from .dialogue_context import continues_native_paragraph, protected_ownership
+
+    families = defaultdict(set)
+    pairs = {}
+    for (form,scope),role in bindings.items():
+        if scope is not None:
+            continue
+        families[form.split()[-1]].add(form)
+        style = styled(form)
+        if not style or style[0]=='mrs' or ' ' in style[1]:
+            continue
+        surname = style[1]
+        bare = bindings.get((surname,None))
+        if bare and bare!=role and not (distinct and distinct(bare,role)):
+            pairs[style] = (surname,form)
+    pairs = {style:forms for style,forms in pairs.items() if families[style[1]]==set(forms)}
+    if not pairs:
+        return {}
+    surnames = {surname for surname,_ in pairs.values()}
+
+    printed = defaultdict(set)
+    exchanges = []
+    supports = {}
+    for _,text,quotes,locations in scenes:
+        by_label = defaultdict(list)
+        for quote in quotes:
+            if report:=reports.get(quote['fragment']['id']):
+                by_label[report['actor'].casefold()].append(report)
+        exchanges.append((text,by_label))
+        offsets = [start for _,start,_ in locations]
+        quote_starts = [quote['start'] for quote in quotes]
+        visible = defaultdict(list)
+        for style,part in printed_styles(text,(),locations):
+            surname = style[1].split()[-1]
+            if surname not in surnames:
+                continue
+            printed[surname].add(style)
+            previous = bisect_right(quote_starts,part['offset'])-1
+            if previous<0 or quotes[previous]['end']<=part['offset']:
+                visible[style].append(part)
+        if not visible:
+            continue
+
+        def literal(start,end):
+            part = source_at(locations,offsets,start,end)
+            block = locations[bisect_right(offsets,start)-1][0]
+            if part and not protected_ownership(block,part):
+                return {**part,'sha256':digest(text[start:end].encode())}
+            return None
+
+        def narrated_bare(part, pattern):
+            start = part['offset']
+            stop = start+part['end']-part['start']
+            index = bisect_right(offsets,start)-1
+            last = index
+            while (last+1<len(locations) and continues_native_paragraph(locations[last][0],locations[last+1][0])
+                   and block_order[locations[last][0].id]+1==block_order[locations[last+1][0].id]):
+                last += 1
+            next_quote = bisect_left(quote_starts,stop)
+            end = min(locations[last][2],quote_starts[next_quote] if next_quote<len(quotes) else len(text))
+            for hit in pattern.finditer(text,stop,end):
+                # A period in “Mr.” can look like the end of a sentence.
+                if (not hit['bare'][0].isupper()
+                        or re.search(r'(?i)\b(?:mr|mrs|ms|dr|sgt|capt|prof|col)\.\s*$',text[stop:hit.start('bare')])):
+                    continue
+                if name:=literal(*hit.span('bare')):
+                    return (hit.end('bare'),last,name)
+            return None
+
+        for style,pair in pairs.items():
+            surname,titled = pair
+            if not (by_label[surname] and by_label[titled] and visible[style]):
+                continue
+            pattern = re.compile(rf'(?:[.!?]\s+|[,;]\s+(?:and|but|while)\s+)'
+                                 rf'(?P<bare>(?i:{re.escape(surname)}))(?=[\s,]+[a-z])')
+            for long_style,long_parts in visible.items():
+                title, expanded = long_style
+                if title!=style[0] or not expanded.endswith(' '+surname):
+                    continue
+                for lead in long_parts:
+                    if not (first:=narrated_bare(lead,pattern)):
+                        continue
+                    for repeat in visible[style]:
+                        start = repeat['offset']
+                        index = bisect_right(offsets,start)-1
+                        if (start<first[0] or index not in (first[1],first[1]+1)
+                                or block_order[locations[index][0].id]-block_order[locations[first[1]][0].id]>1
+                                or bisect_left(quote_starts,first[0])!=bisect_left(quote_starts,start)):
+                            continue
+                        if not (second:=narrated_bare(repeat,pattern)):
+                            continue
+                        following = bisect_left(quote_starts,second[0])
+                        if following==len(quotes):
+                            continue
+                        call = quotes[following]
+                        call_index = bisect_right(offsets,call['start'])-1
+                        named = address(text[call['start']+1:call['end']-1])
+                        if (call_index not in (second[1],second[1]+1)
+                                or block_order[locations[call_index][0].id]-block_order[locations[second[1]][0].id]>1
+                                or not named or normalize_name(named[0])!=surname
+                                or NAME_RELATION.search(text,lead['offset'],call['end'])):
+                            continue
+                        call_start = call['start']+1+named[1]
+                        full_end = lead['offset']+lead['end']-lead['start']
+                        short_end = start+repeat['end']-repeat['start']
+                        evidence = [literal(lead['offset'],full_end),first[2],literal(start,short_end),
+                                    second[2],literal(call_start,call_start+len(named[0]))]
+                        if all(evidence):
+                            surface = ' '.join(text[lead['offset']:full_end].split())
+                            supports.setdefault(pair,(style,long_style,surface,evidence))
+    result = {}
+    for pair,(style,long_style,surface,evidence) in supports.items():
+        surname,titled = pair
+        if printed[surname]!={style,long_style}:
+            continue
+        if any(interaction(text,a,b,by_label) for text,by_label in exchanges
+               for a,b in ((titled,surname),(surface.casefold(),surname),(surface.casefold(),titled))):
+            continue
+        result[pair] = (surface,evidence)
+    return result
 
 
 def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, origin_roles=frozenset()):

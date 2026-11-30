@@ -1131,11 +1131,17 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for pair,proof in addressed_first_names(scenes,identity_reports,bindings,block_order).items():
             if witnessed_forms.isdisjoint(pair):
                 source_aliases[pair] = proof
+    contractions = {}
+    if identity_revision>=87:
+        from .dialogue_titles import title_contractions
+
+        contractions = title_contractions(scenes,identity_reports,bindings,block_order,distinct=distinct)
     if identity is not None:
         from .character_review import name_questions, resolve, viewpoint_questions
 
         identity_questions = name_questions(names,reports,scenes,bindings,initial_roles,distinct=distinct)
-        identity_questions = [row for row in identity_questions if tuple(row['names']) not in source_aliases]
+        identity_questions = [row for row in identity_questions if tuple(row['names']) not in source_aliases
+                              and tuple(row['names']) not in contractions]
         identity_questions.extend(viewpoint_questions(scenes,reports,viewpoint_evidence,names))
         approved.extend(resolve(identity_questions,identity,bindings,roles,initial_roles,viewpoint_evidence,
                                 distinct=distinct))
@@ -1352,6 +1358,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 preferred,alternate = (long,short) if basis=='addressed_full_name' else (short,long)
                 if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
                                      basis=basis,redirected=redirected,distinct=distinct):
+                    approved.append(link)
+        if contractions:
+            from .character_review import merge_alias
+
+            for (short,titled),(printed,evidence) in contractions.items():
+                if link:=merge_alias(bindings,roles,fixed,short,titled,evidence,
+                                     basis='narrated_title_contraction',redirected=redirected,distinct=distinct):
+                    role = link['role']
+                    if printed not in roles[role]['aliases']:
+                        roles[role]['aliases'].append(printed)
+                    bindings[normalize_name(printed),None] = role
+                    link['forms'].append(printed)
                     approved.append(link)
         if identity_revision>=72:
             from .character_review import merge_alias, narrated_name_signs
