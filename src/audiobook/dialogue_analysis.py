@@ -17,6 +17,8 @@ CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
 NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*[,.!?;:—–]|[ \t]*$)')
 VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintly)\s*[,.;:!?…—–]*\s*$')
 REPORTING_ADVERB = re.compile(r'\s+(?:[a-z]+ly|right now|now)(?:\s+(?:[a-z]+ly|now))*$')
+REPORTING_MANNER_PHRASE = re.compile(
+    r'\s+(?:in\s+an?\s+(?:[a-z-]+\s+){1,3}(?:manner|tone|voice)|with\s+(?:enthusiasm|sobriety|decision))$')
 REPORTING_SUBJECT_HEADS = frozenset((
     'chief','commissioner','creature','editor','electrician','footman','groom','inspector',
     'leader','listener','member','minister','secretary',
@@ -259,9 +261,15 @@ def reporting_subject(actor, inverted):
 
 
 def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, fixed, source_sha,
-                             *, household_roles=False, known_forms=False):
+                             *, household_roles=False, known_forms=False, manner_phrases=False):
     """Correct the name of an owned role without changing who owns a quotation."""
     from .dialogue_identity import bind_names
+
+    def subject_end(text, established):
+        end = nominal_report_end(text,household_roles=household_roles,established=established)
+        if manner_phrases and (phrase:=REPORTING_MANNER_PHRASE.search(text[:end])):
+            return phrase.start()
+        return end
 
     replacements = {}
     names_by_scene = {}
@@ -273,7 +281,7 @@ def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, f
         if role in fixed or scene is None:
             continue
         established = names_by_scene.get(scene,())
-        end = nominal_report_end(label,household_roles=household_roles,established=established)
+        end = subject_end(label,established)
         if end==len(label):
             continue
         name = label[:end]
@@ -295,7 +303,7 @@ def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, f
             if part:=fragment.get('mention'):
                 block,start,end = part['block'],part['start'],part['end']
                 raw = blocks[block].source[start:end]
-                limit = nominal_report_end(raw,household_roles=household_roles,established=established)
+                limit = subject_end(raw,established)
                 if ' '.join(raw[:limit].split()).casefold()==name.casefold():
                     shortened[block,start,end] = start+limit
                     fragment['mention'] = {**part,'end':start+limit}
@@ -1743,7 +1751,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity_revision>=15:
         separate_reporting_manner(turns,roles,spans,mentions,bindings,blocks,
                                   set(initial_roles)|replaced_roles,document.source_sha256,
-                                  household_roles=identity_revision>=49,known_forms=identity_revision>=51)
+                                  household_roles=identity_revision>=49,known_forms=identity_revision>=51,
+                                  manner_phrases=identity_revision>=90)
     if identity_revision>=75:
         from .dialogue_exchange import bodily_replies, echoed_neuter_exchanges
 
