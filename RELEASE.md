@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev96
+# hamr 0.4.9.dev97
+
+- Hamr keeps an intentionally unspecified year in a printed date. For example, it reads “August 190‒” in a dated passage as “August nineteen-oh-something” and preserves the original date in the companion.
+
+## hamr 0.4.9.dev96
 
 - Speech checking can automatically replace a take when two independent checkers hear the same extra words after the complete planned passage. Hamr retains the original recording and the exact observations, and checks the new take before export.
 

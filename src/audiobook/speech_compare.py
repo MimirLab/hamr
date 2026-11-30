@@ -8,17 +8,23 @@ from calendar import monthrange
 from difflib import SequenceMatcher
 import re,unicodedata
 from .abbreviations import EMAIL_HEAD, TITLES
-from .context_forms import MONTHS, duration_pair, money_words
+from .context_forms import CALENDAR_DAY, MONTH_PATTERN, MONTHS, duration_pair, masked_year_words, money_words
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v68'
+POLICY='bounded-english-composed-scale-typed-v69'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
+MASKED_YEAR_DECADES={'oh':0,'ten':1,**{word:value//10 for word,value in TENS_VALUES.items()}}
+MASKED_YEAR_WORDS=re.compile(r'\b[a-z]+(?:-[a-z]+)+-something\b',re.I)
+MASKED_YEAR_MONTH=re.compile(rf'\b({MONTH_PATTERN})(?:[ \t]+{CALENDAR_DAY})?[, \t]*\Z',re.I)
+MASKED_YEAR_TRANSCRIPT=re.compile(
+    r'(?<![\w.])(?:(?P<prefix>[1-9][0-9]{2})|(?P<century>[1-9][0-9])[ \t.,…-]+'
+    rf'(?P<decade>{"|".join(MASKED_YEAR_DECADES)}))[ \t.,…-]+something\b',re.I)
 PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',re.I)
 SPECIAL_NEGATIVES={"can't":'can',"won't":'will',"shan't":'shall'}
 HAVE_CONTRACTIONS = {word+"'ve":(word,'have') for word in
@@ -162,6 +168,24 @@ def contextual_years(expected,observed):
         return year if context in written.get(year,()) else match[0]
 
     return SPOKEN_YEAR.sub(year,observed)
+
+
+def contextual_masked_years(expected,observed):
+    def site(text,match):
+        month=MASKED_YEAR_MONTH.search(text[max(0,match.start()-72):match.start()])
+        return (month[1].lower(),word_context(text,*match.span())[1]) if month else None
+
+    intended={(key,match[0].lower()) for match in MASKED_YEAR_WORDS.finditer(expected)
+              if (key:=site(expected,match)) is not None}
+    if not intended:
+        return observed
+
+    def match_prefix(match):
+        prefix=match['prefix'] or f'{match["century"]}{MASKED_YEAR_DECADES[match["decade"].lower()]}'
+        words=masked_year_words(prefix)
+        return words if (site(observed,match),words) in intended else match[0]
+
+    return MASKED_YEAR_TRANSCRIPT.sub(match_prefix,observed)
 
 
 def domain_notation(expected,observed):
@@ -419,6 +443,7 @@ def contextual_clock_observation(expected, observed):
 def notation_observation(expected, observed, *, name_roles=None):
     """Resolve ASR formatting that represents the chosen spoken reading."""
     observed=spoken_currency_observation(expected,observed)
+    observed=contextual_masked_years(expected,observed)
     observed=contextual_years(expected,observed)
     observed=domain_notation(expected,observed)
     observed=email_notation(expected,observed)

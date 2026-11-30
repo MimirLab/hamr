@@ -7,7 +7,7 @@ from audiobook.core import Error
 from audiobook.importers import markdown
 from audiobook.pipeline import critical
 from audiobook.planner import plan
-from audiobook.speech_compare import comparison_tokens
+from audiobook.speech_compare import comparison_tokens, notation_observation
 
 
 def events(result):
@@ -474,6 +474,34 @@ def test_dates_use_a_whole_named_date_or_a_source_bound_chronology():
     assert any(f.get('heading',{}).get('title')=='Milestones' for f in events(result)[-1]['evidence'])
     assert not reading('## Timeline\n\n6/1/69 – Readiness test')['issues']
     assert selected(events(reading('## Timeline\n\n6/1/69 – Readiness test'))[0])['fields']['month'] is None
+
+
+def test_named_calendar_dates_keep_the_printed_unknown_year_digit():
+    source='On the fourteenth day of August 190‒ a tiny paragraph appeared.'
+    result=reading(source)
+    event,=events(result)
+    assert event['source']=='fourteenth day of August 190‒'
+    assert selected(event)['fields']=={'month':'8','day':'14','year':None,'year_prefix':'190'}
+    assert speech(result)==source.replace('190‒','nineteen-oh-something')
+    assert speech(plan(markdown(source.encode()),rule_revision='faithful-147'))==source
+    assert speech(reading('August 14, 198‒ was hot.'))=='August fourteenth, nineteen-eighty-something was hot.'
+    assert speech(reading('The twenty-first of August 191‒ was hot.'))=='The twenty-first of August nineteen-ten-something was hot.'
+    for text in ('Sheet 190‒ was torn.', 'On 14 August 190‒195 years were counted.',
+                 'On 31 April 190‒ it rained.', 'On 14st August 190‒ it rained.',
+                 'The file reads `14 August 190‒`.', 'On August 14, 190—he stopped.'):
+        assert 'something' not in speech(reading(text))
+
+
+def test_qa_accepts_masked_year_notation_only_when_the_date_reading_matches():
+    expected='On the fourteenth day of August nineteen-oh-something a tiny paragraph appeared.'
+    for prefix in ('190 something', '19...oh, something', 'nineteen oh something'):
+        heard=f'On the 14th day of August {prefix}, a tiny paragraph appeared.'
+        assert comparison_tokens(notation_observation(expected,heard))==comparison_tokens(expected)
+    for text in ('14th day of August 1900', '14th day of August 1900 something',
+                 '14th day of August 191 something', '14th day of August nineteen oh',
+                 '15th day of August 190 something', '14th day of July 190 something'):
+        heard=f'On the {text}, a tiny paragraph appeared.'
+        assert comparison_tokens(notation_observation(expected,heard))!=comparison_tokens(expected)
 
 
 def test_qa_holds_a_lost_measurement_instruction_at_matching_date_and_fraction():
