@@ -41,6 +41,70 @@ def test_same_source_turn_can_cross_its_tag_and_keeps_other_takes_independent(tm
     assert not continued_dialogue.selection(job,{**second,'seed':43})
 
 
+@pytest.mark.parametrize('format',['txt','pdf'])
+def test_fronted_clause_brings_only_its_completed_thought_into_the_joint_take(tmp_path,format):
+    source = tmp_path/f'lantern.{format}'
+    left,tag = '“Before you go,”','said Mira,'
+    right,tail = '“I want to show you the letter.','Keep it in your pocket.”'
+    text = ' '.join((left,tag,right,tail))
+    if format=='pdf':
+        from reportlab.pdfgen import canvas
+
+        pdf = canvas.Canvas(str(source))
+        pdf.setFont('Times-Roman',12)
+        pdf.drawString(60,740,text)
+        pdf.save()
+    else:
+        source.write_text(text,encoding='utf-8')
+    document = inspect(source)
+    prior = plan(document,{'full_cast':{}},rule_revision='faithful-162')
+    reading = plan(document,{'full_cast':{}})
+    assert prior['utterances'][-1]['text']==f'{right} {tail}'
+    assert [unit['text'] for unit in reading['utterances']]==[left,tag,right,tail]
+    assert reading['full_cast']==prior['full_cast']
+    first,second,option = next(continued_dialogue.source_turns(reading))
+    narrator = reading['utterances'][1]
+    assert option['parts']==['Before you go,','I want to show you the letter.']
+    assert option['reporter']==narrator['id'] and narrator['cast']['speaker']=='narrator'
+    assert first['cast']['speaker']==second['cast']['speaker']==reading['utterances'][-1]['cast']['speaker']
+    assert not list(continued_dialogue.source_turns(reading,5))
+    assert not list(continued_dialogue.source_turns(prior))
+    for unit in reading['utterances']:
+        part, = unit['cast']['reading_parts']
+        line = next(row['spoken'] for row in reading['decisions'] if row['block']==part['block'])
+        assert line[part['start']:part['end']]==unit['text']
+
+    from audiobook import cast_dossier
+
+    actor = second['cast']['speaker']
+    example = cast_dossier.occurrence(prior['utterances'][-1],{block.id:block for block in document.blocks})
+    reading['full_cast']['dossiers'][actor]['examples']=[example]
+    job = {'id':'0'*16,'revision':1,'plan':reading,'document':document.json()}
+    dossier, = cast_dossier.inspect(job,'Mira',lambda uid:uid)['roles']
+    audition, = dossier['examples']
+    assert audition['spoken']==f'{right} {tail}'
+    assert audition['preview']==second['id'] and audition['preview_spoken']==right
+
+
+@pytest.mark.parametrize(('text','other'), [
+    ('“I’ll say this much,” said Mira, “I know the road. She went to the gate.”',None),
+    ('“If I could have gone,” rejoined Rose, “I could have ”\n\n'
+     '“Have caught it?” said Harry.', 'Harry'),
+    ('“If he is not,” said Mr. Grimwig, “I’ll ” and down went the stick.\n\n'
+     '“I’ll answer for his truth,” said Mr. Brownlow.', 'Brownlow'),
+])
+def test_capitalized_resume_does_not_join_new_statements_or_speaker_takeovers(tmp_path,text,other):
+    source = tmp_path/'scene.txt'
+    source.write_text(text,encoding='utf-8')
+    document = inspect(source)
+    reading = plan(document,{'full_cast':{}})
+    prior = plan(document,{'full_cast':{}},rule_revision='faithful-162')
+    assert reading['utterances']==prior['utterances']
+    assert not list(continued_dialogue.source_turns(reading))
+    if other:
+        assert other in reading['utterances'][-2]['cast']['label']
+
+
 def test_repeated_pronouns_keep_an_entire_sentence_with_its_named_actor(tmp_path,monkeypatch):
     from audiobook import full_cast, quote_timing
 

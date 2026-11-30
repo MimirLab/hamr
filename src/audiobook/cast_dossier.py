@@ -344,10 +344,17 @@ def inspect(job, name, preview):
                   for part in fragment['parts']}
         dossiers = build(blocks,units,scenes,cast.get('quotation_fragments',[]))
     current = {(u['cast']['occurrence'],u['cast']['speaker'],u['text']):u['id'] for u in units}
+    first_sentences = {(parent,u['cast']['speaker']):u for u in units
+                       if (parent:=u['cast'].get('unpartitioned_occurrence'))}
 
     def current_example(example):
         identity = example['occurrence'],example['speaker'],example['spoken']
-        return {**example,**({'preview':preview(current[identity])} if identity in current else {})}
+        if identity in current:
+            return {**example,'preview':preview(current[identity])}
+        first = first_sentences.get(identity[:2])
+        if first and example['spoken'].startswith(first['text']+' '):
+            return {**example,'preview':preview(first['id']),'preview_spoken':first['text']}
+        return example
 
     result = []
     for identifier in selected:

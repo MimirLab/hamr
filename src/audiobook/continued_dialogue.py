@@ -1,4 +1,5 @@
 """Render one attributed thought and keep its original listening order."""
+import re
 import subprocess
 from collections import Counter
 from itertools import pairwise
@@ -7,24 +8,27 @@ import numpy as np
 
 from . import full_cast, quote_timing, speech_text
 from .backend import validate_pcm, validate_request
+from .boundaries import sentence_spans
 from .core import Error, RATE, atomic, digest, fault, key, loadjson, writejson
 from .dialogue_actions import DASH_ASIDE
 from .pronunciation import words
+from .source_projection import SpanProjection
 
 
-REVISION = 5
+REVISION = 6
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 REJECTED_SIGNAL = {'invalid_pcm','take_duration','silent_take','clipped_take','take_pacing'}
+FRONTED_CLAUSE = re.compile(r'^(?:before|when|while|whenever|until|unless|if|once|after|as soon as|'
+                            r'although|even though|even if|provided that)\s+\w',re.IGNORECASE)
+FIRST_PERSON = re.compile(r"^[\"“]?I(?:\s|['’](?:m|d|ll|ve)\b)")
+SENTENCE_END = re.compile(r'''(?:[!?]|(?<!\.)\.)["”]?$''')
 
 
-def source_turns(plan, revision=REVISION):
-    """Find a single spelled-out continuation around its own reporting tag."""
-    units = plan['utterances']
+def source_links(units, turns, revision):
     line_orders = {row['id']:{block:index for index,block in enumerate(row['native_continuation_blocks'])}
-                   for row in plan.get('full_cast',{}).get('dialogue_turns',())
-                   if row.get('native_continuation_blocks')}
-    for first, tag, second in zip(units, units[1:], units[2:]):
+                   for row in turns if row.get('native_continuation_blocks')}
+    for index,(first, tag, second) in enumerate(zip(units, units[1:], units[2:]),2):
         candidates = first, tag, second
         if any(unit.get('performance') or unit.get('performance_candidate')
                or unit.get('performance_state') or unit.get('quote_timing')
@@ -58,21 +62,86 @@ def source_turns(plan, revision=REVISION):
                or revision>=4 and order[right['block']]-order[left['block']]>1
                for left,right in pairwise(source)):
             continue
+        yield index,first,tag,second,turn[0],source
+
+
+def following_sentence(first, tag, second):
+    """A complete first-person main clause following its fronted dependent clause."""
+    left = first['text'].strip('“”" ')
+    right = second['text']
+    if (not left.endswith(',') or not FRONTED_CLAUSE.match(left)
+            or not tag['text'].endswith(',') or not FIRST_PERSON.match(right)):
+        return None
+    head = next(sentence_spans(right),None)
+    if head and SENTENCE_END.search(head['text']):
+        return head
+    return None
+
+
+def partition_following_sentences(units, turns, readings):
+    """Keep the end of a supported thought separate from later actor sentences."""
+    replacements = {}
+    for index,first,tag,second,_,_ in source_links(units,turns,REVISION):
+        if any(unit.get('reactions_after') or unit.get('literal_repeat')
+               or unit.get('protected_counts') for unit in (first,tag,second)):
+            continue
+        head = following_sentence(first,tag,second)
+        tail = second['text'][head['end']:].lstrip() if head else ''
+        if not tail or not words(tail):
+            continue
+        cast = second['cast']
+        parts = cast['reading_parts']
+        text = second['text']
+        slices = [(part,readings[part['block']][part['start']:part['end']]) for part in parts]
+        joined = ' '.join(value for _,value in slices)
+        if ' '.join(joined.split())!=' '.join(text.split()):
+            continue
+        projection = SpanProjection(text,joined)
+        cut = projection.span(0,len(head['text']))
+        rest = projection.span(len(text)-len(tail),len(text))
+        if not cut or not rest or joined[cut[1]:rest[0]].strip():
+            continue
+        edges = [[],[]]
+        offset = 0
+        for part,value in slices:
+            for target,(start,end) in zip(edges,(cut,rest),strict=True):
+                a,b = max(start,offset),min(end,offset+len(value))
+                if a<b:
+                    target.append({**part,'start':part['start']+a-offset,'end':part['start']+b-offset})
+            offset += len(value)+1
+        if not all(edges):
+            continue
+        before,after = ({**second,'text':segment,'sources':list(dict.fromkeys(row['block'] for row in edge)),
+                         'cast':{**cast,'reading_parts':edge,'occurrence':key([cast['occurrence'],edge])[:24]}}
+                        for segment,edge in zip((head['text'],tail),edges,strict=True))
+        before['cast']['unpartitioned_occurrence'] = cast['occurrence']
+        before['pause_samples'] = RATE*180//1000
+        replacements[index] = before,after
+    return [unit for index,value in enumerate(units) for unit in replacements.get(index,(value,))]
+
+
+def source_turns(plan, revision=REVISION):
+    """Find a single spelled-out continuation around its own reporting tag."""
+    turns = plan.get('full_cast',{}).get('dialogue_turns',())
+    for _,first,tag,second,turn,source in source_links(plan['utterances'],turns,revision):
         left,right = (unit['text'].strip().strip('“”"').strip() for unit in (first,second))
         dash = revision>=5 and DASH_ASIDE.fullmatch(tag['text'])
-        if (not (left.endswith(',') or dash) or not right[:1].islower()
+        upper = revision>=6 and not right[:1].islower() and following_sentence(first,tag,second)
+        if upper and (upper['end']!=len(second['text']) or any(
+                unit.get('reactions_after') or unit.get('literal_repeat') for unit in (first,tag,second))):
+            upper = None
+        if (not (left.endswith(',') or dash) or not (right[:1].islower() or upper)
                 or any(mark in left+right for mark in '“”"')
                 or not words(left) or not words(right)):
             continue
         if dash and not left.endswith((',', '—', '--')):
             left += '—'
-        yield first,second,{'turn':turn[0],'reporter':tag['id'],
-                            'source':source,'parts':[left,right]}
+        yield first,second,{'turn':turn,'reporter':tag['id'],'source':source,'parts':[left,right]}
 
 
 def bind(store, job):
     revision = job.get('continued_dialogue_contract')
-    if revision not in (1,2,3,4,REVISION) or 'full_cast' not in job['plan']:
+    if revision not in (1,2,3,4,5,REVISION) or 'full_cast' not in job['plan']:
         return
     possible = list(source_turns(job['plan'],revision))
     if not possible:
@@ -102,9 +171,11 @@ def bind(store, job):
             if error.code!='speech_input_limit':
                 raise
             continue
-        binding = key([revision,turn,reference,job['backend'],recipe])
+        # The request and checkpoints are identical for already supported cases.
+        contract = min(revision,5) if all(part[:1].islower() for part in turn['parts'][1:]) else revision
+        binding = key([contract,turn,reference,job['backend'],recipe])
         for index,unit in enumerate(members):
-            units[unit['id']] = {**turn,'binding':binding,'side':index,'revision':revision}
+            units[unit['id']] = {**turn,'binding':binding,'side':index,'revision':contract}
     job['continued_dialogue'] = {'observers':recipe,'units':units}
 
 
