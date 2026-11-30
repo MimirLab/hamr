@@ -817,6 +817,11 @@ def dispatch(argv=None):
                                 print(f'  Proposed actor direction\n  {direction}')
                             else:
                                 print(f'  Actor direction · {proposal["status"].replace("_"," ")}')
+                        if analysis:=role.get('actor_analysis'):
+                            reason = ('the local model ran out of context'
+                                      if analysis['status']=='context_limit'
+                                      else 'the local model returned an invalid voice design')
+                            print(f'  Local voice analysis · {reason}.')
                         if request:=role.get('reference_request'):
                             if request['status']=='recorded':
                                 print(f'  Recorded Breeze instruction\n  {request["instruction"]}')

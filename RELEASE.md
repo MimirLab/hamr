@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev106
+# hamr 0.4.9.dev107
+
+- When local voice analysis exhausts its context or returns an unusable design, Full Cast uses the available source-based voice. The character keeps their lines, and the dossier records why the alternate design was used.
+
+## hamr 0.4.9.dev106
 
 - Full Cast keeps one voice and dossier when the narration and dialogue establish that a full titled name, its shorter titled form, and its surname refer to the same person. The book retains the printed name at each occurrence. Distinct family members and separately pinned actors keep their own voices.
 
