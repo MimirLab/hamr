@@ -5,8 +5,9 @@ import json
 import os
 import re
 
-from .cast_attribution import (ADDRESSEE_GUIDANCE, ATTRIBUTION_GUIDANCE, CONTRAST_GUIDANCE,
-                               contrasted_viewpoint, family_report, identify, speaker_context)
+from .cast_attribution import (ADDRESSEE_GUIDANCE, AMBIGUOUS_ADDRESSEE_GUIDANCE, ATTRIBUTION_GUIDANCE,
+                               CONTRAST_GUIDANCE, contrasted_viewpoint, family_report, identify,
+                               reported_addressees, speaker_context)
 from .core import Error, digest, fault, key, loadjson, writejson
 from .dialogue_analysis import source_turn_id, visible_source
 
@@ -366,22 +367,26 @@ class Passages:
         first,last = fragment['parts'][0],fragment['parts'][-1]
         return self.starts[first['block']]+first['start'],self.starts[last['block']]+last['end']
 
-    def addressee(self, target):
+    def addressees(self, target):
         from .dialogue_context import addressed_role, named_roles
 
         if (self.analysis.discovery['identity_revision']<39 or len(target['parts'])!=1
                 or any(target.get(kind) for kind in ('spoken_form','narrative_use','mixed_delimiters'))):
-            return None
+            return set()
         scene = target['scene']
         if scene not in self.names_by_scene:
             self.names_by_scene[scene] = named_roles(self.analysis.roles,scene)
+        names = self.names_by_scene[scene]
+        if self.analysis.discovery['identity_revision']>=81 and (listeners:=reported_addressees(self,target,names)):
+            return listeners
         start,end = self.range(target)
         line = self.text[start+1:end-1]
         # A short answer such as “Pip, sir.” can be the speaker's own name.
         if re.fullmatch(r"[^,]+,\s*(?:sir|madam|miss|ma['’]am)[.!?…]?\s*",line,re.I):
-            return None
-        return addressed_role(line,self.names_by_scene[scene],greeting=True,
-                              leading_greeting=self.analysis.discovery['identity_revision']>=46)
+            return set()
+        listener = addressed_role(line,names,greeting=True,
+                                  leading_greeting=self.analysis.discovery['identity_revision']>=46)
+        return {listener} if listener else set()
 
     def request(self,batch,padding,context,*,bounds=None):
         ranges = [self.range(target) for target in batch]
@@ -433,14 +438,20 @@ class Passages:
         if contrasts:={slot:slots[row['viewpoint_contrast']['speaker']] for slot,row in requested.items()
                        if 'viewpoint_contrast' in row}:
             payload['third_person_speech'] = contrasts
-        if listeners:={slot:slots[listener] for slot,row in requested.items()
-                       if (listener:=self.addressee(row)) in slots}:
+        addresses = {slot:self.addressees(row) for slot,row in requested.items()}
+        if listeners:={slot:slots[listener] for slot,owners in addresses.items() if len(owners)==1
+                       and (listener:=next(iter(owners))) in slots}:
             payload['addressed_person'] = listeners
+        if ambiguous:={slot:sorted(slots[role] for role in owners if role in slots)
+                       for slot,owners in addresses.items() if len(owners)>1 and owners.intersection(slots)}:
+            payload['possible_addressees'] = ambiguous
         guidance = ATTRIBUTION_GUIDANCE if self.analysis.discovery['identity_revision']>=9 else ''
         if contrasts:
             guidance += CONTRAST_GUIDANCE
         if listeners:
             guidance += ADDRESSEE_GUIDANCE
+        if ambiguous:
+            guidance += AMBIGUOUS_ADDRESSEE_GUIDANCE
         messages = [{'role':'system','content':SYSTEM+guidance+speaker_context(viewpoint,performed)},
                     {'role':'user','content':json.dumps(payload,ensure_ascii=False)}]
         limits = {slot:{'type':'string','enum':['unknown',*(slots[role] for role in row['roles']),
