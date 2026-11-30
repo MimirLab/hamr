@@ -1,7 +1,7 @@
 """Render one attributed thought and keep its original listening order."""
 import re
 import subprocess
-from collections import Counter
+from collections import Counter, defaultdict
 from itertools import accumulate, pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,7 +17,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 11
+REVISION = 12
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -57,7 +57,7 @@ def direct_spoken_turn(unit, turns, quotes):
     return turn if parts and parts==quote.get('parts') else None
 
 
-def complete_quote_text(text):
+def complete_quote_text(text, *, nested=False):
     """Use the source parser's paired delimiters and lexical apostrophes."""
     from .dialogue_analysis import DELIMITERS, quotations
 
@@ -65,9 +65,10 @@ def complete_quote_text(text):
     if len(text)<3 or DELIMITERS.get(text[0])!=text[-1]:
         return ''
     scan = quotations(text)
-    if scan.unresolved or len(scan.quotations)!=1:
+    quotes = [quote for quote in scan.quotations if not nested or not quote.depth]
+    if scan.unresolved or len(quotes)!=1:
         return ''
-    quote, = scan.quotations
+    quote, = quotes
     if quote.mixed_delimiters or quote.start!=0 or quote.end!=len(text):
         return ''
     return text[1:-1].strip()
@@ -187,52 +188,161 @@ def following_sentence(first, tag, second):
     return None
 
 
-def partition_following_sentences(units, turns, readings):
-    """Keep the end of a supported thought separate from later actor sentences."""
-    replacements = {}
+def narrator_quotation(unit):
+    """Locate the spoken text within an owned quote or its projected fragment."""
+    text = unit['text']
+    first = len(text)-len(text.lstrip())
+    last = len(text.rstrip())
+    if first==last:
+        return None
+    opening = text[first]
+    paired = complete_quote_text(text,nested=True)
+    projected_head = unit['cast'].get('unpartitioned_occurrence')
+    projected_end = unit['cast'].get('projected_quote_end')
+    if paired:
+        first += 1
+        last -= 1
+    elif opening in "‘'«‹":
+        if not projected_head:
+            return None
+        first += 1
+    elif opening in '“"':
+        # Source-owned fragments can span native PDF lines or an earlier
+        # verified sentence boundary, and so lack the closing mark here.
+        first += 1
+        if text[last-1] in '”"':
+            last -= 1
+    elif text[last-1] in '”"' or text[last-1]==projected_end:
+        last -= 1
+    inner = text[first:last]
+    if not inner.strip() or not (paired or projected_head or projected_end) and any(mark in inner for mark in '“”"'):
+        return None
+    start = first+len(inner)-len(inner.lstrip())
+    return start,first+len(inner.rstrip())
+
+
+def narrator_sentences(text, bounds):
+    """Keep a quoted sentence inside the actor's own surrounding sentence."""
+    from .dialogue_analysis import quotations
+
+    start,end = bounds
+    inner = text[start:end]
+    spans = list(sentence_spans(inner))
+    if len(spans)<=1:
+        yield from spans
+        return
+    nested = [(q.start-start,q.end-start) for q in quotations(text).quotations if start<=q.start<q.end<=end]
+    first = 0
+    for row in spans:
+        last = row['end']
+        printed_end = len(inner[:last].rstrip())
+        if any(a<last<b or printed_end==b and inner[last:last+1].islower() for a,b in nested):
+            continue
+        yield {'start':first,'end':last,'text':inner[first:last].strip()}
+        first = last
+
+
+def narrator_thought(first, tag, second):
+    """Read the continuing clause and locate the exact end in the original quote."""
+    left_range,right_range = (narrator_quotation(unit) for unit in (first,second))
+    if not left_range or not right_range:
+        return None
+    left = first['text'][slice(*left_range)]
+    right = second['text'][slice(*right_range)]
+    dash = DASH_ASIDE.fullmatch(tag['text'])
+    if not (left.endswith(',') or dash) or not words(left) or not words(right):
+        return None
+    *_,tail = narrator_sentences(first['text'],left_range)
+    left = tail['text']
+    upper = not right[:1].islower()
+    if upper and not (left.endswith(',') and FRONTED_CLAUSE.match(left)
+                      and tag['text'].endswith(',') and FIRST_PERSON.match(right)):
+        return None
+    head = next(narrator_sentences(second['text'],right_range),None)
+    if not head or upper and not SENTENCE_END.search(head['text']):
+        return None
+    if dash and not left.endswith((',', '—', '--')):
+        left += '—'
+    start = left_range[0]+tail['start'] if tail['start'] else 0
+    end = right_range[0]+head['end'] if head['end']<len(right) else len(second['text'])
+    return [left,head['text']],start,end
+
+
+def partition_following_sentences(units, turns, readings, *, whole_thought=False):
+    """Keep the owned thought and neighboring sentences in separate source ranges."""
+    boundaries = defaultdict(set)
     for index,first,tag,second,_,_ in source_links(units,turns,REVISION):
         if any(unit.get('reactions_after') or unit.get('literal_repeat')
                or unit.get('protected_counts') for unit in (first,tag,second)):
             continue
-        head = following_sentence(first,tag,second)
-        tail = second['text'][head['end']:].lstrip() if head else ''
-        if not tail or not words(tail):
-            continue
-        cast = second['cast']
-        parts = cast['reading_parts']
-        text = second['text']
-        slices = [(part,readings[part['block']][part['start']:part['end']]) for part in parts]
-        joined = ' '.join(value for _,value in slices)
-        if ' '.join(joined.split())!=' '.join(text.split()):
-            continue
-        projection = SpanProjection(text,joined)
-        cut = projection.span(0,len(head['text']))
-        rest = projection.span(len(text)-len(tail),len(text))
-        if not cut or not rest or joined[cut[1]:rest[0]].strip():
-            continue
-        edges = [[],[]]
-        offset = 0
-        for part,value in slices:
-            for target,(start,end) in zip(edges,(cut,rest),strict=True):
-                a,b = max(start,offset),min(end,offset+len(value))
-                if a<b:
-                    target.append({**part,'start':part['start']+a-offset,'end':part['start']+b-offset})
-            offset += len(value)+1
-        if not all(edges):
-            continue
-        before,after = ({**second,'text':segment,'sources':list(dict.fromkeys(row['block'] for row in edge)),
-                         'cast':{**cast,'reading_parts':edge,'occurrence':key([cast['occurrence'],edge])[:24]}}
-                        for segment,edge in zip((head['text'],tail),edges,strict=True))
-        before['cast']['unpartitioned_occurrence'] = cast['occurrence']
-        before['pause_samples'] = RATE*180//1000
-        replacements[index] = before,after
-    return [unit for index,value in enumerate(units) for unit in replacements.get(index,(value,))]
+        if whole_thought:
+            if thought := narrator_thought(first,tag,second):
+                _,start,end = thought
+                if start:
+                    boundaries[index-2].add(start)
+                if end < len(second['text']):
+                    boundaries[index].add(end)
+        else:
+            head = following_sentence(first,tag,second)
+            if head and words(second['text'][head['end']:]):
+                boundaries[index].add(head['end'])
+    return [part for index,unit in enumerate(units) for part in (
+        partition_passage(unit,readings,sorted(boundaries[index]),whole_thought) if index in boundaries else (unit,))]
+
+
+def partition_passage(unit, readings, cuts, whole_thought):
+    text = unit['text']
+    cast = unit['cast']
+    slices = [(part,readings[part['block']][part['start']:part['end']]) for part in cast['reading_parts']]
+    joined = ' '.join(value for _,value in slices)
+    if joined.split()!=text.split():
+        return (unit,)
+    projection = SpanProjection(text,joined)
+    segments = []
+    offsets = []
+    for first,last in pairwise([0,*cuts,len(text)]):
+        segment = text[first:last]
+        start = first+len(segment)-len(segment.lstrip())
+        span = projection.span(start,first+len(segment.rstrip()))
+        if not span or not words(segment):
+            return (unit,)
+        segments.append(segment.strip())
+        offsets.append(span)
+    if any(joined[left[1]:right[0]].strip() for left,right in pairwise(offsets)):
+        return (unit,)
+    edges = [[] for _ in offsets]
+    offset = 0
+    for part,value in slices:
+        for target,(start,end) in zip(edges,offsets,strict=True):
+            a,b = max(start,offset),min(end,offset+len(value))
+            if a<b:
+                target.append({**part,'start':part['start']+a-offset,'end':part['start']+b-offset})
+        offset += len(value)+1
+    if not all(edges):
+        return (unit,)
+    sections = [{**unit,'text':segment,'sources':list(dict.fromkeys(row['block'] for row in edge)),
+                 'cast':{**cast,'reading_parts':edge,'occurrence':key([cast['occurrence'],edge])[:24]}}
+                for segment,edge in zip(segments,edges,strict=True)]
+    sections[0]['cast']['unpartitioned_occurrence'] = cast['occurrence']
+    if whole_thought and complete_quote_text(text,nested=True):
+        sections[-1]['cast']['projected_quote_end'] = text[-1]
+    for section in sections[:-1]:
+        section['pause_samples'] = RATE*180//1000
+    return sections
 
 
 def source_turns(plan, revision=REVISION):
     """Find source-owned continuations around narration or independently owned replies."""
     turns = plan.get('full_cast',{}).get('dialogue_turns',())
     for _,first,tag,second,turn,source in source_links(plan['utterances'],turns,revision):
+        if revision>=12:
+            if any(unit.get('reactions_after') or unit.get('literal_repeat') or unit.get('protected_counts')
+                   for unit in (first,tag,second)):
+                continue
+            thought = narrator_thought(first,tag,second)
+            if thought and thought[1:]==(0,len(second['text'])):
+                yield first,second,{'turn':turn,'reporter':tag['id'],'source':source,'parts':thought[0]}
+            continue
         left,right = (unit['text'].strip().strip('“”"').strip() for unit in (first,second))
         dash = revision>=5 and DASH_ASIDE.fullmatch(tag['text'])
         upper = revision>=6 and not right[:1].islower() and following_sentence(first,tag,second)
@@ -311,7 +421,9 @@ def bind(store, job):
                 raise
             continue
         # Revision 6 shared the earlier acoustic recipe on lowercase continuations.
-        contract = revision
+        # Revision 12 changes how source spans are selected. The saved
+        # waveform and cut-verification contract is the same as revision 11.
+        contract = min(revision,11)
         if revision==6 and all(part[:1].islower() for part in turn['parts'][1:]):
             contract = 5
         if 9<=revision<=10:

@@ -137,6 +137,81 @@ def test_fronted_clause_brings_only_its_completed_thought_into_the_joint_take(tm
     assert audition['preview']==second['id'] and audition['preview_spoken']==right
 
 
+@pytest.mark.parametrize(('opening','closing'), [('‘','’'),("'","'"),('« ',' »'),('‹','›'),('“','”')])
+def test_owned_narrator_interruption_joins_only_the_current_thought(tmp_path,opening,closing):
+    source = tmp_path/'duchess.txt'
+    lead = f'{opening}It’s a Cheshire cat,{closing}'
+    resume = f'{opening}and that’s why.'
+    later = f'Pig!{closing}'
+    printed = f'{lead} said the Duchess, {resume} {later}'
+    source.write_text(printed,encoding='utf-8')
+    document = inspect(source)
+    previous = plan(document,{'full_cast':{}},rule_revision='faithful-165')
+    current = plan(document,{'full_cast':{}})
+    units = current['utterances']
+    assert [unit['text'] for unit in units]==[lead,'said the Duchess,',resume,later]
+    assert [unit['cast']['label'] for unit in units]==['the Duchess','Narrator','the Duchess','the Duchess']
+    assert all(unit['delivery_boundary']=='sentence' for unit in units)
+    for name in ('roles','quotation_fragments','dialogue_turns'):
+        assert current['full_cast'][name]==previous['full_cast'][name]
+    first,second,thought = next(continued_dialogue.source_turns(current))
+    assert (first,second)==(units[0],units[2])
+    assert thought['parts']==['It’s a Cheshire cat,','and that’s why.']
+    assert thought['reporter']==units[1]['id']
+    assert all(unit['text']==printed[part['start']:part['end']]
+               for unit in units for part in unit['cast']['reading_parts'])
+    assert words(' '.join(unit['text'] for unit in units))==words(printed)
+    if opening=='“':
+        _,_,old = next(continued_dialogue.source_turns(previous,11))
+        assert old['parts'][1]=='and that’s why. Pig!'
+    else:
+        assert not list(continued_dialogue.source_turns(previous,11))
+
+
+def test_prior_sentences_keep_their_own_take_before_a_narrator_interruption(tmp_path):
+    source = tmp_path/'mira.txt'
+    source.write_text('‘Close the window. If the fog lifts,’ said Mira, '
+                      '‘I’ll go down first.’',encoding='utf-8')
+    reading = plan(inspect(source),{'full_cast':{}})
+    first,lead,report,pickup = reading['utterances']
+    assert first['text']=='‘Close the window.'
+    assert first['cast']['speaker']==lead['cast']['speaker']
+    left,right,thought = next(continued_dialogue.source_turns(reading))
+    assert (left,right)==(lead,pickup)
+    assert thought['parts']==['If the fog lifts,','I’ll go down first.']
+    assert thought['reporter']==report['id']
+
+
+@pytest.mark.parametrize(('printed','parts','later'), [
+    ("“‘Course he is,” said Mira, “and a decent fellow too. He says, ‘A different matter.’”",
+     ['‘Course he is,','and a decent fellow too.'],'He says, ‘A different matter.’”'),
+    ("“I heard a call,” said Mira, “when she called ‘Wait. I’ll go.’ before leaving. Close the door.”",
+     ['I heard a call,','when she called ‘Wait. I’ll go.’ before leaving.'],'Close the door.”'),
+])
+def test_lexical_apostrophes_and_nested_quotes_keep_their_owned_thought(tmp_path,printed,parts,later):
+    source = tmp_path/'voice.txt'
+    source.write_text(printed,encoding='utf-8')
+    reading = plan(inspect(source),{'full_cast':{}})
+    first,second,thought = next(continued_dialogue.source_turns(reading))
+    assert first['cast']['speaker']==second['cast']['speaker']
+    assert thought['parts']==parts
+    assert reading['utterances'][-1]['text']==later
+    assert ' '.join(u['text'] for u in reading['utterances'])==printed
+
+
+def test_spaced_guillemet_closes_an_extended_sentence_for_planning_and_speech():
+    from audiobook.backend import validate_request
+    from audiobook.continuous import passages
+    from audiobook.core import Error
+
+    sentence = '« '+' '.join(['carefully']*120)+'. »'
+    planned, = passages(sentence,separate_incomplete=True,whole_sentences=True,guillemets=True)
+    assert planned=={'text':sentence,'boundary':'sentence','over_budget':False}
+    validate_request(sentence)
+    with pytest.raises(Error,match='bounded one-pass'):
+        validate_request(sentence+' She left.')
+
+
 @pytest.mark.parametrize(('text','other'), [
     ('“I’ll say this much,” said Mira, “I know the road. She went to the gate.”',None),
     ('“If I could have gone,” rejoined Rose, “I could have ”\n\n'

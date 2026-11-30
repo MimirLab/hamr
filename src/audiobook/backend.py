@@ -297,7 +297,7 @@ def validate_request(text,voice=None,instruction=None):
     if len(text.encode('utf-8'))>1024:
         from .boundaries import sentence_spans
         from .continuous import fits_extended_sentence
-        if not fits_extended_sentence(text) or len(list(sentence_spans(text)))!=1:
+        if not fits_extended_sentence(text,guillemets=True) or len(list(sentence_spans(text,guillemets=True)))!=1:
             raise Error('speech_input_limit','Speech exceeds the bounded one-pass input guard.','Use a source-supported boundary and retain each complete sentence.')
     fields={'reference transcript':voice.get('transcript','') if voice else '', 'instruction':instruction or ''}
     for field,value in fields.items():

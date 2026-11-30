@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev133
+# hamr 0.4.9.dev134
+
+- Full Cast can continue a thought across a narrator’s reporting clause in single quotes and guillemets. When a quote also contains a neighboring sentence, Hamr keeps that sentence in its own take and maps every word back to the printed edition.
+
+## hamr 0.4.9.dev133
 
 - Full Cast can recover a quiet cut when a speech checker’s early token timestamp marks only part of a real pause. Hamr corroborates the word timing, stays inside the same quiet interval, and checks the words in every original slice.
 
