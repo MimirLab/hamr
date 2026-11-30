@@ -12,7 +12,7 @@ from .source_bundle import capture, copy_snapshot, original_name
 from .installation import command
 from .backend import Engine,validate_pcm,validate_request
 from .cast import resolve_voice
-from . import cast_mix,full_cast,mastering,mastering_continuity,performance,quote_timing
+from . import cast_mix,continued_dialogue,full_cast,mastering,mastering_continuity,performance,quote_timing
 
 
 def rename_new(src,dst):
@@ -65,6 +65,7 @@ def create(store,source,voice=None,policy=None,output=None,aliases=None,label=No
              'source_name':source.name,'publication_label':label,'voice':saved_voice,'backend':backend,
              'output_parent':str(Path(output or Path.home()/'Audiobooks').absolute()),
              'clips':{},'repairs':[],'error':None,'created':time.time(),'speech_contract':2,
+             'continued_dialogue_contract':continued_dialogue.REVISION,
              'audio_gate':True,'mastering':mastering_mode,'mastering_contract':3}
         expanded = selection.kind!='file' or selection.route not in ('epub','pdf','markdown','text') or selection.route_override
         if expanded or cast_analysis:
@@ -204,6 +205,7 @@ def bind_speech(store,job):
                                       fallbacks=job.get('performance_fallbacks',()),voices=job.get('cast_voices'))
     if performance_bound:
         apply_reaction_omissions(job)
+    continued_dialogue.bind(store,job)
     return performance_bound or cast_bound
 
 
@@ -217,6 +219,8 @@ def clip_key(u,j):
     if active:=performance.request_identity(u):identity['performance']=active
     if quote_timing.active(j,u):
         identity['quote_timing']=[u['quote_timing'],j['quote_timing_models']]
+    if continuation:=continued_dialogue.selection(j,u):
+        identity['continued_dialogue']=[continuation['binding'],continuation['side']]
     return key(identity)
 
 
@@ -590,7 +594,12 @@ def generate_takes(engine,j,todo,parallel):
 
 
 def generate_with_timing(store, job, selected, parallel, engine_session):
-    if not any(quote_timing.active(job,unit) for unit,_ in selected):
+    def mode(unit):
+        if continued_dialogue.selection(job,unit):
+            return 'continued'
+        return 'directed' if quote_timing.active(job,unit) else None
+
+    if not any(mode(unit) for unit,_ in selected):
         context = engine_session.use(job['backend']) if engine_session else Engine(store,job['backend'])
         with context as engine:
             yield from generate_takes(engine,job,selected,parallel)
@@ -608,7 +617,7 @@ def generate_with_timing(store, job, selected, parallel, engine_session):
                 # Speech recognition runs after the model releases memory.
                 session.release()
 
-        for timed, units in groupby(selected,lambda item:bool(quote_timing.active(job,item[0]))):
+        for timed, units in groupby(selected,lambda item:mode(item[0])):
             if not timed:
                 with session.use(job['backend']) as engine:
                     yield from generate_takes(engine,job,units,parallel)
@@ -617,7 +626,16 @@ def generate_with_timing(store, job, selected, parallel, engine_session):
             for unit,clip in units:
                 started = time.monotonic()
                 try:
-                    data,receipt = quote_timing.render(store,job,unit,clip,synthesize)
+                    if timed=='continued':
+                        option = continued_dialogue.selection(job,unit)
+                        result = continued_dialogue.render(store,job,option,synthesize)
+                        if result is None:
+                            with session.use(job['backend']) as engine:
+                                yield from generate_takes(engine,job,[(unit,clip)],parallel)
+                            continue
+                        data,receipt = result
+                    else:
+                        data,receipt = quote_timing.render(store,job,unit,clip,synthesize)
                 except Error:
                     job['failed_take']={'utterance':unit['id'],'key':clip,'seed':unit.get('seed',42)}
                     raise
@@ -1051,10 +1069,15 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
                   else 'Container checks passed. Offline speech checking was not required for this publication.')
     timing = [{'utterance':unit['id'],**receipt['quote_timing']}
               for unit,receipt in zip(units,receipts,strict=True) if receipt.get('quote_timing')]
+    continued = [{'utterance':unit['id'],**receipt['continued_dialogue']}
+                 for unit,receipt in zip(units,receipts,strict=True) if receipt.get('continued_dialogue')]
+    eligible = {row['binding'] for row in j.get('continued_dialogue',{}).get('units',{}).values()}
     echoes = [{'utterance':unit['id'],**unit['fragment_echo']}
                for unit in units if unit.get('fragment_echo')]
     writejson(stage/'report.json',{'schema_version':1,'job':j['id'],'revision':j['revision'],'metrics':metrics,'warnings':j['plan']['warnings']+metadata_receipt['warnings'],'issues':j['plan']['issues'],'qa':qa_message,'backend':j['backend'],'voice':{k:v for k,v in j['voice'].items() if k!='transcript'},'publication_metadata':metadata_receipt,'mastering':master_report,'container_duration':actual,'decoded_audio':decoded_audio,'pcm_samples':total,'created':time.time(),
                                   **({'quote_timing':timing} if timing else {}),
+                                  **({'continued_dialogue':{'eligible_turns':len(eligible),'fragments':continued}}
+                                     if eligible else {}),
                                   **({'fragment_echoes':echoes} if echoes else {})})
     (stage/'chapters.ffmeta').unlink()
     files={p.name:filehash(p) for p in stage.iterdir() if p.name!='owner.json'}

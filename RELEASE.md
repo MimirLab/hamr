@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev118
+# hamr 0.4.9.dev119
+
+- Full Cast can render both sides of an interrupted dialogue sentence together. It restores the original narrator tag at a checked quiet boundary and keeps separate takes available when the audio check cannot verify a clean cut.
+
+## hamr 0.4.9.dev118
 
 - Full Cast revisits a clear narrator description of training or lasting interests when the first dossier pass leaves it out. The follow-up keeps durable background distinct from a character’s recollection or an action in one scene, and reuses previously checked passages.
 
