@@ -325,6 +325,36 @@ def read_reference(directory, role, recipe, settings, proposal):
     return row
 
 
+def reference_recording(voice):
+    """Identify the same 24 kHz mono samples even in a WAV with different tags."""
+    try:
+        path = Path(voice['reference'])
+        if not path.is_file():
+            return voice['reference_sha256']
+        with wave.open(str(path),'rb') as audio:
+            frames = audio.getnframes()
+            if (audio.getnchannels(),audio.getsampwidth(),audio.getframerate())==(1,2,RATE) and 2*RATE<=frames<=30*RATE:
+                pcm = audio.readframes(frames)
+                if len(pcm)==2*frames:
+                    return digest(wav_bytes(pcm))
+    except (OSError, ValueError, TypeError, KeyError, wave.Error, EOFError):
+        pass
+    return voice['reference_sha256']
+
+
+def occupied_references(job, replacing=()):
+    """Protect the selected narrator, pinned roles and committed actor references."""
+    occupied = {row['voice']['reference_sha256'] for row in job.get('actor_references',{}).values()
+                if row['status']=='verified'}
+    selected = [voice for role,voice in job.get('cast_voices',{}).items() if voice and role not in replacing]
+    if voice:=job.get('voice'):
+        selected.append(voice)
+    for voice in selected:
+        if voice['reference_sha256'] not in occupied:
+            occupied.update((voice['reference_sha256'],reference_recording(voice)))
+    return occupied
+
+
 def saved_progress(store, job):
     """Report the current plan's committed reference files without starting a worker."""
     root = store.path(job)/'actor-references'
@@ -334,6 +364,7 @@ def saved_progress(store, job):
     if not designs:
         return None
     _,settings,recipes = reference_recipes(job['backend'],designs)
+    used = occupied_references(job,designs)
     found = False
     attempted = recorded = verified = fallbacks = 0
     unusable = (OSError,ValueError,TypeError,KeyError,wave.Error,EOFError,Error)
@@ -346,12 +377,15 @@ def saved_progress(store, job):
             saved = read_reference(directory,role,recipe,settings.get(role),designs[role])
         except unusable:
             saved = None
-        if saved and saved['status']=='verified':
-            attempted += 1
-            recorded += 1
-            verified += 1
-            continue
         if saved:
+            if saved['status']=='verified':
+                attempted += 1
+                recorded += 1
+                reference = saved['voice']['reference_sha256']
+                if reference not in used:
+                    used.add(reference)
+                    verified += 1
+                continue
             fallbacks += 1
         committed = []
         for choice in SEEDS:
@@ -382,12 +416,15 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
     eligible = dict(designs)
     serial,reference_settings,recipes = reference_recipes(backend,designs)
     cache = {role:owned_dir(root/recipe) for role,recipe in recipes.items()}
-    used = {row['voice']['reference_sha256'] for row in records.values() if row['status']=='verified'}
+    used = occupied_references(job,designs)
     for role in tuple(designs):
         try:
             row=read_reference(cache[role],role,recipes[role],reference_settings.get(role),eligible[role])
             if row['status']=='verified':
-                used.add(row['voice']['reference_sha256'])
+                reference = row['voice']['reference_sha256']
+                if reference in used:
+                    continue
+                used.add(reference)
         except (FileNotFoundError, ValueError, TypeError, KeyError, wave.Error, EOFError):
             continue
         records[role]=row
@@ -426,13 +463,15 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
                                           reference_fields(designs[role],take_seed))
         guard()
         # The engine is closed while the independent speech workers hold memory.
-        observations = reference_observations(store,python,model,second_model,takes)
+        distinct = {role:take for role,take in takes.items() if take[1] and take[0]['wav_sha256'] not in used}
+        observations = reference_observations(store,python,model,second_model,distinct)
         guard()
         for role,(receipt,path) in takes.items():
             evidence=observations.get(role,[])
-            history[role].append({**receipt,'observations':evidence})
-            verified=verified_transcript(evidence)
-            if verified is None or receipt['wav_sha256'] in used:
+            duplicate = receipt.get('wav_sha256') in used
+            history[role].append({**receipt,'observations':evidence,
+                                  **({'rejection':'reference_in_use'} if duplicate else {})})
+            if duplicate or (verified:=verified_transcript(evidence)) is None:
                 continue
             transcript,method=verified
             used.add(receipt['wav_sha256'])

@@ -165,14 +165,14 @@ def observe_dialogue(store, python, model, second_model, probes, expected):
 
 def qualify(store, job, records, eligible, cache, recipes, engine_factory, backend_groups, synthesize,
             python, model, second_model, guard, *, sparse=False):
-    from .cast_reference import (SCRIPT, SEEDS, candidate, owned_dir, read_take, reference_observations,
+    from .cast_reference import (SCRIPT, SEEDS, candidate, occupied_references, owned_dir, read_take, reference_observations,
                                  reference_fields, verified_transcript)
 
     flagged = shortlist(job,records,eligible,recipes,sparse=sparse)
     if not flagged:
         return
     taken, probes = {}, {}
-    used = {row['voice']['reference_sha256'] for row in records.values() if row['status']=='verified'}
+    used = occupied_references(job,eligible)
     for effective,roles in backend_groups(flagged):
         with ExitStack() as stack:
             engine = None
