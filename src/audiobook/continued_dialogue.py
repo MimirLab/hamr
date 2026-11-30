@@ -5,7 +5,7 @@ from itertools import pairwise
 
 import numpy as np
 
-from . import full_cast, quote_timing
+from . import full_cast, quote_timing, speech_text
 from .backend import validate_pcm, validate_request
 from .core import Error, RATE, atomic, digest, fault, key, loadjson, writejson
 from .dialogue_actions import DASH_ASIDE
@@ -95,6 +95,7 @@ def bind(store, job):
         reference = full_cast.voice_identity(voice)
         if any(reference!=full_cast.voice_identity(full_cast.effective_voice(job,unit)) for unit in members[1:]):
             continue
+        turn = {**turn,'parts':[speech_text.clean(job,part) for part in turn['parts']]}
         try:
             validate_request(' '.join(turn['parts']),voice)
         except Error as error:

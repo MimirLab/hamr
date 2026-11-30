@@ -8,7 +8,7 @@ import wave
 
 import numpy as np
 
-from . import performance, qa_cache
+from . import performance, qa_cache, speech_text
 from .core import RATE, atomic, digest, fault, key, writejson
 from .speech_compare import comparison_tokens
 
@@ -200,6 +200,7 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
                               'transcript':SCRIPT,'seconds':take['seconds']}
                 for unit in flagged[role]['units']:
                     text,options = performance.request(unit)
+                    text = speech_text.clean(job,text)
                     for name,voice in (('baseline',prior),('retry',next_voice)):
                         guard()
                         identity = key([voice['reference_sha256'],voice['transcript'],text,options])

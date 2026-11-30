@@ -7,7 +7,7 @@ from .importers import inspect,cached_inspect
 from .planner import plan
 from .backend import Engine,doctor,save_voice,setup
 from .cast import preference
-from .jobs import bind_speech,clip_key,cleanup,create,render,repair,speak,summary,excerpt,valid_take
+from .jobs import bind_speech,clip_key,cleanup,create,render,repair,speak,speak_text,summary,excerpt,valid_take
 from .installation import command, shell_command
 
 
@@ -1060,9 +1060,9 @@ def dispatch(argv=None):
                         with Engine(s,j['backend']) as e:
                             if quote_timing.active(j,u):
                                 data,receipt=quote_timing.render(s,j,u,k,
-                                    lambda text,options:e.speech(text,selected_voice,**options))
+                                    lambda text,options:speak_text(e,j,text,selected_voice,options))
                             else:
-                                data,receipt=speak(e,u,selected_voice)
+                                data,receipt=speak(e,u,selected_voice,j)
                     dest,checksum,presentation=save_passage_preview(s,j,u,data,receipt)
                     emit({'schema_version':1,'preview':str(dest),'audio_sha256':checksum,'ready':False,'cached_recording':cached,'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],'receipt':receipt,'mastering':presentation},True)
             if a.compare:
