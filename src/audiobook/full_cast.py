@@ -458,6 +458,13 @@ class Analysis:
         from .dialogue_analysis import source_turn_id
         parent = source_turn_id(self.document.source_sha256,
             [{'block':block.id,'start':span['start'],'end':span['end']} for span in spans])
+        if self.discovery['identity_revision']>=93:
+            # The local fallback can rediscover the first line of a longer turn.
+            discovered = {(span['start'],span['end'],span['speaker']):span['turn']
+                          for span in self.discovery['spans'].get(block.id,()) if span.get('turn')}
+            owners = {discovered.get((span['start'],span['end'],span['speaker'])) for span in spans}
+            if len(owners)==1 and None not in owners:
+                parent, = owners
         for span in spans:
             span['turn'] = parent
         cursor = 0

@@ -1854,6 +1854,28 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 spans.setdefault(part['block'],[]).append({
                     'start':part['start'],'end':part['end'],'speaker':'narrator','basis':'reporting_clause',
                     'reported_turns':[first['id']]})
+    if identity_revision>=93:
+        from .dialogue_actions import continuations
+
+        for first,second,aside,proof in continuations(scenes,reports,roles,block_order):
+            if second['speaker'] is None:
+                attribute(second,first['speaker'],'verified_cast_report')
+                second.pop('candidates',None)
+            anchor = first.get('aside_anchor',first['id'])
+            if 'attribution_witness' not in second:
+                mention = turns[anchor]['mention']
+                visible = visible_source(blocks[mention['block']])[mention['start']:mention['end']]
+                second['attribution_witness'] = {'kind':'exchange','parts':[
+                    {**mention,'visible_sha256':digest(visible.encode())},
+                    *({'block':part['block'],'start':part['start'],'end':part['end'],
+                                'visible_sha256':part['sha256']} for part in proof)]}
+            second['aside_anchor'] = anchor
+            if len(proof)>1:
+                second['native_continuation_blocks'] = [part['block'] for part in proof]
+            for part in aside:
+                spans.setdefault(part['block'],[]).append({
+                    'start':part['start'],'end':part['end'],'speaker':'narrator','basis':'narrated_action',
+                    'reported_turns':[first['id']]})
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe
@@ -1913,7 +1935,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         mention = fragment.get('mention')
         anchor = ((fragment['scene'],mention['block'],mention['start'],mention['end'],fragment['speaker'])
                   if mention and 'spoken_form' not in fragment else (fragment['id'],))
-        if parent:=fragment.get('repeated_report_anchor'):
+        if parent:=fragment.get('aside_anchor') or fragment.get('repeated_report_anchor'):
             anchor = anchors[parent]
         anchors[fragment['id']] = anchor
         grouped.setdefault(anchor,[]).append(fragment)
