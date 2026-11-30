@@ -93,7 +93,7 @@ def bind(store, job):
 
 def selection(job, unit):
     if unit.get('seed',42)==42:
-        return job.get('continued_dialogue',{}).get('units',{}).get(unit['id'])
+        return job.get('continued_dialogue',{}).get('units',{}).get(unit.get('id'))
     # A targeted retake can vary just the reported phrase.
     return None
 
