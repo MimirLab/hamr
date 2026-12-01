@@ -117,6 +117,41 @@ def test_real_cli_metadata_clear_remux_preserves_packets_clips_and_previous_book
     assert packet_hash(third/'book.m4b')==audio
 
 
+@pytest.mark.parametrize('legacy_checkpoint',[False,True])
+def test_metadata_repackage_requires_the_original_recording_even_at_the_same_length(tmp_path,legacy_checkpoint):
+    source=tmp_path/'book.txt'
+    source.write_text('The printed sentence stays the same.')
+    store,job=prepared(tmp_path,source)
+    job['mastering']='off'
+    store.save(job)
+    jid=job['id']
+    original=Path(render(store,jid,allow_synthesis=False)['output'])
+    original_packet_hash=packet_hash(original/'book.m4b')
+    original_manifest=json.loads((original/'manifest.json').read_text())
+    repair(store,jid,metadata={'title':'An updated title'})
+    revision=store.get(jid)
+    assert revision['plan']['plan_sha256']==original_manifest['plan_sha256']
+    assert revision['metadata_repackage']['takes_sha256']==original_manifest['takes_sha256']
+    if legacy_checkpoint:
+        del revision['metadata_repackage']['takes_sha256']
+        store.save(revision)
+    clip=clip_key(revision['plan']['utterances'][0],revision)
+    directory=store.root/'clips'/clip
+    samples=valid_clip(store,clip)['samples']
+    replacement=(10000*np.sin(np.arange(samples)*2*np.pi*330/RATE)).astype('<i2').tobytes()
+    _,receipt=validate_pcm(replacement)
+    atomic(directory/'audio.pcm',replacement)
+    writejson(directory/'receipt.json',{**receipt,'key':clip})
+    outcome=render(store,jid,allow_synthesis=False)
+    assert outcome['status']=='ready' and outcome['metrics']['clips_rendered']==0
+    export=Path(outcome['output'])
+    report=json.loads((export/'report.json').read_text())
+    assert report['publication_metadata']['audio_stream_copy'] is False
+    assert report['decoded_audio']['difference_from_timeline']==0
+    assert packet_hash(export/'book.m4b')!=original_packet_hash
+    assert packet_hash(original/'book.m4b')==original_packet_hash
+
+
 def test_a_playable_but_shortened_container_is_rejected(tmp_path):
     source=tmp_path/'book.md';source.write_text('# One\n\nA source passage.\n\n# Two\n\nThe final canary remains.')
     store,job=prepared(tmp_path,source);out=Path(render(store,job['id'],allow_synthesis=False)['output']);c=json.loads((out/'companion.json').read_text());short=tmp_path/'short.m4b'

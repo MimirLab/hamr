@@ -2,6 +2,7 @@
 
 - When both halves of one actor’s thought have the same authored delivery, Hamr can carry that direction through a single performance across a narrator tag. Both parts still need independently checked words. A sustained quiet span can provide a cut when all readers agree on the gap and the waveform is near zero at the seam. Separate takes remain available for a change of direction or an unclear boundary.
 - Unattended resume saves newly linked actor passages before looking for reusable takes. A narrator’s existing clip is kept while the affected actor passages are rendered and checked again.
+- Hamr reuses the encoded audiobook for metadata edits only when the same checked recordings still apply. A changed performance is assembled from its current recordings, even when the text is identical.
 
 ## hamr 0.4.9.dev143
 

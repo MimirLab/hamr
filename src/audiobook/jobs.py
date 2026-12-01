@@ -349,14 +349,18 @@ def valid_take(store,job,unit,clip):
     return valid_clip(store,clip,voice_sha256=fingerprint)
 
 
+def take_receipt_signature(receipts):
+    return key(sorted({(r['key'],r['sha256'],r['samples']) for r in receipts}))
+
+
 def take_signature(store,j):
-    rows=[]
+    receipts=[]
     requests={clip_key(u,j):u for u in j['plan']['utterances']}
-    for k in sorted(requests):
-        receipt=valid_take(store,j,requests[k],k)
+    for k,unit in requests.items():
+        receipt=valid_take(store,j,unit,k)
         if not receipt:return None
-        rows.append((k,receipt['sha256'],receipt['samples']))
-    return key(rows)
+        receipts.append(receipt)
+    return take_receipt_signature(receipts)
 
 def publication_manifest(path,j):
     if path.is_symlink(): return None
@@ -863,7 +867,12 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
     if not receipts or any(r is None for r in receipts): raise Error('clips_missing','Verified clips are missing.','Resume to rerender missing takes.')
     from .installation import command
     from .media import tag_publication,verify_container,verify_audio_decode,packet_hash
+    takes_sha256=take_receipt_signature(receipts)
     previous=j.get('metadata_repackage');previous_hash=None
+    if previous and previous.get('takes_sha256')!=takes_sha256:
+        # The same reading plan can use new audio after an updated speech binding.
+        previous=None
+        j.pop('metadata_repackage',None)
     book=stage/'book.m4b'
     units=j['plan']['utterances']
     takes=[(store.root/'clips'/j['clips'][u['id']]/'audio.pcm',u['pause_samples']) for u in units]
@@ -1113,7 +1122,7 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
                                   **({'actor_quote_retakes':quote_retakes} if quote_retakes else {})})
     (stage/'chapters.ffmeta').unlink()
     files={p.name:filehash(p) for p in stage.iterdir() if p.name!='owner.json'}
-    writejson(stage/'manifest.json',{'schema_version':1,'job':j['id'],'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'source_sha256':j['document']['source_sha256'],'files':files})
+    writejson(stage/'manifest.json',{'schema_version':1,'job':j['id'],'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'source_sha256':j['document']['source_sha256'],'takes_sha256':takes_sha256,'files':files})
     for p in stage.iterdir():
         syncfile(p)
     syncdir(stage); fault('before_publish_rename'); rename_new(stage,final); fault('after_publish_rename')
@@ -1218,7 +1227,15 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             if any(r.get('reading_sha256')==reading and r.get('status')=='open'
                    for r in j.get('listening_findings',[])):
                 blocked_reading=reading
-        previous={'audio':str(old_output/'book.m4b'),'sha256':filehash(old_output/'book.m4b'),'plan_sha256':old_plan} if verify_publication(old_output,j) else None
+        previous=None
+        if verify_publication(old_output,j):
+            manifest=loadjson(old_output/'manifest.json')
+            signature=manifest.get('takes_sha256')
+            if not signature:
+                signature=j.get('audio_gate_approved_takes') if j.get('audio_gate_approved_plan')==old_plan else None
+            if signature:
+                previous={'audio':str(old_output/'book.m4b'),'sha256':manifest['files']['book.m4b'],
+                          'plan_sha256':old_plan,'takes_sha256':signature}
         if mastering_mode is not None:
             if mastering_mode not in mastering.MODES:
                 raise Error('mastering_mode', 'Choose natural or off for mastering.')
