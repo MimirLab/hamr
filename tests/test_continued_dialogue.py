@@ -77,6 +77,7 @@ def test_preposed_narrator_report_requires_verified_native_pdf_line_wrap(shift):
         assert edge['parts']==['The Colonel said quietly,','and the two blades touched and tingled.']
         assert [unit['cast']['label'] for unit in after['utterances']]==[
             'Narrator','Narrator','The Colonel','Narrator','Narrator']
+        assert after['utterances'][2]['performance_candidate']['recipe']=='murmured'
         assert len({part['block'] for part in edge['source']})==2
         assert not links
 

@@ -468,6 +468,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     forward = rf'{speaker}\s+{aux}{verb}{adverb}'
     reverse = rf'{verb}\s+{speaker}{adverb}'
     before = re.compile(rf'(?<!\w){forward}\s*[:,]\s*$')
+    wrapped_before = (re.compile(before.pattern.replace(r'\ ',r'\s+')) if wrapped_preposed_reports else None)
     before_inverted = re.compile(rf'(?<!\w){reverse}\s*[:,]\s*$')
     # The named subject can reach a speech verb through a relative clause,
     # as in “by Lydia, who, flying to her, cried in a half whisper”.
@@ -607,12 +608,13 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             candidate = rises_to_speak.search(prefix) or opens_turn.search(prefix)
             if candidate and person_name(candidate['actor']):
                 prefix_match = candidate
-        if (prefix_match is None and wrapped_preposed_reports and len(paragraphs)>1
+        if (prefix_match is None and wrapped_before and len(paragraphs)>1
                 and WRAPPED_REPORT_ONSET.fullmatch(prefix)
                 and quote.start-len(prefix)-2 in native_title_wraps):
             prior = paragraphs[-2]
             joined = prior+'  '+prefix
-            if (candidate:=before.search(joined)) and max(candidate.end('actor'),candidate.end('verb'))<=len(prior):
+            if ((candidate:=wrapped_before.search(joined)) and candidate.end('actor')<=len(prior)
+                    and candidate.start('verb')<len(prior)):
                 prefix,prefix_match = joined,candidate
         suffix_match = after.match(suffix) or inverted.match(suffix)
         if titled_epithets:
