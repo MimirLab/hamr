@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev149
+# hamr 0.4.9.dev150
+
+- Full Cast can preserve an actor’s thought around a reporting tag that contains a relative clause. The full tag stays with the narrator, and a polite lead-in such as “If you please, miss” can carry through to the first complete sentence of the resumed speech.
+- In a tag such as “said Charley, who asked Ada,” Charley voices the new question as a separate turn. Ada remains the listener.
+- A sustained, near-silent gap can serve as a cut in an ordinary actor take. Hamr checks each extracted part with all three readers before restoring the narrator’s words.
+
+## hamr 0.4.9.dev149
 
 - Full Cast can retain an uninterrupted performance when an early word timestamp hides a nearby quiet cut. Hamr verifies each restored slice with all three speech checkers and keeps the original words, recording and speaker order.
 - Quoted possibilities in a “whether” report remain part of the narration and stay out of confirmed dialogue evidence for character dossiers.

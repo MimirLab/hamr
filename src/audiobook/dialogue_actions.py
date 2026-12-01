@@ -4,7 +4,8 @@ from bisect import bisect_left, bisect_right
 from itertools import pairwise
 import re
 
-from .dialogue_context import addressed_owners, compatible, continues_native_paragraph, named_roles, protected_ownership
+from .dialogue_context import (HANDOFF, REPORTING_HANDOFF, addressed_owners, compatible,
+                               continues_native_paragraph, named_roles, protected_ownership)
 from .dialogue_identity import KINSHIP_HEADS, normalize_name, person_name
 from .pdf_layout import adjacent_native_lines
 
@@ -35,6 +36,13 @@ REPORTING_GESTURE = re.compile(
     r'(?:rubbing|wiping|closing|opening) (?:his|her|their) eyes|'
     r'(?:raising|lifting|lowering|extending) (?:his|her|their) (?:hand|arm))'
     r'(?: [a-z]+ly)?',re.I)
+RELATIVE_REPORT_ASIDE = re.compile(
+    r'(?:who|whose|(?:to|at|on|towards?|with|of|in) whom)\s+[^,.!?;:"“”«»]+',re.I)
+RELATIVE_SPEECH_CUE = re.compile(
+    r'\b(?:added|called|continued|declared|murmured|remarked|repeated|retorted|spoke|told|uttered|'
+    r'was silent|wondered aloud)\b',re.I)
+RELATIVE_DIRECT_REPORT = re.compile(
+    r'who\s+(?P<verb>asked|answered|told|said)\s+(?P<to>to\s+)?(?P<recipient>.+)',re.I)
 DASH_ASIDE = re.compile(r'[\s\ufeff]*(?P<dash>—|--)(?P<aside>.+?)(?P=dash)[\s\ufeff]*',re.S)
 DASH_SPEECH = re.compile(
     r"(?P<name>.+?)(?:\s+(?:said|spoke|continued|went on|replied|asked|answered)(?:\s+[a-z]+ly)?|"
@@ -77,6 +85,24 @@ def attached_aside(clause, role):
 def report_gesture(words):
     """Recognize a subjectless physical action attached to a speech report."""
     return bool(SPEAKER_GESTURE.fullmatch(words) or REPORTING_GESTURE.fullmatch(words))
+
+
+def report_relative(words):
+    """Accept an enclosed relative aside that supplies no new speech cue."""
+    return bool(RELATIVE_REPORT_ASIDE.fullmatch(words) and not (HANDOFF.search(words)
+                or REPORTING_HANDOFF.search(words) or RELATIVE_SPEECH_CUE.search(words)))
+
+
+def relative_reporting_verb(words):
+    """The head of a subject relative speaks. The named object receives the speech."""
+    report = RELATIVE_DIRECT_REPORT.fullmatch(words)
+    if not report:
+        return None
+    verb = report['verb'].casefold()
+    recipient = report['recipient']
+    if (verb!='said' or report['to']) and (person_name(recipient) or recipient in ('him','her','them','me','us')):
+        return verb
+    return None
 
 
 def aside_wrap(left, right):

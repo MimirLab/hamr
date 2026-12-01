@@ -377,9 +377,10 @@ def interrupted_beginnings(text, outer, found, actor_pattern):
             yield {**report,'quote':quote}
 
 
-def attached_report_continuations(text, quotes, observed, recipes, bridge_blocks, native_wraps):
+def attached_report_continuations(text, quotes, observed, recipes, bridge_blocks, native_wraps, *,
+                                  relative_asides=False):
     """Let a complete modified report own both sides of a comma-continued turn."""
-    from .dialogue_actions import report_gesture
+    from .dialogue_actions import relative_reporting_verb, report_gesture, report_relative
     from .dialogue_identity import person_name
 
     reports = {row['quote']:row for row in observed}
@@ -394,9 +395,6 @@ def attached_report_continuations(text, quotes, observed, recipes, bridge_blocks
                 or not first.end<=lead['reporting_start']<lead['reporting_end']<=second.start
                 or second.start-first.end>160):
             continue
-        if (previous:=reports.get(second)) and any(
-                previous[field]!=lead[field] for field in ('reporting_start','mention_start','mention_end')):
-            continue
         start,end = lead['reporting_start'],second.start
         while end>start and text[end-1].isspace():
             end -= 1
@@ -407,8 +405,20 @@ def attached_report_continuations(text, quotes, observed, recipes, bridge_blocks
             continue
         stop = lead['reporting_end']
         tail = ' '.join(text[stop:end-1].split()).strip() if stop<end else ''
+        relative_speech = (relative_asides and tail and text[stop-1:stop]==','
+                           and relative_reporting_verb(tail))
+        if (previous:=reports.get(second)) and any(
+                previous[field]!=lead[field] for field in ('reporting_start','mention_start','mention_end')):
+            if not (relative_speech and stop<=previous['reporting_start']<second.start):
+                continue
+        if relative_speech:
+            if bridge_blocks(first.start,second.end):
+                reports[second] = {**lead,'quote':second,'verb':relative_speech,'reporting_start':stop,
+                                   'reporting_end':end,'relative_speech_report':True}
+            continue
         cue = lead['verb']
-        if not (tail and text[stop-1:stop]==',' and report_gesture(tail)):
+        aside = tail and text[stop-1:stop]==',' and (report_gesture(tail) or relative_asides and report_relative(tail))
+        if not aside:
             if not tail and text[start:lead['mention_start']].strip()==cue:
                 tail = ' '.join(text[lead['mention_end']:end-1].split())
             extended = f'{cue} {tail}' if tail else cue
@@ -1242,7 +1252,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     return []
                 return [part['block'] for part in parts]
 
-            direct = attached_report_continuations(text,scan.quotations,direct,recipes,bridge_blocks,native_title_wraps)
+            direct = attached_report_continuations(text,scan.quotations,direct,recipes,bridge_blocks,native_title_wraps,
+                                                   relative_asides=identity_revision>=103)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -1512,6 +1523,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             return
         mention = {'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']}
         fragment.update(surface_label=observed.get('surface_actor',observed['actor']),mention=mention)
+        if observed.get('relative_speech_report'):
+            fragment['relative_speech_report'] = True
         if lines:=observed.get('attached_report_blocks'):
             fragment['native_continuation_blocks'] = lines
             fragment['wrapped_reporting_attachment'] = True
@@ -2150,7 +2163,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             continue
         mention = fragment.get('mention')
         anchor = ((fragment['scene'],mention['block'],mention['start'],mention['end'],fragment['speaker'])
-                  if mention and 'spoken_form' not in fragment else (fragment['id'],))
+                  if mention and not (fragment.get('relative_speech_report') or 'spoken_form' in fragment)
+                  else (fragment['id'],))
         if parent:=fragment.get('aside_anchor') or fragment.get('repeated_report_anchor'):
             anchor = anchors[parent]
         anchors[fragment['id']] = anchor
