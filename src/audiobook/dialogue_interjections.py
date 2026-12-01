@@ -1,4 +1,5 @@
 """Recognize a spoken interruption printed between parts of the same thought."""
+from bisect import bisect_right
 import re
 
 from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
@@ -21,6 +22,13 @@ SELF_CORRECTION = re.compile(
     r'\s*(?:but|then)\s+checked\s+(?:himself|herself|themself|themselves)(?:\s+[a-z]+ly)?'
     r'\s*,?\s+and\s+(?P<verb>said|added|replied)\s*')
 SUBJECT = {'his':'he','her':'she','their':'they'}
+ARTICLE_CUTOFF = re.compile(rf'\b(?P<article>the|a|an)\s*{DASH}\s*$')
+COMPLETION = re.compile(r'(?P<article>[Tt]he|[Aa]n?)\s+(?P<word>[^\W\d_]+(?:[-’\x27][^\W\d_]+)*)[!?.,]?')
+CONTINUING_COMPLEMENT = re.compile(
+    rf'{DASH}\s*(?:as\s+far|back\s+to|into|onto|towards?|past|through|from|over|under|until|before|after)\b')
+POSTPOSED_MANNER = re.compile(r'\s*(?:with|in)\s+(?:a|an)\s+[a-z][a-z ’\x27-]{0,100}\.\s*')
+EXCLUDED_WORDS = {'no','not','yes','well','perhaps','maybe','really','was','were','is','are','be','can','could','will','would'}
+
 
 
 def named_report(report):
@@ -113,3 +121,73 @@ def observe(text, quotes, direct, witness):
                            'basis':'parenthetical_continuation',
                            'interrupted_from':left,'interruption_quotes':tuple(row['quote'] for row in replies)}
     return sorted(reports.values(),key=lambda row:row['quote'].start)
+
+
+def prior_speech(text, opening, lead, reports):
+    """Use the quote that owns the exact attached named reporting clause."""
+    start,end = lead['start'],lead['end']
+    fragment = lead['fragment']
+    if direct:=reports.get(fragment['id']):
+        if (fragment['basis']=='explicit_reporting_clause' and named_report(direct)
+                and (direct['reporting_end']<=start or end<=direct['reporting_start'])):
+            return min(start,direct['reporting_start']),max(end,direct['reporting_end'])
+    if opening is None:
+        return None
+    anchor = opening['fragment']
+    report = reports.get(anchor['id'])
+    if (fragment['basis']!='contextual_speaker' or fragment['speaker']!=anchor['speaker']
+            or anchor['basis']!='explicit_reporting_clause' or not named_report(report)
+            or not opening['end']<=report['reporting_start']<report['reporting_end']<=start
+            or text[opening['end']:report['reporting_start']].strip()
+            or text[report['reporting_end']:start].strip()):
+        return None
+    candidate = next((row for row in fragment.get('candidates',()) if row['speaker']==anchor['speaker']),{})
+    if any(item['kind']=='continued_after_report' and item['turn']==anchor['id']
+           for item in candidate.get('evidence',())):
+        return opening['start'],end
+    return None
+
+
+def completes_phrase(lead, reply, pickup):
+    """A noun supplied by the reply is needed for the resumed phrase."""
+    return bool((cutoff:=ARTICLE_CUTOFF.search(lead)) and (phrase:=COMPLETION.fullmatch(reply))
+                and cutoff['article']==phrase['article'].casefold()
+                and phrase['word'].casefold() not in EXCLUDED_WORDS
+                and CONTINUING_COMPLEMENT.match(pickup))
+
+
+def completed_phrases(scenes, reports, block_order):
+    """Find a return to the first voice when the reply supplies its missing object."""
+    from .dialogue_exchange import exchange_witnesses
+
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for index,(lead,reply,resume,confirmation) in enumerate(zip(quotes,quotes[1:],quotes[2:],quotes[3:])):
+            left,middle,pickup,last = (row['fragment'] for row in (lead,reply,resume,confirmation))
+            a,b = left['speaker'],middle['speaker']
+            if (not a or not b or a==b or b!=last['speaker'] or pickup['speaker'] not in (None,a)
+                    or pickup['id'] in reports or not resume['bare']
+                    or any(row.get(key) for row in (left,middle,pickup,last)
+                           for key in ('narrative_use','shared_dialogue','continued','mixed_delimiters','spoken_form'))
+                    or not (text[lead['start']]==text[reply['start']]==text[resume['start']]==text[confirmation['start']])
+                    or not completes_phrase(*(text[row['start']+1:row['end']-1] for row in (lead,reply,resume)))):
+                continue
+            opening = quotes[index-1] if index else None
+            match = prior_speech(text,opening,lead,reports)
+            if not match or not match[1]<=reply['start'] or text[match[1]:reply['start']].strip():
+                continue
+            answered,confirmed = (reports.get(fragment['id']) for fragment in (middle,last))
+            if (any(fragment['basis']!='explicit_reporting_clause' for fragment in (middle,last))
+                    or not named_report(answered) or not named_report(confirmed)
+                    or normalize_name(answered['actor'])!=normalize_name(confirmed['actor'])
+                    or not reply['end']<=answered['reporting_start']<answered['reporting_end']<=resume['start']
+                    or not confirmation['end']<=confirmed['reporting_start']<confirmed['reporting_end']
+                    or text[reply['end']:answered['reporting_start']].strip()
+                    or text[resume['end']:confirmation['start']].strip()
+                    or text[confirmation['end']:confirmed['reporting_start']].strip()):
+                continue
+            tail = text[answered['reporting_end']:resume['start']]
+            if tail.strip() and (text[answered['reporting_end']-1]!=',' or not POSTPOSED_MANNER.fullmatch(tail)):
+                continue
+            if evidence:=exchange_witnesses(text,locations,offsets,block_order,match[0],confirmed['reporting_end']):
+                yield left,middle,pickup,evidence

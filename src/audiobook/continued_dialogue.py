@@ -17,7 +17,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 20
+REVISION = 21
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -244,9 +244,12 @@ def alternating_pickup(unit, reply, following, turns, quotes):
 
 def cross_speaker_links(plan, revision=REVISION, *, reports_before=(), reports_after=()):
     """Connect an explicitly broken thought while keeping the interjecting turn independent."""
+    from .dialogue_interjections import completes_phrase
+
     cast = plan.get('full_cast',{})
     turns = {turn['id']:turn for turn in cast.get('dialogue_turns',())}
     quotes = {quote['id']:quote for quote in cast.get('quotation_fragments',())}
+    completions = {quote['turn'] for quote in quotes.values() if quote.get('phrase_completion')}
     block_order = {row['block']:index for index,row in enumerate(plan.get('decisions',()))}
     units = plan['utterances']
     speech = [(index,unit) for index,unit in enumerate(units) if unit.get('cast',{}).get('kind')=='dialogue']
@@ -258,6 +261,9 @@ def cross_speaker_links(plan, revision=REVISION, *, reports_before=(), reports_a
         after = second['id'] in reports_after
         attached = before or after
         if not (parts:=interrupted_text(first,second,revision,attached=attached,continues_after_report=after)):
+            continue
+        if revision>=21 and (completions.intersection(second['cast'].get('source_turns',())) or completes_phrase(
+                parts[0],complete_quote_text(reply['text']),complete_quote_text(second['text']))):
             continue
         verified = [direct_spoken_turn(unit,turns,quotes,attached=linked)
                     for unit,linked in ((first,before),(reply,False),(second,after))]

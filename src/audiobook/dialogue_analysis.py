@@ -2144,6 +2144,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 spans.setdefault(part['block'],[]).append({
                     'start':part['start'],'end':part['end'],'speaker':'narrator','basis':'narrated_action',
                     'reported_turns':[first['id']]})
+    if identity_revision>=106:
+        from .dialogue_interjections import completed_phrases
+
+        for lead,reply,pickup,evidence in completed_phrases(scenes,reports,block_order):
+            if pickup['speaker'] is None:
+                attribute(pickup,lead['speaker'],'verified_cast_report')
+                pickup.pop('candidates',None)
+                pickup['attribution_witness'] = {'kind':'exchange','parts':evidence}
+            pickup['phrase_completion'] = {'lead':lead['id'],'contribution':reply['id']}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe
