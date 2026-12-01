@@ -99,6 +99,26 @@ def test_recognized_listener_owns_pronoun_replies_until_another_person_enters(tm
         assert edge['parts']==['I haven’t seen them—','five days.']
 
 
+def test_repeated_words_report_preserves_the_preceding_thought():
+    from audiobook.core import Block, Document
+
+    text = ('“I had hoped,” said Anna, “to be there before dark.” '
+            'She had repeated her own words: “Before dark.”')
+    document = Document('Story','text','edition',[Block('body',text,{})])
+    before = plan(document,{'full_cast':{}},rule_revision='faithful-180')
+    reading = plan(document,{'full_cast':{}})
+    first,last,echo = reading['full_cast']['quotation_fragments']
+    assert first['speaker']==last['speaker'] and echo['speaker'] is None
+    assert {role['label'] for role in reading['full_cast']['roles']}=={'Narrator','Anna'}
+    assert text[last['mention']['start']:last['mention']['end']]=='Anna'
+    assert [quote['parts'] for quote in before['full_cast']['quotation_fragments']]==[
+        quote['parts'] for quote in (first,last,echo)]
+    assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(text)
+    assert not list(continued_dialogue.source_turns(before))
+    (_,_,edge), = continued_dialogue.source_turns(reading)
+    assert edge['parts']==['I had hoped,','to be there before dark.']
+
+
 @pytest.mark.parametrize(('text','quote','name'), [
     ('Grimsby repulsed him with a solemn wave of the hand, and then turning to me, continued, with the '
      'same drawling tones and strange uncertainty of utterance and heavy gravity of aspect as before: '

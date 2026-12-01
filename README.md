@@ -51,6 +51,8 @@ On Linux with CPU Q6, CPU Q8, Vulkan Q8, or Vulkan F16, Hamr can direct two whis
 
 A whisper can also open the passage. Hamr can time it from an ordinary recording, then keep that recording if a directed take fails the word or timing check. Output mastering handles volume separately.
 
+In Full Cast, a character can finish the same thought after a narrator’s aside or another character’s interruption. Hamr gives Breeze the continuing speaker’s whole thought and checks each cut before putting the other voices back in printed order. The fragments keep a shared mastering level so the change in delivery carries across the interruption. [Interrupted thoughts and expressive narration](docs/USAGE.md#expressive-narration)
+
 ## EPUB to audiobook in three commands
 
 [Install on Linux](#install-on-linux) or [install on Windows](docs/ENGINES.md#what-hamr-can-use), then replace the example filename. The preview is optional.
