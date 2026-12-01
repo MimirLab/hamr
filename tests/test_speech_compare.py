@@ -368,6 +368,21 @@ def test_dictionary_outcry_name_variant_keeps_distinct_roles_and_neighbor_words(
     assert notation_observation(expected,'the griffon did scream.')=='the Gryphon did scream.'
 
 
+def test_dictionary_surname_spelling_keeps_distinct_titled_roles():
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'replied the smooth Mr. Davies,'
+    transcript = 'replied the smooth Mr. Davis.'
+    roles = {'mr. davies':{'character:a'}}
+    assert notation_observation(expected,transcript,name_roles=roles)=='replied the smooth Mr. Davies.'
+    roles['the elder mr. davis'] = {'character:b'}
+    assert notation_observation(expected,transcript,name_roles=roles)==transcript
+    substituted = 'replied the smooth Mr. David.'
+    assert notation_observation(expected,substituted)==substituted
+    omitted = 'replied the Mr. Davis.'
+    assert 'smooth' not in notation_observation(expected,omitted)
+
+
 def test_jelly_fish_spelling_preserves_other_words():
     from audiobook.speech_compare import comparison_tokens, notation_observation
 

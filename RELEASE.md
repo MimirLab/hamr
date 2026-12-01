@@ -2,6 +2,7 @@
 
 - Full Cast recognizes complete reporting tags such as “replied the smooth Mr. Davies” and can link earlier descriptions to the same actor when the scene identifies them. Qualifiers such as “the younger Mr. Bell” still distinguish characters.
 - A verified PDF line wrap inside a reporting tag keeps the surrounding speech with its actor. Breeze can perform both halves of the thought together, with the narrator’s complete tag restored between the checked audio slices.
+- Speech checking recognizes the shared pronunciation of “Davies” and “Davis” while keeping the author’s spelling and retaining disputes between distinct cast roles.
 
 ## hamr 0.4.9.dev140
 

@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v73'
+POLICY='bounded-english-composed-scale-typed-v74'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -300,6 +300,7 @@ def dialect_spelling_matches(reference, index, observed):
 def source_spelling_observation(expected, observed, name_roles=None):
     """Resolve known phonetic renderings only at their printed word sites."""
     from .dialogue_analysis import quotations
+    from .dialogue_identity import TITLES
 
     def surface(match):
         return match[0].lower().replace('’', "'")
@@ -312,7 +313,11 @@ def source_spelling_observation(expected, observed, name_roles=None):
         return observed
     roles = {}
     for label,actors in (name_roles or {}).items():
-        roles.setdefault(label.removeprefix('the '),set()).update(actors)
+        name = label.removeprefix('the ')
+        roles.setdefault(name,set()).update(actors)
+        parts = name.split()
+        if len(parts)>1 and parts[-2].rstrip('.') in TITLES:
+            roles.setdefault(parts[-1],set()).update(actors)
     candidates = {i for i, other, name in name_observation_spellings(expected)
                   if i < len(heard) and heard[i] == other
                   and not (name in roles and other in roles and roles[name]!=roles[other])}

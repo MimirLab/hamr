@@ -18,8 +18,8 @@ def words(text):
 
 @lru_cache(maxsize=1)
 def name_spelling_groups():
-    # Cambridge lists /ˈɡrɪf.ən/ for both gryphon and griffon.
-    groups = [*loadjson(NAME_SPELLINGS)['groups'], ('griffon','gryphon')]
+    # Cambridge records a shared pronunciation for each of these pairs.
+    groups = [*loadjson(NAME_SPELLINGS)['groups'], ('davies','davis'), ('griffon','gryphon')]
     return {name:group for group in groups for name in group}
 
 
