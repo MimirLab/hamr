@@ -18,7 +18,7 @@ from .pronunciation import MASKED_LETTER, MASKED_LETTER_READINGS, words
 from .source_projection import SpanProjection
 
 
-REVISION = 25
+REVISION = 26
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -843,6 +843,8 @@ def bind(store, job):
                         raise
                 else:
                     contract = 25
+        if revision>=26 and any(reporting_pause(turn,index) for index in range(len(turn['parts'])-1)):
+            contract = 26
         if revision>=18:
             turn = {**turn,'late_token_check':True}
         if revision>=19 and (contract<16 or turn.get('mixed_interruptions')):
@@ -1230,6 +1232,16 @@ def masked_letter_pause(option):
     return None
 
 
+def reporting_pause(option, boundary):
+    """Request a pause at a verified narrator reporting clause."""
+    parts = option['parts']
+    if (not option.get('reporter') or option.get('interjections') or type(boundary) is not int
+            or not 0<=boundary<len(parts)-1 or not parts[boundary].endswith(',')):
+        return None
+    marked = parts[boundary][:-1].rstrip()+'…'
+    return ' '.join([*parts[:boundary],marked,*parts[boundary+1:]])
+
+
 def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
     quote_timing.owned_checkpoint(path)
     identity = {'binding':option['binding'],'parts':option['parts']}
@@ -1241,7 +1253,7 @@ def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
             path,text,{**option.get('synthesis_options',{}),'seed':seed},synthesize,
             'after_continued_dialogue_synthesis',identity=identity)
     except Error as error:
-        if error.code not in REJECTED_SIGNAL:
+        if error.code not in REJECTED_SIGNAL and not (synthesis_text is not None and error.code=='speech_input_limit'):
             raise
         return None,None,{'split':None,'reason':'signal'}
     state = path/'cut.json'
@@ -1263,7 +1275,7 @@ def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
                     checks['verify_floor'] = True
                 if option.get('late_token_check'):
                     checks['late_token'] = True
-                if option.get('mixed_interruptions') or option.get('narrator_notes'):
+                if option.get('mixed_interruptions') or option.get('narrator_notes') or option.get('revision',1)>=26:
                     checks['verify_all_fragments'] = True
                 if option.get('revision',1)>=23:
                     checks['corroborate_fragments'] = True
@@ -1291,18 +1303,26 @@ def render(store, job, option, synthesize):
     used_ellipsis = False
     combined_cues = False
     spelled_initial = False
+    reporting_boundary = None
     if revision>=2:
         quote_timing.owned_checkpoint(group)
         data,receipt,cut = render_seed(group/'42',option,recipe,42,synthesize)
         reason = cut.get('reason')
         boundary = cut.get('failed_boundary',0)
-        if (revision>=14 and receipt and cut['split'] is None
-                or reason in ('no_quiet_cut','unconfirmed_token_alignment')
-                or revision>=3 and reason=='unconfirmed_fragment_words'):
+        report_anchor = cut.get('failed_boundary') if revision>=26 and reason=='no_quiet_cut' else None
+        report_cue = reporting_pause(option,report_anchor) if report_anchor is not None else None
+        tried_second = False
+        if not report_cue and (revision>=14 and receipt and cut['split'] is None
+                               or reason in ('no_quiet_cut','unconfirmed_token_alignment')
+                               or revision>=3 and reason=='unconfirmed_fragment_words'):
             follow = render_seed(group/'43',option,recipe,43,synthesize)
+            tried_second = True
             if revision<14 or follow[1] is not None or receipt is None:
                 data,receipt,cut = follow
                 boundary = cut.get('failed_boundary',boundary)
+                if revision>=26 and cut.get('reason')=='no_quiet_cut':
+                    report_anchor = cut.get('failed_boundary')
+                    report_cue = reporting_pause(option,report_anchor)
         if (revision>=23 and receipt and cut['split'] is None and 'failed_boundary' not in cut
                 and (combined:=combined_pause_cues(option))):
             marked = render_seed(group/'combined-pauses-42',option,recipe,42,synthesize,synthesis_text=combined)
@@ -1325,7 +1345,15 @@ def render(store, job, option, synthesize):
                 and (alternate:=masked_letter_pause(option))):
             data,receipt,cut = render_seed(group/'masked-initial-42',option,recipe,42,synthesize,
                                            synthesis_text=alternate)
-            spelled_initial = True
+            spelled_initial = cut['split'] is not None
+        if report_cue and receipt and cut['split'] is None:
+            marked = render_seed(group/'reporting-pause-42',option,recipe,42,synthesize,
+                                 synthesis_text=report_cue)
+            if marked[2]['split'] is not None:
+                data,receipt,cut = marked
+                reporting_boundary = report_anchor
+            elif not tried_second:
+                data,receipt,cut = render_seed(group/'43',option,recipe,43,synthesize)
     else:
         data,receipt,cut = render_seed(group,option,recipe,42,synthesize)
     if not (cut['split'] is not None and (geometry:=cut_geometry(cut,receipt['samples'],len(option['parts'])))):
@@ -1357,6 +1385,8 @@ def render(store, job, option, synthesize):
         origin['synthesis_variant'] = 'combined_pause_cues'
     if spelled_initial:
         origin['synthesis_variant'] = 'masked_initial_pause'
+    if reporting_boundary is not None:
+        origin.update(synthesis_variant='reporting_pause',synthesis_cue_boundary=reporting_boundary)
     if cut.get('placement') in ('verified_alternative','corroborated_fragments'):
         origin['cut_placement'] = cut['placement']
     if valleys:=cut.get('low_level_cuts'):

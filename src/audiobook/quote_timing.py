@@ -8,6 +8,7 @@ import re
 import subprocess
 
 from . import asr_fluid, performance
+from .abbreviations import NAMED_SPOKEN_TITLE, SPOKEN_TITLE_VARIANTS
 from .boundaries import sentence_spans
 from .core import Error, RATE, atomic, digest, fault, filehash, key, loadjson, writejson
 from .pronunciation import MASKED_LETTER, MASKED_LETTER_READINGS, SOURCE_WORD, WORD, name_observation_spellings, words
@@ -159,6 +160,8 @@ def primary_word_groups(parts, labels):
     for part in parts:
         initials = {len(part[:match.start('letter')].lower()):match['letter']
                     for match in MASKED_LETTER.finditer(part)}
+        titles = {len(part[:match.start()].lower()):SPOKEN_TITLE_VARIANTS[match['title'].casefold()]
+                  for match in NAMED_SPOKEN_TITLE.finditer(part) if match['name'][0].isupper()}
         part = part.lower().replace('’', "'")
         compounds = []
         for term in OBSERVER_TERMS.finditer(part):
@@ -173,6 +176,8 @@ def primary_word_groups(parts, labels):
                 spelling = OBSERVER_COUNTS[form]
             if letter:=initials.get(term.start()):
                 spelling = '(?:'+'|'.join((form,*MASKED_LETTER_READINGS[letter]))+')'
+            if title:=titles.get(term.start()):
+                spelling = f'(?:{form}|{title})'
             compounds.append(spelling or ' ?'.join(re.escape(word) for word in words(term[0])))
         patterns.append(' '.join(compounds))
     if not any(' ?' in pattern or '(?:' in pattern for pattern in patterns):

@@ -10,6 +10,17 @@ from audiobook.importers import inspect
 TEXT = 'The rain stopped. The room was empty. “Wait by the door,” she whispered. The lamps went out.'
 
 
+def test_named_title_spelling_preserves_timing_tokens_and_the_intended_name():
+    parts = ['Say, rather,','that Mister Markham has arrived.']
+    labels = 'say rather that mr markham has arrived'.split()
+    assert quote_timing.primary_word_groups(parts,labels)==[labels[:2],labels[2:]]
+    for transcript in ('say rather that dr markham has arrived',
+                       'say rather that mr wilson has arrived',
+                       'say rather that markham has arrived'):
+        assert quote_timing.primary_word_groups(parts,transcript.split()) is None
+    assert quote_timing.primary_word_groups(['The doctor hurried.'],['the','dr','hurried']) is None
+
+
 def test_masked_letter_keeps_observer_positions_and_rejects_another_word():
     parts = ['Business at L—','and a short rest.']
     for spelling in ('l','el','ell','elle'):

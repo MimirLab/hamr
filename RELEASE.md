@@ -1,4 +1,9 @@
-# hamr 0.4.9.dev159
+# hamr 0.4.9.dev160
+
+- Full Cast can retry a continuing actor sentence with a pause at the printed comma before a source-verified narrator tag when the first take has no checked cut. It verifies the complete take and both sides of the insertion and keeps the printed punctuation in the companion.
+- Speech timing recognizes the exact abbreviated or spoken title before the same name, such as “Mr Markham” and “Mister Markham.” Treating those spellings alike leaves the physical cut and word checks in force.
+
+## hamr 0.4.9.dev159
 
 - If the continuous take fails at a printed place initial such as “at L—” just before a verified narrator aside, Hamr can retry it with the letter spelled out and a pause. The speech checks recognize exact spellings of the spoken letter at that source position. The companion keeps the original spelling and punctuation.
 
