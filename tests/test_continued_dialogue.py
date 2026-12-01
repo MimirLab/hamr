@@ -99,6 +99,21 @@ def test_one_authored_direction_can_cover_the_complete_continued_thought(tmp_pat
     assert not links
 
 
+def test_direct_address_can_keep_the_same_whisper_instruction(tmp_path):
+    path = tmp_path/'address.txt'
+    path.write_text('“My dear Anne,” whispered Henry, “I know where the key is.”',encoding='utf-8')
+    reading = plan(inspect(path),{'full_cast':{}})
+    first,report,second = reading['utterances']
+    for unit in (first,second):
+        assert unit['cast']['delivery']=='whisper'
+        unit['performance'] = {'synthesis':unit['text'],'instruction':'Whisper every word.','cfg_scale':1}
+    left,right,edge = next(continued_dialogue.source_turns(reading))
+    assert (left,right)==(first,second)
+    assert edge['reporter']==report['id']
+    assert edge['parts']==['My dear Anne,','I know where the key is.']
+    assert edge['synthesis_options']['instruction']=='Whisper every word.'
+
+
 def test_same_source_turn_can_cross_its_tag_and_keeps_other_takes_independent(tmp_path,monkeypatch):
     from audiobook import full_cast, quote_timing
 

@@ -501,17 +501,18 @@ def source_turns(plan, revision=REVISION):
                    for unit in (first,tag,second)):
                 continue
             thought = narrator_thought(first,tag,second)
-            if direction:
-                if thought and thought[1]==0:
-                    parts = [complete_quote_text(unit['text'],nested=True) for unit in (first,second)]
-                    if all(parts):
-                        yield first,second,{'turn':turn,'reporter':tag['id'],'source':source,
-                                            'parts':parts,'synthesis_options':direction}
-                continue
-            if thought and thought[1:]==(0,len(second['text'])):
-                yield first,second,{'turn':turn,'reporter':tag['id'],'source':source,'parts':thought[0]}
-            elif revision>=15 and not thought and (parts:=direct_address_thought(first,tag,second)):
-                yield first,second,{'turn':turn,'reporter':tag['id'],'source':source,'parts':parts}
+            parts = None
+            if thought and direction and thought[1]==0:
+                parts = [complete_quote_text(unit['text'],nested=True) for unit in (first,second)]
+            elif thought and thought[1:]==(0,len(second['text'])):
+                parts = thought[0]
+            elif revision>=15 and not thought:
+                parts = direct_address_thought(first,tag,second)
+            if parts and all(parts):
+                edge = {'turn':turn,'reporter':tag['id'],'source':source,'parts':parts}
+                if direction:
+                    edge['synthesis_options'] = direction
+                yield first,second,edge
             continue
         left,right = (unit['text'].strip().strip('“”"').strip() for unit in (first,second))
         dash = revision>=5 and DASH_ASIDE.fullmatch(tag['text'])
