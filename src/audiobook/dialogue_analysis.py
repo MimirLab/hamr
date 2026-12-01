@@ -17,6 +17,7 @@ CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
 NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*[,.!?;:—–]|[ \t]*$)')
 VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintly)\s*[,.;:!?…—–]*\s*$')
 REPORTING_ADVERB = re.compile(r'\s+(?:[a-z]+ly|right now|now)(?:\s+(?:[a-z]+ly|now))*$')
+WRAPPED_REPORT_ONSET = re.compile(r'\s*[a-z]+ly\s*[:,]\s*')
 REPORTING_MANNER_PHRASE = re.compile(
     r'\s+(?:in\s+an?\s+(?:[a-z-]+\s+){1,3}(?:manner|tone|voice)|with\s+(?:enthusiasm|sobriety|decision))$')
 REPORTING_SUBJECT_HEADS = frozenset((
@@ -436,7 +437,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False,
                     pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False,
                     wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
-                    native_title_wraps=()):
+                    native_title_wraps=(), wrapped_preposed_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
 
@@ -467,6 +468,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     forward = rf'{speaker}\s+{aux}{verb}{adverb}'
     reverse = rf'{verb}\s+{speaker}{adverb}'
     before = re.compile(rf'(?<!\w){forward}\s*[:,]\s*$')
+    wrapped_before = (re.compile(before.pattern.replace(r'\ ',r'\s+')) if wrapped_preposed_reports else None)
     before_inverted = re.compile(rf'(?<!\w){reverse}\s*[:,]\s*$')
     # The named subject can reach a speech verb through a relative clause,
     # as in “by Lydia, who, flying to her, cried in a half whisper”.
@@ -582,7 +584,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         previous = outer[index-1].end if index else 0
         following = outer[index+1].start if index+1<len(outer) else len(text)
         intervening = text[previous:quote.start]
-        prefix = intervening.rsplit('\n\n',1)[-1]
+        paragraphs = intervening.rsplit('\n\n',2)
+        prefix = paragraphs[-1]
         suffix = text[quote.end:following].split('\n\n',1)[0]
         seam = quote.end+len(suffix)
         if seam in native_label_wraps and seam<following and re.fullmatch(
@@ -605,6 +608,14 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             candidate = rises_to_speak.search(prefix) or opens_turn.search(prefix)
             if candidate and person_name(candidate['actor']):
                 prefix_match = candidate
+        if (prefix_match is None and wrapped_before and len(paragraphs)>1
+                and WRAPPED_REPORT_ONSET.fullmatch(prefix)
+                and quote.start-len(prefix)-2 in native_title_wraps):
+            prior = paragraphs[-2]
+            joined = prior+'  '+prefix
+            if ((candidate:=wrapped_before.search(joined)) and candidate.end('actor')<=len(prior)
+                    and candidate.start('verb')<len(prior)):
+                prefix,prefix_match = joined,candidate
         suffix_match = after.match(suffix) or inverted.match(suffix)
         if titled_epithets:
             titled_suffix = suffix
@@ -1206,7 +1217,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  rejoinder_reports=identity_revision>=89,
                                  wrapped_pronoun_reports=identity_revision>=92,
                                  vocal_outcry_reports=identity_revision>=98,
-                                 titled_epithets=identity_revision>=99,native_title_wraps=native_title_wraps)
+                                 titled_epithets=identity_revision>=99,native_title_wraps=native_title_wraps,
+                                 wrapped_preposed_reports=identity_revision>=101)
         if identity_revision>=100:
             from .dialogue_context import protected_ownership
 

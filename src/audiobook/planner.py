@@ -4,7 +4,7 @@ from .abbreviations import EMAIL_LOCAL
 from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=172
+RULE_NUMBER=173
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -32,6 +32,7 @@ CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
 NARRATED_THOUGHT_RULES=rules_since(166)
 TYPOGRAPHIC_CUTOFF_RULES=rules_since(170)
+NARRATOR_PICKUP_RULES=rules_since(173)
 CORROBORATED_CHARACTER_RULES=rules_since(112)
 SPARSE_REGISTER_SCREEN_RULES=rules_since(134)
 VIEWPOINT_HEADING_RULES=rules_since(117)
@@ -767,6 +768,10 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         readings = {row['block']:row.get('spoken_prefix','')+row['spoken'] for row in decisions}
         utterances = partition_following_sentences(utterances,casting.discovery['dialogue_turns'],readings,
                                                    whole_thought=rule_revision in NARRATED_THOUGHT_RULES)
+        if rule_revision in NARRATOR_PICKUP_RULES:
+            from .continued_dialogue import partition_narrator_pickups
+
+            utterances = partition_narrator_pickups(utterances,cast_report,decisions,doc.json())
         for i,unit in enumerate(utterances,1):
             unit['id']=f'u{i:05d}'
     catalog=None

@@ -11,6 +11,91 @@ from audiobook.planner import plan
 from audiobook.pronunciation import words
 
 
+@pytest.mark.parametrize(('text','actor','delivery'), [
+    ('Both combatants saluted. The Colonel said quietly, "Engage!" and the two blades touched and tingled.',
+     'The Colonel','murmured'),
+    ('I drifted asleep. A voice shouted, “Fire away,” and I fainted and knew nothing more.',
+     'A voice','forceful'),
+])
+def test_narrators_request_continues_around_the_owned_quote(tmp_path,monkeypatch,text,actor,delivery):
+    from audiobook import quote_timing
+
+    path = tmp_path/'narrator.txt'
+    path.write_text(text,encoding='utf-8')
+    reading = plan(inspect(path),{'full_cast':{}})
+    opening,first,spoken,last = reading['utterances']
+    assert [u['cast']['label'] for u in reading['utterances']]==['Narrator','Narrator',actor,'Narrator']
+    assert words(' '.join(u['text'] for u in reading['utterances']))==words(text)
+    assert not opening['cast']['evidence'] and first['cast']['kind']=='reporting_clause'
+    assert spoken['cast']['delivery']==delivery
+    assert not list(continued_dialogue.source_turns(reading,16))
+    left,right,link = next(continued_dialogue.source_turns(reading))
+    assert (left,right)==(first,last)
+    assert link['parts']==[first['text'],last['text']]
+    assert link['source']==[u['cast']['reading_parts'][0] for u in (first,spoken,last)]
+    assert link['narrator_pickup']['utterance']==spoken['id']
+    assert 'synthesis_options' not in link
+
+    narrator = {'reference_sha256':'a'*64,'transcript':'The rain fell steadily.'}
+    actor_voice = {**narrator,'reference_sha256':'b'*64}
+    speaker = spoken['cast']['speaker']
+    job = {'plan':reading,'voice':narrator,'cast_voices':{speaker:actor_voice},'backend':{},
+           'continued_dialogue_contract':continued_dialogue.REVISION}
+    monkeypatch.setattr(quote_timing,'alignment_models',lambda *_:{'fluid':{}})
+    before = jobs.clip_key(spoken,job)
+    continued_dialogue.bind(None,job)
+    l,r = [continued_dialogue.selection(job,unit) for unit in (first,last)]
+    assert l['binding']==r['binding'] and (l['side'],r['side'])==(0,1)
+    assert l['revision']==r['revision']==17
+    assert not continued_dialogue.selection(job,spoken) and jobs.clip_key(spoken,job)==before
+    assert not continued_dialogue.selection(job,opening)
+    job['cast_voices'][speaker] = narrator
+    continued_dialogue.bind(None,job)
+    assert not any(continued_dialogue.selection(job,unit) for unit in (first,spoken,last))
+
+
+@pytest.mark.parametrize('shift',[0,15])
+def test_preposed_narrator_report_requires_verified_native_pdf_line_wrap(shift):
+    from audiobook.core import Block, Document
+
+    lines = ('The principals saluted. The Colonel said',
+             'quietly, “Engage!” and the two blades touched and tingled.',
+             'Everybody watched.')
+    blocks = [Block(f'b{i}',text,{'format':'pdf','page':1,'line':i+1,
+              'rect':[54+(shift if i==1 else 0),720-i*14,410,731-i*14]}) for i,text in enumerate(lines)]
+    doc = Document('The duel','pdf','a'*64,blocks)
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-172')
+    after = plan(doc,{'full_cast':{}})
+    assert not list(continued_dialogue.source_turns(before,16,document=doc.json()))
+    assert [word for unit in after['utterances'] for word in words(unit['text'])]==words(' '.join(lines))
+    links = list(continued_dialogue.source_turns(after,document=doc.json()))
+    if shift:
+        assert not links
+        assert all(unit['cast']['label']=='Narrator' for unit in after['utterances'])
+    else:
+        _,_,edge = links.pop()
+        assert edge['parts']==['The Colonel said quietly,','and the two blades touched and tingled.']
+        assert [unit['cast']['label'] for unit in after['utterances']]==[
+            'Narrator','Narrator','The Colonel','Narrator','Narrator']
+        assert after['utterances'][2]['performance_candidate']['recipe']=='murmured'
+        assert len({part['block'] for part in edge['source']})==2
+        assert not links
+
+
+@pytest.mark.parametrize('text', [
+    'The Colonel said quietly, “Engage!” And the two blades touched and tingled.',
+    'The Colonel said quietly, “Engage!”\n\nand the two blades touched and tingled.',
+    'The Colonel said quietly, “Engage! I insist.” and the two blades touched and tingled.',
+    'The Colonel said quietly, “Engage!” said Mary, and the two blades touched and tingled.',
+    'The Colonel smiled, as much as to say, “Engage!” and the two blades touched and tingled.',
+])
+def test_narrator_pickup_requires_one_printed_sentence_and_its_directly_reported_turn(tmp_path,text):
+    path = tmp_path/'not-a-pickup.txt'
+    path.write_text(text,encoding='utf-8')
+    reading = plan(inspect(path),{'full_cast':{}})
+    assert not list(continued_dialogue.narrator_pickups(reading))
+
+
 @pytest.mark.parametrize('opening,closing', [('"','"'),('‘','’'),('“','”')])
 def test_direct_address_keeps_the_actors_complete_following_request(tmp_path,monkeypatch,opening,closing):
     from audiobook import full_cast, quote_timing

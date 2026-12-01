@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev147
+# hamr 0.4.9.dev148
+
+- Full Cast can keep a narrator's sentence together across a separately voiced quotation. Hamr verifies both slices before restoring the actor's line in source order, with the original speaker and delivery. A verified native PDF line wrap can carry an introductory report such as “The Colonel said quietly” into the quotation that follows.
+
+## hamr 0.4.9.dev147
 
 - Natural mastering uses one gain for the verified slices of a continuing Full Cast performance. The actor keeps the emphasis and volume changes from the original reading across reporting tags and spoken interruptions.
 

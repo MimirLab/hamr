@@ -11,13 +11,13 @@ import numpy as np
 from . import full_cast, performance, quote_timing, speech_text
 from .backend import validate_pcm, validate_request
 from .boundaries import sentence_spans
-from .core import Error, RATE, atomic, digest, fault, key, loadjson, writejson
+from .core import Block, Error, RATE, atomic, digest, fault, key, loadjson, writejson
 from .dialogue_actions import DASH_ASIDE
 from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 16
+REVISION = 17
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -38,6 +38,7 @@ SENTENCE_END = re.compile(r'''(?:[!?]|(?<!\.)\.)["”]?$''')
 INTERRUPTING_DASH = r'(?:--|—|–)'
 INTERRUPTED_END = re.compile(INTERRUPTING_DASH+r'$')
 CONTINUED_START = re.compile(INTERRUPTING_DASH+r'\s*(?=[a-z])')
+NARRATOR_PICKUP = re.compile(r'^(?:and|or|but|as|when|while|before|after|until|because)\s+\w')
 
 
 def independently_directed(unit, *, require_complete=True):
@@ -492,7 +493,100 @@ def partition_passage(unit, readings, cuts, whole_thought):
     return sections
 
 
-def source_turns(plan, revision=REVISION):
+def adjacent_reading_parts(source, readings, native_blocks):
+    """Keep every intervening source character or verify the physical line wrap."""
+    from .pdf_layout import adjacent_native_lines
+
+    for left,right in pairwise(source):
+        a,b = left['block'],right['block']
+        if a==b:
+            if readings[a][left['end']:right['start']].strip():
+                return False
+        elif (readings[a][left['end']:].strip() or readings[b][:right['start']].strip()
+                or a not in native_blocks or b not in native_blocks
+                or not adjacent_native_lines(Block(**native_blocks[a]),Block(**native_blocks[b]))):
+            return False
+    return True
+
+
+def narrator_pickups(plan, document=None):
+    """Follow one printed narrator sentence around its independently spoken quotation."""
+    cast = plan['full_cast']
+    turns = {turn['id']:turn for turn in cast.get('dialogue_turns',())}
+    quotes = {quote['id']:quote for quote in cast.get('quotation_fragments',())}
+    decisions = {row['block']:row for row in plan.get('decisions',())}
+    block_order = {block:index for index,block in enumerate(decisions)}
+    readings = {bid:row.get('spoken_prefix','')+row['spoken'] for bid,row in decisions.items()
+                if row.get('action')=='speak'}
+    native_blocks = ({block['id']:block for block in document['blocks']}
+                     if document and document.get('format')=='pdf' else {})
+    units = plan['utterances']
+    for first,spoken,last in zip(units,units[1:],units[2:]):
+        a,b,c = (unit.get('cast',{}) for unit in (first,spoken,last))
+        if (a.get('speaker')!=full_cast.NARRATOR or c.get('speaker')!=full_cast.NARRATOR
+                or a.get('kind') not in ('narration','reporting_clause') or c.get('kind')!='narration'
+                or c.get('reported_turns') or b.get('kind')!='dialogue'
+                or independently_directed(first) or independently_directed(last)):
+            continue
+        if (not first['text'].endswith(',') or not NARRATOR_PICKUP.match(last['text'])
+                or not (inner:=complete_quote_text(spoken['text'])) or not words(inner)
+                or len(list(sentence_spans(inner)))!=1):
+            continue
+        if (not (turn:=direct_spoken_turn(spoken,turns,quotes))
+                or a.get('reported_turns')!=[turn['id']]
+                or a.get('exit',{}).get('reported_turns')!=[turn['id']]):
+            continue
+        window = (first,spoken,last)
+        source = exchange_source(window,block_order)
+        if (not source or not all(part['block'] in readings for part in source)
+                or not adjacent_reading_parts(source,readings,native_blocks)):
+            continue
+        if any(' '.join(readings[p['block']][p['start']:p['end']] for p in unit['cast']['reading_parts']).split()
+               !=unit['text'].split() for unit in window):
+            continue
+        yield first,last,{'turn':turn['id'],'parts':[first['text'],last['text']],'source':source,
+                          'narrator_pickup':{'utterance':spoken['id'],'turn':turn['id'],'speaker':b['speaker']}}
+
+
+def narration_spans(text):
+    return list(narrator_sentences(text,(0,len(text))))
+
+
+def partition_narrator_pickups(units, cast, decisions, document):
+    """Isolate the interrupted sentence without moving words or source authority."""
+    plan = {'utterances':units,'full_cast':cast,'decisions':decisions}
+    candidates = list(narrator_pickups(plan,document))
+    if not candidates:
+        return units
+    readings = {row['block']:row.get('spoken_prefix','')+row['spoken'] for row in decisions}
+    sources = {row['id']:row['source'] for row in document['blocks']}
+    projected = {}
+    for first,last,_ in candidates:
+        lead = narration_spans(first['text'])[-1]['start']
+        stop = narration_spans(last['text'])[0]['end']
+        left = partition_passage(first,readings,[lead],False) if lead else (first,)
+        right = partition_passage(last,readings,[stop],False) if stop<len(last['text']) else (last,)
+        if len(left)==2:
+            head,report = left
+            tags = first['cast']['evidence']
+            def covered(part):
+                bid,start,end = (part[field] for field in ('block','start','end'))
+                text = sources[bid]
+                end = start+len(text[start:end].rstrip())
+                span = SpanProjection(text,readings[bid]).span(start,end)
+                return span and any(p['block']==bid and p['start']<=span[0]<span[1]<=p['end']
+                                    for p in report['cast']['reading_parts'])
+            if not tags or not all(covered(part) for part in tags):
+                continue
+            entry,exit = (first['cast'][field] for field in ('entry','exit'))
+            head['cast'].update(evidence=[],source_turns=[],reported_turns=[],entry=entry,exit=entry)
+            report['cast'].update(kind='reporting_clause',entry=exit,exit=exit)
+        if len(left)==(2 if lead else 1) and len(right)==(2 if stop<len(last['text']) else 1):
+            projected.update({first['id']:left,last['id']:right})
+    return [part for unit in units for part in projected.get(unit['id'],(unit,))]
+
+
+def source_turns(plan, revision=REVISION, *, document=None):
     """Find source-owned continuations around narration or independently owned replies."""
     turns = plan.get('full_cast',{}).get('dialogue_turns',())
     for _,first,tag,second,turn,source,direction in source_links(plan['utterances'],turns,revision):
@@ -531,6 +625,10 @@ def source_turns(plan, revision=REVISION):
         yield from cross_speaker_links(plan,revision)
     if revision>=13 and plan.get('full_cast'):
         yield from parenthetical_links(plan,revision)
+    if revision>=17 and plan.get('full_cast'):
+        for first,last,edge in narrator_pickups(plan,document):
+            if all(len(narration_spans(unit['text']))==1 for unit in (first,last)):
+                yield first,last,edge
 
 
 def cross_speaker_groups(pairs):
@@ -557,7 +655,7 @@ def bind(store, job):
     revision = job.get('continued_dialogue_contract')
     if revision not in range(1,REVISION+1) or 'full_cast' not in job['plan']:
         return
-    possible = list(source_turns(job['plan'],revision))
+    possible = list(source_turns(job['plan'],revision,document=job.get('document')))
     if not possible:
         job.pop('continued_dialogue',None)
         return
@@ -566,6 +664,7 @@ def bind(store, job):
     previous_units = previous.get('units', {})
     if not recipe or 'fluid' not in recipe:
         return
+    utterances = {unit['id']:unit for unit in job['plan']['utterances']}
     units = {}
     if revision>=9:
         groups = list(linked_groups(pair for pair in possible if 'interjections' not in pair[2]))
@@ -588,6 +687,10 @@ def bind(store, job):
         reference = full_cast.voice_identity(voice)
         if any(reference!=full_cast.voice_identity(full_cast.effective_voice(job,unit)) for unit in members[1:]):
             continue
+        if pickup:=turn.get('narrator_pickup'):
+            inserted = full_cast.effective_voice(job,utterances[pickup['utterance']])
+            if not inserted or full_cast.voice_identity(inserted)==reference:
+                continue
         turn = {**turn,'parts':[speech_text.clean(job,part) for part in turn['parts']]}
         try:
             validate_request(' '.join(turn['parts']),voice,turn.get('synthesis_options',{}).get('instruction'))
@@ -606,6 +709,8 @@ def bind(store, job):
             contract = 14
         if turn.get('synthesis_options'):
             contract = 16
+        if turn.get('narrator_pickup'):
+            contract = 17
         binding = key([contract,turn,reference,job['backend'],recipe])
         if (revision>=15 and any(unit.get('seed',42)!=42 for unit in members)
                 and any(previous_units.get(unit['id'],{}).get('binding')!=binding for unit in members)):
@@ -962,8 +1067,11 @@ def render(store, job, option, synthesize):
     start,end = edges[side:side+2]
     fragment,audio = validate_pcm(data[2*start:2*end],option['parts'][side])
     origin = {'revision':revision,'binding':option['binding'],'native_pcm_sha256':receipt['sha256'],
-              'native_samples':total,'sample_range':[start,end],'quiet_range':cut['quiet'],
-              'actor_turn':option['turn']}
+              'native_samples':total,'sample_range':[start,end],'quiet_range':cut['quiet']}
+    if pickup:=option.get('narrator_pickup'):
+        origin['narrator_pickup'] = pickup
+    else:
+        origin['actor_turn'] = option['turn']
     if 'reporter' in option:
         origin['reporting_utterance'] = option['reporter']
     if reporters:=option.get('reporters'):
