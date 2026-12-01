@@ -11,6 +11,47 @@ from audiobook.planner import plan
 from audiobook.pronunciation import words
 
 
+@pytest.mark.parametrize('opening,closing', [('"','"'),('‘','’'),('“','”')])
+def test_direct_address_keeps_the_actors_complete_following_request(tmp_path,monkeypatch,opening,closing):
+    from audiobook import full_cast, quote_timing
+
+    path = tmp_path/'address.txt'
+    path.write_text(
+        f"{opening}My dear Rick,{closing} said Mr. Jarndyce, poking the fire, "
+        f"{opening}I'll take an oath it is in the east. I can feel it already.{closing}",
+        encoding='utf-8',
+    )
+    reading = plan(inspect(path),{'full_cast':{}})
+    first,report,second = reading['utterances']
+    assert [unit['cast']['label'] for unit in (first,report,second)]==[
+        'Mr. Jarndyce','Narrator','Mr. Jarndyce']
+    assert not list(continued_dialogue.source_turns(reading,14))
+    voice = {'reference_sha256':'a'*64,'transcript':'That one is in the garden.'}
+    monkeypatch.setattr(full_cast,'effective_voice',lambda *_:voice)
+    monkeypatch.setattr(quote_timing,'alignment_models',lambda *_:{'fluid':{}})
+    job = {'plan':reading,'backend':{},'continued_dialogue_contract':continued_dialogue.REVISION}
+    before = jobs.clip_key(report,job)
+    continued_dialogue.bind(None,job)
+    a,b = [continued_dialogue.selection(job,unit) for unit in (first,second)]
+    assert a['binding']==b['binding'] and (a['side'],b['side'])==(0,1)
+    assert a['parts']==['My dear Rick,',"I'll take an oath it is in the east. I can feel it already."]
+    assert a['reporter']==report['id']
+    assert not continued_dialogue.selection(job,report) and jobs.clip_key(report,job)==before
+
+
+@pytest.mark.parametrize('text', [
+    '“Dear me,” said Walter, “I should have thought of that.”',
+    '“My dear Rick!” said Walter. “I should have thought of that.”',
+    '“My dear Rick,” said Walter. “I should have thought of that,” replied Gail.',
+    '“My dear Rick,” said Walter in a whisper, “I should have thought of that.”',
+    '“My dear Rick,” said Walter, “I should have thought of that, and—”',
+])
+def test_direct_address_does_not_bridge_another_source_or_delivery_boundary(tmp_path,text):
+    path = tmp_path/'address.txt'
+    path.write_text(text,encoding='utf-8')
+    assert not list(continued_dialogue.source_turns(plan(inspect(path),{'full_cast':{}})))
+
+
 def test_same_source_turn_can_cross_its_tag_and_keeps_other_takes_independent(tmp_path,monkeypatch):
     from audiobook import full_cast, quote_timing
 

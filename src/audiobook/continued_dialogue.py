@@ -17,7 +17,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 14
+REVISION = 15
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -29,6 +29,7 @@ REJECTED_SIGNAL = {'invalid_pcm','take_duration','silent_take','clipped_take','t
 FRONTED_CLAUSE = re.compile(r'^(?:before|when|while|whenever|until|unless|if|once|after|as soon as|'
                             r'although|even though|even if|provided that)\s+\w',re.IGNORECASE)
 FIRST_PERSON = re.compile(r"^[\"“]?I(?:\s|['’](?:m|d|ll|ve)\b)")
+DEAR_ADDRESS = re.compile(r'(?i:(?:my )?dear)\s+(.+),')
 SENTENCE_END = re.compile(r'''(?:[!?]|(?<!\.)\.)["”]?$''')
 INTERRUPTING_DASH = r'(?:--|—|–)'
 INTERRUPTED_END = re.compile(INTERRUPTING_DASH+r'$')
@@ -383,6 +384,24 @@ def narrator_thought(first, tag, second):
     return [left,head['text']],start,end
 
 
+def direct_address_thought(first, tag, second):
+    """Attach a short direct address to the actor's existing complete request."""
+    from .dialogue_identity import courtesy_address, person_name
+
+    left = complete_quote_text(first['text'])
+    if not (left and tag['text'].endswith(',') and (address:=DEAR_ADDRESS.fullmatch(left))):
+        return None
+    addressee = address[1]
+    if not (courtesy_address(addressee) or person_name(addressee)):
+        return None
+    right = complete_quote_text(second['text'],nested=True)
+    if not (right and FIRST_PERSON.match(right) and SENTENCE_END.search(right)):
+        return None
+    # Keep a second sentence already in the actor's request intact. Adding
+    # the address should never add a new generation break within that take.
+    return [left,right]
+
+
 def partition_following_sentences(units, turns, readings, *, whole_thought=False):
     """Keep the owned thought and neighboring sentences in separate source ranges."""
     boundaries = defaultdict(set)
@@ -457,6 +476,8 @@ def source_turns(plan, revision=REVISION):
             thought = narrator_thought(first,tag,second)
             if thought and thought[1:]==(0,len(second['text'])):
                 yield first,second,{'turn':turn,'reporter':tag['id'],'source':source,'parts':thought[0]}
+            elif revision>=15 and not thought and (parts:=direct_address_thought(first,tag,second)):
+                yield first,second,{'turn':turn,'reporter':tag['id'],'source':source,'parts':parts}
             continue
         left,right = (unit['text'].strip().strip('“”"').strip() for unit in (first,second))
         dash = revision>=5 and DASH_ASIDE.fullmatch(tag['text'])

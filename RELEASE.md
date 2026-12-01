@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev142
+# hamr 0.4.9.dev143
+
+- Full Cast can record a short direct address such as “My dear Rick” together with the actor’s following speech across a narrator tag. Hamr restores the narrator between checked slices. If either slice fails verification, it uses separate takes. The actor’s following passage keeps its existing sentence boundaries.
+
+## hamr 0.4.9.dev142
 
 - Full Cast preserves the named speaker on both sides of a reporting clause with an attached action or speaking direction. In “said Richard in a whisper,” the narrator reads the printed tag and Richard whispers both parts of his speech. The rule also handles a verified native PDF line wrap through the tag.
 
