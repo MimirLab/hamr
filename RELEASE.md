@@ -1,4 +1,9 @@
-# hamr 0.4.9.dev160
+# hamr 0.4.9.dev161
+
+- Full Cast keeps an actor’s thought together when the next line has a report such as “she repeated her words.” The pronoun is the subject of that report. The preceding speech keeps its own speaker evidence.
+- When the speech check disputes the ending of a repeated line read by the narrator, Hamr can try a sentence break in the Breeze request. Both speech checkers must recover the planned words. The companion keeps the original punctuation.
+
+## hamr 0.4.9.dev160
 
 - Full Cast can retry a continuing actor sentence with a pause at the printed comma before a source-verified narrator tag when the first take has no checked cut. It verifies the complete take and both sides of the insertion and keeps the printed punctuation in the companion.
 - Speech timing recognizes the exact abbreviated or spoken title before the same name, such as “Mr Markham” and “Mister Markham.” Treating those spellings alike leaves the physical cut and word checks in force.
