@@ -1548,6 +1548,25 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for row in name_reviews:
             if identity and identity.get(row['id'],{}).get('link')=='yes':
                 source_aliases[tuple(row['names'])] = row['evidence'],'verified_pen_name'
+    if identity_revision>=116:
+        from .dialogue_name_links import narrated_name_links
+
+        printed,reviewed_names = narrated_name_links(pen_name_scenes,identity_reports,bindings,roles,
+                                                     initial_roles,block_order,distinct=distinct)
+        competing = {frozenset(pair) for pair in source_aliases}
+        competing.update(frozenset(row['names']) for row in name_reviews)
+        source_aliases.update((pair,proof) for pair,proof in printed.items() if frozenset(pair) not in competing)
+        if identity is not None:
+            for row in reviewed_names:
+                if frozenset(row['names']) in competing:
+                    continue
+                name_reviews.append(row)
+                review = identity.get(row['id'],{})
+                observed = review.get('observed') or {}
+                if (review.get('link')=='yes' and review.get('forms')==row['pair']
+                        and review.get('evidence')==row['evidence'] and isinstance(observed,dict)
+                        and observed.get('name_witness')=='signed_writer'):
+                    source_aliases[tuple(row['names'])] = row['evidence'],'verified_narrated_name'
     contractions = {}
     if identity_revision>=87:
         from .dialogue_titles import title_contractions
@@ -1556,9 +1575,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity is not None:
         from .character_review import name_questions, resolve, viewpoint_questions
 
+        narrated_pairs = {frozenset(row['names']) for row in name_reviews if row.get('narrated_name_use')}
         identity_questions = name_questions(names,reports,scenes,bindings,initial_roles,distinct=distinct)
         identity_questions = [row for row in identity_questions if tuple(row['names']) not in source_aliases
-                              and tuple(row['names']) not in contractions]
+                              and tuple(row['names']) not in contractions
+                              and frozenset(row['names']) not in narrated_pairs]
         identity_questions.extend(viewpoint_questions(scenes,reports,viewpoint_evidence,names))
         approved.extend(resolve(identity_questions,identity,bindings,roles,initial_roles,viewpoint_evidence,
                                 distinct=distinct))

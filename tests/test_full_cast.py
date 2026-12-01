@@ -2393,6 +2393,118 @@ def test_reviewed_pen_name_is_projected_before_dossier_and_casting(recognized_ac
     assert enhanced['dossiers'][link['role']]['spoken_words']==9
 
 
+@pytest.mark.parametrize('case', ['accepted','negative_answer','wrong_witness','changed_proof','speaker_conflict',
+                                 'different_signature','different_departure','other_writer','relative_note',
+                                 'shared_title'])
+def test_signed_correspondence_asks_about_the_writer_and_preserves_both_forms(case):
+    from audiobook.cast_analysis import REVISION
+    from audiobook.core import key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    lines = ['“I must go,” said Mrs. Bell.', 'Mrs. Bell smiled and thanked him.',
+             'She shook hands and left.', 'Nora Bell.',
+             'Her note, making the appointment, lay on the table.', '“I will come again,” said Nora.']
+    if case=='speaker_conflict':
+        lines.append('Nora spoke to Mrs. Bell.')
+    elif case=='different_signature':
+        lines[3] = 'Nora Jones.'
+    elif case=='different_departure':
+        lines[2] = 'He shook hands and left.'
+    elif case=='other_writer':
+        lines[1] = 'Mrs. Bell thanked her daughter Nora.'
+        lines[2] = 'She brought Nora’s note to him and left.'
+    elif case=='relative_note':
+        lines[2] = 'She left her daughter’s letter on the table and went away.'
+    elif case=='shared_title':
+        lines.append('She introduced the new Mrs. Bell over dinner.')
+    document = Document('The appointment','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    baseline = plan(document,{'full_cast':{}})
+    graph = Analysis(document,{},identity={},identity_revision=for_rules(RULES),shared_speech=True)
+    candidates = [row for row in graph.discovery['identity_questions'] if row.get('narrated_name_use')]
+    if case in ('speaker_conflict','different_signature','different_departure','other_writer','relative_note',
+                'shared_title'):
+        assert not candidates
+        return
+    candidate, = candidates
+    assert candidate['pair']==['Nora','Mrs. Bell'] and candidate['passages']==lines[1:5]
+    assert all(digest(lines[int(part['block'])][part['start']:part['end']].encode())==part['sha256']
+               for part in candidate['evidence'])
+    answer = {'kind':'alias','link':'no' if case=='negative_answer' else 'yes','forms':candidate['pair'],
+              'evidence':[] if case=='changed_proof' else candidate['evidence'],
+              'observed':{'name_witness':'familiar_address' if case=='wrong_witness' else 'signed_writer'}}
+    receipt = {'revision':REVISION,'source_sha256':document.source_sha256,'profile':{},
+               'identity':{candidate['id']:answer},'decisions':{},'runs':[],'oversized':[]}
+    updated = plan(document,{'full_cast':{'analysis':{**receipt,'sha256':key(receipt)}}})
+    assert [word for row in baseline['utterances'] for word in words(row['text'])]==[
+        word for row in updated['utterances'] for word in words(row['text'])]
+    cast = updated['full_cast']
+    assert [r['parts'] for r in cast['quotation_fragments']]==[
+        r['parts'] for r in baseline['full_cast']['quotation_fragments']]
+    links = [row for row in cast.get('identity_links',()) if row.get('basis')=='verified_narrated_name']
+    if case!='accepted':
+        assert not links
+        return
+    link, = links
+    owner = link['role']
+    assert [u['cast']['label'] for u in updated['utterances'] if u['cast']['speaker']==owner]==['Mrs. Bell','Nora']
+    assert cast['dossiers'][owner]['spoken_words']==7
+    assert len(cast['roles'])==2
+
+
+@pytest.mark.parametrize('case',['reciprocal','one_available','quoted','both_pinned','competing_thinker',
+                                 'new_participant','uncertain_statement'])
+def test_reciprocal_given_names_follow_the_printed_participants(case):
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    lines = ['“Are you leaving?” said Flick.', '“It is late,” said Lady Evelyn.',
+             '“I will miss her,” said Ada.', '“Come back early,” said Mrs. Tanner.',
+             'It was late, Flick thought, but there was still time. By the end of the week, '
+             'she and Mrs. Tanner had become Evelyn and Ada to each other, and were friends.']
+    if case=='quoted':
+        lines[-1] = '“'+lines[-1]+'”'
+    elif case=='one_available':
+        del lines[1]
+    elif case=='competing_thinker':
+        lines[-1] = lines[-1].replace('but there was still time.', 'but there was still time, Ada thought.')
+    elif case=='new_participant':
+        lines[-1] = lines[-1].replace('By the end of the week,','Ada entered the room. By the end of the week,')
+    elif case=='uncertain_statement':
+        lines[-1] = lines[-1].replace('By the end of the week,','Perhaps')
+    document = Document('A friendly visit','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    prior = plan(document,{'full_cast':{}},rule_revision='faithful-188')['full_cast']
+    config = {}
+    if case=='both_pinned':
+        config['roles'] = {row['id']:{'label':row['label']} for row in prior['roles']
+                           if row['label'] in ('Flick','Lady Evelyn')}
+    draft = Analysis(document,config,identity={},identity_revision=for_rules(RULES),shared_speech=True)
+    pairs = [row['forms'] for row in draft.discovery['identity_links'] if row.get('basis')=='narrated_familiar_name']
+    assert pairs==({'reciprocal':[['Lady Evelyn','Flick'],['Ada','Mrs. Tanner']],
+                    'one_available':[['Ada','Mrs. Tanner']],
+                    'both_pinned':[['Ada','Mrs. Tanner']]}.get(case,[]))
+
+
+def test_two_signed_names_with_one_title_do_not_propose_a_bookwide_merge():
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    lines = ['“I will call again,” said Nora.', '“Come in,” said Mrs. Bell.',
+             'Mrs. Bell thanked him.', 'She took her bag and left.', 'Nora Bell.',
+             'Her note lay on the table.', '“I brought the keys,” said Joan.',
+             'Mrs. Bell smiled at him.', 'She shook his hand and left.', 'Joan Bell.',
+             'Her letter rested on the mantelpiece.']
+    blocks = [Block(str(i),line,{},chapter='Part One' if i<6 else 'Part Two')
+              for i,line in enumerate(lines)]
+    doc = Document('Two visits','text','edition',blocks)
+    draft = Analysis(doc,{},identity={},identity_revision=for_rules(RULES),shared_speech=True)
+    assert not any(row.get('narrated_name_use') for row in draft.discovery['identity_questions'])
+
+
 @pytest.mark.parametrize('aside,beat,report,linked', [
     ('—he did not address Thery—', 'He seemed anxious to exculpate himself from the unspoken charge.',
      'he went on breathlessly', True),
