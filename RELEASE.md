@@ -2,6 +2,7 @@
 
 - Full Cast recognizes complete reporting clauses such as “screamed the Gryphon.” The named character reads the quotation and the narrator reads the printed report. Hamr evaluates a reply in a preceding paragraph on its own evidence.
 - The offline checker can match “Griffon” and “Gryphon” at the same spoken word. It keeps the original spelling and retains a dispute when the book identifies them as separate roles.
+- Speech checking recognizes “jelly-fish” and “jellyfish” at the same spoken occurrence.
 
 ## hamr 0.4.9.dev137
 

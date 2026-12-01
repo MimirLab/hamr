@@ -368,6 +368,16 @@ def test_dictionary_outcry_name_variant_keeps_distinct_roles_and_neighbor_words(
     assert notation_observation(expected,'the griffon did scream.')=='the Gryphon did scream.'
 
 
+def test_jelly_fish_spelling_preserves_other_words():
+    from audiobook.speech_compare import comparison_tokens, notation_observation
+
+    line = "Then when you've cleared all the jelly-fish out of the way."
+    transcript = "Then when you've cleared all the jellyfish out of the way."
+    assert comparison_tokens(notation_observation(line,transcript))==comparison_tokens(line)
+    omitted = transcript.replace(' all ',' ')
+    assert comparison_tokens(notation_observation(line,omitted))!=comparison_tokens(line)
+
+
 def test_scoped_name_spelling_preserves_other_words_and_name_positions():
     from audiobook.speech_compare import notation_observation
 

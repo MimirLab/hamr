@@ -30,7 +30,7 @@ PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',r
 # Keep the neighboring-word check and leave ambiguous splits such as "look out" alone.
 BOUNDARY_COMPOUNDS=(
     ('ante','room'),('any','one'),('arm','chair'),('bake','house'),('every','one'),
-    ('farm','hand'),('first','rate'),('iron','work'),('letter','press'),('man','servant'),
+    ('farm','hand'),('first','rate'),('iron','work'),('jelly','fish'),('letter','press'),('man','servant'),
     ('mid','air'),('mid','day'),('motor','car'),('note','paper'),('pen','holder'),
     ('pigeon','holes'),('pin','cushion'),('plain','clothes'),('plain','spoken'),
     ('pocket','book'),('port','cullis'),('pow','wow'),('rain','water'),('school','books'),
