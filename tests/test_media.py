@@ -128,6 +128,7 @@ def test_metadata_repackage_requires_the_original_recording_even_at_the_same_len
     original=Path(render(store,jid,allow_synthesis=False)['output'])
     original_packet_hash=packet_hash(original/'book.m4b')
     original_manifest=json.loads((original/'manifest.json').read_text())
+    original_report=json.loads((original/'report.json').read_text())
     repair(store,jid,metadata={'title':'An updated title'})
     revision=store.get(jid)
     assert revision['plan']['plan_sha256']==original_manifest['plan_sha256']
@@ -147,7 +148,9 @@ def test_metadata_repackage_requires_the_original_recording_even_at_the_same_len
     export=Path(outcome['output'])
     report=json.loads((export/'report.json').read_text())
     assert report['publication_metadata']['audio_stream_copy'] is False
-    assert report['decoded_audio']['difference_from_timeline']==0
+    # Older FFmpeg decoders can emit the final AAC frame's padding.
+    assert report['pcm_samples']==original_report['pcm_samples']
+    assert report['decoded_audio']==original_report['decoded_audio']
     assert packet_hash(export/'book.m4b')!=original_packet_hash
     assert packet_hash(original/'book.m4b')==original_packet_hash
 
