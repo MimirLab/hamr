@@ -567,8 +567,11 @@ def identified_reply_subjects(text, quotes, locations, roles, reports, block_ord
                 and ANSWER_OPENING.match(text[stop+1:right['end']-1])):
             # A narrator's complete remark to a named listener can occur
             # just before that listener's short quoted answer.
-            _,first_word,end = locations[finish-1]
-            first_word = max(gap_start,first_word)
+            paragraph = finish-1
+            while paragraph>begin and continues_native_paragraph(locations[paragraph-1][0],locations[paragraph][0]):
+                paragraph -= 1
+            first_word = max(gap_start,offsets[paragraph])
+            end = locations[finish-1][2]
             remarks = list(DIRECTED_REMARK.finditer(text,first_word,end))
             if not remarks:
                 continue

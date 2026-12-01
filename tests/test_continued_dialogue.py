@@ -41,13 +41,29 @@ def test_parenthetical_narrator_action_keeps_actor_time_phrase(tmp_path,note,pic
     assert reading['utterances'][-1]['text']=='Then I left.”'
 
 
-def test_named_listener_resumes_around_the_narrators_explanation(tmp_path):
-    path = tmp_path/'town.txt'
-    path.write_text('‘Say, rather,’ interposed Miss Wilson, ‘that Mr. Markham feels he should stay.’\n\n'
-                    'I observed to Miss Wilson, that it would perhaps be better to call again tomorrow.\n\n'
-                    '‘Oh, no!’ said she; ‘if you wait a minute, he will be sure to come; for '
-                    'he has business at L—’ (that was our market-town), ‘and will require a little '
-                    'refreshment before he goes.’',encoding='utf-8')
+@pytest.mark.parametrize('format',['txt','pdf'])
+def test_named_listener_resumes_around_the_narrators_explanation(tmp_path,format):
+    path = tmp_path/f'town.{format}'
+    introduction = '‘Say, rather,’ interposed Miss Wilson, ‘that Mr. Markham feels he should stay.’'
+    direction = ('I observed to Miss Wilson, that it would perhaps be better to call again tomorrow, '
+                 'when I should be sure to find him at home.')
+    reply = ('‘Oh, no!’ said she; ‘if you wait a minute, he will be sure to come; for he has business at L—’ '
+             '(that was our market-town), ‘and will require a little refreshment before he goes.’')
+    if format=='pdf':
+        from textwrap import wrap
+        from reportlab.pdfgen import canvas
+
+        pdf = canvas.Canvas(str(path),pagesize=(530,360))
+        pdf.setFont('Times-Roman',11)
+        y = 300
+        for paragraph in (introduction,direction,reply):
+            for line in wrap(paragraph,90,break_on_hyphens=False,break_long_words=False):
+                pdf.drawString(42,y,line)
+                y -= 14
+            y -= 13
+        pdf.save()
+    else:
+        path.write_text('\n\n'.join((introduction,direction,reply)),encoding='utf-8')
     reading = plan(inspect(path),{'full_cast':{}})
     first,last,edge = next((a,b,link) for a,b,link in continued_dialogue.source_turns(reading)
                           if 'refreshment' in b['text'])
