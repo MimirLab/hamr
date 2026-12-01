@@ -144,6 +144,27 @@ def test_an_ambiguous_surname_uses_enclosing_reports_of_one_local_titled_speaker
             assert first['speaker']==second['speaker']
 
 
+def test_a_physical_title_wrap_preserves_the_exact_named_report():
+    from audiobook.core import Block, Document
+    from audiobook.planner import plan
+
+    for boundary in ('\n','\n\n'):
+        text = f'''"Shall I sing 'Blue Eyed Mary'?" Miss{boundary}Swartz asked.'''
+        doc = Document('The song','text','edition',[Block('b0',text,{})])
+        before,new = [plan(doc,{'full_cast':{}},rule_revision=f'faithful-{rule}') for rule in (176,177)]
+        old_quote, = before['full_cast']['quotation_fragments']
+        new_quote, = new['full_cast']['quotation_fragments']
+        assert old_quote['parts']==new_quote['parts']
+        assert old_quote['speaker'] is None
+        if boundary=='\n':
+            mention = new_quote['mention']
+            assert text[mention['start']:mention['end']]=='Miss\nSwartz'
+            assert new_quote['surface_label']=='Miss Swartz'
+            assert new_quote['basis']=='explicit_reporting_clause'
+        else:
+            assert new_quote['speaker'] is None
+
+
 def test_elided_recipient_leaves_adjacent_dialogue_and_quoted_names_intact():
     source = '''"It worked!" he whispered to 'Becca. The tent was quiet.
 

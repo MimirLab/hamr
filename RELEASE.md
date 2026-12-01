@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev152
+# hamr 0.4.9.dev153
+
+- Full Cast can follow a named reporting tag when the title and surname wrap onto two lines within one paragraph. It keeps the exact printed ranges and does not treat separate paragraphs as one name.
+
+## hamr 0.4.9.dev152
 
 - Full Cast can synthesize one speaker’s thought across both a narrator’s reporting tag and an interruption from another character. It independently checks the words on both sides of each cut and restores every voice in printed order. If the whole take has no verified cut, an already supported shorter continuation can still be used.
 

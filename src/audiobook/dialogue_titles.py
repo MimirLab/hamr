@@ -21,6 +21,7 @@ STYLE = re.compile(r'(?<![\w’\x27-])(?:'+ '|'.join(
 )+r')(?=\s)',re.I)
 PERSON = r'[^\W\d_]+(?:[-\x27’][^\W\d_]+)*'
 NAME_SEQUENCE = re.compile(r'\s+('+PERSON+r')')
+INLINE_TITLE_WRAP = re.compile(STYLE.pattern+r'[ \t]*\n[ \t]*(?P<name>'+PERSON+r')',re.I)
 REPLACEMENT = re.compile(r'\b(?:another|new|former|next|acting|deputy)\s+([a-z]+)\b',re.I)
 JURISDICTION = re.compile(r'\s+(?:of|from|for)\s+',re.I)
 REPLY_VERBS = {'answered','replied','responded'}
@@ -32,6 +33,20 @@ def styled(form):
     first,_,rest = form.partition(' ')
     title = TITLES.get(first.rstrip('.'))
     return (title,rest) if title and rest else None
+
+
+def fold_title_wraps(text):
+    """Read one physical line wrap inside a title, preserving source offsets."""
+    if '\n' not in text:
+        return text
+
+    def fold(match):
+        name = match['name']
+        if match[0][0].isupper() and name[0].isupper() and name.casefold() not in NON_NAMES:
+            return match[0].replace('\n',' ',1)
+        return match[0]
+
+    return INLINE_TITLE_WRAP.sub(fold,text)
 
 
 def printed_styles(text, quotes, locations):

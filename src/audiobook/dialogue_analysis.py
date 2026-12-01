@@ -470,9 +470,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False,
                     pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False,
                     wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
-                    native_title_wraps=(), wrapped_preposed_reports=False):
+                    native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
+    from .dialogue_titles import fold_title_wraps
 
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -621,6 +622,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         prefix = paragraphs[-1]
         suffix = text[quote.end:following].split('\n\n',1)[0]
         seam = quote.end+len(suffix)
+        if inline_title_wraps:
+            prefix,suffix = fold_title_wraps(prefix),fold_title_wraps(suffix)
         if seam in native_label_wraps and seam<following and re.fullmatch(
                 r'\s*(?:said|asked|replied|answered) the',suffix):
             # Spaces retain the two source offsets across the checked PDF wrap.
@@ -1262,7 +1265,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  wrapped_pronoun_reports=identity_revision>=92,
                                  vocal_outcry_reports=identity_revision>=98,
                                  titled_epithets=identity_revision>=99,native_title_wraps=native_title_wraps,
-                                 wrapped_preposed_reports=identity_revision>=101)
+                                 wrapped_preposed_reports=identity_revision>=101,inline_title_wraps=identity_revision>=105)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
