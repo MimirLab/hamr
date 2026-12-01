@@ -219,7 +219,7 @@ def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,mode
     for entry in job.get('automatic_retakes',()):
         if 'seed' not in entry:
             continue
-        if 'opening_loss' in entry.get('reasons',()):
+        if {'opening_loss','short_opening_loss'}.intersection(entry.get('reasons',())):
             attempts[entry['identity'],entry['seed']] = ('replacement_opening_confirmation', RETAKEN_OPENING_REVIEW)
         elif 'terminal_endings' in (entry.get('word_disagreement') or {}):
             attempts[entry['identity'],entry['seed']] = ('replacement_ending_confirmation', RETAKEN_ENDING_REVIEW)

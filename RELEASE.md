@@ -1,4 +1,9 @@
-# hamr 0.4.9.dev166
+# hamr 0.4.9.dev172
+
+- When two different speech checkers both hear the same missing first word in a short, source-owned actor line, Hamr can try the line with the outer quotation marks removed from the synthesis request. The companion keeps the original punctuation. The previous take is retained and both checkers must recover the full replacement.
+- The speech review groups a single missing opening word with other possible omissions and shows the exact word to check.
+
+## hamr 0.4.9.dev166
 
 - Passage renumbering also preserves the selected separate takes when a joint actor recording failed its cut or word checks. Older takes at the new passage positions stay in their own revisions.
 

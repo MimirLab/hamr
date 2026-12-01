@@ -48,6 +48,11 @@ def category(flags, findings, edits, intended, row, ending=()):
         return 'omission'
     if any(term in flags for term in ('quantity', 'negation', 'count not recovered', 'operator', 'checklist status')):
         return 'meaning'
+    if (len(edits) == 1 and edits[0]['operation'] == 'delete'
+            and edits[0]['expected_token_range'] == [0, 1]
+            and edits[0]['observed_token_range'] == [0, 0]
+            and length >= 2 and not row.get('observation_warnings')):
+        return 'omission'
     if ending or any(term in flags for term in ('extra speech', 'unplanned words', 'reference-only phrase')):
         return 'extra_audio'
     values = row.get('comparison_quantities_expected')

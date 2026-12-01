@@ -27,6 +27,23 @@ def test_opening_loss_requires_two_matching_observations_of_the_complete_remaini
     assert 'opening_loss' not in pipeline.critical('The sky is clear. The ship is home.', 'The ship is home.')
 
 
+def test_short_opening_variant_keeps_speaker_source_and_delivery_constraints():
+    from audiobook import speech_text
+
+    job = {'speech_text_revision':speech_text.REVISION}
+    part = {'block':'dialogue','start':0,'end':12}
+    cast = {'speaker':'character:reader','kind':'dialogue','reading_parts':[part],
+            'evidence':[{**part,'turn':'quoted-turn'}]}
+    unit = {'text':'“All right,”','cast':cast}
+    assert speech_text.short_opening_variant(job,unit,'Right.') == (
+        'unwrapped_quote_voice_sha256','All right,')
+    for heard in ('All right.', 'Wrong.', 'I am right.'):
+        assert speech_text.short_opening_variant(job,unit,heard) is None
+    assert speech_text.short_opening_variant(job,{**unit,'cast':{**cast,'speaker':'narrator'}},'Right.') is None
+    assert speech_text.short_opening_variant(job,{**unit,'performance':{'style':'whisper'}},'Right.') is None
+    assert speech_text.short_opening_variant(job,{**unit,'text':'“Me—me!”'},'Me.') is None
+
+
 def test_cached_pipeline_runs_required_qa_before_real_ffmpeg_publication(tmp_path,monkeypatch):
     source=tmp_path/'book.md';source.write_text('First complete source sentence.\n\nLast complete source sentence.')
     s,j=prepared(tmp_path,source);observer(monkeypatch)
