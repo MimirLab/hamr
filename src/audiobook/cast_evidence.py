@@ -124,7 +124,11 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
     fragments = discovery['quotation_fragments']
     action_turns = {row['turn'] or row['id'] for row in fragments if row.get('narrated_actions')} if scope_actions else set()
     for fragment in fragments:
-        if fragment.get('narrative_use'):
+        if use:=fragment.get('narrative_use'):
+            if use['kind']=='unconfirmed_report':
+                for part in fragment['parts']:
+                    quotes[part['block']].append({'start':part['start'],'end':part['end'],
+                        'speaker':None,'basis':'unverified_dialogue'})
             continue
         turn = fragment['turn'] or fragment['id']
         if turn in action_turns:
