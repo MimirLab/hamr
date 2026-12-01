@@ -250,6 +250,17 @@ def test_relative_subject_reports_the_quote_after_its_intervening_action():
         'Lydia, who, flying to her, cried in a half whisper, ')
 
 
+def test_repeated_words_are_the_object_of_the_report():
+    from audiobook.dialogue_analysis import direct_evidence
+
+    source = '“We’re beat.” I stared. He repeated\nhis words, “We’re beat.”'
+    report, = direct_evidence(source,quotations(source).quotations,'repeated','He|his words',
+                              repeated_word_reports=True)
+    assert report['quote'].start==source.rindex('“')
+    assert source[report['mention_start']:report['mention_end']]=='He'
+    assert source[report['reporting_start']:report['reporting_end']]=='He repeated\nhis words, '
+
+
 def test_reported_possibilities_do_not_create_actor_turns_or_character_evidence(tmp_path):
     from audiobook import cast_analysis, cast_evidence, full_cast
     from audiobook.core import digest

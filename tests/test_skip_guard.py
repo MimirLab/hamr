@@ -480,22 +480,26 @@ def test_copied_model_cannot_confirm_its_own_disagreement(tmp_path,monkeypatch):
 
 
 @pytest.mark.parametrize('confirms_replacement',[True,False])
-def test_owned_quote_ending_retake_keeps_source_and_requires_an_independent_readback(
-        tmp_path,monkeypatch,confirms_replacement):
+@pytest.mark.parametrize(('printed','request_text','suffix','validation_field','report_field'),[
+    ('“I haven’t,”','I haven’t,',' said Mira.','unwrapped_quote_voice_sha256','actor_quote_retakes'),
+    ('She had repeated her own words: “Before dark.”','She had repeated her own words. Before dark.',
+     '','narrated_repeat_voice_sha256','narrated_repeat_retakes'),
+])
+def test_quote_ending_retake_keeps_source_and_requires_an_independent_readback(
+        tmp_path,monkeypatch,confirms_replacement,printed,request_text,suffix,validation_field,report_field):
     from audiobook.core import Store,loadjson,writejson
 
-    printed = '“I haven’t,”'
-    actor_text = 'I haven’t,'
     source = tmp_path/'dialogue.txt'
-    source.write_text(printed+' said Mira.\n\nThe hallway was quiet.',encoding='utf-8')
+    source.write_text(printed+suffix+'\n\nThe hallway was quiet.',encoding='utf-8')
     store = Store(tmp_path/'state')
     writejson(store.root/'settings.json',{'test':'speaker quote recovery'})
-    role, = [row for row in plan(jobs.inspect(source),{'full_cast':{}})['full_cast']['roles']
-             if row['label']=='Mira']
+    roles = {row['id']:'narrator' for row in plan(jobs.inspect(source),{'full_cast':{}})['full_cast']['roles']
+             if row['label']=='Mira'}
     job = jobs.create(store,source,voice='cast:james-burke',output=tmp_path,
-                      policy={'full_cast':{'roles':{role['id']:'narrator'}}})['job']
+                      policy={'full_cast':{'roles':roles}})['job']
     primary,secondary = Path('/primary'),Path('/secondary')
     calls = []
+    target_samples = 6000 if suffix else 36000
 
     class Engine:
         def __init__(self,*args): pass
@@ -503,7 +507,8 @@ def test_owned_quote_ending_retake_keeps_source_and_requires_an_independent_read
         def __exit__(self,*args): pass
         def speech(self,text,voice,seed=42,**kwargs):
             calls.append((text,seed))
-            pcm = (np.sin(np.arange(6000)*2*np.pi*(400+seed+len(text))/24000)*10000).astype('<i2')
+            size = target_samples if text in (printed,request_text) else 6000
+            pcm = (np.sin(np.arange(size)*2*np.pi*(400+seed+len(text))/24000)*10000).astype('<i2')
             return validate_pcm(pcm.tobytes(),text)
 
     def identity(python,model,worker):
@@ -515,7 +520,7 @@ def test_owned_quote_ending_retake_keeps_source_and_requires_an_independent_read
             clip = jobs.valid_take(store,current,unit,jobs.clip_key(unit,current))
             spoken = unit['text']
             if spoken==printed and unit.get('seed',42)==42 and model==primary:
-                spoken = actor_text+' said'
+                spoken = request_text+' said'
             rows.append({'utterance':unit['id'],'text':spoken,'audio_seconds':clip['seconds'],
                          'pcm_sha256':clip['sha256'],'audio_samples':clip['samples'],
                          'segments':[{'text':spoken,'start':0,'end':clip['seconds']}]})
@@ -524,10 +529,10 @@ def test_owned_quote_ending_retake_keeps_source_and_requires_an_independent_read
     def recognize(python,model,clips):
         clip, = clips
         if model==primary:
-            assert clip['receipt']['samples']==6000+pipeline.qa_cache.ENDING_PAD_SAMPLES
-            heard = actor_text
+            assert clip['receipt']['samples']==target_samples+pipeline.qa_cache.ENDING_PAD_SAMPLES
+            heard = request_text
         else:
-            heard = actor_text if confirms_replacement else 'I have.'
+            heard = request_text if confirms_replacement else 'I have.'
         return [{'text':heard,'timing_kind':'unavailable','segments':[],'seconds':0}]
 
     monkeypatch.setattr(jobs,'Engine',Engine)
@@ -544,17 +549,19 @@ def test_owned_quote_ending_retake_keeps_source_and_requires_an_independent_read
             pipeline.run(store,job,Path('/unused'),primary,second_model=secondary)
     saved = store.get(job)
     original, = saved['automatic_retakes']
-    assert original['unwrapped_quote_voice_sha256'] and original['reasons']==['unstable_ending_observation']
+    assert original[validation_field] and original['reasons']==['unstable_ending_observation']
     first = jobs.valid_clip(store,original['previous_clip'])
     assert first['sha256']==original['previous_pcm_sha256']
     store.db.close()
     store = Store(tmp_path/'state')
     result = pipeline.run(store,job,Path('/unused'),primary,second_model=secondary)
     final = store.get(job)
-    unit, = [unit for unit in final['plan']['utterances'] if unit['cast']['label']=='Mira']
-    assert unit['text']==printed
-    assert jobs.quote_retake(final,unit)[1]==actor_text
-    assert jobs.speech_text.actor_quote({**unit,'delivery_boundary':'incomplete'})==actor_text
+    unit, = [unit for unit in final['plan']['utterances'] if unit['text']==printed]
+    assert jobs.quote_retake(final,unit)[1]==request_text
+    if suffix:
+        assert jobs.speech_text.actor_quote({**unit,'delivery_boundary':'incomplete'})==request_text
+    else:
+        assert not jobs.quote_retake({**final,'speech_text_revision':2},unit)
     assert not jobs.quote_retake({**final,'speech_text_revision':1},unit)
     voice = jobs.full_cast.effective_voice(final,unit)
     assert not jobs.quote_retake(final,unit,{**voice,'transcript':'Different conditioning words.'})
@@ -562,8 +569,8 @@ def test_owned_quote_ending_retake_keeps_source_and_requires_an_independent_read
     assert not jobs.speech_text.actor_quote({**unit,'text':'“He actually said ‘no.’”'})
     from audiobook.preview_compare import requests
     cases = list(requests(unit,voice,{'settings':{}},{'saved':{},'printed':{'markers':False}},job=final))
-    assert [case[1] for case in cases]==[actor_text,printed]
-    assert [(text,seed) for text,seed in calls if 'haven’t' in text]==[(printed,42),(actor_text,43)]
+    assert [case[1] for case in cases]==[request_text,printed]
+    assert [(text,seed) for text,seed in calls if text in (printed,request_text)]==[(printed,42),(request_text,43)]
     assert len(calls)==len(final['plan']['utterances'])+1
     audio = jobs.valid_take(store,final,unit,jobs.clip_key(unit,final))
     assert audio and audio['sha256']!=first['sha256']
@@ -574,7 +581,7 @@ def test_owned_quote_ending_retake_keeps_source_and_requires_an_independent_read
         companion = loadjson(publication/'companion.json')
         assert companion['segments'][0]['text']==printed
         report = loadjson(publication/'report.json')
-        assert report['actor_quote_retakes']==[
+        assert report[report_field]==[
             {'utterance':unit['id'],'seed':43,'reasons':['unstable_ending_observation']}]
     else:
         check = loadjson(store.path(final)/f"qa-r{final['revision']}.json")

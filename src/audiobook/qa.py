@@ -213,6 +213,7 @@ def reading_identity(job, utterance):
 
 def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,model,saved,recheck):
     from .qa_cache import model_fingerprint, observe_subset, reading
+    from .speech_text import QUOTE_RETAKE_FIELDS
 
     attempts = {}
     for entry in job.get('automatic_retakes',()):
@@ -222,7 +223,8 @@ def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,mode
             attempts[entry['identity'],entry['seed']] = ('replacement_opening_confirmation', RETAKEN_OPENING_REVIEW)
         elif 'terminal_endings' in (entry.get('word_disagreement') or {}):
             attempts[entry['identity'],entry['seed']] = ('replacement_ending_confirmation', RETAKEN_ENDING_REVIEW)
-    if not attempts and not any('unwrapped_quote_voice_sha256' in row for row in job.get('automatic_retakes',())):
+    if not attempts and not any(any(field in row for field in QUOTE_RETAKE_FIELDS)
+                                for row in job.get('automatic_retakes',())):
         return None
     candidates = []
     for unit,row in zip(utterances,rows):

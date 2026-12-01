@@ -34,6 +34,9 @@ PARAGRAPH_SEPARATOR = re.compile(r'(?:\r?\n){2}')
 REPORTING_CONNECTIVE = re.compile(r'(?:And|But|Now|Presently|Then)[ \t]+')
 FRONTED_REPORT_SUBJECT = re.compile(r'(?:this|that)[ \t]+(?P<subject>he|she|they|i|we)',re.I)
 REPORTING_NAME_END = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
+REPEATED_WORD_REPORT = re.compile(
+    r'\b(?P<actor>(?i:i|we|he|she|they))\s+(?:(?:had|has|have)\s+)?'
+    r'(?P<verb>repeated)\s+(?:my|our|his|her|their)\s+(?:own\s+)?words\s*(?P<separator>[:,])\s*')
 TITLED_EPITHET = re.compile(
     r'\s*,?\s*(?P<verb>said|asked|replied|remarked|answered|cried|murmured|continued|'
     r'whispered|exclaimed|screamed|returned|added)\s+(?P<described>the\s+'
@@ -472,7 +475,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False,
                     wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
                     native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
-                    action_reports=False, interposed_reports=False):
+                    action_reports=False, interposed_reports=False, repeated_word_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
     from .dialogue_titles import fold_title_wraps
@@ -512,6 +515,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     before = re.compile(rf'(?<!\w){forward}\s*[:,]\s*$')
     wrapped_before = (re.compile(before.pattern.replace(r'\ ',r'\s+')) if wrapped_preposed_reports else None)
     before_inverted = re.compile(rf'(?<!\w){reverse}\s*[:,]\s*$')
+    repeated_words = re.compile(REPEATED_WORD_REPORT.pattern+r'$') if repeated_word_reports else None
     # The named subject can reach a speech verb through a relative clause,
     # as in “by Lydia, who, flying to her, cried in a half whisper”.
     relative = r',\s+who(?:,\s+[^,.!?;:\r\n]{1,160},)?\s+'
@@ -642,7 +646,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             if re.fullmatch(r'\s*(?:(?:he|she)\s+(?:said|added|continued)|(?:said|added|continued)\s+(?:he|she))'
                             r'\s*[,.;]\s*',continuation,re.I):
                 suffix += '  '+continuation
-        prefix_match = before.search(prefix) or before_inverted.search(prefix) or before_relative.search(prefix)
+        prefix_match = before.search(prefix) or (repeated_words and repeated_words.search(prefix))
+        prefix_match = prefix_match or before_inverted.search(prefix) or before_relative.search(prefix)
         if prefix_match is None and rejoinder_reports:
             prefix_match = next((candidate for pattern in rejoinder_openings
                                  if (candidate:=reporting_actor(pattern.search(prefix)))),None)
@@ -734,7 +739,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                             suffix_match = candidate
         if suffix_match is None and quoted_onset:
             suffix_match = first_person_onset.match(suffix)
-        if suffix_match and indirect.match(suffix,suffix_match.end()):
+        new_report = (repeated_words and index+1<len(outer) and seam==following
+                      and repeated_words.fullmatch(suffix.lstrip()))
+        if suffix_match and (new_report or indirect.match(suffix,suffix_match.end())):
             suffix_match = None
         prior_paragraph = False
         if standalone_report and not (prefix_match or suffix_match or prefix.strip()) and '\n\n' in intervening:
@@ -1296,7 +1303,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  vocal_outcry_reports=identity_revision>=98,
                                  titled_epithets=identity_revision>=99,native_title_wraps=native_title_wraps,
                                  wrapped_preposed_reports=identity_revision>=101,inline_title_wraps=identity_revision>=105,
-                                 action_reports=identity_revision>=107,interposed_reports=identity_revision>=108)
+                                 action_reports=identity_revision>=107,interposed_reports=identity_revision>=108,
+                                 repeated_word_reports=identity_revision>=109)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
