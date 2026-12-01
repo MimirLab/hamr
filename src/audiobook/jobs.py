@@ -244,6 +244,8 @@ def clip_key(u,j):
         identity['quote_timing']=[u['quote_timing'],j['quote_timing_models']]
     if continuation:=continued_dialogue.selection(j,u):
         identity['continued_dialogue']=[continuation['binding'],continuation['side']]
+        if fallback:=continuation.get('fallback'):
+            identity['continued_dialogue'].append(fallback['binding'])
     return key(identity)
 
 

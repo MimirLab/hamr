@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev151
+# hamr 0.4.9.dev152
+
+- Full Cast can synthesize one speaker’s thought across both a narrator’s reporting tag and an interruption from another character. It independently checks the words on both sides of each cut and restores every voice in printed order. If the whole take has no verified cut, an already supported shorter continuation can still be used.
+
+## hamr 0.4.9.dev151
 
 - Full Cast recovers dialogue hidden by unclosed straight apostrophes in expressions such as ’tis and ’em. It keeps existing closed quotes and their printed ranges.
 - When the same surname belongs to several characters, two explicit reports of a uniquely titled speaker in the scene can identify a bare surname between them.
