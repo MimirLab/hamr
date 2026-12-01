@@ -149,6 +149,8 @@ A thought can cross both a narrator tag and another character’s interruption. 
 
 If a rejected take leaves the trouble spot unclear, Hamr can try a synthesis pause at the printed dash where the other speaker comes in. The printed text, narrator’s tag and intervening line keep their original places.
 
+Hamr can also mark both interruptions in a single synthesis request. For a short-slice disagreement it checks the complete take, looks for quiet inside the bounds supported by all three readers, and checks the exact words of each slice with two independent readers. A word that both timed readers place entirely in silence fails the check.
+
 Another character can supply a word needed to finish a sentence. When the text shows that handoff, Hamr keeps the contribution with the second voice and returns the rest of the thought to the first voice.
 
 The narrator can also continue one sentence around an actor's line. In “The Colonel said quietly, ‘Engage!’ and the two blades touched and tingled,” Hamr can generate the narrator's two clauses together and restore the Colonel's line at a verified cut. Both pieces keep the narrator's cadence and share a mastering level. Other sentences in the paragraph keep their source positions. If the cut or words cannot be confirmed, the narrator uses separate takes.

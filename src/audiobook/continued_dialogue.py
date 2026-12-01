@@ -2,6 +2,7 @@
 import re
 import subprocess
 from collections import Counter, defaultdict
+from difflib import SequenceMatcher
 from itertools import accumulate, pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,7 +18,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 22
+REVISION = 23
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -812,7 +813,7 @@ def bind(store, job):
         if turn.get('narrator_pickup'):
             contract = 17
         if turn.get('mixed_interruptions'):
-            contract = 22 if revision>=22 and turn.get('interruption_boundaries') else 20
+            contract = revision if revision>=22 and turn.get('interruption_boundaries') else 20
         if revision>=18:
             turn = {**turn,'late_token_check':True}
         if revision>=19 and (contract<16 or turn.get('mixed_interruptions')):
@@ -962,16 +963,19 @@ def exact_fragment(part, observation):
         (part,),[word['word'] for word in observation]))
 
 
-def timed_fragment(checks, part, take):
+def timed_fragment(checks, part, take, *, corroborated=False):
     readers = quote_timing.timed_transcripts(checks,*take,part,[])
-    return len(readers)==len(checks['models']) and all(exact_fragment(part,row) for row in readers)
+    if len(readers)!=len(checks['models']):
+        return False
+    readings = [exact_fragment(part,row) for row in readers]
+    return bool(all(readers) and any(readings)) if corroborated else all(readings)
 
 
-def midpoint_verified(path, data, parts, checks, edges):
+def midpoint_verified(path, data, parts, checks, edges, *, corroborated=False):
     takes = []
     for index,(part,start,stop) in enumerate(zip(parts,edges[:-1],edges[1:],strict=True)):
         take = fragment_take(path/str(index),data,part,start,stop)
-        if not timed_fragment(checks,part,take):
+        if not timed_fragment(checks,part,take,corroborated=corroborated):
             return False
         takes.append(take)
     independent = quote_timing.observe_fluid_many(checks['fluid'],takes)
@@ -1017,9 +1021,23 @@ def verified_alternative(path, data, parts, checks, quiet):
     return list(reachable[samples][1][:-1])
 
 
+def silent_word(pcm, notes):
+    """Find a whole observed word with no speech signal on the common time span."""
+    left,right = notes
+    labels = [[word['word'] for word in row] for row in notes]
+    for first,last,count in SequenceMatcher(None,*labels,autojunk=False).get_matching_blocks():
+        for a,b in zip(left[first:first+count],right[last:last+count],strict=True):
+            begin = round(max(a['start'],b['start'])*RATE)
+            end = round(min(a['end'],b['end'])*RATE)
+            if 0<=begin and end<=len(pcm) and end-begin>=2*CUT_GUARD:
+                if not np.any(np.abs(pcm[begin:end])>QUIET_PEAK):
+                    return {'word':a['word'],'samples':[begin,end]}
+    return None
+
+
 def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_valley=False,
                 token_edge=False, quiet_floor=False, late_token=False, verify_floor=False,
-                verify_all_fragments=False):
+                verify_all_fragments=False, corroborate_fragments=False):
     """Require independent words and an ordered quiet cut at every narrator insertion."""
     data = (path/'audio.pcm').read_bytes()
     transcript = ' '.join(parts)
@@ -1032,7 +1050,11 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
             parts,[word['word'] for word in emissions]) if emissions else None):
         return {'split':None,'reason':'unconfirmed_token_alignment','sha256':receipt['sha256']}
     pcm = np.frombuffer(data,dtype='<i2').astype(np.int32)
+    if corroborate_fragments and (unsupported:=silent_word(pcm,notes)):
+        return {'split':None,'reason':'silent_observed_word','sha256':receipt['sha256'],
+                'unsupported_word':unsupported}
     quiet = []
+    common = []
     splits = []
     valleys = []
     token_edges = []
@@ -1068,16 +1090,29 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
                     'failed_boundary':len(splits)}
         quiet.append(interval)
         splits.append(sum(interval)//2)
+        if corroborate_fragments:
+            first = max(interval[0],round(notes[0][primary-1]['end']*RATE),round(notes[1][secondary-1]['end']*RATE))
+            last = min(interval[1],round(notes[0][primary]['start']*RATE),round(notes[1][secondary]['start']*RATE))
+            common.append(quiet_boundary(pcm,first,last))
     checks = (recipe if verify_all_fragments or late_edges or floors and verify_floor
               else {**recipe,'models':recipe['models'][:1]})
     edges = [0,*splits,len(pcm)]
     placement = {}
     if not midpoint_verified(path,data,parts,checks,edges):
         alternative = verified_alternative(path,data,parts,checks,quiet) if retry_positions else None
-        if alternative is None:
+        if alternative is not None:
+            splits = alternative
+            placement = {'placement':'verified_alternative'}
+        elif common and all(common):
+            candidate = [sum(interval)//2 for interval in common]
+            local = path/'common'
+            quote_timing.owned_checkpoint(local)
+            if not midpoint_verified(local,data,parts,recipe,[0,*candidate,len(pcm)],corroborated=True):
+                return {'split':None,'reason':'unconfirmed_fragment_words','sha256':receipt['sha256']}
+            splits,quiet = candidate,common
+            placement = {'placement':'corroborated_fragments'}
+        else:
             return {'split':None,'reason':'unconfirmed_fragment_words','sha256':receipt['sha256']}
-        splits = alternative
-        placement = {'placement':'verified_alternative'}
     if valleys:
         placement['low_level_cuts'] = valleys
     if token_edges:
@@ -1132,6 +1167,19 @@ def pause_cue_boundary(option, cut, previous_boundary):
     return next(iter(eligible),None)
 
 
+def combined_pause_cues(option):
+    """Mark both the narration and spoken insertions in the same actor request."""
+    *leading,last = option['parts']
+    interruptions = set(option['interruption_boundaries'])
+    if not (0<len(interruptions)<len(leading)):
+        return None
+    for index,part in enumerate(leading):
+        if not part.endswith('—' if index in interruptions else ','):
+            return None
+        leading[index] = part[:-1].rstrip()+'…'
+    return ' '.join([*leading,last])
+
+
 def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
     quote_timing.owned_checkpoint(path)
     identity = {'binding':option['binding'],'parts':option['parts']}
@@ -1167,6 +1215,8 @@ def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
                     checks['late_token'] = True
                 if option.get('mixed_interruptions'):
                     checks['verify_all_fragments'] = True
+                if option.get('revision',1)>=23:
+                    checks['corroborate_fragments'] = True
                 cut = sound_parts(path,receipt,option['parts'],recipe,**checks)
             elif option.get('revision',1)>=7:
                 cut = sound_parts(path,receipt,option['parts'],recipe,retry_positions=True)
@@ -1189,6 +1239,7 @@ def render(store, job, option, synthesize):
     group = root/option['binding']
     revision = option.get('revision',1)
     used_ellipsis = False
+    combined_cues = False
     if revision>=2:
         quote_timing.owned_checkpoint(group)
         data,receipt,cut = render_seed(group/'42',option,recipe,42,synthesize)
@@ -1201,6 +1252,12 @@ def render(store, job, option, synthesize):
             if revision<14 or follow[1] is not None or receipt is None:
                 data,receipt,cut = follow
                 boundary = cut.get('failed_boundary',boundary)
+        if (revision>=23 and receipt and cut['split'] is None and 'failed_boundary' not in cut
+                and (combined:=combined_pause_cues(option))):
+            marked = render_seed(group/'combined-pauses-42',option,recipe,42,synthesize,synthesis_text=combined)
+            if marked[2]['split'] is not None:
+                data,receipt,cut = marked
+                combined_cues = True
         if revision>=14 and receipt and cut['split'] is None:
             boundary = pause_cue_boundary(option,cut,boundary)
             alternate = interruption_ellipsis(option,boundary)
@@ -1240,7 +1297,9 @@ def render(store, job, option, synthesize):
         origin['synthesis_variant'] = 'interruption_ellipsis'
         if revision>=22:
             origin['synthesis_cue_boundary'] = boundary
-    if cut.get('placement')=='verified_alternative':
+    if combined_cues:
+        origin['synthesis_variant'] = 'combined_pause_cues'
+    if cut.get('placement') in ('verified_alternative','corroborated_fragments'):
         origin['cut_placement'] = cut['placement']
     if valleys:=cut.get('low_level_cuts'):
         origin['low_level_cuts'] = valleys
