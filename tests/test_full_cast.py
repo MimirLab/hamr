@@ -38,6 +38,38 @@ def test_cast_keeps_caption_and_parenthetical_punctuation_with_speech():
         assert texts[int(part['block'])][part['start']:part['end']]==unit['text']
 
 
+@pytest.mark.parametrize('tag',['screamed the Gryphon.','the Gryphon screamed.'])
+def test_attached_outcry_keeps_the_explicit_actor_and_narrated_report(tag):
+    from audiobook.pronunciation import words
+
+    source = f'“Swim after them!” {tag}'
+    doc = Document('Story','text','edition',[Block('body',source,{})])
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-168')
+    after = plan(doc,{'full_cast':{}})
+    actor,report = after['utterances']
+    assert actor['cast']['label']=='the Gryphon'
+    assert actor['text']=='“Swim after them!”'
+    assert report['cast']['kind']=='reporting_clause'
+    assert report['cast']['speaker']=='narrator' and report['text']==tag
+    assert words(' '.join(unit['text'] for unit in before['utterances']))==words(source)
+    assert words(' '.join(unit['text'] for unit in after['utterances']))==words(source)
+    old, = before['full_cast']['quotation_fragments']
+    new, = after['full_cast']['quotation_fragments']
+    assert old['speaker'] is None and new['basis']=='explicit_reporting_clause'
+    assert old['parts']==new['parts']
+
+
+def test_unattached_outcry_keeps_the_previous_owner_and_narration():
+    lines = ['“Take the boat,” said Alice.',
+             'Alice saw the title “Last Chance”. The Gryphon screamed at the sea.']
+    doc = Document('Story','text','edition',[Block(str(index),line,{}) for index,line in enumerate(lines)])
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-168')
+    after = plan(doc,{'full_cast':{}})
+    assert before['full_cast']['quotation_fragments']==after['full_cast']['quotation_fragments']
+    assert [(unit['text'],unit['cast']['speaker']) for unit in before['utterances']]==[
+        (unit['text'],unit['cast']['speaker']) for unit in after['utterances']]
+
+
 @pytest.mark.parametrize(('continuation','expected'), [
     (', putting his hands in his pockets and looking down at her.', 'masculine'),
     (', nodding her head towards him.', 'feminine'),

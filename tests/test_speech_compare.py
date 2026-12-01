@@ -355,6 +355,19 @@ def test_regional_spelling_does_not_create_a_word_error():
     assert comparison_tokens('Four boats entered the harbour.')!=comparison_tokens('For boats entered the harbor.')
 
 
+def test_dictionary_outcry_name_variant_keeps_distinct_roles_and_neighbor_words():
+    from audiobook.speech_compare import notation_observation
+
+    scripted = 'screamed the Gryphon.'
+    observed = 'screamed the griffon.'
+    assert notation_observation(scripted,observed)==scripted
+    roles = {'the gryphon':{'character:a'},'the griffon':{'character:b'}}
+    assert notation_observation(scripted,observed,name_roles=roles)==observed
+    assert notation_observation(scripted,'screamed the Griffin.')=='screamed the Griffin.'
+    expected = 'the Gryphon did not scream.'
+    assert notation_observation(expected,'the griffon did scream.')=='the Gryphon did scream.'
+
+
 def test_scoped_name_spelling_preserves_other_words_and_name_positions():
     from audiobook.speech_compare import notation_observation
 

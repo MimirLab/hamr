@@ -1,4 +1,9 @@
-# hamr 0.4.9.dev137
+# hamr 0.4.9.dev138
+
+- Full Cast recognizes complete reporting clauses such as “screamed the Gryphon.” The named character reads the quotation and the narrator reads the printed report.
+- The offline checker can match “Griffon” and “Gryphon” at the same spoken word. It keeps the original spelling and retains a dispute when the book identifies them as separate roles.
+
+## hamr 0.4.9.dev137
 
 - Full Cast can retake a verified standalone actor quote with its exterior quote marks removed from the speech request when offline checkers disagree about a trailing word. The source keeps the printed quote, and a second checker must confirm the replacement before publication.
 
