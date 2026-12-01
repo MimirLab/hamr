@@ -11,11 +11,11 @@ from .abbreviations import EMAIL_HEAD, TITLES
 from .context_forms import CALENDAR_DAY, MONTH_PATTERN, MONTHS, duration_pair, masked_year_words, money_words
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
-from .pronunciation import SOURCE_WORD, name_observation_spellings
+from .pronunciation import SOURCE_WORD, name_observation_spellings, pronunciation_roles
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v74'
+POLICY='bounded-english-composed-scale-typed-v75'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -300,7 +300,6 @@ def dialect_spelling_matches(reference, index, observed):
 def source_spelling_observation(expected, observed, name_roles=None):
     """Resolve known phonetic renderings only at their printed word sites."""
     from .dialogue_analysis import quotations
-    from .dialogue_identity import TITLES
 
     def surface(match):
         return match[0].lower().replace('’', "'")
@@ -311,16 +310,14 @@ def source_spelling_observation(expected, observed, name_roles=None):
     heard = list(map(surface, heard_words))
     if reference == heard:
         return observed
-    roles = {}
-    for label,actors in (name_roles or {}).items():
-        name = label.removeprefix('the ')
-        roles.setdefault(name,set()).update(actors)
-        parts = name.split()
-        if len(parts)>1 and parts[-2].rstrip('.') in TITLES:
-            roles.setdefault(parts[-1],set()).update(actors)
+    roles = pronunciation_roles(name_roles or {})
+    def competing_name(name, other):
+        left, right = (roles.get(form.removesuffix("'s")) for form in (name,other))
+        return left and right and left!=right
+
     candidates = {i for i, other, name in name_observation_spellings(expected)
                   if i < len(heard) and heard[i] == other
-                  and not (name in roles and other in roles and roles[name]!=roles[other])}
+                  and not competing_name(name,other)}
     if DIALECT_FORMS.keys() & set(reference):
         for quote in quotations(expected).quotations:
             sites = [i for i, match in enumerate(expected_words)

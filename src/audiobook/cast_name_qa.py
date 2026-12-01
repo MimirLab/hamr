@@ -5,7 +5,7 @@ import re
 
 from .core import key
 from .dialogue_identity import NON_NAMES
-from .pronunciation import SOURCE_WORD, name_observation_spellings, words
+from .pronunciation import SOURCE_WORD, name_observation_spellings, pronunciation_roles, words
 from .qa_cache import model_fingerprint, observe_subset, reading
 from .speech_compare import LEX, comparison_tokens, notation_observation
 
@@ -25,7 +25,7 @@ def name_roles(job):
         if role['id'].startswith('character:'):
             for name in (role['label'], *(role.get('aliases') or ())):
                 names.setdefault(name.lower(), set()).add(role['id'])
-    return names
+    return pronunciation_roles(names)
 
 
 def spelling_candidate(unit, row, role_names):
@@ -43,11 +43,13 @@ def spelling_candidate(unit, row, role_names):
         return None
     index, name, other = differences[0]
     start, end = printed[index].span()
-    if (not name.istitle() or name.lower() not in role_names or other in role_names
+    surface = name.replace('’',"'")
+    stem = surface.removesuffix("'s")
+    if (not stem.istitle() or stem.lower() not in role_names or other.removesuffix("'s") in role_names
             or (start and (expected[start-1].isalnum() or expected[start-1]=='_'))
             or (end<len(expected) and (expected[end].isalnum() or expected[end]=='_'))):
         return None
-    if [index, other, name.lower()] in name_observation_spellings(expected):
+    if [index, other, surface.lower()] in name_observation_spellings(expected):
         return {'kind': 'same_dictionary_pronunciation', 'expected': name, 'observed': other}
     if len(heard)>1 and (name.lower(), other) in NEAR_SPELLINGS:
         return {'kind': 'confirmed_by_independent_transcript', 'expected': name, 'observed': other}

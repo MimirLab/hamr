@@ -383,6 +383,28 @@ def test_dictionary_surname_spelling_keeps_distinct_titled_roles():
     assert 'smooth' not in notation_observation(expected,omitted)
 
 
+def test_name_spelling_keeps_the_possessive_of_a_competing_cast_role():
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'I read Syme’s note to the others.'
+    heard = "I read Sime's note to the others."
+    roles = {'syme':{'character:a'}}
+    assert notation_observation(expected,heard,name_roles=roles)==expected
+    roles['mrs. sime'] = {'character:b'}
+    assert notation_observation(expected,heard,name_roles=roles)==heard
+
+
+def test_same_pronunciation_leaves_different_sounds_and_words_intact():
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'said Syme in a low voice,'
+    assert notation_observation(expected,'said Sime in a low voice.')=='said Syme in a low voice.'
+    for other in ('Sign','Time','Sy'):
+        heard = f'said {other} in a low voice.'
+        assert notation_observation(expected,heard)==heard
+    assert notation_observation(expected,'said Sime in a loud voice.')=='said Syme in a loud voice.'
+
+
 def test_jelly_fish_spelling_preserves_other_words():
     from audiobook.speech_compare import comparison_tokens, notation_observation
 

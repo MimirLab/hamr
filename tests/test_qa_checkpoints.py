@@ -85,7 +85,7 @@ def test_cast_name_spellings_keep_pcm_bound_evidence_and_other_word_holds(case, 
 
 
 def test_cast_name_spelling_does_not_merge_distinct_printed_roles():
-    from audiobook.cast_name_qa import spelling_candidate
+    from audiobook.cast_name_qa import name_roles, spelling_candidate
     from audiobook.speech_compare import notation_observation
 
     unit = {'text':'“Jon,”', 'cast':{'reading_parts':[{}]}}
@@ -97,6 +97,14 @@ def test_cast_name_spelling_does_not_merge_distinct_printed_roles():
                                 name_roles={'jon':{'character:a'}, 'john':{'character:b'}}) == 'John asked for tea.'
     assert notation_observation('Jon asked for tea.', 'John asked for tea.',
                                 name_roles={'jon':{'character:a'}, 'john':{'character:a'}}) == 'Jon asked for tea.'
+    job = {'plan':{'full_cast':{'roles':[{'id':'character:a','label':'Jon'},
+                                      {'id':'character:b','label':'Captain John','aliases':['Capt. John']}]}}}
+    roles = name_roles(job)
+    assert spelling_candidate(unit,row,roles) is None
+    unit['text'] = 'Jon’s letter arrived.'
+    row['comparison_text'] = "John's letter arrived."
+    assert spelling_candidate(unit,row,{'jon'})['kind']=='same_dictionary_pronunciation'
+    assert spelling_candidate(unit,row,roles) is None
 
 def test_name_corroboration_checks_exact_audio_and_retains_real_conflicts(case,monkeypatch):
     from audiobook import checks_setup
