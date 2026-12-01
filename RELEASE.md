@@ -1,4 +1,9 @@
-# hamr 0.4.9.dev140
+# hamr 0.4.9.dev141
+
+- Full Cast recognizes complete reporting tags such as “replied the smooth Mr. Davies” and can link earlier descriptions to the same actor when the scene identifies them. Qualifiers such as “the younger Mr. Bell” still distinguish characters.
+- A verified PDF line wrap inside a reporting tag keeps the surrounding speech with its actor. Breeze can perform both halves of the thought together, with the narrator’s complete tag restored between the checked audio slices.
+
+## hamr 0.4.9.dev140
 
 - Full Cast uses the same short handoff for a printed double hyphen, en dash or em dash that cuts off dialogue. Hamr adjusts its added pause while preserving the source, the speakers and any authored wait. Updating a saved book can reuse its original audio and speech checks.
 

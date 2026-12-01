@@ -1505,6 +1505,124 @@ def test_reporting_description_keeps_the_named_character_voice():
     assert supplied['quotation_fragments'][1]['speaker']==prior_role
 
 
+@pytest.mark.parametrize('space',[' ','\u00a0','\n'])
+def test_titled_report_keeps_the_complete_name_and_both_parts_of_the_turn(space):
+    from audiobook.pronunciation import words
+
+    line = f'“Yes,” replied the smooth Mr.{space}Bell, “that summons was awkward.”'
+    doc = Document('An awkward summons','text','edition',[Block('body',line,{})])
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-170')
+    reading = plan(doc,{'full_cast':True})
+    left,tag,right = reading['utterances']
+    assert [unit['cast']['label'] for unit in (left,tag,right)]==['Mr. Bell','Narrator','Mr. Bell']
+    assert tag['cast']['kind']=='reporting_clause'
+    assert 'smooth' in tag['text']
+    assert left['cast']['speaker']==right['cast']['speaker']
+    assert words(' '.join(u['text'] for u in previous['utterances']))==words(' '.join(
+        u['text'] for u in reading['utterances']))
+    old, new = (result['full_cast']['quotation_fragments'] for result in (previous,reading))
+    assert [row['parts'] for row in old]==[row['parts'] for row in new]
+    assert new[0]['basis']=='explicit_reporting_clause'
+    mention = new[0]['mention']
+    assert line[mention['start']:mention['end']]==f'Mr.{space}Bell'
+
+
+def test_titled_report_preserves_distinguishing_qualifiers_and_different_addressee():
+    lines = ['“Listen to me,” said the younger Mr. Bell.',
+             '“Allow me to finish,” answered the elder Mr. Bell.',
+             '“Please wait,” said the stranger to Mr. Bell.']
+    result = plan(Document('The cousins','text','edition',
+                           [Block(str(i),line,{}) for i,line in enumerate(lines)]),{'full_cast':True})
+    characters = [u['cast'] for u in result['utterances'] if u['cast']['kind']=='dialogue']
+    assert [cast['label'] for cast in characters]==['the younger Mr. Bell','the elder Mr. Bell','the stranger']
+    assert len({cast['speaker'] for cast in characters})==3
+
+
+@pytest.mark.parametrize('indent',[40,72])
+@pytest.mark.parametrize('ending',['Mr.','Bell,'])
+def test_titled_report_crosses_only_a_verified_native_pdf_line(tmp_path,indent,ending):
+    from reportlab.pdfgen.canvas import Canvas
+    from audiobook.continued_dialogue import source_turns
+    from audiobook.pronunciation import words
+
+    path = tmp_path/'The summons.pdf'
+    pdf = Canvas(str(path),pagesize=(570,740))
+    pdf.setFont('Helvetica',14)
+    sentence = '“Yes,” replied the smooth Mr. Bell, “that summons was awkward.”'
+    split = sentence.index(ending)+len(ending)
+    pdf.drawString(40,695,sentence[:split])
+    pdf.drawString(indent,676,sentence[split:].strip())
+    pdf.save()
+    document = inspect_source(path)
+    previous = plan(document,{'full_cast':True},rule_revision='faithful-170')
+    result = plan(document,{'full_cast':True})
+    old,new = (value['full_cast']['quotation_fragments'] for value in (previous,result))
+    assert [quote['parts'] for quote in old]==[quote['parts'] for quote in new]
+    spoken = words(' '.join(unit['text'] for unit in result['utterances']))
+    expected = ['mister' if token=='mr' else token for token in words(sentence)]
+    assert ['mister' if token=='mr' else token for token in spoken]==expected
+    if indent!=40:
+        assert not list(source_turns(result))
+        assert new[1]['speaker']==old[1]['speaker']
+        return
+    first,tag,second = result['utterances']
+    assert [row['cast']['label'] for row in (first,tag,second)]==['Mr. Bell','Narrator','Mr. Bell']
+    assert new[0]['speaker']==new[1]['speaker'] and new[0]['basis']=='explicit_reporting_clause'
+    left,right,thought = next(source_turns(result))
+    assert left==first and right==second and tag['id']==thought['reporter']
+    assert thought['parts']==['Yes,','that summons was awkward.']
+    assert len(tag['cast']['reading_parts'])==(2 if ending=='Mr.' else 1)
+
+
+@pytest.mark.parametrize('control',[
+    'named','no_address','wrong_name','wrong_title','another_man','same_surname','explicit_voice',
+])
+def test_local_description_needs_a_named_report_and_a_distinct_actors_address(control):
+    from audiobook.pronunciation import words
+
+    lines = [
+        '“Will he stay?” said the smooth clean-shaven man to his companion.',
+        '“Leave the door open,” said the smooth man to the other.',
+        'The other man looked doubtfully about him. “Is it wise, Bell?” he said.',
+        '“Yes,” replied the smooth Mr. Bell, “we can go.”',
+    ]
+    if control in ('no_address','wrong_name'):
+        lines[2] = lines[2].replace(', Bell','' if control=='no_address' else ', Grey')
+    if control=='wrong_title':
+        lines[3] = lines[3].replace('Mr. Bell','Mrs. Bell')
+    if control=='another_man':
+        lines[2] = 'Another smooth man had joined them. '+lines[2]
+    if control=='same_surname':
+        lines.append('“Wait for me,” said Dr. Bell.')
+    blocks = [Block(str(i),line,{}) for i,line in enumerate(lines)]
+    doc = Document('The summons','text','edition',blocks)
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-170')
+    old = previous['full_cast']['quotation_fragments']
+    policy = {'roles':{old[1]['speaker']:'cast:garak'}} if control=='explicit_voice' else True
+    current = plan(doc,{'full_cast':policy})
+    cast = current['full_cast']
+    assert words(' '.join(u['text'] for u in previous['utterances']))==words(' '.join(
+        u['text'] for u in current['utterances']))
+    assert [quote['parts'] for quote in old]==[quote['parts'] for quote in cast['quotation_fragments']]
+    links = [row for row in cast.get('identity_links',()) if row.get('basis')=='titled_description_exchange']
+    first,second = cast['quotation_fragments'][:2]
+    if control in ('named','explicit_voice'):
+        assert len(links)==(2 if control=='named' else 1)
+        assert [first['surface_label'],second['surface_label']]==['the smooth clean-shaven man','the smooth man']
+        assert all(link['role']==first['speaker'] for link in links)
+        for link in links:
+            witnesses = [blocks[int(part['block'])].source[part['start']:part['end']] for part in link['evidence']]
+            assert witnesses[:3]==['The other man looked doubtfully about him. ','Bell','the smooth Mr. Bell']
+            assert [digest(value.encode()) for value in witnesses]==[part['sha256'] for part in link['evidence']]
+        if control=='explicit_voice':
+            assert second['speaker']==old[1]['speaker']
+        else:
+            assert first['speaker']==second['speaker']
+    else:
+        assert not links
+        assert first['speaker']==old[0]['speaker'] and second['speaker']==old[1]['speaker']
+
+
 @pytest.mark.parametrize('evidence', ['complete', 'no_restoration', 'spoken_origin', 'spoken_return', 'two_people'])
 def test_same_characters_reported_name_follows_a_witnessed_temporary_portrayal(evidence):
     lines = [

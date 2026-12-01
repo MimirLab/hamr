@@ -4,7 +4,7 @@ from .abbreviations import EMAIL_LOCAL
 from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=170
+RULE_NUMBER=171
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -285,13 +285,20 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
 
         heading_ids.update(block.id for block in doc.blocks
                            if block.role=='body' and not block.issue and viewpoint_heading(block)[1])
-    tagged_voice_links = set()
+    paragraph_links = set()
     if continuous and anchor=='paragraph' and dialogue_flow:
         from .performance import voice_paragraphs
 
         for paragraph in voice_paragraphs(source_passages,heading_ids|overrides.keys(),performance_context):
             quote_pairs[paragraph] = 'tagged_pdf_voice_description'
-            tagged_voice_links.update(zip(paragraph,paragraph[1:]))
+            paragraph_links.update(zip(paragraph,paragraph[1:]))
+    if casting and continuous and anchor=='paragraph':
+        excluded = heading_ids|overrides.keys()
+        for turn in casting.discovery['dialogue_turns']:
+            if turn.get('wrapped_titled_report'):
+                lines = turn['native_continuation_blocks']
+                if excluded.isdisjoint(lines):
+                    paragraph_links.update(zip(lines,lines[1:]))
     flow_disputes=layout_disputes(doc,overrides,expanded=rule_revision in ('faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE),
                                  margin_numbers=rule_revision in ('faithful-11',*SOURCE_STRUCTURE),
                                  unified=unified_source) if continuous else {}
@@ -713,7 +720,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             if continuous and anchor=='paragraph' and not heading and re.search(r'[.!?]["”’\')\]]*$',spoken):
                 following = source_positions[b.id]+1
                 continue_passage = (effective['mode']=='listen' and following<len(doc.blocks)
-                                    and (b.id,doc.blocks[following].id) in tagged_voice_links)
+                                    and (b.id,doc.blocks[following].id) in paragraph_links)
                 if (not continue_passage and (dialogue_flow or join_inline_events) and effective['mode']=='listen'
                         and following < len(doc.blocks) and len(buffer) == 1):
                     next_block = doc.blocks[following]
