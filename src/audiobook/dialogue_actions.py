@@ -4,9 +4,10 @@ from bisect import bisect_left, bisect_right
 from itertools import pairwise
 import re
 
+from .boundaries import sentence_spans
 from .dialogue_context import (HANDOFF, REPORTING_HANDOFF, addressed_owners, compatible,
                                continues_native_paragraph, named_roles, protected_ownership)
-from .dialogue_identity import KINSHIP_HEADS, normalize_name, person_name
+from .dialogue_identity import KINSHIP_HEADS, PERSON_TOKEN, TITLES, normalize_name, person_name
 from .pdf_layout import adjacent_native_lines
 
 
@@ -56,6 +57,99 @@ DASH_SPEAKER_ACTION = re.compile(
     r"(?:shook|hung) (?:his|her|their) head|looked at (?:his|her|their) watch|"
     r"scratched (?:his|her|their) palm)")
 DASH_REFERENCE = re.compile(r'\b(?:here|there|this|that|these|those)\b',re.I)
+
+REPORT_TITLE = r'(?:[A-Z]\.|(?:'+'|'.join(sorted(title.capitalize() for title in TITLES))+r')\.?)\s+'
+REPORT_NAME = rf'(?:{REPORT_TITLE})?{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}}'
+REPORT_WORD = r"[^\W\d_]+(?:[-'’][^\W\d_]+)*"
+REPORT_PHRASE = rf'(?:{REPORT_TITLE}{PERSON_TOKEN}|{REPORT_WORD}|\d+)'
+PAST_ACTION = r'(?:[a-z]{2,}ed|came|gave|got|had|held|let|put|rose|sat|shook|stood|took|went)'
+SPEECH_GESTURE = (r'(?:drawing|fixing|glancing|looking|nodding|pointing|raising|rising|shaking|'
+                  r'sitting|smiling|standing|turning|waving)')
+PREPOSED_COORDINATOR = re.compile(r'\s*,?\s+\b(?:and|but)(?:\s+then)?(?:\s+|$)')
+PREPOSED_CONNECTIVE = re.compile(r'\s*(?:(?:and|but|then|again|here|now|presently)\s+)?',re.I)
+FRONTED_ACTION = re.compile(
+    rf'\s*(?:After|Before|On|While)\s+[a-z]+ing\s+(?:{REPORT_PHRASE}\s+)*?'
+    rf'(?:,\s*|(?:{REPORT_TITLE}{PERSON_TOKEN})\s+)')
+TEMPORAL_ONSET = re.compile(
+    r'\bwhen\s+(?:(?:one|that|the)\s+(?:day|morning|evening|afternoon|night)\s+)?'
+    r'(?:at\s+(?:breakfast|lunch|dinner|supper)\s+)?(?='+REPORT_TITLE+')')
+PREPOSED_SUBJECT = re.compile(rf'(?P<actor>{REPORT_NAME})(?=\s|,)')
+FINITE_ACTION = re.compile(rf'(?:had\s+)?{PAST_ACTION}(?:\s+{REPORT_PHRASE})*')
+NONFINITE_ACTION = re.compile(rf'{SPEECH_GESTURE}(?:\s+{REPORT_PHRASE})*')
+VOICE_MANNER = (rf'\s*,?\s+(?:with|in)\s+(?:{REPORT_PHRASE}\s+){{0,15}}'
+                rf'(?:voices?|tones?|whisper|utterance|emphasis|drawl)(?:\s+{REPORT_PHRASE})*')
+
+
+def preposed_reporting_pattern(verb, adverb):
+    return re.compile(rf'(?<!\w){verb}{adverb}(?P<manner>{VOICE_MANNER})?'
+                      r'\s*[:,]?\s*(?:(?:--+|[—–])\s*)?\Z')
+
+
+def attached_preposed_report(text, previous, quote, wraps, pattern):
+    start = quote.start
+    while (break_at := text.rfind('\n\n',previous,start)) >= 0:
+        if break_at not in wraps:
+            start = break_at+2
+            break
+        start = break_at
+    else:
+        start = previous
+    prefix = text[start:quote.start].replace('\n\n','  ')
+    if parsed := _preposed_subject(prefix,pattern):
+        subject,spoken = parsed
+        first,last = (start+offset for offset in subject.span('actor'))
+        return {'quote':quote,'actor':' '.join(subject['actor'].split()),
+                'verb':' '.join(spoken['verb'].split()),'mention_start':first,'mention_end':last,
+                'reporting_start':first,'reporting_end':start+len(prefix.rstrip()),
+                'basis':'explicit_reporting_clause',
+                **({'wrapped_action_subject':True} if '\n\n' in text[first:last] else {})}
+    return None
+
+
+def _preposed_subject(prefix, pattern):
+    """Keep a named subject through its own action into direct speech."""
+    if not (spoken := pattern.search(prefix)):
+        return None
+    starts = [row['start'] for row in sentence_spans(prefix)]
+    # Periods in honorifics remain inside the sentence. Within that sentence
+    # a semicolon or a temporal onset can supply a separate subject.
+    start = starts[-1] if starts else 0
+    start = max(start,prefix.rfind(';',start,spoken.start())+1)
+    start = PREPOSED_CONNECTIVE.match(prefix,start).end()
+    starts = [start]
+    head = prefix[start:spoken.start()]
+    if fronted := FRONTED_ACTION.match(head):
+        starts.append(start+fronted.end())
+    starts.extend(start+cue.end() for cue in TEMPORAL_ONSET.finditer(head))
+    for first in starts:
+        if not (subject := PREPOSED_SUBJECT.match(prefix,first)):
+            continue
+        if not person_name(' '.join(subject['actor'].split())):
+            continue
+        action = prefix[subject.end():spoken.start()].strip()
+        if not action and spoken['manner']:
+            return subject,spoken
+        if action.startswith(',') and action.endswith(',') and _preposed_gesture(action[1:-1].strip()):
+            return subject,spoken
+        if coordinated_preposed_action(action):
+            return subject,spoken
+    return None
+
+
+def _preposed_gesture(words):
+    return all(NONFINITE_ACTION.fullmatch(part.strip()) for part in PREPOSED_COORDINATOR.split(words))
+
+
+def coordinated_preposed_action(action):
+    start = 0
+    for cue in PREPOSED_COORDINATOR.finditer(action):
+        if not FINITE_ACTION.fullmatch(action[start:cue.start()].strip()):
+            return False
+        start = cue.end()
+        rest = action[start:].strip()
+        if not rest or (rest.endswith(',') and _preposed_gesture(rest[:-1].strip())):
+            return True
+    return False
 
 
 def is_action(words, before, after):

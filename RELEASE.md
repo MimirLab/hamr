@@ -1,4 +1,9 @@
-# hamr 0.4.9.dev156
+# hamr 0.4.9.dev157
+
+- Full Cast follows the subject of a speech report through an attached action or gesture. In “Grimsby repulsed him … and then turning to me, continued,” Grimsby speaks the quotation and the narrator reads the action. Hamr also recognizes these clauses across verified line wraps in native PDFs.
+- Speech verification recognizes “to-night” and “tonight” as spellings of the same word at the same point in a passage. A saved take can be rechecked without synthesis.
+
+## hamr 0.4.9.dev156
 
 - Full Cast can ask for a pause at both a reporting tag and a spoken interruption within one actor’s thought. When all readers recover the complete performance, a physically quiet cut inside their shared timing and two exact independent reads of every slice can resolve a short-fragment disagreement. A silent region claimed as a whole word rejects the take.
 

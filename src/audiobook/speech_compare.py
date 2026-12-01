@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, name_observation_spellings, pronunciatio
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v75'
+POLICY='bounded-english-composed-scale-typed-v76'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -37,7 +37,10 @@ BOUNDARY_COMPOUNDS=(
     ('spy','glasses'),('stable','yard'),('table','cloth'),('tea','pot'),('title','page'),
     ('trades','people'),('trap','door'),('two','score'),('waste','paper'),('window','sill'),
 )
-COMPOUND_FORMS=re.compile(r"(?<![\w'’\-‐‑])(?<!\w[./\\])(?:"+'|'.join(
+# The historical adverb is hyphenated. A space can begin a different
+# reading, as in “from morning to night”.
+COMPOUND_FORMS=re.compile(r"(?<![\w'’\-‐‑])(?<!\w[./\\])(?:"
+    r'(?P<tonight>to[-‐‑]?night)|'+'|'.join(
     rf'(?P<{first}{last}>{first}(?:[^\S\r\n]+|[-‐‑])?{last})' for first,last in BOUNDARY_COMPOUNDS
 )+r")(?![\w'’\-‐‑])(?![./\\]\w)",re.I)
 # Cambridge /ˈhɔːrs.li/ and CMUdict HH AO1 R S L IY0 describe the same

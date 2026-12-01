@@ -11,6 +11,61 @@ from audiobook.planner import plan
 from audiobook.pronunciation import words
 
 
+@pytest.mark.parametrize(('text','quote','name'), [
+    ('Grimsby repulsed him with a solemn wave of the hand, and then turning to me, continued, with the '
+     'same drawling tones and strange uncertainty of utterance and heavy gravity of aspect as before: '
+     '‘But as I was saying, Mrs. Huntingdon, it is not for you to judge.’',
+     'But as I was saying', 'Grimsby'),
+    ('After discussing prices during tea with Mr. Featherstone Caleb rose to bid him good-by, and said, '
+     '“I want to speak to you, Mary.”', 'I want to speak', 'Caleb'),
+    ('We were going on in this way, when one morning at breakfast Mr.\nJarndyce received a letter, '
+     'and looking at the superscription, said, “From Boythorn? Aye, aye!”', 'From Boythorn', 'Mr. Jarndyce'),
+    ('Norwood was much too near; but Mr. Spenlow came to himself a little short of it, and said, '
+     '“You must come in, Copperfield, and rest!”', 'You must come in', 'Mr. Spenlow'),
+    ('Hodson laughed too, and then looking more grave and nodding his head, said, “Come inside.”',
+     'Come inside', 'Hodson'),
+    ('M. Riviere paused, and then added: “I will ask again tomorrow.”', 'I will ask again', 'M. Riviere'),
+    ('Mary, turning to John, answered in a level voice, “Leave the window open.”',
+     'Leave the window open', 'Mary'),
+    ('Mary gave John the key, and he said, “We should leave now.”', 'We should leave now', None),
+    ('Mary gave John the key, and John answered, “We should leave now.”', 'We should leave now', 'John'),
+    ('Mary gave John the key, and it was reported that he said, “We should leave now.”',
+     'We should leave now', None),
+    ('Mary gave John the key, and turned away.\n\nLooking at the door, he said, “We should leave now.”',
+     'We should leave now', None),
+])
+def test_preposed_action_uses_the_report_subject(tmp_path,text,quote,name):
+    path = tmp_path/'reading.txt'
+    path.write_text(text,encoding='utf-8')
+    document = inspect(path)
+    before = plan(document,{'full_cast':{}},rule_revision='faithful-178')
+    reading = plan(document,{'full_cast':{}})
+    full_cast = reading['full_cast']
+    roles = {role['id']:role['label'] for role in full_cast['roles']}
+    fragment, = full_cast['quotation_fragments']
+    assert roles.get(fragment['speaker'])==name
+    assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(
+        ' '.join(unit['text'] for unit in before['utterances']))
+    if name:
+        assert fragment['basis']=='explicit_reporting_clause'
+        assert any(unit['cast']['label']==name and words(unit['text'])[:len(words(quote))]==words(quote)
+                   for unit in reading['utterances'])
+
+
+@pytest.mark.parametrize('gap',[14,36])
+def test_preposed_action_crosses_verified_native_pdf_lines(gap):
+    from audiobook.core import Block, Document
+
+    lines = ('Mr.', 'Jarndyce received a letter, and looking at the',
+             'superscription, said, “From Boythorn? Aye, aye!”')
+    blocks = [Block(f'b{i}',line,{'format':'pdf','page':1,'line':i+1,
+              'rect':[54,720-i*gap,410,731-i*gap]}) for i,line in enumerate(lines)]
+    reading = plan(Document('The letter','pdf','a'*64,blocks),{'full_cast':{}})
+    assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(' '.join(lines))
+    expected = {'Mr. Jarndyce'} if gap==14 else set()
+    assert {role['label'] for role in reading['full_cast']['roles'] if role['label']!='Narrator'}==expected
+
+
 @pytest.mark.parametrize(('text','actor','delivery'), [
     ('Both combatants saluted. The Colonel said quietly, "Engage!" and the two blades touched and tingled.',
      'The Colonel','murmured'),
@@ -1390,7 +1445,7 @@ def test_parenthetical_replies_remain_independent_during_one_resumed_thought(
 @pytest.mark.parametrize('edit',[
     ('her voice, and she','her voice, and he'),
     ('--because we must go','--Tomorrow we go'),
-    ('checked herself','Ada checked Mira'),
+    ('checked herself','Mira checked Ada'),
     ('(Ada began','(Mira began'),
 ])
 def test_parenthetical_edges_require_a_compatible_report_and_real_independent_reply(tmp_path,edit):
@@ -1402,6 +1457,23 @@ def test_parenthetical_edges_require_a_compatible_report_and_real_independent_re
     assert len(list(continued_dialogue.source_turns(plan(inspect(path),{'full_cast':{}}))))==1
     path.write_text(text.replace(*edit),encoding='utf-8')
     assert not list(continued_dialogue.source_turns(plan(inspect(path),{'full_cast':{}})))
+
+
+def test_named_action_recovers_an_interruption_with_two_authored_replies(tmp_path):
+    text = ('Mira recovered her voice, and she continued: “I’ll explain it--” '
+            '(Ada began to say “I once heard--” but Ada checked Mira, and said “All right”) '
+            '“--because we must go.”')
+    path = tmp_path/'interruption.txt'
+    path.write_text(text,encoding='utf-8')
+    doc = inspect(path)
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-178')
+    reading = plan(doc,{'full_cast':{}})
+    assert not list(continued_dialogue.source_turns(before))
+    first,last,_ = next(continued_dialogue.source_turns(reading))
+    assert first['cast']['label']==last['cast']['label']=='Mira'
+    assert [unit['cast']['label'] for unit in reading['utterances']]==[
+        'Narrator','Mira','Narrator','Ada','Narrator','Ada','Mira']
+    assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(text)
 
 
 @pytest.mark.parametrize('edit',[

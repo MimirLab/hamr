@@ -415,6 +415,21 @@ def test_jelly_fish_spelling_preserves_other_words():
     assert comparison_tokens(notation_observation(line,omitted))!=comparison_tokens(line)
 
 
+def test_historical_tonight_matches_only_the_same_spoken_word():
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'I have taken three times as much as they have to-night, and you see I am perfectly steady.'
+    matched = expected.replace('to-night','tonight')
+    assert c(notation_observation(expected,matched))==c(expected)
+    assert c(notation_observation(matched,expected))==c(matched)
+    assert c(notation_observation(expected.replace('to-night','to‑night'),matched))==c(expected)
+    wrong = (matched.replace('tonight','tomorrow'),matched.replace('three','four'),
+             matched.replace(' as much',''),matched.replace('perfectly steady','perfectly'))
+    assert all(c(notation_observation(expected,heard))!=c(expected) for heard in wrong)
+    spoken = 'They worked from morning to night.'
+    assert c(notation_observation(spoken,spoken.replace('to night','tonight')))!=c(spoken)
+
+
 def test_scoped_name_spelling_preserves_other_words_and_name_positions():
     from audiobook.speech_compare import notation_observation
 
