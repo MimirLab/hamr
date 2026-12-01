@@ -47,7 +47,7 @@ An eager whisper can carry a written sigh and a moment of emphasis in one contin
 
 “She lowered her voice” calls for softer speech. “To a whisper” makes the direction more specific, and “he muttered” gives the line a low, private delivery. A pair of quotation marks can still carry a cue when OCR reads one as curly and the other as straight.
 
-On Linux with CPU Q8, Vulkan Q8, or Vulkan F16, Hamr can direct two whispered lines in the same passage and let the narrator return for the words between them. It follows where Breeze actually speaks the quoted words and can adjust the direction when a quote starts or ends at a different time. It checks the full passage before using the take. Run `hamr setup` to install the updated runtime. [Continuous dialogue and engine support](docs/ENGINES.md#timed-whispers)
+On Linux with CPU Q6, CPU Q8, Vulkan Q8, or Vulkan F16, Hamr can direct two whispered lines in the same passage and let the narrator return for the words between them. It follows where Breeze actually speaks the quoted words and can adjust the direction when a quote starts or ends at a different time. It checks the full passage before using the take. Run `hamr setup` to install the updated runtime. [Continuous dialogue and engine support](docs/ENGINES.md#timed-whispers)
 
 A whisper can also open the passage. Hamr can time it from an ordinary recording, then keep that recording if a directed take fails the word or timing check. Output mastering handles volume separately.
 
@@ -204,7 +204,7 @@ Start with `hamr setup`. It recommends a model for the graphics device and avail
 
 **Vulkan** lets Breeze use an AMD, NVIDIA, or Intel graphics device through its driver. **F16** stores the model weights at 16-bit precision. **Quantization** makes the model smaller so it can run with less storage and memory. Q8, Q6, and Q4 are progressively smaller. They can change delivery as well as speed.
 
-F16 is a starting point for a discrete GPU with 12–16 GiB of graphics memory, or try Q8 with 8 GiB. On CPU, Q8 has passed short book and recovery tests. Q4 is the lowest-memory option if Q8 will not fit. Close GPU-heavy applications or step down a size if setup reports insufficient memory. If Vulkan is unavailable, check the loader and driver with `hamr doctor` and `vulkaninfo --summary`.
+F16 is a starting point for a discrete GPU with 12–16 GiB of graphics memory, or try Q8 with 8 GiB. On CPU, start with Q8. On Linux, Q6 keeps timed whispers and uses less memory. Q4 uses the least memory. Close GPU-heavy applications or step down a size if setup reports insufficient memory. If Vulkan is unavailable, check the loader and driver with `hamr doctor` and `vulkaninfo --summary`.
 
 <details>
 <summary>Compare profiles, download sizes, and hardware requirements</summary>
@@ -220,18 +220,18 @@ The sizes below are the engine and its weights. Checker setup adds approximately
 | `vulkan-q8-cpu-text-encoder` | Vulkan GPU + CPU text encoding | 4–6 GiB | 8–12 GiB | 3.39 GiB | Moves text encoding to CPU. Available in setup, memory savings and render trials pending. |
 | `cpu-f16` | CPU | 0 | 10–16 GiB | 5.92 GiB | Least compression and largest RAM budget. Available in setup, render trials pending. |
 | `cpu-q8` | CPU | 0 | 8–12 GiB | 3.34 GiB | **Tested on Linux and Windows** with short audiobook renders, speech checks and resume after forced exit. Long-book timing depends on the CPU. |
-| `cpu-q6` | CPU | 0 | 7–11 GiB | 2.93 GiB | Intermediate RAM and precision. Available in setup, render trials pending. |
+| `cpu-q6` | CPU | 0 | 7–11 GiB | 2.88 GiB | Lower memory than Q8. Short Full Cast and timed-whisper controls passed on Linux x86_64. |
 | `cpu-q4` | CPU | 0 | 6–10 GiB | 2.43 GiB | Smallest CPU model. Available in setup, render trials pending. |
 
 ¹ Estimates are for Linux x86-64 with AVX2. GPU profiles need a Vulkan driver. CPU profiles still need the Vulkan loader. The [Windows setup](docs/ENGINES.md#what-hamr-can-use) uses its own pinned runtime.
 
 ² Memory figures are estimates for planning. GPU ranges use the [upstream footprints](https://github.com/HoppouAI/Breeze-TTS-2.cpp/blob/4110a9fff4e47d4d1ba850d92d81f3ba86bf39c6/README.md#weights) with headroom; system RAM and CPU-offload peaks haven't been measured. Other applications, reference length and parallel generation affect what fits. Integrated graphics share system RAM.
 
-³ Linux downloads include the runtime, selected weights and model terms, before cache reuse. Windows downloads about 52 MiB more for the three profiles with the updated Linux runtime. Leave at least another 1 GiB for extraction and headroom. One GiB is 1,024³ bytes.
+³ Linux downloads include the runtime, selected weights and model terms, before cache reuse. Windows downloads about 52 MiB more for the four profiles with the updated Linux runtime. Leave at least another 1 GiB for extraction and headroom. One GiB is 1,024³ bytes.
 
 F16 has rendered long narration on a Radeon RX 6800 XT with 16 GiB. Q8 has produced a continuous take over 45 seconds on the same card. See the [measured controls and tensor recipes](docs/ENGINES.md#what-the-quantization-labels-mean). `hamr profiles` lists native CUDA and MLX under research. Those paths still need setup adapters.
 
-As a rough starting point: **12–16 GiB GPU → F16**, **8 GiB → Q8**, **6 GiB → Q6**, **4 GiB → Q4**. F16 should have at least 9 GiB available; Q4 on a 4 GiB card will be tight. Start small on integrated graphics. Without usable GPU support, try `cpu-q4` if you have enough system RAM. Doctor checks current memory, so an open game or another model can change its recommendation.
+As a rough starting point: **12–16 GiB GPU → F16**, **8 GiB → Q8**, **6 GiB → Q6**, **4 GiB → Q4**. F16 should have at least 9 GiB available. Q4 on a 4 GiB card will be tight. Start small on integrated graphics. For CPU rendering, follow `hamr doctor` to choose a profile that fits current system memory. An open game or another model can change its recommendation.
 
 You can also check the hardware yourself:
 

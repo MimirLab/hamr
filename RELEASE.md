@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev145
+# hamr 0.4.9.dev146
+
+- Linux CPU Q6 uses the checked narration runtime for Full Cast and timed whispers. Setup suggests Q6 when its estimated memory range fits and the larger Q8 range is tight.
+
+## hamr 0.4.9.dev145
 
 - Speech review recognizes the shared pronunciation of “Syme” and “Sime” while retaining the printed name. A different cast member keeps the dispute open, including when the text gives one member a title or uses a possessive.
 
