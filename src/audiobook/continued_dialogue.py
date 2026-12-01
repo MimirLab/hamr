@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from . import full_cast, quote_timing, speech_text
+from . import full_cast, performance, quote_timing, speech_text
 from .backend import validate_pcm, validate_request
 from .boundaries import sentence_spans
 from .core import Error, RATE, atomic, digest, fault, key, loadjson, writejson
@@ -17,7 +17,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 15
+REVISION = 16
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -25,6 +25,10 @@ VALLEY_PEAK = 128
 VALLEY_RMS = 64
 VALLEY_MAX_STEP = 32
 VALLEY_FLANK = RATE // 10
+FLOOR_RADIUS = RATE * 36 // 1000
+FLOOR_PEAK = 64
+FLOOR_RMS = 20
+FLOOR_SEAM_PEAK = 4
 REJECTED_SIGNAL = {'invalid_pcm','take_duration','silent_take','clipped_take','take_pacing'}
 FRONTED_CLAUSE = re.compile(r'^(?:before|when|while|whenever|until|unless|if|once|after|as soon as|'
                             r'although|even though|even if|provided that)\s+\w',re.IGNORECASE)
@@ -251,17 +255,38 @@ def cross_speaker_links(plan, revision=REVISION):
                                               'inserted_utterances':[unit['id'] for unit in window[1:-1]]}]}
 
 
+def shared_direction(first, second):
+    """Reuse one bound delivery only when it has no fragment-local controls."""
+    a,b = (unit.get('cast',{}).get('delivery') for unit in (first,second))
+    if not a or a!=b:
+        return None
+    requests = []
+    for unit in (first,second):
+        if not unit.get('performance'):
+            return None
+        text,options = performance.request(unit)
+        controls = {name:value for name,value in options.items() if name!='seed'}
+        if text!=unit['text'] or not controls.get('instruction') or any(
+                name not in ('instruction','cfg_scale','sampling') for name in controls):
+            return None
+        requests.append(controls)
+    return requests[0] if requests[0]==requests[1] else None
+
+
 def source_links(units, turns, revision):
     line_orders = {row['id']:{block:index for index,block in enumerate(row['native_continuation_blocks'])}
                    for row in turns if row.get('native_continuation_blocks')}
     for index,(first, tag, second) in enumerate(zip(units, units[1:], units[2:]),2):
         candidates = first, tag, second
-        if any(unit.get('performance') or unit.get('performance_candidate')
-               or unit.get('performance_state') or unit.get('quote_timing')
-               or unit.get('reaction') or unit.get('fragment_echo')
+        if any(unit.get('quote_timing') or unit.get('reaction') or unit.get('fragment_echo')
                or unit.get('authored_pause_samples')
                or unit.get('delivery_boundary') in ('authored_lines','incomplete')
                for unit in candidates):
+            continue
+        direction = shared_direction(first,second) if revision>=16 else None
+        undirected = (tag,) if direction else candidates
+        if any(unit.get('performance') or unit.get('performance_candidate') or unit.get('performance_state')
+               or unit.get('cast',{}).get('delivery') for unit in undirected):
             continue
         a,b,c = (unit.get('cast',{}) for unit in candidates)
         if (a.get('kind'),b.get('kind'),c.get('kind'))!=('dialogue','reporting_clause','dialogue'):
@@ -269,7 +294,7 @@ def source_links(units, turns, revision):
         turn = a.get('source_turns',[])
         if (len(turn)!=1 or turn!=b.get('reported_turns') or turn!=c.get('source_turns')
                 or a['speaker']!=c['speaker'] or a['speaker']==full_cast.NARRATOR
-                or b['speaker']!=full_cast.NARRATOR or any(row.get('delivery') for row in (a,b,c))
+                or b['speaker']!=full_cast.NARRATOR
                 or len({unit.get('chapter_id') or unit['chapter'] for unit in candidates})!=1
                 or len({unit['language'] for unit in candidates})!=1
                 or any(row.get('shared_dialogue') for row in (a,b,c))):
@@ -288,7 +313,7 @@ def source_links(units, turns, revision):
                or revision>=4 and order[right['block']]-order[left['block']]>1
                for left,right in pairwise(source)):
             continue
-        yield index,first,tag,second,turn[0],source
+        yield index,first,tag,second,turn[0],source,direction
 
 
 def following_sentence(first, tag, second):
@@ -405,7 +430,9 @@ def direct_address_thought(first, tag, second):
 def partition_following_sentences(units, turns, readings, *, whole_thought=False):
     """Keep the owned thought and neighboring sentences in separate source ranges."""
     boundaries = defaultdict(set)
-    for index,first,tag,second,_,_ in source_links(units,turns,REVISION):
+    for index,first,tag,second,_,_,direction in source_links(units,turns,REVISION):
+        if direction:
+            continue
         if any(unit.get('reactions_after') or unit.get('literal_repeat')
                or unit.get('protected_counts') for unit in (first,tag,second)):
             continue
@@ -468,12 +495,19 @@ def partition_passage(unit, readings, cuts, whole_thought):
 def source_turns(plan, revision=REVISION):
     """Find source-owned continuations around narration or independently owned replies."""
     turns = plan.get('full_cast',{}).get('dialogue_turns',())
-    for _,first,tag,second,turn,source in source_links(plan['utterances'],turns,revision):
+    for _,first,tag,second,turn,source,direction in source_links(plan['utterances'],turns,revision):
         if revision>=12:
             if any(unit.get('reactions_after') or unit.get('literal_repeat') or unit.get('protected_counts')
                    for unit in (first,tag,second)):
                 continue
             thought = narrator_thought(first,tag,second)
+            if direction:
+                if thought and thought[1]==0:
+                    parts = [complete_quote_text(unit['text'],nested=True) for unit in (first,second)]
+                    if all(parts):
+                        yield first,second,{'turn':turn,'reporter':tag['id'],'source':source,
+                                            'parts':parts,'synthesis_options':direction}
+                continue
             if thought and thought[1:]==(0,len(second['text'])):
                 yield first,second,{'turn':turn,'reporter':tag['id'],'source':source,'parts':thought[0]}
             elif revision>=15 and not thought and (parts:=direct_address_thought(first,tag,second)):
@@ -555,7 +589,7 @@ def bind(store, job):
             continue
         turn = {**turn,'parts':[speech_text.clean(job,part) for part in turn['parts']]}
         try:
-            validate_request(' '.join(turn['parts']),voice)
+            validate_request(' '.join(turn['parts']),voice,turn.get('synthesis_options',{}).get('instruction'))
         except Error as error:
             if error.code!='speech_input_limit':
                 raise
@@ -569,6 +603,8 @@ def bind(store, job):
             contract = 9 if 'interjections' in turn else 8
         if revision>=14 and interruption_ellipsis(turn):
             contract = 14
+        if turn.get('synthesis_options'):
+            contract = 16
         binding = key([contract,turn,reference,job['backend'],recipe])
         if (revision>=15 and any(unit.get('seed',42)!=42 for unit in members)
                 and any(previous_units.get(unit['id'],{}).get('binding')!=binding for unit in members)):
@@ -584,7 +620,8 @@ def linked_groups(pairs):
     members = []
     turn = None
     for first,second,edge in pairs:
-        if members and (members[-1]['id']!=first['id'] or turn['turn']!=edge['turn']):
+        if members and (members[-1]['id']!=first['id'] or turn['turn']!=edge['turn']
+                        or turn.get('synthesis_options')!=edge.get('synthesis_options')):
             yield members,turn
             members = []
         if not members:
@@ -656,6 +693,34 @@ def low_level_boundary(pcm, begin, end):
     return None
 
 
+def low_floor_boundary(pcm, begin, end):
+    """Find a nearly zero seam inside a sustained quiet span agreed by all readers."""
+    if not 0<=begin<end<=len(pcm):
+        return None
+    best = None
+    for center in range(begin+FLOOR_RADIUS,end-FLOOR_RADIUS+1,CUT_GUARD):
+        window = pcm[center-FLOOR_RADIUS:center+FLOOR_RADIUS]
+        if (np.max(np.abs(window))>FLOOR_PEAK or np.mean(np.square(window))>FLOOR_RMS**2):
+            continue
+        start = max(center-CUT_GUARD//2,begin+FLOOR_RADIUS)
+        stop = min(center+CUT_GUARD//2,end-FLOOR_RADIUS+1)
+        seams = np.maximum(np.abs(pcm[start:stop]),np.abs(pcm[start-1:stop-1]))
+        if not len(seams) or (peak:=int(np.min(seams)))>FLOOR_SEAM_PEAK:
+            continue
+        offset = min(np.flatnonzero(seams==peak),key=lambda index:abs(start+index-center))
+        cut = start+int(offset)
+        actual = pcm[cut-FLOOR_RADIUS:cut+FLOOR_RADIUS]
+        energy = float(np.mean(np.square(actual)))
+        if energy<=FLOOR_RMS**2 and np.max(np.abs(actual))<=FLOOR_PEAK:
+            score = energy,peak,abs(cut-center),cut
+            if best is None or score<best:
+                best = score
+    if best:
+        cut = best[-1]
+        return [cut-CUT_GUARD,cut+CUT_GUARD]
+    return None
+
+
 def fragment_take(path, data, part, start, stop):
     quote_timing.owned_checkpoint(path)
     chunk,record = validate_pcm(data[2*start:2*stop],part)
@@ -724,7 +789,7 @@ def verified_alternative(path, data, parts, checks, quiet):
 
 
 def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_valley=False,
-                token_edge=False):
+                token_edge=False, quiet_floor=False):
     """Require independent words and an ordered quiet cut at every narrator insertion."""
     data = (path/'audio.pcm').read_bytes()
     transcript = ' '.join(parts)
@@ -741,6 +806,7 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
     splits = []
     valleys = []
     token_edges = []
+    floors = []
     boundaries = [accumulate(map(len,group[:-1])) for group in (groups,*word_groups)]
     for edge,primary,secondary in zip(*boundaries,strict=True):
         begin = round(emissions[edge-1]['last']*RATE)
@@ -754,6 +820,12 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
             interval = token_edge_boundary(pcm,begin,end,notes[0][primary-1],notes[0][primary],notes[1][secondary])
             if interval:
                 token_edges.append(len(splits))
+        if not interval and quiet_floor:
+            begin = max(begin,round(notes[0][primary-1]['end']*RATE),round(notes[1][secondary-1]['end']*RATE))
+            end = min(end,round(notes[0][primary]['start']*RATE),round(notes[1][secondary]['start']*RATE))
+            interval = low_floor_boundary(pcm,begin,end)
+            if interval:
+                floors.append(len(splits))
         if not interval or quiet and quiet[-1][1]>interval[0]:
             return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256'],
                     'failed_boundary':len(splits)}
@@ -772,6 +844,8 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
         placement['low_level_cuts'] = valleys
     if token_edges:
         placement['token_edge_cuts'] = token_edges
+    if floors:
+        placement['low_floor_cuts'] = floors
     if len(splits)==1:
         return {'split':splits[0],'quiet':quiet[0],'sha256':receipt['sha256'],**placement}
     return {'split':splits,'quiet':quiet,'sha256':receipt['sha256'],**placement}
@@ -814,7 +888,8 @@ def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
     text = identity.get('synthesis_text',' '.join(option['parts']))
     try:
         (data,receipt),_ = quote_timing.checkpoint_take(
-            path,text,{'seed':seed},synthesize,'after_continued_dialogue_synthesis',identity=identity)
+            path,text,{**option.get('synthesis_options',{}),'seed':seed},synthesize,
+            'after_continued_dialogue_synthesis',identity=identity)
     except Error as error:
         if error.code not in REJECTED_SIGNAL:
             raise
@@ -831,8 +906,10 @@ def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
     if cut is None:
         try:
             if option.get('revision',1)>=8:
-                cut = sound_parts(path,receipt,option['parts'],recipe,retry_positions=True,quiet_valley=True,
-                                  token_edge=option.get('revision',1)>=11)
+                checks = {'retry_positions':True,'quiet_valley':True,'token_edge':option.get('revision',1)>=11}
+                if option.get('revision',1)>=16:
+                    checks['quiet_floor'] = True
+                cut = sound_parts(path,receipt,option['parts'],recipe,**checks)
             elif option.get('revision',1)>=7:
                 cut = sound_parts(path,receipt,option['parts'],recipe,retry_positions=True)
             else:
@@ -900,4 +977,6 @@ def render(store, job, option, synthesize):
         origin['low_level_cuts'] = valleys
     if token_edges:=cut.get('token_edge_cuts'):
         origin['token_edge_cuts'] = token_edges
+    if floors:=cut.get('low_floor_cuts'):
+        origin['low_floor_cuts'] = floors
     return fragment,{**receipt,**audio,'continued_dialogue':origin}

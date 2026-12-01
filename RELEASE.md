@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev143
+# hamr 0.4.9.dev144
+
+- When both halves of one actor’s thought have the same authored delivery, Hamr can carry that direction through a single performance across a narrator tag. Both parts still need independently checked words. A sustained quiet span can provide a cut when all readers agree on the gap and the waveform is near zero at the seam. Separate takes remain available for a change of direction or an unclear boundary.
+
+## hamr 0.4.9.dev143
 
 - Full Cast can record a short direct address such as “My dear Rick” together with the actor’s following speech across a narrator tag. Hamr restores the narrator between checked slices. If either slice fails verification, it uses separate takes. The actor’s following passage keeps its existing sentence boundaries.
 - A rules upgrade preserves a prior scoped retake when it would otherwise create a joint performance for only one side of a turn. Targeted repairs of an existing joint performance retain the other checked slices.
