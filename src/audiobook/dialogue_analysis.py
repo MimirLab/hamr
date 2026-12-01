@@ -19,6 +19,7 @@ CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
 NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*[,.!?;:—–]|[ \t]*$)')
 VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintly)\s*[,.;:!?…—–]*\s*$')
 REPORTING_ADVERB = re.compile(r'\s+(?:[a-z]+ly|right now|now)(?:\s+(?:[a-z]+ly|now))*$')
+REPORTING_COMPLEMENT_SUBJECT = re.compile(r'that\s+(?P<subject>he|she|they|it|we|you|I)')
 WRAPPED_REPORT_ONSET = re.compile(r'\s*[a-z]+ly\s*[:,]\s*')
 REPORTING_MANNER_PHRASE = re.compile(
     r'\s+(?:in\s+an?\s+(?:[a-z-]+\s+){1,3}(?:manner|tone|voice)|with\s+(?:enthusiasm|sobriety|decision))$')
@@ -470,7 +471,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False,
                     pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False,
                     wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
-                    native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False):
+                    native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
+                    action_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
     from .dialogue_titles import fold_title_wraps
@@ -499,6 +501,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     first_person_onset = re.compile(r'\s*,?\s*(?P<actor>I)\s+(?P<verb>began)(?=\s*(?:[,;.!?—–]|$))')
     verb = rf'(?P<verb>{continuous}|{cue_pattern}|{extra})(?!\w)'
     adverb = r'(?:\s+(?:[a-z]+ly|once more))?'
+    if action_reports:
+        from .dialogue_actions import attached_preposed_report, preposed_reporting_pattern
+
+        action_report = preposed_reporting_pattern(verb,adverb)
     forward = rf'{speaker}\s+{aux}{verb}{adverb}'
     reverse = rf'{verb}\s+{speaker}{adverb}'
     before = re.compile(rf'(?<!\w){forward}\s*[:,]\s*$')
@@ -774,12 +780,19 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                                   'basis':'performed_text','spoken_form':speaking_form,
                                   'reporting_end':start+len(continuation[0].rstrip())})
         if match is None:
+            if action_reports and (attached := attached_preposed_report(
+                    text,previous,quote,native_title_wraps,action_report)):
+                found.append(attached)
             continue
         offset = quote.end if suffix_match else quote.start-len(prefix)
         titled_name = match.re is TITLED_EPITHET
         actor_field = 'described' if titled_name and match['descriptor'] in TITLE_QUALIFIERS else 'actor'
         first,last = match.span(actor_field)
         actor = match[actor_field]
+        if (action_reports and not suffix_match
+                and (complement := REPORTING_COMPLEMENT_SUBJECT.fullmatch(actor))):
+            first += complement.start('subject')
+            actor = complement['subject']
         if fronted_report and suffix_match and (fronted:=FRONTED_REPORT_SUBJECT.fullmatch(actor)):
             first += fronted.start('subject')
             actor = fronted['subject']
@@ -1265,7 +1278,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  wrapped_pronoun_reports=identity_revision>=92,
                                  vocal_outcry_reports=identity_revision>=98,
                                  titled_epithets=identity_revision>=99,native_title_wraps=native_title_wraps,
-                                 wrapped_preposed_reports=identity_revision>=101,inline_title_wraps=identity_revision>=105)
+                                 wrapped_preposed_reports=identity_revision>=101,inline_title_wraps=identity_revision>=105,
+                                 action_reports=identity_revision>=107)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -1335,7 +1349,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 mention_start += 5
                 mention = next(((block,start) for block,start,end in locations
                                 if start==mention_start and mention_end<=end),None)
-            if mention is None and observed.get('titled_epithet'):
+            if mention is None and (observed.get('titled_epithet') or observed.get('wrapped_action_subject')):
                 name_parts = source_parts(mention_start,mention_end)
                 if len(name_parts)==2:
                     # The report retains the full title. The name anchor
