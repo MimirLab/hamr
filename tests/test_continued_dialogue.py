@@ -335,6 +335,14 @@ def test_one_performance_can_cross_both_a_narrator_tag_and_a_spoken_interruption
     assert continued_dialogue.interruption_ellipsis(take,0) is None
     assert continued_dialogue.interruption_ellipsis(take,1)==f'Miss Barbary, sir, who is now among the Seraphim… {tail[3:-1]}'
 
+    current = {**job,'continued_dialogue_contract':22}
+    continued_dialogue.bind(None,current)
+    revised = [continued_dialogue.selection(current,unit) for unit in (first,second,follow)]
+    assert [row['interruption_boundaries'] for row in revised]==[[1],[1],[1]]
+    assert [row['parts'] for row in revised]==[take['parts']]*3
+    assert all(jobs.clip_key(unit,current)==jobs.clip_key(unit,job)
+               for unit in (report,interjection,reply_report))
+
     follow['seed'] = 43
     continued_dialogue.bind(None,job)
     assert continued_dialogue.selection(job,follow) is None
@@ -931,6 +939,48 @@ def test_interruption_ellipsis_keeps_source_words_and_checks_all_slices(tmp_path
     else:
         assert result==[None]*3
     assert words(original)==words(alternate) and option['parts']==parts
+
+
+@pytest.mark.parametrize('failed_boundary',[None,0,1])
+def test_mixed_retry_cues_the_printed_interruption(tmp_path,monkeypatch,failed_boundary):
+    from audiobook import quote_timing
+
+    store = Store(tmp_path)
+    job = {'id':'3'*16,'continued_dialogue':{'observers':{'fluid':{},'models':['a','b']}}}
+    store.path(job).mkdir()
+    parts = ['Before we leave,','bring the lantern—','and a spare candle.']
+    option = {'binding':'a'*64,'side':0,'parts':parts,'revision':22,'turn':'speaker',
+              'actor_turns':['speaker','pickup'],'interjections':[{'turn':'reply'}],
+              'mixed_interruptions':True,'interruption_boundaries':[1]}
+    signal = (np.sin(np.arange(RATE)*.16)*4000).astype('<i2').tobytes()
+    pause = bytes(RATE//5)
+    pcm,receipt = validate_pcm((signal+pause)*2+signal)
+    splits = [RATE+RATE//20,2*RATE+3*RATE//20]
+    requests = []
+    monkeypatch.setattr(quote_timing,'verified_models',lambda _:True)
+
+    def synthesize(text,options):
+        requests.append((text,options['seed']))
+        return pcm,receipt
+
+    def align(path,record,expected,recipe,**quality):
+        assert expected==parts and quality['verify_all_fragments']
+        cut = {'sha256':record['sha256'],'split':None,'reason':'unconfirmed_token_alignment'}
+        if path.name.startswith('ellipsis'):
+            return {**cut,'split':splits,'quiet':[[cut-400,cut+400] for cut in splits]}
+        if failed_boundary is not None:
+            cut.update(reason='no_quiet_cut',failed_boundary=failed_boundary)
+        return cut
+
+    monkeypatch.setattr(continued_dialogue,'sound_parts',align)
+    output = [continued_dialogue.render(store,job,{**option,'side':side},synthesize) for side in range(3)]
+    assert requests[:2]==[(' '.join(parts),42),(' '.join(parts),43)]
+    if failed_boundary==0:
+        assert len(requests)==2 and output==[None]*3
+    else:
+        assert requests[2:]==[('Before we leave, bring the lantern… and a spare candle.',42)]
+        assert b''.join(audio for audio,_ in output)==pcm
+        assert all(record['continued_dialogue']['synthesis_cue_boundary']==1 for _,record in output)
 
 
 @pytest.mark.parametrize('failure',[None,'middle','whole'])

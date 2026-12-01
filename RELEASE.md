@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev154
+# hamr 0.4.9.dev155
+
+- Full Cast can retry a joint performance with a pause cue at the actual speaker interruption when it also contains a narrator tag and the speech check cannot locate the problem. The cue only affects the synthesis request. Hamr verifies every slice before inserting the other performances in their printed order.
+
+## hamr 0.4.9.dev154
 
 - Full Cast can return a dashed pickup to its original speaker when a separately attributed reply supplies the missing noun. The actor who answers still speaks their own words. Hamr keeps that contribution in the book's original order and avoids generating an incomplete sentence as a single-actor request.
 

@@ -17,7 +17,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 21
+REVISION = 22
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -697,7 +697,7 @@ def cross_speaker_groups(pairs):
         yield members,edge
 
 
-def mixed_groups(pairs):
+def mixed_groups(pairs, revision=REVISION):
     """Keep mutually proven reporting and spoken interruptions in one take."""
     outgoing,incoming = defaultdict(list),defaultdict(list)
     for pair in pairs:
@@ -724,12 +724,15 @@ def mixed_groups(pairs):
         members = [first,second]
         reporters = [edge['reporter']] if 'reporter' in edge else []
         interjections = list(edge.get('interjections',()))
+        interruption_boundaries = [0] if interjections else []
         parts,source = edge['parts'].copy(),edge['source'].copy()
         while (middle:=links.get(members[-2]['id']))==members[-1]['id']:
             shared,following,next_edge = outgoing[middle][0]
             members.append(following)
-            if 'interjections' in next_edge and INTERRUPTED_END.search(parts[-1]):
-                parts[-1] = next_edge['parts'][0]
+            if 'interjections' in next_edge:
+                interruption_boundaries.append(len(parts)-1)
+                if INTERRUPTED_END.search(parts[-1]):
+                    parts[-1] = next_edge['parts'][0]
             parts.append(next_edge['parts'][-1])
             source.extend(next_edge['source'][len(shared['cast']['reading_parts']):])
             if 'reporter' in next_edge:
@@ -738,6 +741,7 @@ def mixed_groups(pairs):
         if reporters and interjections:
             yield members,{'turn':edge['turn'],'parts':parts,'source':source,'reporter':reporters[0],
                            'reporters':reporters,'interjections':interjections,'mixed_interruptions':True,
+                           **({'interruption_boundaries':interruption_boundaries} if revision>=22 else {}),
                            'actor_turns':list(dict.fromkeys(unit['cast']['source_turns'][0] for unit in members))}
 
 
@@ -757,7 +761,7 @@ def bind(store, job):
     utterances = {unit['id']:unit for unit in job['plan']['utterances']}
     units = {}
     if revision>=9:
-        mixed = list(mixed_groups(possible)) if revision>=20 else []
+        mixed = list(mixed_groups(possible,revision)) if revision>=20 else []
         local = list(linked_groups(pair for pair in possible if 'interjections' not in pair[2]))
         occupied = {unit['id'] for members,_ in local for unit in members}
         cross = [pair for pair in possible if 'interjections' in pair[2]
@@ -808,10 +812,10 @@ def bind(store, job):
         if turn.get('narrator_pickup'):
             contract = 17
         if turn.get('mixed_interruptions'):
-            contract = 20
+            contract = 22 if revision>=22 and turn.get('interruption_boundaries') else 20
         if revision>=18:
             turn = {**turn,'late_token_check':True}
-        if revision>=19 and (contract<16 or contract==20):
+        if revision>=19 and (contract<16 or turn.get('mixed_interruptions')):
             turn = {**turn,'verify_settled_floor':True}
         binding = key([contract,turn,reference,job['backend'],recipe])
         existing = [previous_units.get(unit['id'],{}) for unit in members]
@@ -1118,6 +1122,16 @@ def interruption_ellipsis(turn, boundary=0):
     return ' '.join([*leading,last])
 
 
+def pause_cue_boundary(option, cut, previous_boundary):
+    if option.get('revision',1)<22:
+        return previous_boundary
+    eligible = [index for index in option['interruption_boundaries'] if option['parts'][index].endswith('—')]
+    failed = cut.get('failed_boundary')
+    if failed is not None:
+        return failed if failed in eligible else None
+    return next(iter(eligible),None)
+
+
 def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
     quote_timing.owned_checkpoint(path)
     identity = {'binding':option['binding'],'parts':option['parts']}
@@ -1187,8 +1201,12 @@ def render(store, job, option, synthesize):
             if revision<14 or follow[1] is not None or receipt is None:
                 data,receipt,cut = follow
                 boundary = cut.get('failed_boundary',boundary)
-        if (revision>=14 and receipt and cut['split'] is None
-                and (alternate:=interruption_ellipsis(option,boundary))):
+        if revision>=14 and receipt and cut['split'] is None:
+            boundary = pause_cue_boundary(option,cut,boundary)
+            alternate = interruption_ellipsis(option,boundary)
+        else:
+            alternate = None
+        if alternate:
             data,receipt,cut = render_seed(group/'ellipsis-42',option,recipe,42,synthesize,
                                           synthesis_text=alternate)
             if receipt and cut['split'] is None:
@@ -1220,6 +1238,8 @@ def render(store, job, option, synthesize):
         origin.update(actor_turns=option['actor_turns'],interjections=option['interjections'])
     if used_ellipsis:
         origin['synthesis_variant'] = 'interruption_ellipsis'
+        if revision>=22:
+            origin['synthesis_cue_boundary'] = boundary
     if cut.get('placement')=='verified_alternative':
         origin['cut_placement'] = cut['placement']
     if valleys:=cut.get('low_level_cuts'):
