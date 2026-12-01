@@ -75,7 +75,8 @@ def short_opening_variant(job, unit, observed):
     """Match a missing first word in an otherwise exact, short actor quote."""
     from .speech_compare import comparison_tokens
 
-    if not unit.get('cast',{}).get('speaker','').startswith('character:') or unit.get('performance'):
+    speaker = unit.get('cast',{}).get('speaker')
+    if not speaker or speaker=='narrator' or unit.get('performance'):
         return None
     if not (variant:=quote_variant(job,unit)) or variant[0]!=QUOTE_RETAKE_FIELDS[0]:
         return None
