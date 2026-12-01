@@ -17,7 +17,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 18
+REVISION = 19
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -34,6 +34,7 @@ FRONTED_CLAUSE = re.compile(r'^(?:before|when|while|whenever|until|unless|if|onc
                             r'although|even though|even if|provided that)\s+\w',re.IGNORECASE)
 FIRST_PERSON = re.compile(r"^[\"“]?I(?:\s|['’](?:m|d|ll|ve)\b)")
 DEAR_ADDRESS = re.compile(r'(?i:(?:my )?dear)\s+(.+),')
+POLITE_CONDITIONAL = re.compile(r'if you please,\s+(.+),',re.I)
 SENTENCE_END = re.compile(r'''(?:[!?]|(?<!\.)\.)["”]?$''')
 INTERRUPTING_DASH = r'(?:--|—|–)'
 INTERRUPTED_END = re.compile(INTERRUPTING_DASH+r'$')
@@ -384,7 +385,7 @@ def narrator_sentences(text, bounds):
         first = last
 
 
-def narrator_thought(first, tag, second):
+def narrator_thought(first, tag, second, *, polite_pickups=False):
     """Read the continuing clause and locate the exact end in the original quote."""
     left_range,right_range = (narrator_quotation(unit) for unit in (first,second))
     if not left_range or not right_range:
@@ -397,9 +398,15 @@ def narrator_thought(first, tag, second):
     *_,tail = narrator_sentences(first['text'],left_range)
     left = tail['text']
     upper = not right[:1].islower()
-    if upper and not (left.endswith(',') and FRONTED_CLAUSE.match(left)
-                      and tag['text'].endswith(',') and FIRST_PERSON.match(right)):
-        return None
+    if upper:
+        person_clause = left.endswith(',') and FRONTED_CLAUSE.match(left) and FIRST_PERSON.match(right)
+        polite = False
+        if polite_pickups and (address:=POLITE_CONDITIONAL.fullmatch(left)):
+            from .dialogue_identity import courtesy_address, person_name
+
+            polite = courtesy_address(address[1]) or person_name(address[1])
+        if not (tag['text'].endswith(',') and (person_clause or polite)):
+            return None
     head = next(narrator_sentences(second['text'],right_range),None)
     if not head or upper and not SENTENCE_END.search(head['text']):
         return None
@@ -428,7 +435,7 @@ def direct_address_thought(first, tag, second):
     return [left,right]
 
 
-def partition_following_sentences(units, turns, readings, *, whole_thought=False):
+def partition_following_sentences(units, turns, readings, *, whole_thought=False, polite_pickups=False):
     """Keep the owned thought and neighboring sentences in separate source ranges."""
     boundaries = defaultdict(set)
     for index,first,tag,second,_,_,direction in source_links(units,turns,REVISION):
@@ -438,7 +445,7 @@ def partition_following_sentences(units, turns, readings, *, whole_thought=False
                or unit.get('protected_counts') for unit in (first,tag,second)):
             continue
         if whole_thought:
-            if thought := narrator_thought(first,tag,second):
+            if thought := narrator_thought(first,tag,second,polite_pickups=polite_pickups):
                 _,start,end = thought
                 if start:
                     boundaries[index-2].add(start)
@@ -594,7 +601,7 @@ def source_turns(plan, revision=REVISION, *, document=None):
             if any(unit.get('reactions_after') or unit.get('literal_repeat') or unit.get('protected_counts')
                    for unit in (first,tag,second)):
                 continue
-            thought = narrator_thought(first,tag,second)
+            thought = narrator_thought(first,tag,second,polite_pickups=revision>=19)
             parts = None
             if thought and direction and thought[1]==0:
                 parts = [complete_quote_text(unit['text'],nested=True) for unit in (first,second)]
@@ -713,6 +720,8 @@ def bind(store, job):
             contract = 17
         if revision>=18:
             turn = {**turn,'late_token_check':True}
+        if revision>=19 and contract<16:
+            turn = {**turn,'verify_settled_floor':True}
         binding = key([contract,turn,reference,job['backend'],recipe])
         if (revision>=15 and any(unit.get('seed',42)!=42 for unit in members)
                 and any(previous_units.get(unit['id'],{}).get('binding')!=binding for unit in members)):
@@ -907,7 +916,7 @@ def verified_alternative(path, data, parts, checks, quiet):
 
 
 def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_valley=False,
-                token_edge=False, quiet_floor=False, late_token=False):
+                token_edge=False, quiet_floor=False, late_token=False, verify_floor=False):
     """Require independent words and an ordered quiet cut at every narrator insertion."""
     data = (path/'audio.pcm').read_bytes()
     transcript = ' '.join(parts)
@@ -956,7 +965,7 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
                     'failed_boundary':len(splits)}
         quiet.append(interval)
         splits.append(sum(interval)//2)
-    checks = recipe if late_edges else {**recipe,'models':recipe['models'][:1]}
+    checks = recipe if late_edges or floors and verify_floor else {**recipe,'models':recipe['models'][:1]}
     edges = [0,*splits,len(pcm)]
     placement = {}
     if not midpoint_verified(path,data,parts,checks,edges):
@@ -1034,8 +1043,10 @@ def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
         try:
             if option.get('revision',1)>=8:
                 checks = {'retry_positions':True,'quiet_valley':True,'token_edge':option.get('revision',1)>=11}
-                if option.get('revision',1)>=16:
+                if option.get('revision',1)>=16 or option.get('verify_settled_floor'):
                     checks['quiet_floor'] = True
+                if option.get('verify_settled_floor'):
+                    checks['verify_floor'] = True
                 if option.get('late_token_check'):
                     checks['late_token'] = True
                 cut = sound_parts(path,receipt,option['parts'],recipe,**checks)

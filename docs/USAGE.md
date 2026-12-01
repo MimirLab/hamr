@@ -149,6 +149,8 @@ The narrator can also continue one sentence around an actor's line. In “The Co
 
 Speech checkers can agree on the words while disagreeing on their exact timing. Hamr can use a nearby quiet cut supported by another timestamp when all three checkers recover the words on each side independently. Quoted alternatives in a report such as “whether she said ‘yes’ or ‘no’” stay with the narrator and do not count as dialogue evidence for casting.
 
+A narrator’s description inside a tag can sit between two fragments of the same actor’s speech. In “If you please, miss,” said Charley, to whom I looked in some astonishment, “Jenny says…”, Hamr gives both quoted fragments to Charley and the whole tag to the narrator. A fresh speech verb can start a separate turn. The person being asked remains the listener.
+
 When a report interrupts the same spoken sentence, an attached action such as “poking the fire” stays with the narrator. An explicit direction such as “said Richard in a whisper” applies to both parts of Richard’s speech.
 
 Authored sounds are available in the ordinary workflow. Listening evidence includes leading sighs for Nigel Thornberry and Cave Johnson on Linux CPU Q8, trailing sighs on Linux Vulkan Q8, and Nigel's opening chuckle on Vulkan Q8 and F16. The plan records the direction that ran. Delivery varies with the voice, engine and passage.

@@ -918,7 +918,7 @@ def test_low_level_cut_requires_both_local_signal_and_verified_slices(tmp_path,m
         assert observed['reason']==('unconfirmed_fragment_words' if condition=='wrong_words' else 'no_quiet_cut')
 
 
-@pytest.mark.parametrize('condition',['settled','active','out_of_agreement','wrong_slice'])
+@pytest.mark.parametrize('condition',['settled','active','out_of_agreement','wrong_slice','secondary_disagrees'])
 def test_low_floor_requires_common_word_timing_and_an_exact_near_zero_seam(tmp_path,monkeypatch,condition):
     from audiobook import quote_timing
 
@@ -934,6 +934,10 @@ def test_low_floor_requires_common_word_timing_and_an_exact_near_zero_seam(tmp_p
     def timed(recipe,path,record,text,spellings):
         if len(recipe['models'])==1:
             return [[{'word':word} for word in words(text)]]
+        if text in parts:
+            verified = [{'word':word} for word in words(text)]
+            alternate = [{'word':'different'}] if condition=='secondary_disagrees' else verified
+            return [verified,alternate]
         return [[{'word':word,'end':end,'start':begin}
                  for part,begin,end in zip(words_by_part,(0,.75),(last,1.25),strict=True)
                  for word in part] for last in (.71 if condition=='out_of_agreement' else .5,.5)]
@@ -951,7 +955,7 @@ def test_low_floor_requires_common_word_timing_and_an_exact_near_zero_seam(tmp_p
     monkeypatch.setattr(quote_timing,'observe_fluid_many',fragments)
     recipe = {'fluid':{},'models':['a','b']}
     assert continued_dialogue.sound_parts(tmp_path,receipt,parts,recipe)['split'] is None
-    result = continued_dialogue.sound_parts(tmp_path,receipt,parts,recipe,quiet_floor=True)
+    result = continued_dialogue.sound_parts(tmp_path,receipt,parts,recipe,quiet_floor=True,verify_floor=True)
     if condition=='settled':
         split = result['split']
         assert result['low_floor_cuts']==[0]
@@ -960,7 +964,8 @@ def test_low_floor_requires_common_word_timing_and_an_exact_near_zero_seam(tmp_p
         assert b''.join(pcm[2*a:2*b] for a,b in zip(edges,edges[1:]))==pcm
     else:
         assert result['split'] is None
-        assert result['reason']==('unconfirmed_fragment_words' if condition=='wrong_slice' else 'no_quiet_cut')
+        disagreement = condition in ('wrong_slice','secondary_disagrees')
+        assert result['reason']==('unconfirmed_fragment_words' if disagreement else 'no_quiet_cut')
 
 
 @pytest.mark.parametrize('condition',['recovered','no_acoustic_gap','distant_observer','wrong_slice'])
@@ -1156,3 +1161,55 @@ def test_unattributed_pickup_needs_a_printed_interruption_and_both_speaker_ancho
     assert [unit['text'] for unit in reading['utterances'] if unit['id'] in inserted]==[
         '"I have to find it first,"','interrupted Ada.']
     assert words(continued_dialogue.interruption_ellipsis(edge))==words(' '.join(edge['parts']))
+
+
+@pytest.mark.parametrize('format',['txt','pdf'])
+def test_an_enclosed_relative_tag_keeps_the_named_actor_and_the_polite_pickup(format):
+    from audiobook.core import Block, Document
+
+    parts = ('“If you please, miss,” said Charley, to whom I looked',
+             'in some astonishment, “Jenny says that she kept the handkerchief.',
+             'I think it was yours, miss.”')
+    if format=='pdf':
+        blocks = [Block(f'b{i}',line,{'format':'pdf','page':1,'line':i+1,
+                  'rect':[54,720-i*14,480,731-i*14]}) for i,line in enumerate(parts)]
+    else:
+        blocks = [Block('scene',' '.join(parts),{})]
+    document = Document('The handkerchief',format,'edition',blocks)
+    old = plan(document,{'full_cast':{}},rule_revision='faithful-174')
+    current = plan(document,{'full_cast':{}})
+    assert not list(continued_dialogue.source_turns(old,18,document=document.json()))
+    prior_quotes = old['full_cast']['quotation_fragments']
+    lead,resumption = current['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in (lead,resumption)]==[row['parts'] for row in prior_quotes]
+    assert lead['turn']==resumption['turn'] and lead['speaker']==resumption['speaker'] is not None
+    units = current['utterances']
+    assert [unit['cast']['label'] for unit in units]==['Charley','Narrator','Charley','Charley']
+    assert units[1]['text']=='said Charley, to whom I looked in some astonishment,'
+    first,second,edge = next(continued_dialogue.source_turns(current,document=document.json()))
+    assert (first,second)==(units[0],units[2]) and edge['reporter']==units[1]['id']
+    assert edge['parts']==['If you please, miss,','Jenny says that she kept the handkerchief.']
+    assert 'I think' in units[3]['text']
+    assert [word for unit in units for word in words(unit['text'])]==words(' '.join(parts))
+
+
+@pytest.mark.parametrize(('tag','tail','who'),[
+    ('said Charley, to whom I said,','“I will take it.”',None),
+    ('said Charley, who asked Ada,','“Will you take it?”','Charley'),
+    ('said Charley, who turned to Ada,','“I will take it,” Ada replied.','Ada'),
+    ('said Charley, to whom I looked in astonishment.','“The door is open.”',None),
+    ('said Charley, to whom I looked in astonishment,','“The door is open.”','Charley'),
+])
+def test_relative_tag_needs_a_single_report_and_a_continuing_thought(tag,tail,who):
+    from audiobook.core import Block, Document
+
+    line = f'“The linen is dry,” {tag} {tail}'
+    document = Document('The handkerchief','text','edition',[Block('scene',line,{})])
+    current = plan(document,{'full_cast':{}})
+    first,last = current['full_cast']['quotation_fragments']
+    actors = {row['id']:row['label'] for row in current['full_cast']['roles']}
+    assert actors.get(last['speaker'])==who
+    if 'who asked Ada' in tag:
+        assert last['relative_speech_report'] and first['turn']!=last['turn']
+        assert all(row['label']!='Ada' for row in current['full_cast']['roles'])
+    assert not list(continued_dialogue.source_turns(current))
