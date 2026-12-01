@@ -1,4 +1,12 @@
-# hamr 0.4.9.dev154
+# hamr 0.4.9.dev156
+
+- Full Cast can ask for a pause at both a reporting tag and a spoken interruption within one actor’s thought. When all readers recover the complete performance, a physically quiet cut inside their shared timing and two exact independent reads of every slice can resolve a short-fragment disagreement. A silent region claimed as a whole word rejects the take.
+
+## hamr 0.4.9.dev155
+
+- Full Cast can retry a joint performance with a pause cue at the actual speaker interruption when it also contains a narrator tag and the speech check cannot locate the problem. The cue only affects the synthesis request. Hamr verifies every slice before inserting the other performances in their printed order.
+
+## hamr 0.4.9.dev154
 
 - Full Cast can return a dashed pickup to its original speaker when a separately attributed reply supplies the missing noun. The actor who answers still speaks their own words. Hamr keeps that contribution in the book's original order and avoids generating an incomplete sentence as a single-actor request.
 

@@ -335,6 +335,14 @@ def test_one_performance_can_cross_both_a_narrator_tag_and_a_spoken_interruption
     assert continued_dialogue.interruption_ellipsis(take,0) is None
     assert continued_dialogue.interruption_ellipsis(take,1)==f'Miss Barbary, sir, who is now among the Seraphim… {tail[3:-1]}'
 
+    current = {**job,'continued_dialogue_contract':22}
+    continued_dialogue.bind(None,current)
+    revised = [continued_dialogue.selection(current,unit) for unit in (first,second,follow)]
+    assert [row['interruption_boundaries'] for row in revised]==[[1],[1],[1]]
+    assert [row['parts'] for row in revised]==[take['parts']]*3
+    assert all(jobs.clip_key(unit,current)==jobs.clip_key(unit,job)
+               for unit in (report,interjection,reply_report))
+
     follow['seed'] = 43
     continued_dialogue.bind(None,job)
     assert continued_dialogue.selection(job,follow) is None
@@ -931,6 +939,146 @@ def test_interruption_ellipsis_keeps_source_words_and_checks_all_slices(tmp_path
     else:
         assert result==[None]*3
     assert words(original)==words(alternate) and option['parts']==parts
+
+
+@pytest.mark.parametrize('failed_boundary',[None,0,1])
+def test_mixed_retry_cues_the_printed_interruption(tmp_path,monkeypatch,failed_boundary):
+    from audiobook import quote_timing
+
+    store = Store(tmp_path)
+    job = {'id':'3'*16,'continued_dialogue':{'observers':{'fluid':{},'models':['a','b']}}}
+    store.path(job).mkdir()
+    parts = ['Before we leave,','bring the lantern—','and a spare candle.']
+    option = {'binding':'a'*64,'side':0,'parts':parts,'revision':22,'turn':'speaker',
+              'actor_turns':['speaker','pickup'],'interjections':[{'turn':'reply'}],
+              'mixed_interruptions':True,'interruption_boundaries':[1]}
+    signal = (np.sin(np.arange(RATE)*.16)*4000).astype('<i2').tobytes()
+    pause = bytes(RATE//5)
+    pcm,receipt = validate_pcm((signal+pause)*2+signal)
+    splits = [RATE+RATE//20,2*RATE+3*RATE//20]
+    requests = []
+    monkeypatch.setattr(quote_timing,'verified_models',lambda _:True)
+
+    def synthesize(text,options):
+        requests.append((text,options['seed']))
+        return pcm,receipt
+
+    def align(path,record,expected,recipe,**quality):
+        assert expected==parts and quality['verify_all_fragments']
+        cut = {'sha256':record['sha256'],'split':None,'reason':'unconfirmed_token_alignment'}
+        if path.name.startswith('ellipsis'):
+            return {**cut,'split':splits,'quiet':[[cut-400,cut+400] for cut in splits]}
+        if failed_boundary is not None:
+            cut.update(reason='no_quiet_cut',failed_boundary=failed_boundary)
+        return cut
+
+    monkeypatch.setattr(continued_dialogue,'sound_parts',align)
+    output = [continued_dialogue.render(store,job,{**option,'side':side},synthesize) for side in range(3)]
+    assert requests[:2]==[(' '.join(parts),42),(' '.join(parts),43)]
+    if failed_boundary==0:
+        assert len(requests)==2 and output==[None]*3
+    else:
+        assert requests[2:]==[('Before we leave, bring the lantern… and a spare candle.',42)]
+        assert b''.join(audio for audio,_ in output)==pcm
+        assert all(record['continued_dialogue']['synthesis_cue_boundary']==1 for _,record in output)
+
+
+@pytest.mark.parametrize('defect',[None,'silent_word','timing_overlap','isolated_words','whole_words'])
+def test_shared_word_timing_can_confirm_quiet_cuts_after_a_short_read_disagrees(tmp_path,monkeypatch,defect):
+    from audiobook import quote_timing
+
+    parts = ['before dawn','bring the lantern','and the candle']
+    width,gap = RATE,RATE//5
+    sound = (np.sin(np.arange(width)*.16)*4000).astype('<i2').tobytes()
+    pauses = bytes(gap*2)
+    data = (sound+pauses)*2+sound
+    if defect=='silent_word':
+        beginning = width+gap
+        end = beginning+width//3
+        data = data[:2*beginning]+bytes(2*(end-beginning))+data[2*end:]
+    data,record = validate_pcm(data)
+    path = tmp_path/'take'
+    path.mkdir()
+    (path/'audio.pcm').write_bytes(data)
+    recipe = {'models':['first','second'],'fluid':{}}
+    observations = []
+    for index,part in enumerate(parts):
+        labels = words(part)
+        for offset,label in enumerate(labels):
+            start = index*(width+gap)+offset*width//len(labels)
+            stop = index*(width+gap)+(offset+1)*width//len(labels)
+            observations.append({'word':label,'start':start/RATE,'end':stop/RATE})
+
+    def timed(recipe,trial,receipt,text,spellings):
+        if trial==path:
+            second = [row.copy() for row in observations]
+            if defect=='whole_words':
+                second[0]['word'] = 'missing'
+            elif defect=='timing_overlap':
+                second[2]['start'] = (width-100)/RATE
+            return [observations,second]
+        checked = [{'word':label} for label in words(text)]
+        return [checked,[{'word':'different'}]]
+
+    def complete(recipe,trial,receipt):
+        return [{'word':row['word'],'first':row['start'],'last':row['end']} for row in observations]
+
+    def isolated(recipe,takes):
+        rows = [[{'word':label} for label in words(part)] for part in parts]
+        if defect=='isolated_words':
+            rows[1] = [{'word':'missing'}]
+        return rows
+
+    monkeypatch.setattr(quote_timing,'timed_transcripts',timed)
+    monkeypatch.setattr(quote_timing,'observe_fluid',complete)
+    monkeypatch.setattr(quote_timing,'observe_fluid_many',isolated)
+    result = continued_dialogue.sound_parts(path,record,parts,recipe,verify_all_fragments=True,
+                                            corroborate_fragments=True)
+    if defect=='whole_words':
+        assert result is None
+    elif defect:
+        assert result['split'] is None
+        if defect=='silent_word':
+            assert result['unsupported_word']['word']=='bring'
+    else:
+        assert result['placement']=='corroborated_fragments'
+        assert result['split']==[width+gap//2,2*width+3*gap//2]
+        assert b''.join((path/'common'/str(i)/'audio.pcm').read_bytes() for i in range(3))==data
+
+
+def test_combined_pause_retry_preserves_the_actor_and_cut_receipt(tmp_path,monkeypatch):
+    from audiobook import quote_timing
+
+    store = Store(tmp_path)
+    job = {'id':'4'*16,'continued_dialogue':{'observers':{'fluid':{},'models':['a','b']}}}
+    store.path(job).mkdir()
+    parts = ['Before we leave,','bring the lantern—','and a spare candle.']
+    option = {'binding':'b'*64,'side':0,'parts':parts,'revision':23,'turn':'speaker',
+              'actor_turns':['speaker','pickup'],'interjections':[{'turn':'reply'}],
+              'mixed_interruptions':True,'interruption_boundaries':[1]}
+    data,record = validate_pcm((np.sin(np.arange(3*RATE)*.13)*4000).astype('<i2').tobytes())
+    requests = []
+    monkeypatch.setattr(quote_timing,'verified_models',lambda _:True)
+
+    def synthesize(text,options):
+        requests.append((text,options['seed']))
+        return data,record
+
+    def align(path,take,expected,recipe,**quality):
+        assert expected==parts and quality['corroborate_fragments']
+        if path.name=='combined-pauses-42':
+            return {'sha256':record['sha256'],'split':[RATE,2*RATE],
+                    'quiet':[[RATE-500,RATE+500],[2*RATE-500,2*RATE+500]],
+                    'placement':'corroborated_fragments'}
+        return {'sha256':record['sha256'],'split':None,'reason':'unconfirmed_token_alignment'}
+
+    monkeypatch.setattr(continued_dialogue,'sound_parts',align)
+    recordings = [continued_dialogue.render(store,job,{**option,'side':side},synthesize) for side in range(3)]
+    assert requests==[(' '.join(parts),42),(' '.join(parts),43),
+                      ('Before we leave… bring the lantern… and a spare candle.',42)]
+    assert b''.join(audio for audio,_ in recordings)==data
+    assert all(take['continued_dialogue']['synthesis_variant']=='combined_pause_cues' for _,take in recordings)
+    assert all(take['continued_dialogue']['cut_placement']=='corroborated_fragments' for _,take in recordings)
 
 
 @pytest.mark.parametrize('failure',[None,'middle','whole'])
