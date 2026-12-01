@@ -44,6 +44,61 @@ def test_cached_pipeline_runs_required_qa_before_real_ffmpeg_publication(tmp_pat
     assert state['remaining_unique_takes']==0 and state['pending_unique_observations']==0
 
 
+def test_pipeline_saves_new_continuation_before_counting_cached_takes(tmp_path,monkeypatch):
+    from audiobook import continued_dialogue, full_cast, quote_timing
+    from audiobook.book_flow import finish_book
+    from audiobook.core import Store
+    from audiobook.intake import inspect_source
+    from audiobook.planner import plan
+
+    source = tmp_path/'scene.txt'
+    source.write_text('“I could bring the lantern,” said Mira, “and light the way down.”', encoding='utf-8')
+    draft = plan(inspect_source(source),{'full_cast':{}})
+    role = next(row['id'] for row in draft['full_cast']['roles'] if row['id']!='narrator')
+    store = Store(tmp_path/'state')
+    output = tmp_path/'books'
+    output.mkdir()
+    created = jobs.create(store,source,voice='cast:james-burke',output=output,
+                          policy={'full_cast':{'roles':{role:'cast:cave-johnson'}}})
+    jid = created['job']
+    job = store.get(jid)
+    job['backend'] = {'fixture':'transport-only control'}
+    store.save(job)
+    original = {unit['id']:jobs.clip_key(unit,job) for unit in job['plan']['utterances']}
+    first,report,second = job['plan']['utterances']
+    pcm,receipt = validate_pcm((10000*np.sin(np.arange(RATE)*2*np.pi*220/RATE)).astype('<i2').tobytes())
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,*args,**options): return pcm,dict(receipt)
+
+    observer(monkeypatch)
+    monkeypatch.setattr('audiobook.book_flow.observer',lambda *_:(Path('/unused'),Path('/unused'),None))
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    monkeypatch.setattr(quote_timing,'alignment_models',lambda *_:None)
+    assert finish_book(store,jid)['status']=='ready'
+    assert store.get(jid)['clips']==original
+    narrator = jobs.valid_clip(store,original[report['id']])
+    jobs.repair(store,jid,upgrade_rules=True)
+    monkeypatch.setattr(quote_timing,'alignment_models',lambda *_:{'fluid':{}})
+    sides = []
+
+    def render_continuation(_store,current,option,_synthesize):
+        assert _store.get(jid)['continued_dialogue']==current['continued_dialogue']
+        sides.append(option['side'])
+        return pcm,dict(receipt)
+
+    monkeypatch.setattr(continued_dialogue,'render',render_continuation)
+    outcome = finish_book(store,jid)
+    assert outcome['status']=='ready' and sides==[0,1]
+    changed = store.get(jid)['clips']
+    assert all(changed[unit['id']]!=original[unit['id']] for unit in (first,second))
+    assert changed[report['id']]==original[report['id']]
+    assert jobs.valid_clip(store,changed[report['id']])==narrator
+
+
 def test_pipeline_replaces_take_with_a_different_cast_voice_receipt(tmp_path,monkeypatch):
     from audiobook.core import Store, atomic, key, writejson
     from audiobook.full_cast import effective_voice, voice_identity

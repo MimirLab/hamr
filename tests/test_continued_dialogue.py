@@ -70,6 +70,50 @@ def test_direct_address_does_not_bridge_another_source_or_delivery_boundary(tmp_
     assert not list(continued_dialogue.source_turns(plan(inspect(path),{'full_cast':{}})))
 
 
+@pytest.mark.parametrize('change',['none','different_instruction','inserted_event','frame_scope','neutral_fallback'])
+def test_one_authored_direction_can_cover_the_complete_continued_thought(tmp_path,change):
+    path = tmp_path/'directed.txt'
+    path.write_text('“It would please me,” whispered Henry, “if you could stay. I have some news.”',
+                    encoding='utf-8')
+    reading = plan(inspect(path),{'full_cast':{}})
+    first,tag,second = reading['utterances']
+    for unit in (first,second):
+        assert unit['cast']['delivery']=='whisper'
+        unit['performance'] = {'synthesis':unit['text'],'instruction':'Whisper every word.','cfg_scale':1}
+    if change=='different_instruction':
+        second['performance']['instruction'] = 'Speak softly.'
+    if change=='inserted_event':
+        second['performance']['synthesis'] += ' (laugh)'
+    if change=='frame_scope':
+        second['performance']['frame_guidance'] = {'windows':[{'start_frame':2,'end_frame':5}]}
+    if change=='neutral_fallback':
+        second.pop('performance')
+    assert not list(continued_dialogue.source_turns(reading,15))
+    links = list(continued_dialogue.source_turns(reading))
+    if change=='none':
+        left,right,edge = links.pop()
+        assert (left,right)==(first,second)
+        assert edge['reporter']==tag['id']
+        assert edge['parts']==['It would please me,','if you could stay. I have some news.']
+        assert edge['synthesis_options']=={'instruction':'Whisper every word.','cfg_scale':1}
+    assert not links
+
+
+def test_direct_address_can_keep_the_same_whisper_instruction(tmp_path):
+    path = tmp_path/'address.txt'
+    path.write_text('“My dear Anne,” whispered Henry, “I know where the key is.”',encoding='utf-8')
+    reading = plan(inspect(path),{'full_cast':{}})
+    first,report,second = reading['utterances']
+    for unit in (first,second):
+        assert unit['cast']['delivery']=='whisper'
+        unit['performance'] = {'synthesis':unit['text'],'instruction':'Whisper every word.','cfg_scale':1}
+    left,right,edge = next(continued_dialogue.source_turns(reading))
+    assert (left,right)==(first,second)
+    assert edge['reporter']==report['id']
+    assert edge['parts']==['My dear Anne,','I know where the key is.']
+    assert edge['synthesis_options']['instruction']=='Whisper every word.'
+
+
 def test_same_source_turn_can_cross_its_tag_and_keeps_other_takes_independent(tmp_path,monkeypatch):
     from audiobook import full_cast, quote_timing
 
@@ -787,6 +831,51 @@ def test_low_level_cut_requires_both_local_signal_and_verified_slices(tmp_path,m
     else:
         assert observed['split'] is None
         assert observed['reason']==('unconfirmed_fragment_words' if condition=='wrong_words' else 'no_quiet_cut')
+
+
+@pytest.mark.parametrize('condition',['settled','active','out_of_agreement','wrong_slice'])
+def test_low_floor_requires_common_word_timing_and_an_exact_near_zero_seam(tmp_path,monkeypatch,condition):
+    from audiobook import quote_timing
+
+    parts = ('I can stay,','if there is room.')
+    words_by_part = [words(part) for part in parts]
+    speech = np.full(RATE//2,1000,dtype='<i2')
+    pause = np.full(RATE//4,8 if condition!='active' else 40,dtype='<i2')
+    pause[::24] = 42
+    pause[len(pause)//2-1:len(pause)//2+1] = 0
+    pcm,receipt = validate_pcm(speech.tobytes()+pause.tobytes()+speech.tobytes(),' '.join(parts))
+    (tmp_path/'audio.pcm').write_bytes(pcm)
+
+    def timed(recipe,path,record,text,spellings):
+        if len(recipe['models'])==1:
+            return [[{'word':word} for word in words(text)]]
+        return [[{'word':word,'end':end,'start':begin}
+                 for part,begin,end in zip(words_by_part,(0,.75),(last,1.25),strict=True)
+                 for word in part] for last in (.71 if condition=='out_of_agreement' else .5,.5)]
+
+    def emissions(recipe,path,record):
+        return [{'word':word,'first':point,'last':point}
+                for part,point in zip(words_by_part,(.5,.75),strict=True) for word in part]
+
+    def fragments(recipe,takes):
+        return [[{'word':word} for word in part] for part in (
+            words_by_part if condition!='wrong_slice' else (words_by_part[0],('different',)))]
+
+    monkeypatch.setattr(quote_timing,'timed_transcripts',timed)
+    monkeypatch.setattr(quote_timing,'observe_fluid',emissions)
+    monkeypatch.setattr(quote_timing,'observe_fluid_many',fragments)
+    recipe = {'fluid':{},'models':['a','b']}
+    assert continued_dialogue.sound_parts(tmp_path,receipt,parts,recipe)['split'] is None
+    result = continued_dialogue.sound_parts(tmp_path,receipt,parts,recipe,quiet_floor=True)
+    if condition=='settled':
+        split = result['split']
+        assert result['low_floor_cuts']==[0]
+        assert split==len(speech)+len(pause)//2
+        edges,_ = continued_dialogue.cut_geometry(result,receipt['samples'],2)
+        assert b''.join(pcm[2*a:2*b] for a,b in zip(edges,edges[1:]))==pcm
+    else:
+        assert result['split'] is None
+        assert result['reason']==('unconfirmed_fragment_words' if condition=='wrong_slice' else 'no_quiet_cut')
 
 
 @pytest.mark.parametrize('condition',['recovered','no_acoustic_gap','distant_observer','wrong_slice'])
