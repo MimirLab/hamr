@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev146
+# hamr 0.4.9.dev147
+
+- Natural mastering uses one gain for the verified slices of a continuing Full Cast performance. The actor keeps the emphasis and volume changes from the original reading across reporting tags and spoken interruptions.
+
+## hamr 0.4.9.dev146
 
 - Linux CPU Q6 uses the checked narration runtime for Full Cast and timed whispers. Setup suggests Q6 when its estimated memory range fits and the larger Q8 range is tight.
 
