@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "recipe": "voice-and-delivery-3",
+  "recipe": "voice-and-delivery-4",
   "ordinary_target_lufs": -19,
   "programme_max_boost_db": 18,
   "ordinary_band_lu": [-1.5, 1.5],

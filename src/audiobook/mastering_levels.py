@@ -138,6 +138,51 @@ def _local_targets(scopes, first, last, band, ordinary_band):
     return targets
 
 
+def _continued_levels(units, takes, receipts, rows, edits, observations):
+    """Meter complete slices of one actor performance together, without the inserts."""
+    from .mastering_continuity import render_take
+
+    candidates = defaultdict(list)
+    for index, receipt in enumerate(receipts):
+        if (isinstance(part:=receipt.get('continued_dialogue'),dict)
+                and all(isinstance(part.get(field),str) for field in ('binding','native_pcm_sha256'))
+                and type(part.get('native_samples')) is int):
+            candidates[part['binding'],part['native_pcm_sha256']].append(index)
+    grouped = {}
+    for (binding,pcm), members in candidates.items():
+        if len(members)<2:
+            continue
+        cursor = 0
+        deliveries = set()
+        regions = []
+        for index in members:
+            unit,receipt,row = units[index],receipts[index],rows[index]
+            part = receipt['continued_dialogue']
+            stop = cursor+receipt['samples']
+            if (part['sample_range']!=[cursor,stop] or stop>part['native_samples']
+                    or row['scopes']!=[]):
+                break
+            cursor = stop
+            deliveries.add((row['actor'],delivery_recipe(unit,receipt),_ordinary_delivery(unit,receipt),
+                            part['native_samples']))
+            regions.append((receipt['sha256'],edits.get(unit['id'],{})))
+        else:
+            if len(deliveries)!=1 or cursor!=part['native_samples']:
+                continue
+            identity = key([SPEECH_METER,'continued_dialogue',regions])
+            samples = sum(rows[i]['last']-rows[i]['first'] for i in members)
+            chunks = (chunk for i,(_,edit) in zip(members,regions,strict=True)
+                      for chunk in render_take(takes[i][0],edit))
+            reading = _reading(observations,identity,lambda:observe_chunks(chunks,samples,floating=True))
+            peak = max((p for p in [reading['true_peak_dbtp'],*(rows[i]['true_peak_dbtp'] for i in members)]
+                        if p is not None),default=None)
+            measurement = {'binding':binding,'native_pcm_sha256':pcm,'members':members,
+                           'active_samples':sum(rows[i]['active_samples'] for i in members),
+                           'integrated_lufs':reading['integrated_lufs'],'true_peak_dbtp':peak}
+            grouped.update(dict.fromkeys(members,measurement))
+    return grouped
+
+
 def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibration=None):
     from .mastering import METER, meter
     from .mastering_continuity import render_take, sample_bounds
@@ -190,11 +235,22 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
         row = {**level,'actor':actor,**reading,'first':first,'last':last,
                'band':band,'scopes':scopes,'local':local}
         rows.append(row)
-        if (level['protection'] is None and _ordinary_delivery(unit,receipt)
-                and reading['integrated_lufs'] is not None):
-            ordinary[actor].setdefault(receipt['sha256'],reading['integrated_lufs'])
         if checkpoint and (index+1)%32==0:
             checkpoint({'speech_loudness':observations,'reference_loudness':references})
+    units = job['plan']['utterances']
+    continued = _continued_levels(units,takes,receipts,rows,edits,observations)
+    for index,(unit,receipt,row) in enumerate(zip(units,receipts,rows,strict=True)):
+        group = continued.get(index)
+        if not _ordinary_delivery(unit,receipt):
+            continue
+        if group:
+            if index!=group['members'][0]:
+                continue
+            protections = {rows[i]['protection'] for i in group['members']}
+            if None in protections and protections<={None,'too_little_active_speech'} and group['integrated_lufs'] is not None:
+                ordinary[row['actor']].setdefault(group['native_pcm_sha256'],group['integrated_lufs'])
+        elif row['protection'] is None and row['integrated_lufs'] is not None:
+            ordinary[row['actor']].setdefault(receipt['sha256'],row['integrated_lufs'])
     evidence = {}
     for actor in by_voice:
         if ordinary[actor]:
@@ -246,15 +302,17 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
             and math.isfinite(calibration['nominal_speech_lufs'])):
         nominal = calibration['nominal_speech_lufs']
     result = {}
-    for unit,receipt,row in zip(job['plan']['utterances'],receipts,rows,strict=True):
+    for index,(unit,receipt,row) in enumerate(zip(units,receipts,rows,strict=True)):
+        group = continued.get(index)
+        measured = group if group else row
         actor = baselines[row['actor']]
         voice_gain = nominal - actor['lufs']
         gain = voice_gain
         band = row['band']
-        value = row['integrated_lufs']
+        value = measured['integrated_lufs']
         adjustment = 0
         if row['scopes']==[] and value is not None:
-            ordinary_take = row['active_samples']>0 and _ordinary_delivery(unit,receipt)
+            ordinary_take = measured['active_samples']>0 and _ordinary_delivery(unit,receipt)
             target_band = band if band else policy['ordinary_band_lu'] if ordinary_take else None
             if target_band:
                 offset = value + voice_gain - nominal
@@ -262,7 +320,7 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
                 gain += adjustment
         requested = gain
         gain = max(-policy['max_gain_db'],min(policy['max_gain_db'],gain))
-        peak = row['true_peak_dbtp']
+        peak = measured['true_peak_dbtp']
         if gain>0 and peak is not None:
             gain = min(gain,max(0,policy['boost_ceiling_dbtp']-peak))
         gain_regions = []
@@ -286,9 +344,12 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
             'ordinary_correction_db':round(adjustment,3) if band is None else 0,
             'delivery_correction_db':round(adjustment,3) if band else 0,
             'calibration_basis':actor['basis'],'ordinary_voice_lufs':round(actor['lufs'],3),
-            'nominal_speech_lufs':round(nominal,3),'input_speech_lufs':value,
+            'nominal_speech_lufs':round(nominal,3),'input_speech_lufs':row['integrated_lufs'],
             'speech_measurement':'short_padded_energy_estimate' if row['last']-row['first']<RATE*2//5 else 'integrated_speech_loudness',
             'residual_gain_db':round(requested-gain,3)}
+        if group:
+            result[unit['id']]['continued_dialogue_level'] = {field:group[field] for field in
+                ('binding','native_pcm_sha256','integrated_lufs','true_peak_dbtp')}
         if band:
             result[unit['id']]['delivery_band_lu'] = band
         if gain_regions:

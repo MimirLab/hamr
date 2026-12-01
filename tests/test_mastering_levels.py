@@ -71,6 +71,37 @@ def test_repeated_outlier_cannot_outvote_independent_ordinary_readings(tmp_path)
     assert edits['u3']['gain_db']==edits['u4']['gain_db']==edits['u5']['gain_db']==1.5
 
 
+@pytest.mark.parametrize('recipe',[None,'whisper'])
+def test_continued_thought_uses_one_gain_across_a_narrator_insert(tmp_path, monkeypatch, recipe):
+    job,takes,receipts,levels,cache = fixture(tmp_path,[('ada',-30,recipe),('narrator',-20,None),('ada',-18,recipe)])
+    joint = {'native_pcm_sha256':'joint take','binding':'same request','native_samples':2*RATE}
+    receipts[0]['continued_dialogue'] = {**joint,'sample_range':[0,RATE]}
+    receipts[2]['continued_dialogue'] = {**joint,'sample_range':[RATE,2*RATE]}
+    cache['speech_loudness'][key([control.SPEECH_METER,'take2',0,RATE,RATE])]['true_peak_dbtp']=-4
+    def combined(chunks, samples, *, floating):
+        assert floating and samples==2*RATE
+        assert len(b''.join(chunks))==samples*4
+        return {'integrated_lufs':-24,'true_peak_dbtp':-12}
+    monkeypatch.setattr(control,'observe_chunks',combined)
+    edits,report,observations = control.plan(job,takes,receipts,levels,{},cache)
+    assert edits['u0']['gain_db']==edits['u2']['gain_db']==(1 if recipe is None else -0.5)
+    assert edits['u1']['gain_db']==0 and 'continued_dialogue_level' not in edits['u1']
+    assert [edits[uid]['input_speech_lufs'] for uid in ('u0','u2')]==[-30,-18]
+    evidence = edits['u0']['continued_dialogue_level']
+    assert edits['u2']['continued_dialogue_level']==evidence
+    assert evidence['true_peak_dbtp']==-4
+    if recipe is None:
+        ada = next(voice for voice in report['voices'].values() if voice['voice']=='ada')
+        assert ada['ordinary_takes']==1 and ada['lufs']==-24
+    assert control.plan(job,takes,receipts,levels,{},observations)[0]==edits
+
+    # A targeted retake no longer completes the original native performance.
+    receipts[2].pop('continued_dialogue')
+    edits,_,_ = control.plan(job,takes,receipts,levels,{},observations)
+    assert all('continued_dialogue_level' not in edit for edit in edits.values())
+    assert edits['u0']['gain_db']!=edits['u2']['gain_db']
+
+
 def test_verified_reporting_can_establish_ordinary_level_without_a_standalone_take(tmp_path):
     job,takes,receipts,levels,cache=fixture(tmp_path,[('narrator',-21,'whisper')],solo=True)
     unit=job['plan']['utterances'][0]
