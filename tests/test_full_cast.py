@@ -2502,6 +2502,99 @@ def test_reciprocal_addresses_resolve_complete_turns_of_a_narrated_pair(case):
     assert all(later['id'] not in (a['id'],b['id']) for a,b,_ in source_turns(current))
 
 
+@pytest.mark.parametrize('case',['clarification','different_request','incoming_speaker','walking_companion','third_person_answer',
+                                 'missing_call','authored_owner'])
+def test_clarification_returns_to_the_speaker_of_the_request(case):
+    from audiobook.core import digest
+
+    paragraphs = [
+        '“All right,” said Liv, starting off briskly down the path. '
+        '“But don’t think too long,” she called back over her shoulder. “Write and invite him at once.”',
+        '“Invite whom?” asked Alice, startled.',
+        '“Your husband.”',
+        '“I was listening,” said Ruth.',
+    ]
+    if case=='different_request':
+        paragraphs[0] = paragraphs[0].replace('invite him','meet him')
+    elif case=='incoming_speaker':
+        paragraphs[0] = paragraphs[0].replace('briskly down the path.', 'briskly down the path. Ruth joined them.')
+    elif case=='walking_companion':
+        paragraphs[0] = paragraphs[0].replace('briskly down the path.', 'briskly down the path with Ruth.')
+    elif case=='third_person_answer':
+        paragraphs[2] = '“Her husband.”'
+    elif case=='missing_call':
+        paragraphs[0] = paragraphs[0].replace('called back over her shoulder','thought')
+    doc = Document('The invitation','text','edition',[Block(str(i),value,{}) for i,value in enumerate(paragraphs)])
+    if case=='authored_owner':
+        doc.blocks[2].locator['speech_owner'] = {'speaker':'character:editor'}
+        doc.metadata['authored_speakers'] = [{'id':'character:editor','label':'Ellen'}]
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-187')
+    current = plan(doc,{'full_cast':True})
+    fragments = current['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in fragments]==[
+        row['parts'] for row in previous['full_cast']['quotation_fragments']]
+    reply, = (row for row in fragments if row['parts'][0]['block']=='2')
+    if case!='clarification':
+        assert 'attribution_witness' not in reply
+        return
+    assert reply['speaker']==fragments[0]['speaker']!=fragments[3]['speaker']
+    assert all(row['speaker']==reply['speaker'] for row in fragments[:3])
+    assert reply['basis']=='cast_exchange'
+    proof = reply['attribution_witness']['parts']
+    assert [part['block'] for part in proof]==['0','1','2']
+    for part in proof:
+        assert digest(paragraphs[int(part['block'])][part['start']:part['end']].encode())==part['visible_sha256']
+
+
+@pytest.mark.parametrize('case',['whisper','murmur','competing_character','unnamed_character','intervening_subject',
+                                 'own_ear','same_speaker',
+                                 'unnamed_call','scene_break'])
+def test_reciprocal_report_assigns_the_addressee_and_only_their_spoken_words(case):
+    paragraphs = [
+        '“I shall write,” said Alice.',
+        '“I have just arrived,” said Ed.',
+        '“I have a key,” said Ruth.',
+        '“Alice!” he exclaimed, staring blankly.',
+        'But she did not see his stare, and she was whispering, her lips at his ear, “I knew you would come.”',
+    ]
+    if case=='murmur':
+        paragraphs[4] = paragraphs[4].replace('whispering','murmuring')
+    elif case=='competing_character':
+        paragraphs[4] = paragraphs[4].replace('But she did not see his stare,','But Ruth had already taken his arm,')
+    elif case=='unnamed_character':
+        paragraphs[4] = paragraphs[4].replace('But she did not see his stare,','A maid touched his arm,')
+    elif case=='intervening_subject':
+        paragraphs[4] = paragraphs[4].replace('his stare, and','his stare, for a maid had taken his arm, and')
+    elif case=='own_ear':
+        paragraphs[4] = paragraphs[4].replace('his ear','her ear')
+    elif case=='same_speaker':
+        paragraphs[3] = paragraphs[3].replace('he exclaimed','she exclaimed')
+    elif case=='unnamed_call':
+        paragraphs[3] = paragraphs[3].replace('Alice!','Help!')
+    blocks = [Block(str(i),value,{}) for i,value in enumerate(paragraphs)]
+    if case=='scene_break':
+        blocks.insert(4,Block('break','Chapter Nine',{},'heading'))
+    doc = Document('The arrival','text','edition',blocks)
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-187')
+    current = plan(doc,{'full_cast':True})
+    fragments = current['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in fragments]==[
+        row['parts'] for row in previous['full_cast']['quotation_fragments']]
+    reply = fragments[-1]
+    if case not in ('whisper','murmur'):
+        assert 'attribution_witness' not in reply
+        return
+    assert reply['speaker']==fragments[0]['speaker']
+    assert reply['delivery']==('whisper' if case=='whisper' else 'murmured')
+    assert [part['block'] for part in reply['attribution_witness']['parts']]==['3','4']
+    tag, = (unit for unit in current['utterances'] if 'lips at his ear' in unit['text'])
+    assert tag['cast']['speaker']=='narrator'
+    part, = reply['reporting_parts']
+    assert paragraphs[4][part['start']:part['end']].endswith('her lips at his ear,')
+    spoken, = (unit for unit in current['utterances'] if 'I knew you would come' in unit['text'])
+    assert spoken['cast']['label']=='Alice'
+
+
 @pytest.mark.parametrize('case',['reading','named_action','third_speaker','new_subject','intervening_reply',
                                  'changed_report','authored_question'])
 def test_directed_question_keeps_the_actor_and_the_named_listener_distinct(case):

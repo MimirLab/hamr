@@ -2283,6 +2283,17 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 pickup.pop('candidates',None)
                 pickup['attribution_witness'] = {'kind':'exchange','parts':evidence}
             pickup['phrase_completion'] = {'lead':lead['id'],'contribution':reply['id']}
+    if identity_revision>=115:
+        from .dialogue_exchange import witnessed_replies
+
+        for fragment,owner,report,proof in witnessed_replies(scenes,reports,roles,block_order):
+            if fragment['speaker'] is not None:
+                remove_owned_span(fragment)
+            attribute(fragment,owner,'cast_exchange',report)
+            fragment.pop('candidates',None)
+            if report:
+                fragment['reporting_parts'] = report['reporting_parts']
+            fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe
