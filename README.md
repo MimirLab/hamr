@@ -55,6 +55,8 @@ In Full Cast, a character can finish the same thought after a narrator’s aside
 
 A returning character can keep the same voice even when the book first introduced them anonymously. When the narrator explicitly recalls the earlier meeting, Hamr can connect the two appearances. Nearby speech tags and the structure of the exchange determine who actually speaks each line.
 
+When two characters address each other by name, Hamr can use the exchange to resolve descriptions such as “the one” and “the other.” A brief name spoken at the start of a line can stay in the same Breeze take as the thought it introduces, with the narrator’s report restored between them.
+
 ## EPUB to audiobook in three commands
 
 [Install on Linux](#install-on-linux) or [install on Windows](docs/ENGINES.md#what-hamr-can-use), then replace the example filename. The preview is optional.

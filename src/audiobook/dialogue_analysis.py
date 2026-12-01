@@ -2103,6 +2103,30 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                             evidence['kind'] in ('local_reporting_subject','speaking_action')
                             for evidence in winner['evidence'])):
                         attribute(fragment,winner['speaker'],'contextual_speaker',reports[turn])
+    if identity_revision>=112:
+        from .dialogue_exchange import reciprocal_addresses
+
+        for scene in scenes:
+            for exchange,evidence in reciprocal_addresses(scene,reports,roles,block_order):
+                original = {fragment['speaker'] for fragment,_,_,_ in exchange}
+                if len(original)!=2 or None in original or original.intersection(initial_roles):
+                    continue
+                for fragment,actor,report,tail in exchange:
+                    replaced_roles.add(fragment['speaker'])
+                    remove_owned_span(fragment,report)
+                    if tail:
+                        pickup,report = tail
+                        reports[fragment['id']] = report
+                    attribute(fragment,actor,'verified_cast_report',report)
+                    fragment.pop('candidates',None)
+                    fragment['attribution_witness'] = {'kind':'exchange','parts':evidence}
+                    if tail:
+                        if pickup['speaker']:
+                            remove_owned_span(pickup)
+                        attribute(pickup,actor,'verified_cast_report')
+                        pickup.pop('candidates',None)
+                        pickup['aside_anchor'] = fragment['id']
+                        pickup['attribution_witness'] = {'kind':'exchange','parts':evidence}
     if identity_revision>=14:
         blocks = {block.id:block for block in document.blocks}
         for fragment,anchor,report in reported_continuations(

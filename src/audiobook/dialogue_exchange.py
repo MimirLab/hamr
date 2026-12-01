@@ -5,9 +5,9 @@ from itertools import pairwise
 import re
 
 from .core import digest
-from .dialogue_callbacks import attested_continuation, spoken
-from .dialogue_context import NEUTER_ACTOR, compatible, named_roles, protected_ownership
-from .dialogue_identity import normalize_name, person_name
+from .dialogue_callbacks import attested_continuation, own_report, source_parts, spoken
+from .dialogue_context import NEUTER_ACTOR, addressed_owners, compatible, named_roles, protected_ownership
+from .dialogue_identity import address, normalize_name, person_name
 from .dialogue_visits import ENTRY, OBJECT, narrative, weak_owner
 from .pdf_layout import adjacent_native_lines
 
@@ -43,6 +43,15 @@ OWN_HURT = re.compile(rf"\bmy\s+(?:[a-z-]+\s+){{0,2}}{BODY_PART},\s*(?:thanks|th
 NEUTER_DEPARTURE = re.compile(
     rf'\s*It\s+(?:scratched|rubbed|shook|wiped|brushed)\s+[^,.!?;:"“”]{{0,72}}\bits\s+{BODY_PART}\b'
     r'[^,.!?;:"“”]{0,36},?\s+and\s+(?:left|went|ran|walked|disappeared|vanished)\b[^,.!?;:"“”]{0,72}\.')
+PAIR_ENTRY = re.compile(
+    r'\btwo\s+(?:men|women|gentlemen|ladies|boys|girls|companions|friends|strangers)'
+    r'(?:,\s*[^.!?;:“”"]{1,125},)?\s+'
+    r'(?:approached|arrived|entered|drew near|came|stood|sat)\b[^.!?;:“”"]{0,160}\.',re.I)
+PAIR_REPORT_COMPLEMENT = re.compile(
+    r'(?:(?:as|while) they (?:drew|walked|came|went|stood|sat|moved|rode|advanced|approached)'
+    r'\b[a-z -]{0,65}|and (?:\(it (?:must|should|may) be said\) )?'
+    r'the (?:more|less) [a-z-]+ of the two)?\s*,', re.I)
+PAIR_REPLY_ROLES = {'the other','the elder','the younger'}
 
 
 def exchange_witnesses(text, locations, offsets, block_order, start, end):
@@ -57,6 +66,79 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
             return []
         evidence.append({**part,'visible_sha256':digest(text[a:b].encode())})
     return evidence
+
+
+def paired_report_tail(text, quotes, index, report, reports, locations, offsets):
+    """Find speech resumed by a comma attached to this speaker's report."""
+    if index+1==len(quotes):
+        return None
+    left,right = quotes[index:index+2]
+    fragment = right['fragment']
+    end = report['reporting_end']
+    if (fragment['id'] in reports or fragment.get('narrative_use') or 'spoken_form' in fragment
+            or fragment['speaker'] not in (None,left['fragment']['speaker'])
+            or fragment.get('mixed_delimiters') or text[left['start']]!=text[right['start']]
+            or not left['end']<=report['reporting_start']<end<=right['start']
+            or text[left['end']-2]!=','):
+        return None
+    bridge = text[end-int(text[end-1]==','):right['start']]
+    if not PAIR_REPORT_COMPLEMENT.fullmatch(' '.join(bridge.split())):
+        return None
+    covered = locations[bisect_right(offsets,left['end']-1)-1:bisect_right(offsets,right['start'])]
+    if any(not adjacent_native_lines(a,b) for (a,_,_),(b,_,_) in pairwise(covered)):
+        return None
+    stop = right['start']-len(bridge)+len(bridge.rstrip())
+    parts = source_parts(text,locations,(report['reporting_start'],stop))
+    return fragment,{**report,'reporting_end':stop,'reporting_parts':parts}
+
+
+def reciprocal_addresses(scene, reports, roles, block_order):
+    """Identify the speakers when a narrated pair explicitly addresses each other."""
+    _,text,quotes,locations = scene
+    if 'two' not in text.casefold():
+        return
+    scope = quotes[0]['fragment']['scene']
+    offsets = [start for _,start,_ in locations]
+    names = {label:actor for label,actor in named_roles(roles,scope).items() if person_name(label)}
+    for index,first in enumerate(quotes[:-1]):
+        lead = own_report(first,reports)
+        if not lead or normalize_name(lead['actor'])!='the one' or lead['verb'] not in ('said','asked','cried'):
+            continue
+        start = first['start']
+        lower = max(quotes[index-1]['end'] if index else 0,start-650)
+        arrivals = list(PAIR_ENTRY.finditer(text,lower,start))
+        if len(arrivals)!=1:
+            continue
+        after_arrival = text[arrivals[0].end():start].lstrip()
+        if NEW_PARTICIPANT.search(after_arrival) or ENTRY.search(after_arrival):
+            continue
+        tail = paired_report_tail(text,quotes,index,lead,reports,locations,offsets)
+        reply_index = index+1+bool(tail)
+        if reply_index>=len(quotes):
+            continue
+        reply = quotes[reply_index]
+        answer = own_report(reply,reports)
+        seam = quotes[reply_index-1]['end'] if tail else lead['reporting_end']
+        if (not answer or normalize_name(answer['actor']) not in PAIR_REPLY_ROLES
+                or answer['verb'] not in ('replied','answered','responded','rejoined')
+                or not reply['end']<=answer['reporting_start']<answer['reporting_end']
+                or text[seam:reply['start']].strip(' \t\r\n.')):
+            continue
+        calls = [address(spoken(text,row)) for row in (first,reply)]
+        if not all(calls):
+            continue
+        owners = [addressed_owners(call[0],names) for call in calls]
+        if any(len(group)!=1 for group in owners):
+            continue
+        listener,caller = (next(iter(group)) for group in owners)
+        if caller==listener or {caller,listener}&{row['fragment']['speaker'] for row in (first,reply)}:
+            continue
+        answer_tail = paired_report_tail(text,quotes,reply_index,answer,reports,locations,offsets)
+        end = quotes[reply_index+1]['end'] if answer_tail else answer['reporting_end']
+        evidence = exchange_witnesses(text,locations,offsets,block_order,arrivals[0].start(),end)
+        if evidence:
+            yield ((first['fragment'],caller,lead,tail),
+                   (reply['fragment'],listener,answer,answer_tail)),evidence
 
 
 def witnessed_visit_speech(scene,reports,roles,role,narrator,pronoun,bounds,source,block_order,*,arrival):

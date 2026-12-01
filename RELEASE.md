@@ -1,4 +1,9 @@
-# hamr 0.4.9.dev162
+# hamr 0.4.9.dev163
+
+- Full Cast uses a narrated pair and reciprocal direct addresses to give two speakers their established voices. An attached report remains in the narrator’s voice and the surrounding dialogue stays with its speaker.
+- A spoken name can lead into the same Breeze performance as the actor’s following thought when the report and dialogue belong to one source turn. Hamr checks the cut before restoring the narrator.
+
+## hamr 0.4.9.dev162
 
 - Full Cast can use an explicitly recalled meeting to connect an anonymous arrival and a returning character. The identity can carry across chapters when the source witnesses agree.
 - Local reporting clauses, consecutive questions and replies, and explicitly repeated words can establish speech during the witnessed exchange. The narrator and visitor keep their own lines, and a new participant stops the local inference.

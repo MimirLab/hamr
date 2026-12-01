@@ -18,7 +18,7 @@ from .pronunciation import MASKED_LETTER, MASKED_LETTER_READINGS, words
 from .source_projection import SpanProjection
 
 
-REVISION = 26
+REVISION = 27
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -458,16 +458,20 @@ def narrator_thought(first, tag, second, *, polite_pickups=False, parenthetical_
     return [left,head['text']],start,end
 
 
-def direct_address_thought(first, tag, second):
+def direct_address_thought(first, tag, second, names=None):
     """Attach a short direct address to the actor's existing complete request."""
-    from .dialogue_identity import courtesy_address, person_name
+    from .dialogue_identity import courtesy_address, normalize_name, person_name
 
     left = complete_quote_text(first['text'])
-    if not (left and tag['text'].endswith(',') and (address:=DEAR_ADDRESS.fullmatch(left))):
+    if not (left.endswith(',') and tag['text'].endswith(',')):
         return None
-    addressee = address[1]
-    if not (courtesy_address(addressee) or person_name(addressee)):
-        return None
+    if address:=DEAR_ADDRESS.fullmatch(left):
+        if not (courtesy_address(address[1]) or person_name(address[1])):
+            return None
+    else:
+        owners = names.get(normalize_name(left[:-1]),()) if names else ()
+        if not (len(owners)==1 and first['cast']['speaker'] not in owners):
+            return None
     right = complete_quote_text(second['text'],nested=True)
     if not (right and FIRST_PERSON.match(right) and SENTENCE_END.search(right)):
         return None
@@ -648,7 +652,21 @@ def partition_narrator_pickups(units, cast, decisions, document):
 
 def source_turns(plan, revision=REVISION, *, document=None):
     """Find source-owned continuations around narration or independently owned replies."""
+    from .dialogue_identity import TITLES, normalize_name, person_name
+
     turns = plan.get('full_cast',{}).get('dialogue_turns',())
+    names = defaultdict(set)
+    if revision>=27:
+        for role in plan.get('full_cast',{}).get('roles',()):
+            if role['id']==full_cast.NARRATOR:
+                continue
+            for label in (role['label'],*role.get('aliases',())):
+                if person_name(label):
+                    form = normalize_name(label)
+                    names[form].add(role['id'])
+                    title,_,surname = form.partition(' ')
+                    if title in TITLES and surname and ' ' not in surname:
+                        names[surname].add(role['id'])
     reports_before,reports_after = set(),set()
     for _,first,tag,second,turn,source,direction in source_links(plan['utterances'],turns,revision):
         if revision>=12:
@@ -662,7 +680,7 @@ def source_turns(plan, revision=REVISION, *, document=None):
             elif thought and thought[1:]==(0,len(second['text'])):
                 parts = thought[0]
             elif revision>=15 and not thought:
-                parts = direct_address_thought(first,tag,second)
+                parts = direct_address_thought(first,tag,second,names)
             if parts and all(parts):
                 edge = {'turn':turn,'reporter':tag['id'],'source':source,'parts':parts}
                 if revision>=24 and tag['text'].lstrip().startswith('('):

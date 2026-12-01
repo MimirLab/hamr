@@ -2373,6 +2373,56 @@ def test_resumed_account_uses_verified_pdf_wraps(tmp_path,indent):
     assert tail['speaker']==(lead['speaker'] if indent==40 else None)
 
 
+@pytest.mark.parametrize('case',['paired', 'titled', 'third_person', 'same_addressee', 'unrelated_reply', 'authored_owner'])
+def test_reciprocal_addresses_resolve_complete_turns_of_a_narrated_pair(case):
+    from audiobook.continued_dialogue import source_turns
+    from audiobook.core import digest
+
+    paragraphs = [
+        'Two gentlemen came up the lane. They had noticed a light in the empty house.',
+        '“Look, Darcy,” said the one as they drew nearer, “look up at the window.”',
+        '“Bennet,” replied the elder and (it must be said) the more pompous of the two, “I have looked twice.”',
+        '“I will go in,” said Darcy.',
+        '“I will wait here,” said Bennet.',
+    ]
+    if case=='titled':
+        paragraphs[-1] = paragraphs[-1].replace('Bennet','Mr. Bennet')
+    elif case=='third_person':
+        paragraphs[0] += ' A stranger joined them.'
+    elif case=='same_addressee':
+        paragraphs[2] = paragraphs[2].replace('“Bennet,”','“Darcy,”')
+    elif case=='unrelated_reply':
+        paragraphs[2] = paragraphs[2].replace('replied','whispered')
+    doc = Document('The house','text','edition',[Block(str(i),value,{}) for i,value in enumerate(paragraphs)])
+    if case=='authored_owner':
+        doc.blocks[2].locator['speech_owner'] = {'speaker':'character:editor'}
+        doc.metadata['authored_speakers'] = [{'id':'character:editor','label':'Ellen'}]
+
+    previous = plan(doc,{'full_cast':True},rule_revision='faithful-183')
+    current = plan(doc,{'full_cast':True})
+    fragments = current['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in fragments]==[
+        row['parts'] for row in previous['full_cast']['quotation_fragments']]
+    if case not in ('paired','titled'):
+        assert all(row.get('basis')!='verified_cast_report' for row in fragments[:4])
+        return
+
+    labels = {role['id']:role['label'] for role in current['full_cast']['roles']}
+    caller = 'Mr. Bennet' if case=='titled' else 'Bennet'
+    assert [labels[row['speaker']] for row in fragments]==[caller,caller,'Darcy','Darcy','Darcy',caller]
+    assert fragments[0]['turn']==fragments[1]['turn']!=fragments[2]['turn']==fragments[3]['turn']
+    assert set(labels.values())=={caller,'Darcy','Narrator'}
+    for row in fragments[:4]:
+        assert row['basis']=='verified_cast_report'
+        for part in row['attribution_witness']['parts']:
+            source = paragraphs[int(part['block'])][part['start']:part['end']]
+            assert digest(source.encode())==part['visible_sha256']
+    reviewer, = (u for u in current['utterances'] if u['text'].startswith('replied the elder'))
+    assert reviewer['cast']['speaker']=='narrator' and reviewer['cast']['kind']=='reporting_clause'
+    matches = [(a['cast']['label'],edge['parts']) for a,_,edge in source_turns(current)]
+    assert ('Darcy',['Bennet,','I have looked twice.']) in matches
+
+
 @pytest.mark.parametrize('case',['reading','named_action','third_speaker','new_subject','intervening_reply',
                                  'changed_report','authored_question'])
 def test_directed_question_keeps_the_actor_and_the_named_listener_distinct(case):
