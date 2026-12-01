@@ -237,7 +237,7 @@ def planned_request(job,unit,voice):
     return text,options
 
 
-def clip_key(u,j):
+def clip_key(u,j,*,original_report_position=False):
     voice = full_cast.effective_voice(j,u)
     text,options=planned_request(j,u,voice)
     identity={'text':speech_text.clean(j,text),'language':u['language'],'voice':full_cast.voice_identity(voice) if 'cast' in u else voice,'backend':j['backend'],
@@ -248,9 +248,13 @@ def clip_key(u,j):
     if quote_timing.active(j,u):
         identity['quote_timing']=[u['quote_timing'],j['quote_timing_models']]
     if continuation:=continued_dialogue.selection(j,u):
-        identity['continued_dialogue']=[continuation['binding'],continuation['side']]
+        checkpoint = continuation.get('checkpoint')
+        binding = checkpoint['binding'] if checkpoint and original_report_position else continuation['binding']
+        identity['continued_dialogue']=[binding,continuation['side']]
         if fallback:=continuation.get('fallback'):
             identity['continued_dialogue'].append(fallback['binding'])
+        if checkpoint and not original_report_position:
+            identity['continued_dialogue_checkpoint'] = checkpoint['binding']
     return key(identity)
 
 
@@ -632,6 +636,16 @@ def generate_takes(engine,j,todo,parallel):
     finally: pool.shutdown(wait=True,cancel_futures=True)
 
 
+def saved_reporting_fallback(store, job, unit, option):
+    if not option.get('checkpoint'):
+        return None
+    previous = clip_key(unit,job,original_report_position=True)
+    if (receipt:=valid_take(store,job,unit,previous)) and 'continued_dialogue' not in receipt:
+        data = (store.root/'clips'/previous/'audio.pcm').read_bytes()
+        return data,{**receipt,'restored_reporting_fallback':previous}
+    return None
+
+
 def generate_with_timing(store, job, selected, parallel, engine_session):
     def mode(unit):
         if continued_dialogue.selection(job,unit):
@@ -668,6 +682,8 @@ def generate_with_timing(store, job, selected, parallel, engine_session):
                     if timed=='continued':
                         option = continued_dialogue.selection(job,unit)
                         result = continued_dialogue.render(store,job,option,synthesize)
+                        if result is None:
+                            result = saved_reporting_fallback(store,job,unit,option)
                         if result is None:
                             with session.use(job['backend']) as engine:
                                 yield from generate_takes(engine,job,[(unit,clip)],parallel)

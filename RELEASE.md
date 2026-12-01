@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev165
+# hamr 0.4.9.dev166
+
+- Passage renumbering also preserves the selected separate takes when a joint actor recording failed its cut or word checks. Older takes at the new passage positions stay in their own revisions.
+
+## hamr 0.4.9.dev165
 
 - A repair that renumbers Full Cast passages can reuse the actor recording and checked cut across an unchanged narrator tag. The new report uses the current passage positions.
 

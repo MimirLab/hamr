@@ -988,6 +988,11 @@ def test_renumbering_a_reporting_clause_reuses_its_checked_actor_audio(tmp_path,
     assert updated['binding']!=original['binding']
     assert updated['checkpoint']['binding']==original['binding']
     assert updated['reporter']==new_report['id']!=report['id']
+    assert jobs.clip_key(new_last,after,original_report_position=True)==jobs.clip_key(last,job)
+    historical = {**updated}
+    historical.pop('checkpoint')
+    earlier_position = {**after,'continued_dialogue':{'units':{new_last['id']:historical}}}
+    assert jobs.clip_key(new_last,after)!=jobs.clip_key(new_last,earlier_position)
     continued_dialogue.bind(store,after)
     assert continued_dialogue.selection(after,new_first)['checkpoint']==updated['checkpoint']
     right,info = continued_dialogue.render(store,after,updated,synthesize)
