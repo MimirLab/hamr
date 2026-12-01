@@ -1409,6 +1409,8 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                                    delivery_context=delivery_context)
             if upgrade_rules and 'full_cast' in j['plan']:
                 j['continued_dialogue_contract'] = continued_dialogue.REVISION
+                if continued:=j.get('continued_dialogue'):
+                    continued.setdefault('speech_text_revision',j.get('speech_text_revision'))
                 j['speech_text_revision'] = speech_text.REVISION
             if cast_policy is not None and _dossier_refresh_from is None:
                 from .cast_reference import discard_edited_references

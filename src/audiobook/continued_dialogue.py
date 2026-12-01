@@ -807,6 +807,39 @@ def mixed_groups(pairs, revision=REVISION):
                            'actor_turns':list(dict.fromkeys(unit['cast']['source_turns'][0] for unit in members))}
 
 
+REPORT_POSITION_FIELDS = ('reporter','reporters','narrator_notes')
+
+
+def reporting_checkpoint(turn):
+    """Identify the same source-owned report across passage renumbering."""
+    if not (turn.get('reporter') and turn.get('source')) or turn.get('interjections'):
+        return None
+    reporters = turn.get('reporters',[turn['reporter']])
+    slots = {reporter:index for index,reporter in enumerate(reporters)}
+    notes = turn.get('narrator_notes',[])
+    if (not reporters or reporters[0]!=turn['reporter'] or len(slots)!=len(reporters)
+            or any(note not in slots for note in notes)):
+        return None
+    positions = {field:turn[field] for field in REPORT_POSITION_FIELDS if field in turn}
+    shape = {field:value for field,value in turn.items() if field not in positions}
+    return key([shape,list(positions),len(reporters),[slots[note] for note in notes]]),positions
+
+
+def previous_reporting_checkpoints(units):
+    checkpoints = {}
+    for unit in units.values():
+        for selection in (unit,unit.get('fallback',{})):
+            if selection.get('side')!=0:
+                continue
+            turn = {field:value for field,value in selection.items()
+                    if field not in ('binding','checkpoint','fallback','revision','side')}
+            if report := reporting_checkpoint(turn):
+                shape,positions = report
+                checkpoints[selection['revision'],shape] = selection.get('checkpoint') or {
+                    'binding':selection['binding'],'positions':positions}
+    return checkpoints
+
+
 def bind(store, job):
     revision = job.get('continued_dialogue_contract')
     if revision not in range(1,REVISION+1) or 'full_cast' not in job['plan']:
@@ -820,6 +853,9 @@ def bind(store, job):
     previous_units = previous.get('units', {})
     if not recipe or 'fluid' not in recipe:
         return
+    speech_revision = job.get('speech_text_revision')
+    checkpoints = (previous_reporting_checkpoints(previous_units)
+                   if previous.get('speech_text_revision',speech_revision)==speech_revision else {})
     utterances = {unit['id']:unit for unit in job['plan']['utterances']}
     units = {}
     if revision>=9:
@@ -894,6 +930,13 @@ def bind(store, job):
         if revision>=19 and (contract<16 or turn.get('mixed_interruptions')):
             turn = {**turn,'verify_settled_floor':True}
         binding = key([contract,turn,reference,job['backend'],recipe])
+        checkpoint = None
+        if checkpoints and (report:=reporting_checkpoint(turn)):
+            if candidate:=checkpoints.get((contract,report[0])):
+                prior = {**turn,**candidate['positions']}
+                if (candidate['binding']!=binding and key([contract,prior,reference,job['backend'],recipe])
+                        ==candidate['binding']):
+                    checkpoint = candidate
         existing = [previous_units.get(unit['id'],{}) for unit in members]
         if fallback:
             existing = [row.get('fallback',{}) for row in existing]
@@ -904,11 +947,13 @@ def bind(store, job):
             continue
         for index,unit in enumerate(members):
             selection = {**turn,'binding':binding,'side':index,'revision':contract}
+            if checkpoint:
+                selection['checkpoint'] = checkpoint
             if fallback:
                 units[unit['id']]['fallback'] = selection
             else:
                 units[unit['id']] = selection
-    job['continued_dialogue'] = {'observers':recipe,'units':units}
+    job['continued_dialogue'] = {'observers':recipe,'units':units,'speech_text_revision':speech_revision}
 
 
 def linked_groups(pairs):
@@ -1301,7 +1346,7 @@ def reporting_pause(option, boundary):
 
 def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
     quote_timing.owned_checkpoint(path)
-    identity = {'binding':option['binding'],'parts':option['parts']}
+    identity = {'binding':option.get('checkpoint',option)['binding'],'parts':option['parts']}
     if synthesis_text is not None:
         identity['synthesis_text'] = synthesis_text
     text = identity.get('synthesis_text',' '.join(option['parts']))
@@ -1357,7 +1402,7 @@ def render(store, job, option, synthesize):
     if not quote_timing.verified_models(recipe):
         return None
     quote_timing.owned_checkpoint(root)
-    group = root/option['binding']
+    group = root/option.get('checkpoint',option)['binding']
     revision = option.get('revision',1)
     used_ellipsis = False
     combined_cues = False
@@ -1426,6 +1471,8 @@ def render(store, job, option, synthesize):
     fragment,audio = validate_pcm(data[2*start:2*end],option['parts'][side])
     origin = {'revision':revision,'binding':option['binding'],'native_pcm_sha256':receipt['sha256'],
               'native_samples':total,'sample_range':[start,end],'quiet_range':cut['quiet']}
+    if checkpoint:=option.get('checkpoint'):
+        origin['checkpoint_binding'] = checkpoint['binding']
     if pickup:=option.get('narrator_pickup'):
         origin['narrator_pickup'] = pickup
     else:

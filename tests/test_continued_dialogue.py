@@ -946,6 +946,64 @@ def test_a_native_pdf_thought_preserves_all_ranges_within_wrapped_actor_passages
         assert not groups
 
 
+def test_renumbering_a_reporting_clause_reuses_its_checked_actor_audio(tmp_path,monkeypatch):
+    from audiobook import full_cast, quote_timing
+
+    source = tmp_path/'dialogue.txt'
+    source.write_text('“I could bring the lantern,” said Mira, “and light the way down.”',encoding='utf-8')
+    reading = plan(inspect(source),{'full_cast':{}})
+    first,report,last = reading['utterances']
+    voice = {'reference_sha256':'a'*64,'transcript':'The lantern is by the window.'}
+    monkeypatch.setattr(full_cast,'effective_voice',lambda *_:voice)
+    monkeypatch.setattr(quote_timing,'alignment_models',lambda *_:{'fluid':{}})
+    monkeypatch.setattr(quote_timing,'verified_models',lambda _:True)
+    store = Store(tmp_path/'state')
+    job = {'id':'0'*16,'plan':reading,'backend':{},'speech_text_revision':1,
+           'continued_dialogue_contract':continued_dialogue.REVISION}
+    store.path(job).mkdir()
+    continued_dialogue.bind(store,job)
+    original = continued_dialogue.selection(job,first)
+    sound = np.int16(np.sin(np.arange(RATE)*.16)*5000).astype('<i2').tobytes()
+    pcm,receipt = validate_pcm(sound+bytes(RATE//5*2)+sound,' '.join(original['parts']))
+    split = RATE*11//10
+    calls = []
+
+    def synthesize(text, options):
+        calls.append((text,options['seed']))
+        return pcm,receipt
+
+    def check(*args, **kwargs):
+        return {'split':split,'quiet':[RATE,RATE*6//5],'sha256':receipt['sha256']}
+
+    monkeypatch.setattr(continued_dialogue,'sound_parts',check)
+    left,_ = continued_dialogue.render(store,job,original,synthesize)
+    assert left==pcm[:2*split]
+    shifted = deepcopy(reading)
+    for index,unit in enumerate(shifted['utterances'],8):
+        unit['id'] = f'u{index:05d}'
+    after = {**job,'plan':shifted}
+    continued_dialogue.bind(store,after)
+    new_first,new_report,new_last = shifted['utterances']
+    updated = continued_dialogue.selection(after,new_last)
+    assert updated['binding']!=original['binding']
+    assert updated['checkpoint']['binding']==original['binding']
+    assert updated['reporter']==new_report['id']!=report['id']
+    continued_dialogue.bind(store,after)
+    assert continued_dialogue.selection(after,new_first)['checkpoint']==updated['checkpoint']
+    right,info = continued_dialogue.render(store,after,updated,synthesize)
+    assert left+right==pcm and len(calls)==1
+    assert info['continued_dialogue']['reporting_utterance']==new_report['id']
+    assert info['continued_dialogue']['checkpoint_binding']==original['binding']
+
+    for override in ({'speech_text_revision':2}, {'backend':{'different_model':True}}):
+        changed = {**after,**override}
+        continued_dialogue.bind(store,changed)
+        assert 'checkpoint' not in continued_dialogue.selection(changed,new_first)
+    voice['reference_sha256'] = 'b'*64
+    continued_dialogue.bind(store,after)
+    assert 'checkpoint' not in continued_dialogue.selection(after,new_first)
+
+
 @pytest.mark.parametrize('gaps,rematch', [((True,),False),((False,),False),((True,True),False),
                                         ((True,False),False),((True,True),True)])
 def test_joined_speech_reuses_a_cut_checkpoint_and_keeps_all_original_samples(tmp_path,monkeypatch,gaps,rematch):

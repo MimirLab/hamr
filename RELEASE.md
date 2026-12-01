@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev164
+# hamr 0.4.9.dev165
+
+- A repair that renumbers Full Cast passages can reuse the actor recording and checked cut across an unchanged narrator tag. The new report uses the current passage positions.
+
+## hamr 0.4.9.dev164
 
 - A direct address and its complete first sentence can share one actor recording. A following sentence keeps its own source range and actor.
 - The cut check accepts attested equivalent spellings at an exact named address when they have the same single pronunciation. Other names and competing cast roles keep their existing checks.
