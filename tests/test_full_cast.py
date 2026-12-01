@@ -2395,7 +2395,7 @@ def test_reviewed_pen_name_is_projected_before_dossier_and_casting(recognized_ac
 
 @pytest.mark.parametrize('case', ['accepted','negative_answer','wrong_witness','changed_proof','speaker_conflict',
                                  'different_signature','different_departure','other_writer','relative_note',
-                                 'shared_title'])
+                                 'shared_title','second_title','second_title_after','elapsed_second'])
 def test_signed_correspondence_asks_about_the_writer_and_preserves_both_forms(case):
     from audiobook.cast_analysis import REVISION
     from audiobook.core import key
@@ -2420,14 +2420,23 @@ def test_signed_correspondence_asks_about_the_writer_and_preserves_both_forms(ca
         lines[2] = 'She left her daughter’s letter on the table and went away.'
     elif case=='shared_title':
         lines.append('She introduced the new Mrs. Bell over dinner.')
+    elif case=='second_title':
+        lines.append('A second Mrs. Bell was introduced to the guests.')
+    elif case=='second_title_after':
+        lines.append('After a second Mrs. Bell arrived, they exchanged greetings.')
+    elif case=='elapsed_second':
+        lines.append('In a second Mrs. Bell was mounting the steps.')
     document = Document('The appointment','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
     baseline = plan(document,{'full_cast':{}})
     graph = Analysis(document,{},identity={},identity_revision=for_rules(RULES),shared_speech=True)
     candidates = [row for row in graph.discovery['identity_questions'] if row.get('narrated_name_use')]
     if case in ('speaker_conflict','different_signature','different_departure','other_writer','relative_note',
-                'shared_title'):
+                'shared_title','second_title','second_title_after'):
         assert not candidates
         return
+    if case=='elapsed_second':
+        previous = Analysis(document,{},identity={},identity_revision=for_rules('faithful-189'),shared_speech=True)
+        assert not any(row.get('narrated_name_use') for row in previous.discovery['identity_questions'])
     candidate, = candidates
     assert candidate['pair']==['Nora','Mrs. Bell'] and candidate['passages']==lines[1:5]
     assert all(digest(lines[int(part['block'])][part['start']:part['end']].encode())==part['sha256']
@@ -2444,7 +2453,7 @@ def test_signed_correspondence_asks_about_the_writer_and_preserves_both_forms(ca
     assert [r['parts'] for r in cast['quotation_fragments']]==[
         r['parts'] for r in baseline['full_cast']['quotation_fragments']]
     links = [row for row in cast.get('identity_links',()) if row.get('basis')=='verified_narrated_name']
-    if case!='accepted':
+    if case not in ('accepted','elapsed_second'):
         assert not links
         return
     link, = links

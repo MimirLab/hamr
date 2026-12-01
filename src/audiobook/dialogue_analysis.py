@@ -1552,7 +1552,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         from .dialogue_name_links import narrated_name_links
 
         printed,reviewed_names = narrated_name_links(pen_name_scenes,identity_reports,bindings,roles,
-                                                     initial_roles,block_order,distinct=distinct)
+                                                     initial_roles,block_order,distinct=distinct,
+                                                     distinguish_elapsed=identity_revision>=117)
         competing = {frozenset(pair) for pair in source_aliases}
         competing.update(frozenset(row['names']) for row in name_reviews)
         source_aliases.update((pair,proof) for pair,proof in printed.items() if frozenset(pair) not in competing)

@@ -28,6 +28,8 @@ THINKER = re.compile(rf"(?<![\w'’-])(?P<name>{PRINTED_PERSON})\s+(?:thought|wo
                      r"(?!\s+(?:of|about|that)\b)")
 NAMED_PARTICIPANT = re.compile(PRINTED_PERSON)
 QUESTIONED = re.compile(r"\b(?:if|whether|perhaps|maybe|supposed|pretended|seemed)\b", re.I)
+ELAPSED_SECOND = re.compile(r"(?:^|[.!?;]|\n\n)\s*(?:then\s+)?(?:in|for|within)\s+"
+                            r"(?:(?:just|about|half|under|over)\s+)?a\s+$", re.I)
 
 
 def letter_pair(rows, given_form, bound):
@@ -81,7 +83,17 @@ def familiar_pairs(prose, given_form, bound):
             yield (second,right)
 
 
-def narrated_name_links(scenes, reports, bindings, roles, fixed, block_order, *, distinct=None):
+def title_reused(pattern, text, *, distinguish_elapsed):
+    for match in pattern.finditer(text):
+        if (distinguish_elapsed and match['qualifier'].casefold()=='second'
+                and ELAPSED_SECOND.search(text[max(0,match.start()-80):match.start()])):
+            continue
+        return True
+    return False
+
+
+def narrated_name_links(scenes, reports, bindings, roles, fixed, block_order, *, distinct=None,
+                        distinguish_elapsed=False):
     forms = defaultdict(set)
     given = defaultdict(set)
     for form,scope in bindings:
@@ -145,7 +157,7 @@ def narrated_name_links(scenes, reports, bindings, roles, fixed, block_order, *,
         titles = [r"\s+".join(map(re.escape,form.split())) for form in row['names']
                   if normalize_name(form).split()[0] in TITLES]
         if titles:
-            replacements[pair] = re.compile(r"\b(?:another|new|former|first|second|next)\s+(?:"
+            replacements[pair] = re.compile(r"\b(?P<qualifier>another|new|former|first|second|next)\s+(?:"
                                              +"|".join(titles)+r")(?![\w'’-])",re.I)
     conflict = set()
     for _,text,quotes,_ in scenes:
@@ -155,7 +167,8 @@ def narrated_name_links(scenes, reports, bindings, roles, fixed, block_order, *,
                 by_label[report['actor'].casefold()].append(report)
         for pair,row in candidates.items():
             if pair not in conflict and (interaction(text,*row['names'],by_label)
-                    or pair in replacements and replacements[pair].search(text)):
+                    or pair in replacements and title_reused(replacements[pair],text,
+                                                            distinguish_elapsed=distinguish_elapsed)):
                 conflict.add(pair)
     supported = [row for pair,row in candidates.items()
                  if pair not in conflict and all(label_counts[form]==1 for form in pair)]
