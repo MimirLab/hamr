@@ -2381,7 +2381,8 @@ def test_reciprocal_addresses_resolve_complete_turns_of_a_narrated_pair(case):
     paragraphs = [
         'Two gentlemen came up the lane. They had noticed a light in the empty house.',
         '“Look, Darcy,” said the one as they drew nearer, “look up at the window.”',
-        '“Bennet,” replied the elder and (it must be said) the more pompous of the two, “I have looked twice.”',
+        '“Bennet,” replied the elder and (it must be said) the more pompous of the two, '
+        '“I have looked twice. The upstairs room has a light.”',
         '“I will go in,” said Darcy.',
         '“I will wait here,” said Bennet.',
     ]
@@ -2421,6 +2422,9 @@ def test_reciprocal_addresses_resolve_complete_turns_of_a_narrated_pair(case):
     assert reviewer['cast']['speaker']=='narrator' and reviewer['cast']['kind']=='reporting_clause'
     matches = [(a['cast']['label'],edge['parts']) for a,_,edge in source_turns(current)]
     assert ('Darcy',['Bennet,','I have looked twice.']) in matches
+    later, = (u for u in current['utterances'] if u['text'].startswith('The upstairs room'))
+    assert later['cast']['label']=='Darcy'
+    assert all(later['id'] not in (a['id'],b['id']) for a,b,_ in source_turns(current))
 
 
 @pytest.mark.parametrize('case',['reading','named_action','third_speaker','new_subject','intervening_reply',

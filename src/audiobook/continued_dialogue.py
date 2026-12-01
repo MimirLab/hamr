@@ -18,7 +18,7 @@ from .pronunciation import MASKED_LETTER, MASKED_LETTER_READINGS, words
 from .source_projection import SpanProjection
 
 
-REVISION = 27
+REVISION = 28
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -421,7 +421,7 @@ def narrator_sentences(text, bounds):
         first = last
 
 
-def narrator_thought(first, tag, second, *, polite_pickups=False, parenthetical_notes=False):
+def narrator_thought(first, tag, second, *, polite_pickups=False, parenthetical_notes=False, names=None):
     """Read the continuing clause and locate the exact end in the original quote."""
     left_range,right_range = (narrator_quotation(unit) for unit in (first,second))
     if not left_range or not right_range:
@@ -441,12 +441,13 @@ def narrator_thought(first, tag, second, *, polite_pickups=False, parenthetical_
     upper = not (note or right[:1].islower())
     if upper:
         person_clause = left.endswith(',') and FRONTED_CLAUSE.match(left) and FIRST_PERSON.match(right)
+        named = named_addressee(left,first['cast']['speaker'],names) and FIRST_PERSON.match(right)
         polite = False
         if polite_pickups and (address:=POLITE_CONDITIONAL.fullmatch(left)):
             from .dialogue_identity import courtesy_address, person_name
 
             polite = courtesy_address(address[1]) or person_name(address[1])
-        if not (tag['text'].endswith(',') and (person_clause or polite)):
+        if not (tag['text'].endswith(',') and (person_clause or polite or named)):
             return None
     head = next(narrator_sentences(second['text'],right_range),None)
     if not head or upper and not SENTENCE_END.search(head['text']):
@@ -458,9 +459,36 @@ def narrator_thought(first, tag, second, *, polite_pickups=False, parenthetical_
     return [left,head['text']],start,end
 
 
+def named_addressee(text, speaker, names):
+    from .dialogue_identity import normalize_name
+
+    if names and text.endswith(','):
+        owners = names.get(normalize_name(text[:-1]),())
+        if len(owners)==1 and speaker not in owners:
+            return owners
+    return ()
+
+
+def direct_address_names(roles):
+    from .dialogue_identity import TITLES, normalize_name, person_name
+
+    names = defaultdict(set)
+    for role in roles:
+        if role['id']==full_cast.NARRATOR:
+            continue
+        for label in (role['label'],*role.get('aliases',())):
+            if person_name(label):
+                form = normalize_name(label)
+                names[form].add(role['id'])
+                title,_,surname = form.partition(' ')
+                if title in TITLES and surname and ' ' not in surname:
+                    names[surname].add(role['id'])
+    return names
+
+
 def direct_address_thought(first, tag, second, names=None):
     """Attach a short direct address to the actor's existing complete request."""
-    from .dialogue_identity import courtesy_address, normalize_name, person_name
+    from .dialogue_identity import courtesy_address, person_name
 
     left = complete_quote_text(first['text'])
     if not (left.endswith(',') and tag['text'].endswith(',')):
@@ -468,10 +496,8 @@ def direct_address_thought(first, tag, second, names=None):
     if address:=DEAR_ADDRESS.fullmatch(left):
         if not (courtesy_address(address[1]) or person_name(address[1])):
             return None
-    else:
-        owners = names.get(normalize_name(left[:-1]),()) if names else ()
-        if not (len(owners)==1 and first['cast']['speaker'] not in owners):
-            return None
+    elif not named_addressee(left,first['cast']['speaker'],names):
+        return None
     right = complete_quote_text(second['text'],nested=True)
     if not (right and FIRST_PERSON.match(right) and SENTENCE_END.search(right)):
         return None
@@ -481,7 +507,7 @@ def direct_address_thought(first, tag, second, names=None):
 
 
 def partition_following_sentences(units, turns, readings, *, whole_thought=False, polite_pickups=False,
-                                  parenthetical_notes=False):
+                                  parenthetical_notes=False, names=None):
     """Keep the owned thought and neighboring sentences in separate source ranges."""
     boundaries = defaultdict(set)
     notes = set()
@@ -493,7 +519,7 @@ def partition_following_sentences(units, turns, readings, *, whole_thought=False
             continue
         if whole_thought:
             if thought := narrator_thought(first,tag,second,polite_pickups=polite_pickups,
-                                            parenthetical_notes=parenthetical_notes):
+                                            parenthetical_notes=parenthetical_notes,names=names):
                 _,start,end = thought
                 if parenthetical_notes and tag['text'].lstrip().startswith('('):
                     notes.add(index-1)
@@ -652,28 +678,18 @@ def partition_narrator_pickups(units, cast, decisions, document):
 
 def source_turns(plan, revision=REVISION, *, document=None):
     """Find source-owned continuations around narration or independently owned replies."""
-    from .dialogue_identity import TITLES, normalize_name, person_name
+    from .pronunciation import name_spelling_groups
 
     turns = plan.get('full_cast',{}).get('dialogue_turns',())
-    names = defaultdict(set)
-    if revision>=27:
-        for role in plan.get('full_cast',{}).get('roles',()):
-            if role['id']==full_cast.NARRATOR:
-                continue
-            for label in (role['label'],*role.get('aliases',())):
-                if person_name(label):
-                    form = normalize_name(label)
-                    names[form].add(role['id'])
-                    title,_,surname = form.partition(' ')
-                    if title in TITLES and surname and ' ' not in surname:
-                        names[surname].add(role['id'])
+    names = direct_address_names(plan.get('full_cast',{}).get('roles',())) if revision>=27 else None
     reports_before,reports_after = set(),set()
     for _,first,tag,second,turn,source,direction in source_links(plan['utterances'],turns,revision):
         if revision>=12:
             if any(unit.get('reactions_after') or unit.get('literal_repeat') or unit.get('protected_counts')
                    for unit in (first,tag,second)):
                 continue
-            thought = narrator_thought(first,tag,second,polite_pickups=revision>=19,parenthetical_notes=revision>=24)
+            thought = narrator_thought(first,tag,second,polite_pickups=revision>=19,parenthetical_notes=revision>=24,
+                                       names=names if revision>=28 else None)
             parts = None
             if thought and direction and thought[1]==0:
                 parts = [complete_quote_text(unit['text'],nested=True) for unit in (first,second)]
@@ -683,6 +699,14 @@ def source_turns(plan, revision=REVISION, *, document=None):
                 parts = direct_address_thought(first,tag,second,names)
             if parts and all(parts):
                 edge = {'turn':turn,'reporter':tag['id'],'source':source,'parts':parts}
+                if revision>=28 and (owners:=named_addressee(parts[0],first['cast']['speaker'],names)):
+                    tokens = words(parts[0])
+                    if len(tokens)==1:
+                        printed, = tokens
+                        variants = [form for form in name_spelling_groups().get(printed,())
+                                    if form!=printed and not names.get(form,set())-owners]
+                        if variants:
+                            edge['address_forms'] = [printed,*variants]
                 if revision>=24 and tag['text'].lstrip().startswith('('):
                     edge['narrator_notes'] = [tag['id']]
                 if direction:
@@ -863,6 +887,8 @@ def bind(store, job):
                     contract = 25
         if revision>=26 and any(reporting_pause(turn,index) for index in range(len(turn['parts'])-1)):
             contract = 26
+        if turn.get('address_forms'):
+            contract = 28
         if revision>=18:
             turn = {**turn,'late_token_check':True}
         if revision>=19 and (contract<16 or turn.get('mixed_interruptions')):
@@ -1009,28 +1035,36 @@ def fragment_take(path, data, part, start, stop):
     return path,record
 
 
-def exact_fragment(part, observation):
+def address_spelling_sites(part, forms):
+    if forms and words(part)==[forms[0]]:
+        return [[0,variant,forms[0]] for variant in forms[1:]]
+    return []
+
+
+def exact_fragment(part, observation, address_forms=()):
+    if observation and (sites:=address_spelling_sites(part,address_forms)):
+        observation = quote_timing.observation_spellings(observation,words(part),sites)
     return bool(observation and quote_timing.primary_word_groups(
         (part,),[word['word'] for word in observation]))
 
 
-def timed_fragment(checks, part, take, *, corroborated=False):
-    readers = quote_timing.timed_transcripts(checks,*take,part,[])
+def timed_fragment(checks, part, take, *, corroborated=False, address_forms=()):
+    readers = quote_timing.timed_transcripts(checks,*take,part,address_spelling_sites(part,address_forms))
     if len(readers)!=len(checks['models']):
         return False
     readings = [exact_fragment(part,row) for row in readers]
     return bool(all(readers) and any(readings)) if corroborated else all(readings)
 
 
-def midpoint_verified(path, data, parts, checks, edges, *, corroborated=False):
+def midpoint_verified(path, data, parts, checks, edges, *, corroborated=False, address_forms=()):
     takes = []
     for index,(part,start,stop) in enumerate(zip(parts,edges[:-1],edges[1:],strict=True)):
         take = fragment_take(path/str(index),data,part,start,stop)
-        if not timed_fragment(checks,part,take,corroborated=corroborated):
+        if not timed_fragment(checks,part,take,corroborated=corroborated,address_forms=address_forms):
             return False
         takes.append(take)
     independent = quote_timing.observe_fluid_many(checks['fluid'],takes)
-    return all(exact_fragment(part,observed) for part,observed in zip(parts,independent,strict=True))
+    return all(exact_fragment(part,observed,address_forms) for part,observed in zip(parts,independent,strict=True))
 
 
 def alternate_positions(quiet):
@@ -1040,7 +1074,7 @@ def alternate_positions(quiet):
     return tuple(dict.fromkeys((sum(quiet)//2,first+inset,last-inset)))
 
 
-def verified_alternative(path, data, parts, checks, quiet):
+def verified_alternative(path, data, parts, checks, quiet, address_forms=()):
     """Find a chain of independently read slices, testing each boundary pair once."""
     samples = len(data)//2
     destinations = [*(alternate_positions(interval) for interval in quiet),(samples,)]
@@ -1065,7 +1099,8 @@ def verified_alternative(path, data, parts, checks, quiet):
             observed = quote_timing.observe_fluid_many(checks['fluid'],[take for _,take in trials])
             for (route,take),words in sorted(zip(trials,observed,strict=True),key=lambda pair:pair[0][0]):
                 stop = route[1][-1]
-                if stop not in reachable and exact_fragment(part,words) and timed_fragment(checks,part,take):
+                if (stop not in reachable and exact_fragment(part,words,address_forms)
+                        and timed_fragment(checks,part,take,address_forms=address_forms)):
                     reachable[stop] = route
         if not reachable:
             return None
@@ -1088,15 +1123,18 @@ def silent_word(pcm, notes):
 
 def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_valley=False,
                 token_edge=False, quiet_floor=False, late_token=False, verify_floor=False,
-                verify_all_fragments=False, corroborate_fragments=False):
+                verify_all_fragments=False, corroborate_fragments=False, address_forms=()):
     """Require independent words and an ordered quiet cut at every narrator insertion."""
     data = (path/'audio.pcm').read_bytes()
     transcript = ' '.join(parts)
-    notes = quote_timing.timed_transcripts(recipe,path,receipt,transcript,[])
+    sites = address_spelling_sites(parts[0],address_forms)
+    notes = quote_timing.timed_transcripts(recipe,path,receipt,transcript,sites)
     word_groups = [quote_timing.primary_word_groups(parts,[word['word'] for word in row]) for row in notes]
     if len(notes)!=2 or not all(word_groups):
         return None
     emissions = quote_timing.observe_fluid(recipe['fluid'],path,receipt)
+    if emissions and sites:
+        emissions = quote_timing.observation_spellings(emissions,words(transcript),sites)
     if not (groups := quote_timing.primary_word_groups(
             parts,[word['word'] for word in emissions]) if emissions else None):
         return {'split':None,'reason':'unconfirmed_token_alignment','sha256':receipt['sha256']}
@@ -1149,8 +1187,8 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
               else {**recipe,'models':recipe['models'][:1]})
     edges = [0,*splits,len(pcm)]
     placement = {}
-    if not midpoint_verified(path,data,parts,checks,edges):
-        alternative = verified_alternative(path,data,parts,checks,quiet) if retry_positions else None
+    if not midpoint_verified(path,data,parts,checks,edges,address_forms=address_forms):
+        alternative = verified_alternative(path,data,parts,checks,quiet,address_forms) if retry_positions else None
         if alternative is not None:
             splits = alternative
             placement = {'placement':'verified_alternative'}
@@ -1158,7 +1196,8 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
             candidate = [sum(interval)//2 for interval in common]
             local = path/'common'
             quote_timing.owned_checkpoint(local)
-            if not midpoint_verified(local,data,parts,recipe,[0,*candidate,len(pcm)],corroborated=True):
+            if not midpoint_verified(local,data,parts,recipe,[0,*candidate,len(pcm)],corroborated=True,
+                                     address_forms=address_forms):
                 return {'split':None,'reason':'unconfirmed_fragment_words','sha256':receipt['sha256']}
             splits,quiet = candidate,common
             placement = {'placement':'corroborated_fragments'}
@@ -1297,6 +1336,8 @@ def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
                     checks['verify_all_fragments'] = True
                 if option.get('revision',1)>=23:
                     checks['corroborate_fragments'] = True
+                if option.get('revision',1)>=28 and option.get('address_forms'):
+                    checks['address_forms'] = option['address_forms']
                 cut = sound_parts(path,receipt,option['parts'],recipe,**checks)
             elif option.get('revision',1)>=7:
                 cut = sound_parts(path,receipt,option['parts'],recipe,retry_positions=True)

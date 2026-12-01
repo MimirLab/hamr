@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev163
+# hamr 0.4.9.dev164
+
+- A direct address and its complete first sentence can share one actor recording. A following sentence keeps its own source range and actor.
+- The cut check accepts attested equivalent spellings at an exact named address when they have the same single pronunciation. Other names and competing cast roles keep their existing checks.
+- Speech verification accepts regional spellings such as “marvellous” and “moralise” and preserves genuine word differences.
+
+## hamr 0.4.9.dev163
 
 - Full Cast uses a narrated pair and reciprocal direct addresses to give two speakers their established voices. An attached report remains in the narrator’s voice and the surrounding dialogue stays with its speaker.
 - A spoken name can lead into the same Breeze performance as the actor’s following thought when the report and dialogue belong to one source turn. Hamr checks the cut before restoring the narrator.

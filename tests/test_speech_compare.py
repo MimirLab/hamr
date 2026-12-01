@@ -510,6 +510,8 @@ def test_read_email_keeps_each_address_field_and_occurrence():
 
 
 def test_common_english_spelling_variants_preserve_changed_words():
+    assert c('She moralises about a marvellous story.') == c('She moralizes about a marvelous story.')
+    assert c('She moralises about a marvellous story.') != c('She moralizes about a marvelous store.')
     assert c('The traveller favours mould and notices an odour.') == c(
         'The traveler favors mold and notices an odor.')
     assert c('Recognise the favourable behaviour and maximise the defences.') == c(

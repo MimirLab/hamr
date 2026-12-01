@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observatio
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v79'
+POLICY='bounded-english-composed-scale-typed-v80'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -65,6 +65,8 @@ SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored
                    'odour':'odor','odours':'odors',
                    'maximise':'maximize','recognise':'recognize','recognised':'recognized',
                    'recognises':'recognizes','recognising':'recognizing',
+                   'marvellous':'marvelous','marvellously':'marvelously','moralise':'moralize',
+                   'moralised':'moralized','moralises':'moralizes','moralising':'moralizing',
                    'traveller':'traveler','travellers':'travelers',
                    'travelled':'traveled','travelling':'traveling',
                    'syphon':'siphon','syphons':'siphons','syphoned':'siphoned','syphoning':'siphoning',

@@ -8,8 +8,19 @@ from audiobook.backend import validate_pcm
 from audiobook.core import RATE, Store, digest
 from audiobook.importers import inspect
 from audiobook.planner import plan
-from audiobook.pronunciation import words
+from audiobook.pronunciation import name_spelling_groups, words
 
+
+def test_direct_address_spelling_requires_the_same_attested_pronunciation_and_site():
+    exact_fragment = continued_dialogue.exact_fragment
+    forms = name_spelling_groups()['phillipps']
+    assert forms[0]=='phillipps'
+    assert exact_fragment('Phillipps,',[{'word':'phillips'}],forms)
+    assert exact_fragment('Phillipps,',[{'word':'philipps'}],forms)
+    assert not exact_fragment('Phillipps,',[{'word':'philips'}],forms)
+    assert not exact_fragment('Phillipps,',[{'word':'phillip'}],forms)
+    assert not exact_fragment('Thank you, Phillipps.',[
+        {'word':'thank'},{'word':'you'},{'word':'phillips'}],forms)
 
 @pytest.mark.parametrize(('note','pickup','combined'), [
     ('(he counted on his fingers)','five days. Then I left.',True),
