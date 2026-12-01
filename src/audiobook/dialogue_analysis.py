@@ -11,6 +11,8 @@ from .dialogue_identity import PERSON_TOKEN, TITLES
 
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
 SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
+LEADING_CONTRACTION = re.compile(
+    r"'(?:t(?:is|was|were|will|would|had)(?:n['’]t)?\b|em\b|change\b|at-a-boy\b|a(?=\s+(?:course|did)\b))",re.I)
 RECIPIENT_PREFIX = re.compile(r'\bto[ \t]+$',re.I)
 ELIDED_RECIPIENT = re.compile(r"[A-Z][^\W\d_]*(?:-[A-Z][^\W\d_]*)*(?=[.!?]+(?![.!?'’]))")
 CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
@@ -113,12 +115,33 @@ class QuoteScan:
     unresolved: list[dict] = field(default_factory=list)
 
 
-def quotations(text, *, elided_recipients=False, repeated_nested_closer=False):
+def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
     represents dialogue, a cited title, a term, or somebody quoting earlier words.
     """
+    scan = scan_quotations(text,elided_recipients,repeated_nested_closer)
+    if not recover_orphan_apostrophes:
+        return scan
+    contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
+    if not contractions:
+        return scan
+    # A straight apostrophe at the start of 'tis can be a printed quote.
+    # Only revisit openings that never acquired a closing mark.
+    recovered = scan_quotations(text,elided_recipients,repeated_nested_closer,contractions)
+    closed = {quote.start for quote in scan.quotations}
+    ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
+    for quote in scan.quotations:
+        same = ranges.get((quote.start,quote.end))
+        if not same or (quote.continued_at,quote.mixed_delimiters)!=(same.continued_at,same.mixed_delimiters):
+            return scan
+        if (quote.parent_start is None or quote.parent_start in closed) and same.parent_start!=quote.parent_start:
+            return scan
+    return recovered
+
+
+def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=()):
     result = QuoteScan()
     stack = []
     line_has_text = False
@@ -131,7 +154,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False):
             continue
         at_line_start = not line_has_text
         line_has_text = line_has_text or not character.isspace()
-        if escaped:
+        if escaped or position in lexical_openings:
             continue
         before = text[position-1] if position else ''
         after = text[position+1] if position+1 < len(text) else ''
@@ -447,9 +470,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False,
                     pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False,
                     wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
-                    native_title_wraps=(), wrapped_preposed_reports=False):
+                    native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
+    from .dialogue_titles import fold_title_wraps
 
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -598,6 +622,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         prefix = paragraphs[-1]
         suffix = text[quote.end:following].split('\n\n',1)[0]
         seam = quote.end+len(suffix)
+        if inline_title_wraps:
+            prefix,suffix = fold_title_wraps(prefix),fold_title_wraps(suffix)
         if seam in native_label_wraps and seam<following and re.fullmatch(
                 r'\s*(?:said|asked|replied|answered) the',suffix):
             # Spaces retain the two source offsets across the checked PDF wrap.
@@ -1139,7 +1165,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             locations.append((block,position,position+len(block.source)))
             position += len(block.source)+2
         scan = quotations(text,elided_recipients=identity_revision>=47,
-                          repeated_nested_closer=identity_revision>=96)
+                          repeated_nested_closer=identity_revision>=96,
+                          recover_orphan_apostrophes=identity_revision>=104)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -1238,7 +1265,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  wrapped_pronoun_reports=identity_revision>=92,
                                  vocal_outcry_reports=identity_revision>=98,
                                  titled_epithets=identity_revision>=99,native_title_wraps=native_title_wraps,
-                                 wrapped_preposed_reports=identity_revision>=101)
+                                 wrapped_preposed_reports=identity_revision>=101,inline_title_wraps=identity_revision>=105)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -1686,9 +1713,27 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         fixed = (set(initial_roles)|replaced_roles|{row['speaker'] for row in viewpoint_roles.values()}
                  |{row['role'] for row in approved if 'role' in row})
-        titled,redirected = reconcile_titles(scenes,reports,bindings,roles,fixed,distinct=distinct,
-                                             origin_roles=origin_roles)
+        titled,redirected,local_titles = reconcile_titles(scenes,reports,bindings,roles,fixed,distinct=distinct,
+                                             origin_roles=origin_roles,bracketed_names=identity_revision>=104)
         approved.extend(titled)
+        for report,owner,evidence in local_titles:
+            fragment = turns[report['turn']]
+            old = fragment['speaker']
+            owner = redirected.get(owner,(owner,None))[0]
+            bare = roles.get(old,{}).get('label','').casefold()
+            if old==owner or old in fixed or old and bare!=report['actor'].casefold():
+                continue
+            if old:
+                remove_owned_span(fragment,report)
+                replaced_roles.add(old)
+            attribute(fragment,owner,'verified_cast_report',report)
+            fragment.pop('candidates',None)
+            witnesses = [
+                {'block':row['block'],'start':row['start'],'end':row['end'],'visible_sha256':row['sha256']}
+                for row in evidence]
+            witnesses.extend({**part,'visible_sha256':digest(visible_source(source_blocks[part['block']])[
+                part['start']:part['end']].encode())} for part in (*report['reporting_parts'],*fragment['parts']))
+            fragment['attribution_witness'] = {'kind':'exchange','parts':witnesses}
         if source_aliases:
             from .character_review import merge_alias
 

@@ -145,7 +145,11 @@ When an actor continues a proven thought after another character interrupts, Ham
 
 A reporting tag such as “replied the smooth Mr. Davies” can interrupt a thought too. In a native PDF, a confirmed line wrap through the title or just after the tag can still preserve the complete narrator tag and one continuous actor reading.
 
+A thought can cross both a narrator tag and another character’s interruption. When the source confirms who resumes, Hamr can perform the original speaker’s fragments together. It verifies each piece before restoring the narrator and the other actor. If either cut fails, it can still keep the shorter verified continuation.
+
 The narrator can also continue one sentence around an actor's line. In “The Colonel said quietly, ‘Engage!’ and the two blades touched and tingled,” Hamr can generate the narrator's two clauses together and restore the Colonel's line at a verified cut. Both pieces keep the narrator's cadence and share a mastering level. Other sentences in the paragraph keep their source positions. If the cut or words cannot be confirmed, the narrator uses separate takes.
+
+An older edition may spell an elision like ’tis or ’em with a straight apostrophe. Full Cast can recover later dialogue when that apostrophe never acquired a closing mark. Existing closed quotations keep their printed ranges. A surname shared by several characters can resolve locally when two explicit reports of one titled speaker enclose the bare name.
 
 Speech checkers can agree on the words while disagreeing on their exact timing. Hamr can use a nearby quiet cut supported by another timestamp when all three checkers recover the words on each side independently. Quoted alternatives in a report such as “whether she said ‘yes’ or ‘no’” stay with the narrator and do not count as dialogue evidence for casting.
 

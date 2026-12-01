@@ -280,6 +280,81 @@ def test_interjections_use_balanced_printed_quotes_without_removing_lexical_apos
     assert link['parts']==['I don’t mind where—','so long as I see you again.']
 
 
+@pytest.mark.parametrize('change',[None,'new_sentence','new_speaker','no_return_anchor'])
+def test_one_performance_can_cross_both_a_narrator_tag_and_a_spoken_interruption(tmp_path,monkeypatch,change):
+    from audiobook import full_cast, quote_timing
+
+    lead = '"Miss Barbary, sir," returned Mrs. Rachael, "who is now among the Seraphim--"'
+    reply = '"I hope so, I am sure," said Mr. Kenge politely.'
+    tail = '"--Wished Esther only to know what would be serviceable to her. And she knows nothing more."'
+    next_turn = '"Well!" said Mr. Kenge.'
+    if change=='new_sentence':
+        tail = tail.replace('--Wished','She wished')
+    if change=='new_speaker':
+        tail = tail[:-2]+'," said Esther.'
+    if change=='no_return_anchor':
+        next_turn = ''
+    text = '\n\n'.join([lead,reply,tail,next_turn])
+    path = tmp_path/'barbary.txt'
+    path.write_text(text,encoding='utf-8')
+    document = inspect(path)
+    reading = plan(document,{'full_cast':{}})
+    units = reading['utterances']
+    assert words(' '.join(unit['text'] for unit in units))==words(' '.join(
+        unit['text'] for unit in plan(document,{})['utterances']))
+    assert not list(continued_dialogue.mixed_groups(continued_dialogue.source_turns(reading,19)))
+    first,report,second,interjection,reply_report,follow,*_ = units
+    assert [unit['cast']['label'] for unit in units[:5]]==[
+        'Mrs. Rachael','Narrator','Mrs. Rachael','Mr. Kenge','Narrator']
+
+    voice = {'reference_sha256':'a'*64,'transcript':'It was rather cold that evening.'}
+    monkeypatch.setattr(full_cast,'effective_voice',lambda *_:voice)
+    monkeypatch.setattr(quote_timing,'alignment_models',lambda *_:{'fluid':{}})
+    old = {'plan':reading,'backend':{},'continued_dialogue_contract':19}
+    continued_dialogue.bind(None,old)
+    job = {**old,'continued_dialogue_contract':20}
+    continued_dialogue.bind(None,job)
+    if change:
+        assert not continued_dialogue.selection(job,follow)
+        assert continued_dialogue.selection(job,first)==continued_dialogue.selection(old,first)
+        return
+
+    pieces = [continued_dialogue.selection(job,unit) for unit in (first,second,follow)]
+    assert [piece['side'] for piece in pieces]==[0,1,2]
+    assert len({piece['binding'] for piece in pieces})==1
+    take = pieces[0]
+    assert take['parts']==['Miss Barbary, sir,','who is now among the Seraphim—',tail[3:-1]]
+    assert take['source']==[part for unit in units[:6] for part in unit['cast']['reading_parts']]
+    assert take['reporters']==[report['id']]
+    assert take['fallback']==continued_dialogue.selection(old,first)
+    assert pieces[1]['fallback']==continued_dialogue.selection(old,second)
+    assert 'fallback' not in pieces[2]
+    assert take['interjections'][0]['inserted_utterances']==[interjection['id'],reply_report['id']]
+    assert all(jobs.clip_key(unit,job)==jobs.clip_key(unit,old)
+               for unit in (report,interjection,reply_report))
+    assert continued_dialogue.interruption_ellipsis(take,0) is None
+    assert continued_dialogue.interruption_ellipsis(take,1)==f'Miss Barbary, sir, who is now among the Seraphim… {tail[3:-1]}'
+
+    follow['seed'] = 43
+    continued_dialogue.bind(None,job)
+    assert continued_dialogue.selection(job,follow) is None
+    assert continued_dialogue.selection(job,first)==take
+
+
+def test_resumed_actor_keeps_a_continuing_clause_before_another_reporting_tag(tmp_path):
+    source = tmp_path/'exchange.txt'
+    source.write_text('“Before you go,” said Mira, “take the—”\n\n'
+                      '“What?” Owen asked.\n\n'
+                      '“—the lantern,” said Mira, “and light the stairs.”',encoding='utf-8')
+    reading = plan(inspect(source),{'full_cast':{}})
+    (members,group), = continued_dialogue.mixed_groups(continued_dialogue.source_turns(reading))
+    assert group['parts']==['Before you go,','take the—','the lantern,','and light the stairs.']
+    assert [unit['cast']['label'] for unit in members]==['Mira']*4
+    assert len(group['reporters'])==2
+    omitted = set(group['reporters'])|set(group['interjections'][0]['inserted_utterances'])
+    assert omitted=={unit['id'] for unit in reading['utterances'] if unit['cast']['label']!='Mira'}
+
+
 @pytest.mark.parametrize('format',['txt','pdf'])
 def test_fronted_clause_brings_only_its_completed_thought_into_the_joint_take(tmp_path,format):
     source = tmp_path/f'lantern.{format}'
