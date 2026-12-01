@@ -17,7 +17,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 12
+REVISION = 13
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -74,14 +74,16 @@ def complete_quote_text(text, *, nested=False):
     return text[1:-1].strip()
 
 
-def interrupted_text(first, second, revision):
+def interrupted_text(first, second, revision, *, verified_pickup=False, resumed=False):
     if revision>=10:
         left,right = (complete_quote_text(unit['text']) for unit in (first,second))
     else:
         left,right = (unit['text'].strip().strip('“”"').strip() for unit in (first,second))
         if any(mark in left+right for mark in '“”"'):
             return None
-    if not (INTERRUPTED_END.search(left) and CONTINUED_START.match(right)):
+    if resumed:
+        left = CONTINUED_START.sub('',left,count=1)
+    if not (INTERRUPTED_END.search(left) and (verified_pickup or CONTINUED_START.match(right))):
         return None
     left = INTERRUPTED_END.sub('—',left)
     right = CONTINUED_START.sub('',right,count=1)
@@ -89,6 +91,73 @@ def interrupted_text(first, second, revision):
         return None
     tail = INTERRUPTED_END.sub('—',right)
     return [left,tail[:-1]+'.' if tail.endswith(',') else tail]
+
+
+def exchange_source(window, block_order):
+    if (len({unit.get('chapter_id') or unit['chapter'] for unit in window})!=1
+            or len({unit['language'] for unit in window})!=1
+            or any(unit.get('cast',{}).get('shared_dialogue') for unit in window)):
+        return None
+    rows = [unit['cast'].get('reading_parts',()) for unit in window]
+    source = [part for row in rows for part in row]
+    if any(not row for row in rows) or any(p['block'] not in block_order or p['start']>=p['end'] for p in source):
+        return None
+    if any((block_order[a['block']],a['end'])>(block_order[b['block']],b['start'])
+           or block_order[b['block']]-block_order[a['block']]>1 for a,b in pairwise(source)):
+        return None
+    return source
+
+
+def parenthetical_links(plan, revision):
+    """Bind source-proven replies to their printed ranges before slicing the actor take."""
+    fragments = {row['id']:row for row in plan['full_cast']['quotation_fragments']}
+    qualified = [row for row in fragments.values() if row.get('spoken_interruption')]
+    if not qualified:
+        return
+    units = plan['utterances']
+    block_order = {row['block']:index for index,row in enumerate(plan.get('decisions',()))}
+
+    def locator(parts):
+        return tuple((part['block'],part['start'],part['end']) for part in parts)
+
+    located = defaultdict(list)
+    for index,unit in enumerate(units):
+        cast = unit['cast']
+        if cast['kind']=='dialogue' and cast.get('evidence'):
+            located[locator(cast['evidence'])].append((index,unit))
+    for follow in qualified:
+        relation = follow['spoken_interruption']
+        lead = fragments[relation['from']]
+        replies = [fragments[identifier] for identifier in relation['replies']]
+        cited = [lead,*replies,follow]
+        matches = [located.get(locator(fragment['parts']),[]) for fragment in cited]
+        if any(len(match)!=1 for match in matches):
+            continue
+        ordered = [match[0] for match in matches]
+        if any(before[0]>=after[0] for before,after in pairwise(ordered)):
+            continue
+        if any(unit['cast']['speaker']!=quote['speaker'] or unit['cast'].get('source_turns')!=[quote['turn']]
+               for (_,unit),quote in zip(ordered,cited,strict=True)):
+            continue
+        (start,first),*inside,(stop,second) = ordered
+        if independently_directed(first) or independently_directed(second):
+            continue
+        parts = interrupted_text(first,second,revision,verified_pickup=True,
+                                 resumed=bool(lead.get('spoken_interruption')))
+        if not parts or not (source:=exchange_source(units[start:stop+1],block_order)):
+            continue
+        inserted = {index for index,_ in inside}
+        turns = {reply['turn'] for reply in replies}
+        if any(unit['cast']['speaker']!=full_cast.NARRATOR
+               or not set(unit['cast'].get('reported_turns',()))<=turns
+               for index,unit in enumerate(units[start+1:stop],start+1) if index not in inserted):
+            continue
+        witnesses = [{'utterance':unit['id'],'turn':reply['turn'],'speaker':reply['speaker']}
+                     for (_,unit),reply in zip(inside,replies,strict=True)]
+        yield first,second,{'turn':lead['turn'],'actor_turns':[lead['turn'],follow['turn']],
+                            'parts':parts,'source':source,
+                            'interjections':[{**witnesses[0],'replies':witnesses,
+                                'inserted_utterances':[unit['id'] for unit in units[start+1:stop]]}]}
 
 
 def cross_speaker_links(plan, revision=REVISION):
@@ -112,9 +181,7 @@ def cross_speaker_links(plan, revision=REVISION):
         if len({lead,interruption,follow})!=3:
             continue
         window = units[start:stop+1]
-        if (len({unit.get('chapter_id') or unit['chapter'] for unit in window})!=1
-                or len({unit['language'] for unit in window})!=1
-                or any(unit.get('cast',{}).get('shared_dialogue') for unit in window)):
+        if not (source:=exchange_source(window,block_order)):
             continue
         tags = [*((unit,{lead,interruption}) for unit in units[start+1:middle]),
                 *((unit,{interruption,follow}) for unit in units[middle+1:stop])]
@@ -122,13 +189,6 @@ def cross_speaker_links(plan, revision=REVISION):
                or unit['cast']['speaker']!=full_cast.NARRATOR
                or not unit['cast'].get('reported_turns') or not set(unit['cast']['reported_turns'])<=allowed
                for unit,allowed in tags):
-            continue
-        boundaries = [unit['cast'].get('reading_parts',()) for unit in window]
-        source = [part for row in boundaries for part in row]
-        if any(not row for row in boundaries) or any(p['block'] not in block_order or p['start']>=p['end'] for p in source):
-            continue
-        if any((block_order[a['block']],a['end'])>(block_order[b['block']],b['start'])
-               or block_order[b['block']]-block_order[a['block']]>1 for a,b in pairwise(source)):
             continue
         yield first,second,{'turn':lead,'actor_turns':[lead,follow],'parts':parts,'source':source,
                             'interjections':[{'utterance':reply['id'],'turn':interruption,'speaker':b,
@@ -358,6 +418,8 @@ def source_turns(plan, revision=REVISION):
         yield first,second,{'turn':turn,'reporter':tag['id'],'source':source,'parts':[left,right]}
     if revision>=9:
         yield from cross_speaker_links(plan,revision)
+    if revision>=13 and plan.get('full_cast'):
+        yield from parenthetical_links(plan,revision)
 
 
 def cross_speaker_groups(pairs):
@@ -421,8 +483,8 @@ def bind(store, job):
                 raise
             continue
         # Revision 6 shared the earlier acoustic recipe on lowercase continuations.
-        # Revision 12 changes how source spans are selected. The saved
-        # waveform and cut-verification contract is the same as revision 11.
+        # Revisions 12 and 13 change source eligibility. The waveform and
+        # cut-verification contract is the same as revision 11.
         contract = min(revision,11)
         if revision==6 and all(part[:1].islower() for part in turn['parts'][1:]):
             contract = 5

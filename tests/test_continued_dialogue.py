@@ -701,3 +701,74 @@ def test_early_token_timestamp_can_truncate_a_real_pause(tmp_path,monkeypatch,co
     else:
         assert cut['split'] is None
         assert cut['reason']==('unconfirmed_fragment_words' if condition=='wrong_slice' else 'no_quiet_cut')
+
+
+@pytest.mark.parametrize('opening,closing,first_bracket,format',[
+    ('"','"','(','txt'),('‘','’','[','txt'),('«','»','(','txt'),('“','”','(','pdf'),
+])
+def test_parenthetical_replies_remain_independent_during_one_resumed_thought(
+        tmp_path,monkeypatch,opening,closing,first_bracket,format):
+    from audiobook import full_cast, quote_timing
+
+    def quote(text):
+        return opening+text+closing
+
+    text = ('At last Mira recovered her voice, and she went on again:--\n\n'
+            f'{quote("I can show you what we found--")} {first_bracket}{quote("I know,")} said Ada)--'
+            f'{quote("and where we hid it--")} (Ada began to say {quote("I once found--")} '
+            f'but checked herself hastily, and said {quote("Please go on")}) '
+            f'{quote("--so we can fetch it tomorrow!")}')
+    path = tmp_path/f'parenthetical.{format}'
+    if format=='pdf':
+        from reportlab.pdfgen import canvas
+
+        pdf = canvas.Canvas(str(path))
+        pdf.setFont('Times-Roman',10)
+        lines = text.replace(' said Ada)',' said\nAda)').replace(' (Ada began','\n(Ada began').splitlines()
+        for line_number,line in enumerate(lines):
+            if line:
+                pdf.drawString(45,738-line_number*14,line)
+        pdf.save()
+    else:
+        path.write_text(text,encoding='utf-8')
+    document = inspect(path)
+    old = plan(document,{'full_cast':{}},rule_revision='faithful-167')
+    reading = plan(document,{'full_cast':{}})
+    assert words(' '.join(unit['text'] for unit in reading['utterances']))==words(text)
+    assert [row['parts'] for row in reading['full_cast']['quotation_fragments']]==[
+        row['parts'] for row in old['full_cast']['quotation_fragments']]
+    assert not list(continued_dialogue.source_turns(reading,12))
+    units = reading['utterances']
+    actor = [unit for unit in units if unit['cast']['label']=='Mira']
+    replies = [unit for unit in units if unit['cast']['label']=='Ada']
+    assert len(actor)==len(replies)==3
+    voice = {'reference_sha256':'a'*64,'transcript':'That one is in the garden.'}
+    monkeypatch.setattr(full_cast,'effective_voice',lambda *_:voice)
+    monkeypatch.setattr(quote_timing,'alignment_models',lambda *_:{'fluid':{}})
+    job = {'plan':reading,'backend':{},'continued_dialogue_contract':continued_dialogue.REVISION}
+    original = {unit['id']:jobs.clip_key(unit,job) for unit in units}
+    continued_dialogue.bind(None,job)
+    choices = [continued_dialogue.selection(job,unit) for unit in actor]
+    assert [choice['side'] for choice in choices]==[0,1,2]
+    assert len({choice['binding'] for choice in choices})==1
+    assert choices[0]['parts']==['I can show you what we found—','and where we hid it—','so we can fetch it tomorrow!']
+    assert [[reply['utterance'] for reply in edge['replies']] for edge in choices[0]['interjections']]==[
+        [replies[0]['id']],[unit['id'] for unit in replies[1:]]]
+    assert all(jobs.clip_key(unit,job)==original[unit['id']] for unit in units if unit not in actor)
+
+
+@pytest.mark.parametrize('edit',[
+    ('her voice, and she','her voice, and he'),
+    ('--because we must go','--Tomorrow we go'),
+    ('checked herself','Ada checked Mira'),
+    ('(Ada began','(Mira began'),
+])
+def test_parenthetical_edges_require_a_compatible_report_and_real_independent_reply(tmp_path,edit):
+    text = ('Mira recovered her voice, and she continued: “I’ll explain it--” '
+            '(Ada began to say “I once heard--” but checked herself, and said “All right”) '
+            '“--because we must go.”')
+    path = tmp_path/'interruption.txt'
+    path.write_text(text,encoding='utf-8')
+    assert len(list(continued_dialogue.source_turns(plan(inspect(path),{'full_cast':{}}))))==1
+    path.write_text(text.replace(*edit),encoding='utf-8')
+    assert not list(continued_dialogue.source_turns(plan(inspect(path),{'full_cast':{}})))

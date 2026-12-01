@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev135
+# hamr 0.4.9.dev136
+
+- Full Cast recognizes a continuing sentence with independently attributed replies printed in parentheses. The narrator keeps the reporting words, and a speaker’s false start and correction keep their own takes. Hamr can generate the interrupted actor’s thought as one request and use it when every cut passes the existing timing and speech checks.
+
+## hamr 0.4.9.dev135
 
 - Full Cast can recover the boundary when a nested quote ends with a repeated opening mark next to the enclosing closing mark. This keeps later dialogue available for speaker attribution while preserving the printed punctuation and source offsets.
 
