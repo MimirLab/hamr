@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from .core import Error, RATE, digest, key, loadjson
+from .dialogue_interjections import DASH
 
 
 RULES = Path(__file__).with_name('cast_cadence.json')
@@ -16,6 +17,8 @@ DELAYED_ONSET = re.compile(
     r'\b(?:later|eventually|at last|after|afterwards?)\b', re.I)
 PARAGRAPH_PAUSE = RATE * 350 // 1000
 IMMEDIATE_PAUSE = RATE * 285 // 1000
+LEGACY_CUTOFF = re.compile(r'—[”\"\']?$')
+PRINTED_CUTOFF = re.compile(rf'{DASH}[”\"’\'»]?$')
 
 
 def delivery(unit):
@@ -64,7 +67,7 @@ def immediate_handoffs(job, groups):
                         'sha256':digest(witness.encode())}}
 
 
-def annotate(plan):
+def annotate(plan, *, typographic_cutoffs=False):
     registry = loadjson(RULES)
     configured = plan['policy'].get('full_cast', {})
     overrides = configured.get('cadence', {}) if isinstance(configured,dict) else {}
@@ -73,6 +76,7 @@ def annotate(plan):
     if any(type(value) is not int or not 0<=value<=5000 for value in overrides.values()):
         raise Error('cast_cadence','Pause targets must be integer milliseconds between zero and 5000.')
     targets = {**registry['targets_ms'],**overrides}
+    cutoff = PRINTED_CUTOFF if typographic_cutoffs else LEGACY_CUTOFF
     units = plan['utterances']
     expressive = plan['policy'].get('performance')!='off'
     pause_blocks = {row['block'] for row in plan['decisions'] if row['action']=='pause'}
@@ -100,7 +104,7 @@ def annotate(plan):
             kind = 'speaker_label'
         elif before=='dialogue' and re.search(r'(?:…|\.{3})[”\"\']?$',left['text']):
             kind = 'hesitation'
-        elif before=='dialogue' and after=='dialogue' and re.search(r'—[”\"\']?$',left['text']):
+        elif before=='dialogue' and after=='dialogue' and cutoff.search(left['text']):
             kind = 'interruption'
         elif parenthetical:
             kind = 'directed_reporting_clause' if left_delivery or right_delivery else 'reporting_clause'

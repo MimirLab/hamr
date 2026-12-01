@@ -4,7 +4,7 @@ from .abbreviations import EMAIL_LOCAL
 from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=169
+RULE_NUMBER=170
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -31,6 +31,7 @@ CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
 NARRATED_THOUGHT_RULES=rules_since(166)
+TYPOGRAPHIC_CUTOFF_RULES=rules_since(170)
 CORROBORATED_CHARACTER_RULES=rules_since(112)
 SPARSE_REGISTER_SCREEN_RULES=rules_since(134)
 VIEWPOINT_HEADING_RULES=rules_since(117)
@@ -783,7 +784,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         from .full_cast import annotate_performance
         from .cadence import annotate as annotate_cadence
         annotate_performance(result,doc,owned_focus=rule_revision in CAST_FOCUS_RULES)
-        annotate_cadence(result)
+        annotate_cadence(result,typographic_cutoffs=rule_revision in TYPOGRAPHIC_CUTOFF_RULES)
         if rule_revision in SHARED_SPEECH_RULES:
             from .shared_dialogue import expand
             from .cast_mix import GROUP

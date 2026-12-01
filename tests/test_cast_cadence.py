@@ -91,6 +91,38 @@ def test_end_punctuation_distinguishes_hesitation_and_interruption():
     assert first['cadence']['target_samples']>RATE//2
 
 
+@pytest.mark.parametrize(('opening','closing','mark','kind'),[
+    ('“','”','--','interruption'),
+    ('“','”','–','interruption'),
+    ('“','”','—','interruption'),
+    ('‘','’','--','interruption'),
+    ('«','»','–','interruption'),
+    ('"','"','-','dialogue_exchange'),
+    ('“','”','…','hesitation'),
+    ('“','”','.','dialogue_exchange'),
+])
+def test_a_printed_cutoff_has_the_same_pause_across_supported_dash_styles(opening,closing,mark,kind):
+    left = f'{opening}We were about to{mark}{closing}'
+    right = f'{opening}Wait.{closing}'
+    source = left+' '+right
+    spans = [{'block':'exchange','start':begin,'end':end,'speaker':speaker,'reason':'Explicit actor',
+              'expected_source_sha256':digest(source[begin:end].encode())}
+             for begin,end,speaker in ((0,len(left),'ada'),(len(left)+1,len(source),'ben'))]
+    roles = {'ada':'cast:james-burke','ben':'cast:cave-johnson'}
+    settings = {'full_cast':{'roles':roles,'spans':spans}}
+    document = Document('Dialogue','text','snapshot',[Block('exchange',source,{})])
+    old = plan(document,settings,rule_revision='faithful-169')
+    current = plan(document,settings)
+    prior,new = old['utterances'][0],current['utterances'][0]
+    assert new['cadence']['kind']==kind
+    assert new['cadence']['target_samples']==RATE*{'interruption':60,'dialogue_exchange':320,'hesitation':650}[kind]//1000
+    assert prior['cadence']['kind']==('dialogue_exchange' if mark in ('--','–') else kind)
+    assert [{key:value for key,value in u.items() if key!='cadence'} for u in old['utterances']]==[
+        {key:value for key,value in u.items() if key!='cadence'} for u in current['utterances']]
+    assert old['full_cast']==current['full_cast']
+    assert [u['text'] for u in current['utterances']]==[left,right]
+
+
 def test_delivery_change_has_its_own_timing_without_delaying_plain_exchange():
     from audiobook.cadence import annotate
 
