@@ -526,7 +526,9 @@ def bind(store, job):
     if not possible:
         job.pop('continued_dialogue',None)
         return
-    recipe = job.get('continued_dialogue',{}).get('observers') or quote_timing.alignment_models(store)
+    previous = job.get('continued_dialogue', {})
+    recipe = previous.get('observers') or quote_timing.alignment_models(store)
+    previous_units = previous.get('units', {})
     if not recipe or 'fluid' not in recipe:
         return
     units = {}
@@ -568,6 +570,11 @@ def bind(store, job):
         if revision>=14 and interruption_ellipsis(turn):
             contract = 14
         binding = key([contract,turn,reference,job['backend'],recipe])
+        if (revision>=15 and any(unit.get('seed',42)!=42 for unit in members)
+                and any(previous_units.get(unit['id'],{}).get('binding')!=binding for unit in members)):
+            # A scoped retake may replace one piece of an established group.
+            # A new group cannot start halfway through a saved performance.
+            continue
         for index,unit in enumerate(members):
             units[unit['id']] = {**turn,'binding':binding,'side':index,'revision':contract}
     job['continued_dialogue'] = {'observers':recipe,'units':units}

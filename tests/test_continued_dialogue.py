@@ -38,6 +38,24 @@ def test_direct_address_keeps_the_actors_complete_following_request(tmp_path,mon
     assert a['reporter']==report['id']
     assert not continued_dialogue.selection(job,report) and jobs.clip_key(report,job)==before
 
+    # A scoped retake of a saved group keeps the accepted partner address.
+    first['seed'] = 43
+    continued_dialogue.bind(None,job)
+    assert not continued_dialogue.selection(job,first)
+    assert continued_dialogue.selection(job,second)==b
+
+    # A rules upgrade of separate takes must not start the group halfway in.
+    old_job = {'plan':reading,'backend':{},'continued_dialogue_contract':15}
+    continued_dialogue.bind(None,old_job)
+    assert not continued_dialogue.selection(old_job,first)
+    assert not continued_dialogue.selection(old_job,second)
+
+    # A prior candidate under another reference is a different performance.
+    changed = {**voice, 'reference_sha256':'b'*64}
+    monkeypatch.setattr(full_cast,'effective_voice',lambda *_:changed)
+    continued_dialogue.bind(None,job)
+    assert not continued_dialogue.selection(job,second)
+
 
 @pytest.mark.parametrize('text', [
     '“Dear me,” said Walter, “I should have thought of that.”',
