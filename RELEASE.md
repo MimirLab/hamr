@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev138
+# hamr 0.4.9.dev139
+
+- Full Cast can keep a thought together when the author explicitly names the person who interrupts and the surrounding dialogue confirms who resumes. Breeze performs the continuing thought as one take. If the original dash yields no verified cut, Hamr can try a pause cue with the same words, then restore the interruption and reporting tag in their original positions.
+
+## hamr 0.4.9.dev138
 
 - Full Cast recognizes complete reporting clauses such as “screamed the Gryphon.” The named character reads the quotation and the narrator reads the printed report. Hamr evaluates a reply in a preceding paragraph on its own evidence.
 - The offline checker can match “Griffon” and “Gryphon” at the same spoken word. It keeps the original spelling and retains a dispute when the book identifies them as separate roles.

@@ -17,7 +17,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 13
+REVISION = 14
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -44,18 +44,28 @@ def independently_directed(unit, *, require_complete=True):
             or unit['cast'].get('delivery') or unit['cast'].get('shared_dialogue'))
 
 
-def direct_spoken_turn(unit, turns, quotes):
+def bound_spoken_quote(unit, turns, quotes):
     cast = unit['cast']
     identifiers = cast.get('source_turns',())
-    if len(identifiers)!=1 or not (turn:=turns.get(identifiers[0])) or len(turn['fragments'])!=1:
-        return None
-    quote = quotes.get(turn['fragments'][0],{})
-    if (quote.get('basis') not in ('explicit_reporting_clause','direct_attribution')
-            or quote.get('speaker')!=cast['speaker'] or turn['speaker']!=cast['speaker']
-            or any(quote.get(field) for field in ('continued','mixed_delimiters','shared_dialogue','spoken_form'))):
+    if len(identifiers)!=1 or not (turn:=turns.get(identifiers[0])) or turn['speaker']!=cast['speaker']:
         return None
     parts = [{field:part[field] for field in ('block','start','end')} for part in cast.get('evidence',())]
-    return turn if parts and parts==quote.get('parts') else None
+    if not parts:
+        return None
+    for identifier in turn['fragments']:
+        quote = quotes.get(identifier,{})
+        if (parts==quote.get('parts') and quote.get('speaker')==cast['speaker']
+                and not any(quote.get(field) for field in ('continued','mixed_delimiters','shared_dialogue','spoken_form'))):
+            return turn,quote
+    return None
+
+
+def direct_spoken_turn(unit, turns, quotes):
+    if (bound:=bound_spoken_quote(unit,turns,quotes)) and len(bound[0]['fragments'])==1:
+        turn,quote = bound
+        if quote.get('basis') in ('explicit_reporting_clause','direct_attribution'):
+            return turn
+    return None
 
 
 def complete_quote_text(text, *, nested=False):
@@ -161,6 +171,48 @@ def parenthetical_links(plan, revision):
                                 'inserted_utterances':[unit['id'] for unit in units[start+1:stop]]}]}
 
 
+def explicit_interruption(speech, index, units, turns, quotes):
+    """Verify a resumed A–B–A thought with a reported A and a named interruption by B."""
+    if not 0<index<len(speech)-3:
+        return None
+    _,prior = speech[index-1]
+    _,first = speech[index]
+    middle,reply = speech[index+1]
+    stop,second = speech[index+2]
+    _,following = speech[index+3]
+    spans = [bound_spoken_quote(unit,turns,quotes) for unit in (prior,first,reply,second,following)]
+    if not all(spans):
+        return None
+    (named,anchor),(lead,start),(interrupting,inside),(pickup,end),(later,confirmation) = spans
+    if (len({turn['scene'] for turn,_ in spans})!=1 or named!=lead
+            or lead['speaker']!=pickup['speaker'] or interrupting['speaker']!=later['speaker']
+            or len({lead['id'],interrupting['id'],pickup['id'],later['id']})!=4
+            or any(quote.get('basis')!='explicit_reporting_clause' for quote in (anchor,inside,confirmation))
+            or any(quote.get('basis')!='contextual_speaker' for quote in (start,end))):
+        return None
+    beginning = next((row for row in start.get('candidates',()) if row['speaker']==lead['speaker']),{})
+    if not any(item['kind']=='continued_after_report' and item['turn']==anchor['id']
+               for item in beginning.get('evidence',())):
+        return None
+    returning = next((row for row in end.get('candidates',()) if row['speaker']==pickup['speaker']),{})
+    anchored = {(item['turn'],item['side']) for item in returning.get('evidence',())
+                if item['kind']=='alternating_turn'
+                and set(item['distinct_roles'])=={lead['speaker'],interrupting['speaker']}}
+    if not {(inside['id'],'before'),(confirmation['id'],'after')}<=anchored or stop!=middle+2:
+        return None
+    tag = units[middle+1]
+    mention = inside.get('mention')
+    if (tag['cast'].get('reported_turns')!=[interrupting['id']] or not mention
+            or not any(part['block']==mention['block'] and part['start']<=mention['start']<mention['end']<=part['end']
+                       for part in tag['cast']['evidence'])):
+        return None
+    actor = words(inside.get('surface_label',''))
+    report = words(tag['text'])
+    if not actor or report not in (['interrupted',*actor],[*actor,'interrupted']):
+        return None
+    return lead,interrupting,pickup
+
+
 def cross_speaker_links(plan, revision=REVISION):
     """Connect an explicitly broken thought while keeping the interjecting turn independent."""
     cast = plan.get('full_cast',{})
@@ -169,14 +221,16 @@ def cross_speaker_links(plan, revision=REVISION):
     block_order = {row['block']:index for index,row in enumerate(plan.get('decisions',()))}
     units = plan['utterances']
     speech = [(index,unit) for index,unit in enumerate(units) if unit.get('cast',{}).get('kind')=='dialogue']
-    for (start,first),(middle,reply),(stop,second) in zip(speech,speech[1:],speech[2:]):
+    for index,((start,first),(middle,reply),(stop,second)) in enumerate(zip(speech,speech[1:],speech[2:])):
         a,b,c = (unit['cast']['speaker'] for unit in (first,reply,second))
         if a!=c or a==b or independently_directed(first) or independently_directed(second):
             continue
         if not (parts:=interrupted_text(first,second,revision)):
             continue
         verified = [direct_spoken_turn(unit,turns,quotes) for unit in (first,reply,second)]
-        if not all(verified) or len({turn['scene'] for turn in verified})!=1:
+        if not all(verified):
+            verified = revision>=14 and explicit_interruption(speech,index,units,turns,quotes)
+        if not verified or len({turn['scene'] for turn in verified})!=1:
             continue
         lead,interruption,follow = (turn['id'] for turn in verified)
         if len({lead,interruption,follow})!=3:
@@ -484,13 +538,14 @@ def bind(store, job):
                 raise
             continue
         # Revision 6 shared the earlier acoustic recipe on lowercase continuations.
-        # Revisions 12 and 13 change source eligibility. The waveform and
-        # cut-verification contract is the same as revision 11.
+        # Revisions 12 and 13 only change source eligibility.
         contract = min(revision,11)
         if revision==6 and all(part[:1].islower() for part in turn['parts'][1:]):
             contract = 5
         if 9<=revision<=10:
             contract = 9 if 'interjections' in turn else 8
+        if revision>=14 and interruption_ellipsis(turn):
+            contract = 14
         binding = key([contract,turn,reference,job['backend'],recipe])
         for index,unit in enumerate(members):
             units[unit['id']] = {**turn,'binding':binding,'side':index,'revision':contract}
@@ -672,7 +727,8 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
             if interval:
                 token_edges.append(len(splits))
         if not interval or quiet and quiet[-1][1]>interval[0]:
-            return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256']}
+            return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256'],
+                    'failed_boundary':len(splits)}
         quiet.append(interval)
         splits.append(sum(interval)//2)
     checks = {**recipe,'models':recipe['models'][:1]}
@@ -711,10 +767,23 @@ def cut_geometry(cut, samples, part_count):
     return [0,*splits,samples],quiet
 
 
-def render_seed(path, option, recipe, seed, synthesize):
+def interruption_ellipsis(turn, boundary=0):
+    """Try a pause cue at one source interruption while preserving all other punctuation."""
+    if not turn.get('interjections'):
+        return None
+    *leading,last = turn['parts']
+    if type(boundary) is not int or not 0<=boundary<len(leading) or any(not part.endswith('—') for part in leading):
+        return None
+    leading[boundary] = leading[boundary][:-1].rstrip()+'…'
+    return ' '.join([*leading,last])
+
+
+def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
     quote_timing.owned_checkpoint(path)
     identity = {'binding':option['binding'],'parts':option['parts']}
-    text = ' '.join(option['parts'])
+    if synthesis_text is not None:
+        identity['synthesis_text'] = synthesis_text
+    text = identity.get('synthesis_text',' '.join(option['parts']))
     try:
         (data,receipt),_ = quote_timing.checkpoint_take(
             path,text,{'seed':seed},synthesize,'after_continued_dialogue_synthesis',identity=identity)
@@ -756,13 +825,27 @@ def render(store, job, option, synthesize):
     quote_timing.owned_checkpoint(root)
     group = root/option['binding']
     revision = option.get('revision',1)
+    used_ellipsis = False
     if revision>=2:
         quote_timing.owned_checkpoint(group)
         data,receipt,cut = render_seed(group/'42',option,recipe,42,synthesize)
         reason = cut.get('reason')
-        if (reason in ('no_quiet_cut','unconfirmed_token_alignment')
+        boundary = cut.get('failed_boundary',0)
+        if (revision>=14 and receipt and cut['split'] is None
+                or reason in ('no_quiet_cut','unconfirmed_token_alignment')
                 or revision>=3 and reason=='unconfirmed_fragment_words'):
-            data,receipt,cut = render_seed(group/'43',option,recipe,43,synthesize)
+            follow = render_seed(group/'43',option,recipe,43,synthesize)
+            if revision<14 or follow[1] is not None or receipt is None:
+                data,receipt,cut = follow
+                boundary = cut.get('failed_boundary',boundary)
+        if (revision>=14 and receipt and cut['split'] is None
+                and (alternate:=interruption_ellipsis(option,boundary))):
+            data,receipt,cut = render_seed(group/'ellipsis-42',option,recipe,42,synthesize,
+                                          synthesis_text=alternate)
+            if receipt and cut['split'] is None:
+                data,receipt,cut = render_seed(group/'ellipsis-43',option,recipe,43,synthesize,
+                                              synthesis_text=alternate)
+            used_ellipsis = True
     else:
         data,receipt,cut = render_seed(group,option,recipe,42,synthesize)
     if not (cut['split'] is not None and (geometry:=cut_geometry(cut,receipt['samples'],len(option['parts'])))):
@@ -781,6 +864,8 @@ def render(store, job, option, synthesize):
         origin['reporting_utterances'] = reporters
     if 'interjections' in option:
         origin.update(actor_turns=option['actor_turns'],interjections=option['interjections'])
+    if used_ellipsis:
+        origin['synthesis_variant'] = 'interruption_ellipsis'
     if cut.get('placement')=='verified_alternative':
         origin['cut_placement'] = cut['placement']
     if valleys:=cut.get('low_level_cuts'):

@@ -548,6 +548,79 @@ def test_checked_word_alignment_can_retry_with_another_joint_seed(tmp_path,monke
     assert tried==[42,43]
 
 
+@pytest.mark.parametrize('revision, outcome', [
+    (11,'original_fails'), (14,'original_passes'), (14,'alternate_passes'), (14,'alternate_fails'),
+    (14,'alternate_second_passes'),
+])
+def test_interruption_ellipsis_keeps_source_words_and_checks_all_slices(tmp_path,monkeypatch,revision,outcome):
+    from audiobook import quote_timing
+
+    store = Store(tmp_path/'state')
+    job = {'id':'2'*16,'continued_dialogue':{'observers':{}}}
+    store.path(job).mkdir()
+    parts = ['I can show you where—','and when they left—','so you can find them.']
+    option = {'binding':'c'*64,'parts':parts,'turn':'lead','side':0,'revision':revision,
+              'actor_turns':['lead','middle','end'],'interjections':[{'turn':'a'},{'turn':'b'}]}
+    original = ' '.join(parts)
+    alternate = ('I can show you where— and when they left… so you can find them.'
+                 if outcome=='alternate_second_passes' else
+                 'I can show you where… and when they left— so you can find them.')
+    signal = (np.sin(np.arange(RATE)*.16)*4000).astype('<i2').tobytes()
+    pause = bytes(RATE//10*2)
+    pcm,receipt = validate_pcm((signal+pause)*2+signal)
+    first = RATE+RATE//20
+    second = first+RATE+RATE//10
+    recorded = []
+    checked = []
+    monkeypatch.setattr(quote_timing,'verified_models',lambda recipe:True)
+
+    def synthesize(text,options):
+        recorded.append((text,options['seed']))
+        return pcm,receipt
+
+    def align(path,record,expected,recipe,**quality):
+        assert expected==parts and quality=={'retry_positions':True,'quiet_valley':True,'token_edge':True}
+        checked.append(path.name)
+        approved = {'original_passes':'42','alternate_passes':'ellipsis-42',
+                    'alternate_second_passes':'ellipsis-43'}.get(outcome)
+        if path.name==approved:
+            return {'sha256':record['sha256'],'split':[first,second],
+                    'quiet':[[first-400,first+400],[second-400,second+400]]}
+        if outcome=='alternate_second_passes' and path.name=='43':
+            return {'sha256':record['sha256'],'split':None,'reason':'no_quiet_cut','failed_boundary':1}
+        return {'sha256':record['sha256'],'split':None,'reason':'unconfirmed_fragment_words'}
+
+    monkeypatch.setattr(continued_dialogue,'sound_parts',align)
+    if outcome=='alternate_second_passes':
+        def interrupt(point):
+            if point=='after_continued_dialogue_cut' and checked[-1]=='ellipsis-43':
+                raise InterruptedError
+
+        monkeypatch.setattr(continued_dialogue,'fault',interrupt)
+        with pytest.raises(InterruptedError):
+            continued_dialogue.render(store,job,option,synthesize)
+        monkeypatch.setattr(continued_dialogue,'fault',lambda _:None)
+    result = [continued_dialogue.render(store,job,{**option,'side':i},synthesize) for i in range(3)]
+    expected = [(original,42)]
+    if outcome!='original_passes':
+        expected.append((original,43))
+    if outcome.startswith('alternate'):
+        expected.append((alternate,42))
+        if outcome!='alternate_passes':
+            expected.append((alternate,43))
+    assert recorded==expected and len(recorded)==len(checked)
+    if outcome.endswith('passes'):
+        assert b''.join(audio for audio,_ in result)==pcm
+        for _,record in result:
+            origin = record['continued_dialogue']
+            assert origin['interjections']==option['interjections']
+            assert origin.get('synthesis_variant')==(
+                'interruption_ellipsis' if outcome.startswith('alternate') else None)
+    else:
+        assert result==[None]*3
+    assert words(original)==words(alternate) and option['parts']==parts
+
+
 @pytest.mark.parametrize('failure',[None,'middle','whole'])
 def test_alternate_cuts_require_one_verified_chain_on_the_same_audio(tmp_path,monkeypatch,failure):
     from audiobook import quote_timing
@@ -751,6 +824,7 @@ def test_parenthetical_replies_remain_independent_during_one_resumed_thought(
     choices = [continued_dialogue.selection(job,unit) for unit in actor]
     assert [choice['side'] for choice in choices]==[0,1,2]
     assert len({choice['binding'] for choice in choices})==1
+    assert {choice['revision'] for choice in choices}=={14}
     assert choices[0]['parts']==['I can show you what we found—','and where we hid it—','so we can fetch it tomorrow!']
     assert [[reply['utterance'] for reply in edge['replies']] for edge in choices[0]['interjections']]==[
         [replies[0]['id']],[unit['id'] for unit in replies[1:]]]
@@ -772,3 +846,34 @@ def test_parenthetical_edges_require_a_compatible_report_and_real_independent_re
     assert len(list(continued_dialogue.source_turns(plan(inspect(path),{'full_cast':{}}))))==1
     path.write_text(text.replace(*edit),encoding='utf-8')
     assert not list(continued_dialogue.source_turns(plan(inspect(path),{'full_cast':{}})))
+
+
+@pytest.mark.parametrize('edit',[
+    None,
+    ('interrupted Ada','replied Ada'),
+    ('"--turn it twice--"','"You should go back."'),
+    ('cried Ada.','cried Leon.'),
+])
+def test_unattributed_pickup_needs_a_printed_interruption_and_both_speaker_anchors(tmp_path,edit):
+    text = ('"Two marks!" cried Elias. "Look for the lamp, and when you get there--"\n\n'
+            '"I have to find it first," interrupted Ada.\n\n'
+            '"--turn it twice--"\n\n'
+            '"I will fetch the ladder!" cried Ada.')
+    if edit:
+        text = text.replace(*edit)
+    path = tmp_path/'interrupting-reply.txt'
+    path.write_text(text,encoding='utf-8')
+    reading = plan(inspect(path),{'full_cast':{}})
+    assert not list(continued_dialogue.cross_speaker_links(reading,13))
+    links = list(continued_dialogue.cross_speaker_links(reading,14))
+    if edit:
+        assert not links
+        return
+    (first,second,edge), = links
+    assert first['cast']['label']==second['cast']['label']=='Elias'
+    assert [first['text'],second['text']]==[
+        '"Look for the lamp, and when you get there--"','"--turn it twice--"']
+    inserted = edge['interjections'][0]['inserted_utterances']
+    assert [unit['text'] for unit in reading['utterances'] if unit['id'] in inserted]==[
+        '"I have to find it first,"','interrupted Ada.']
+    assert words(continued_dialogue.interruption_ellipsis(edge))==words(' '.join(edge['parts']))
