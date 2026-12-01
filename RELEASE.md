@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev141
+# hamr 0.4.9.dev142
+
+- Full Cast preserves the named speaker on both sides of a reporting clause with an attached action or speaking direction. In “said Richard in a whisper,” the narrator reads the printed tag and Richard whispers both parts of his speech. The rule also handles a verified native PDF line wrap through the tag.
+
+## hamr 0.4.9.dev141
 
 - Full Cast recognizes complete reporting tags such as “replied the smooth Mr. Davies” and can link earlier descriptions to the same actor when the scene identifies them. Qualifiers such as “the younger Mr. Bell” still distinguish characters.
 - A verified PDF line wrap inside a reporting tag keeps the surrounding speech with its actor. Breeze can perform both halves of the thought together, with the narrator’s complete tag restored between the checked audio slices.

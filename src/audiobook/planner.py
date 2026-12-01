@@ -4,7 +4,7 @@ from .abbreviations import EMAIL_LOCAL
 from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=171
+RULE_NUMBER=172
 RULES=f'faithful-{RULE_NUMBER}'
 
 
@@ -295,7 +295,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if casting and continuous and anchor=='paragraph':
         excluded = heading_ids|overrides.keys()
         for turn in casting.discovery['dialogue_turns']:
-            if turn.get('wrapped_titled_report'):
+            if turn.get('wrapped_titled_report') or turn.get('wrapped_reporting_attachment'):
                 lines = turn['native_continuation_blocks']
                 if excluded.isdisjoint(lines):
                     paragraph_links.update(zip(lines,lines[1:]))

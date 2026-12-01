@@ -1527,6 +1527,69 @@ def test_titled_report_keeps_the_complete_name_and_both_parts_of_the_turn(space)
     assert line[mention['start']:mention['end']]==f'Mr.{space}Bell'
 
 
+@pytest.mark.parametrize('tag,delivery',[
+    ('said Richard in a whisper,','whisper'), ('said Richard softly,','murmured'),
+    ('Richard said in a whisper,','whisper'), ('said Richard, poking the fire,',None),
+    ('said Richard, shaking his head pleasantly,',None),
+])
+def test_complete_modified_report_keeps_both_quotes_with_the_actor(tag,delivery):
+    from audiobook.pronunciation import words
+
+    text = f'“My dear Miss Summerson,” {tag} “I have ten pounds.”'
+    doc = Document('The coins','text','edition',[Block('body',text,{})])
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-171')
+    candidate = plan(doc,{'full_cast':True})
+    first,report,second = candidate['utterances']
+    assert [unit['cast']['label'] for unit in (first,report,second)]==['Richard','Narrator','Richard']
+    assert report['text']==tag and report['cast']['kind']=='reporting_clause'
+    assert first['cast']['source_turns']==second['cast']['source_turns']==report['cast']['reported_turns']
+    assert [unit['cast'].get('delivery') for unit in (first,report,second)]==[delivery,None,delivery]
+    assert [unit.get('performance_candidate',{}).get('recipe')
+            for unit in (first,report,second)]==[delivery,None,delivery]
+    for row in candidate['full_cast']['quotation_fragments']:
+        assert row['basis']=='explicit_reporting_clause'
+    assert [row['parts'] for row in candidate['full_cast']['quotation_fragments']]==[
+        row['parts'] for row in old['full_cast']['quotation_fragments']]
+    assert words(' '.join(unit['text'] for unit in candidate['utterances']))==words(text)
+
+
+@pytest.mark.parametrize('body',[
+    '“Listen,” said Ada, nodding, “I will not,” said Ben.',
+    '“Listen,” said Ada, as Ben nodded, “I will not.”',
+    '“Listen,” said Ada, nodding. “I will not.”',
+    '“Listen,” said Ada, stirring the coals, “The Marble Palace” was the next title.',
+])
+def test_modified_report_respects_new_speakers_and_non_dialogue(body):
+    doc = Document('Two listeners','text','edition',[Block('body',body,{})])
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-171')['full_cast']
+    candidate = plan(doc,{'full_cast':True})['full_cast']
+    assert candidate['quotation_fragments']==old['quotation_fragments']
+
+
+@pytest.mark.parametrize('indent',[40,75])
+def test_modified_report_retains_whisper_across_verified_native_pdf_lines(tmp_path,indent):
+    from reportlab.pdfgen.canvas import Canvas
+
+    path = tmp_path/'The coins.pdf'
+    pdf = Canvas(str(path),pagesize=(650,780))
+    pdf.setFont('Helvetica',14)
+    pdf.drawString(40,725,'“My dear Miss Summerson,” said Richard in a')
+    pdf.drawString(indent,707,'whisper, “I have ten pounds.”')
+    pdf.save()
+    doc = inspect_source(path)
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-171')
+    candidate = plan(doc,{'full_cast':True})
+    if indent!=40:
+        assert candidate['utterances']==old['utterances']
+        return
+    first,report,second = candidate['utterances']
+    assert [u['cast']['label'] for u in (first,report,second)]==['Richard','Narrator','Richard']
+    assert [u['cast'].get('delivery') for u in (first,report,second)]==['whisper',None,'whisper']
+    assert report['text']=='said Richard in a whisper,'
+    assert len(report['cast']['reading_parts'])==2
+    assert first['cast']['source_turns']==second['cast']['source_turns']==report['cast']['reported_turns']
+
+
 def test_titled_report_preserves_distinguishing_qualifiers_and_different_addressee():
     lines = ['“Listen to me,” said the younger Mr. Bell.',
              '“Allow me to finish,” answered the elder Mr. Bell.',

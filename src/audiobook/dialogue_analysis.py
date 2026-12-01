@@ -376,6 +376,54 @@ def interrupted_beginnings(text, outer, found, actor_pattern):
             yield {**report,'quote':quote}
 
 
+def attached_report_continuations(text, quotes, observed, recipes, bridge_blocks, native_wraps):
+    """Let a complete modified report own both sides of a comma-continued turn."""
+    from .dialogue_actions import report_gesture
+    from .dialogue_identity import person_name
+
+    reports = {row['quote']:row for row in observed}
+    for first,second in pairwise(quote for quote in quotes if quote.depth==0):
+        lead = reports.get(first)
+        if (not lead or lead['basis']!='explicit_reporting_clause'
+                or any(lead.get(flag) for flag in ('voice_source','kinship_report','standalone_report'))
+                or not person_name(' '.join(lead['actor'].split()))
+                or first.mixed_delimiters or second.mixed_delimiters or first.continued_at or second.continued_at
+                or text[first.end-2:first.end-1]!=',' or text[first.start]!=text[second.start]
+                or text[second.end-2:second.end-1] not in ('.','!','?',',',';','…','—','–')
+                or not first.end<=lead['reporting_start']<lead['reporting_end']<=second.start
+                or second.start-first.end>160):
+            continue
+        if (previous:=reports.get(second)) and any(
+                previous[field]!=lead[field] for field in ('reporting_start','mention_start','mention_end')):
+            continue
+        start,end = lead['reporting_start'],second.start
+        while end>start and text[end-1].isspace():
+            end -= 1
+        if end<=start or text[end-1]!=',':
+            continue
+        folds = [mark.start() for mark in PARAGRAPH_SEPARATOR.finditer(text,first.end,second.start)]
+        if any(mark not in native_wraps for mark in folds):
+            continue
+        stop = lead['reporting_end']
+        tail = ' '.join(text[stop:end-1].split()).strip() if stop<end else ''
+        cue = lead['verb']
+        if not (tail and text[stop-1:stop]==',' and report_gesture(tail)):
+            if not tail and text[start:lead['mention_start']].strip()==cue:
+                tail = ' '.join(text[lead['mention_end']:end-1].split())
+            extended = f'{cue} {tail}' if tail else cue
+            if ' ' not in extended or extended not in recipes:
+                continue
+            cue = extended
+        blocks = bridge_blocks(first.start,second.end)
+        if not blocks:
+            continue
+        tag = {**lead,'verb':cue,'reporting_end':end,
+               **({'attached_report_blocks':blocks} if folds else {})}
+        reports[first] = tag
+        reports[second] = {**tag,'quote':second}
+    return sorted(reports.values(),key=lambda row:row['quote'].start)
+
+
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
@@ -1159,6 +1207,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  wrapped_pronoun_reports=identity_revision>=92,
                                  vocal_outcry_reports=identity_revision>=98,
                                  titled_epithets=identity_revision>=99,native_title_wraps=native_title_wraps)
+        if identity_revision>=100:
+            from .dialogue_context import protected_ownership
+
+            def bridge_blocks(start,end):
+                parts = source_parts(start,end)
+                indices = [source_positions[part['block']] for part in parts]
+                if (any(a+1!=b for a,b in pairwise(indices))
+                        or any(protected_ownership(document.blocks[i],part) for i,part in zip(indices,parts))):
+                    return []
+                return [part['block'] for part in parts]
+
+            direct = attached_report_continuations(text,scan.quotations,direct,recipes,bridge_blocks,native_title_wraps)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -1425,6 +1485,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             return
         mention = {'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']}
         fragment.update(surface_label=observed.get('surface_actor',observed['actor']),mention=mention)
+        if lines:=observed.get('attached_report_blocks'):
+            fragment['native_continuation_blocks'] = lines
+            fragment['wrapped_reporting_attachment'] = True
         if observed.get('kinship_report'):
             fragment['kinship_report'] = True
         for part in observed['reporting_parts']:
@@ -2087,6 +2150,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                **({'native_continuation_blocks':line_order} if line_order else {}),
                                **({'wrapped_titled_report':True}
                                   if any(fragment.get('wrapped_titled_report') for fragment in fragments) else {}),
+                               **({'wrapped_reporting_attachment':True}
+                                  if any(fragment.get('wrapped_reporting_attachment') for fragment in fragments) else {}),
                                **({'speakers':fragments[0]['speakers']} if 'speakers' in fragments[0] else {})})
     for owned in spans.values():
         for span in owned:
