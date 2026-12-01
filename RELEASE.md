@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev139
+# hamr 0.4.9.dev140
+
+- Full Cast uses the same short handoff for a printed double hyphen, en dash or em dash that cuts off dialogue. Hamr adjusts its added pause while preserving the source, the speakers and any authored wait. Updating a saved book can reuse its original audio and speech checks.
+
+## hamr 0.4.9.dev139
 
 - Full Cast can keep a thought together when the author explicitly names the person who interrupts and the surrounding dialogue confirms who resumes. Breeze performs the continuing thought as one take. If the original dash yields no verified cut, Hamr can try a pause cue with the same words, then restore the interruption and reporting tag in their original positions.
 
