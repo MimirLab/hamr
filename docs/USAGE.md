@@ -143,6 +143,8 @@ In Full Cast, the narrator also reads a clearly described action printed inside 
 
 When an actor continues a proven thought after another character interrupts, Hamr can ask Breeze to perform the actor's whole thought together. It verifies the words and checks the audio at each cut before placing the other actor and narrator back in printed order. If the dash does not yield a verified cut, Hamr can try a pause cue in the speech request while keeping the printed script intact. If the checks still cannot confirm the cuts, Hamr uses separate takes. A double hyphen, en dash or em dash at a dialogue cutoff produces the same pause target, with any authored wait still respected.
 
+A reporting tag such as “replied the smooth Mr. Davies” can interrupt a thought too. In a native PDF, a confirmed line wrap through the title or just after the tag can still preserve the complete narrator tag and one continuous actor reading.
+
 Authored sounds are available in the ordinary workflow. Listening evidence includes leading sighs for Nigel Thornberry and Cave Johnson on Linux CPU Q8, trailing sighs on Linux Vulkan Q8, and Nigel's opening chuckle on Vulkan Q8 and F16. The plan records the direction that ran. Delivery varies with the voice, engine and passage.
 
 Save plain delivery for new books with `hamr settings --performance off`. Add `--mode study` or `--mode procedure` for a technical reading policy. Use `hamr settings --mode listen --performance auto` to restore expressive listening. A per-book flag or an explicitly selected listening profile can override the saved preference. Existing jobs keep their delivery until you choose a revision. Use `hamr repair JOB --performance auto` to apply the current expressive rules to an existing job.

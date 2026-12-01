@@ -46,6 +46,14 @@ REPORTING_EPITHET = re.compile(
     r'surprised|unsympathetic|vindictive|wary|worried)\s+'
     rf'(?P<name>{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}})')
 QUIET_EPITHET = re.compile(rf'(?i:the)\s+taciturn\s+(?P<name>{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}})')
+OTHER_ACTOR_ACTION = re.compile(
+    r'\b[Tt]he other (?P<head>man|woman|gentleman|lady)\b[^.?!]+[.?!]\s*\Z')
+REPORTED_DESCRIPTION = re.compile(
+    r'the (?P<descriptor>[a-z]+(?:-[a-z]+)*)(?: [a-z]+(?:-[a-z]+)*)* '
+    r'(?P<head>man|woman|gentleman|lady)\Z')
+TITLE_BODY = {'Mr':'masculine','Sir':'masculine','Lord':'masculine',
+              'Mrs':'feminine','Ms':'feminine','Miss':'feminine','Lady':'feminine'}
+DESCRIPTION_BODY = {'man':'masculine','gentleman':'masculine','woman':'feminine','lady':'feminine'}
 SPEAKER_GESTURE = re.compile(
     r'[ \t\ufeff]*[—–][ \t]*(?P<subject>he|she) (?:waved|raised|lifted|lowered|moved|shook) '
     r'(?P<possessive>his|her) (?:hand|arm|head|finger)[ a-z-]{0,85}[\ufeff]*[—–][ \t\ufeff]*')
@@ -241,6 +249,83 @@ def narrated_reporting_epithets(scenes, reports, bindings):
             if all(row and digest(original[row['block']][row['start']:row['end']].encode())==row['sha256']
                    for row in evidence):
                 yield name,label,scope,evidence
+
+
+def narrated_titled_descriptions(scenes, reports, bindings):
+    """Bind a local descriptor through a named report and the other actor's direct address."""
+    from .dialogue_visits import narrative
+
+    for _,text,quotes,locations in scenes:
+        scene = quotes[0]['fragment']['scene']
+        scene_reports = [reports.get(quote['fragment']['id']) for quote in quotes]
+        if not any(report and report.get('titled_epithet') for report in scene_reports):
+            continue
+        surnames = defaultdict(set)
+        for report in scene_reports:
+            if report:
+                name = report['actor'].casefold()
+                if owner:=bindings.get((name,None)) or bindings.get((name,scene)):
+                    surnames[normalize_name(name).split()[-1]].add(owner)
+        offsets = [start for _,start,_ in locations]
+        original = {block.id:block.source for block,_,_ in locations}
+        candidates = defaultdict(dict)
+        for index,report in enumerate(scene_reports):
+            if not report or not (epithet:=report.get('titled_epithet')):
+                continue
+            name = report['actor'].casefold()
+            if not (owner:=bindings.get((name,None))):
+                continue
+            normalized = normalize_name(name)
+            surname = normalized.split()[-1]
+            titled_body = TITLE_BODY.get(epithet['title'])
+            for turn in range(max(1,index-4),index):
+                reply = quotes[turn]
+                called = address(text[reply['start']+1:reply['end']-1])
+                action = OTHER_ACTOR_ACTION.search(text,quotes[turn-1]['end'],reply['start'])
+                if not (called and action):
+                    continue
+                address_name = normalize_name(called[0])
+                if (address_name!=normalized and
+                        (address_name!=surname or surnames[surname]!={owner})):
+                    continue
+                head = action['head']
+                if titled_body and titled_body!=DESCRIPTION_BODY[head]:
+                    continue
+                adjacent = {}
+                for earlier,prior in zip(reversed(quotes[:turn]),reversed(scene_reports[:turn]),strict=True):
+                    if not prior or prior['basis']!='explicit_reporting_clause' or prior.get('voice_source'):
+                        continue
+                    label = prior['actor'].casefold()
+                    if (label,None) in bindings:
+                        break
+                    description = REPORTED_DESCRIPTION.fullmatch(label)
+                    if not description:
+                        continue
+                    if description['head']!=head or description['descriptor']!=epithet['word']:
+                        break
+                    if (label,scene) in bindings and earlier['end']<=prior['reporting_start']:
+                        adjacent[label] = prior
+                if not adjacent:
+                    continue
+                first = min(prior['reporting_start'] for prior in adjacent.values())
+                if descriptor_multiplicity(adjacent).search(narrative(text,quotes,first,report['reporting_start'])):
+                    continue
+                vocative = reply['start']+1+called[1]
+                # The named phrase can span two verified native lines.
+                spans = [action.span(),(vocative,vocative+len(called[0]))]
+                start,end = epithet['source']
+                spans.extend((max(first,start),min(last,end)) for _,first,last in locations
+                             if first<end and start<last)
+                for label,prior in adjacent.items():
+                    parts = [witness(locations,offsets,text,*span)
+                             for span in (*spans,prior['scene_mention'])]
+                    if all(row and digest(original[row['block']][row['start']:row['end']].encode())==row['sha256']
+                           for row in parts):
+                        candidates[label][name] = parts
+        for label,names in candidates.items():
+            if len(names)==1:
+                (name,evidence), = names.items()
+                yield name,label,scene,evidence
 
 
 def interrupted_monologues(scenes, reports, bindings, block_order):

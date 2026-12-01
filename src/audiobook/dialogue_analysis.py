@@ -30,6 +30,14 @@ PARAGRAPH_SEPARATOR = re.compile(r'(?:\r?\n){2}')
 REPORTING_CONNECTIVE = re.compile(r'(?:And|But|Now|Presently|Then)[ \t]+')
 FRONTED_REPORT_SUBJECT = re.compile(r'(?:this|that)[ \t]+(?P<subject>he|she|they|i|we)',re.I)
 REPORTING_NAME_END = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
+TITLED_EPITHET = re.compile(
+    r'\s*,?\s*(?P<verb>said|asked|replied|remarked|answered|cried|murmured|continued|'
+    r'whispered|exclaimed|screamed|returned|added)\s+(?P<described>the\s+'
+    r'(?P<descriptor>[a-z]+(?:-[a-z]+)*)\s+'
+    r'(?P<actor>(?P<title>Mr|Mrs|Miss|Ms|Dr|Sir|Lady|Lord|Colonel|Captain|Professor)\.?\s+'
+    rf'{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}}))(?=\s*(?:[.,;:!?]|$))')
+TITLE_QUALIFIERS = frozenset(('elder','older','younger','other','former','latter','first','second','third',
+                              'senior','junior','new'))
 CONTINUATION_ARTIFACT = re.compile(r'\b(?:chant|song|voice|message|recitation|refrain|letter|speech|story)$',re.I)
 TEMPORARY_NAME_MODIFIER = re.compile(r'(?i:the now)\s+[a-z-]+\s+')
 REPORTING_HEAD = re.compile(
@@ -379,7 +387,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     coordinated_voice_origins=False, leading_reporting_manner=False,
                     wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False,
                     pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False,
-                    wrapped_pronoun_reports=False, vocal_outcry_reports=False):
+                    wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
+                    native_title_wraps=()):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
 
@@ -549,6 +558,20 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             if candidate and person_name(candidate['actor']):
                 prefix_match = candidate
         suffix_match = after.match(suffix) or inverted.match(suffix)
+        if titled_epithets:
+            titled_suffix = suffix
+            named = TITLED_EPITHET.match(suffix)
+            if not named and seam in native_title_wraps and seam<following:
+                joined = suffix+'  '+text[seam+2:following].split('\n\n',1)[0]
+                if ((wrapped:=TITLED_EPITHET.match(joined))
+                        and wrapped.start('verb')<len(suffix)<wrapped.end('actor')):
+                    named,titled_suffix = wrapped,joined
+            if (named and
+                    (suffix_match is None or (
+                        suffix_match.start('verb')==named.start('verb')
+                        and named.start('actor')<=suffix_match.end('actor')<=named.end('actor')))):
+                suffix_match = named
+                suffix = titled_suffix
         voice_source = False
         account_resumption = False
         wrapped_manner = False
@@ -658,8 +681,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         if match is None:
             continue
         offset = quote.end if suffix_match else quote.start-len(prefix)
-        first,last = match.span('actor')
-        actor = match['actor']
+        titled_name = match.re is TITLED_EPITHET
+        actor_field = 'described' if titled_name and match['descriptor'] in TITLE_QUALIFIERS else 'actor'
+        first,last = match.span(actor_field)
+        actor = match[actor_field]
         if fronted_report and suffix_match and (fronted:=FRONTED_REPORT_SUBJECT.fullmatch(actor)):
             first += fronted.start('subject')
             actor = fronted['subject']
@@ -679,7 +704,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         if vocal_manners and (manner_cue:=VOCAL_MANNER.search(actor)):
             actor = actor[:manner_cue.start()]
             last = first+len(actor)
-        if keep_reporting_subject is not None:
+        if keep_reporting_subject is not None and not titled_name:
             start,end = reporting_subject(actor,match.start('verb')<match.start('actor'))
             if (start or end!=len(actor)) and not keep_reporting_subject(actor):
                 actor = actor[start:end]
@@ -732,6 +757,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       **({'account_resumption':True} if account_resumption else {}),
                       **({'kinship_report':True} if kinship else {}),
                       **({'kinship_name':kinship_name} if kinship_name else {}),
+                      **({'titled_epithet':{'word':match['descriptor'],'title':match['title'],
+                          'source':[offset+match.start('described'),offset+match.end('described')]}}
+                         if titled_name else {}),
                       **({'spoken_form':speaking_form} if speaking_form else {})})
     if named_onsets:
         found.extend(interrupted_beginnings(text,outer,found,actor_pattern))
@@ -779,7 +807,10 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             same_subject_action = action and attested_continuation(
                 left,right,report,text,locations,native_order,gesture=action)
             native_resume = False
-            if (resumed or report.get('added_subject')) and native_order:
+            native_title = (report.get('titled_epithet') and punctuation==','
+                            and text[left['end']-2]==',' and words[:1].islower()
+                            and not following and not gap.strip())
+            if (resumed or report.get('added_subject') or native_title) and native_order:
                 line_ids = dict.fromkeys(p['block'] for p in (
                     *first['parts'],*report['reporting_parts'],*second['parts']))
                 lines = [blocks[block] for block in line_ids]
@@ -823,6 +854,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                         (resumed or ordered_aside) and words.endswith(('—','–','--','…'))))
                     or not (gesture or ordered_aside or (aside or same_subject_action or punctuation=='.') and words[0].isupper()
                             or same_subject_action and action is ATTACHED_REPORT_ACTION
+                            or native_title and native_resume
                             or narrated and punctuation==',' and words[0].islower()
                             or semicolon_continuations and punctuation==';' and words[0].islower())
                     or tail not in ('','.','!','?')):
@@ -1088,12 +1120,19 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                if identity_revision>=56 and source_positions[left.id]+1==source_positions[right.id]
                                and continues_native_paragraph(left,right)}
         native_label_wraps = ()
+        native_title_wraps = ()
         if identity_revision>=77 and document.format=='pdf':
             from .dialogue_callbacks import wrapped_report_label
 
             native_label_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
                                   if source_positions[right.id]==source_positions[left.id]+1
                                   and wrapped_report_label(left,right)}
+        if identity_revision>=99 and document.format=='pdf':
+            from .pdf_layout import adjacent_native_lines
+
+            native_title_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
+                                  if source_positions[right.id]==source_positions[left.id]+1
+                                  and adjacent_native_lines(left,right)}
         direct = direct_evidence(text,scan.quotations,cue_pattern,actor_pattern,
                                  quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
@@ -1118,7 +1157,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  keep_reporting_subject=keep_reporting_subject if identity_revision>=88 else None,
                                  rejoinder_reports=identity_revision>=89,
                                  wrapped_pronoun_reports=identity_revision>=92,
-                                 vocal_outcry_reports=identity_revision>=98)
+                                 vocal_outcry_reports=identity_revision>=98,
+                                 titled_epithets=identity_revision>=99,native_title_wraps=native_title_wraps)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -1172,6 +1212,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 mention_start += 5
                 mention = next(((block,start) for block,start,end in locations
                                 if start==mention_start and mention_end<=end),None)
+            if mention is None and observed.get('titled_epithet'):
+                name_parts = source_parts(mention_start,mention_end)
+                if len(name_parts)==2:
+                    # The report retains the full title. The name anchor
+                    # uses its final printed part across the verified wrap.
+                    mention = next(((block,start) for block,start,end in locations
+                                    if block.id==name_parts[-1]['block']
+                                    and start-2 in native_title_wraps and mention_end<=end),None)
+                    if mention is not None:
+                        mention_start = mention[1]
             if not parts or mention is None:
                 continue
             block,start = mention
@@ -1591,6 +1641,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if link:=merge_alias(bindings,roles,fixed,name,description,evidence,
                                      basis='narrated_reporting_epithet',redirected=redirected,scope=scope,distinct=distinct):
                     approved.append(link)
+        if identity_revision>=99:
+            from .character_review import merge_alias, narrated_titled_descriptions
+
+            for name,description,scope,evidence in narrated_titled_descriptions(scenes,identity_reports,bindings):
+                if bindings[description,scope] not in fixed and (link:=merge_alias(
+                        bindings,roles,fixed,name,description,evidence,basis='titled_description_exchange',
+                        redirected=redirected,scope=scope,distinct=distinct)):
+                    approved.append(link)
         if identity_revision>=73:
             from .character_review import interrupted_monologues, merge_alias
 
@@ -1828,6 +1886,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             participial_continuations=identity_revision>=83,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
+            if report.get('titled_epithet'):
+                from .pdf_layout import adjacent_native_lines
+
+                ids = list(dict.fromkeys(p['block'] for p in (
+                    *anchor['parts'],*report['reporting_parts'],*fragment['parts'])))
+                if len(ids)>1 and all(block_order[b]==block_order[a]+1
+                                      and adjacent_native_lines(blocks[a],blocks[b]) for a,b in pairwise(ids)):
+                    fragment['native_continuation_blocks'] = ids
+                    fragment['wrapped_titled_report'] = True
             if 'viewpoint' in anchor:
                 fragment['viewpoint'] = anchor['viewpoint']
             if anchor['id'] in antecedents:
@@ -2018,6 +2085,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         dialogue_turns.append({'id':identifier,'speaker':fragments[0]['speaker'],'scene':fragments[0]['scene'],
                                'fragments':[fragment['id'] for fragment in fragments],'parts':parts,
                                **({'native_continuation_blocks':line_order} if line_order else {}),
+                               **({'wrapped_titled_report':True}
+                                  if any(fragment.get('wrapped_titled_report') for fragment in fragments) else {}),
                                **({'speakers':fragments[0]['speakers']} if 'speakers' in fragments[0] else {})})
     for owned in spans.values():
         for span in owned:
