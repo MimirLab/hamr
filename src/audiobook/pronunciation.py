@@ -18,9 +18,28 @@ def words(text):
 
 @lru_cache(maxsize=1)
 def name_spelling_groups():
-    # Cambridge records a shared pronunciation for each of these pairs.
+    # The timing lexicon uses matching CMUdict pronunciations. Cambridge
+    # also gives the same pronunciations for these two additional pairs.
     groups = [*loadjson(NAME_SPELLINGS)['groups'], ('davies','davis'), ('griffon','gryphon')]
+    # CMUdict 74790861 records S AY1 M for both surname spellings.
+    groups.append(('sime','syme'))
     return {name:group for group in groups for name in group}
+
+
+def pronunciation_roles(role_names):
+    """Index printed aliases and the bare surnames of titled cast roles."""
+    from .dialogue_identity import TITLES
+
+    index = {}
+    for label, actors in role_names.items():
+        name = label.casefold().replace('’', "'")
+        index.setdefault(name,set()).update(actors)
+        name = name.removeprefix('the ')
+        index.setdefault(name,set()).update(actors)
+        parts = name.split()
+        if len(parts)>1 and parts[-2].rstrip('.') in TITLES:
+            index.setdefault(parts[-1],set()).update(actors)
+    return index
 
 
 def name_observation_spellings(text):
