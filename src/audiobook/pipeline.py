@@ -435,6 +435,11 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             latest['backend']=job['backend']
             if 'quote_timing_models' in job:
                 latest['quote_timing_models']=job['quote_timing_models']
+            # Clip keys depend on continuations before the first synthesis batch.
+            if 'continued_dialogue' in job:
+                latest['continued_dialogue']=job['continued_dialogue']
+            else:
+                latest.pop('continued_dialogue',None)
             if performance_bound or actors_prepared:
                 latest['plan']=job['plan']
                 writejson(store.path(latest)/'plan.json',latest['plan'])
