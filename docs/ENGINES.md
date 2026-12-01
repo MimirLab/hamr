@@ -9,7 +9,7 @@ The fit estimate uses the graphics driver and current available memory. Startup 
 | Host | Runtime and model | Evidence |
 | --- | --- | --- |
 | Linux x86_64 with Vulkan | Hamr's pinned Breeze build for F16 and Q8. Hoppou 0.1.7 for Q6, Q4 and Q8 with CPU text encoding. | F16 and Q8 passed matched controls and interrupted timed dialogue on RX 6800 XT. Q8 also passed chaptered publication. Render trials are pending for Q6, Q4 and CPU text encoding. |
-| Linux x86_64 on CPU | Hamr's pinned Breeze build for Q8. The same Hoppou formats for smaller CPU profiles. | Q8 passed real render, forced interruption, recovery, offline speech checking and decoded playback. Long-book turnaround and other precisions need trials. |
+| Linux x86_64 on CPU | Hamr's pinned Breeze build for Q8 and Q6, stock Hoppou for F16 and Q4. | Q8 passed render, interruption recovery and decoded playback. Short Q6 Full Cast and two-quotation whisper controls passed speech and M4B checks. Long-book turnaround needs further trials. |
 | Windows x86_64 with AVX2 | The upstream Hoppou Windows ZIP, same matched model files | **CPU Q8 tested.** Setup, checked publication and forced-exit recovery passed on native Windows. The Vulkan preview still needs a physical Windows GPU trial. [Hosted run](https://github.com/MimirLab/hamr/actions/runs/44863152453) |
 | Apple Silicon | Swift/MLX BF16 and affine INT8 are first candidates | Research. Needs an owned Apple adapter and target-device trials. |
 | NVIDIA with a working Vulkan driver | The Hoppou route above | Native CUDA remains a separate comparison. |
@@ -19,7 +19,7 @@ Linux needs the Vulkan loader even when using the CPU profile. Windows uses the 
 
 ### Timed whispers
 
-The updated Linux build directs an explicit whispered quotation inside one continuous reading. It can cover both quotations when the same speaker continues across a reporting clause. Hamr can set two separate directions, one for the narrator and one for the words inside a quote. It verifies the decoded boundaries with its installed checkers and can adjust the cue if its first boundary estimate fails. It can use an independently measured take or ordinary narration when the timing remains uncertain. Run `hamr setup` with Vulkan F16, Vulkan Q8, or CPU Q8 to install this runtime. The portable build uses an Ubuntu 22.04 toolchain. Windows and the other Linux model profiles use the pinned upstream runtime. [Corresponding source and build instructions](https://github.com/MimirLab/hamr/releases/download/v0.4.7/breeze-quote-guidance-d488305-source.tar.gz)
+The updated Linux build directs an explicit whispered quotation inside one continuous reading. It can cover both quotations when the same speaker continues across a reporting clause. Hamr can set two separate directions, one for the narrator and one for the words inside a quote. It verifies the decoded boundaries with its installed checkers and can adjust the cue if its first boundary estimate fails. It can use an independently measured take or ordinary narration when the timing remains uncertain. Run `hamr setup` with Vulkan F16, Vulkan Q8, CPU Q8, or CPU Q6 to install this runtime. The portable build uses an Ubuntu 22.04 toolchain. Windows and the other Linux model profiles use the pinned upstream runtime. [Corresponding source and build instructions](https://github.com/MimirLab/hamr/releases/download/v0.4.7/breeze-quote-guidance-d488305-source.tar.gz)
 
 ### Set up on Windows
 
