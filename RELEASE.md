@@ -1,6 +1,8 @@
 # hamr 0.4.9.dev143
 
 - Full Cast can record a short direct address such as “My dear Rick” together with the actor’s following speech across a narrator tag. Hamr restores the narrator between checked slices. If either slice fails verification, it uses separate takes. The actor’s following passage keeps its existing sentence boundaries.
+- A rules upgrade preserves a prior scoped retake when it would otherwise create a joint performance for only one side of a turn. Targeted repairs of an existing joint performance retain the other checked slices.
+- Scanned dialogue can use the full quoted paragraph to distinguish a first-person “I” from a vertical bar. Hamr checks the candidate's shape on the printed line before restoring it.
 
 ## hamr 0.4.9.dev142
 
