@@ -727,7 +727,8 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
             if interval:
                 token_edges.append(len(splits))
         if not interval or quiet and quiet[-1][1]>interval[0]:
-            return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256']}
+            return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256'],
+                    'failed_boundary':len(splits)}
         quiet.append(interval)
         splits.append(sum(interval)//2)
     checks = {**recipe,'models':recipe['models'][:1]}
@@ -766,14 +767,15 @@ def cut_geometry(cut, samples, part_count):
     return [0,*splits,samples],quiet
 
 
-def interruption_ellipsis(turn):
-    """Request an audible pause only at the verified incoming interruption sites."""
+def interruption_ellipsis(turn, boundary=0):
+    """Try a pause cue at one source interruption while preserving all other punctuation."""
     if not turn.get('interjections'):
         return None
     *leading,last = turn['parts']
-    if not leading or any(not part.endswith('—') for part in leading):
+    if type(boundary) is not int or not 0<=boundary<len(leading) or any(not part.endswith('—') for part in leading):
         return None
-    return ' '.join([*(part[:-1].rstrip()+'…' for part in leading),last])
+    leading[boundary] = leading[boundary][:-1].rstrip()+'…'
+    return ' '.join([*leading,last])
 
 
 def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
@@ -828,11 +830,16 @@ def render(store, job, option, synthesize):
         quote_timing.owned_checkpoint(group)
         data,receipt,cut = render_seed(group/'42',option,recipe,42,synthesize)
         reason = cut.get('reason')
-        if (reason in ('no_quiet_cut','unconfirmed_token_alignment')
-                or revision>=3 and reason=='unconfirmed_fragment_words'):
-            data,receipt,cut = render_seed(group/'43',option,recipe,43,synthesize)
+        boundary = cut.get('failed_boundary',0)
         if (revision>=14 and receipt and cut['split'] is None
-                and (alternate:=interruption_ellipsis(option))):
+                or reason in ('no_quiet_cut','unconfirmed_token_alignment')
+                or revision>=3 and reason=='unconfirmed_fragment_words'):
+            follow = render_seed(group/'43',option,recipe,43,synthesize)
+            if revision<14 or follow[1] is not None or receipt is None:
+                data,receipt,cut = follow
+                boundary = cut.get('failed_boundary',boundary)
+        if (revision>=14 and receipt and cut['split'] is None
+                and (alternate:=interruption_ellipsis(option,boundary))):
             data,receipt,cut = render_seed(group/'ellipsis-42',option,recipe,42,synthesize,
                                           synthesis_text=alternate)
             if receipt and cut['split'] is None:

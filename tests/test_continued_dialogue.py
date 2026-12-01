@@ -562,7 +562,9 @@ def test_interruption_ellipsis_keeps_source_words_and_checks_all_slices(tmp_path
     option = {'binding':'c'*64,'parts':parts,'turn':'lead','side':0,'revision':revision,
               'actor_turns':['lead','middle','end'],'interjections':[{'turn':'a'},{'turn':'b'}]}
     original = ' '.join(parts)
-    alternate = 'I can show you where… and when they left… so you can find them.'
+    alternate = ('I can show you where— and when they left… so you can find them.'
+                 if outcome=='alternate_second_passes' else
+                 'I can show you where… and when they left— so you can find them.')
     signal = (np.sin(np.arange(RATE)*.16)*4000).astype('<i2').tobytes()
     pause = bytes(RATE//10*2)
     pcm,receipt = validate_pcm((signal+pause)*2+signal)
@@ -584,6 +586,8 @@ def test_interruption_ellipsis_keeps_source_words_and_checks_all_slices(tmp_path
         if path.name==approved:
             return {'sha256':record['sha256'],'split':[first,second],
                     'quiet':[[first-400,first+400],[second-400,second+400]]}
+        if outcome=='alternate_second_passes' and path.name=='43':
+            return {'sha256':record['sha256'],'split':None,'reason':'no_quiet_cut','failed_boundary':1}
         return {'sha256':record['sha256'],'split':None,'reason':'unconfirmed_fragment_words'}
 
     monkeypatch.setattr(continued_dialogue,'sound_parts',align)
