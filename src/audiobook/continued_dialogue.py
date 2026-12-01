@@ -14,11 +14,11 @@ from .backend import validate_pcm, validate_request
 from .boundaries import sentence_spans
 from .core import Block, Error, RATE, atomic, digest, fault, key, loadjson, writejson
 from .dialogue_actions import DASH_ASIDE
-from .pronunciation import words
+from .pronunciation import MASKED_LETTER, MASKED_LETTER_READINGS, words
 from .source_projection import SpanProjection
 
 
-REVISION = 24
+REVISION = 25
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -835,6 +835,14 @@ def bind(store, job):
             contract = min(revision,23) if revision>=22 and turn.get('interruption_boundaries') else 20
         if turn.get('narrator_notes'):
             contract = 24
+            if revision>=25 and (alternate:=masked_letter_pause(turn)):
+                try:
+                    validate_request(alternate,voice,turn.get('synthesis_options',{}).get('instruction'))
+                except Error as error:
+                    if error.code!='speech_input_limit':
+                        raise
+                else:
+                    contract = 25
         if revision>=18:
             turn = {**turn,'late_token_check':True}
         if revision>=19 and (contract<16 or turn.get('mixed_interruptions')):
@@ -1203,6 +1211,25 @@ def combined_pause_cues(option):
     return ' '.join([*leading,last])
 
 
+def masked_letter_pause(option):
+    """Voice a printed place initial before the narrator's interruption."""
+    notes = option.get('narrator_notes')
+    if not notes:
+        return None
+    *leading,last = option['parts']
+    reporters = option.get('reporters',(option['reporter'],))
+    for index,(part,reporter) in enumerate(zip(leading,reporters,strict=True)):
+        if reporter not in notes:
+            continue
+        for initial in MASKED_LETTER.finditer(part):
+            if initial.end()==len(part):
+                name = MASKED_LETTER_READINGS[initial['letter']][0].title()
+                leading[index] = part[:initial.start('letter')]+name+'…'
+    if leading!=option['parts'][:-1]:
+        return ' '.join([*leading,last])
+    return None
+
+
 def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
     quote_timing.owned_checkpoint(path)
     identity = {'binding':option['binding'],'parts':option['parts']}
@@ -1263,6 +1290,7 @@ def render(store, job, option, synthesize):
     revision = option.get('revision',1)
     used_ellipsis = False
     combined_cues = False
+    spelled_initial = False
     if revision>=2:
         quote_timing.owned_checkpoint(group)
         data,receipt,cut = render_seed(group/'42',option,recipe,42,synthesize)
@@ -1293,6 +1321,11 @@ def render(store, job, option, synthesize):
                 data,receipt,cut = render_seed(group/'ellipsis-43',option,recipe,43,synthesize,
                                               synthesis_text=alternate)
             used_ellipsis = True
+        if (revision>=25 and receipt and cut['split'] is None
+                and (alternate:=masked_letter_pause(option))):
+            data,receipt,cut = render_seed(group/'masked-initial-42',option,recipe,42,synthesize,
+                                           synthesis_text=alternate)
+            spelled_initial = True
     else:
         data,receipt,cut = render_seed(group,option,recipe,42,synthesize)
     if not (cut['split'] is not None and (geometry:=cut_geometry(cut,receipt['samples'],len(option['parts'])))):
@@ -1322,6 +1355,8 @@ def render(store, job, option, synthesize):
             origin['synthesis_cue_boundary'] = boundary
     if combined_cues:
         origin['synthesis_variant'] = 'combined_pause_cues'
+    if spelled_initial:
+        origin['synthesis_variant'] = 'masked_initial_pause'
     if cut.get('placement') in ('verified_alternative','corroborated_fragments'):
         origin['cut_placement'] = cut['placement']
     if valleys:=cut.get('low_level_cuts'):

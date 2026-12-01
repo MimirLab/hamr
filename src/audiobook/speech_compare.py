@@ -11,11 +11,11 @@ from .abbreviations import EMAIL_HEAD, TITLES
 from .context_forms import CALENDAR_DAY, MONTH_PATTERN, MONTHS, duration_pair, masked_year_words, money_words
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
-from .pronunciation import SOURCE_WORD, name_observation_spellings, pronunciation_roles
+from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observation_spellings, pronunciation_roles
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v77'
+POLICY='bounded-english-composed-scale-typed-v78'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -322,6 +322,8 @@ def source_spelling_observation(expected, observed, name_roles=None):
     candidates = {i for i, other, name in name_observation_spellings(expected)
                   if i < len(heard) and heard[i] == other
                   and not competing_name(name,other)}
+    candidates.update(i for i,other,_ in masked_letter_spellings(expected)
+                      if i<len(heard) and heard[i]==other)
     if DIALECT_FORMS.keys() & set(reference):
         for quote in quotations(expected).quotations:
             sites = [i for i, match in enumerate(expected_words)

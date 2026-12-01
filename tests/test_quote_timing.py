@@ -10,6 +10,17 @@ from audiobook.importers import inspect
 TEXT = 'The rain stopped. The room was empty. “Wait by the door,” she whispered. The lamps went out.'
 
 
+def test_masked_letter_keeps_observer_positions_and_rejects_another_word():
+    parts = ['Business at L—','and a short rest.']
+    for spelling in ('l','el','ell','elle'):
+        labels = f'business at {spelling} and a short rest'.split()
+        assert quote_timing.primary_word_groups(parts,labels)==[labels[:3],labels[3:]]
+    for other in ('least','let','adele','m'):
+        assert quote_timing.primary_word_groups(parts,f'business at {other} and a short rest'.split()) is None
+    assert quote_timing.primary_word_groups(['The sign L—','and a remark.'],
+                                           'the sign elle and a remark'.split()) is None
+
+
 def test_engine_mastering_keeps_a_verified_loud_whisper_without_volume_only_retakes(tmp_path,monkeypatch):
     from audiobook.mastering_levels import _edges
     frame=quote_timing.FRAME

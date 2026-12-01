@@ -1224,6 +1224,39 @@ def test_combined_pause_retry_preserves_the_actor_and_cut_receipt(tmp_path,monke
     assert all(take['continued_dialogue']['cut_placement']=='corroborated_fragments' for _,take in recordings)
 
 
+def test_masked_letter_retry_keeps_the_actual_letter_and_restores_the_aside(tmp_path,monkeypatch):
+    from audiobook import quote_timing
+
+    store = Store(tmp_path)
+    job = {'id':'5'*16,'continued_dialogue':{'observers':{'fluid':{},'models':['a','b']}}}
+    store.path(job).mkdir()
+    parts = ['He has business at L—','and will need a little refreshment.']
+    option = {'binding':'c'*64,'side':0,'parts':parts,'revision':25,'turn':'wilson',
+              'reporter':'aside','narrator_notes':['aside']}
+    data,record = validate_pcm((np.sin(np.arange(2*RATE)*.15)*3900).astype('<i2').tobytes())
+    requests = []
+    monkeypatch.setattr(quote_timing,'verified_models',lambda _:True)
+
+    def synthesize(text,options):
+        requests.append((text,options['seed']))
+        return data,record
+
+    def align(path,take,expected,recipe,**quality):
+        assert expected==parts and quality['verify_all_fragments']
+        if path.name=='masked-initial-42':
+            return {'sha256':record['sha256'],'split':RATE,'quiet':[RATE-500,RATE+500]}
+        return {'sha256':record['sha256'],'split':None}
+
+    monkeypatch.setattr(continued_dialogue,'sound_parts',align)
+    takes = [continued_dialogue.render(store,job,{**option,'side':side},synthesize) for side in range(2)]
+    assert requests==[(' '.join(parts),42),(' '.join(parts),43),
+                      ('He has business at Ell… and will need a little refreshment.',42)]
+    assert b''.join(audio for audio,_ in takes)==data
+    assert all(take['continued_dialogue']['synthesis_variant']=='masked_initial_pause' for _,take in takes)
+    assert all(take['continued_dialogue']['reporting_utterance']=='aside' for _,take in takes)
+    assert continued_dialogue.masked_letter_pause({**option,'narrator_notes':['different note']}) is None
+
+
 @pytest.mark.parametrize('failure',[None,'middle','whole'])
 def test_alternate_cuts_require_one_verified_chain_on_the_same_audio(tmp_path,monkeypatch,failure):
     from audiobook import quote_timing

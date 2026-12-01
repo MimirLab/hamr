@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev158
+# hamr 0.4.9.dev159
+
+- If the continuous take fails at a printed place initial such as “at L—” just before a verified narrator aside, Hamr can retry it with the letter spelled out and a pause. The speech checks recognize exact spellings of the spoken letter at that source position. The companion keeps the original spelling and punctuation.
+
+## hamr 0.4.9.dev158
 
 - Full Cast can give a continuing actor sentence one performance around a short narrator aside in parentheses. It checks both pieces of the take before restoring the aside at its printed position. A reply can recover its named speaker from an immediately addressed remark or a witnessed recognition in the same exchange.
 - The narrator's aside is sent to Breeze as plain prose, with its printed punctuation still in the companion. The cut checker accepts an exact numeral spelling such as “5 days” for “five days” at the same word positions.
