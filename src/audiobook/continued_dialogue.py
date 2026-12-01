@@ -35,11 +35,12 @@ INTERRUPTED_END = re.compile(INTERRUPTING_DASH+r'$')
 CONTINUED_START = re.compile(INTERRUPTING_DASH+r'\s*(?=[a-z])')
 
 
-def independently_directed(unit):
+def independently_directed(unit, *, require_complete=True):
+    boundary = unit.get('delivery_boundary')
     return (any(unit.get(name) for name in ('performance','performance_candidate','performance_state',
                  'quote_timing','reaction','reactions_after','fragment_echo','literal_repeat',
                  'protected_counts','authored_pause_samples'))
-            or unit.get('delivery_boundary') in ('authored_lines','incomplete')
+            or boundary=='authored_lines' or require_complete and boundary=='incomplete'
             or unit['cast'].get('delivery') or unit['cast'].get('shared_dialogue'))
 
 

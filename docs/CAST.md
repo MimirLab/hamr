@@ -119,6 +119,8 @@ A printed cutoff and a dashed lowercase pickup can carry that same thought acros
 
 A parenthesis can contain more than one spoken turn, including a false start and a spoken correction. When the printed reporting clauses and the resumed sentence identify the speakers, Hamr keeps those turns independent and can check both cuts in one continuing actor take.
 
+If offline speech checking finds a disputed extra word after an independently spoken quote, Hamr can try the same words and punctuation without the surrounding quote marks in the speech request. The original text stays in the companion. Hamr checks the replacement with both speech checkers.
+
 Speech checkers estimate when a word starts. When an early timestamp crosses a real pause, Hamr can check a little farther into that same quiet stretch using another checker’s timing. It verifies the words of each slice before using the cut and records which boundary used this adjustment.
 
 Full Cast recognizes single quotes and guillemets as well as double quotes around a thought interrupted by narration. Complete sentences next to that thought keep their own takes. The companion retains their exact source ranges and the narrator’s original position.
