@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observatio
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v78'
+POLICY='bounded-english-composed-scale-typed-v79'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -29,7 +29,8 @@ PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',r
 # These forms have the same spoken words in the observed source phrases.
 # Keep the neighboring-word check and leave ambiguous splits such as "look out" alone.
 BOUNDARY_COMPOUNDS=(
-    ('ante','room'),('any','one'),('arm','chair'),('bake','house'),('every','one'),
+    ('ante','room'),('any','one'),('arm','chair'),('artillery','man'),('artillery','men'),
+    ('bake','house'),('every','one'),
     ('farm','hand'),('first','rate'),('iron','work'),('jelly','fish'),('letter','press'),('man','servant'),
     ('mid','air'),('mid','day'),('motor','car'),('note','paper'),('pen','holder'),
     ('pigeon','holes'),('pin','cushion'),('plain','clothes'),('plain','spoken'),
