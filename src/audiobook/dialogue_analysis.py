@@ -34,6 +34,9 @@ PARAGRAPH_SEPARATOR = re.compile(r'(?:\r?\n){2}')
 REPORTING_CONNECTIVE = re.compile(r'(?:And|But|Now|Presently|Then)[ \t]+')
 FRONTED_REPORT_SUBJECT = re.compile(r'(?:this|that)[ \t]+(?P<subject>he|she|they|i|we)',re.I)
 REPORTING_NAME_END = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
+REPEATED_WORD_REPORT = re.compile(
+    r'\b(?P<actor>(?i:i|we|he|she|they))\s+(?:(?:had|has|have)\s+)?'
+    r'(?P<verb>repeated)\s+(?:my|our|his|her|their)\s+(?:own\s+)?words\s*(?P<separator>[:,])\s*')
 TITLED_EPITHET = re.compile(
     r'\s*,?\s*(?P<verb>said|asked|replied|remarked|answered|cried|murmured|continued|'
     r'whispered|exclaimed|screamed|returned|added)\s+(?P<described>the\s+'
@@ -512,9 +515,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     before = re.compile(rf'(?<!\w){forward}\s*[:,]\s*$')
     wrapped_before = (re.compile(before.pattern.replace(r'\ ',r'\s+')) if wrapped_preposed_reports else None)
     before_inverted = re.compile(rf'(?<!\w){reverse}\s*[:,]\s*$')
-    repeated_words = (re.compile(rf'\b(?P<actor>(?i:i|we|he|she|they))\s+{aux}'
-                                 r'(?P<verb>repeated)\s+(?:my|our|his|her|their)\s+(?:own\s+)?words\s*[:,]\s*$')
-                      if repeated_word_reports else None)
+    repeated_words = re.compile(REPEATED_WORD_REPORT.pattern+r'$') if repeated_word_reports else None
     # The named subject can reach a speech verb through a relative clause,
     # as in “by Lydia, who, flying to her, cried in a half whisper”.
     relative = r',\s+who(?:,\s+[^,.!?;:\r\n]{1,160},)?\s+'

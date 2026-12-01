@@ -6,6 +6,19 @@ from audiobook.planner import plan
 CURRENT = {'speech_text_revision': speech_text.REVISION}
 
 
+def test_narrated_repeat_requires_a_complete_neutral_report():
+    cast = {'speaker':'narrator','kind':'narration'}
+    unit = {'cast':cast,'text':'He repeated his words, "We’re beat."'}
+    assert speech_text.narrated_repeat(unit)=='He repeated his words. We’re beat.'
+    assert not speech_text.narrated_repeat({**unit,'cast':{**cast,'speaker':'character:1'}})
+    assert not speech_text.narrated_repeat({**unit,'performance_candidate':{'recipe':'whisper'}})
+    for text in ('She repeated my words: “How long?”','He repeated his words, “We’re beat…”',
+                 'I repeated my words: “Very well.” Then he laughed.',
+                 'She repeated her words, “You said ‘no.’”',
+                 'He repeated his words, “We’re beat.'):
+        assert not speech_text.narrated_repeat({**unit,'text':text})
+
+
 def test_punctuation_layout_cleanup_keeps_visible_spacing_and_word_controls():
     source = 'Wait\ufeff—there\u2060\u200a\ufeff… He ran\ufeff \ufeff… no\ufeffbreak or a\u200db.'
     assert speech_text.clean(CURRENT,source)=='Wait—there\u200a… He ran … no\ufeffbreak or a\u200db.'

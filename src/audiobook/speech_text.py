@@ -5,14 +5,15 @@ import re
 from .core import Error
 
 
-REVISION = 2
+REVISION = 3
+QUOTE_RETAKE_FIELDS = ('unwrapped_quote_voice_sha256','narrated_repeat_voice_sha256')
 WORD_JOINERS = "\ufeff\u2060"
 PUNCTUATION_LAYOUT = re.compile(r'(?<![\ufeff\u2060 \u200a])[\ufeff\u2060 \u200a]++[—…]')
 DROP_JOINERS = str.maketrans('', '', WORD_JOINERS)
 
 
 def clean(job, text):
-    if job.get('speech_text_revision') not in (1,2) or not any(mark in text for mark in WORD_JOINERS):
+    if job.get('speech_text_revision') not in (1,2,3) or not any(mark in text for mark in WORD_JOINERS):
         return text
     return PUNCTUATION_LAYOUT.sub(lambda match: match[0].translate(DROP_JOINERS), text)
 
@@ -41,6 +42,33 @@ def narrator_parenthesis(unit):
     if note:=PARENTHETICAL_TAG.fullmatch(text):
         return note['aside'].strip()+(',' if text.endswith(',') else '')
     return ''
+
+
+def narrated_repeat(unit):
+    """Use a sentence break before one complete quotation read by the narrator."""
+    from .continued_dialogue import complete_quote_text, independently_directed
+    from .dialogue_analysis import REPEATED_WORD_REPORT
+
+    cast = unit.get('cast',{})
+    if (cast.get('speaker')!='narrator' or cast.get('kind')!='narration'
+            or independently_directed(unit)):
+        return ''
+    text = unit['text'].strip()
+    if not (report:=REPEATED_WORD_REPORT.match(text)):
+        return ''
+    quote = complete_quote_text(text[report.end():])
+    if not quote.endswith('.') or quote.endswith('..'):
+        return ''
+    return text[:report.start('separator')].rstrip()+'. '+quote
+
+
+def quote_variant(job,unit):
+    revision = job.get('speech_text_revision')
+    if revision==3 and (repeat:=narrated_repeat(unit)):
+        return QUOTE_RETAKE_FIELDS[1],repeat
+    if revision in (2,3) and (quote:=actor_quote(unit)):
+        return QUOTE_RETAKE_FIELDS[0],quote
+    return None
 
 
 def request(job, text, options):

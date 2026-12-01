@@ -213,14 +213,16 @@ def bind_speech(store,job):
 def quote_retake(job,unit,voice=None):
     """Find the active input-only change for this exact recorded role and occurrence."""
     seed = unit.get('seed',42)
-    if job.get('speech_text_revision')!=2:
-        return None
     for record in reversed(job.get('automatic_retakes',())):
-        voice_sha = record.get('unwrapped_quote_voice_sha256')
-        if not voice_sha or record.get('seed')!=seed or record['identity']!=take_selection(unit):
+        if (record.get('seed')!=seed or not any(field in record for field in speech_text.QUOTE_RETAKE_FIELDS)
+                or record['identity']!=take_selection(unit) or not (variant:=speech_text.quote_variant(job,unit))):
+            continue
+        field,text = variant
+        voice_sha = record.get(field)
+        if not voice_sha:
             continue
         voice = full_cast.effective_voice(job,unit) if voice is None else voice
-        if voice_sha==key(full_cast.voice_identity(voice)) and (text:=speech_text.actor_quote(unit)):
+        if voice_sha==key(full_cast.voice_identity(voice)):
             return record,text
     return None
 
@@ -1117,14 +1119,19 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
     eligible = {row['binding'] for row in j.get('continued_dialogue',{}).get('units',{}).values()}
     echoes = [{'utterance':unit['id'],**unit['fragment_echo']}
                for unit in units if unit.get('fragment_echo')]
-    quote_retakes = [{'utterance':unit['id'],'seed':attempt[0]['seed'],'reasons':attempt[0]['reasons']}
-                    for unit in units if (attempt:=quote_retake(j,unit))]
+    quote_retakes = {}
+    for unit in units:
+        if attempt:=quote_retake(j,unit):
+            record,_ = attempt
+            name = 'narrated_repeat_retakes' if 'narrated_repeat_voice_sha256' in record else 'actor_quote_retakes'
+            quote_retakes.setdefault(name,[]).append({'utterance':unit['id'],'seed':record['seed'],
+                                                      'reasons':record['reasons']})
     writejson(stage/'report.json',{'schema_version':1,'job':j['id'],'revision':j['revision'],'metrics':metrics,'warnings':j['plan']['warnings']+metadata_receipt['warnings'],'issues':j['plan']['issues'],'qa':qa_message,'backend':j['backend'],'voice':{k:v for k,v in j['voice'].items() if k!='transcript'},'publication_metadata':metadata_receipt,'mastering':master_report,'container_duration':actual,'decoded_audio':decoded_audio,'pcm_samples':total,'created':time.time(),
                                   **({'quote_timing':timing} if timing else {}),
                                   **({'continued_dialogue':{'eligible_turns':len(eligible),'fragments':continued}}
                                      if eligible else {}),
                                   **({'fragment_echoes':echoes} if echoes else {}),
-                                  **({'actor_quote_retakes':quote_retakes} if quote_retakes else {})})
+                                  **quote_retakes})
     (stage/'chapters.ffmeta').unlink()
     files={p.name:filehash(p) for p in stage.iterdir() if p.name!='owner.json'}
     writejson(stage/'manifest.json',{'schema_version':1,'job':j['id'],'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'source_sha256':j['document']['source_sha256'],'takes_sha256':takes_sha256,'files':files})
@@ -1350,14 +1357,13 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                               if target['cast'].get('shared_dialogue') else ('reading_parts',))}}
                                    if 'reading_parts' in target.get('cast',{}) else {}),
                                 **({'performance':target['performance']} if target.get('performance') else {})}
-                if (j.get('speech_text_revision')==2 and witness
-                        and set(automatic['reasons'])=={'unstable_ending_observation'}
-                        and not any(row['identity']==identity and row.get('unwrapped_quote_voice_sha256')
-                                    for row in history)
+                if (witness and set(automatic['reasons'])=={'unstable_ending_observation'}
                         and not continued_dialogue.selection(j,target) and not quote_timing.active(j,target)
-                        and speech_text.actor_quote(target)):
-                    voice = full_cast.effective_voice(j,target)
-                    retake_record['unwrapped_quote_voice_sha256'] = key(full_cast.voice_identity(voice))
+                        and (variant:=speech_text.quote_variant(j,target))):
+                    field,_ = variant
+                    if not any(row['identity']==identity and row.get(field) for row in history):
+                        voice = full_cast.effective_voice(j,target)
+                        retake_record[field] = key(full_cast.voice_identity(voice))
                 history.append(retake_record)
             j['repairs'].append({'kind':'retake','utterance':retake,'seed':seed})
             if seed_only:
