@@ -239,3 +239,77 @@ def recalled_agreements(scenes, reports, bindings, roles, order, glosses, fixed,
             yield prior,event,[*prior.evidence,*event.evidence,
                                *(part for parts in independent.values() for part in parts)],(
                 repeated_result(by_scene[event.scene],prior,event,reports,bindings) if link_outcome else [])
+
+
+def recognized_visits(scenes,reports,bindings,roles,work_frames,viewpoints):
+    """Reconcile two named reports through a witnessed earlier arrival."""
+    from .character_review import descriptor_multiplicity
+    from .dialogue_context import IDENTIFIED_LISTENER, RECOGNITION
+    from .dialogue_visits import narrative
+
+    groups = {frame:index for index,group in enumerate(work_frames) for frame in group}
+
+    def viewpoint(frame):
+        return groups[frame],viewpoints.get(frame,{}).get('speaker')
+
+    parsed = {}
+    for frame,text,quotes,locations in scenes:
+        scope = quotes[0]['fragment']['scene']
+        narrator = viewpoint(frame)
+        prose = narrative(text,quotes,0,len(text))
+        owners = {}
+        for quote in quotes:
+            if report:=own_report(quote,reports):
+                form = normalize_name(report['actor'])
+                if bindings.get((form,scope))==quote['fragment']['speaker'] and (form,scope) in bindings:
+                    owners.setdefault(form,report)
+        parsed[scope] = (narrator,text,prose,locations,owners)
+        previous = 0
+        for quote in quotes:
+            start,stop = quote['start'],quote['end']
+            begin = previous
+            previous = stop
+            fragment = quote['fragment']
+            if (fragment['speaker'] not in (None,'narrator',narrator[1]) or fragment.get('narrative_use')
+                    or fragment['continued'] or fragment['mixed_delimiters']):
+                continue
+            recognized = IDENTIFIED_LISTENER.fullmatch(spoken(text,quote))
+            if not (recognized and (noticed:=RECOGNITION.search(prose[begin:start]))):
+                continue
+            form = normalize_name(recognized['label'])
+            event = recognized['event'].casefold().split()
+            if form not in owners or not form.startswith('the ') or len(event)<4 or 'my' not in event:
+                continue
+            event_phrase = r'\s+'.join(map(re.escape,event))
+            introduction = re.compile(r'\b(?:a|an)\s+[a-z][a-z-]*(?:\s+[a-z]+){0,3}\s+'
+                                      +event_phrase+r'(?=[.!?;,])',re.I)
+            earlier = [(scene,match) for scene,(speaker,_,prior,_,_) in parsed.items()
+                       if scene<scope and speaker==narrator for match in introduction.finditer(prior)]
+            if len(earlier)!=1:
+                continue
+            (arrival,meeting), = earlier
+            _,prior_text,prior_prose,prior_locations,_ = parsed[arrival]
+            multiple = descriptor_multiplicity((form,))
+            if multiple.search(prior_prose) or multiple.search(prose):
+                continue
+            named = re.compile(r'\b'+r'\s+'.join(map(re.escape,form.split()))+r'\b',re.I)
+            mentioned = list(named.finditer(prior_prose,meeting.end()))
+            paragraphs = {block.id:m for m in mentioned for block,left,right in prior_locations
+                          if left<=m.start()<m.end()<=right}
+            earlier_reports = [scene for scene in (arrival,arrival+1) if scene<scope and scene in parsed
+                               and parsed[scene][0]==narrator and form in parsed[scene][4]]
+            if len(paragraphs)<2 or len(earlier_reports)!=1:
+                continue
+            earlier_scope, = earlier_reports
+            if (not all(roles[bindings[form,scene]].get('scope_scene')==scene
+                        for scene in (earlier_scope,scope))
+                    or multiple.search(parsed[earlier_scope][2])):
+                continue
+            _,named_text,_,named_locations,named_owners = parsed[earlier_scope]
+            old_report,new_report = named_owners[form],owners[form]
+            yield form,arrival,earlier_scope,scope,[
+                *source_parts(prior_text,prior_locations,meeting.span(),
+                              *(match.span() for match in list(paragraphs.values())[:2])),
+                *source_parts(named_text,named_locations,old_report['scene_mention']),
+                *source_parts(text,locations,(begin+noticed.start(),begin+noticed.end()),(start,stop),
+                              new_report['scene_mention'])]

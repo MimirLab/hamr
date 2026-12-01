@@ -122,7 +122,7 @@ RECIPROCAL_BEAT = re.compile(
 PERSON_WORDS = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
 RECOGNITION = re.compile(r'\bI\s+recogni[sz]ed\s+(?P<object>him|her)'
                          r'(?:\s+(?:at once|at the same moment|immediately|again))?\.\s*\Z')
-IDENTIFIED_LISTENER = re.compile(r"You\s+(?:are|were)\s+(?P<label>[^,.!?]+?)\s+who\s+[^!?]+\.\s*\Z")
+IDENTIFIED_LISTENER = re.compile(r"You\s+(?:are|were)\s+(?P<label>[^,.!?]+?)\s+who\s+(?P<event>[^!?]+)\.\s*\Z")
 DIRECTED_REMARK = re.compile(
     r'\bI\s+(?:(?:said|replied|remarked|observed|answered|explained|spoke)\s+to|(?:told|asked))\s+')
 ANSWER_OPENING = re.compile(r'(?:(?:oh\s*,?\s*)?(?:yes|no)|certainly|of course)\b',re.I)

@@ -1912,6 +1912,17 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         fragment['attribution_witness'] = {'kind':'exchange','parts':[
                             {**{key:value for key,value in part.items() if key!='sha256'},
                              'visible_sha256':part['sha256']} for part in evidence]}
+        if identity_revision>=110:
+            from .dialogue_callbacks import recognized_visits
+
+            for form,arrival,earlier,later,evidence in recognized_visits(
+                    scenes,identity_reports,bindings,roles,work_frames,viewpoint_roles):
+                if link:=merge_alias(bindings,roles,fixed,form,form,evidence,
+                                     basis='recognized_visit',redirected=redirected,scope=later,
+                                     preferred_scope=earlier,distinct=distinct,join_scopes=True):
+                    role = roles[link['role']]
+                    role['scope_scenes'] = sorted({arrival,*role['scope_scenes']})
+                    approved.append({**link,'scenes':sorted({arrival,earlier,later})})
         visits = []
         if identity_revision>=18:
             from .dialogue_visits import exchanges, reconcile

@@ -2689,6 +2689,43 @@ def test_narrator_gloss_supplies_body_evidence_to_the_resolved_actor(case):
     assert proposal['profile']=={'texture':'weathered grain','gesture':'connected sweep'}
 
 
+@pytest.mark.parametrize('case',['recognized','different_visit','duplicate_arrival','distinct_keeper'])
+def test_recognized_visitor_keeps_one_actor_without_assigning_the_narrator(case):
+    event = 'A keeper came into my garden.'
+    story = ['Chapter I',event,'“Are you lost?” I asked.','“Who is there?” he said.',
+             'The keeper picked up the lantern.','The keeper stopped at the path.',
+             'Chapter II','“I know this way,” said the keeper.',
+             'Chapter III','I recognised him at once.','“You are the keeper who came into my garden.”',
+             '“We should leave,” said the keeper.']
+    if case=='different_visit':
+        story[-2] = '“You are the keeper who came into my study.”'
+    elif case=='duplicate_arrival':
+        story.insert(5,event)
+    elif case=='distinct_keeper':
+        story.insert(5,'Another keeper appeared on the path.')
+    blocks = [Block(str(index),text,{}) for index,text in enumerate(story)]
+    source = Document('The keeper','text','edition',blocks)
+    previous = plan(source,{'full_cast':{}},rule_revision='faithful-181')['full_cast']
+    current = plan(source,{'full_cast':{}})['full_cast']
+    first,last = (graph['quotation_fragments'] for graph in (previous,current))
+    assert [row['parts'] for row in first]==[row['parts'] for row in last]
+    assert last[0]['speaker']==first[0]['speaker']
+    roles = [row for row in current['roles'] if row['label']=='the keeper']
+    links = [link for link in current.get('identity_links',()) if link['basis']=='recognized_visit']
+    if case!='recognized':
+        assert not links and len(roles)==2
+        return
+    role, = roles
+    link, = links
+    assert role['scope_scenes']==[1,2,3]
+    assert link['role']==role['id']==last[2]['speaker']==last[4]['speaker']
+    assert last[3]['speaker'] is None
+    evidence = [blocks[int(row['block'])].source[row['start']:row['end']] for row in link['evidence']]
+    assert evidence[0]==event[:-1]
+    assert 'I recognised him at once.' in evidence
+    assert '“You are the keeper who came into my garden.”' in evidence
+
+
 @pytest.mark.parametrize('case',['confirmed','same_title','different_caller','different_request',
                                 'refusal','different_paragraph','ambiguous','distinct','one_gloss','explicit',
                                 'pdf_wrap','pdf_report_column','pdf_gloss_column'])
