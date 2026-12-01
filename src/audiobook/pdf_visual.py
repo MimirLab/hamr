@@ -137,7 +137,7 @@ def recheck_pipe_pronouns(image, words):
     subordinate = {'after','before','if','once','since','until','when','while'}
     first_person = {'am','can','could','will','would','shall','should','must','have','had','was',
                     'know','think','come','go','get','return','leave','say','hear','see','reach','arrive',
-                    'saw','heard','thought','knew','went','came','said','felt'}
+                    'saw','heard','thought','knew','went','came','said','felt','receive','received'}
     gray = image.convert('L')
 
     def vertical_stroke(row):
@@ -159,53 +159,68 @@ def recheck_pipe_pronouns(image, words):
         return (top+first,top+last,thickness)
 
     lines = {}
+    paragraphs = {}
     for index,row in enumerate(words):
         lines.setdefault(tuple(row[1:5]),[]).append(index)
+        paragraphs.setdefault(tuple(row[1:4]),[]).append(index)
+    # Quotations can continue across printed lines in one OCR paragraph.
+    # Compare the candidate's glyph with exemplars on its own physical line.
+    quote_positions = {}
+    for indices in paragraphs.values():
+        if not any(words[index][11]=='|' or opening_pipe.fullmatch(words[index][11]) for index in indices):
+            continue
+        sequence = [words[index][11] for index in indices]
+        quotes = quotations(' '.join(sequence)).quotations
+        offset = 0
+        for index,token in zip(indices,sequence):
+            if opening_pipe.fullmatch(token) and any(quote.start==offset for quote in quotes):
+                quote_positions[index] = 'opening'
+            elif token=='|' and any(quote.start<offset<quote.end for quote in quotes):
+                quote_positions[index] = 'inside'
+            offset += len(token)+1
     corrections = []
     for indices in lines.values():
         text = [words[i][11] for i in indices]
-        opening = bool(opening_pipe.fullmatch(text[0]))
-        if '|' not in text and not opening:
+        if '|' not in text and not any(opening_pipe.fullmatch(token) for token in text):
             continue
         anchors = [indices[i] for i,token in enumerate(text[:-1])
                    if token.lstrip('“"‘\'')=='I' and text[i+1].casefold().rstrip(',.;!?') in first_person]
-        quotes = quotations(' '.join(text)).quotations
         capitals = []
+        ascenders = []
         for i,token in enumerate(text):
-            # A capital followed by letters without descenders provides
-            # a visible cap line and baseline in the same printed line.
-            if opening:
-                token = token.strip("""“”‘’"'.,;:!?""")
-            if re.fullmatch(r'[A-Z][a-z]+',token) and not set(token[1:]).intersection('gjpqy'):
-                _,y,_,h = map(int,words[indices[i]][6:10])
+            # Words with a capital or an ascender and no descenders
+            # provide a top edge and baseline on this printed line.
+            token = token.strip('“”‘’"\'.,;:!?')
+            if set(token[1:]).intersection('gjpqy'):
+                continue
+            _,y,_,h = map(int,words[indices[i]][6:10])
+            if re.fullmatch(r'[A-Z][a-z]+',token):
                 capitals.append((indices[i],(y,y+h)))
+            elif re.fullmatch(r'[a-z]+',token) and set(token).intersection('bdfhklt'):
+                ascenders.append((indices[i],(y,y+h)))
         for position,token in enumerate(text[:-1]):
-            starts_quote = position==0 and opening
+            index = indices[position]
+            quoted = quote_positions.get(index)
+            starts_quote = quoted=='opening'
             if not (starts_quote or position>0 and token=='|'):
                 continue
             if text[position+1].casefold().rstrip(',.;!?') not in first_person:
                 continue
-            index = indices[position]
             stroke = vertical_stroke(words[index])
             if not stroke:
                 continue
             reason = 'matching_pronoun_on_line'
             previous = text[position-1] if position else ''
             if starts_quote:
-                if not any(quote.start==0 for quote in quotes):
-                    continue
                 reason = 'opening_quoted_pronoun_matches_cap_height'
                 comparisons = iter(capitals)
-            elif previous.casefold() in subordinate:
+            elif previous.casefold() in subordinate or (quoted=='inside' and previous.casefold()=='that'):
                 comparisons = ((anchor,vertical_stroke(words[anchor])) for anchor in anchors)
-            elif re.search(r'[A-Za-z][.!?]$',previous):
-                offset = sum(len(word)+1 for word in text[:position])
-                if not any(quote.start<offset<quote.end for quote in quotes):
-                    continue
+            elif quoted=='inside' and re.search(r'[A-Za-z][.!?]$',previous):
                 # A pipe that extends below the baseline or above the cap
                 # line is visually different from the pronoun here.
                 reason = 'quoted_sentence_initial_matches_cap_height'
-                comparisons = iter(capitals)
+                comparisons = iter(capitals or ascenders)
             else:
                 continue
             for anchor,exemplar in comparisons:
@@ -218,6 +233,7 @@ def recheck_pipe_pronouns(image, words):
                                     'exemplar_rect_pixels':list(map(int,words[anchor][6:10])),
                                     'stroke':list(stroke),'exemplar_stroke':list(exemplar)})
                 words[index] = [*row[:11],reading]
+                anchors.append(index)
                 break
     return corrections
 

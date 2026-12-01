@@ -165,6 +165,46 @@ def test_ocr_recovers_a_pronoun_after_a_sentence_inside_quoted_prose(quoted,heig
     assert bool(correction)==(expected=='I')
 
 
+@pytest.mark.parametrize('same_paragraph,height,expected', [
+    (True,21,'I'), (False,21,'|'), (True,27,'|'),
+])
+def test_ocr_uses_wrapped_quote_context_and_glyph_geometry(same_paragraph,height,expected):
+    from audiobook.pdf_visual import recheck_pipe_pronouns
+
+    image = Image.new('L',(380,130),255)
+    ImageDraw.Draw(image).rectangle((144,65,146,64+height),fill=0)
+    rows = []
+    for line,tokens in enumerate((('"I','can','wait'),('until','then.','|','must','leave."')),1):
+        paragraph = 1 if same_paragraph else line
+        top = 20 if line==1 else 65
+        for position,token in enumerate(tokens,1):
+            rows.append(['5','1','1',str(paragraph),str(line),str(position),str(64+40*(position-1)),
+                         str(top),str(3 if token=='|' else 35),str(height if token=='|' else 21),
+                         '94',token])
+    corrections = recheck_pipe_pronouns(image,rows)
+    assert rows[5][11]==expected
+    assert bool(corrections)==(expected=='I')
+
+
+def test_ocr_checks_a_quote_opening_inside_a_line_and_uses_the_verified_pronoun():
+    from audiobook.pdf_visual import recheck_pipe_pronouns
+
+    image = Image.new('L',(520,80),255)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((181,20,185,26),fill=0)
+    draw.rectangle((192,20,194,40),fill=0)
+    draw.rectangle((330,20,332,40),fill=0)
+    text = [('Mira',8,45),('said,',66,50),('"|',180,15),('have',205,45),
+            ('found',253,27),('that',284,35),('|',330,3),('received',350,80),('it."',440,21)]
+    rows = [['5','1','1','1','1',str(i),str(x),'20',str(width),'21','94',token]
+            for i,(token,x,width) in enumerate(text,1)]
+    corrections = recheck_pipe_pronouns(image,rows)
+    assert [row[11] for row in rows] == [
+        'Mira','said,','"I','have','found','that','I','received','it."']
+    assert [row['reason'] for row in corrections] == [
+        'opening_quoted_pronoun_matches_cap_height','matching_pronoun_on_line']
+
+
 @pytest.mark.parametrize(('opening','ending','top','height','verb','expected'),[
     ('“','”',20,21,'saw','“I'),
     ('"','"',20,21,'heard','"I'),
