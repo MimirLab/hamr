@@ -2318,6 +2318,81 @@ def test_narrated_personal_sign_binds_existing_names_and_resumes_owned_speech(ge
         assert continuation['cast']['speaker']=='narrator'
 
 
+@pytest.mark.parametrize(('proof','elsewhere','merged'), [
+    ('Caroline, under the assumed name of Helen, began the tour.', '', True),
+    ('Caroline wrote under the name Helen.', '', True),
+    ('Caroline’s pen name was Helen.', '', True),
+    ('Rose thought Caroline published under the name Helen.', '', False),
+    ('“Caroline published under the name Helen,” said Rose.', '', False),
+    ('Caroline wrote under the name Helen.', '“We agree,” said Helen and Caroline.', False),
+    ('Caroline wrote under the name Helen.', 'Caroline spoke to Helen.', False),
+])
+def test_explicit_pen_name_shares_the_actor_and_keeps_the_printed_label(proof,elsewhere,merged):
+    lines = ['“Please come in,” said Helen.',proof,'“I will show you the room,” said Caroline.']
+    if elsewhere:
+        lines.append(elsewhere)
+    document = Document('The tour','text','edition',[
+        Block(str(i),line,{},chapter=f'Part {i+1}') for i,line in enumerate(lines)])
+    old = plan(document,{'full_cast':{}},rule_revision='faithful-186')
+    new = plan(document,{'full_cast':{}})
+    cast = new['full_cast']
+    assert [q['parts'] for q in old['full_cast']['quotation_fragments']]==[
+        q['parts'] for q in cast['quotation_fragments']]
+    links = [row for row in cast.get('identity_links',()) if row.get('basis')=='narrated_pen_name']
+    if not merged:
+        assert not links
+        assert cast['quotation_fragments'][0]['speaker']!=cast['quotation_fragments'][
+            2 if proof.startswith('“') else 1]['speaker']
+        return
+    link, = links
+    roles = {row['label']:row for row in cast['roles']}
+    assert set(roles)=={'Narrator','Caroline'}
+    assert set(roles['Caroline']['aliases'])=={'Caroline','Helen'}
+    owner = link['role']
+    assert {q['speaker'] for q in cast['quotation_fragments']}=={owner}
+    assert [u['cast']['label'] for u in new['utterances'] if u['cast']['speaker']==owner]==['Helen','Caroline']
+    assert cast['dossiers'][owner]['spoken_words']==9
+    part = link['reveal']
+    assert part['sha256']==digest(proof[part['start']:part['end']].encode())
+
+
+@pytest.mark.parametrize('recognized_action',[True,False])
+def test_reviewed_pen_name_is_projected_before_dossier_and_casting(recognized_action):
+    from audiobook.cast_analysis import REVISION
+    from audiobook.core import key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    lines = ['“Please come in,” said Helen.',
+             'Helen stood looking out of the window.',
+             ('They saw the figure looking out of the window, and it was Caroline.' if recognized_action
+              else 'They saw the figure playing the piano, and it was Caroline.'),
+             '“I will show you the room,” said Caroline.',
+             'Everyone thought her name was Helen. She had used it and written under it for some time.',
+             'She looked around. He sat beside her, Caroline, without speaking.']
+    document = Document('The tour','text','edition',[
+        Block(str(i),line,{},chapter='Part One' if i<3 else 'Part Two') for i,line in enumerate(lines)])
+    code = plan(document,{'full_cast':{}})['full_cast']
+    assert len(code['roles'])==3
+    draft = Analysis(document,{},identity={},identity_revision=for_rules(RULES),shared_speech=True)
+    reviews = [row for row in draft.discovery['identity_questions'] if row.get('narrated_pen_name')]
+    if not recognized_action:
+        assert not reviews
+        return
+    question, = reviews
+    assert question['pair']==['Caroline','Helen']
+    assert len(question['passages'])==3 and len(question['evidence'])==5
+    receipt = {'source_sha256':document.source_sha256,'revision':REVISION,'decisions':{},
+               'runs':[],'oversized':[],'profile':{},'identity':{
+                   question['id']:{'link':'yes','kind':'alias','evidence':question['evidence']}}}
+    enhanced = plan(document,{'full_cast':{'analysis':{**receipt,'sha256':key(receipt)}}})['full_cast']
+    link, = enhanced['identity_links']
+    assert link['basis']=='verified_pen_name'
+    assert {q['speaker'] for q in enhanced['quotation_fragments']}=={link['role']}
+    assert enhanced['dossiers'][link['role']]['spoken_words']==9
+
+
 @pytest.mark.parametrize('aside,beat,report,linked', [
     ('—he did not address Thery—', 'He seemed anxious to exculpate himself from the unspoken charge.',
      'he went on breathlessly', True),

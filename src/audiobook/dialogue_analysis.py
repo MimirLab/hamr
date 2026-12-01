@@ -1189,6 +1189,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         pending.append(block)
     if pending:
         groups.append((scene,pending))
+    pen_name_scenes = []
     for scene,blocks in groups:
         visible = {block.id:visible_source(block) for block in blocks}
         for block_id in visible.keys() & mail_quotes.keys():
@@ -1269,6 +1270,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                           protected.get(block.id,()),prior):
                     shared.append({**observed,'block':block,'scene':scene})
                 previous = block.id
+        if identity_revision>=114:
+            pen_name_scenes.append((frames_by_scene[scene],text,context,locations))
         if context:
             scenes.append((frames_by_scene[scene],text,context,locations))
         for issue in scan.unresolved:
@@ -1535,6 +1538,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for pair,proof in addressed_first_names(scenes,identity_reports,bindings,block_order).items():
             if witnessed_forms.isdisjoint(pair):
                 source_aliases[pair] = proof
+    name_reviews = []
+    if identity_revision>=114:
+        from .character_review import pen_name_links
+
+        printed_names,name_reviews = pen_name_links(pen_name_scenes,identity_reports,bindings,initial_roles,
+                                                   distinct=distinct)
+        source_aliases.update(printed_names)
+        for row in name_reviews:
+            if identity and identity.get(row['id'],{}).get('link')=='yes':
+                source_aliases[tuple(row['names'])] = row['evidence'],'verified_pen_name'
     contractions = {}
     if identity_revision>=87:
         from .dialogue_titles import title_contractions
@@ -1549,6 +1562,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         identity_questions.extend(viewpoint_questions(scenes,reports,viewpoint_evidence,names))
         approved.extend(resolve(identity_questions,identity,bindings,roles,initial_roles,viewpoint_evidence,
                                 distinct=distinct))
+        identity_questions.extend(name_reviews)
         for rows in viewpoint_evidence.values():
             label = rows[0]['label']
             binding = (label.casefold(),None)
@@ -1790,6 +1804,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 preferred,alternate = (long,short) if basis=='addressed_full_name' else (short,long)
                 if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
                                      basis=basis,redirected=redirected,distinct=distinct):
+                    if basis in ('narrated_pen_name','verified_pen_name'):
+                        link['reveal'] = max(evidence,key=lambda part:(block_order[part['block']],part['end']))
                     approved.append(link)
         if contractions:
             from .character_review import merge_alias

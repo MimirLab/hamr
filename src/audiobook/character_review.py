@@ -1,7 +1,7 @@
 """Propose identity links with exact source anchors and scoped evidence."""
 
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import defaultdict, deque
 from itertools import pairwise
 import json
 import re
@@ -17,6 +17,14 @@ SYSTEM = (
     'support the link, no for distinct people, and unknown if the evidence is insufficient. '
     'Matching surnames alone do not support a link. In first-person narration identify '
     'the addressee of the marked words from the surrounding exchange.'
+)
+PEN_NAME_REVIEW = (
+    ' Resolve named referents across the supplied scenes. Pay attention to the person who '
+    'acts, their location continuing across a change of viewpoint, and whom the narration '
+    'explicitly names when someone recognizes that person. The writer can be introduced '
+    'under their pen name and then recognized by their other name. An observer, a nearby '
+    'name, or a coincident pronoun alone does not establish identity. Use no only when '
+    'the source indicates two distinct people. Use unknown when identity cannot be established.'
 )
 RECOGNITION_QUESTION = re.compile(
     r'(?:I (?:think|hope) )?(?:you (?:must|may|might)|(?:do|don[’\x27]t) you) '
@@ -83,6 +91,30 @@ GLOSS_UNCERTAINTY = re.compile(
 GLOSS_SENTENCE_BREAK = re.compile(r'[.!?;]+')
 TEMPORARY_GLOSS = re.compile(
     r'\b(?:costume|disguis(?:e[ds]?|ing)|dream(?:s|ed|ing)?|pretend\w*|on stage)\b',re.I)
+PRINTED_PERSON = (rf"(?:(?:{'|'.join(title.title() for title in sorted(TITLES))})\.?[^\S\n]+)?"
+                  rf"{PERSON_TOKEN}(?:[^\S\n]+{PERSON_TOKEN}){{0,2}}")
+PEN_NAME = re.compile(
+    rf"(?<![\w’'-])(?P<owner>{PRINTED_PERSON})(?:"
+    r"\s+(?:wrote|published)\s+under\s+(?:the\s+)?(?:name|pseudonym)\s+(?:of\s+)?"
+    r"|,\s*under\s+(?:the|his|her|their)\s+(?:assumed name|pen[- ]name|pseudonym)\s+of\s+"
+    r"|[’']s\s+(?:pen[- ]name|pseudonym)\s+(?:was|is)\s+)"
+    rf"(?P<alias>{PRINTED_PERSON})(?=\s*(?:[.,;:!?—–]|$))"
+)
+NAME_IN_USE = re.compile(
+    rf"\b(?P<possessive>his|her|their) name was (?P<alias>{PRINTED_PERSON})\.[ \t]+"
+    r"(?P<subject>He|She|They) (?:had )?(?:used it and )?(?:written|wrote|published) under it\b"
+)
+PRONOUN_NAME = re.compile(
+    rf"\b(?P<pronoun>him|her|them),\s+(?P<owner>{PRINTED_PERSON}),"
+)
+ENCOUNTER_ACTION = re.compile(
+    r"\b(?:looking out|reading|writing|playing|sitting|standing|leaning|kneeling|waiting)\b",re.I)
+ENCOUNTER_PLACE = re.compile(
+    r"\b(?P<place>window|door|gate|fire|desk|table|bench|stair|piano)(?:s|-recess(?:es)?)?\b",re.I)
+UNCERTAIN_NAME = re.compile(
+    r"\b(?:if|whether|said|heard|claimed|alleged|thought|believed|suspected|supposed|"
+    r"rumou?red|dreamed|wondered|pretended)\b", re.I
+)
 
 
 def question(kind, pair, evidence, passages, **details):
@@ -468,6 +500,150 @@ def exact_narrated_matches(scenes, pattern):
             start = resume
 
 
+def pen_name_links(scenes, reports, bindings, fixed, *, distinct=None):
+    """Collect printed alias declarations and anchored pronoun references for review."""
+    from .dialogue_context import protected_ownership
+    from .dialogue_titles import interaction
+    from .dialogue_visits import narrative
+
+    spellings = defaultdict(set)
+    for form,scope in bindings:
+        if scope is None:
+            spellings[normalize_name(form)].add(form)
+
+    def bound(label):
+        forms = spellings.get(normalize_name(label),())
+        return next(iter(forms)) if len(forms)==1 else None
+
+    def valid(owner,alias):
+        if not owner or not alias:
+            return False
+        a,b = bindings[owner,None],bindings[alias,None]
+        return a!=b and not (a in fixed and b in fixed or distinct and distinct(a,b))
+
+    direct = defaultdict(dict)
+    indirect = defaultdict(dict)
+    prior_scenes = deque(maxlen=2)
+    for _,text,quotes,locations in scenes:
+        prose = narrative(text,quotes,0,len(text))
+        offsets = [start for _,start,_ in locations]
+        blocks = {block.id:block for block,_,_ in locations}
+        def evidence(match):
+            first,last = match.span()
+            if text[first:last]!=prose[first:last]:
+                return None
+            part = witness(locations,offsets,text,first,last)
+            if part and not protected_ownership(blocks[part['block']],part):
+                return part
+            return None
+
+        for match in PEN_NAME.finditer(prose):
+            owner,alias = bound(match['owner']),bound(match['alias'])
+            lead = prose[max(0,match.start()-85):match.start()]
+            clause = re.split(r'[.!?;\n]',lead)[-1]
+            if valid(owner,alias) and not UNCERTAIN_NAME.search(clause) and (part:=evidence(match)):
+                direct[alias].setdefault(owner,([part],'narrated_pen_name'))
+        for match in NAME_IN_USE.finditer(prose):
+            subject,object_form = {'his':('He','him'),'her':('She','her'),'their':('They','them')}[match['possessive']]
+            alias = bound(match['alias'])
+            if not alias or match['subject']!=subject or not (part:=evidence(match)):
+                continue
+            for anchor in PRONOUN_NAME.finditer(prose,match.end(),min(len(prose),match.end()+2300)):
+                owner = bound(anchor['owner'])
+                if anchor['pronoun']!=object_form or not valid(owner,alias) or not (named:=evidence(anchor)):
+                    continue
+                corroboration,passages = earlier_recognition(prior_scenes,owner,alias,subject)
+                if not corroboration:
+                    continue
+                context = text[max(0,match.start()-1000):min(len(text),anchor.end()+400)]
+                indirect[alias].setdefault(owner,question('alias',[anchor['owner'],match['alias']],
+                    [*corroboration,part,named],[*passages,context],names=[owner,alias],narrated_pen_name=True))
+        prior_scenes.append((text,prose,locations))
+
+    def contradicted(owner,alias):
+        for _,text,quotes,_ in scenes:
+            by_name = defaultdict(list)
+            for row in quotes:
+                if report:=reports.get(row['fragment']['id']):
+                    name = report['actor'].casefold()
+                    if name in (owner,alias):
+                        by_name[name].append(report)
+            if interaction(text,owner,alias,by_name):
+                return True
+        return False
+
+    links = {}
+    questions = []
+    for alias in sorted(direct.keys() | indirect.keys()):
+        candidates = direct.get(alias) or indirect[alias]
+        if len(candidates)!=1:
+            continue
+        owner, = candidates
+        if contradicted(owner,alias):
+            continue
+        if alias in direct:
+            links[owner,alias] = candidates[owner]
+        else:
+            questions.append(candidates[owner])
+    return links,questions
+
+
+def earlier_recognition(scenes, owner, alias, subject):
+    """Find the same described activity and landmark under the two names."""
+    from .boundaries import sentence_spans
+    from .dialogue_context import protected_ownership
+
+    def event(sentence):
+        return {(action[0].casefold(),place['place'].casefold())
+                for action in ENCOUNTER_ACTION.finditer(sentence)
+                for place in ENCOUNTER_PLACE.finditer(sentence)
+                if abs(action.start()-place.start())<=90}
+
+    recognition = re.compile(
+        r"\b(?:and it was|proved to be|turned out to be)\s+"+
+        r"\s+".join(map(re.escape,owner.split()))+r"(?=[.,;!?])",re.I)
+    printed = re.compile(r"(?<![\w’'-])"+r"\s+".join(map(re.escape,alias.split()))+r"(?![\w’'-])",re.I)
+    for text,prose,locations in reversed(scenes):
+        offsets = [start for _,start,_ in locations]
+        for match in recognition.finditer(prose):
+            recognition_index = bisect_right(offsets,match.start())-1
+            observed,begin,end = locations[recognition_index]
+            observed_sentence = next((row for row in sentence_spans(prose[begin:end])
+                                      if row['start']<=match.start()-begin<row['end']),None)
+            if not observed_sentence:
+                continue
+            first,last = (begin+observed_sentence[key] for key in ('start','end'))
+            if not (recognized_event:=event(prose[first:last])):
+                continue
+            observed_part = witness(locations,offsets,text,first,last)
+            if observed_part is None or protected_ownership(observed,observed_part):
+                continue
+            first = max(0,match.start()-8500)
+            introductions = list(printed.finditer(prose,first,match.start()))
+            if not introductions:
+                continue
+            introduction = introductions[-1]
+            index = bisect_right(offsets,introduction.start())-1
+            block,start,stop = locations[index]
+            part = witness(locations,offsets,text,*introduction.span())
+            if part is None or protected_ownership(block,part) or prose[start:introduction.start()].strip():
+                continue
+            for source,lo,hi in locations[index:min(index+2,recognition_index)]:
+                initial = next(iter(sentence_spans(prose[lo:hi])),None)
+                if not initial:
+                    continue
+                first,last = lo+initial['start'],lo+initial['end']
+                activity = prose[first:last]
+                named = printed.match(activity) if lo==start else re.match(rf"{subject}\b",activity)
+                if not named or not (recognized_event & event(activity)):
+                    continue
+                actual = witness(locations,offsets,text,first,last)
+                if actual is not None and not protected_ownership(source,actual):
+                    after = min(locations[index+1][2],stop+650) if index+1<recognition_index else stop
+                    return [part,actual,observed_part],[text[start:after],text[begin:end]]
+    return [],[]
+
+
 def narrated_name_signs(scenes, reports, bindings):
     """Link two reported forms when the narration gives one their shared gesture."""
     from .dialogue_titles import interaction
@@ -723,7 +899,8 @@ def read_question(runtime, row):
     request = {'question':question_text,'names':row['pair'],'source_excerpts':row['passages']}
     schema = {'type':'object','properties':{'link':{'type':'string','enum':['yes','no','unknown']}},
               'required':['link'],'additionalProperties':False}
-    reply,observation = runtime.decide([{'role':'system','content':SYSTEM},
+    guidance = SYSTEM+PEN_NAME_REVIEW if row.get('narrated_pen_name') else SYSTEM
+    reply,observation = runtime.decide([{'role':'system','content':guidance},
         {'role':'user','content':json.dumps(request,ensure_ascii=False)}],schema,32)
     decision = reply.get('link')
     return decision if decision in ('yes','no','unknown') else 'unknown',observation

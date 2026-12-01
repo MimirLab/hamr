@@ -233,6 +233,9 @@ class Analysis:
         self.discovery = discover(document,self.roles,self.reporting_rules,identity,
                                   identity_revision=identity_revision,shared_speech=shared_speech,
                                   source_bound_roles=bool(supplied) and 'source_sha256' in config)
+        self.pen_name_reveals = {link['role']:(self.block_order[link['reveal']['block']],link['reveal']['end'])
+                                 for link in self.discovery['identity_links']
+                                 if link.get('basis') in ('narrated_pen_name','verified_pen_name')}
         self.ambiguous_reports = {}
         if self.discovery['identity_revision']>=19:
             for fragment in self.discovery['quotation_fragments']:
@@ -382,6 +385,10 @@ class Analysis:
             if (not label and span.get('basis')=='explicit_reporting_clause'
                     and speaker==discovered.get('speaker')):
                 label = discovered.get('presentation_label')
+            reveal = self.pen_name_reveals.get(speaker)
+            if (not label and reveal and (self.block_order[block.id],span['start'])<reveal
+                    and span.get('basis') in ('contextual_speaker','enhanced_cast','verified_cast_report','cast_exchange')):
+                label = 'Unnamed speaker'
             projected.append({'start':start, 'end':end, 'speaker':speaker, 'basis':span.get('basis', 'authored'),
                               'delivery':span.get('delivery'),
                               'presentation_label':self.presentation_label(viewpoint,block.id,span['start'],speaker) or label,
