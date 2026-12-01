@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev153
+# hamr 0.4.9.dev154
+
+- Full Cast can return a dashed pickup to its original speaker when a separately attributed reply supplies the missing noun. The actor who answers still speaks their own words. Hamr keeps that contribution in the book's original order and avoids generating an incomplete sentence as a single-actor request.
+
+## hamr 0.4.9.dev153
 
 - Full Cast can follow a named reporting tag when the title and surname wrap onto two lines within one paragraph. It keeps the exact printed ranges and does not treat separate paragraphs as one name.
 

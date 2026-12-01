@@ -341,6 +341,55 @@ def test_one_performance_can_cross_both_a_narrator_tag_and_a_spoken_interruption
     assert continued_dialogue.selection(job,first)==take
 
 
+@pytest.mark.parametrize('change',[None,'different_reader','independent_reply','removed_pickup'])
+def test_a_second_speaker_can_supply_the_object_of_a_continuing_phrase(tmp_path,change):
+    source = tmp_path/'lobsters.txt'
+    text = ('‘Then, you know,’ the Mock Turtle went on, ‘you throw the--’\n\n'
+            '‘The lobsters!’ shouted the Gryphon, with a bound into the air.\n\n'
+            '‘--as far out to sea as you can--’\n\n'
+            '‘Swim after them!’ screamed the Gryphon.')
+    if change=='different_reader':
+        text = text.replace('screamed the Gryphon','screamed Alice')
+    if change=='independent_reply':
+        text = text.replace('The lobsters!','Wait for me!')
+    if change=='removed_pickup':
+        text = text.replace('‘--as far', '‘As far')
+    source.write_text(text,encoding='utf-8')
+    document = inspect(source)
+    earlier,current = [plan(document,{'full_cast':{}},rule_revision=f'faithful-{revision}')
+                       for revision in (177,178)]
+    spoken = lambda book:[token for unit in book['utterances'] for token in words(unit['text'])]
+    assert spoken(earlier)==spoken(current)
+    pickup = next(unit for unit in current['utterances'] if 'out to sea' in unit['text'])
+    older = next(unit for unit in earlier['utterances'] if 'out to sea' in unit['text'])
+    bindings = [q for q in current['full_cast']['quotation_fragments'] if q.get('phrase_completion')]
+    if change:
+        assert not bindings
+        assert pickup['cast']['speaker']==older['cast']['speaker']
+        return
+    assert older['cast']['label']=='Narrator'
+    assert pickup['cast']['label']=='the Mock Turtle'
+    quote, = bindings
+    source_roles = {row['id']:row['label'] for row in current['full_cast']['roles']}
+    by_id = {q['id']:q for q in current['full_cast']['quotation_fragments']}
+    assert source_roles[by_id[quote['phrase_completion']['contribution']]['speaker']]=='the Gryphon'
+    own = {block.id:block.source for block in document.blocks}
+    for part in quote['attribution_witness']['parts']:
+        assert part['visible_sha256']==digest(own[part['block']][part['start']:part['end']].encode())
+    (_,last,group),=continued_dialogue.source_turns(current)
+    assert last['text']=='‘you throw the--’' and group['parts']==['Then, you know,','you throw the--']
+
+
+def test_an_explicitly_owned_return_keeps_the_other_speakers_completion(tmp_path):
+    source = tmp_path/'rope.txt'
+    source.write_text('“We can carry the--” said Mira.\n\n'
+                      '“The rope!” said Owen.\n\n'
+                      '“--through the gate,” Mira went on.',encoding='utf-8')
+    reading = plan(inspect(source),{'full_cast':{}})
+    assert len(list(continued_dialogue.source_turns(reading,20)))==1
+    assert not list(continued_dialogue.source_turns(reading,21))
+
+
 def test_resumed_actor_keeps_a_continuing_clause_before_another_reporting_tag(tmp_path):
     source = tmp_path/'exchange.txt'
     source.write_text('“Before you go,” said Mira, “take the—”\n\n'
