@@ -2,7 +2,7 @@ from __future__ import annotations
 import re,time,unicodedata
 from difflib import SequenceMatcher
 from .core import Error,loadjson,writejson,key,check_revision
-from .jobs import clip_key,valid_take,summary,final_path,verify_publication,take_signature,take_selection
+from .jobs import clip_key,valid_take,summary,final_path,verify_publication,take_signature,take_selection,quote_retake
 from .installation import command
 from .full_cast import effective_voice
 from .planner import count_words,SMALL,TENS,COUNT_RE
@@ -222,10 +222,17 @@ def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,mode
             attempts[entry['identity'],entry['seed']] = ('replacement_opening_confirmation', RETAKEN_OPENING_REVIEW)
         elif 'terminal_endings' in (entry.get('word_disagreement') or {}):
             attempts[entry['identity'],entry['seed']] = ('replacement_ending_confirmation', RETAKEN_ENDING_REVIEW)
-    if not attempts:
+    if not attempts and not any('unwrapped_quote_voice_sha256' in row for row in job.get('automatic_retakes',())):
         return None
-    candidates = [(unit,row,attempt) for unit,row in zip(utterances,rows)
-                  if not row['flags'] and (attempt:=attempts.get((take_selection(unit),unit.get('seed',42))))]
+    candidates = []
+    for unit,row in zip(utterances,rows):
+        if row['flags']:
+            continue
+        attempt = attempts.get((take_selection(unit),unit.get('seed',42)))
+        if not attempt and quote_retake(job,unit):
+            attempt = ('replacement_ending_confirmation',RETAKEN_ENDING_REVIEW)
+        if attempt:
+            candidates.append((unit,row,attempt))
     targets = [(unit,row) for unit,row,_ in candidates]
     identity, observed = observe_subset(store,job,targets,python,model,{model_fingerprint(primary)},
                                         label='Speech QA replacement boundaries',saved=saved,recheck=recheck)

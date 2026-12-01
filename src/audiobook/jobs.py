@@ -210,9 +210,31 @@ def bind_speech(store,job):
     return performance_bound or cast_bound
 
 
+def quote_retake(job,unit,voice=None):
+    """Find the active input-only change for this exact recorded role and occurrence."""
+    seed = unit.get('seed',42)
+    if job.get('speech_text_revision')!=2:
+        return None
+    for record in reversed(job.get('automatic_retakes',())):
+        voice_sha = record.get('unwrapped_quote_voice_sha256')
+        if not voice_sha or record.get('seed')!=seed or record['identity']!=take_selection(unit):
+            continue
+        voice = full_cast.effective_voice(job,unit) if voice is None else voice
+        if voice_sha==key(full_cast.voice_identity(voice)) and (text:=speech_text.actor_quote(unit)):
+            return record,text
+    return None
+
+
+def planned_request(job,unit,voice):
+    text,options = performance.request(unit)
+    if text==unit['text'] and (attempt:=quote_retake(job,unit,voice)):
+        _,text = attempt
+    return text,options
+
+
 def clip_key(u,j):
-    text,options=performance.request(u)
     voice = full_cast.effective_voice(j,u)
+    text,options=planned_request(j,u,voice)
     identity={'text':speech_text.clean(j,text),'language':u['language'],'voice':full_cast.voice_identity(voice) if 'cast' in u else voice,'backend':j['backend'],
               'seed':options['seed'],'split_chars':0,'max_new_tokens':1500,
               'cfg_scale':options.get('cfg_scale',1),'codec':'hoppou-s16le-24000',
@@ -302,7 +324,7 @@ def speak_text(engine,job,text,voice,options):
 
 
 def speak(engine,unit,voice,job=None):
-    text,options=performance.request(unit)
+    text,options=planned_request(job or {},unit,voice)
     return speak_text(engine,job or {},text,voice,options)
 
 def valid_clip(store,k,*,voice_sha256=None):
@@ -704,8 +726,9 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                                 f"Run {retry} to render using the job's saved speech profile. Verified recordings are kept.")
                 selected=list(todo.items())[:max_new_takes] if max_new_takes is not None else list(todo.items())
                 for _,take in selected:
-                    request_text,options=performance.request(take)
-                    try:validate_request(speech_text.clean(j,request_text),full_cast.effective_voice(j,take),options.get('instruction'))
+                    voice=full_cast.effective_voice(j,take)
+                    request_text,options=planned_request(j,take,voice)
+                    try:validate_request(speech_text.clean(j,request_text),voice,options.get('instruction'))
                     except Error:
                         j['failed_take']={'utterance':take['id'],'key':clip_key(take,j),'seed':take.get('seed',42)};raise
                 with closing(generate_with_timing(
@@ -1080,11 +1103,14 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
     eligible = {row['binding'] for row in j.get('continued_dialogue',{}).get('units',{}).values()}
     echoes = [{'utterance':unit['id'],**unit['fragment_echo']}
                for unit in units if unit.get('fragment_echo')]
+    quote_retakes = [{'utterance':unit['id'],'seed':attempt[0]['seed'],'reasons':attempt[0]['reasons']}
+                    for unit in units if (attempt:=quote_retake(j,unit))]
     writejson(stage/'report.json',{'schema_version':1,'job':j['id'],'revision':j['revision'],'metrics':metrics,'warnings':j['plan']['warnings']+metadata_receipt['warnings'],'issues':j['plan']['issues'],'qa':qa_message,'backend':j['backend'],'voice':{k:v for k,v in j['voice'].items() if k!='transcript'},'publication_metadata':metadata_receipt,'mastering':master_report,'container_duration':actual,'decoded_audio':decoded_audio,'pcm_samples':total,'created':time.time(),
                                   **({'quote_timing':timing} if timing else {}),
                                   **({'continued_dialogue':{'eligible_turns':len(eligible),'fragments':continued}}
                                      if eligible else {}),
-                                  **({'fragment_echoes':echoes} if echoes else {})})
+                                  **({'fragment_echoes':echoes} if echoes else {}),
+                                  **({'actor_quote_retakes':quote_retakes} if quote_retakes else {})})
     (stage/'chapters.ffmeta').unlink()
     files={p.name:filehash(p) for p in stage.iterdir() if p.name!='owner.json'}
     writejson(stage/'manifest.json',{'schema_version':1,'job':j['id'],'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'source_sha256':j['document']['source_sha256'],'files':files})
@@ -1302,6 +1328,14 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                               if target['cast'].get('shared_dialogue') else ('reading_parts',))}}
                                    if 'reading_parts' in target.get('cast',{}) else {}),
                                 **({'performance':target['performance']} if target.get('performance') else {})}
+                if (j.get('speech_text_revision')==2 and witness
+                        and set(automatic['reasons'])=={'unstable_ending_observation'}
+                        and not any(row['identity']==identity and row.get('unwrapped_quote_voice_sha256')
+                                    for row in history)
+                        and not continued_dialogue.selection(j,target) and not quote_timing.active(j,target)
+                        and speech_text.actor_quote(target)):
+                    voice = full_cast.effective_voice(j,target)
+                    retake_record['unwrapped_quote_voice_sha256'] = key(full_cast.voice_identity(voice))
                 history.append(retake_record)
             j['repairs'].append({'kind':'retake','utterance':retake,'seed':seed})
             if seed_only:
@@ -1347,6 +1381,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                                    delivery_context=delivery_context)
             if upgrade_rules and 'full_cast' in j['plan']:
                 j['continued_dialogue_contract'] = continued_dialogue.REVISION
+                j['speech_text_revision'] = speech_text.REVISION
             if cast_policy is not None and _dossier_refresh_from is None:
                 from .cast_reference import discard_edited_references
 

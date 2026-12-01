@@ -7,6 +7,7 @@ import wave
 from . import performance, speech_text
 from .backend import Engine, validate_request
 from .core import Error, RATE, atomic, digest, filehash, key, loadjson, writejson
+from .jobs import planned_request
 
 
 VARIANT_FIELDS = {'seed', 'instruction', 'markers', 'cfg_scale', 'frame_guidance',
@@ -24,7 +25,7 @@ def read_controls(path):
 def requests(unit, voice, backend, controls, *, job=None):
     if not isinstance(controls, dict) or not controls:
         raise Error('preview_compare', 'Supply a JSON object with at least one named take.')
-    saved_text, saved_options = performance.request(unit)
+    saved_text, saved_options = planned_request(job or {},unit,voice)
     parallel = backend['settings'].get('parallel', 1)
     for name, controls_for_take in controls.items():
         if not name or not name.isprintable() or not isinstance(controls_for_take, dict):

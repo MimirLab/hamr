@@ -477,3 +477,106 @@ def test_copied_model_cannot_confirm_its_own_disagreement(tmp_path,monkeypatch):
     checkpoint=json.loads((store.path(job)/'pipeline.json').read_text())
     assert result['status']=='needs_review' and checkpoint['second_observer_status']=='duplicate_or_unverified_model'
     assert calls==[first,first] and not store.get(job['id'])['automatic_retakes']
+
+
+@pytest.mark.parametrize('confirms_replacement',[True,False])
+def test_owned_quote_ending_retake_keeps_source_and_requires_an_independent_readback(
+        tmp_path,monkeypatch,confirms_replacement):
+    from audiobook.core import Store,loadjson,writejson
+
+    printed = '“I haven’t,”'
+    actor_text = 'I haven’t,'
+    source = tmp_path/'dialogue.txt'
+    source.write_text(printed+' said Mira.\n\nThe hallway was quiet.',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    writejson(store.root/'settings.json',{'test':'speaker quote recovery'})
+    role, = [row for row in plan(jobs.inspect(source),{'full_cast':{}})['full_cast']['roles']
+             if row['label']=='Mira']
+    job = jobs.create(store,source,voice='cast:james-burke',output=tmp_path,
+                      policy={'full_cast':{'roles':{role['id']:'narrator'}}})['job']
+    primary,secondary = Path('/primary'),Path('/secondary')
+    calls = []
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,text,voice,seed=42,**kwargs):
+            calls.append((text,seed))
+            pcm = (np.sin(np.arange(6000)*2*np.pi*(400+seed+len(text))/24000)*10000).astype('<i2')
+            return validate_pcm(pcm.tobytes(),text)
+
+    def identity(python,model,worker):
+        return {'model_files':{'model.bin':model.name}}
+
+    def observe(store,current,utterances,python,model):
+        rows = []
+        for unit in utterances:
+            clip = jobs.valid_take(store,current,unit,jobs.clip_key(unit,current))
+            spoken = unit['text']
+            if spoken==printed and unit.get('seed',42)==42 and model==primary:
+                spoken = actor_text+' said'
+            rows.append({'utterance':unit['id'],'text':spoken,'audio_seconds':clip['seconds'],
+                         'pcm_sha256':clip['sha256'],'audio_samples':clip['samples'],
+                         'segments':[{'text':spoken,'start':0,'end':clip['seconds']}]})
+        return rows,identity(python,model,None),{}
+
+    def recognize(python,model,clips):
+        clip, = clips
+        if model==primary:
+            assert clip['receipt']['samples']==6000+pipeline.qa_cache.ENDING_PAD_SAMPLES
+            heard = actor_text
+        else:
+            heard = actor_text if confirms_replacement else 'I have.'
+        return [{'text':heard,'timing_kind':'unavailable','segments':[],'seconds':0}]
+
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    monkeypatch.setattr(pipeline.qa_cache,'observer_identity',identity)
+    monkeypatch.setattr(pipeline.qa_cache,'observe',observe)
+    monkeypatch.setattr(pipeline.qa_cache,'recognize',recognize)
+    interrupted = RuntimeError('interrupted after quote retake')
+    with monkeypatch.context() as once:
+        def fault(point):
+            if point=='after_automatic_retake_commit':
+                raise interrupted
+        once.setattr(pipeline,'fault',fault)
+        with pytest.raises(RuntimeError,match='interrupted after quote retake'):
+            pipeline.run(store,job,Path('/unused'),primary,second_model=secondary)
+    saved = store.get(job)
+    original, = saved['automatic_retakes']
+    assert original['unwrapped_quote_voice_sha256'] and original['reasons']==['unstable_ending_observation']
+    first = jobs.valid_clip(store,original['previous_clip'])
+    assert first['sha256']==original['previous_pcm_sha256']
+    store.db.close()
+    store = Store(tmp_path/'state')
+    result = pipeline.run(store,job,Path('/unused'),primary,second_model=secondary)
+    final = store.get(job)
+    unit, = [unit for unit in final['plan']['utterances'] if unit['cast']['label']=='Mira']
+    assert unit['text']==printed
+    assert jobs.quote_retake(final,unit)[1]==actor_text
+    assert jobs.speech_text.actor_quote({**unit,'delivery_boundary':'incomplete'})==actor_text
+    assert not jobs.quote_retake({**final,'speech_text_revision':1},unit)
+    voice = jobs.full_cast.effective_voice(final,unit)
+    assert not jobs.quote_retake(final,unit,{**voice,'transcript':'Different conditioning words.'})
+    assert not jobs.quote_retake(final,{**unit,'performance_candidate':{'recipe':'whisper'}})
+    assert not jobs.speech_text.actor_quote({**unit,'text':'“He actually said ‘no.’”'})
+    from audiobook.preview_compare import requests
+    cases = list(requests(unit,voice,{'settings':{}},{'saved':{},'printed':{'markers':False}},job=final))
+    assert [case[1] for case in cases]==[actor_text,printed]
+    assert [(text,seed) for text,seed in calls if 'haven’t' in text]==[(printed,42),(actor_text,43)]
+    assert len(calls)==len(final['plan']['utterances'])+1
+    audio = jobs.valid_take(store,final,unit,jobs.clip_key(unit,final))
+    assert audio and audio['sha256']!=first['sha256']
+    assert jobs.valid_clip(store,original['previous_clip'])==first
+    assert result['status']==('ready' if confirms_replacement else 'needs_review')
+    if confirms_replacement:
+        publication = Path(result['output'])
+        companion = loadjson(publication/'companion.json')
+        assert companion['segments'][0]['text']==printed
+        report = loadjson(publication/'report.json')
+        assert report['actor_quote_retakes']==[
+            {'utterance':unit['id'],'seed':43,'reasons':['unstable_ending_observation']}]
+    else:
+        check = loadjson(store.path(final)/f"qa-r{final['revision']}.json")
+        checked, = [row for row in check['rows'] if row['utterance']==unit['id']]
+        assert pipeline.qa.RETAKEN_ENDING_REVIEW in checked['flags']

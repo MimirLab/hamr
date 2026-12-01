@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev136
+# hamr 0.4.9.dev137
+
+- Full Cast can retake a verified standalone actor quote with its exterior quote marks removed from the speech request when offline checkers disagree about a trailing word. The source keeps the printed quote, and a second checker must confirm the replacement before publication.
+
+## hamr 0.4.9.dev136
 
 - Full Cast recognizes a continuing sentence with independently attributed replies printed in parentheses. The narrator keeps the reporting words, and a speaker’s false start and correction keep their own takes. Hamr can generate the interrupted actor’s thought as one request and use it when every cut passes the existing timing and speech checks.
 

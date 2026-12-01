@@ -5,16 +5,30 @@ import re
 from .core import Error
 
 
-REVISION = 1
+REVISION = 2
 WORD_JOINERS = "\ufeff\u2060"
 PUNCTUATION_LAYOUT = re.compile(r'(?<![\ufeff\u2060 \u200a])[\ufeff\u2060 \u200a]++[—…]')
 DROP_JOINERS = str.maketrans('', '', WORD_JOINERS)
 
 
 def clean(job, text):
-    if job.get('speech_text_revision') != REVISION or not any(mark in text for mark in WORD_JOINERS):
+    if job.get('speech_text_revision') not in (1,2) or not any(mark in text for mark in WORD_JOINERS):
         return text
     return PUNCTUATION_LAYOUT.sub(lambda match: match[0].translate(DROP_JOINERS), text)
+
+
+def actor_quote(unit):
+    """Return the spoken interior of one whole, source-owned actor quote."""
+    from .continued_dialogue import complete_quote_text, independently_directed
+
+    cast = unit.get('cast',{})
+    parts = cast.get('reading_parts')
+    if cast.get('kind')!='dialogue' or not parts or independently_directed(unit,require_complete=False):
+        return ''
+    evidence = [{field:part[field] for field in ('block','start','end')} for part in cast.get('evidence',())]
+    if parts!=evidence:
+        return ''
+    return complete_quote_text(unit['text'])
 
 
 def request(job, text, options):
