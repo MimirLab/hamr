@@ -2726,6 +2726,42 @@ def test_recognized_visitor_keeps_one_actor_without_assigning_the_narrator(case)
     assert '“You are the keeper who came into my garden.”' in evidence
 
 
+@pytest.mark.parametrize('case',['same_visitor','wrong_sighting','new_speaker','unmatched_repeat'])
+def test_witnessed_visit_preserves_narrator_and_visitor_speech(case):
+    arrival = 'A keeper came into my garden. I looked down and saw him by the steps.'
+    question,reply,follow,answer = ('“Where are you going?”','“God knows.”',
+                                    '“Are you trying to hide?”','“That’s it.”')
+    paragraphs = [arrival,question+' I asked.',reply,follow,answer,'“Come inside,” I said.',
+                  '“Is it safe?” he asked.','“What has happened?” I asked.',
+                  '“What hasn’t?” I could see he made a gesture of despair. “We lost the key,” he repeated.',
+                  '“I lay still,” he said, “while the gate was closing.”',
+                  'The keeper examined his hands.','The keeper reached for the lantern.']
+    if case=='wrong_sighting':
+        paragraphs[0] = arrival.replace('saw him','saw her')
+    if case=='new_speaker':
+        paragraphs.insert(1,'Another visitor stepped in.')
+    prior = '“There’s nothing left. We’re beat.”'
+    repeat = '“We’re beat.”' if case!='unmatched_repeat' else '“We have to go.”'
+    story = ['Chapter I',*paragraphs,'Chapter II','“I know this road,” said the keeper.',
+             'Chapter III','I recognised him at once.','“You are the keeper who came into my garden.”',
+             prior,'I stared. I understood as soon as he spoke. He repeated his words, '+repeat,
+             '“So we should leave,” said the keeper.']
+    blocks = [Block(str(index),text,{}) for index,text in enumerate(story)]
+    document = Document('The keeper','text','edition',blocks)
+    old = plan(document,{'full_cast':{}},rule_revision='faithful-182')['full_cast']
+    current = plan(document,{'full_cast':{}})['full_cast']
+    original,observed = (graph['quotation_fragments'] for graph in (old,current))
+    assert [row['parts'] for row in original]==[row['parts'] for row in observed]
+    actor, = [row['id'] for row in current['roles'] if row['label']=='the keeper']
+    owners = {''.join(blocks[int(part['block'])].source[part['start']:part['end']]
+                      for part in row['parts']):row['speaker'] for row in observed}
+    initial = {question:'narrator',reply:actor,follow:'narrator',answer:actor,'“Is it safe?”':actor,
+               '“What hasn’t?”':actor,'“while the gate was closing.”':actor}
+    for quote,owner in initial.items():
+        assert owners[quote]==(None if case in ('wrong_sighting','new_speaker') else owner)
+    assert owners[prior]==owners[repeat]==(None if case=='unmatched_repeat' else actor)
+
+
 @pytest.mark.parametrize('case',['confirmed','same_title','different_caller','different_request',
                                 'refusal','different_paragraph','ambiguous','distinct','one_gloss','explicit',
                                 'pdf_wrap','pdf_report_column','pdf_gloss_column'])

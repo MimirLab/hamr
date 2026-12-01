@@ -1,4 +1,9 @@
-# hamr 0.4.9.dev161
+# hamr 0.4.9.dev162
+
+- Full Cast can use an explicitly recalled meeting to connect an anonymous arrival and a returning character. The identity can carry across chapters when the source witnesses agree.
+- Local reporting clauses, consecutive questions and replies, and explicitly repeated words can establish speech during the witnessed exchange. The narrator and visitor keep their own lines, and a new participant stops the local inference.
+
+## hamr 0.4.9.dev161
 
 - Full Cast keeps an actor’s thought together when the next line has a report such as “she repeated her words.” The pronoun is the subject of that report. The preceding speech keeps its own speaker evidence.
 - When the speech check disputes the ending of a repeated line read by the narrator, Hamr can try a sentence break in the Breeze request. Both speech checkers must recover the planned words. The companion keeps the original punctuation.

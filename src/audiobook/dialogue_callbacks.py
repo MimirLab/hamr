@@ -307,9 +307,14 @@ def recognized_visits(scenes,reports,bindings,roles,work_frames,viewpoints):
                 continue
             _,named_text,_,named_locations,named_owners = parsed[earlier_scope]
             old_report,new_report = named_owners[form],owners[form]
-            yield form,arrival,earlier_scope,scope,[
+            witness = [
                 *source_parts(prior_text,prior_locations,meeting.span(),
                               *(match.span() for match in list(paragraphs.values())[:2])),
                 *source_parts(named_text,named_locations,old_report['scene_mention']),
                 *source_parts(text,locations,(begin+noticed.start(),begin+noticed.end()),(start,stop),
                               new_report['scene_mention'])]
+            yield form,arrival,earlier_scope,scope,witness,{
+                'arrival':(meeting.end(),mentioned[0].start()),
+                'recognition':(stop,new_report['quote'].start),
+                'viewpoint':narrator[1] or 'narrator',
+                'pronoun':'he' if noticed['object']=='him' else 'she'}

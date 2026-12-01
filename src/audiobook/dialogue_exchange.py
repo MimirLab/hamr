@@ -5,10 +5,10 @@ from itertools import pairwise
 import re
 
 from .core import digest
-from .dialogue_callbacks import attested_continuation
+from .dialogue_callbacks import attested_continuation, spoken
 from .dialogue_context import NEUTER_ACTOR, compatible, named_roles, protected_ownership
 from .dialogue_identity import normalize_name, person_name
-from .dialogue_visits import weak_owner
+from .dialogue_visits import ENTRY, OBJECT, narrative, weak_owner
 from .pdf_layout import adjacent_native_lines
 
 
@@ -19,6 +19,16 @@ TURN_BREAK = re.compile(r"\s*(?:--|[—–])?\s*")
 REFLECTION = re.compile(r"\s*(?:had\s+)?(?:meant|wanted|intended)\s+to\s+(?:say|ask)\b",re.I)
 NEW_PARTICIPANT = re.compile(
     r"\b(?:another\s+(?!to\b)[a-z-]+|someone|somebody|stranger|arrived|entered|came in|joined)\b",re.I)
+SEES_VISITOR = re.compile(r'\bI\s+(?:looked\s+(?:down|up|back|around)\s+and\s+)?'
+                         r'(?:saw|watched|noticed|recognised|recognized)\s+(?P<object>him|her)\b')
+VISIT_BREAK = re.compile(r'\b(?:we\s+parted|(?:he|she)\s+(?:departed|left (?:the|my) '
+                         r'(?:room|house)|went away)|(?:another|someone|somebody)\b'
+                         r'[^.!?;:]{0,65}\b(?:spoke|said|asked|entered|joined|stepped in))\b',re.I)
+QUESTION_ECHO = re.compile(r"what\s+(?P<verb>has|have|had|is|was|were|do|does|did)n['’]t\?").fullmatch
+VIEWED_GESTURE = re.compile(
+    r'\bI\s+(?:(?:could\s+)?see|saw)\s+(?:that\s+)?(?P<subject>he|she)\s+'
+    r'(?:made|gave)\s+(?:a|an)\s+gesture[^.!?;:]{0,75}\.\s*\Z',re.I)
+HEARD_VISITOR = re.compile(r'\b(?:as soon as|so soon as)\s+(?P<subject>he|she)\s+spoke\b',re.I)
 PASSIVE_CUES = {'alternating_turn','nearby_name'}
 REPLY_CUES = PASSIVE_CUES | {'local_reported_turn'}
 BODY_PART = r'(?:breath|face|eyes?|feet|hands?|head|legs?|arms?|skin|tail|whiskers?|wings?|fur)'
@@ -47,6 +57,106 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
             return []
         evidence.append({**part,'visible_sha256':digest(text[a:b].encode())})
     return evidence
+
+
+def witnessed_visit_speech(scene,reports,roles,role,narrator,pronoun,bounds,source,block_order,*,arrival):
+    """Resolve speech reports and bounded exchanges during an independently witnessed visit."""
+    from .dialogue_analysis import REPEATED_WORD_REPORT
+
+    _,text,quotes,locations = scene
+    start,end = bounds
+    offsets = [begin for _,begin,_ in locations]
+    if not start<end or not compatible(roles[role],pronoun):
+        return
+    witnesses = [{key:value for key,value in part.items() if key!='sha256'}
+                 | {'visible_sha256':part['sha256']} for part in source]
+    prose = narrative(text,quotes,start,end)
+    if arrival:
+        seen = SEES_VISITOR.search(prose,0,min(len(prose),360))
+        if not seen or seen['object']!=OBJECT[pronoun]:
+            return
+        sight = exchange_witnesses(text,locations,offsets,block_order,start+seen.start(),start+seen.end())
+        if not sight:
+            return
+        witnesses = [*witnesses,*sight]
+        start += seen.end()
+        prose = narrative(text,quotes,start,end)
+    participants = {pronoun,'i','we',normalize_name(roles[role]['label'])}
+    new_actor = next((match for match in ENTRY.finditer(prose)
+                      if normalize_name(match['actor']) not in participants),None)
+    pause = VISIT_BREAK.search(prose)
+    end = min([end,*(start+match.start() for match in (new_actor,pause) if match)])
+    local = []
+    anchored = {}
+    for quote in quotes:
+        if not start<=quote['start']<quote['end']<=end:
+            continue
+        fragment = quote['fragment']
+        report = reports.get(fragment['id'])
+        if report and (subject:=report['actor'].casefold()) not in ('i',pronoun):
+            break
+        if fragment['speaker'] not in (None,role,narrator) and not weak_owner(fragment,REPLY_CUES):
+            break
+        local.append((quote,report))
+        if (report and quote['end']<=report['reporting_start']<report['reporting_end']<=end
+                and not text[quote['end']:report['reporting_start']].strip(' ,\r\n\t')
+                and not report.get('voice_source')):
+            anchored[fragment['id']] = narrator if subject=='i' else role
+
+    def choice(quote,owner,report,start,stop):
+        fragment = quote['fragment']
+        if (fragment['speaker'] not in (None,owner) and not weak_owner(fragment,REPLY_CUES)
+                or any(fragment.get(field) for field in ('narrative_use','mixed_delimiters','continued','spoken_form'))):
+            return None
+        evidence = exchange_witnesses(text,locations,offsets,block_order,start,stop)
+        if evidence:
+            return fragment,owner,report,[*witnesses,*evidence]
+        return None
+
+    for quote,report in local:
+        owner = anchored.get(quote['fragment']['id'])
+        if owner and (result:=choice(quote,owner,report,quote['start'],report['reporting_end'])):
+            yield result
+    for index,(quote,report) in enumerate(local):
+        if index+4<len(local):
+            batch = local[index:index+5]
+            ask,reply,follow,answer,closing = [row for row,_ in batch]
+            if (anchored.get(ask['fragment']['id'])==anchored.get(closing['fragment']['id'])==narrator
+                    and not any(after for _,after in batch[1:4])
+                    and all(not text[(preceding['reporting_end'] if preceding else left['end']):right['start']].strip()
+                            for (left,preceding),(right,_) in pairwise(batch))
+                    and all(spoken(text,row).endswith('?') and SECOND_PERSON.search(spoken(text,row))
+                            for row in (ask,follow))
+                    and all(spoken(text,row).endswith('.') and len(spoken(text,row).split())<=12
+                            for row in (reply,answer))
+                    and len({row['fragment']['parts'][0]['block'] for row,_ in batch})==5):
+                for target,owner in ((reply,role),(follow,narrator),(answer,role)):
+                    if result:=choice(target,owner,None,ask['start'],batch[-1][1]['reporting_end']):
+                        yield result
+        if 0<index<len(local)-1 and not report:
+            previous,before = local[index-1]
+            following,after = local[index+1]
+            echo = QUESTION_ECHO(spoken(text,quote).casefold())
+            if (echo and anchored.get(previous['fragment']['id'])==narrator
+                    and anchored.get(following['fragment']['id'])==role and after['verb']=='repeated'
+                    and re.match(r'what\s+'+echo['verb']+r'\b',spoken(text,previous),re.I)
+                    and not text[before['reporting_end']:quote['start']].strip()
+                    and (gesture:=VIEWED_GESTURE.search(text[quote['end']:following['start']]))
+                    and gesture['subject'].casefold()==pronoun):
+                if result:=choice(quote,role,None,previous['start'],after['reporting_end']):
+                    yield result
+        if not arrival and index and report and report['actor'].casefold()==pronoun:
+            previous,_ = local[index-1]
+            clause = text[report['reporting_start']:quote['start']]
+            suffix = spoken(text,quote).casefold().rstrip('.!?')
+            subject = 'his' if pronoun=='he' else 'her'
+            heard = HEARD_VISITOR.search(text[previous['end']:report['reporting_start']])
+            if (suffix and REPEATED_WORD_REPORT.fullmatch(clause) and re.search(r'\b'+subject+r'\b',clause)
+                    and re.search(r'(?<!\w)'+re.escape(suffix)+r'[.!?]*\s*\Z',spoken(text,previous).casefold())
+                    and heard and heard['subject'].casefold()==pronoun):
+                for target,attached in ((previous,None),(quote,report)):
+                    if result:=choice(target,role,attached,previous['start'],quote['end']):
+                        yield result
 
 
 def bodily_replies(scenes, reports, roles, block_order):

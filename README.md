@@ -53,6 +53,8 @@ A whisper can also open the passage. Hamr can time it from an ordinary recording
 
 In Full Cast, a character can finish the same thought after a narrator’s aside or another character’s interruption. Hamr gives Breeze the continuing speaker’s whole thought and checks each cut before putting the other voices back in printed order. The fragments keep a shared mastering level so the change in delivery carries across the interruption. [Interrupted thoughts and expressive narration](docs/USAGE.md#expressive-narration)
 
+A returning character can keep the same voice even when the book first introduced them anonymously. When the narrator explicitly recalls the earlier meeting, Hamr can connect the two appearances. Nearby speech tags and the structure of the exchange determine who actually speaks each line.
+
 ## EPUB to audiobook in three commands
 
 [Install on Linux](#install-on-linux) or [install on Windows](docs/ENGINES.md#what-hamr-can-use), then replace the example filename. The preview is optional.
