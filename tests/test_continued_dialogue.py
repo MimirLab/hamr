@@ -38,6 +38,7 @@ def test_parenthetical_narrator_action_keeps_actor_time_phrase(tmp_path,note,pic
     assert edge['parts']==['I haven’t seen them—',pickup.split(' Then ')[0]]
     narrator = next(unit for unit in reading['utterances'] if unit['id']==edge['reporter'])
     assert narrator['text']==note and narrator['cast']['label']=='Narrator'
+    assert jobs.planned_request({},narrator,None)[0]=='he counted on his fingers'
     assert reading['utterances'][-1]['text']=='Then I left.”'
 
 
@@ -72,6 +73,7 @@ def test_named_listener_resumes_around_the_narrators_explanation(tmp_path,format
                            'and will require a little refreshment before he goes.']
     narrator = next(unit for unit in reading['utterances'] if unit['id']==edge['reporter'])
     assert narrator['text']=='(that was our market-town),'
+    assert jobs.planned_request({},narrator,None)[0]=='that was our market-town,'
     fragment = next(row for row in reading['full_cast']['quotation_fragments'] if row.get('basis')=='cast_exchange'
                     and row['speaker']==first['cast']['speaker'])
     assert fragment['attribution_witness']['kind']=='exchange'

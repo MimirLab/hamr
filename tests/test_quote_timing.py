@@ -872,6 +872,18 @@ def test_word_break_variants_keep_actual_observer_timing(text):
     assert quote_timing.measurements(text,span,primary[:-1],secondary,samples=48000) is None
 
 
+def test_numeral_observation_keeps_the_same_word_time_and_value():
+    groups = quote_timing.primary_word_groups
+    assert groups(('I haven’t seen them—','five days.'),
+                  ['i',"haven't",'seen','them','5','days'])==[['i',"haven't",'seen','them'],['5','days']]
+    assert groups(('5 days.',),['five','days'])==[['five','days']]
+    assert groups(('five days.',),['6','days']) is None
+    assert groups(('five days.',),['5']) is None
+    assert groups(('five days.',),['05','days']) is None
+    assert groups(('5.5 days.',),['five','five','days']) is None
+    assert groups(('-5 degrees.',),['five','degrees']) is None
+
+
 @pytest.mark.parametrize(('parts','tokens'),[
     (('All, right now',), ['alright','now']),
     (('Call May, be quick',), ['call','maybe','quick']),
