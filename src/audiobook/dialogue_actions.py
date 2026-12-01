@@ -29,6 +29,12 @@ SPEAKER_GESTURE = re.compile(
     r'(?:hand|paw)(?:\s+(?:round|around))?|'
     r'(?:(?:gently|immediately)\s+)?(?:taking\s+(?:his|her|their)\s+hand|'
     r'drawing\s+(?:his|her|their)\s+arm\s+within\s+(?:his|hers|theirs)))',re.I)
+REPORTING_GESTURE = re.compile(
+    r'(?:(?:poking|stirring|tending) the (?:fire|coals|embers)|'
+    r'(?:shaking|bowing|raising|lowering|inclining|turning) (?:his|her|their) head|'
+    r'(?:rubbing|wiping|closing|opening) (?:his|her|their) eyes|'
+    r'(?:raising|lifting|lowering|extending) (?:his|her|their) (?:hand|arm))'
+    r'(?: [a-z]+ly)?',re.I)
 DASH_ASIDE = re.compile(r'[\s\ufeff]*(?P<dash>—|--)(?P<aside>.+?)(?P=dash)[\s\ufeff]*',re.S)
 DASH_SPEECH = re.compile(
     r"(?P<name>.+?)(?:\s+(?:said|spoke|continued|went on|replied|asked|answered)(?:\s+[a-z]+ly)?|"
@@ -66,6 +72,11 @@ def attached_aside(clause, role):
         target = directed['target']
         return bool(person_name(target) or FAMILY_CALL.fullmatch(target))
     return bool(SPEAKER_GESTURE.fullmatch(words))
+
+
+def report_gesture(words):
+    """Recognize a subjectless physical action attached to a speech report."""
+    return bool(SPEAKER_GESTURE.fullmatch(words) or REPORTING_GESTURE.fullmatch(words))
 
 
 def aside_wrap(left, right):
