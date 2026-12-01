@@ -1912,6 +1912,19 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         fragment['attribution_witness'] = {'kind':'exchange','parts':[
                             {**{key:value for key,value in part.items() if key!='sha256'},
                              'visible_sha256':part['sha256']} for part in evidence]}
+        if identity_revision>=110:
+            from .dialogue_callbacks import recognized_visits
+
+            recognized = []
+            for form,arrival,earlier,later,evidence,visit in recognized_visits(
+                    scenes,identity_reports,bindings,roles,work_frames,viewpoint_roles):
+                if link:=merge_alias(bindings,roles,fixed,form,form,evidence,
+                                     basis='recognized_visit',redirected=redirected,scope=later,
+                                     preferred_scope=earlier,distinct=distinct,join_scopes=True):
+                    role = roles[link['role']]
+                    role['scope_scenes'] = sorted({arrival,*role['scope_scenes']})
+                    approved.append({**link,'scenes':sorted({arrival,earlier,later})})
+                    recognized.append((arrival,later,link['role'],visit,evidence))
         visits = []
         if identity_revision>=18:
             from .dialogue_visits import exchanges, reconcile
@@ -1951,6 +1964,32 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for mention in mentions:
             if replacement:=redirected.get(mention['entity']):
                 mention['entity'] = replacement[0]
+        if identity_revision>=111 and recognized:
+            from .dialogue_exchange import witnessed_visit_speech
+
+            by_scope = {scene[2][0]['fragment']['scene']:scene for scene in scenes}
+            for arrival,later,owner,visit,evidence in recognized:
+                role = redirected.get(owner,(owner,None))[0]
+                recognition = turns[visit['recognition_fragment']]
+                if recognition['speaker'] is None:
+                    attribute(recognition,visit['viewpoint'],'verified_cast_report')
+                    recognition.pop('candidates',None)
+                    recognition['attribution_witness'] = {'kind':'exchange','parts':[
+                        {**{key:value for key,value in part.items() if key!='sha256'},
+                         'visible_sha256':part['sha256']} for part in evidence]}
+                for scope,window in ((arrival,'arrival'),(later,'recognition')):
+                    for fragment,speaker,report,parts in witnessed_visit_speech(
+                            by_scope[scope],identity_reports,roles,role,visit['viewpoint'],visit['pronoun'],
+                            visit[window],evidence,block_order,arrival=scope==arrival):
+                        if fragment['speaker']==speaker:
+                            continue
+                        if fragment['speaker'] is not None:
+                            remove_owned_span(fragment,report)
+                        attribute(fragment,speaker,'verified_cast_report',report)
+                        fragment.pop('candidates',None)
+                        fragment['attribution_witness'] = {'kind':'exchange','parts':parts}
+                        if report:
+                            antecedents.add(fragment['id'])
         if visits:
             for fragment,role,observed,source in exchanges(visits,identity_reports):
                 if fragment['speaker']==role:

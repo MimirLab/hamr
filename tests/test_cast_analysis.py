@@ -589,6 +589,30 @@ def test_missed_narrated_formation_resumes_without_repeating_an_accepted_source(
     assert len(ledger['packets'][previous['id']]['windows'])==1
 
 
+def test_a_narrator_aside_stays_in_context_without_becoming_actor_action(tmp_path):
+    from audiobook.cast_evidence import ROLE_EVIDENCE_REVISION, packets
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    path = tmp_path/'time.txt'
+    note = '(he counted on his fingers)'
+    path.write_text(f'The artilleryman said, “I haven’t seen them—” {note} “five days.”',encoding='utf-8')
+    source = inspect_source(path)
+    analysis = Analysis(source,{},shared_speech=True,identity_revision=for_rules(RULES))
+    actor, = (role for role,row in analysis.roles.items() if row['label']=='The artilleryman')
+    rows = [card for packet in packets(analysis,8192,role_evidence_revision=ROLE_EVIDENCE_REVISION)
+            if packet['role']==actor for card in packet['evidence'] if note in card['source']['text']]
+    assert rows
+    for row in rows:
+        text = row['source']['text']
+        assert not row.get('narrated_actions')
+        assert not any(text.find(note)<span['end'] and span['start']<text.find(note)+len(note)
+                       and span['speaker']==actor for span in row['speech'])
+        assert any('five days' in text[span['start']:span['end']] and span['speaker']==actor
+                   for span in row['speech'])
+
+
 def test_a_narrated_action_supports_the_resumed_turn_without_inventing_a_habit(tmp_path):
     from reportlab.pdfgen.canvas import Canvas
 

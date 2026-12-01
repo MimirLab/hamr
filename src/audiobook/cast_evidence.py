@@ -177,7 +177,7 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
             owner = next((row for row in reversed(spans) if row['start']<=left<right<=row['end']
                           and (row.get('speaker')!=NARRATOR or row.get('basis') in ('manual','narrated_action'))),None)
             if owner and owner.get('basis')=='narrated_action':
-                if scope_actions:
+                if scope_actions and owner.get('action_turn'):
                     actions.append({'start':left,'end':right,'turn':owner['action_turn'],
                                     'actor':owner['action_actor']})
                 continue
