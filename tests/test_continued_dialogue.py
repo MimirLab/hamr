@@ -1224,6 +1224,45 @@ def test_combined_pause_retry_preserves_the_actor_and_cut_receipt(tmp_path,monke
     assert all(take['continued_dialogue']['cut_placement']=='corroborated_fragments' for _,take in recordings)
 
 
+@pytest.mark.parametrize('marked_cut',[True,False])
+def test_missing_quiet_retries_a_reporting_comma_with_the_same_words(tmp_path,monkeypatch,marked_cut):
+    from audiobook import quote_timing
+
+    store = Store(tmp_path)
+    job = {'id':'6'*16,'continued_dialogue':{'observers':{'fluid':{},'models':['a','b']}}}
+    store.path(job).mkdir()
+    parts = ['Say, rather,','that Mister Markham has arrived.']
+    option = {'binding':'e'*64,'side':0,'parts':parts,'revision':26,'turn':'wilson','reporter':'tag'}
+    data,record = validate_pcm((np.sin(np.arange(2*RATE)*.15)*3900).astype('<i2').tobytes())
+    requests = []
+    monkeypatch.setattr(quote_timing,'verified_models',lambda _:True)
+
+    def synthesize(text,options):
+        requests.append((text,options['seed']))
+        return data,record
+
+    def align(path,take,expected,recipe,**quality):
+        assert expected==parts and quality['verify_all_fragments'] and quality['corroborate_fragments']
+        accepted = 'reporting-pause-42' if marked_cut else '43'
+        if path.name==accepted:
+            return {'sha256':record['sha256'],'split':RATE,'quiet':[RATE-500,RATE+500]}
+        return {'sha256':record['sha256'],'split':None,'reason':'no_quiet_cut','failed_boundary':0}
+
+    monkeypatch.setattr(continued_dialogue,'sound_parts',align)
+    takes = [continued_dialogue.render(store,job,{**option,'side':side},synthesize) for side in range(2)]
+    expected_requests = [(' '.join(parts),42),('Say, rather… that Mister Markham has arrived.',42)]
+    if not marked_cut:
+        expected_requests.append((' '.join(parts),43))
+    assert requests==expected_requests
+    assert b''.join(audio for audio,_ in takes)==data
+    for _,take in takes:
+        origin = take['continued_dialogue']
+        assert origin['reporting_utterance']=='tag'
+        assert origin.get('synthesis_variant')==('reporting_pause' if marked_cut else None)
+    assert continued_dialogue.reporting_pause({**option,'interjections':[{}]},0) is None
+    assert continued_dialogue.reporting_pause({**option,'parts':['Keep out.','That was it.']},0) is None
+
+
 def test_masked_letter_retry_keeps_the_actual_letter_and_restores_the_aside(tmp_path,monkeypatch):
     from audiobook import quote_timing
 

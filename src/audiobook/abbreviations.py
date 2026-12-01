@@ -13,6 +13,10 @@ TITLES = {
     'gov': 'Governor', 'sen': 'Senator', 'rep': 'Representative',
     'pres': 'President', 'hon': 'Honorable', 'supt': 'Superintendent',
 }
+OBSERVED_TITLES = {short:TITLES[short].casefold() for short in ('mr','mrs','dr')}
+SPOKEN_TITLE_VARIANTS = {spoken:short for short,spoken in OBSERVED_TITLES.items()}
+NAMED_SPOKEN_TITLE = re.compile(r'(?<![\w.@/\-])(?P<title>(?i:'+'|'.join(SPOKEN_TITLE_VARIANTS)
+                                +r'))\s+(?P<name>[^\W\d_][\w’\x27-]+)')
 LABELS = {'no': 'number', 'nos': 'numbers', 'p': 'page', 'pp': 'pages',
           'fig': 'figure', 'figs': 'figures', 'vol': 'volume',
           'vols': 'volumes', 'ch': 'chapter', 'chap': 'chapter',

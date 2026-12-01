@@ -7,7 +7,7 @@ Counts and negation retain their distinct comparison tokens.
 from calendar import monthrange
 from difflib import SequenceMatcher
 import re,unicodedata
-from .abbreviations import EMAIL_HEAD, TITLES
+from .abbreviations import EMAIL_HEAD, OBSERVED_TITLES
 from .context_forms import CALENDAR_DAY, MONTH_PATTERN, MONTHS, duration_pair, masked_year_words, money_words
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
@@ -139,7 +139,6 @@ DIALECT_CONTEXT_FORMS = {'de': ('the',), 'ja': ('yeah', 'yah', 'ya'), 'ya': ('ye
 LEGACY_POSSESSIVE = re.compile(r"(?<=[A-Za-z])\u0313(?=[sS](?!\w))")
 APOSTROPHE_S = re.compile(r"(?P<stem>[a-z]{2,})(?P<mark>['’]?)s", re.I)
 DOTTED_US = re.compile(r'(?<![\w.])U\.S\.(?!\w)')
-HONORIFIC_SPELLINGS = {short:TITLES[short].casefold() for short in ('mr','mrs','dr')}
 PERIODLESS_HONORIFIC = re.compile(r'(?<![\w.@/\-])(?:mr|mrs|dr)(?=\s)',re.I)
 SECONDS_MERIDIEM = re.compile(r'(\bseconds?[ \t]+)([AP])[. \t]+M\.?(?!\w)',re.I)
 SHA_LABEL = re.compile(r'(?<!\w)sha[-‐‑– \t]?(1|2|3(?:-(?:224|256|384|512))?|224|256|384|512(?:/(?:224|256))?)'
@@ -363,7 +362,7 @@ def honorific_observation(expected, observed):
     heard = [match[0].casefold().replace('’',"'") for match in spoken]
     candidates = set()
     for index,(title,other) in enumerate(zip(written[:-1],spoken[:-1])):
-        if (HONORIFIC_SPELLINGS.get(heard[index]) != reference[index]
+        if (OBSERVED_TITLES.get(heard[index]) != reference[index]
                 or reference[index+1] != heard[index+1]
                 or not PERIODLESS_HONORIFIC.match(observed,other.start())):
             continue
