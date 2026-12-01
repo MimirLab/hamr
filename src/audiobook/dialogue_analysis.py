@@ -977,6 +977,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
     observations = []
     portrayal_witnesses = []
+    interruption_links = []
     local_families = {}
     scenes = []
     turns = {}
@@ -1122,6 +1123,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     opened = source_parts(observed['quote'].start,observed['quote'].end)[0]
                     if source_positions[opened['block']]!=source_positions[tagged['block']]+1:
                         direct.remove(observed)
+        if identity_revision>=97:
+            from .dialogue_exchange import exchange_witnesses
+            from .dialogue_interjections import observe as observe_interjections
+
+            offsets = [start for _,start,_ in locations]
+            def exchange_source(first,last):
+                return exchange_witnesses(text,locations,offsets,source_positions,first,last)
+
+            direct = observe_interjections(text,scan.quotations,direct,exchange_source)
         block_offsets = [start for _,start,_ in locations] if identity_revision>=19 else ()
         quote_ends = [quote.end for quote in scan.quotations if quote.depth==0] if block_offsets else ()
         open_quote = min((row['start'] for row in scan.unresolved),default=len(text))
@@ -1174,7 +1184,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 members = narrated_family_members(text,' '.join(observed['actor'].split()),start_context,quote.start)
                 if members:
                     local_families[turn] = [(label,source_parts(first,last)[0]) for label,first,last in members]
-            report = source_parts(observed['reporting_start'],observed['reporting_end'])
+            if prior:=observed.get('interrupted_from'):
+                replies = observed['interruption_quotes']
+                interruption_links.append((turn,turn_ids[prior.start,prior.end],
+                                           [turn_ids[q.start,q.end] for q in replies]))
+                report = []
+            else:
+                report = source_parts(observed['reporting_start'],observed['reporting_end'])
             if form:=observed.get('spoken_form'):
                 sources = {item.id:item.source for item,_,_ in locations if any(p['block']==item.id for p in report)}
                 witness = [{**part,'sha256':digest(sources[part['block']][part['start']:part['end']].encode())}
@@ -1955,6 +1971,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         mentions.extend({**alias['source'],'entity':viewpoint['speaker']}
                         for row in viewpoint['evidence'] for alias in row.get('aliases',[]))
     mentions = list({(row['block'],row['start'],row['end'],row['entity']):row for row in mentions}.values())
+    for follow,lead,replies in interruption_links:
+        fragment = turns[follow]
+        actor = fragment['speaker']
+        if (fragment.get('basis')=='parenthetical_continuation' and actor and turns[lead]['speaker']==actor
+                and all(turns[reply]['speaker'] and turns[reply]['speaker']!=actor for reply in replies)):
+            fragment['spoken_interruption'] = {'from':lead,'replies':replies}
     # A reporting mention between two quotation fragments can own one logical
     # turn. Keep that relationship separate from the narrator's intervening
     # words and from each immutable quotation occurrence.
