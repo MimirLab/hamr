@@ -24,6 +24,15 @@ NOUN_LEAD = re.compile(
 )
 FIRST_NAME = re.compile(r"(?<![\w’'])([A-Z][\w’'-]*)\s+$")
 LAST_NAME = re.compile(r"^\s+([A-Z][\w’'-]*)(?=\s|[’',.;!?:]|$)")
+REPORT_WORD = r"[^\W\d_]+(?:[.’'-][^\W\d_]+)*\.?"
+UNCERTAIN_REPORT = (
+    rf'\bwhether\s+(?:{REPORT_WORD}\s+){{1,8}}?'
+    r'(?:said|say|says|asked|ask|answered|answer|replied|reply|whispered|whisper|'
+    r'murmured|murmur|cried|cry|shouted|shout|exclaimed|exclaim)'
+    r'(?:\s+[a-z]+ly)?\s*[:,]?\s*'
+)
+QUESTIONED_SPEECH = re.compile(UNCERTAIN_REPORT+r'$',re.I)
+QUOTED_ALTERNATIVE = re.compile(r'\s*[,;]?\s+or\s+(?:(?:only|just|simply)\s+|'+UNCERTAIN_REPORT+r')?',re.I)
 
 
 def witness(text, start, end):
@@ -45,3 +54,27 @@ def witness(text, start, end):
         if lead and not VOCAL.search(left[max(0,lead.start()-28):]):
             return 'quoted_name', start-len(left)+lead.start(), end+surname.end()
     return None
+
+
+def questioned_speech(text, quotations, native_wraps):
+    """Anchor quoted possibilities to the actual interrogative or alternative in print."""
+    previous_end = 0
+    previous_start = None
+    for quote in quotations:
+        if quote.depth:
+            continue
+        lower = start = max(previous_end,quote.start-180)
+        for boundary in re.finditer('\n\n',text[lower:quote.start]):
+            # An exact native PDF line wrap may continue the same clause.
+            if lower+boundary.start() not in native_wraps:
+                start = lower+boundary.end()
+        gap = text[start:quote.start]
+        witness_start = None
+        if not quote.mixed_delimiters and not quote.continued_at:
+            if previous_start is not None and start==previous_end and QUOTED_ALTERNATIVE.fullmatch(gap):
+                witness_start = previous_start
+            elif match:=QUESTIONED_SPEECH.search(gap):
+                witness_start = start+match.start()
+        if witness_start is not None:
+            yield (quote.start,quote.end),(witness_start,quote.end)
+        previous_start,previous_end = witness_start,quote.end

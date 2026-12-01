@@ -1,4 +1,9 @@
-# hamr 0.4.9.dev148
+# hamr 0.4.9.dev149
+
+- Full Cast can retain an uninterrupted performance when an early word timestamp hides a nearby quiet cut. Hamr verifies each restored slice with all three speech checkers and keeps the original words, recording and speaker order.
+- Quoted possibilities in a “whether” report remain part of the narration and stay out of confirmed dialogue evidence for character dossiers.
+
+## hamr 0.4.9.dev148
 
 - Full Cast can keep a narrator's sentence together across a separately voiced quotation. Hamr verifies both slices before restoring the actor's line in source order, with the original speaker and delivery. A verified native PDF line wrap can carry an introductory report such as “The Colonel said quietly” into the quotation that follows.
 

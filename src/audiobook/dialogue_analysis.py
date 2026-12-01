@@ -1130,6 +1130,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             position += len(block.source)+2
         scan = quotations(text,elided_recipients=identity_revision>=47,
                           repeated_nested_closer=identity_revision>=96)
+        native_title_wraps = ()
+        if identity_revision>=99 and document.format=='pdf':
+            from .pdf_layout import adjacent_native_lines
+
+            native_title_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
+                                  if source_positions[right.id]==source_positions[left.id]+1
+                                  and adjacent_native_lines(left,right)}
+        questioned = {}
+        if identity_revision>=102:
+            from .cast_quotation_use import questioned_speech
+
+            questioned = dict(questioned_speech(text,scan.quotations,native_title_wraps))
         context = []
         def source_parts(first,last):
             return [{'block':block.id,'start':max(start,first)-start,'end':min(end,last)-start}
@@ -1146,10 +1158,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             turns[identifier] = {'id':identifier,'scene':scene,'parts':parts,'speaker':None,
                                  'kind':'quotation','continued':bool(quote.continued_at),
                                  'mixed_delimiters':quote.mixed_delimiters}
+            scope = questioned.get((quote.start,quote.end))
+            if scope:
+                proof = source_parts(*scope)
+                turns[identifier]['narrative_use'] = {'kind':'unconfirmed_report','source':proof[0],
+                    **({'parts':proof} if len(proof)>1 else {}),'visible_sha256':digest(text[slice(*scope)].encode())}
             part = parts[0]
             raw = visible[part['block']]
             bare = len(parts)==1 and not (raw[:part['start']].strip() or raw[part['end']:].strip())
-            if shared_speech and len(parts)==1:
+            if shared_speech and len(parts)==1 and not scope:
                 local_quotes.setdefault(part['block'],[]).append((part['start'],part['end'],identifier))
             if shared_speech:
                 for hit in parts:
@@ -1179,19 +1196,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                if identity_revision>=56 and source_positions[left.id]+1==source_positions[right.id]
                                and continues_native_paragraph(left,right)}
         native_label_wraps = ()
-        native_title_wraps = ()
         if identity_revision>=77 and document.format=='pdf':
             from .dialogue_callbacks import wrapped_report_label
 
             native_label_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
                                   if source_positions[right.id]==source_positions[left.id]+1
                                   and wrapped_report_label(left,right)}
-        if identity_revision>=99 and document.format=='pdf':
-            from .pdf_layout import adjacent_native_lines
-
-            native_title_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
-                                  if source_positions[right.id]==source_positions[left.id]+1
-                                  and adjacent_native_lines(left,right)}
         direct = direct_evidence(text,scan.quotations,cue_pattern,actor_pattern,
                                  quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
@@ -1219,6 +1229,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  vocal_outcry_reports=identity_revision>=98,
                                  titled_epithets=identity_revision>=99,native_title_wraps=native_title_wraps,
                                  wrapped_preposed_reports=identity_revision>=101)
+        if questioned:
+            direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
             from .dialogue_context import protected_ownership
 
@@ -1264,7 +1276,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             for row in context:
                 first,last = row['start'],row['end']
                 fragment = row['fragment']
-                if (fragment['id'] in group_turns or (first,last) in spoken or len(fragment['parts'])!=1):
+                if (fragment['id'] in group_turns or (first,last) in spoken or len(fragment['parts'])!=1
+                        or fragment.get('narrative_use')):
                     continue
                 if use := witness(text,first,last):
                     kind,start,end = use
@@ -1484,6 +1497,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     roles[role]['discovery'] = 'narrated_family_member'
 
     def attribute(fragment, identifier, basis, observed=None):
+        if fragment.get('narrative_use',{}).get('kind')=='unconfirmed_report':
+            return
         turn = fragment['id']
         delivery = recipes.get(observed['verb']) if observed else None
         if 'spoken_form' in fragment:

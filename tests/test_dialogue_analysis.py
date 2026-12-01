@@ -137,3 +137,66 @@ def test_relative_subject_reports_the_quote_after_its_intervening_action():
     assert source[report['mention_start']:report['mention_end']]=='Lydia'
     assert source[report['reporting_start']:report['reporting_end']]==(
         'Lydia, who, flying to her, cried in a half whisper, ')
+
+
+def test_reported_possibilities_do_not_create_actor_turns_or_character_evidence(tmp_path):
+    from audiobook import cast_analysis, cast_evidence, full_cast
+    from audiobook.core import digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.intake import inspect_source
+    from audiobook.planner import plan
+    from audiobook.pronunciation import words
+
+    text = ('It seemed a mere toss-up whether she said, “I love you,” or whether she said, '
+            '“I love the beech-trees,” or only “I love—I love.”\n\n'
+            'Ralph shouted, “I have made up my mind!”')
+    path = tmp_path/'possibilities.txt'
+    path.write_text(text,encoding='utf-8')
+    document = inspect_source(path)
+    before = plan(document,{'full_cast':{}},rule_revision='faithful-173')
+    current = plan(document,{'full_cast':{}})
+    assert any('toss-up' in row['label'] for row in before['full_cast']['roles'])
+    assert {row['label'] for row in current['full_cast']['roles']}=={'Narrator','Ralph'}
+    quotations = current['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in quotations]==[row['parts'] for row in before['full_cast']['quotation_fragments']]
+    possibilities = quotations[:3]
+    assert all(row['speaker'] is None for row in possibilities)
+    for row in possibilities:
+        use = row['narrative_use']
+        first = use['source']['start']
+        stop = row['parts'][0]['end']
+        assert use['kind']=='unconfirmed_report' and text[first:].startswith('whether ')
+        assert use['visible_sha256']==digest(text[first:stop].encode())
+    actual, = [u for u in current['utterances'] if u['cast']['kind']=='dialogue']
+    assert actual['cast']['label']=='Ralph' and actual['cast']['delivery']=='forceful'
+    assert 'narrative_use' not in quotations[-1]
+    assert [word for u in current['utterances'] for word in words(u['text'])]==words(text)
+
+    analysis = full_cast.Analysis(document,{},identity_revision=for_rules(current['rule_revision']),shared_speech=True)
+    assert not {row['id'] for row in possibilities}&{row['id'] for row in cast_analysis.targets(analysis)}
+    _,evidence = cast_evidence.scan(analysis,True,verify_ownership=True)
+    first = next(row for row in evidence if row['source']['text'].startswith('It seemed'))
+    assert [(row['speaker'],row['basis']) for row in first['speech']]==[(None,'unverified_dialogue')]*3
+    confirmed = next(row for row in evidence if row['source']['text'].startswith('Ralph shouted'))
+    assert [row['speaker'] for row in confirmed['speech']]==[actual['cast']['speaker']]
+
+
+def test_questioned_reporting_continues_across_verified_pdf_line_wrap():
+    from audiobook.core import Block, Document
+    from audiobook.planner import plan
+
+    lines = ('Nobody could be sure whether Clara whispered,','“Wait here,” or only “Go now.”',
+             'Clara shouted, “I am staying!”')
+    for indent in (0,15):
+        blocks = [Block(f'b{i}',line,{'format':'pdf','page':1,'line':i+1,
+                  'rect':[54+(indent if i==1 else 0),720-i*14,410,731-i*14]}) for i,line in enumerate(lines)]
+        reading = plan(Document('Possibilities','pdf','a'*64,blocks),{'full_cast':{}})
+        first,second,actual = reading['full_cast']['quotation_fragments']
+        assert actual['speaker'] and 'narrative_use' not in actual
+        if indent:
+            assert 'narrative_use' not in first and 'narrative_use' not in second
+        else:
+            for quote in (first,second):
+                use = quote['narrative_use']
+                assert use['kind']=='unconfirmed_report' and quote['speaker'] is None
+                assert [part['block'] for part in use['parts']]==['b0','b1']

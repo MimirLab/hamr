@@ -1009,6 +1009,52 @@ def test_early_token_timestamp_can_truncate_a_real_pause(tmp_path,monkeypatch,co
         assert cut['reason']==('unconfirmed_fragment_words' if condition=='wrong_slice' else 'no_quiet_cut')
 
 
+@pytest.mark.parametrize('case',['late','voiced','distant','ambiguous_words'])
+def test_late_token_cut_requires_a_real_quiet_run_and_three_independent_slice_reads(tmp_path,monkeypatch,case):
+    from audiobook import quote_timing
+
+    parts = ('A voice shouted,','and I fainted.')
+    joined = ' '.join(parts)
+    speech = np.full(RATE//2,1000,dtype='<i2')
+    decay = np.full(RATE*55//1000,180,dtype='<i2')
+    gap = np.full(RATE*45//1000,180 if case=='voiced' else 0,dtype='<i2')
+    pcm,receipt = validate_pcm(speech.tobytes()+decay.tobytes()+gap.tobytes()+speech.tobytes(),joined)
+    (tmp_path/'audio.pcm').write_bytes(pcm)
+    names = [words(part) for part in parts]
+    observed_slices = []
+
+    def timed(recipe,path,record,text,spellings):
+        if text==joined:
+            return [[*({'word':word,'end':.49} for word in names[0]),
+                     *({'word':word,'start':onset} for word in names[1])]
+                    for onset in (.65 if case=='distant' else .596,.22)]
+        observed_slices.append((text,len(recipe['models'])))
+        reference = [{'word':word} for word in words(text)]
+        second = [{'word':'wrong'}] if case=='ambiguous_words' and text==parts[1] else reference
+        return [reference,second]
+
+    def emissions(recipe,path,record):
+        return [{'word':word,'first':point,'last':point}
+                for part,point in zip(names,(.49,.52),strict=True) for word in part]
+
+    monkeypatch.setattr(quote_timing,'timed_transcripts',timed)
+    monkeypatch.setattr(quote_timing,'observe_fluid',emissions)
+    monkeypatch.setattr(quote_timing,'observe_fluid_many',lambda *_:[
+        [{'word':word} for word in part] for part in names])
+    recipe = {'fluid':{},'models':['primary','secondary']}
+    assert continued_dialogue.sound_parts(tmp_path,receipt,parts,recipe,token_edge=True)['split'] is None
+    result = continued_dialogue.sound_parts(tmp_path,receipt,parts,recipe,token_edge=True,late_token=True)
+    if case=='late':
+        assert result['late_token_cuts']==[0]
+        assert result['quiet']==[len(speech)+len(decay),round(.596*RATE)]
+        edges,_ = continued_dialogue.cut_geometry(result,receipt['samples'],2)
+        assert b''.join(pcm[2*a:2*b] for a,b in zip(edges,edges[1:]))==pcm
+    else:
+        assert result['split'] is None
+        assert result['reason']==('unconfirmed_fragment_words' if case=='ambiguous_words' else 'no_quiet_cut')
+    assert observed_slices==([(part,2) for part in parts] if case in ('late','ambiguous_words') else [])
+
+
 @pytest.mark.parametrize('opening,closing,first_bracket,format',[
     ('"','"','(','txt'),('‘','’','[','txt'),('«','»','(','txt'),('“','”','(','pdf'),
 ])
