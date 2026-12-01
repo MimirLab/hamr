@@ -379,7 +379,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     coordinated_voice_origins=False, leading_reporting_manner=False,
                     wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False,
                     pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False,
-                    wrapped_pronoun_reports=False):
+                    wrapped_pronoun_reports=False, vocal_outcry_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
 
@@ -459,6 +459,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     if complete_reporting:
         cue = r'(?P<verb>demanded|intimated)'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{closing}')
+                             for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
+    if vocal_outcry_reports:
+        cue = r'(?P<verb>screamed)\b'
+        complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{adverb}{closing}')
                              for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
     if leading_reporting_manner:
         manner_verb = r'(?P<verb>said|asked|answered|replied|demanded|cried|exclaimed|whispered|murmured)'
@@ -1113,7 +1117,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  pronoun_resumptions=identity_revision>=84,
                                  keep_reporting_subject=keep_reporting_subject if identity_revision>=88 else None,
                                  rejoinder_reports=identity_revision>=89,
-                                 wrapped_pronoun_reports=identity_revision>=92)
+                                 wrapped_pronoun_reports=identity_revision>=92,
+                                 vocal_outcry_reports=identity_revision>=98)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):

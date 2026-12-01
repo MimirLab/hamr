@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, name_observation_spellings
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v72'
+POLICY='bounded-english-composed-scale-typed-v73'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -30,7 +30,7 @@ PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',r
 # Keep the neighboring-word check and leave ambiguous splits such as "look out" alone.
 BOUNDARY_COMPOUNDS=(
     ('ante','room'),('any','one'),('arm','chair'),('bake','house'),('every','one'),
-    ('farm','hand'),('first','rate'),('iron','work'),('letter','press'),('man','servant'),
+    ('farm','hand'),('first','rate'),('iron','work'),('jelly','fish'),('letter','press'),('man','servant'),
     ('mid','air'),('mid','day'),('motor','car'),('note','paper'),('pen','holder'),
     ('pigeon','holes'),('pin','cushion'),('plain','clothes'),('plain','spoken'),
     ('pocket','book'),('port','cullis'),('pow','wow'),('rain','water'),('school','books'),
@@ -310,7 +310,9 @@ def source_spelling_observation(expected, observed, name_roles=None):
     heard = list(map(surface, heard_words))
     if reference == heard:
         return observed
-    roles = name_roles or {}
+    roles = {}
+    for label,actors in (name_roles or {}).items():
+        roles.setdefault(label.removeprefix('the '),set()).update(actors)
     candidates = {i for i, other, name in name_observation_spellings(expected)
                   if i < len(heard) and heard[i] == other
                   and not (name in roles and other in roles and roles[name]!=roles[other])}

@@ -38,6 +38,54 @@ def test_cast_keeps_caption_and_parenthetical_punctuation_with_speech():
         assert texts[int(part['block'])][part['start']:part['end']]==unit['text']
 
 
+@pytest.mark.parametrize('tag',['screamed the Gryphon.','the Gryphon screamed.'])
+def test_attached_outcry_keeps_the_explicit_actor_and_narrated_report(tag):
+    from audiobook.pronunciation import words
+
+    source = f'“Swim after them!” {tag}'
+    doc = Document('Story','text','edition',[Block('body',source,{})])
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-168')
+    after = plan(doc,{'full_cast':{}})
+    actor,report = after['utterances']
+    assert actor['cast']['label']=='the Gryphon'
+    assert actor['text']=='“Swim after them!”'
+    assert report['cast']['kind']=='reporting_clause'
+    assert report['cast']['speaker']=='narrator' and report['text']==tag
+    assert words(' '.join(unit['text'] for unit in before['utterances']))==words(source)
+    assert words(' '.join(unit['text'] for unit in after['utterances']))==words(source)
+    old, = before['full_cast']['quotation_fragments']
+    new, = after['full_cast']['quotation_fragments']
+    assert old['speaker'] is None and new['basis']=='explicit_reporting_clause'
+    assert old['parts']==new['parts']
+
+
+def test_unattached_outcry_keeps_the_previous_owner_and_narration():
+    lines = ['“Take the boat,” said Alice.',
+             'Alice saw the title “Last Chance”. The Gryphon screamed at the sea.']
+    doc = Document('Story','text','edition',[Block(str(index),line,{}) for index,line in enumerate(lines)])
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-168')
+    after = plan(doc,{'full_cast':{}})
+    assert before['full_cast']['quotation_fragments']==after['full_cast']['quotation_fragments']
+    assert [(unit['text'],unit['cast']['speaker']) for unit in before['utterances']]==[
+        (unit['text'],unit['cast']['speaker']) for unit in after['utterances']]
+
+
+def test_outcry_anchors_its_own_turn_without_inheriting_the_previous_reply():
+    text = [
+        '“Look at that, James and Mr. Crawley,” cried Mrs. Bute, pointing at the scared figure.',
+        '“He gave ’em me; he gave ’em me!” she cried.',
+        '“Gave them you, you abandoned creature!” screamed Mrs. Bute. “Bear witness, Mr. Crawley.”',
+        'Betsy Horrocks flung herself down on her knees.',
+    ]
+    doc = Document('Story','text','edition',[Block(str(index),line,{}) for index,line in enumerate(text)])
+    reading = plan(doc,{'full_cast':{}})
+    cast = {unit['text']:unit['cast']['label'] for unit in reading['utterances']}
+    assert cast['“Gave them you, you abandoned creature!”']=='Mrs. Bute'
+    assert [speaker for line,speaker in cast.items() if line.startswith('“Bear witness,')]==['Mrs. Bute']
+    quote = next(row for row in reading['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='1')
+    assert quote['speaker'] is None
+
+
 @pytest.mark.parametrize(('continuation','expected'), [
     (', putting his hands in his pockets and looking down at her.', 'masculine'),
     (', nodding her head towards him.', 'feminine'),
