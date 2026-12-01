@@ -17,7 +17,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 17
+REVISION = 18
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -711,6 +711,8 @@ def bind(store, job):
             contract = 16
         if turn.get('narrator_pickup'):
             contract = 17
+        if revision>=18:
+            turn = {**turn,'late_token_check':True}
         binding = key([contract,turn,reference,job['backend'],recipe])
         if (revision>=15 and any(unit.get('seed',42)!=42 for unit in members)
                 and any(previous_units.get(unit['id'],{}).get('binding')!=binding for unit in members)):
@@ -779,6 +781,16 @@ def token_edge_boundary(pcm, begin, end, left, right, corroborating):
     return None
 
 
+def late_token_boundary(pcm, end, left, right):
+    """Check a quiet run just after an early timestamp, before a later observed onset."""
+    begin = max(end,*(round(word['end']*RATE) for word in left))
+    onsets = [round(word['start']*RATE) for word in right]
+    stops = [onset for onset in onsets if begin<onset<=end+TOKEN_WINDOW]
+    if stops:
+        return quiet_boundary(pcm,begin,min(stops))
+    return None
+
+
 def low_level_boundary(pcm, begin, end):
     """Check for a bounded, near-silent valley between independently observed words."""
     accepted = []
@@ -841,7 +853,7 @@ def exact_fragment(part, observation):
 
 def timed_fragment(checks, part, take):
     readers = quote_timing.timed_transcripts(checks,*take,part,[])
-    return len(readers)==1 and exact_fragment(part,readers[0])
+    return len(readers)==len(checks['models']) and all(exact_fragment(part,row) for row in readers)
 
 
 def midpoint_verified(path, data, parts, checks, edges):
@@ -895,7 +907,7 @@ def verified_alternative(path, data, parts, checks, quiet):
 
 
 def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_valley=False,
-                token_edge=False, quiet_floor=False):
+                token_edge=False, quiet_floor=False, late_token=False):
     """Require independent words and an ordered quiet cut at every narrator insertion."""
     data = (path/'audio.pcm').read_bytes()
     transcript = ' '.join(parts)
@@ -913,6 +925,7 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
     valleys = []
     token_edges = []
     floors = []
+    late_edges = []
     boundaries = [accumulate(map(len,group[:-1])) for group in (groups,*word_groups)]
     for edge,primary,secondary in zip(*boundaries,strict=True):
         begin = round(emissions[edge-1]['last']*RATE)
@@ -932,12 +945,18 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
             interval = low_floor_boundary(pcm,begin,end)
             if interval:
                 floors.append(len(splits))
+        if not interval and late_token:
+            interval = late_token_boundary(pcm,round(emissions[edge]['first']*RATE),
+                                           (notes[0][primary-1],notes[1][secondary-1]),
+                                           (notes[0][primary],notes[1][secondary]))
+            if interval:
+                late_edges.append(len(splits))
         if not interval or quiet and quiet[-1][1]>interval[0]:
             return {'split':None,'reason':'no_quiet_cut','sha256':receipt['sha256'],
                     'failed_boundary':len(splits)}
         quiet.append(interval)
         splits.append(sum(interval)//2)
-    checks = {**recipe,'models':recipe['models'][:1]}
+    checks = recipe if late_edges else {**recipe,'models':recipe['models'][:1]}
     edges = [0,*splits,len(pcm)]
     placement = {}
     if not midpoint_verified(path,data,parts,checks,edges):
@@ -952,6 +971,8 @@ def sound_parts(path, receipt, parts, recipe, *, retry_positions=False, quiet_va
         placement['token_edge_cuts'] = token_edges
     if floors:
         placement['low_floor_cuts'] = floors
+    if late_edges:
+        placement['late_token_cuts'] = late_edges
     if len(splits)==1:
         return {'split':splits[0],'quiet':quiet[0],'sha256':receipt['sha256'],**placement}
     return {'split':splits,'quiet':quiet,'sha256':receipt['sha256'],**placement}
@@ -1015,6 +1036,8 @@ def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
                 checks = {'retry_positions':True,'quiet_valley':True,'token_edge':option.get('revision',1)>=11}
                 if option.get('revision',1)>=16:
                     checks['quiet_floor'] = True
+                if option.get('late_token_check'):
+                    checks['late_token'] = True
                 cut = sound_parts(path,receipt,option['parts'],recipe,**checks)
             elif option.get('revision',1)>=7:
                 cut = sound_parts(path,receipt,option['parts'],recipe,retry_positions=True)
@@ -1088,4 +1111,6 @@ def render(store, job, option, synthesize):
         origin['token_edge_cuts'] = token_edges
     if floors:=cut.get('low_floor_cuts'):
         origin['low_floor_cuts'] = floors
+    if late_edges:=cut.get('late_token_cuts'):
+        origin['late_token_cuts'] = late_edges
     return fragment,{**receipt,**audio,'continued_dialogue':origin}
