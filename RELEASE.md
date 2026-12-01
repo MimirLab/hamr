@@ -1,4 +1,9 @@
-# hamr 0.4.9.dev150
+# hamr 0.4.9.dev151
+
+- Full Cast recovers dialogue hidden by unclosed straight apostrophes in expressions such as ’tis and ’em. It keeps existing closed quotes and their printed ranges.
+- When the same surname belongs to several characters, two explicit reports of a uniquely titled speaker in the scene can identify a bare surname between them.
+
+## hamr 0.4.9.dev150
 
 - Full Cast can preserve an actor’s thought around a reporting tag that contains a relative clause. The full tag stays with the narrator, and a polite lead-in such as “If you please, miss” can carry through to the first complete sentence of the resumed speech.
 - In a tag such as “said Charley, who asked Ada,” Charley voices the new question as a separate turn. Ada remains the listener.

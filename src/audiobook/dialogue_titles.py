@@ -210,7 +210,22 @@ def title_contractions(scenes, reports, bindings, block_order, *, distinct=None)
     return result
 
 
-def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, origin_roles=frozenset()):
+def bracketed_surname_reports(text, name, full_label, by_label, printings):
+    """Bind a bare reporting name to two enclosing reports of one local title."""
+    if len(printings)!=1:
+        return
+    witnesses = {part['offset']:part for part in next(iter(printings.values()))}
+    positions = sorted({r['scene_mention'][0] for r in by_label[full_label]} & witnesses.keys())
+    full_name = re.compile(r'(?<!\w)'+r'\s+'.join(map(re.escape,full_label.split()))+r'(?!\w)',re.I)
+    for report in by_label[name]:
+        index = bisect_left(positions,report['scene_mention'][0])
+        said = report['quote']
+        if 0<index<len(positions) and not full_name.search(text,said.start+1,said.end-1):
+            yield report,(witnesses[positions[index-1]],witnesses[positions[index]])
+
+
+def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, origin_roles=frozenset(),
+                     bracketed_names=False):
     """Use the exact name in title compounds and limit bare offices to one scene."""
     forms = defaultdict(set)
     families = defaultdict(set)
@@ -243,6 +258,7 @@ def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, 
 
     links = []
     redirected = {}
+    bracketed = []
 
     def bind(old, new, label, printing, report, text, kind):
         if old==new or old in fixed or distinct and distinct(old,new):
@@ -270,14 +286,22 @@ def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, 
             # plausible even when the other person never uses an honorific.
             if title=='mrs' and ' ' not in name:
                 continue
-            if len(families[name.split()[-1]]|all_styles[name.split()[-1]])>2:
-                continue
             variants = forms[style]
             if len(variants)!=1 or name not in by_label:
                 continue
             full,_ = next(iter(variants))
             short_role = bindings.get((name,None))
             full_role = bindings.get((full,None))
+            surname = name.split()[-1]
+            if len(families[surname]|all_styles[surname])>2:
+                if (bracketed_names and name==surname and full_role and full in by_label
+                        and short_role not in fixed and not interaction(text,full,name,by_label)
+                        and not (short_role and distinct and distinct(short_role,full_role))):
+                    local = {local_style:parts for local_style,parts in printings.items()
+                             if local_style[1].split()[-1]==surname}
+                    bracketed.extend((report,full_role,evidence) for report,evidence in
+                                     bracketed_surname_reports(text,name,full,by_label,local))
+                continue
             if not (short_role and full_role and full in by_label):
                 continue
             if any(interaction(prose,full,name,spoken) for prose,spoken in spoken_scenes):
@@ -311,4 +335,4 @@ def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, 
                 _,report,proof = min(near,key=lambda match:match[0])
                 bind(old,next(iter(candidates)),label,proof,report,text,'scoped_title')
 
-    return links,redirected
+    return links,redirected,bracketed

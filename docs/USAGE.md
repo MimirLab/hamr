@@ -147,6 +147,8 @@ A reporting tag such as “replied the smooth Mr. Davies” can interrupt a thou
 
 The narrator can also continue one sentence around an actor's line. In “The Colonel said quietly, ‘Engage!’ and the two blades touched and tingled,” Hamr can generate the narrator's two clauses together and restore the Colonel's line at a verified cut. Both pieces keep the narrator's cadence and share a mastering level. Other sentences in the paragraph keep their source positions. If the cut or words cannot be confirmed, the narrator uses separate takes.
 
+An older edition may spell an elision like ’tis or ’em with a straight apostrophe. Full Cast can recover later dialogue when that apostrophe never acquired a closing mark. Existing closed quotations keep their printed ranges. A surname shared by several characters can resolve locally when two explicit reports of one titled speaker enclose the bare name.
+
 Speech checkers can agree on the words while disagreeing on their exact timing. Hamr can use a nearby quiet cut supported by another timestamp when all three checkers recover the words on each side independently. Quoted alternatives in a report such as “whether she said ‘yes’ or ‘no’” stay with the narrator and do not count as dialogue evidence for casting.
 
 A narrator’s description inside a tag can sit between two fragments of the same actor’s speech. In “If you please, miss,” said Charley, to whom I looked in some astonishment, “Jenny says…”, Hamr gives both quoted fragments to Charley and the whole tag to the narrator. A fresh speech verb can start a separate turn. The person being asked remains the listener.

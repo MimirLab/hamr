@@ -54,6 +54,96 @@ def test_dialect_apostrophes_do_not_swallow_later_double_quotes():
     assert not quotations(source).unresolved
 
 
+def test_orphan_contraction_releases_later_dialogue_and_keeps_its_nested_quote():
+    source = "'Tis you alone.\n\n"+'Ordinary prose without any opening marks.\n\n'*3000+(
+        '“She said ‘wait,’ and I stayed,” Ada said.')
+    previous = quotations(source)
+    assert previous.unresolved[0]['start']==0
+    assert [row.depth for row in previous.quotations]==[1,2]
+    current = quotations(source,recover_orphan_apostrophes=True)
+    outer_quote,inner_quote = current.quotations
+    assert not current.unresolved
+    assert [(row.start,row.end) for row in current.quotations]==[(row.start,row.end) for row in previous.quotations]
+    assert source[outer_quote.start:outer_quote.end]=='“She said ‘wait,’ and I stayed,”'
+    assert outer_quote.depth==0 and inner_quote.depth==1 and inner_quote.parent_start==outer_quote.start
+
+
+def test_closed_straight_quotes_that_start_with_contractions_keep_their_printed_ranges():
+    source = "'Tis cold,\n\n'but we can go,' said Ada.\n\n“Ben heard ‘Wait’ as he left,” Mira said."
+    old = quotations(source)
+    assert not old.unresolved and old.quotations[0].continued_at==(source.index("'but"),)
+    assert quotations(source,recover_orphan_apostrophes=True)==old
+
+
+def test_recovering_a_lexical_apostrophe_preserves_a_real_unclosed_quote():
+    source = "'Twas the fog.\n\n“Bring a lantern,"
+    scan = quotations(source,recover_orphan_apostrophes=True)
+    assert not scan.quotations
+    assert scan.unresolved==[{'start':source.index('“'),'end':len(source),'reason':'unclosed_quotation'}]
+
+
+def test_orphan_elisions_use_the_printed_words_instead_of_case_or_all_lowercase_openers():
+    for opening in ("Some of 'em.","They met on 'Change.","'A course they did.","'Twasn’t ready yet."):
+        source = opening+'\n\n“Wait,” said Ada.'
+        pair, = quotations(source,recover_orphan_apostrophes=True).quotations
+        assert pair.depth==0 and source[pair.start:pair.end]=='“Wait,”'
+    # An ordinary unclosed single quote still provides the nesting context.
+    incomplete = "'a different answer was expected.\n\n“Wait,” said Ada."
+    assert quotations(incomplete,recover_orphan_apostrophes=True)==quotations(incomplete)
+
+
+def test_full_cast_assigns_quotes_after_orphan_contraction_without_rewriting_the_source():
+    from audiobook.core import Block, Document
+    from audiobook.planner import plan
+    from audiobook.pronunciation import words
+
+    lines = ("'Tis you alone can compose a mind so cruelly agitated.",
+             '“Take the lantern,” said Ada.', '“I will,” replied Ben.')
+    document = Document('The lantern','text','edition',[Block(f'b{i}',line,{}) for i,line in enumerate(lines)])
+    prior = plan(document,{'full_cast':{}},rule_revision='faithful-175')
+    current = plan(document,{'full_cast':{}})
+    assert not prior['full_cast']['quotation_fragments']
+    lead,reply = current['full_cast']['quotation_fragments']
+    assert (lead['parts'],reply['parts'])==([{'block':'b1','start':0,'end':19}],
+                                           [{'block':'b2','start':0,'end':9}])
+    dialogue = [u for u in current['utterances'] if u['cast']['kind']=='dialogue']
+    assert [u['cast']['label'] for u in dialogue]==['Ada','Ben']
+    assert [u['text'] for u in dialogue]==['“Take the lantern,”','“I will,”']
+    assert words(' '.join(lines))==[token for unit in current['utterances'] for token in words(unit['text'])]
+    assert current['utterances'][0]['text'].startswith("'Tis")
+
+
+def test_an_ambiguous_surname_uses_enclosing_reports_of_one_local_titled_speaker():
+    from audiobook.core import Block, Document, digest
+    from audiobook.planner import plan
+
+    for variant in ('separate_scene','local_rival','missing_later_title','direct_address'):
+        lines = ['“Shall I sing?” Miss Swartz asked.','“That tune,” said Maria.',
+                 '“I can sing the song,” Swartz said.','“Lor!” cried Miss Swartz.',
+                 '***','Mr. Swartz waited beside the fire.','“Sit near the door,” said Charles.']
+        if variant=='local_rival':
+            lines.insert(3,'Mr. Swartz waited beside the window.')
+        if variant=='missing_later_title':
+            lines.pop(3)
+        if variant=='direct_address':
+            lines[2] = '“Applaud, Miss Swartz,” Swartz said.'
+        blocks = {f'b{i}':Block(f'b{i}',line,{}) for i,line in enumerate(lines)}
+        doc = Document('A tune','text','edition',list(blocks.values()))
+        old,new = (plan(doc,{'full_cast':{}},rule_revision=f'faithful-{rev}') for rev in (175,176))
+        first,second = (next(q for q in p['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='b2')
+                        for p in (old,new))
+        assert first['parts']==second['parts']
+        if variant=='separate_scene':
+            roster = {row['id']:row['label'] for row in new['full_cast']['roles']}
+            assert roster[second['speaker']]=='Miss Swartz'
+            witness = second['attribution_witness']['parts']
+            for part in witness:
+                assert part['visible_sha256']==digest(blocks[part['block']].source[part['start']:part['end']].encode())
+            assert [row['block'] for row in witness]==['b0','b3','b2','b2']
+        else:
+            assert first['speaker']==second['speaker']
+
+
 def test_elided_recipient_leaves_adjacent_dialogue_and_quoted_names_intact():
     source = '''"It worked!" he whispered to 'Becca. The tent was quiet.
 
