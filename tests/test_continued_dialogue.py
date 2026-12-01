@@ -11,6 +11,76 @@ from audiobook.planner import plan
 from audiobook.pronunciation import words
 
 
+@pytest.mark.parametrize(('note','pickup','combined'), [
+    ('(he counted on his fingers)','five days. Then I left.',True),
+    ('(he counted on his fingers)','5 days. Then I left.',True),
+    ('(he counted on her fingers)','five days. Then I left.',False),
+    ('(he counted on his fingers)','Bad days. Then I left.',False),
+    ('(Ada said “five days”)','five days. Then I left.',False),
+])
+def test_parenthetical_narrator_action_keeps_actor_time_phrase(tmp_path,note,pickup,combined):
+    path = tmp_path/'time.txt'
+    path.write_text(f'The artilleryman said, “I haven’t seen them—” {note} “{pickup}”',encoding='utf-8')
+    document = inspect(path)
+    before = plan(document,{'full_cast':{}},rule_revision='faithful-179')
+    reading = plan(document,{'full_cast':{}})
+    assert words(' '.join(unit['text'] for unit in before['utterances']))==words(
+        ' '.join(unit['text'] for unit in reading['utterances']))
+    assert not list(continued_dialogue.source_turns(before,23))
+    assert not list(continued_dialogue.source_turns(reading,23))
+    edges = list(continued_dialogue.source_turns(reading))
+    if not combined:
+        assert not edges
+        return
+    first,last,edge = edges.pop()
+    assert not edges
+    assert first['cast']['speaker']==last['cast']['speaker']!='narrator'
+    assert edge['parts']==['I haven’t seen them—',pickup.split(' Then ')[0]]
+    narrator = next(unit for unit in reading['utterances'] if unit['id']==edge['reporter'])
+    assert narrator['text']==note and narrator['cast']['label']=='Narrator'
+    assert reading['utterances'][-1]['text']=='Then I left.”'
+
+
+def test_named_listener_resumes_around_the_narrators_explanation(tmp_path):
+    path = tmp_path/'town.txt'
+    path.write_text('‘Say, rather,’ interposed Miss Wilson, ‘that Mr. Markham feels he should stay.’\n\n'
+                    'I observed to Miss Wilson, that it would perhaps be better to call again tomorrow.\n\n'
+                    '‘Oh, no!’ said she; ‘if you wait a minute, he will be sure to come; for '
+                    'he has business at L—’ (that was our market-town), ‘and will require a little '
+                    'refreshment before he goes.’',encoding='utf-8')
+    reading = plan(inspect(path),{'full_cast':{}})
+    first,last,edge = next((a,b,link) for a,b,link in continued_dialogue.source_turns(reading)
+                          if 'refreshment' in b['text'])
+    assert first['cast']['label']==last['cast']['label']=='Miss Wilson'
+    assert edge['parts']==['if you wait a minute, he will be sure to come; for he has business at L—',
+                           'and will require a little refreshment before he goes.']
+    narrator = next(unit for unit in reading['utterances'] if unit['id']==edge['reporter'])
+    assert narrator['text']=='(that was our market-town),'
+    fragment = next(row for row in reading['full_cast']['quotation_fragments'] if row.get('basis')=='cast_exchange'
+                    and row['speaker']==first['cast']['speaker'])
+    assert fragment['attribution_witness']['kind']=='exchange'
+
+
+@pytest.mark.parametrize('intervening',[False,True])
+def test_recognized_listener_owns_pronoun_replies_until_another_person_enters(tmp_path,intervening):
+    path = tmp_path/'garden.txt'
+    change = 'Another man joined us. ' if intervening else ''
+    path.write_text('I recognised him at the same moment.\n\n'
+                    '“You are the artilleryman who came into my garden.”\n\n'
+                    '“Good luck!” he said. “We are lucky ones!” He put out a hand, and I took it. '
+                    '“Have you seen any Martians?” I said.\n\n'+change+
+                    '“They went away,” he said. “I haven’t seen them—” (he counted on his fingers) '
+                    '“five days.”\n\n“Then we should leave,” said the artilleryman.',encoding='utf-8')
+    reading = plan(inspect(path),{'full_cast':{}})
+    edges = list(continued_dialogue.source_turns(reading))
+    if intervening:
+        assert not edges
+    else:
+        first,last,edge = edges.pop()
+        assert not edges and first['cast']['label']==last['cast']['label']=='the artilleryman'
+        assert edge['parts']==['I haven’t seen them—','five days.']
+
+
 @pytest.mark.parametrize(('text','quote','name'), [
     ('Grimsby repulsed him with a solemn wave of the hand, and then turning to me, continued, with the '
      'same drawling tones and strange uncertainty of utterance and heavy gravity of aspect as before: '

@@ -57,6 +57,15 @@ DASH_SPEAKER_ACTION = re.compile(
     r"(?:shook|hung) (?:his|her|their) head|looked at (?:his|her|their) watch|"
     r"scratched (?:his|her|their) palm)")
 DASH_REFERENCE = re.compile(r'\b(?:here|there|this|that|these|those)\b',re.I)
+PARENTHETICAL_TAG = re.compile(r'''\s*\((?P<aside>(?:[^()“”‘’'"\[\]]|(?<=\w)[’'](?=\w))+)\)\s*,?\s*''')
+PARENTHETICAL_ACTION = re.compile(
+    r'(?P<subject>he|she|they)\s+(?P<action>smiled|nodded|paused|'
+    r'counted\s+on\s+(?P<possessive>his|her|their)\s+fingers)',re.I)
+PARENTHETICAL_EXPLANATION = re.compile(r'(?:that|this)\s+(?:was|is)\s+(?:our|my|the)\s+[^.!?;:]+',re.I)
+CLAUSE_PICKUP = re.compile(r'(?:and|or|but|so|which|because|for|yet|nor|that)\b')
+DURATION_PICKUP = re.compile(r'(?:for\s+)?(?:about\s+|nearly\s+|almost\s+)?'
+                            r'(?P<number>[a-z0-9][a-z0-9\s-]*?)\s+'
+                            r'(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b')
 
 REPORT_TITLE = r'(?:[A-Z]\.|(?:'+'|'.join(sorted(title.capitalize() for title in TITLES))+r')\.?)\s+'
 REPORT_NAME = rf'(?:{REPORT_TITLE})?{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}}'
@@ -206,7 +215,32 @@ def aside_wrap(left, right):
         and adjacent_native_lines(left,right))
 
 
-def continuations(scenes, reports, roles, order):
+def parenthetical_pickup(left, aside, right, role):
+    """Recognize an unquoted narrator comment inside an unfinished actor clause."""
+    if (not left.rstrip().endswith((',', '—', '–', '--'))
+            or not (wrapped:=PARENTHETICAL_TAG.fullmatch(aside.strip()))):
+        return False
+    words = ' '.join(wrapped['aside'].split())
+    if not (HANDOFF.search(words) or REPORTING_HANDOFF.search(words)) and PARENTHETICAL_EXPLANATION.fullmatch(words):
+        return bool(CLAUSE_PICKUP.match(right))
+    if not (action:=PARENTHETICAL_ACTION.fullmatch(words)):
+        return False
+    subject = action['subject'].casefold()
+    if not compatible(role,subject):
+        return False
+    if possessive:=action['possessive']:
+        if (possessive.casefold()!={'he':'his','she':'her','they':'their'}[subject]
+                or not (duration:=DURATION_PICKUP.match(right))):
+            return False
+        from .speech_compare import comparison_tokens
+
+        number = duration['number']
+        tokens = comparison_tokens(number)
+        return number in ('a','an','half a','half an','several') or len(tokens)==1 and tokens[0].startswith('#')
+    return bool(CLAUSE_PICKUP.match(right))
+
+
+def continuations(scenes, reports, roles, order, *, parenthetical_notes=False):
     """Link two parts of a printed sentence across an attached narrator aside."""
     from .dialogue_callbacks import source_parts
 
@@ -217,24 +251,31 @@ def continuations(scenes, reports, roles, order):
             speaker = first['speaker']
             if (speaker is None or second['speaker'] not in (None,speaker)
                     or second['id'] in reports
-                    or not (first.get('aside_anchor') or first.get('mention') and first.get('basis') in
-                            ('explicit_reporting_clause','verified_cast_report'))
                     or any(q.get('continued') or q.get('mixed_delimiters') or q.get('narrative_use')
                            or q.get('ambiguous_name') or q.get('shared_dialogue') or 'spoken_form' in q
                            for q in (first,second))
-                    or text[left['end']-2:left['end']-1]!=','
-                    or text[left['start']]!=text[right['start']]
-                    or not text[right['start']+1:right['end']-1].lstrip()[:1].islower()):
+                    or text[left['start']]!=text[right['start']]):
                 continue
             start,stop = left['end'],right['start']
             report = reports.get(first['id'])
             if (report and start<=report['reporting_start']<report['reporting_end']<=stop
                     and not text[start:report['reporting_start']].strip()):
                 start = report['reporting_end']
-            if not attached_aside(text[start:stop],roles[speaker]):
+            role = roles[speaker]
+            pickup = text[right['start']+1:right['end']-1].lstrip()
+            anchor = (first.get('aside_anchor') or first.get('mention') and first.get('basis') in
+                      ('explicit_reporting_clause','verified_cast_report'))
+            note = False
+            if parenthetical_notes and parenthetical_pickup(
+                    text[left['start']+1:left['end']-1],text[start:stop],pickup,role):
+                note = anchor or first.get('mention') and (first.get('attribution_witness') or any(
+                    item['kind']=='continued_after_report' for candidate in first.get('candidates',())
+                    if candidate['speaker']==speaker for item in candidate.get('evidence',())))
+            if not note and not (anchor and text[left['end']-2:left['end']-1]==',' and pickup[:1].islower()
+                                 and attached_aside(text[start:stop],role)):
                 continue
             lines = locations[bisect_right(offsets,left['start'])-1:bisect_left(offsets,right['end'])]
-            if any(order[a.id]+1!=order[b.id] or not aside_wrap(a,b)
+            if any(order[a.id]+1!=order[b.id] or not (aside_wrap(a,b) or note and adjacent_native_lines(a,b))
                    for (a,_,_),(b,_,_) in pairwise(lines)):
                 continue
             blocks = {block.id:block for block,_,_ in lines}

@@ -120,6 +120,15 @@ RECIPROCAL_BEAT = re.compile(
     r'(?:(?:touched|clinked|raised)\s+(?:our\s+)?glasses'
     r'|shook hands|exchanged\s+(?:a glance|smiles))\.\s*$')
 PERSON_WORDS = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+RECOGNITION = re.compile(r'\bI\s+recogni[sz]ed\s+(?P<object>him|her)'
+                         r'(?:\s+(?:at once|at the same moment|immediately|again))?\.\s*\Z')
+IDENTIFIED_LISTENER = re.compile(r"You\s+(?:are|were)\s+(?P<label>[^,.!?]+?)\s+who\s+[^!?]+\.\s*\Z")
+DIRECTED_REMARK = re.compile(
+    r'\bI\s+(?:(?:said|replied|remarked|observed|answered|explained|spoke)\s+to|(?:told|asked))\s+')
+ANSWER_OPENING = re.compile(r'(?:(?:oh\s*,?\s*)?(?:yes|no)|certainly|of course)\b',re.I)
+EXCHANGE_MOVEMENT = re.compile(
+    r'(?P<subject>He|She)\s+(?:put\s+out|looked|nodded|smiled|turned|held\s+out)\b'
+    r'[^.!?;:,“”"]*(?:(?:,?\s+and\s+I\s+(?:took|held|looked|turned|nodded))\b[^.!?;:,“”"]*)?\.\s*')
 TURN_TO_LISTENER = re.compile(
     rf'(?<![\w’\x27-])(?P<actor>(?i:he|she)|{PERSON_WORDS})\s+'
     r'(?:(?:stared|frowned|smiled|hesitated|paused)(?:\s+in\s+[a-z]+)?,?\s+and\s+)?'
@@ -490,6 +499,86 @@ def paragraph_report_witness(text, locations, offsets, start, end, block_order):
              for block,left,right in lines]
     if not any(protected_ownership(block,part) for (block,_,_),part in zip(lines,parts,strict=True)):
         return parts
+
+
+def identified_reply_subjects(text, quotes, locations, roles, reports, block_order):
+    """Bind replies to the named recipient of the immediately preceding address."""
+    if len(quotes)<2:
+        return
+    candidates = defaultdict(set)
+    for label,owner in named_roles(roles,quotes[0]['fragment']['scene']).items():
+        candidates[label.casefold()].add(owner)
+    names = {label:next(iter(owners)) for label,owners in candidates.items() if len(owners)==1}
+    if not names:
+        return
+    offsets = [start for _,start,_ in locations]
+
+    def witness(start,end):
+        return paragraph_report_witness(text,locations,offsets,start,end,block_order)
+
+    active = None
+    previous_end = 0
+    for left,right in pairwise(quotes):
+        first,second = left['fragment'],right['fragment']
+        before,after = reports.get(first['id']),reports.get(second['id'])
+        start,stop = left['end'],right['start']
+        begin = bisect_right(offsets,start-1)-1
+        finish = bisect_right(offsets,stop)-1
+        if any(block_order[b.id]!=block_order[a.id]+1
+               for (a,_,_),(b,_,_) in pairwise(locations[begin:finish+1])):
+            active = None
+            previous_end = start
+            continue
+        speech = text[left['start']+1:left['end']-1].strip()
+        gap_start = start
+        if before and start<=before['reporting_start']<before['reporting_end']<=stop:
+            gap_start = before['reporting_end']
+        gap = text[gap_start:stop].strip()
+        if active:
+            owner,pronoun,evidence = active
+            movement = EXCHANGE_MOVEMENT.fullmatch(gap) if gap else None
+            continued = not gap or (movement and movement['subject'].casefold()==pronoun
+                         and all(cue['subject']=='I' for cue in OTHER_SUBJECT.finditer(gap))
+                         and not REPORTING_HANDOFF.search(gap))
+            if (not continued or first['speaker'] not in (None,'narrator',owner)
+                    or before and before['actor'].casefold() not in (pronoun,'i')
+                       and first['speaker']!=owner):
+                active = None
+        if (not gap and not before and first['speaker'] in (None,'narrator')
+                and (identity:=IDENTIFIED_LISTENER.fullmatch(speech))
+                and (owner:=names.get(' '.join(identity['label'].casefold().split())))
+                and (recognition:=RECOGNITION.search(text,previous_end,left['start']))):
+            pronoun = 'he' if recognition['object']=='him' else 'she'
+            noticed = witness(recognition.start(),recognition.end())
+            addressed = witness(left['start'],left['end'])
+            if noticed and addressed and compatible(roles[owner],pronoun):
+                active = owner,pronoun,noticed+addressed
+        previous_end = start
+        if (second['speaker'] is not None and second.get('basis')!='contextual_speaker'
+                or second.get('narrative_use') or second.get('mixed_delimiters')
+                or 'spoken_form' in second or second.get('continued') or not after
+                or after['actor'].casefold() not in ('he','she') or after['verb'] not in ('said','answered','replied')
+                or after['reporting_start']<right['end'] or text[right['end']:after['reporting_start']].strip(' ,\n\t')):
+            continue
+        pronoun = after['actor'].casefold()
+        if active and active[1]==pronoun and second['speaker'] in (None,active[0]):
+            yield second,active[0],active[2]
+        elif (finish>begin and not text[offsets[finish]:stop].strip()
+                and ANSWER_OPENING.match(text[stop+1:right['end']-1])):
+            # A narrator's complete remark to a named listener can occur
+            # just before that listener's short quoted answer.
+            _,first_word,end = locations[finish-1]
+            first_word = max(gap_start,first_word)
+            remarks = list(DIRECTED_REMARK.finditer(text,first_word,end))
+            if not remarks:
+                continue
+            latest = remarks[-1]
+            recipient = next((identifier for name,identifier in names.items()
+                              if re.match(re.escape(name)+r'\s*,?\s+(?:that|whether|why|if)\b',
+                                          ' '.join(text[latest.end():end].casefold().split()))),None)
+            if (recipient and second['speaker'] in (None,recipient) and compatible(roles[recipient],pronoun)
+                    and (source:=witness(latest.start(),end))):
+                yield second,recipient,source
 
 
 def directed_question_subjects(text, quotes, locations, roles, reports, block_order):

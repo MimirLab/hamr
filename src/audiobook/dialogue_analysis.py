@@ -472,7 +472,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False,
                     wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
                     native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
-                    action_reports=False):
+                    action_reports=False, interposed_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
     from .dialogue_titles import fold_title_wraps
@@ -498,6 +498,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         extra += '|exclaimed'
     if reporting_cues:
         extra += '|hissed'
+    if interposed_reports:
+        extra += '|interposed'
     first_person_onset = re.compile(r'\s*,?\s*(?P<actor>I)\s+(?P<verb>began)(?=\s*(?:[,;.!?—–]|$))')
     verb = rf'(?P<verb>{continuous}|{cue_pattern}|{extra})(?!\w)'
     adverb = r'(?:\s+(?:[a-z]+ly|once more))?'
@@ -877,13 +879,16 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
 
 def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False,
                            gestural_continuations=False, native_order=None, viewpoint_asides=False,
-                           resumed_asides=False, action_continuations=False, participial_continuations=False):
+                           resumed_asides=False, action_continuations=False, participial_continuations=False,
+                           parenthetical_roles=None):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     from .dialogue_context import HANDOFF, REPORTING_HANDOFF, continues_native_paragraph, protected_ownership
     from .dialogue_callbacks import attested_continuation
+    from .dialogue_actions import parenthetical_pickup
     from .pdf_layout import adjacent_native_lines
 
     for _,text,context,locations in scenes:
+        offsets = [start for _,start,_ in locations] if parenthetical_roles else ()
         for index,(left,right) in enumerate(pairwise(context)):
             first,second = left['fragment'],right['fragment']
             narrated = first['id'] in antecedents
@@ -903,6 +908,19 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             punctuation = text[stop-1]
             words = text[right['start']+1:right['end']-1].strip()
             gap = text[stop:right['start']]
+            next_quote = context[index+2] if index+2<len(context) else None
+            later = next_quote['start'] if next_quote else len(text)
+            after_quote = text[right['end']:later]
+            before_note = False
+            if (parenthetical_roles and next_quote and not following and not gap.strip()
+                    and punctuation in '.,;' and next_quote['fragment']['id'] not in reports
+                    and next_quote['fragment']['speaker'] in (None,first['speaker'])
+                    and parenthetical_pickup(words,after_quote,text[later+1:next_quote['end']-1].lstrip(),
+                                             parenthetical_roles[first['speaker']])):
+                first_line = bisect_right(offsets,left['start'])-1
+                last_line = bisect_right(offsets,next_quote['end']-1)
+                before_note = all(native_order[a.id]+1==native_order[b.id] and adjacent_native_lines(a,b)
+                    for (a,_,_),(b,_,_) in pairwise(locations[first_line:last_line]))
             action = None
             if native_order and first.get('basis')=='explicit_reporting_clause' and not following:
                 if (action_continuations and punctuation==',' and FIRST_PERSON_WORD.search(words)
@@ -924,7 +942,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                 lines = [blocks[block] for block in line_ids]
                 native_resume = len(lines)>1 and all(native_order[a.id]+1==native_order[b.id]
                     and adjacent_native_lines(a,b) for a,b in pairwise(lines))
-            if not (native_resume or same_subject_action):
+            if not (native_resume or same_subject_action or before_note):
                 if len(first['parts'])!=1 or first['parts'][0]['block']!=second['parts'][0]['block']:
                     continue
                 if len(second['parts'])!=1:
@@ -937,8 +955,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             if following and (not narrated or following['scene_mention']!=report['scene_mention']):
                 continue
             bridge = text[left['end']:right['start']]
-            later = context[index+2]['start'] if index+2<len(context) else len(text)
-            tail = text[right['end']:later].split('\n\n',1)[0].strip()
+            tail = after_quote.split('\n\n',1)[0].strip()
             ordered_aside = (report.get('ordered_subject') and punctuation in ',;'
                              and text[left['end']-2]==',')
             resumed = resumed and punctuation==','
@@ -955,17 +972,17 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     aside = not (ASIDE_OTHER_ACTOR.search(action) or ASIDE_TURN_CUE.search(action)
                                  or HANDOFF.search(action) or REPORTING_HANDOFF.search(action))
             if (not left['end']<=report['reporting_start']<stop<=right['start']
-                    or '\n\n' in bridge and not (native_resume or same_subject_action)
+                    or '\n\n' in bridge and not (native_resume or same_subject_action or before_note)
                     or not (gesture or aside or resumed_aside or same_subject_action) and gap.strip()
                     or text[left['start']]!=text[right['start']]
-                    or not words or (words[-1] not in '.!?' and not (
+                    or not words or (words[-1] not in '.!?' and not before_note and not (
                         (resumed or ordered_aside) and words.endswith(('—','–','--','…'))))
                     or not (gesture or ordered_aside or (aside or same_subject_action or punctuation=='.') and words[0].isupper()
                             or same_subject_action and action is ATTACHED_REPORT_ACTION
                             or native_title and native_resume
                             or narrated and punctuation==',' and words[0].islower()
                             or semicolon_continuations and punctuation==';' and words[0].islower())
-                    or tail not in ('','.','!','?')):
+                    or not before_note and tail not in ('','.','!','?')):
                 continue
             if any(protected_ownership(blocks[part['block']],part) for part in second['parts']):
                 continue
@@ -1091,7 +1108,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import (ORDERED_REFERENCE, acknowledged_neuter_replies, acknowledged_parent_reports,
                                    acknowledged_replies, added_report_subjects, continues_native_paragraph,
-                                   directed_question_subjects, interrupted_reporting_subjects,
+                                   directed_question_subjects, identified_reply_subjects, interrupted_reporting_subjects,
                                    narrated_reporting_subjects, ordered_reporting_subjects, policy,
                                    reported_account_subjects, resolve_scene, resumed_report_subjects)
     from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
@@ -1279,7 +1296,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  vocal_outcry_reports=identity_revision>=98,
                                  titled_epithets=identity_revision>=99,native_title_wraps=native_title_wraps,
                                  wrapped_preposed_reports=identity_revision>=101,inline_title_wraps=identity_revision>=105,
-                                 action_reports=identity_revision>=107)
+                                 action_reports=identity_revision>=107,interposed_reports=identity_revision>=108)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -1697,6 +1714,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if identity_revision>=82:
                 subjects = chain(subjects,acknowledged_parent_reports(
                     text,context,locations,roles,context_reports,ambiguous_names))
+            if identity_revision>=108:
+                subjects = chain(identified_reply_subjects(text,context,locations,context_roles,context_reports,block_order),
+                                 subjects)
             for fragment,owner,evidence in subjects:
                 turn = fragment['id']
                 observed = context_reports[turn]
@@ -2046,6 +2066,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             resumed_asides=identity_revision>=66,
             action_continuations=identity_revision>=78,
             participial_continuations=identity_revision>=83,
+            parenthetical_roles=roles if identity_revision>=108 else None,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if report.get('titled_epithet'):
@@ -2114,7 +2135,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity_revision>=93:
         from .dialogue_actions import continuations
 
-        for first,second,aside,proof in continuations(scenes,reports,roles,block_order):
+        for first,second,aside,proof in continuations(
+                scenes,reports,roles,block_order,parenthetical_notes=identity_revision>=108):
             if second['speaker'] is None:
                 attribute(second,first['speaker'],'verified_cast_report')
                 second.pop('candidates',None)
