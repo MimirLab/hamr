@@ -316,5 +316,6 @@ def recognized_visits(scenes,reports,bindings,roles,work_frames,viewpoints):
             yield form,arrival,earlier_scope,scope,witness,{
                 'arrival':(meeting.end(),mentioned[0].start()),
                 'recognition':(stop,new_report['quote'].start),
+                'recognition_fragment':fragment['id'],
                 'viewpoint':narrator[1] or 'narrator',
                 'pronoun':'he' if noticed['object']=='him' else 'she'}

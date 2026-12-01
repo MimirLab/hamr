@@ -2,6 +2,7 @@
 
 - Full Cast can use an explicitly recalled meeting to connect an anonymous arrival and a returning character. The identity can carry across chapters when the source witnesses agree.
 - Local reporting clauses, consecutive questions and replies, and explicitly repeated words can establish speech during the witnessed exchange. The narrator and visitor keep their own lines, and a new participant stops the local inference.
+- The cast dossier keeps an aside spoken by the narrator available as prose. It records an actor’s action when the source supplies an actor and a turn for it.
 
 ## hamr 0.4.9.dev161
 

@@ -2690,7 +2690,7 @@ def test_narrator_gloss_supplies_body_evidence_to_the_resolved_actor(case):
 
 
 @pytest.mark.parametrize('case',['recognized','different_visit','duplicate_arrival','distinct_keeper'])
-def test_recognized_visitor_keeps_one_actor_without_assigning_the_narrator(case):
+def test_recognized_visitor_keeps_the_recognition_with_the_narrator(case):
     event = 'A keeper came into my garden.'
     story = ['Chapter I',event,'“Are you lost?” I asked.','“Who is there?” he said.',
              'The keeper picked up the lantern.','The keeper stopped at the path.',
@@ -2719,7 +2719,7 @@ def test_recognized_visitor_keeps_one_actor_without_assigning_the_narrator(case)
     link, = links
     assert role['scope_scenes']==[1,2,3]
     assert link['role']==role['id']==last[2]['speaker']==last[4]['speaker']
-    assert last[3]['speaker'] is None
+    assert last[3]['speaker']=='narrator'
     evidence = [blocks[int(row['block'])].source[row['start']:row['end']] for row in link['evidence']]
     assert evidence[0]==event[:-1]
     assert 'I recognised him at once.' in evidence

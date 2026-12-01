@@ -1970,6 +1970,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             by_scope = {scene[2][0]['fragment']['scene']:scene for scene in scenes}
             for arrival,later,owner,visit,evidence in recognized:
                 role = redirected.get(owner,(owner,None))[0]
+                recognition = turns[visit['recognition_fragment']]
+                if recognition['speaker'] is None:
+                    attribute(recognition,visit['viewpoint'],'verified_cast_report')
+                    recognition.pop('candidates',None)
+                    recognition['attribution_witness'] = {'kind':'exchange','parts':[
+                        {**{key:value for key,value in part.items() if key!='sha256'},
+                         'visible_sha256':part['sha256']} for part in evidence]}
                 for scope,window in ((arrival,'arrival'),(later,'recognition')):
                     for fragment,speaker,report,parts in witnessed_visit_speech(
                             by_scope[scope],identity_reports,roles,role,visit['viewpoint'],visit['pronoun'],
