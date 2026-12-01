@@ -18,7 +18,7 @@ from .pronunciation import words
 from .source_projection import SpanProjection
 
 
-REVISION = 23
+REVISION = 24
 QUIET_PEAK = 32
 CUT_GUARD = RATE * 12 // 1000
 TOKEN_WINDOW = RATE * 80 // 1000
@@ -421,7 +421,7 @@ def narrator_sentences(text, bounds):
         first = last
 
 
-def narrator_thought(first, tag, second, *, polite_pickups=False):
+def narrator_thought(first, tag, second, *, polite_pickups=False, parenthetical_notes=False):
     """Read the continuing clause and locate the exact end in the original quote."""
     left_range,right_range = (narrator_quotation(unit) for unit in (first,second))
     if not left_range or not right_range:
@@ -429,11 +429,16 @@ def narrator_thought(first, tag, second, *, polite_pickups=False):
     left = first['text'][slice(*left_range)]
     right = second['text'][slice(*right_range)]
     dash = DASH_ASIDE.fullmatch(tag['text'])
-    if not (left.endswith(',') or dash) or not words(left) or not words(right):
+    note = False
+    if parenthetical_notes and tag['cast']['kind']=='reporting_clause':
+        from .dialogue_actions import parenthetical_pickup
+
+        note = parenthetical_pickup(left,tag['text'],right,{'label':first['cast']['label']})
+    if not (left.endswith(',') or dash or note) or not words(left) or not words(right):
         return None
     *_,tail = narrator_sentences(first['text'],left_range)
     left = tail['text']
-    upper = not right[:1].islower()
+    upper = not (note or right[:1].islower())
     if upper:
         person_clause = left.endswith(',') and FRONTED_CLAUSE.match(left) and FIRST_PERSON.match(right)
         polite = False
@@ -471,9 +476,11 @@ def direct_address_thought(first, tag, second):
     return [left,right]
 
 
-def partition_following_sentences(units, turns, readings, *, whole_thought=False, polite_pickups=False):
+def partition_following_sentences(units, turns, readings, *, whole_thought=False, polite_pickups=False,
+                                  parenthetical_notes=False):
     """Keep the owned thought and neighboring sentences in separate source ranges."""
     boundaries = defaultdict(set)
+    notes = set()
     for index,first,tag,second,_,_,direction in source_links(units,turns,REVISION):
         if direction:
             continue
@@ -481,8 +488,11 @@ def partition_following_sentences(units, turns, readings, *, whole_thought=False
                or unit.get('protected_counts') for unit in (first,tag,second)):
             continue
         if whole_thought:
-            if thought := narrator_thought(first,tag,second,polite_pickups=polite_pickups):
+            if thought := narrator_thought(first,tag,second,polite_pickups=polite_pickups,
+                                            parenthetical_notes=parenthetical_notes):
                 _,start,end = thought
+                if parenthetical_notes and tag['text'].lstrip().startswith('('):
+                    notes.add(index-1)
                 if start:
                     boundaries[index-2].add(start)
                 if end < len(second['text']):
@@ -491,8 +501,15 @@ def partition_following_sentences(units, turns, readings, *, whole_thought=False
             head = following_sentence(first,tag,second)
             if head and words(second['text'][head['end']:]):
                 boundaries[index].add(head['end'])
-    return [part for index,unit in enumerate(units) for part in (
-        partition_passage(unit,readings,sorted(boundaries[index]),whole_thought) if index in boundaries else (unit,))]
+    prepared = []
+    for index,unit in enumerate(units):
+        if index in notes:
+            unit = {**unit,'cast':{**unit['cast'],'narrator_parenthesis':True}}
+        if index in boundaries:
+            prepared.extend(partition_passage(unit,readings,sorted(boundaries[index]),whole_thought))
+        else:
+            prepared.append(unit)
+    return prepared
 
 
 def partition_passage(unit, readings, cuts, whole_thought):
@@ -638,7 +655,7 @@ def source_turns(plan, revision=REVISION, *, document=None):
             if any(unit.get('reactions_after') or unit.get('literal_repeat') or unit.get('protected_counts')
                    for unit in (first,tag,second)):
                 continue
-            thought = narrator_thought(first,tag,second,polite_pickups=revision>=19)
+            thought = narrator_thought(first,tag,second,polite_pickups=revision>=19,parenthetical_notes=revision>=24)
             parts = None
             if thought and direction and thought[1]==0:
                 parts = [complete_quote_text(unit['text'],nested=True) for unit in (first,second)]
@@ -648,6 +665,8 @@ def source_turns(plan, revision=REVISION, *, document=None):
                 parts = direct_address_thought(first,tag,second)
             if parts and all(parts):
                 edge = {'turn':turn,'reporter':tag['id'],'source':source,'parts':parts}
+                if revision>=24 and tag['text'].lstrip().startswith('('):
+                    edge['narrator_notes'] = [tag['id']]
                 if direction:
                     edge['synthesis_options'] = direction
                 elif revision>=20:
@@ -813,7 +832,9 @@ def bind(store, job):
         if turn.get('narrator_pickup'):
             contract = 17
         if turn.get('mixed_interruptions'):
-            contract = revision if revision>=22 and turn.get('interruption_boundaries') else 20
+            contract = min(revision,23) if revision>=22 and turn.get('interruption_boundaries') else 20
+        if turn.get('narrator_notes'):
+            contract = 24
         if revision>=18:
             turn = {**turn,'late_token_check':True}
         if revision>=19 and (contract<16 or turn.get('mixed_interruptions')):
@@ -853,6 +874,8 @@ def linked_groups(pairs):
         turn = {**turn,'parts':[*turn['parts'],edge['parts'][-1]],
                 'source':[*turn['source'],*edge['source'][shared_ranges:]],
                 'reporters':[*turn.get('reporters',[turn['reporter']]),edge['reporter']]}
+        if edge.get('narrator_notes'):
+            turn['narrator_notes'] = [*turn.get('narrator_notes',()),*edge['narrator_notes']]
     if members:
         yield members,turn
 
@@ -1160,7 +1183,7 @@ def interruption_ellipsis(turn, boundary=0):
 def pause_cue_boundary(option, cut, previous_boundary):
     if option.get('revision',1)<22:
         return previous_boundary
-    eligible = [index for index in option['interruption_boundaries'] if option['parts'][index].endswith('—')]
+    eligible = [index for index in option.get('interruption_boundaries',()) if option['parts'][index].endswith('—')]
     failed = cut.get('failed_boundary')
     if failed is not None:
         return failed if failed in eligible else None
@@ -1170,7 +1193,7 @@ def pause_cue_boundary(option, cut, previous_boundary):
 def combined_pause_cues(option):
     """Mark both the narration and spoken insertions in the same actor request."""
     *leading,last = option['parts']
-    interruptions = set(option['interruption_boundaries'])
+    interruptions = set(option.get('interruption_boundaries',()))
     if not (0<len(interruptions)<len(leading)):
         return None
     for index,part in enumerate(leading):
@@ -1213,7 +1236,7 @@ def render_seed(path, option, recipe, seed, synthesize, *, synthesis_text=None):
                     checks['verify_floor'] = True
                 if option.get('late_token_check'):
                     checks['late_token'] = True
-                if option.get('mixed_interruptions'):
+                if option.get('mixed_interruptions') or option.get('narrator_notes'):
                     checks['verify_all_fragments'] = True
                 if option.get('revision',1)>=23:
                     checks['corroborate_fragments'] = True

@@ -227,8 +227,11 @@ def quote_retake(job,unit,voice=None):
 
 def planned_request(job,unit,voice):
     text,options = performance.request(unit)
-    if text==unit['text'] and (attempt:=quote_retake(job,unit,voice)):
-        _,text = attempt
+    if text==unit['text']:
+        if note:=speech_text.narrator_parenthesis(unit):
+            text = note
+        elif attempt:=quote_retake(job,unit,voice):
+            _,text = attempt
     return text,options
 
 

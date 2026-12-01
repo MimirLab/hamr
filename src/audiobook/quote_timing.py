@@ -11,6 +11,7 @@ from . import asr_fluid, performance
 from .boundaries import sentence_spans
 from .core import Error, RATE, atomic, digest, fault, filehash, key, loadjson, writejson
 from .pronunciation import SOURCE_WORD, WORD, name_observation_spellings, words
+from .spoken_forms import ONES, TENS
 
 
 VERSION = 1
@@ -32,6 +33,14 @@ OBSERVER_ALTERNATIVES = {
     form: f'(?:{re.escape(joined)}|{re.escape(" ".join(parts))})'
     for joined,parts in OBSERVER_WORD_BREAKS.items() for form in (joined,' '.join(parts))
 }
+# One spoken count can be written as one numeral by an observer. Keep its
+# raw token position so the caller still checks the actual time boundaries.
+OBSERVER_COUNTS = {
+    spelling:f'(?:{spoken}|{value})'
+    for value,spoken in (*enumerate(ONES),*((i*10,word) for i,word in enumerate(TENS) if word))
+    for spelling in (spoken,str(value))
+}
+ATTACHED_NUMBER_MARKS = frozenset('.,-+/:−–—‐‑$£€¥')
 OBSERVER_TERMS = re.compile(
     rf"(?<![a-z\d'‐‑-])(?:{OBSERVER_PHRASES})(?![a-z\d'‐‑-])|"
     r"[a-z]+(?:'[a-z]+)?(?:[-‐‑][a-z]+(?:'[a-z]+)?)*|\d+")
@@ -148,9 +157,19 @@ def primary_word_groups(parts, labels):
     # Keep the observer's original word positions for the timing calculations.
     patterns = []
     for part in parts:
-        terms = OBSERVER_TERMS.findall(part.lower().replace('’', "'"))
-        compounds = [OBSERVER_ALTERNATIVES.get(' '.join(term.split()))
-                     or ' ?'.join(re.escape(word) for word in words(term)) for term in terms]
+        part = part.lower().replace('’', "'")
+        compounds = []
+        for term in OBSERVER_TERMS.finditer(part):
+            form = ' '.join(term[0].split())
+            spelling = OBSERVER_ALTERNATIVES.get(form)
+            preceding = part[term.start()-1:term.start()]
+            following = part[term.end():term.end()+2]
+            attached = form.isdigit() and (preceding in ATTACHED_NUMBER_MARKS
+                or following[:1] in ATTACHED_NUMBER_MARKS and following[1:].isalnum()
+                or following.startswith('%'))
+            if form in OBSERVER_COUNTS and not attached:
+                spelling = OBSERVER_COUNTS[form]
+            compounds.append(spelling or ' ?'.join(re.escape(word) for word in words(term[0])))
         patterns.append(' '.join(compounds))
     if not any(' ?' in pattern or '(?:' in pattern for pattern in patterns):
         return None

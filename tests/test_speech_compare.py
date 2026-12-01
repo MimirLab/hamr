@@ -430,6 +430,14 @@ def test_historical_tonight_matches_only_the_same_spoken_word():
     assert c(notation_observation(spoken,spoken.replace('to night','tonight')))!=c(spoken)
 
 
+def test_recognise_spelling_preserves_the_spoken_tense():
+    assert c('I recognised him at the same moment.')==c('I recognized him at the same moment.')
+    assert c('She recognises the face.')==c('She recognizes the face.')
+    assert c('I am recognising him now.')==c('I am recognizing him now.')
+    assert c('I recognised him at the same moment.')!=c('I recognized her at the same moment.')
+    assert c('She recognises the face.')!=c('She recognized the face.')
+
+
 def test_scoped_name_spelling_preserves_other_words_and_name_positions():
     from audiobook.speech_compare import notation_observation
 

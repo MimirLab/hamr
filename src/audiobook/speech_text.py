@@ -31,6 +31,18 @@ def actor_quote(unit):
     return complete_quote_text(unit['text'])
 
 
+def narrator_parenthesis(unit):
+    """Expose the narrator's wording without the printed wrapper."""
+    if not unit.get('cast',{}).get('narrator_parenthesis'):
+        return ''
+    from .dialogue_actions import PARENTHETICAL_TAG
+
+    text = unit['text'].strip()
+    if note:=PARENTHETICAL_TAG.fullmatch(text):
+        return note['aside'].strip()+(',' if text.endswith(',') else '')
+    return ''
+
+
 def request(job, text, options):
     cleaned = clean(job, text)
     scopes = options.get('quote_guidance')

@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev157
+# hamr 0.4.9.dev158
+
+- Full Cast can give a continuing actor sentence one performance around a short narrator aside in parentheses. It checks both pieces of the take before restoring the aside at its printed position. A reply can recover its named speaker from an immediately addressed remark or a witnessed recognition in the same exchange.
+- The narrator's aside is sent to Breeze as plain prose, with its printed punctuation still in the companion. The cut checker accepts an exact numeral spelling such as “5 days” for “five days” at the same word positions.
+- Speech verification accepts British and American spellings of “recognised” and the other forms of the verb. Rechecking cached speech retains the original text, recording and verifier transcript.
+
+## hamr 0.4.9.dev157
 
 - Full Cast follows the subject of a speech report through an attached action or gesture. In “Grimsby repulsed him … and then turning to me, continued,” Grimsby speaks the quotation and the narrator reads the action. Hamr also recognizes these clauses across verified line wraps in native PDFs.
 - Speech verification recognizes “to-night” and “tonight” as spellings of the same word at the same point in a passage. A saved take can be rechecked without synthesis.
