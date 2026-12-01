@@ -70,6 +70,22 @@ def test_unattached_outcry_keeps_the_previous_owner_and_narration():
         (unit['text'],unit['cast']['speaker']) for unit in after['utterances']]
 
 
+def test_outcry_anchors_its_own_turn_without_inheriting_the_previous_reply():
+    text = [
+        '“Look at that, James and Mr. Crawley,” cried Mrs. Bute, pointing at the scared figure.',
+        '“He gave ’em me; he gave ’em me!” she cried.',
+        '“Gave them you, you abandoned creature!” screamed Mrs. Bute. “Bear witness, Mr. Crawley.”',
+        'Betsy Horrocks flung herself down on her knees.',
+    ]
+    doc = Document('Story','text','edition',[Block(str(index),line,{}) for index,line in enumerate(text)])
+    reading = plan(doc,{'full_cast':{}})
+    cast = {unit['text']:unit['cast']['label'] for unit in reading['utterances']}
+    assert cast['“Gave them you, you abandoned creature!”']=='Mrs. Bute'
+    assert [speaker for line,speaker in cast.items() if line.startswith('“Bear witness,')]==['Mrs. Bute']
+    quote = next(row for row in reading['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='1')
+    assert quote['speaker'] is None
+
+
 @pytest.mark.parametrize(('continuation','expected'), [
     (', putting his hands in his pockets and looking down at her.', 'masculine'),
     (', nodding her head towards him.', 'feminine'),
