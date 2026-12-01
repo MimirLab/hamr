@@ -10,7 +10,7 @@ import subprocess
 from . import asr_fluid, performance
 from .boundaries import sentence_spans
 from .core import Error, RATE, atomic, digest, fault, filehash, key, loadjson, writejson
-from .pronunciation import SOURCE_WORD, WORD, name_observation_spellings, words
+from .pronunciation import MASKED_LETTER, MASKED_LETTER_READINGS, SOURCE_WORD, WORD, name_observation_spellings, words
 from .spoken_forms import ONES, TENS
 
 
@@ -157,6 +157,8 @@ def primary_word_groups(parts, labels):
     # Keep the observer's original word positions for the timing calculations.
     patterns = []
     for part in parts:
+        initials = {len(part[:match.start('letter')].lower()):match['letter']
+                    for match in MASKED_LETTER.finditer(part)}
         part = part.lower().replace('’', "'")
         compounds = []
         for term in OBSERVER_TERMS.finditer(part):
@@ -169,6 +171,8 @@ def primary_word_groups(parts, labels):
                 or following.startswith('%'))
             if form in OBSERVER_COUNTS and not attached:
                 spelling = OBSERVER_COUNTS[form]
+            if letter:=initials.get(term.start()):
+                spelling = '(?:'+'|'.join((form,*MASKED_LETTER_READINGS[letter]))+')'
             compounds.append(spelling or ' ?'.join(re.escape(word) for word in words(term[0])))
         patterns.append(' '.join(compounds))
     if not any(' ?' in pattern or '(?:' in pattern for pattern in patterns):

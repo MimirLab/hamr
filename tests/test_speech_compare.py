@@ -2,6 +2,18 @@ from audiobook.speech_compare import comparison_tokens as c,negations,quantities
 from audiobook.speech_compare import mathematical_markers as math
 
 
+def test_place_initial_only_accepts_its_exact_spoken_letter():
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'He has business at L—'
+    for spelling in ('L','El','Ell','Elle'):
+        assert c(notation_observation(expected,f'He has business at {spelling}'))==c(expected)
+    for observed in ('He has business at least','He has business Adele','He has business at M',
+                     'He has business at L today'):
+        assert c(notation_observation(expected,observed))!=c(expected)
+    assert notation_observation('He wrote L—','He wrote Elle')=='He wrote Elle'
+
+
 def test_observed_year_pairs_need_the_same_value_and_surrounding_words():
     from audiobook.speech_compare import notation_observation
 

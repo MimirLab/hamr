@@ -10,10 +10,22 @@ PROTECTED_SPANS = MATH_SPANS | {'note_reference','ruby','hidden'}
 SOURCE_WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)?|\d+")
 WORD = re.compile(r"[a-z]+(?:'[a-z]+)?|\d+")
 NAME_SPELLINGS = Path(__file__).with_name('timing_name_spellings.json')
+# The exact spoken letter and alternate transcript spellings, checked in
+# the original literary context. The first form is the synthesis spelling.
+MASKED_LETTER_READINGS = {'L': ('ell','el','elle')}
+MASKED_LETTER = re.compile(r'(?i:\b(?:at|from|in|to))[ \t]+(?P<letter>['
+                           + ''.join(MASKED_LETTER_READINGS) + r'])(?:—|–|--)(?![\w—–-])')
 
 
 def words(text):
     return WORD.findall(text.lower().replace('’', "'"))
+
+
+def masked_letter_spellings(text):
+    """Alternate spellings at the exact word site of a printed place initial."""
+    sites = {match.start('letter'):match['letter'] for match in MASKED_LETTER.finditer(text)}
+    return [[index,spelling,letter.lower()] for index,token in enumerate(SOURCE_WORD.finditer(text))
+            if (letter:=sites.get(token.start())) for spelling in MASKED_LETTER_READINGS[letter]]
 
 
 @lru_cache(maxsize=1)
