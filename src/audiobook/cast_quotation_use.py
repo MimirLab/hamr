@@ -1,7 +1,7 @@
 """Recognize quoted material that belongs to the surrounding prose."""
 import re
 
-from .dialogue_identity import person_name
+from .dialogue_identity import PERSON_TOKEN, person_name
 
 
 MENTION = re.compile(
@@ -33,6 +33,71 @@ UNCERTAIN_REPORT = (
 )
 QUESTIONED_SPEECH = re.compile(UNCERTAIN_REPORT+r'$',re.I)
 QUOTED_ALTERNATIVE = re.compile(r'\s*[,;]?\s+or\s+(?:(?:only|just|simply)\s+|'+UNCERTAIN_REPORT+r')?',re.I)
+HORIZONTAL = r'[ \t\u00a0]'
+THINKER = (
+    r'(?i:i|he|she|we|they)|'
+    rf'(?:(?:Mr|Mrs|Miss|Ms|Dr|Sir|Lady|Lord)\.?{HORIZONTAL}+)?'
+    rf'{PERSON_TOKEN}(?:{HORIZONTAL}+{PERSON_TOKEN}){{0,2}}'
+)
+THINKING = rf'(?i:(?:had{HORIZONTAL}+)?thought|(?:would|could){HORIZONTAL}+think)'
+THOUGHT_MANNER = (
+    rf'(?:{HORIZONTAL}+(?i:to{HORIZONTAL}+(?:himself|herself|myself|ourselves|themselves)'
+    r'|silently|wistfully|privately|sadly|bitterly|wonderingly|ruefully))?'
+)
+THOUGHT_ONSET = re.compile(
+    rf'(?<!\w)(?P<subject>{THINKER}){HORIZONTAL}+{THINKING}{THOUGHT_MANNER}{HORIZONTAL}*[:,]{HORIZONTAL}*$'
+)
+EMBEDDED_THOUGHT = re.compile(r'\b(?:what|as|than|whether)[ \t\u00a0]+$',re.I)
+THOUGHT_CODA = re.compile(
+    rf'^{HORIZONTAL}*,?{HORIZONTAL}*(?:'
+    rf'(?P<subject>{THINKER}){HORIZONTAL}+{THINKING}'
+    rf'|{THINKING}{HORIZONTAL}+(?P<inverted>{THINKER})){THOUGHT_MANNER}'
+    rf'{HORIZONTAL}*(?P<stop>[.,;:]|$)'
+)
+
+
+def thought_subject(match):
+    label = match.groupdict().get('subject') or match['inverted']
+    return label.casefold() in ('i','he','she','we','they') or person_name(label)
+
+
+def private_thoughts(text, quotations, native_wraps):
+    """Return exact local report ranges for explicitly thought quotations."""
+    # Match printed line wrapping as whitespace without changing source offsets.
+    text = re.sub(r'(?<!\n)\n(?!\n)',' ',text)
+    if native_wraps:
+        ends = [0,*sorted(native_wraps),len(text)]
+        text = '  '.join(text[start+(2 if index else 0):end]
+                         for index,(start,end) in enumerate(zip(ends,ends[1:])))
+    quotes = [quote for quote in quotations if not quote.depth]
+    prior_end = 0
+    continuation = None
+    for index,quote in enumerate(quotes):
+        bound = quotes[index+1].start if index+1<len(quotes) else len(text)
+        left = text[max(prior_end,quote.start-120):quote.start].rsplit('\n',1)[-1]
+        right = text[quote.end:min(bound,quote.end+120)].split('\n',1)[0]
+        start,end = quote.start,quote.end
+        prior_end = end
+        previous,continuation = continuation,None
+        if quote.mixed_delimiters or quote.continued_at:
+            continue
+        if ((match:=THOUGHT_ONSET.search(left)) and thought_subject(match)
+                and not EMBEDDED_THOUGHT.search(left[:match.start()])):
+            yield (start,end),(start-len(left)+match.start(),end)
+            continue
+        if match:=THOUGHT_CODA.match(right):
+            # After a complete quoted sentence, a capitalized subject may
+            # start a separate event. A comma-bound tag is direct evidence.
+            opening = right.lstrip()
+            if thought_subject(match) and (not opening[:1].isupper()
+                                           or text[end-2:end-1]==','):
+                stop = end+match.end()
+                yield (start,end),(start,stop)
+                if match['stop'] in (',','.') and not text[stop:bound].strip(' \t\u00a0'):
+                    continuation = start
+                continue
+        if previous is not None and not VOCAL.search(right):
+            yield (start,end),(previous,end)
 
 
 def witness(text, start, end):

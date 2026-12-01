@@ -322,3 +322,67 @@ def test_questioned_reporting_continues_across_verified_pdf_line_wrap():
                 use = quote['narrative_use']
                 assert use['kind']=='unconfirmed_report' and quote['speaker'] is None
                 assert [part['block'] for part in use['parts']]==['b0','b1']
+
+
+def test_printed_thought_reports_preserve_words_without_creating_actor_dialogue(tmp_path):
+    from audiobook import cast_analysis, cast_evidence, full_cast
+    from audiobook.core import digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.intake import inspect_source
+    from audiobook.planner import plan
+    from audiobook.pronunciation import words
+
+    text = ('“She shouldn’t say that,” thought Mrs. Lake. “I must try to help her.”\n\n'
+            '“Perhaps when we are both old …” she would think wistfully.\n\n'
+            'Mira thought to herself, “I will go now.”\n\n'
+            '“Good morning,” thought Mira. “Hello,” Mira said to herself.\n\n'
+            'Mira thought aloud, “That is strange.”\n\n'
+            '“Stay here,” said Oliver. He thought.\n\n'
+            '“You know what I mean?” Mira asked.\n\n'
+            'Mira said what she thought, “We should leave.”\n\n'
+            '“Enough.” He thought.')
+    path = tmp_path/'thought-and-speech.txt'
+    path.write_text(text,encoding='utf-8')
+    document = inspect_source(path)
+    current = plan(document,{'full_cast':{}})
+    earlier = plan(document,{'full_cast':{}},rule_revision='faithful-185')
+    fragments = current['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in fragments]==[row['parts'] for row in earlier['full_cast']['quotation_fragments']]
+    assert [row.get('narrative_use',{}).get('kind') for row in fragments]==['private_thought']*5+[None]*6
+    analysis = full_cast.Analysis(document,{},identity_revision=for_rules(current['rule_revision']),shared_speech=True)
+    assert not {row['id'] for row in fragments[:5]} & {row['id'] for row in cast_analysis.targets(analysis)}
+    for row in fragments[:5]:
+        clause = row['narrative_use']
+        part = clause['source']
+        report = analysis.blocks[part['block']].source[part['start']:part['end']]
+        assert 'think' in report or 'thought' in report
+        assert clause['visible_sha256']==digest(report.encode())
+        assert row['speaker'] is None
+    for row in (fragments[5],fragments[7],fragments[8]):
+        assert row['speaker'] and row['kind']=='dialogue'
+    _,evidence = cast_evidence.scan(analysis,True,verify_ownership=True)
+    thought = next(row for row in evidence if row['source']['text'].startswith('“She shouldn’t'))
+    assert thought['speech']==[]
+    assert [word for u in current['utterances'] for word in words(u['text'])]==[
+        word for u in earlier['utterances'] for word in words(u['text'])]
+
+
+def test_thought_report_crosses_a_native_line_wrap_within_its_paragraph():
+    from audiobook.core import Block, Document, digest
+    from audiobook.planner import plan
+
+    lines = ('“I should know better,”','thought Mira.','“Please wait for me,” said Mira.')
+    for shift in (0,20):
+        blocks = [Block(f'b{i}',line,{'format':'pdf','page':1,'line':i+1,
+                  'rect':[54+(shift if i==1 else 0),720-i*14,410,731-i*14]})
+                  for i,line in enumerate(lines)]
+        reading = plan(Document('Thought and speech','pdf','a'*64,blocks),{'full_cast':{}})
+        thought,speech = reading['full_cast']['quotation_fragments']
+        assert speech['speaker'] and speech['kind']=='dialogue'
+        if shift:
+            assert 'narrative_use' not in thought
+        else:
+            use = thought['narrative_use']
+            assert use['kind']=='private_thought' and thought['speaker'] is None
+            assert [part['block'] for part in use['parts']]==['b0','b1']
+            assert use['visible_sha256']==digest('\n\n'.join(lines[:2]).encode())
