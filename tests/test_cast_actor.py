@@ -453,8 +453,10 @@ def test_age_embodiment_and_edition_archetype_are_independent_routes():
     child = cast_actor.reference_direction({'age':'child','pitch':'mid'},None,neutral,brief=role['brief'])
     assert child['voice_routes']=={'age':'child'}
     assert 'lighter vocal weight' in child['reference_direction']
-    demon = cast_actor.reference_direction(adult,'giant-demon',neutral,brief=role['brief'])
-    orc = cast_actor.reference_direction(adult,'orc',neutral,brief=role['brief'])
+    demon = cast_actor.reference_direction({**adult,**cast_actor.BODY_PROFILES['giant-demon']},
+                                           'giant-demon',neutral,brief=role['brief'])
+    orc = cast_actor.reference_direction({**adult,**cast_actor.BODY_PROFILES['orc']},
+                                          'orc',neutral,brief=role['brief'])
     assert demon['voice_routes']=={'embodiment':'giant-demon'}
     assert orc['voice_routes']=={'embodiment':'orc'}
     assert 'cavernous' in demon['reference_direction'] and 'dense vocal weight' in orc['reference_direction']
@@ -462,6 +464,53 @@ def test_age_embodiment_and_edition_archetype_are_independent_routes():
                                 'statement':'Bea is a giant demon.'})
     projection,_ = cast_actor.project(role,biography,source_voice_fit=14)
     assert projection['body']['name']=='giant-demon'
+
+
+def test_stoic_warrior_keeps_pitch_open_and_preserves_the_regional_route():
+    role,biography = character()
+    role['brief'] = 'Cast a stoic barbarian. Use Pacific Northwest American English.'
+    projection,_ = cast_actor.project(role,biography)
+    assert 'pitch' not in cast_actor.fixed_properties(projection)
+    accent,_ = cast_actor.pronunciation(None,projection)
+    model = Model([{**acoustic_reply(),'age':'adult','pitch':'mid','gesture':'compact turns'}])
+    profile,_ = cast_actor.request(model,projection,accent=accent)
+    assert profile['pitch']=='mid'
+    candidate = cast_actor.reference_direction(profile,None,cast_actor.compile_direction(profile),brief=role['brief'])
+    assert candidate['voice_routes']=={'archetype':'stoic-warrior','pronunciation':'pacific-northwest'}
+    assert 'quiet authority' in candidate['reference_direction']
+    assert candidate['reference_direction'].count('Pacific Northwest American English')==1
+    assert 'deep speaking register' not in candidate['reference_direction']
+
+
+@pytest.mark.parametrize(('embodiment','expected','detail'),[
+    ('minotaur','minotaur','broad, deliberate shapes'),
+    ('gigantic demon','giant-demon','cavernous resonance'),
+    ('lich','lich','quiet, exact precision'),
+])
+def test_fantasy_body_routes_require_source_ownership_and_compose_with_an_archetype(embodiment,expected,detail):
+    role,biography = character()
+    role['brief'] = 'Cast a stoic warrior.'
+    claim = {**biography['claims'][0],'id':'body','facet':'embodiment','statement':f'Bea is a {embodiment}.'}
+    biography['claims'].append(claim)
+    projection,_ = cast_actor.project(role,biography)
+    assert projection['body']=={'name':expected,'sources':['body']}
+    defaults = cast_actor.body_properties(projection,{})
+    profile = {**acoustic_reply(),**defaults,'age':'adult','pitch':'mid'}
+    proposal = cast_actor.reference_direction(profile,expected,'The initial direction.',brief=role['brief'])
+    assert proposal['voice_routes']=={'archetype':'stoic-warrior','embodiment':expected}
+    assert detail in proposal['reference_direction']
+    assert 'deep speaking register' not in proposal['reference_direction']
+    for text in (f'Bea resembles a {embodiment}.',f'Bea fought a {embodiment}.',f'Bea is a {embodiment} in the play.'):
+        claim['statement'] = text
+        excluded,_ = cast_actor.project(role,biography)
+        assert 'body' not in excluded
+
+
+def test_an_explicit_resonance_overrides_the_creature_default():
+    profile = {**cast_actor.BODY_PROFILES['giant-demon'],'resonance':'light and airy'}
+    proposal = cast_actor.reference_direction(profile,'giant-demon','Use light and airy resonance.')
+    assert 'cavernous resonance' not in proposal['reference_direction']
+    assert 'unsettling ring' in proposal['reference_direction']
 
 
 def test_a_stated_accent_keeps_its_authority_in_a_claim_about_upbringing():

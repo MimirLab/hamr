@@ -8,7 +8,8 @@ from .boundaries import sentence_spans
 from .cast_age import AGE_VALUES, grounded_ages
 from .cast_claims import enumeration
 from .cast_embodiment import PROFILES as BODY_PROFILES, actor_body
-from .cast_voice_routes import (BODY_DIRECTIONS, CHILD_DIRECTION, DEEP_WARRIOR, WARRIOR_DIRECTION,
+from .cast_voice_routes import (BODY_DIRECTIONS, CHILD_DIRECTION, DEEP_WARRIOR, STOIC_PRESENCE, STOIC_WARRIOR,
+                                WARRIOR_DIRECTION,
                                 PRONUNCIATION as PRONUNCIATION_ROUTES, pronunciation_route)
 from .cast_persona import CHARACTER_FACETS
 from .core import Error, key
@@ -276,6 +277,10 @@ def direction_text(value, form, words):
 
 def requested_deep_warrior(brief):
     return bool(DEEP_WARRIOR.search(brief) and not NEGATED.search(brief))
+
+
+def requested_stoic_warrior(brief):
+    return bool(STOIC_WARRIOR.search(brief) and not NEGATED.search(brief))
 
 
 def contains_phrase(text, phrase):
@@ -676,6 +681,9 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
         if not original and not projection.get('body') and requested_deep_warrior(projection['edition_direction']):
             fields['gesture'] = enumeration(['weight the landing','compact turns'])
             fields['texture'] = enumeration(['dry fine edge','weathered grain','dense rough edge'])
+        elif not original and requested_stoic_warrior(projection['edition_direction']):
+            fields['gesture'] = enumeration(['weight the landing','compact turns','measured emphasis',
+                                             'crisp points of stress'])
         for name,value in body.items():
             fields[name] = enumeration([value])
         for name,item in fixed.items():
@@ -772,8 +780,10 @@ def reference_direction(profile, body, neutral, *, guided=False, brief=''):
         neutral += ' ' + CHILD_DIRECTION
         routes['age'] = 'child'
     if body!='siren':
-        if body in BODY_DIRECTIONS:
-            neutral += ' ' + BODY_DIRECTIONS[body]
+        if body:
+            for dimension,cue in BODY_DIRECTIONS.get(body,{}).items():
+                if profile.get(dimension)==BODY_PROFILES[body][dimension]:
+                    neutral += ' ' + cue
             routes['embodiment'] = body
         if route := routes.get('pronunciation'):
             neutral += ' ' + PRONUNCIATION_ROUTES[route].instruction
@@ -783,6 +793,9 @@ def reference_direction(profile, body, neutral, *, guided=False, brief=''):
         if warrior:
             neutral += ' ' + WARRIOR_DIRECTION
             routes['archetype'] = 'deep-warrior'
+        elif requested_stoic_warrior(brief):
+            neutral += ' ' + STOIC_PRESENCE
+            routes['archetype'] = 'stoic-warrior'
         return {'reference_direction':neutral,**({'reference_guidance':3} if guided or body=='giant-demon' or warrior else {}),
                 **({'voice_routes':routes} if routes else {})}
     texture = profile.get('texture','bright ringing edge')

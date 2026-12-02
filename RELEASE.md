@@ -2,6 +2,7 @@
 
 - Full Cast combines the reviewed quotation and speaker-recovery rules with the source-grounded character story and casting stages. Saved plans keep their original reader revision.
 - The development voice catalog turns established regional pronunciation, child speaking age, selected fantasy bodies, and an edition-requested deep warrior into distinct candidate actor references.
+- The candidate stoic-warrior direction separates vocal weight from pitch. Minotaurs, liches, and giant demons use the same source-backed casting path with distinct vocal-body directions.
 - Character dossiers check for a competing recipient before using a nearby name to resolve narrated actions.
 
 - Mixed quotation marks preserve adjacent narration when a printed vocal report or a clear interruption separates two lines of speech.
