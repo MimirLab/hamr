@@ -10,6 +10,7 @@
 - A character claim can recover a missing subject reference from the same source paragraph. The second review must keep an original witness and cite the printed subject.
 - A named character's stated goal stays in their own dossier when the same passage mentions a different character as an example.
 - Biography claim review checks who the cited sentence describes before using a narrated trait or action.
+- Biography claim review withholds a combined motive when its exact witnesses omit one of the stated intentions.
 - Saved biographies retain a source sentence that identifies the subject of the next sentence.
 - Semantic casting retrieval increases the result budget for characters established across more scenes.
 - Focused casting searches can add overlooked character-linked passages about choices and relationships.

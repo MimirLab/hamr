@@ -2246,6 +2246,47 @@ def test_an_example_does_not_inherit_the_named_characters_motive():
         assert bool(accepted([incoming],ledger)[claim['role']]['claims']) is expected
 
 
+@pytest.mark.parametrize(('statement','source_lines','expected'),[
+    ('Cal refused to join the crew he meant to rule like a court.',(0,2),'ambiguous'),
+    ('Cal refused to join the crew he meant to rule like a court.',(0,1,2),'ambiguous'),
+    ('Cal refused to join the crew.',(2,),'supported'),
+    ('Cal refused to join the crew Bram meant to rule like a court.',(0,1,2),'supported'),
+    ('Cal refused to join the crew and planned to reopen the old harbor.',(2,),'ambiguous'),
+    ('Cal refused to join the crew and planned to reopen the old harbor.',(2,3),'supported'),
+])
+def test_composite_motive_requires_witnesses_for_both_intentions(statement,source_lines,expected):
+    from audiobook.cast_claims import REVISION, accepted, review
+    from audiobook.core import key
+
+    text = ('Cal understood how Bram worked. Bram meant to rule the crew like a court. '
+            'Cal refused to join the crew. Cal planned to reopen the old harbor.')
+    names = {'cal':'Cal','bram':'Bram'}
+    row = {'id':'crew','source':{'text':text},'speech':[],'chapter':'Open water','scene':1,
+           'mentions':[{'role':role,'start':match.start(),'end':match.end()}
+                       for role,name in names.items() for match in re.finditer(name,text)]}
+    packet = {'id':'motives','role':'cal','labels':names,'evidence':[row],'claim_scope':True,
+              'check_motive_owner':True}
+    fields = {'facet':'wants_and_costs','scope':'event','basis':'narrator_assertion','stance':'asserted',
+              'role':'cal','related_role':'bram','statement':statement,'support':['crew']}
+    claim = {**fields,'id':key(fields)[:24]}
+    identifier = claim['id']
+
+    class Reviewer:
+        def decide(self,messages,schema,limit):
+            state = json.loads(messages[1]['content'])
+            lines = list(state['evidence']['e1']['lines'])
+            return {'c1':{'verdict':'supported','scope':'event',
+                          'witnesses':[lines[index] for index in source_lines]}},{}
+
+    verdicts,scopes,proof,_ = review(Reviewer,packet,[row],[claim])
+    assert verdicts[identifier] == expected
+    window = {'claims':[claim],'evidence':['crew'],'verdicts':{identifier:'supported'},
+              'validity':scopes,'witnesses':proof}
+    ledger = {'revision':REVISION,'packets':{'motives':{'windows':{'one':window}}}}
+    dossier = accepted([packet],ledger)['cal']
+    assert bool(dossier['claims']) is (expected=='supported')
+
+
 @pytest.mark.parametrize(('role','statement','scope','source_lines','expected'),[
     ('leda','Leda was a lonely, frightened orphan.','identity',(0,1,2,3),False),
     ('mara','Mara was a lonely, frightened orphan.','identity',(0,1,2,3),True),

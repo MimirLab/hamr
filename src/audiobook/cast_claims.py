@@ -156,7 +156,9 @@ VIEWPOINT_ASSERTION = re.compile(
 NARRATOR_FRAME = re.compile(r'^the narrator (?:asserts|notes|states|explains) (?:that )?',re.I)
 MOTIVE_VERB = (r'\s+(?:(?:had|has|have|still|only|really|always|also|never|did not)\s+){0,3}'
               r'(?:want(?:ed|s)?|wish(?:ed|es)?|cho(?:se|oses?)|refus(?:ed|es?)|'
-              r'decid(?:ed|es?)|intend(?:ed|s)?|hop(?:ed|es?)|would rather)\b')
+              r'decid(?:ed|es?)|intend(?:ed|s)?|mean(?:t|s)?|plan(?:ned|s)?|hop(?:ed|es?)|would rather)\b')
+# An infinitive can contain a second intention in an embedded clause.
+MOTIVE_INFINITIVE = re.compile(r'(?='+MOTIVE_VERB + r'\s+to\s+([^,.;!?]+))',re.I)
 VOICE_BEHIND = re.compile(r'\bvoice\s+from behind me[.!?]\s*$',re.I)
 TURN_TO_VOICE = re.compile(
     r'^\s*I turned(?: around)?,? and (?:saw|found) (?:an?|the) (?:[\w-]+ ){0,4}'
@@ -867,6 +869,59 @@ def motive_ownership_needed(row, role):
             and re.search(MOTIVE_VERB,row['source']['text'],re.I))
 
 
+def intention_phrases(text):
+    for match in MOTIVE_INFINITIVE.finditer(text):
+        words = tuple(word for word in re.findall(r'[^\W\d_]{3,}',match[1].casefold())
+                      if word not in PREDICATE_FUNCTION_WORDS)
+        if len(words)>=3:
+            yield words,match.start()
+
+
+def contains_intention_words(required, offered):
+    # Keep the infinitive verb and the order of the distinctive words.
+    if required[0]!=offered[0]:
+        return False
+    remainder = iter(offered[1:])
+    return all(word in remainder for word in required[1:])
+
+
+def missing_intention_witness(claim, proof, evidence, packet):
+    """Require proof for the second intention in a composite statement."""
+    statement = NARRATOR_FRAME.sub('',claim['statement'])
+    if (not packet.get('check_motive_owner') or claim['facet']!='wants_and_costs'
+            or claim['basis'] not in ('narrator_assertion','observed_behavior')
+            or len(re.findall(MOTIVE_VERB,statement,re.I))<2):
+        return False
+    claimed = tuple(intention_phrases(statement))
+    if not claimed:
+        return False
+    source = [words for identifier in claim['support']
+              for words,_ in intention_phrases(narration(evidence[identifier]))]
+    labels = {label.casefold():role for role,label in packet['labels'].items()}
+    role = claim['role']
+    only_target = printed_subject(statement,labels)[0]==role and not any(
+        actor!=role and re.search(r'(?<!\w)'+re.escape(label)+r'(?!\w)',statement,re.I)
+        for label,actor in labels.items())
+    witnessed = []
+    for part in proof:
+        row = evidence[part['evidence']]
+        line = witness_narration(row,part['start'],part['end'],[*row['speech'],*row.get('reporting',())])
+        actor,subject_end = printed_subject(line,labels)
+        for words,offset in intention_phrases(line):
+            owner = actor if offset>=subject_end and not line[subject_end:offset].strip() else None
+            witnessed.append((words,owner))
+    for words,offset in claimed:
+        if not any(contains_intention_words(words,available) for available in source):
+            continue
+        owners = {owner for available,owner in witnessed if contains_intention_words(words,available)}
+        if not owners:
+            return True
+        # The draft's only named actor cannot inherit a different printed actor's intention.
+        if only_target and not owners & {None,role} and re.search(r'\b(?:he|she|they)$',statement[:offset],re.I):
+            return True
+    return False
+
+
 def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_repair=None):
     state,slots,_ = evidence_state(packet,evidence)
     source_roles = packet.get('source_role_witnesses',False)
@@ -989,6 +1044,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                     verdict = 'ambiguous'
             if (verdict=='supported' and packet.get('check_narrated_subject')
                     and not narrated_subject_supported({**row,'scope':scope},witnesses[row['id']],by_id,labels)):
+                verdict = 'ambiguous'
+            if verdict=='supported' and missing_intention_witness(row,witnesses[row['id']],by_id,packet):
                 verdict = 'ambiguous'
             if verdict=='supported' and replaces_continued_quality(row,witnesses[row['id']],packet):
                 verdict = 'contradicted'
@@ -1314,6 +1371,8 @@ def accepted(packets, ledger):
                         verdict = 'ambiguous'
                 if (verdict=='supported' and packet.get('check_narrated_subject')
                         and not narrated_subject_supported({**claim,'scope':scope},proof,evidence,packet['labels'])):
+                    verdict = 'ambiguous'
+                if verdict=='supported' and missing_intention_witness(claim,proof,evidence,packet):
                     verdict = 'ambiguous'
                 if verdict=='supported' and replaces_continued_quality(claim,proof,packet):
                     verdict = 'contradicted'
