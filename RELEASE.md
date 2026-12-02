@@ -5,6 +5,7 @@
 - The local cast review shows character biographies, casting instructions, saved voice references, and rendered examples together. The character-only view saves feedback against the selected cast revision.
 - Full Cast can recover a straight opening quote with a malformed curly closing mark. A reversed mark on an interrupted line requires an adjacent printed speech report. Paragraph narration and later speakers keep their own ranges.
 - When a malformed cutoff is followed by a printed reaction and the speech resumes, the reaction keeps its narration range.
+- A printed speaker tag can anchor a multi-paragraph quotation whose final mark uses a different glyph. Named reporting clauses also separate adjacent narration from mixed quotation marks.
 - A self-introduction immediately after a reported reassurance can identify the speaker of both lines.
 - Full Cast can assign a short name reply when another speaker immediately confirms the same name. It can also use a named reaction in the next paragraph to identify an answer to the preceding question.
 - Long renders checkpoint their committed takes and reuse verified take receipts. Fluid speech checks reuse verified hashes for unchanged model files.

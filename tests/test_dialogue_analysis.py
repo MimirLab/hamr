@@ -64,6 +64,25 @@ def test_malformed_cutoffs_preserve_printed_actions_and_the_following_quote():
     assert quotations(ordinary,interrupted_quote_beats=True) == quotations(ordinary)
 
 
+def test_inverted_speech_report_can_bound_a_mixed_quote():
+    source = '"Who is there?” asked Ana. She shut the door. “Go now,” said Beatrice.'
+    scan = quotations(source,mixed_top_level=True,postposed_mixed_reports=True)
+    assert not scan.unresolved
+    assert [source[q.start:q.end] for q in scan.quotations] == ['"Who is there?”', '“Go now,”']
+    nested = '"She shouted “Go!” then ran," said Beatrice.'
+    assert quotations(nested,mixed_top_level=True,postposed_mixed_reports=True) == quotations(nested)
+
+
+def test_reported_multi_paragraph_quote_has_a_mixed_terminal_closer():
+    spoken = '"The offer has conditions.\n\n"Here is the second part.”'
+    framed = '"Of course," said Mara, the tall witness. '+spoken+'\n\nThe clerk wrote it down.'
+    scan = quotations(framed,mixed_top_level=True,postposed_mixed_reports=True)
+    assert not scan.unresolved
+    assert [framed[q.start:q.end] for q in scan.quotations] == ['"Of course,"',spoken]
+    assert scan.quotations[1].continued_at and scan.quotations[1].mixed_delimiters
+    assert quotations(spoken,mixed_top_level=True,postposed_mixed_reports=True).unresolved
+
+
 def test_continuing_curly_paragraphs_share_one_source_turn():
     source = 'Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.'
     scan = quotations(source)

@@ -36,6 +36,13 @@ MIXED_QUOTE_REPORT = re.compile(
     rf"(?:man|woman|girl|boy|child))|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})"
     r"(?:[ \t]+(?:finally|[a-z]+ly)){0,2}[ \t]+"
     r"(?:got out|managed|said|asked|answered|replied|whispered)(?=[ \t]*[,.!?])")
+POSTPOSED_MIXED_REPORT = re.compile(
+    rf"[ \t]+(?:(?:said|asked|answered|replied|shouted|cried|muttered|whispered)"
+    rf"[ \t]+{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}|(?:he|she|they)[ \t]+muttered)"
+    r"(?=[ \t]*[,.!?])")
+REPORTED_QUOTE_RESUMPTION = re.compile(
+    rf'["”][ \t]+(?:said|asked|replied|answered)[ \t]+{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}'
+    r'(?:,[ \t]+(?:the|a|an)[ \t]+[a-z -]{1,70})?\.[ \t]*$')
 REPORTING_CONNECTIVE = re.compile(r'(?:And|But|Now|Presently|Then)[ \t]+')
 FRONTED_REPORT_SUBJECT = re.compile(r'(?:this|that)[ \t]+(?P<subject>he|she|they|i|we)',re.I)
 REPORTING_NAME_END = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
@@ -125,14 +132,14 @@ class QuoteScan:
 
 
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
-               mixed_top_level=False, interrupted_quote_beats=False):
+               mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
     represents dialogue, a cited title, a term, or somebody quoting earlier words.
     """
     scan = scan_quotations(text,elided_recipients,repeated_nested_closer,mixed_top_level=mixed_top_level,
-                           interrupted_quote_beats=interrupted_quote_beats)
+                           interrupted_quote_beats=interrupted_quote_beats,postposed_mixed_reports=postposed_mixed_reports)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -141,7 +148,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     # A straight apostrophe at the start of 'tis can be a printed quote.
     # Only revisit openings that never acquired a closing mark.
     recovered = scan_quotations(text,elided_recipients,repeated_nested_closer,contractions,
-                                mixed_top_level=mixed_top_level,interrupted_quote_beats=interrupted_quote_beats)
+                                mixed_top_level=mixed_top_level,interrupted_quote_beats=interrupted_quote_beats,
+                                postposed_mixed_reports=postposed_mixed_reports)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -153,21 +161,33 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     return recovered
 
 
-def mixed_double_closer(text, character, position, opening, before):
-    if character not in ('“', '”') or '\n' in text[opening:position]:
+def mixed_double_closer(text, character, position, quote, before, *, postposed_mixed_reports=False):
+    if character not in ('“', '”'):
+        return False
+    opening = quote['start']
+    spanning = '\n' in text[opening:position]
+    if spanning and (not postposed_mixed_reports or character!='”' or not quote['continued_at']):
         return False
     report = MIXED_QUOTE_REPORT.match(text,position+1)
     if character == '“':
         # A reversed opening mark after a cutoff can end speech when the
         # adjacent prose explicitly reports who got the words out.
         return bool(before in '—–' and report)
-    if report and before in ',.!?…—–':
+    if postposed_mixed_reports:
+        report = report or POSTPOSED_MIXED_REPORT.match(text,position+1)
+    if not spanning and report and before in ',.!?…—–':
         return True
     if before not in '.!?…—–':
         return False
     paragraph_end = text.find('\n\n', position+1)
     paragraph_end = len(text) if paragraph_end < 0 else paragraph_end
-    return not text[position+1:paragraph_end].strip()
+    if text[position+1:paragraph_end].strip():
+        return False
+    if not spanning:
+        return True
+    paragraph_start = text.rfind('\n\n', 0, opening)
+    paragraph_start = 0 if paragraph_start < 0 else paragraph_start + 2
+    return REPORTED_QUOTE_RESUMPTION.search(text,paragraph_start,opening) is not None
 
 
 CUTOFF_ACTION = (r'[A-Z][\w’-]*[ \t]+(?:[a-z]+ly[ \t]+)?'
@@ -186,7 +206,7 @@ def closes_before_action(text, position, opening):
 
 
 def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=(), *,
-                    mixed_top_level=False, interrupted_quote_beats=False):
+                    mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False):
     result = QuoteScan()
     stack = []
     line_has_text = False
@@ -237,7 +257,8 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             mixed = text.find('”', position+1, paragraph_end) < 0
             closes = closes or mixed
         elif (mixed_top_level and len(stack) == 1 and stack[-1]['opening'] == '"'
-              and mixed_double_closer(text,character,position,stack[-1]['start'],before)):
+              and mixed_double_closer(text,character,position,stack[-1],before,
+                                      postposed_mixed_reports=postposed_mixed_reports)):
             closes = mixed = True
         elif (interrupted_quote_beats and len(stack) == 1 and stack[-1]['opening'] == '“'
               and character in ('"', '“') and closes_before_action(text,position,stack[-1]['start'])):
@@ -1251,7 +1272,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         scan = quotations(text,elided_recipients=identity_revision>=47,
                           repeated_nested_closer=identity_revision>=96,
                           recover_orphan_apostrophes=identity_revision>=104,
-                          mixed_top_level=identity_revision>=112,interrupted_quote_beats=identity_revision>=115)
+                          mixed_top_level=identity_revision>=112,interrupted_quote_beats=identity_revision>=115,
+                          postposed_mixed_reports=identity_revision>=116)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -2293,6 +2315,24 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 attribute(fragment,owner,'verified_cast_report',report)
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=116:
+        from .dialogue_exchange import exchange_witnesses
+
+        for _,text,context,locations in scenes:
+            offsets = [start for _,start,_ in locations]
+            for first,current in pairwise(context):
+                prior,fragment = first['fragment'],current['fragment']
+                if (fragment['speaker'] is not None or not fragment['continued']
+                        or not fragment['mixed_delimiters'] or fragment.get('narrative_use')
+                        or prior.get('basis')!='explicit_reporting_clause' or prior['speaker'] is None
+                        or prior['parts'][-1]['block']!=fragment['parts'][0]['block']
+                        or not REPORTED_QUOTE_RESUMPTION.fullmatch(text,first['end']-1,current['start'])):
+                    continue
+                proof = exchange_witnesses(text,locations,offsets,block_order,first['start'],current['start']+1)
+                if proof:
+                    attribute(fragment,prior['speaker'],'verified_cast_report')
+                    fragment.pop('candidates',None)
+                    fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe
