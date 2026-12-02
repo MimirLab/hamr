@@ -1205,7 +1205,10 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         votes = defaultdict(dict)
 
         def add(speaker, kind, evidence, attenuation=0):
-            if speaker==addressee or not compatible(roles[speaker],pronoun):
+            role = roles[speaker]
+            # A description identifies its printed occurrence. Reusing that
+            # role in later dialogue requires an independent source witness.
+            if speaker==addressee or role.get('discovery')=='described_speaker' or not compatible(role,pronoun):
                 return
             weight = max(1,weights[kind]-attenuation)
             if kind not in votes[speaker] or votes[speaker][kind]['weight']<weight:

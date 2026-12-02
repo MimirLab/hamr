@@ -1576,6 +1576,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             direct = observe_interjections(text,scan.quotations,direct,exchange_source,
                                            appositive_cues=cue_pattern if identity_revision>=132 else None,
                                            named_reactions=identity_revision>=134)
+        if identity_revision>=136:
+            from .dialogue_anonymous import observations as described_speakers
+
+            direct = described_speakers(text,scan.quotations,direct,exchange_source)
         block_offsets = [start for _,start,_ in locations] if identity_revision>=19 else ()
         quote_ends = [quote.end for quote in scan.quotations if quote.depth==0] if block_offsets else ()
         open_quote = min((row['start'] for row in scan.unresolved),default=len(text))
@@ -1677,6 +1681,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     ordered_references = {}
     pronouns = {'he','she','they','i','we','you','it'}
     deferred_rejoinders = {}
+    scoped_speakers = {}
 
     def reported_name(observed):
         label = observed['actor']
@@ -1691,6 +1696,17 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             continue
         label = observed['actor']
         folded = label.casefold()
+        if observed.get('source_scoped_role'):
+            anchor = {'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']}
+            identifier = source_role_id(document.source_sha256,label,anchor)
+            role = roles.setdefault(identifier,{'id':identifier,'label':label})
+            if role['label']==identifier:
+                role['label'] = label
+            role['aliases'] = list(dict.fromkeys([*role.get('aliases',()),label]))
+            role['scope_scene'] = observed['scene']
+            role['discovery'] = 'described_speaker'
+            scoped_speakers[observed['turn']] = identifier
+            continue
         if (identity_revision>=71 and not observed.get('voice_source')
                 and (ordinal:=ORDERED_REFERENCE.fullmatch(label))
                 and not any(folded in (role['label'].casefold(),*(form.casefold() for form in role.get('aliases',())))
@@ -1881,7 +1897,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if turn in self_named or turn in local_families or turn in ordered_references:
             continue
         folded = observed['actor'].casefold()
-        identifier = bindings.get((folded,None)) or bindings.get((folded,observed.get('portrayal_scope',observed['scene'])))
+        identifier = (scoped_speakers.get(turn) or bindings.get((folded,None))
+                      or bindings.get((folded,observed.get('portrayal_scope',observed['scene']))))
         if identifier not in initial_roles and (claim:=observed.get('kinship_name')):
             identifier = bindings.get((claim['label'].casefold(),None),identifier)
         if identifier is not None:

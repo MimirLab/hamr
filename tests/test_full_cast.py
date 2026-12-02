@@ -5580,3 +5580,67 @@ def test_questioner_keeps_two_parts_of_a_resumption_after_silence(anchor,beat,op
         assert ('That settled it.','Narrator') in reads
     else:
         assert all(row.get('basis')!='verified_cast_report' for row in pair)
+
+
+def test_described_group_members_get_distinct_roles_without_assigning_a_later_untagged_line():
+    paragraphs = (
+        '"Have you seen the signal?" It was one of the guards, a tall woman. She lifted a lantern. "Mine has gone out."',
+        '"So has mine," whispered another guard.',
+        '“I have to get back to the others!"',
+        'Nobody answered her.',
+    )
+    doc = Document('Bastion','text','anonymous-guard-exchange',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    roles = {row['id']:row for row in cast['roles']}
+    head,resume,reply,unclear = cast['quotation_fragments']
+    assert head['speaker']==resume['speaker']!=reply['speaker']
+    assert roles[head['speaker']]['label']=='a tall woman'
+    assert roles[reply['speaker']]['label']=='another guard'
+    assert roles[head['speaker']]['scope_scene']==roles[reply['speaker']]['scope_scene']==head['scene']
+    assert unclear['speaker'] is None
+    for row in (head,resume,reply):
+        assert all(digest(paragraphs[int(part['block'])][part['start']:part['end']].encode())==part['visible_sha256']
+                   for part in row['attribution_witness']['parts'])
+    spoken = [(row['text'],row['cast']['label']) for row in result['utterances']]
+    assert any('She lifted a lantern.' in text and label=='Narrator' for text,label in spoken)
+    assert any('whispered another guard.' in text and label=='Narrator' for text,label in spoken)
+
+
+def test_repeated_anonymous_labels_use_their_own_printed_anchors():
+    paragraphs = (
+        '“Are you ready?” It was one of the sailors, a tall man.',
+        '“Yes,” answered another sailor.',
+        'The rain got louder.',
+        '“Can anyone see the harbor?” It was one of the sailors, a tall man.',
+        '“No,” another sailor replied.',
+        '“What next?” whispered another passenger.',
+    )
+    doc = Document('Voyage','text','repeated-anonymous-printed-labels',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    quotes = cast['quotation_fragments']
+    ids = [row['speaker'] for row in quotes[:4]]
+    assert len(set(ids))==4 and all(ids)
+    assert len({row['scene'] for row in quotes[:4]})==1
+    assert quotes[-1]['speaker'] is None
+    assert [row['speaker'] for row in plan(doc,{'full_cast':{}})['full_cast']['quotation_fragments']]==[
+        row['speaker'] for row in quotes
+    ]
+
+
+def test_ambiguous_group_or_different_pronoun_does_not_supply_a_new_speaker():
+    paragraphs = (
+        '"Can you see it?" It was one of the guards.',
+        '"I can," said another guard.',
+        '"Where is it?" It was one of the guards, a tall woman. He lifted a lantern. "Mine is working."',
+    )
+    doc = Document('Bastion','text','unsupported-anonymous-attribution',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    first,second,third,last = cast['quotation_fragments']
+    assert first['speaker'] is None and second['speaker'] is None
+    assert third['speaker'] and last['speaker'] is None
