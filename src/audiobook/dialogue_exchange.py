@@ -5,8 +5,9 @@ from itertools import pairwise
 import re
 
 from .core import digest
-from .dialogue_callbacks import attested_continuation, spoken
-from .dialogue_context import NEUTER_ACTOR, addressed_owners, compatible, named_roles, protected_ownership
+from .dialogue_callbacks import attested_continuation, own_report, spoken
+from .dialogue_context import (NEUTER_ACTOR, addressed_owners, addressed_role, compatible, named_roles,
+                               protected_ownership)
 from .dialogue_identity import PERSON_TOKEN, name_answer, normalize_name, person_name
 from .dialogue_visits import ENTRY, OBJECT, narrative, weak_owner
 from .pdf_layout import adjacent_native_lines
@@ -26,6 +27,39 @@ NAMED_REACTION_ANSWER = re.compile(
     r"(?:frowned|blinked|flinched|hesitated|paused)"
     r"(?:;[ \t]+(?:he|she) [^.?!:\r\n“”\"]{1,110})?\.[ \t]*")
 AFFIRMATIVE_ANSWER = re.compile(r"(?:yes|no)[.!?,]", re.I)
+CLARIFYING_QUESTION = re.compile(r"(?:what|what do you mean)\?",re.I)
+FIRST_PERSON_REPLY = re.compile(r"\bI\b")
+ATTACHED_LAUGH = re.compile(r"[ \t]*forcing (?:a|an) (?:awkward |nervous |short )?laugh\.[ \t]*")
+RETRACTION = re.compile(r"(?:no,\s*){1,2}(?:it (?:wasn't|was not) like that|that's not what i meant)[.!]",re.I)
+RELATION_REVEAL = re.compile(
+    rf"It was (?:his|her|their) (?:ex-)?(?P<relation>girlfriend|boyfriend) "
+    rf"(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\.[ \t]*")
+RELATION_RECOLLECTION = re.compile(r"\s*They(?:['’]d| had)? met\b")
+LAUGHING_ACTOR = re.compile(rf"(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) laughed [a-z]+ly\.[ \t]*")
+RECIPROCAL_GREETING = re.compile(rf"(?i:hey|hi|hello)[ \t]+(?P<name>{PERSON_TOKEN})[ \t]*,")
+BOSS_CALL = re.compile(r"boss[.…]*[?!]",re.I)
+BOSS_REPLY = re.compile(r",\s*boss[.!?…]+$",re.I)
+TURN_TO_CALLER = re.compile(
+    rf"(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?:whirled|turned) (?:on|toward|to) "
+    r"(?:him|her)(?: [^.!?\r\n“”\"]{1,100})?\.[ \t]*")
+ASKING_PURPOSE = re.compile(r"what (?:do you (?:want|need)|is it)\?",re.I)
+RECALLED_FIRST = re.compile(
+    rf"(?:^|(?<=\n\n)|(?<=[.!?]))[ \t]*First, it was {PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}} "
+    r"questioning [^.!?;:\r\n“”\"—]{1,95}[—–][ \t]*$")
+RECALLED_ALTERNATIVE = re.compile(
+    rf"[ \t]+Or (?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?:saying|asking) "
+    r"[^.!?;:\r\n“”\"]{1,140};[ \t]*")
+RECALLED_OUTBURST = re.compile(
+    rf"[ \t]+(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) had had enough(?: by then)?\. "
+    r"(?P<subject>He|She)(?:['’]d| had) exploded[—–][ \t]*")
+RETURNED_CALLER = re.compile(
+    rf"(?:^|(?<=[.!?]))[ \t]*(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) "
+    r"(?:was coming back|came back|returned)(?:, [^.!?\r\n“”\"]{1,52})?\.[ \t]*$")
+HESITANT_ADDRESS = re.compile(r"(?:uh,[ \t]*)?boss[.…]*[?]",re.I)
+QUIET_REPORT = re.compile(r"[ \t]*(?P<subject>he|she) (?:mumbled|murmured|whispered)\.[ \t]*",re.I)
+NAMED_STARE = re.compile(rf"(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) stared at (?:him|her)\.[ \t]*")
+REPEAT_REQUEST = re.compile(r"(?:say (?:that|it) again|what did you say)[.!?]",re.I)
+REACTION_REPORT = re.compile(r"[ \t]*(?P<subject>he|she) (?:breathed|muttered)\.",re.I)
 NEW_PARTICIPANT = re.compile(
     r"\b(?:another\s+(?!to\b)[a-z-]+|someone|somebody|stranger|arrived|entered|came in|joined)\b",re.I)
 SEES_VISITOR = re.compile(r'\bI\s+(?:looked\s+(?:down|up|back|around)\s+and\s+)?'
@@ -68,7 +102,9 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
     return evidence
 
 
-def answers_with_witnesses(text, quotes, locations, reports, roles, block_order):
+def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False,
+                           reported_reactions=False, reciprocal_addresses=False, reported_exchanges=False,
+                           returning_exchanges=False):
     """Resolve a source-owned response using a named action or a confirmed name answer."""
     offsets = [start for _,start,_ in locations]
     own = [reports.get(quote['fragment']['id']) for quote in quotes]
@@ -130,6 +166,301 @@ def answers_with_witnesses(text, quotes, locations, reports, roles, block_order)
             owner, = owners
             if proof:=exchange_witnesses(text,locations,offsets,block_order,question['start'],reply['end']):
                 yield fragment,owner,None,proof
+    if repeated_questions:
+        yield from answers_after_clarification(text,quotes,locations,reports,roles,block_order,offsets)
+    if reported_reactions:
+        yield from reactions_with_witnesses(text,quotes,locations,reports,roles,block_order,offsets)
+    if reciprocal_addresses:
+        yield from reciprocal_address_replies(text,quotes,locations,reports,roles,block_order,offsets)
+    if reported_exchanges:
+        yield from answered_summons(text,quotes,locations,reports,roles,block_order,offsets)
+        yield from recalled_responses(text,quotes,locations,reports,roles,block_order,offsets)
+    if returning_exchanges:
+        yield from returning_caller_exchanges(text,quotes,locations,reports,roles,block_order,offsets)
+
+
+def returning_caller_exchanges(text, quotes, locations, reports, roles, block_order, offsets):
+    """Use a named return and an explicit repeated report to preserve a two-person exchange."""
+    for i in range(len(quotes)-5):
+        call,detail,request,ack,resumed,reaction = quotes[i:i+6]
+        rows = [row['fragment'] for row in (call,detail,request,ack,resumed,reaction)]
+        if (any(len(row['parts'])!=1 or row['continued'] or row.get('narrative_use')
+                or row.get('spoken_form') for row in rows)
+                or not HESITANT_ADDRESS.fullmatch(spoken(text,call))
+                or not REPEAT_REQUEST.fullmatch(spoken(text,request)) or not SECOND_PERSON.search(spoken(text,detail))
+                or any(rows[index]['id'] in reports for index in (1,2))):
+            continue
+        testimony = own_report(ack,reports)
+        respondent = rows[3]['speaker']
+        if not testimony or not respondent or rows[4]['speaker']!=respondent:
+            continue
+        starts = [row['start']-fragment['parts'][0]['start']
+                  for row,fragment in zip((call,detail,request,ack,resumed,reaction),rows,strict=True)]
+        returned = RETURNED_CALLER.search(text,starts[0],call['start'])
+        quiet = QUIET_REPORT.fullmatch(text,call['end'],detail['start'])
+        stare = NAMED_STARE.fullmatch(text,starts[2],request['start'])
+        breath = REACTION_REPORT.match(text,reaction['end'])
+        if (not returned or not quiet or not stare or not breath or starts[0]!=starts[1] or starts[3]!=starts[4]
+                or starts[5]!=reaction['start'] or text[detail['end']:starts[2]]!='\n\n'
+                or text[request['end']:starts[3]]!='\n\n' or text[resumed['end']:starts[5]]!='\n\n'):
+            continue
+        names = named_roles(roles,rows[5]['scene'])
+        subjects = addressed_owners(stare['name'],names)
+        if (addressed_owners(returned['name'],names)!={respondent} or len(subjects)!=1
+                or respondent in subjects or not compatible(roles[respondent],quiet['subject'].casefold())):
+            continue
+        subject, = subjects
+        candidates = [(rows[0],respondent),(rows[1],respondent),(rows[2],subject),(rows[5],subject)]
+        if (not compatible(roles[subject],breath['subject'].casefold())
+                or any(fragment['speaker'] not in (None,owner) for fragment,owner in candidates)):
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,returned.start(),breath.end()):
+            for fragment,owner in candidates:
+                if fragment['speaker'] is None:
+                    yield fragment,owner,None,proof
+
+
+def answered_summons(text, quotes, locations, reports, roles, block_order, offsets):
+    """Follow an explicitly tagged call and a named reaction into the caller's reply."""
+    for call,challenge,answer in zip(quotes,quotes[1:],quotes[2:]):
+        first,middle,last = (row['fragment'] for row in (call,challenge,answer))
+        if (not first['speaker'] or last['speaker'] is not None or last['id'] in reports
+                or not answer['bare'] or any(len(f['parts'])!=1 or f['continued'] or f.get('narrative_use')
+                                           or f.get('spoken_form') for f in (first,middle,last))):
+            continue
+        tag = own_report(call,reports)
+        if (not tag or not BOSS_CALL.fullmatch(spoken(text,call))
+                or not ASKING_PURPOSE.fullmatch(spoken(text,challenge)) or not BOSS_REPLY.search(spoken(text,answer))):
+            continue
+        start = challenge['start']-middle['parts'][0]['start']
+        turn = TURN_TO_CALLER.fullmatch(text,start,challenge['start'])
+        if (not turn or not call['end']<=tag['reporting_start']<tag['reporting_end']<=start
+                or text[call['end']:tag['reporting_start']].strip(' ,\t')
+                or text[tag['reporting_end']:start]!='\n\n' or text[challenge['end']:answer['start']]!='\n\n'):
+            continue
+        names = named_roles(roles,last['scene'])
+        owners = addressed_owners(turn['name'],names)
+        if (len(owners)!=1 or first['speaker'] in owners or middle['speaker'] is not None and middle['speaker'] not in owners
+                or NEW_PARTICIPANT.search(turn[0])
+                or any(role not in owners and re.search(r'\b'+re.escape(name)+r'\b',turn[0])
+                       for name,role in names.items())):
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,call['start'],answer['end']):
+            yield last,first['speaker'],None,proof
+
+
+def recalled_responses(text, quotes, locations, reports, roles, block_order, offsets):
+    """Link quoted past speech to its named report and the following named outburst."""
+    for first,middle,last in zip(quotes,quotes[1:],quotes[2:]):
+        fragments = [row['fragment'] for row in (first,middle,last)]
+        if (any(len(row['parts'])!=1 or row['continued'] or row.get('narrative_use')
+                or row.get('spoken_form') for row in fragments)
+                or len({row['parts'][0]['block'] for row in fragments})!=1
+                or any(row['speaker'] is not None or row['id'] in reports for row in fragments[1:])):
+            continue
+        start = first['start']-fragments[0]['parts'][0]['start']
+        recall = RECALLED_FIRST.search(text,start,first['start'])
+        reported = RECALLED_ALTERNATIVE.fullmatch(text,first['end'],middle['start'])
+        outburst = RECALLED_OUTBURST.fullmatch(text,middle['end'],last['start'])
+        if (not recall or not reported or not outburst or not spoken(text,middle).endswith('?')
+                or not FIRST_PERSON_REPLY.search(spoken(text,last))):
+            continue
+        names = named_roles(roles,fragments[-1]['scene'])
+        owners = [addressed_owners(match['name'],names) for match in (reported,outburst)]
+        if any(len(group)!=1 for group in owners) or owners[0]==owners[1]:
+            continue
+        outburst_owner, = owners[1]
+        if not compatible(roles[outburst_owner],outburst['subject'].casefold()):
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,recall.start(),last['end']):
+            for fragment,group in zip(fragments[1:],owners,strict=True):
+                owner, = group
+                yield fragment,owner,None,proof
+
+
+def reciprocal_address_replies(text, quotes, locations, reports, roles, block_order, offsets):
+    """Corroborate a named actor's reply through the two printed addressees."""
+    for left,right in pairwise(quotes):
+        caller,reply = left['fragment'],right['fragment']
+        if (not caller['speaker'] or reply['speaker'] is not None or reply['id'] in reports
+                or any(len(f['parts'])!=1 or f['continued'] or f.get('narrative_use')
+                       or f.get('spoken_form') or f.get('first_person_report') for f in (caller,reply))):
+            continue
+        spoken_reply = spoken(text,right)
+        greeting = RECIPROCAL_GREETING.match(spoken_reply)
+        if not greeting or not FIRST_PERSON_REPLY.match(spoken_reply[greeting.end():].lstrip()):
+            continue
+        a,b = (bisect_right(offsets,row['start'])-1 for row in (left,right))
+        if b-a not in (1,2) or any(text[row['end']:locations[i][2]].strip()
+                                   for i,row in ((a,left),(b,right))):
+            continue
+        start = offsets[a]
+        reaction = NAMED_REACTION_ANSWER.fullmatch(text,start,left['start'])
+        laugh = LAUGHING_ACTOR.fullmatch(text,offsets[b],right['start'])
+        if not reaction or reaction['echo'] or not laugh:
+            continue
+        names = named_roles(roles,reply['scene'])
+        owners = addressed_owners(laugh['name'],names)
+        listeners = addressed_owners(reaction['actor'],names)
+        if len(owners)!=1 or listeners!={caller['speaker']} or owners==listeners:
+            continue
+        owner, = owners
+        first_sentence = re.split(r'(?<=[.!?])\s+',spoken(text,left),maxsplit=1)[0]
+        if addressed_role(first_sentence,names)!=owner:
+            continue
+        addressees = addressed_owners(greeting['name'],names)
+        short = normalize_name(greeting['name'])
+        if not addressees and len(short)>=4:
+            addressees = {role for name,role in names.items()
+                          if person_name(name) and normalize_name(name).split()[0].startswith(short)}
+        if addressees!=listeners:
+            continue
+        if b-a==2:
+            _,begin,end = locations[a+1]
+            bridge = text[begin:end]
+            if (not re.match(re.escape(reaction['actor'])+r'\b',bridge)
+                    or NEW_PARTICIPANT.search(bridge)
+                    or any(actor not in listeners and re.search(r'\b'+re.escape(name)+r'\b',bridge)
+                           for name,actor in names.items())):
+                continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,start,right['end']):
+            yield reply,owner,None,proof
+
+
+def answers_after_clarification(text, quotes, locations, reports, roles, block_order, offsets):
+    """Tie an answer to the named listener after the caller restates a question."""
+    for i in range(len(quotes)-3):
+        question,clarification,repeated,answer = quotes[i:i+4]
+        caller,listener,restatement,reply = (row['fragment'] for row in (question,clarification,repeated,answer))
+        if (reply['speaker'] is not None or not caller['speaker'] or not repeated['bare'] or not answer['bare']
+                or any(row['id'] in reports for row in (listener,restatement,reply))
+                or any(len(row['parts'])!=1 or row['continued'] or row.get('narrative_use')
+                       or row.get('spoken_form') or row.get('first_person_report')
+                       for row in (caller,listener,restatement,reply))):
+            continue
+        report = own_report(question,reports)
+        asked = spoken(text,question).casefold()
+        restated = spoken(text,repeated).casefold()
+        answered = spoken(text,answer)
+        if (not report or not asked.endswith('?') or not SECOND_PERSON.search(asked)
+                or not CLARIFYING_QUESTION.fullmatch(spoken(text,clarification))
+                or not restated.endswith(asked) or not FIRST_PERSON_REPLY.search(answered)
+                or not SECOND_PERSON.search(answered)):
+            continue
+        extra = restated[:-len(asked)].rstrip()
+        if not extra.endswith(('.', '?', '!', '…')) or not SECOND_PERSON.search(extra):
+            continue
+        reaction_start = clarification['start']-listener['parts'][0]['start']
+        if (not question['end']<=report['reporting_start']<report['reporting_end']<=reaction_start
+                or text[question['end']:report['reporting_start']].strip(' ,\t')
+                or text[report['reporting_end']:reaction_start]!='\n\n'
+                or text[clarification['end']:repeated['start']]!='\n\n'
+                or text[repeated['end']:answer['start']]!='\n\n'):
+            continue
+        reaction = NAMED_REACTION_ANSWER.fullmatch(text,reaction_start,clarification['start'])
+        if not reaction or reaction['echo']:
+            continue
+        owners = addressed_owners(reaction['actor'],named_roles(roles,reply['scene']))
+        if len(owners)!=1 or caller['speaker'] in owners or restatement['speaker'] not in (None,caller['speaker']):
+            continue
+        owner, = owners
+        if listener['speaker'] not in (None,owner):
+            continue
+        proof = exchange_witnesses(text,locations,offsets,block_order,question['start'],answer['end'])
+        if [part['block'] for part in proof] == [
+                row['parts'][0]['block'] for row in (caller,listener,restatement,reply)]:
+            yield reply,owner,None,proof
+
+
+def reactions_with_witnesses(text, quotes, locations, reports, roles, block_order, offsets):
+    """Keep a proven speaker through a vocal action or a narrated self-correction."""
+    from .dialogue_analysis import INLINE_CUTOFF_REACTION
+
+    for index,(left,right) in enumerate(pairwise(quotes)):
+        first,second = left['fragment'],right['fragment']
+        if (second['speaker'] is not None or second['id'] in reports
+                or any(len(f['parts'])!=1 or f['continued'] or f.get('narrative_use')
+                       or f.get('spoken_form') or f.get('first_person_report') for f in (first,second))
+                or first['parts'][0]['block']!=second['parts'][0]['block']
+                or text[left['start']]!=text[right['start']]):
+            continue
+        owner = first['speaker']
+        if owner is None or (first.get('basis')=='contextual_speaker'
+                             and reports.get(first['id'],{}).get('verb')=='gasped'):
+            if result:=revealed_speaker(text,left,right,quotes[index-1] if index else None,
+                                        locations,offsets,roles,reports,block_order):
+                speaker,report,proof = result
+                if owner is None:
+                    yield first,speaker,report,proof
+                if owner in (None,speaker):
+                    yield second,speaker,None,proof
+            continue
+        anchor = left
+        if report:=own_report(left,reports):
+            stop = report['reporting_end']
+            if (not left['end']<=report['reporting_start']<stop<=right['start']
+                    or text[left['end']:report['reporting_start']].strip(' \t,')
+                    or text[left['end']-2]!=',' or text[stop-1]!=','
+                    or not ATTACHED_LAUGH.fullmatch(text,stop,right['start'])):
+                continue
+        else:
+            aside = INLINE_CUTOFF_REACTION.fullmatch(text,left['end'],right['start']+1)
+            if (not index or not first['mixed_delimiters'] or not aside
+                    or not compatible(roles[owner],aside['subject'].casefold())
+                    or not RETRACTION.match(spoken(text,right))):
+                continue
+            anchor = quotes[index-1]
+            prior = anchor['fragment']
+            report = own_report(anchor,reports)
+            if (not report or prior['speaker']!=owner or first.get('mention')!=prior.get('mention')
+                    or prior['parts'][0]['block']!=first['parts'][0]['block']
+                    or not anchor['end']<=report['reporting_start']<report['reporting_end']<=left['start']
+                    or text[report['reporting_end']:left['start']].strip()):
+                continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,anchor['start'],right['end']):
+            yield second,owner,None,proof
+
+
+def revealed_speaker(text, left, right, previous, locations, offsets, roles, reports, block_order):
+    """Resolve a pronoun speech report after an immediately preceding named introduction."""
+    first = left['fragment']
+    report = reports.get(first['id'])
+    if (not report or report['verb']!='gasped' or report['actor'].casefold() not in ('he','she')
+            or not left['end']<=report['reporting_start']<report['reporting_end']<=right['start']
+            or text[left['end']:report['reporting_start']].strip(' \t,')
+            or text[report['reporting_end']:right['start']].strip()
+            or not SECOND_PERSON.match(spoken(text,right))):
+        return None
+    index = bisect_right(offsets,left['start'])-1
+    if not index or offsets[index]!=left['start']:
+        return None
+    _,begin,end = locations[index-1]
+    if previous and previous['end']>begin:
+        return None
+    if not (reveal:=RELATION_REVEAL.match(text,begin,end)):
+        return None
+    pronoun = 'she' if reveal['relation']=='girlfriend' else 'he'
+    if report['actor'].casefold()!=pronoun:
+        return None
+    name = reveal['name']
+    repeated = re.match(rf"[^.!?\r\n]{{0,48}}\b{re.escape(name)}\.",text[reveal.end():end])
+    if not repeated:
+        return None
+    background = text[reveal.end()+repeated.end():end]
+    if not RELATION_RECOLLECTION.match(background) or NEW_PARTICIPANT.search(background):
+        return None
+    names = named_roles(roles,first['scene'])
+    owners = addressed_owners(name,names)
+    called = spoken(text,left)
+    listeners = addressed_owners(called[:-1],names) if called.endswith('?') else set()
+    if len(owners)!=1 or len(listeners)!=1 or owners==listeners:
+        return None
+    owner, = owners
+    if not compatible(roles[owner],pronoun) or any(
+            actor!=owner and re.search(r'\b'+re.escape(label)+r'\b',background) for label,actor in names.items()):
+        return None
+    proof = exchange_witnesses(text,locations,offsets,block_order,begin,right['end'])
+    return (owner,report,proof) if proof else None
 
 
 def witnessed_visit_speech(scene,reports,roles,role,narrator,pronoun,bounds,source,block_order,*,arrival):

@@ -11,7 +11,7 @@ from audiobook.core import Block, Document, Error, Store, digest
 from audiobook.full_cast import effective_voice
 from audiobook.jobs import clip_key, create, generate_takes, repair
 from audiobook.intake import inspect_source
-from audiobook.planner import plan
+from audiobook.planner import RULES, plan
 from audiobook.source_projection import SpanProjection
 
 
@@ -4979,7 +4979,8 @@ def test_named_reaction_can_own_an_answer_to_the_immediately_preceding_question(
         assert answer['basis']=='verified_cast_report'
 
 
-def test_mixed_quote_bridges_leave_unquoted_paragraphs_with_the_narrator():
+@pytest.mark.parametrize('rule_revision',['faithful-211','faithful-300',RULES])
+def test_mixed_quote_bridges_leave_unquoted_paragraphs_with_the_narrator(rule_revision):
     lines = [
         '"Wait,” Mara gasped, "stay near the door!" She reached for the latch.',
         'The visitors moved back.',
@@ -4990,7 +4991,7 @@ def test_mixed_quote_bridges_leave_unquoted_paragraphs_with_the_narrator():
     document = Document('A locked door','text','mixed-quote-bridges',[
         Block(str(index),text,{}) for index,text in enumerate(lines)
     ])
-    current = plan(document,{'full_cast':True})
+    current = plan(document,{'full_cast':True},rule_revision=rule_revision)
     assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
     reading = [(unit['text'],unit['cast']['label']) for unit in current['utterances']]
     for prose in ('She reached for the latch.', lines[1],
@@ -4999,3 +5000,326 @@ def test_mixed_quote_bridges_leave_unquoted_paragraphs_with_the_narrator():
         assert all(prose not in text for text,label in reading if label!='Narrator')
     assert any('Is anyone there?' in text and label=='Iona' for text,label in reading)
     assert all(len(row['parts'])==1 for row in current['full_cast']['quotation_fragments'])
+
+
+@pytest.mark.parametrize(('restatement','expected'), [
+    ('“Your parcel. What did you bring?”', 'Rowan'),
+    ('“Your parcel. Where did you get it?”', None),
+    ('“What did you bring?”', None),
+    ('Mira stepped between them. “Your parcel. What did you bring?”', None),
+    ('“Your parcel. What did you bring?” asked Mira.', None),
+])
+def test_named_listener_answers_a_corroborated_restatement(restatement, expected):
+    lines = (
+        '"What did you bring?" asked Ada.',
+        'Rowan frowned. “What?”',
+        restatement,
+        '"It is a spare key. I put it here for you.”',
+        '“Walk this way,” said Rowan.',
+    )
+    document = Document('A question','text','clarified-question',[
+        Block(str(index),text,{}) for index,text in enumerate(lines)
+    ])
+    older = plan(document,{'full_cast':True},rule_revision='faithful-211')
+    result = plan(document,{'full_cast':True})
+    reading, = [row for row in result['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='3']
+    previous, = [row for row in older['full_cast']['quotation_fragments'] if row['id']==reading['id']]
+    assert previous['speaker'] is None
+    labels = {role['id']:role['label'] for role in result['full_cast']['roles']}
+    assert labels.get(reading['speaker']) == expected
+    if expected:
+        assert reading['basis']=='verified_cast_report'
+        assert [part['visible_sha256'] for part in reading['attribution_witness']['parts']]==[
+            digest(line.encode()) for line in lines[:4]]
+        assert any(row['text']==lines[3] and row['cast']['label']==expected for row in result['utterances'])
+
+
+def test_reversed_cutoff_before_narrated_restart_preserves_later_ownership():
+    paragraphs = (
+        '"I was going to say—“',
+        'Elsa leaned against the window. "Ow—"',
+        '"Take your time," said Marco.',
+        'He sighed.',
+        '"I am fine," said Elsa.',
+    )
+    document = Document('Restart', 'epub', 'a'*64, [
+        Block(str(i), text, {'format':'epub', 'occurrence':1}) for i, text in enumerate(paragraphs)
+    ])
+    result = plan(document, {'full_cast':{}})
+    quotes = result['full_cast']['quotation_fragments']
+    assert [[part['block'] for part in row['parts']] for row in quotes] == [['0'],['1'],['2'],['4']]
+    assert quotes[0]['mixed_delimiters']
+    owners = {
+        (part['block'], u['cast']['label'])
+        for u in result['utterances'] for part in u['cast'].get('reading_parts', ())
+    }
+    assert ('2', 'Marco') in owners
+    assert ('4', 'Elsa') in owners
+    assert {owner for block,owner in owners if block=='3'} == {'Narrator'}
+
+
+@pytest.mark.parametrize(('source','expected'), [
+    ('Mina piped up. "I saw the lantern.”', 'Mina'),
+    ('After Mina piped up, “The Lantern” remained the title of the story.', None),
+])
+def test_named_interjection_owns_only_the_attached_speech(source, expected):
+    document = Document('Lantern', 'text', 'lantern', [Block('body', source, {})])
+    before = plan(document, {'full_cast':{}}, rule_revision='faithful-210')
+    result = plan(document, {'full_cast':{}})
+    previous, = before['full_cast']['quotation_fragments']
+    quote, = result['full_cast']['quotation_fragments']
+    assert previous['speaker'] is None
+    names = {role['id']:role['label'] for role in result['full_cast']['roles']}
+    assert names.get(quote['speaker']) == expected
+    assert [u['cast']['label'] for u in result['utterances']] == (
+        ['Narrator', expected] if expected else ['Narrator'])
+
+
+def test_narrated_reaction_after_cutoff_keeps_later_reporting_tags_local():
+    paragraphs = (
+        '“It was a joke,” laughed Bram. “We were just—" He got too carried away; he saw her face. “I’m sorry.”',
+        'Ada shook her head.',
+        '"Do you mean it?" said Ada.',
+        '"I do," said Bram.',
+    )
+    document = Document('Apology','text','apology',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)
+    ])
+    result = plan(document, {'full_cast':{}})
+    quotes = result['full_cast']['quotation_fragments']
+    assert [[p['block'] for p in q['parts']] for q in quotes] == [['0'],['0'],['0'],['2'],['3']]
+    assert quotes[1]['mixed_delimiters']
+    assert 'carried away' not in paragraphs[0][quotes[1]['parts'][0]['start']:quotes[1]['parts'][0]['end']]
+    assert any(u['cast']['label']=='Bram' and 'It was a joke' in u['text'] for u in result['utterances'])
+    assert any(u['cast']['label']=='Narrator' and 'carried away' in u['text'] for u in result['utterances'])
+    assert any(u['cast']['label']=='Ada' and 'Do you mean it?' in u['text'] for u in result['utterances'])
+
+
+def test_reversed_cutoff_does_not_swallow_the_next_explicit_speaker():
+    paragraphs = (
+        '"How lucky you came,” gushed Ada. "We could use your help. I—“',
+        '"Hold on," said Bram. He waited. "We can do this ourselves."',
+    )
+    document = Document('Help','text','help',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)
+    ])
+    result = plan(document, {'full_cast':{}})
+    quotes = result['full_cast']['quotation_fragments']
+    assert [[p['block'] for p in q['parts']] for q in quotes] == [['0'],['0'],['1'],['1']]
+    assert [q['mixed_delimiters'] for q in quotes] == [True, True, False, False]
+    assert any(u['cast']['label']=='Ada' and 'How lucky' in u['text'] for u in result['utterances'])
+    assert any(u['cast']['label']=='Bram' and 'Hold on' in u['text'] for u in result['utterances'])
+
+
+@pytest.mark.parametrize(('source','expected'), [
+    ('"I suppose so," said Bram, forcing a nervous laugh. "Are we done here?”', 'Bram'),
+    ('"I suppose so," said Bram, forcing a nervous laugh. Ada interrupted. "Are we done here?”', None),
+    ('“We were there,” laughed Bram. “I told him to—" He got too carried away; he saw her face. '
+     '“No, no, that’s not what I meant. Let me explain.”', 'Bram'),
+    ('“We were there,” laughed Bram. “I told him to—" He got too carried away; he saw her face. '
+     '“Are you telling the truth?”', None),
+])
+def test_vocal_reactions_resume_only_the_source_supported_turn(source, expected):
+    doc = Document('Reaction','text','reaction',[Block('action',source,{})])
+    result = plan(doc,{'full_cast':True})
+    reply = result['full_cast']['quotation_fragments'][-1]
+    if expected:
+        roles = {row['id']:row['label'] for row in result['full_cast']['roles']}
+        assert roles[reply['speaker']]==expected
+        assert reply['basis']=='verified_cast_report'
+        assert [part['visible_sha256'] for part in reply['attribution_witness']['parts']]==[digest(source.encode())]
+        assert all(row['cast']['label']=='Narrator' for row in result['utterances']
+                   if 'laugh.' in row['text'] or 'got too carried away' in row['text'])
+    else:
+        assert reply.get('basis')!='verified_cast_report'
+
+
+@pytest.mark.parametrize(('recollection','expected'), [
+    ('They had met several winters earlier.', 'Mara'),
+    ('They had met several winters earlier. Then Ada entered.', None),
+])
+def test_named_reveal_grounds_a_pronoun_tagged_gasp_and_following_reply(recollection, expected):
+    lines = (
+        '“I found it,” said Leo.',
+        f'It was his ex-girlfriend Mara. Bright, restless Mara. {recollection}',
+        '"Leo?" She gasped. "You found it."',
+        '“I am glad,” said Mara.',
+        '“Come in,” said Ada.',
+    )
+    doc = Document('Arrival','text','arrival',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    result = plan(doc,{'full_cast':True})
+    roles = {row['id']:row['label'] for row in result['full_cast']['roles']}
+    replies = [row for row in result['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='2']
+    assert len(replies)==2
+    if expected:
+        assert [roles[row['speaker']] for row in replies]==[expected,expected]
+        assert replies[1]['basis']=='verified_cast_report'
+        assert [part['visible_sha256'] for part in replies[1]['attribution_witness']['parts']]==[
+            digest(line.encode()) for line in lines[1:3]]
+        assert next(row for row in result['utterances'] if row['text']=='She gasped.')['cast']['label']=='Narrator'
+    else:
+        assert not any(row.get('basis')=='verified_cast_report' for row in replies)
+
+
+def test_adverb_after_named_tag_closes_mixed_quote_before_a_new_question():
+    lines = (
+        '"The key is here,” said Rowan quietly.',
+        '“How did you find it?”',
+        'Sasha cleaned her glasses.',
+    )
+    doc = Document('A key','text','a-key',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    result = plan(doc,{'full_cast':True})
+    answer,question = result['full_cast']['quotation_fragments']
+    assert answer['parts']==[{'block':'0','start':0,'end':lines[0].index('”')+1}]
+    assert answer['basis']=='explicit_reporting_clause' and answer['mixed_delimiters']
+    assert question['parts']==[{'block':'1','start':0,'end':len(lines[1])}]
+    assert any(u['cast']['label']=='Rowan' and u['text']=='"The key is here,”' for u in result['utterances'])
+    assert any(u['cast']['label']=='Narrator' and 'said Rowan quietly' in u['text'] for u in result['utterances'])
+    older = plan(doc,{'full_cast':True},rule_revision='faithful-213')
+    assert answer['id'] not in {row['id'] for row in older['full_cast']['quotation_fragments']}
+
+
+def test_quoted_fragment_inside_reported_prose_keeps_the_narrator():
+    from audiobook import cast_analysis
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+
+    source = 'Ruth said he ‘looked lost’. “Come inside,” said Ruth.'
+    doc = Document('Looked lost','text','looked-lost',[Block('body',source,{})])
+    result = plan(doc,{'full_cast':True})
+    cited,direct = result['full_cast']['quotation_fragments']
+    assert cited['speaker'] is None and cited['narrative_use']['kind']=='reported_phrase'
+    assert direct['basis']=='explicit_reporting_clause'
+    assert [(row['text'],row['cast']['label']) for row in result['utterances']]==[
+        ('Ruth said he ‘looked lost’.','Narrator'),('“Come inside,”','Ruth'),('said Ruth.','Narrator')]
+    analysis = Analysis(doc,{},shared_speech=True,identity_revision=for_rules(result['rule_revision']))
+    assert cited['id'] not in {row['id'] for row in cast_analysis.targets(analysis)}
+
+
+@pytest.mark.parametrize(('greeting','bridge','other','expected'), [
+    ('Sonia','Sonia had a fair point.','Mira','Bram'),
+    ('Soni','Sonia had a fair point.','Mira','Bram'),
+    ('Mira','Sonia had a fair point.','Mira',None),
+    ('Soni','Sonia had a fair point.','Sonika',None),
+    ('Sonia','Sonia looked at Mira, who then spoke.','Mira',None),
+])
+def test_reciprocal_addresses_ground_a_reply_after_named_laughter(greeting, bridge, other, expected):
+    lines = (
+        f'“I will wait here,” said {other}.',
+        '“Wait a moment,” said Sonia.',
+        '“You should leave,” said Bram.',
+        'Sonia frowned. "You invited me, Bram! You know why I came.”',
+        bridge,
+        f'Bram laughed nervously. "Hey {greeting}, I can explain."',
+    )
+    doc = Document('An invitation','text','an-invitation',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    result = plan(doc,{'full_cast':True})
+    answer, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='5']
+    if expected:
+        roles = {row['id']:row['label'] for row in result['full_cast']['roles']}
+        assert roles[answer['speaker']]==expected and answer['basis']=='verified_cast_report'
+        assert [part['visible_sha256'] for part in answer['attribution_witness']['parts']]==[
+            digest(line.encode()) for line in lines[3:]]
+        assert next(row for row in result['utterances'] if row['text']=='Bram laughed nervously.')['cast']['label']=='Narrator'
+    else:
+        assert answer.get('basis')!='verified_cast_report'
+
+
+@pytest.mark.parametrize(('address','expected'), [('boss','Ellis'),('captain',None)])
+def test_tagged_summons_and_repeated_address_identify_the_reply(address, expected):
+    lines = (
+        '“I am listening,” said Bram.',
+        '"Boss...?" said Ellis hesitantly.',
+        'Bram whirled on him so fast that his coat swayed. "What do you want?"',
+        f'"We need more rope, {address}.”',
+    )
+    doc = Document('Rope','text','summons',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    result = plan(doc,{'full_cast':True})
+    quote, = [f for f in result['full_cast']['quotation_fragments'] if f['parts'][0]['block']=='3']
+    if expected:
+        roles = {r['id']:r['label'] for r in result['full_cast']['roles']}
+        assert roles[quote['speaker']]==expected and quote['basis']=='verified_cast_report'
+        assert [p['block'] for p in quote['attribution_witness']['parts']]==['1','2','3']
+    else:
+        assert quote.get('basis')!='verified_cast_report'
+
+
+@pytest.mark.parametrize('alternate',['Or Ellis saying they should close the windows;',
+                                     'Or Ellis closing the windows;'])
+def test_recalled_speech_uses_printed_reports_and_keeps_a_missing_role_open(alternate):
+    recalled = ('First, it was Rowan questioning his plan—“Could we wait?” '+alternate+
+                ' “Is it getting cold?” Bram had had enough by then. He’d exploded—“I want this finished!”')
+    lines = ('“I am here,” said Bram.','“Hello,” said Ellis.',recalled)
+    doc = Document('Memory','text','recalled-speech',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    result = plan(doc,{'full_cast':True})
+    earlier,middle,last = [f for f in result['full_cast']['quotation_fragments'] if f['parts'][0]['block']=='2']
+    assert earlier['speaker'] is None
+    if 'saying' in alternate:
+        roles = {r['id']:r['label'] for r in result['full_cast']['roles']}
+        assert [roles[f['speaker']] for f in (middle,last)]==['Ellis','Bram']
+        assert all(f['basis']=='verified_cast_report' for f in (middle,last))
+    else:
+        assert not any(f.get('basis')=='verified_cast_report' for f in (middle,last))
+
+
+@pytest.mark.parametrize('confirmed',['Ellis','Milo'])
+def test_returning_callers_report_and_repeat_preserve_the_two_actors(confirmed):
+    lines = (
+        '“I will wait here,” said Bram.',
+        'He looked up. Ellis came back, looking worried. "Uh, Boss?" he mumbled. “I think you should read it.”',
+        'Bram stared at him. “Say that again.”',
+        f'“…Uh,” said {confirmed}. “It’s just—the report—”',
+        '“Another report,” he breathed. He was beginning to wonder.',
+    )
+    doc = Document('Report','text','returning-exchange',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    result = plan(doc,{'full_cast':True})
+    recovered = [row for row in result['full_cast']['quotation_fragments'] if row.get('basis')=='verified_cast_report']
+    if confirmed=='Ellis':
+        roles = {r['id']:r['label'] for r in result['full_cast']['roles']}
+        assert [(r['parts'][0]['block'],roles[r['speaker']]) for r in recovered]==[
+            ('1','Ellis'),('1','Ellis'),('2','Bram'),('4','Bram')]
+        assert all([part['block'] for part in r['attribution_witness']['parts']]==['1','2','3','4']
+                   for r in recovered)
+    else:
+        assert not recovered
+
+
+@pytest.mark.parametrize('tag,expected', [('', 'Felix'), (' said Tamar.', 'Tamar')])
+def test_named_split_report_tolerates_a_mixed_closing_mark(tag,expected):
+    source = '"Leave the lamp," Felix snapped. "I can see from here!”'+tag
+    document = Document('Lamp','text','split-report',[Block('p',source,{})])
+    full_cast = plan(document,{'full_cast':True})['full_cast']
+    labels = {role['id']:role['label'] for role in full_cast['roles']}
+    fragments = full_cast['quotation_fragments']
+    assert [labels[quote['speaker']] for quote in fragments]==['Felix',expected]
+    assert fragments[1]['mixed_delimiters']
+
+
+@pytest.mark.parametrize('tag,tail,expected', [
+    ('Mina gasped,',' She pointed past the pier.','Mina'),
+    ('she gasped,',' She pointed past the pier.','Narrator'),
+    ('Mina gasped.',' said Felix.','Felix'),
+])
+def test_mixed_closing_before_a_speech_tag_cannot_capture_later_paragraphs(tag,tail,expected):
+    paragraphs = (
+        f'"Here,” {tag} "The boat is this way!"{tail}',
+        'The watchers waited. Nobody moved.',
+        '"I see it," said Felix.',
+    )
+    doc = Document('Quay','text','mixed-opening-report',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)
+    ])
+    result = plan(doc,{'full_cast':True})
+    quotes = result['full_cast']['quotation_fragments']
+    assert len(quotes)==3 and all(len(q['parts'])==1 for q in quotes)
+    expected_texts = ['"Here,”','"The boat is this way!"','"I see it,"']
+    assert [paragraphs[int(part['block'])][part['start']:part['end']]
+            for quote in quotes for part in quote['parts']]==expected_texts
+    assert [q['mixed_delimiters'] for q in quotes]==[True,False,False]
+    reads = [(row['text'],row['cast']['label']) for row in result['utterances']]
+    assert ('"I see it,"','Felix') in reads
+    assert ('The watchers waited. Nobody moved.','Narrator') in reads
+    assert all(owner==expected for text,owner in reads if 'The boat is this way!' in text)
+    if expected=='Mina':
+        assert ('Mina gasped,','Narrator') in reads
+        assert ('She pointed past the pier.','Narrator') in reads

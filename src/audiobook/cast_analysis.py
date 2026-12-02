@@ -1,12 +1,13 @@
 """Resolve uncertain dialogue against exact source occurrences in a local model."""
 from bisect import bisect_right
 from contextlib import contextmanager, ExitStack
+from itertools import pairwise
 import json
 import os
 import re
 
 from .cast_attribution import (ADDRESSEE_GUIDANCE, AMBIGUOUS_ADDRESSEE_GUIDANCE, ATTRIBUTION_GUIDANCE,
-                               CONTRAST_GUIDANCE, contrasted_viewpoint, family_report, identify,
+                               CONTRAST_GUIDANCE, PRONOUN_TAG, contrasted_viewpoint, family_report, identify,
                                reported_addressees, speaker_context)
 from .core import Error, digest, fault, key, loadjson, writejson
 from .dialogue_analysis import source_turn_id, visible_source
@@ -173,6 +174,70 @@ def identity_results(receipt, source_sha256):
     return answers
 
 
+def shared_report_part(analysis, lead, tail):
+    """Check that two adjacent fragments share a printed, comma-delimited report."""
+    from .dialogue_context import protected_ownership
+
+    if any(len(row['parts'])!=1 or len(row.get('reporting_parts',()))!=1 or row['continued']
+           or row.get('spoken_form') or row.get('narrative_use') for row in (lead,tail)):
+        return None
+    left, = lead['parts']
+    right, = tail['parts']
+    report, = lead['reporting_parts']
+    following, = tail['reporting_parts']
+    block = analysis.blocks[left['block']]
+    if (any(part['block']!=block.id for part in (report,following,right))
+            or report['start']!=following['start'] or lead['scene']!=tail['scene']):
+        return None
+    text = visible_source(block)
+    start,end = left['start'],left['end']
+    resume,stop = right['start'],right['end']
+    first = report['start']
+    short_end,last = sorted((report['end'],following['end']))
+    if (not start<end<=first<last<=resume<stop
+            or text[start] not in '“"' or text[resume]!=text[start] or text[end-2]!=','
+            or not text[resume+1:stop-1].lstrip()[:1].islower()
+            or text[end:first].strip(' \t') or text[last:resume].strip(' \t')):
+        return None
+    wording = text[first:last].strip(' \t')
+    if (not wording.endswith(',') or not PRONOUN_TAG.fullmatch(wording[:-1].rstrip(' \t'))
+            or text[short_end:last].strip(' \t')):
+        return None
+    part = {'block':block.id,'start':start,'end':stop}
+    if protected_ownership(block,part) or any(
+            start<row['end'] and row['start']<stop for row in analysis.manual.get(block.id,())):
+        return None
+    return {**part,'visible_sha256':digest(text[start:stop].encode())}
+
+
+def inherit_reported_continuations(analysis, eligible, fragments, dialogue, resolved_parts, paragraph_turns,
+                                  reviewed, accepted):
+    """Carry an accepted actor through the other half of the same source clause."""
+    linked = set().union(*(group.keys() for group in paragraph_turns.values()))
+    inherited = {}
+    for lead,tail in pairwise(fragments.values()):
+        identifier = tail['id']
+        if (lead['id'] not in accepted or lead['id'] in linked or identifier in reviewed
+                or tail['speaker'] is not None or identifier not in eligible
+                or lead['speaker'] not in eligible[identifier]['roles']):
+            continue
+        if not (proof:=shared_report_part(analysis,lead,tail)):
+            continue
+        speaker,basis = lead['speaker'],lead['basis']
+        tail.update(kind='dialogue',speaker=speaker,basis=basis,turn=identifier,
+                    attribution_witness={'kind':'exchange','paragraph_anchor':lead['id'],'parts':[proof]})
+        part, = tail['parts']
+        block,start,end = (part[key] for key in ('block','start','end'))
+        resolved_parts.add((block,start,end))
+        analysis.discovery['spans'][block].append({**part,'speaker':speaker,'basis':basis,
+                            'delivery':tail.get('delivery'),'fragment':identifier,'turn':identifier})
+        dialogue[identifier] = {'id':identifier,'speaker':speaker,'scene':tail['scene'],
+                                'parts':tail['parts'],'fragments':[identifier]}
+        paragraph_turns[lead['id']] = {lead['id']:lead,identifier:tail}
+        inherited[identifier] = lead['id']
+    return inherited
+
+
 def apply(analysis, receipt=None):
     """Replay validated selections against the current discovery and exact source."""
     if receipt is None:
@@ -287,6 +352,10 @@ def apply(analysis, receipt=None):
         dialogue[turn] = {'id':turn,'speaker':speaker,'scene':original['scene'],
                           'parts':original['parts'],'fragments':[identifier]}
         applied.append(identifier)
+    inherited = {}
+    if analysis.discovery['identity_revision']>=126:
+        inherited = inherit_reported_continuations(analysis,eligible,fragments,dialogue,resolved_parts,
+                                                   paragraph_turns,choices,set(applied)-set(context_changed))
     for anchor,group in paragraph_turns.items():
         if len(group)!=2 or anchor not in group:
             continue
@@ -294,7 +363,7 @@ def apply(analysis, receipt=None):
         continuation, = (row for identifier,row in group.items() if identifier!=anchor)
         if continuation['speaker']!=lead['speaker']:
             continue
-        # Both halves passed source review for the same interrupted report.
+        # The same printed report links these halves of an interrupted turn.
         # Keep two voiced ranges, one narrator range, and one logical turn.
         parts = [*lead['parts'],*continuation['parts']]
         turn = source_turn_id(analysis.document.source_sha256,parts)
@@ -321,6 +390,7 @@ def apply(analysis, receipt=None):
     return {'profile':receipt['profile'],'receipt_sha256':receipt['sha256'],
             'reviewed':len(choices),'applied':applied,'stale':stale,
             'context_changed':context_changed,
+            **({'inherited_continuations':inherited} if inherited else {}),
             **({'attribution_flags':flagged} if flagged else {}),
             'abstentions':sum(choice['speaker'] is None for identifier,choice in choices.items()
                               if identifier in eligible and identifier not in stale),

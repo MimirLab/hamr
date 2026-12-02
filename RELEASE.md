@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast combines the reviewed quotation and speaker-recovery rules with the source-grounded character story and casting stages. Saved plans keep their original reader revision.
+
 - Mixed quotation marks preserve adjacent narration when a printed vocal report or a clear interruption separates two lines of speech.
 - In development, `hamr series` keeps ordered source editions, links roles after editorial review, and shows the per-volume biographies and citations together. Append a volume and use `series link --extends` to add an appearance while preserving the earlier dossier. Export a cast recipe to reuse a linked actor's exact reference while naming the role as it appears in the destination book.
 - A linked dossier can reopen an exact, source-verified cast record from an earlier development branch through its saved digest.
@@ -8,11 +10,20 @@
 - A character claim can recover a missing subject reference from the same source paragraph. The second review must keep an original witness and cite the printed subject.
 - Automatic Full Cast leaves accent open when the source and casting brief give no pronunciation direction.
 - The local cast review shows character biographies, casting instructions, saved voice references, and rendered examples together. The character-only view saves feedback against the selected cast revision.
-- Full Cast can recover a straight opening quote with a malformed curly closing mark. A reversed mark on an interrupted line requires an adjacent printed speech report. Paragraph narration and later speakers keep their own ranges.
+- Full Cast can recover a straight opening quote with a malformed curly closing mark. A reversed mark on an interrupted line can use an adjacent speech report or an independently delimited quotation in the next paragraph. Paragraph narration and later speakers keep their own ranges.
 - When a malformed cutoff is followed by a printed reaction and the speech resumes, the reaction keeps its narration range.
 - A printed speaker tag can anchor a multi-paragraph quotation whose final mark uses a different glyph. Named reporting clauses also separate adjacent narration from mixed quotation marks.
+- Full Cast recognizes a named speaker who pipes up before a quotation or whose printed tag says they laughed or gushed.
 - A self-introduction immediately after a reported reassurance can identify the speaker of both lines.
 - Full Cast can assign a short name reply when another speaker immediately confirms the same name. It can also use a named reaction in the next paragraph to identify an answer to the preceding question.
+- A named listener's request for clarification can identify the answer when the original speaker restates the same question with more detail.
+- Full Cast can keep a proven actor through an attached laugh or a narrated self-correction. A named introduction can establish the speaker of a following pronoun-tagged gasp and reply.
+- A named speech tag at the end of a paragraph can corroborate a mixed closing quotation mark when the tag includes an adverb. A quoted phrase within a named speaker's indirect report stays with the narrator.
+- Full Cast can identify the reply after a named actor laughs when the two characters explicitly address each other in consecutive turns.
+- Full Cast can use a tagged call and repeated address to identify the caller's reply. Named reports can also identify the speakers of a recalled exchange.
+- A named returning caller and a repeated report can establish both speakers across a request for clarification.
+- Full Cast keeps the two parts of a source-verified dialogue turn together across an intervening speech tag. A mixed closing mark before such a tag no longer lets the quotation absorb later paragraphs.
+- A saved speaker decision can carry across a shared printed speech tag into an unreviewed continuation. The tag is still read by the narrator.
 - Long renders checkpoint their committed takes and reuse verified take receipts. Fluid speech checks reuse verified hashes for unchanged model files.
 - A cast register retry can use two matching readings that differ from the printed line only by spacing inside one name.
 - Speech review can clear isolated interior word disagreements when each unprompted observer recovers the printed word and its adjacent context at every site disputed by the other. The report keeps both observations bound to the same saved take.

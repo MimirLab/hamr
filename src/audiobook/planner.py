@@ -4,10 +4,10 @@ from .abbreviations import EMAIL_LOCAL
 from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=300
+RULE_NUMBER=301
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate attribution branches use the omitted revision numbers.
-RULE_NUMBERS=(*range(1,184),*range(206,212),*range(300,RULE_NUMBER+1))
+RULE_NUMBERS=(*range(1,184),*range(206,221),*range(300,RULE_NUMBER+1))
 
 
 def rules_since(start):
@@ -20,7 +20,7 @@ CAST_SOURCE_VOICE_FIT = {
     for first,last,level in ((42,43,1),(44,54,2),(55,58,3),(59,60,4),
                              (61,62,5),(63,64,6),(65,103,7),(104,104,8),(105,105,9),(106,118,10),
                              (119,119,11),(120,124,12),(125,129,13),(130,130,14),(131,132,15),
-                             (133,152,16),(153,211,17),(300,RULE_NUMBER,18))
+                             (133,152,16),(153,220,17),(300,RULE_NUMBER,18))
     for number in RULE_NUMBERS if first<=number<=last
 }
 TOKEN_EXACT_REPEATS=rules_since(60)
