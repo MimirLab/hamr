@@ -773,8 +773,54 @@ def test_a_supported_character_concept_reaches_casting_with_a_small_context():
 def test_a_cited_concept_needs_independent_scenes_or_a_durable_claim():
     from audiobook import cast_persona
 
-    first={'facet':'relationships','scope':'event','support':['first']}
+    first={'facet':'relationships','scope':'event','support':['first'],
+           'basis':'narrator_assertion','stance':'asserted'}
     second={'facet':'public_mask','scope':'event','support':['second']}
     with_one_scene = dict.fromkeys(('first','second'),{'chapter':'bridge','scene':5})
     assert not cast_persona.relevant_topic('archetype',[first,second],with_one_scene)
     assert cast_persona.relevant_topic('archetype',[{**first,'scope':'recurring_habit'}],with_one_scene)
+    assert not cast_persona.relevant_topic('archetype',[{**first,'scope':'recurring_habit',
+                                                        'basis':'third_party_report'}],with_one_scene)
+    separate_scenes = {**with_one_scene,'second':{'chapter':'field','scene':8}}
+    formation = {**first,'facet':'social_formation','scope':'identity'}
+    assert not cast_persona.relevant_topic('archetype',[formation],separate_scenes)
+    assert cast_persona.relevant_topic('archetype',[formation,second],separate_scenes)
+
+
+def test_an_unselected_passage_does_not_make_an_event_a_recurring_character_trait():
+    from audiobook import cast_persona
+
+    first = {'id':'dock','chapter':'first','scene':2,'source':{'block':'dock','start':0,'text':'She snapped.'}}
+    later = {'id':'yard','chapter':'later','scene':4,'source':{'block':'yard','start':0,'text':'She waited.'}}
+    evidence = {row['id']:row for row in (first,later)}
+    claim = {'id':'claim','facet':'speech_behavior','scope':'event',
+             'basis':'narrator_assertion','stance':'asserted','statement':'She snapped at the porter.',
+             'support':['dock','yard'],'witnesses':[{'evidence':'dock','start':0,'end':12}]}
+    archetype = {'topic':'archetype','text':'She is habitually impatient.','claims':['c1']}
+    model = Model([{'sections':[archetype]}])
+    assert cast_persona.write(model,{'role':'Mara'},'role',{'claim':claim},evidence)[0]==[]
+    assert model.calls[0]['accepted_claims']['c1']['scenes']==[{'chapter':'first','scene':2}]
+    results = {'role':{'claims':{'claim':claim},'evidence':evidence,'unresolved':[],'review':{}}}
+    ledger = {'personas':{},'persona_revision':cast_persona.REVISION}
+    biography = dict(cast_persona.biographies(results,ledger))['role']
+    fact, = biography['claims']
+    assert fact['observed_at']==[{'chapter':'first','scene':2,'evidence':'dock'}]
+    assert fact['support']==['dock','yard']
+
+
+def test_a_reported_speech_pattern_can_shape_casting_after_character_review():
+    from audiobook import cast_persona
+
+    statement = 'Bea habitually answers praise with a joke.'
+    claim = {'id':'habit','facet':'speech_behavior','scope':'recurring_habit','basis':'narrator_assertion',
+             'stance':'asserted','support':['first'],'statement':statement,'observed_at':[]}
+    section = {'topic':'archetype','text':statement,'claims':['habit']}
+    reviewer = Model([{'s1':'supported'}])
+    assert cast_persona.verify(lambda:reviewer,[section],{'habit':claim})[0]==['supported']
+    assert 'distinctive disposition' in reviewer.calls[0]['questions']['s1']['question']
+    role = {'id':'bea','label':'Bea'}
+    biography = {'claims':[claim],'sections':[section]}
+    old,_ = cast_actor.project(role,{**biography,'persona_revision':5})
+    new,_ = cast_actor.project(role,{**biography,'persona_revision':cast_persona.REVISION})
+    assert old['portrayal']==[]
+    assert new['portrayal']==[section]
