@@ -5,7 +5,7 @@ from itertools import pairwise
 import re
 
 from .boundaries import sentence_spans
-from .dialogue_context import (HANDOFF, REPORTING_HANDOFF, addressed_owners, compatible,
+from .dialogue_context import (HANDOFF, REPORTING_HANDOFF, SUBJECT_CHANGE, addressed_owners, compatible,
                                continues_native_paragraph, named_roles, protected_ownership, vocative)
 from .dialogue_identity import KINSHIP_HEADS, PERSON_TOKEN, TITLES, normalize_name, person_name
 from .pdf_layout import adjacent_native_lines
@@ -17,15 +17,22 @@ LAUGH_BEFORE_SPEECH = re.compile(
     r'[ \t]+(?:(?:began|started) to (?:laugh|giggle|chuckle)|laughed|giggled|chuckled)'
     r'(?:[ \t]+[a-z]+ly|,[ \t]+to (?:his|her|their|my) surprise)?\.'
     r'(?:[ \t]+(?:Laughter|Giggles|Chuckles)[ \t]+[a-z ,\t–—-]{1,100}\.)?[ \t]*')
+NAMED_VOICE = rf'(?P<actor>(?:(?:The|the)[ \t]+)?{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
 VOCAL_REACTION = re.compile(
-    rf'[ \t]*(?:Then[ \t]+)?(?P<actor>(?:(?:The|the)[ \t]+)?{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+    rf'[ \t]*(?:Then[ \t]+)?{NAMED_VOICE}'
     r'[ \t]+(?:hissed|gasped|groaned|grunted|snarled|cried out)\.[ \t]*')
+NAMED_OUTCRY = re.compile(
+    rf'[ \t]*(?:Then[ \t]+)?{NAMED_VOICE}[ \t]+(?:screamed|shrieked|yelled|cried out)\.[ \t]*')
 SELF_DIRECTED_LOOK = re.compile(
     r'[ \t]*(?P<subject>He|She|They)[ \t]+(?:glared|looked|stared|glanced)[ \t]+at[ \t]+'
     r'(?P<possessive>his|her|their)[ \t]+(?:(?:own|left|right)[ \t]+)?'
     r'(?:forearms?|arms?|hands?|fists?|legs?|feet|shoulders?)\.[ \t]*')
 REACTION_QUESTION = re.compile(
     r'(?:…|\.\.\.)?[ \t]*(?:what|why|how|where|when|who)\b[^.!?\r\n]{0,45}(?:\?!|!\?)', re.I)
+PHYSICAL_FOLLOW_THROUGH = re.compile(
+    r"(?P<subject>He|She|They)[ \t]+(?:slapped|swatted|brushed|wiped|grabbed|clutched|pressed|rubbed)\b"
+    r"[^.!?\r\n]{1,70}?\b(?P<possessive>his|her|their)[ \t]+"
+    r"(?:own[ \t]+)?(?:forearms?|arms?|hands?|legs?|feet|face|head|chest|shoulders?)\b")
 RECIPIENT_ACTION = re.compile(
     r'(?:turning(?:\s+with\s+(?:a|an)\s+(?:[a-z-]+\s+){1,4}(?:air|expression))?\s+(?:to|towards?)'
     r'|looking\s+(?:at|towards?)|pointing\s+(?:at|to)|calling\s+to|addressing)\s+(?P<target>.+?)'
@@ -402,6 +409,59 @@ def voiced_reaction_pairs(scenes, reports, roles):
             if not protected_ownership(block,proof):
                 proof['visible_sha256'] = proof.pop('sha256')
                 yield first,second,owner,proof
+
+
+def isolated_outcries(scenes, reports, roles, order):
+    """Use a named outcry and the same subject's physical reaction around a brief question."""
+    from .dialogue_callbacks import source_parts
+    from .dialogue_interjections import SUBJECT
+
+    for _,text,quotes,locations in scenes:
+        positions = {block.id:index for index,(block,_,_) in enumerate(locations)}
+        names = None
+        for row in quotes:
+            fragment = row['fragment']
+            if (not row['bare'] or fragment['speaker'] is not None or fragment['id'] in reports
+                    or fragment['continued'] or fragment['mixed_delimiters'] or fragment.get('narrative_use')
+                    or fragment.get('shared_dialogue') or 'spoken_form' in fragment
+                    or text[row['start']] not in ('"', '“')
+                    or not REACTION_QUESTION.fullmatch(text[row['start']+1:row['end']-1].strip())):
+                continue
+            index = positions[fragment['parts'][0]['block']]
+            if not 0<index<len(locations)-1:
+                continue
+            lines = locations[index-1:index+2]
+            (previous,start,end),(block,_,_),(following,begin,stop) = lines
+            if (order[previous.id]+1!=order[block.id] or order[block.id]+1!=order[following.id]
+                    or not (action:=PHYSICAL_FOLLOW_THROUGH.match(text,begin,stop))):
+                continue
+            prefix = text[start:end]
+            sentences = list(sentence_spans(prefix))
+            if not sentences:
+                continue
+            sentence = sentences[-1]
+            if not (outcry:=NAMED_OUTCRY.fullmatch(prefix,sentence['start'],sentence['end'])):
+                continue
+            if names is None:
+                names = named_roles(roles,fragment['scene'])
+            owners = addressed_owners(outcry['actor'],names)
+            if len(owners)!=1:
+                continue
+            owner, = owners
+            subject = action['subject'].casefold()
+            question = text[row['start']+1:row['end']-1]
+            if (subject!=SUBJECT[action['possessive']] or not compatible(roles[owner],subject)
+                    or owner in fragment.get('excluded_speakers',()) or vocative(question,names)==owner
+                    or SUBJECT_CHANGE.search(action[0]) or REPORTING_HANDOFF.search(action[0])
+                    or any(re.search(r'(?<!\w)'+re.escape(name)+r'(?!\w)',action[0],re.I)
+                           for name in names)):
+                continue
+            proof = source_parts(text,lines,(start+sentence['start'],action.end()))
+            if any(protected_ownership(item,part) for (item,_,_),part in zip(lines,proof,strict=True)):
+                continue
+            for part in proof:
+                part['visible_sha256'] = part.pop('sha256')
+            yield fragment,owner,proof
 
 
 def interrupted_gesture(clause, reference, tail, followers, reports, text, names):

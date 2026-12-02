@@ -7,7 +7,8 @@ import os
 import re
 
 from .cast_attribution import (ADDRESSEE_GUIDANCE, AMBIGUOUS_ADDRESSEE_GUIDANCE, ATTRIBUTION_GUIDANCE,
-                               CONTRAST_GUIDANCE, PRONOUN_TAG, SHORT_REPORT_TAIL, contrasted_viewpoint, family_report, identify,
+                               CONTRAST_GUIDANCE, PRONOUN_TAG, SHORT_REPORT_TAIL, contrasted_viewpoint,
+                               covers_attribution_witness, family_report, identify, interrupted_laughter_witness,
                                reported_addressees, speaker_context)
 from .core import Error, digest, fault, key, loadjson, writejson
 from .dialogue_analysis import REPORT_RECEIVER, source_turn_id, visible_source
@@ -737,6 +738,7 @@ def apply(analysis, receipt=None):
         raise Error('cast_analysis_receipt','The saved cast analysis does not match this source and receipt revision.')
     choices = receipt['decisions']
     windows = {}
+    window_sources = {}
     altered_windows = set()
     source_cache = {}
     for run in receipt['runs']:
@@ -758,6 +760,8 @@ def apply(analysis, receipt=None):
             if digest(source_cache[block_id][part['start']:part['end']].encode())!=part.get('visible_sha256'):
                 altered_windows.add(run['request_sha256'])
                 break
+        else:
+            window_sources[run['request_sha256']] = {part['block']:part for part in run['source']}
     eligible = {row['id']:row for row in targets(analysis)}
     fragments = {row['id']:row for row in analysis.discovery['quotation_fragments']}
     dialogue = {row['id']:row for row in analysis.discovery['dialogue_turns']}
@@ -769,6 +773,7 @@ def apply(analysis, receipt=None):
     agreed_abstentions = {}
     resolved_parts = set()
     paragraph_turns = {}
+    verified = []
     for identifier,choice in choices.items():
         target = eligible.get(identifier)
         if (target is None or not isinstance(choice,dict) or 'speaker' not in choice
@@ -820,6 +825,25 @@ def apply(analysis, receipt=None):
         # actor at an exact unchanged quote, and report the changed context.
         if choice['request_sha256'] in altered_windows:
             context_changed.append(identifier)
+        verified.append((identifier,speaker,witness))
+    if analysis.discovery['identity_revision']>=162 and conflicts:
+        recovered = set()
+        for lead,tail in pairwise(fragments.values()):
+            first,last = lead['id'],tail['id']
+            if first not in conflicts or last not in conflicts or first in recovered or last in recovered:
+                continue
+            _,reviewer = conflicts[first]
+            if (not reviewer or reviewer!=conflicts[last][1]
+                    or any(reviewer not in eligible[q]['roles'] for q in (first,last))):
+                continue
+            match = interrupted_laughter_witness(analysis,lead,tail)
+            if (match and match[0]==reviewer and all(covers_attribution_witness(
+                    window_sources[choices[q]['request_sha256']],match[2]) for q in (first,last))):
+                verified.extend((q,reviewer,match[2]) for q in (first,last))
+                recovered.update((first,last))
+        flagged = [row for row in flagged if row['fragment'] not in recovered]
+    for identifier,speaker,witness in verified:
+        original = fragments[identifier]
         turn = original['turn'] or identifier
         basis = ('performed_text' if analysis.discovery['identity_revision']>=6 and 'spoken_form' in original
                  else 'cast_exchange' if witness and witness.get('kind')=='exchange'

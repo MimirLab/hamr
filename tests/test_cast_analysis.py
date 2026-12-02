@@ -2537,3 +2537,62 @@ def test_a_named_nod_confirms_the_speaker_of_a_remark_between_turns(case):
         assert restored['attribution_witness']['parts']==proof
     else:
         assert restored['speaker']==('mira' if case=='accepted_remark' else None)
+
+
+@pytest.mark.parametrize('case',[
+    'matched','different_reviewer','different_repeated_words','different_actor','missing_context','fresh_review',
+])
+def test_repeated_cutoff_and_named_laughter_can_support_the_text_review(case):
+    from audiobook import cast_attribution
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    cutoff = 'You were' if case=='different_repeated_words' else 'You clever'
+    actor = 'Nora' if case=='different_actor' else 'Anton'
+    words = f'The water reached his face. “You clever rat!” He chuckled. “{cutoff}—”'
+    following = f"Then he couldn't speak anymore. From the platform, someone thought {actor} was laughing."
+    doc = Document('The bridge','text','interrupted-laughter-review',[
+        Block('1',words,{}),Block('2',following,{}),
+    ])
+    config = {'roles':{'nora':{'label':'Nora'},'anton':{'label':'Anton'}}}
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    lead,tail = cast_analysis.targets(analysis)
+    if case=='fresh_review':
+        def decide(prompt,schema,budget):
+            payload = json.loads(prompt[1]['content'])
+            votes = {}
+            for slot,options in payload['witnesses'].items():
+                witness, = options.values()
+                assert 'He chuckled.' in witness['words'] and 'Anton was laughing' in witness['words']
+                votes[slot] = {'speaker':witness['speaker'],'witness':'w1'}
+            return votes,{}
+        runtime = SimpleNamespace(decide=decide)
+        verdicts,_ = cast_attribution.identify(runtime,cast_analysis.Passages(analysis),
+                                               [(lead,'nora'),(tail,'nora')],2048)
+        assert set(verdicts)=={lead['id'],tail['id']}
+        assert all(review['verdict']=='recovered' and review['reviewed_speaker']=='anton'
+                   and len(review['witness']['parts'])==2 for review in verdicts.values())
+        return
+
+    source = [{'block':block.id,'start':0,'end':len(block.source),
+               'visible_sha256':digest(block.source.encode())} for block in doc.blocks]
+    if case=='missing_context':
+        source.pop()
+    choices = {q['id']:{'parts':q['proof'],'speaker':None,'request_sha256':'review',
+        'attribution_review':{'proposed_speaker':'nora','reviewed_speaker':'anton','verdict':'conflict'}}
+        for q in (lead,tail)}
+    if case=='different_reviewer':
+        choices[tail['id']]['attribution_review']['reviewed_speaker'] = 'nora'
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'profile':None,
+               'decisions':choices,'runs':[{'request_sha256':'review','source':source,'targets':list(choices)}],
+               'oversized':[]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    quotes = result['full_cast']['quotation_fragments']
+    if case=='matched':
+        assert [q['speaker'] for q in quotes]==['anton','anton']
+        assert quotes[0]['attribution_witness']==quotes[1]['attribution_witness']
+        assert [row['cast']['speaker'] for row in result['utterances'] if 'He chuckled.' in row['text']]==['narrator']
+    else:
+        assert [q['speaker'] for q in quotes]==[None,None]

@@ -43,6 +43,14 @@ AMBIGUOUS_ADDRESSEE_GUIDANCE = (
 REPORTING_WITNESS = re.compile(
     r'\b(?:said|says|asked|answered|replied|called|interrupted|intoned|exclaimed|'
     r'whispered|cried|shouted|murmured|hissed|responded|continued|added|remarked|ventured|broke in)\b',re.I)
+LAUGHTER_BEAT = re.compile(
+    r'[ \t]*(?P<subject>He|She|They)[ \t]+(?:laughed|giggled|chuckled)\.[ \t]*')
+SPEECH_LOSS = re.compile(
+    r"(?:(?i:then) )?(?P<subject>(?i:he|she|they)) (?:couldn['’]t|could not|could no longer|was unable to) "
+    r"(?:say|speak)(?: (?:any ?more|anything(?: else)?|another word))?\.")
+NAMED_LAUGHTER = re.compile(
+    rf'(?<!\w)(?P<actor>(?i:the[ \t]+)?{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+    r'[ \t]+(?:was|were|kept|had been) (?:laughing|giggling|chuckling)\b')
 CLARIFICATION = re.compile(
     r'[“"‘\'](?:you (?:what|did what|said what)|what do you mean|what did you say)[?][”"’\']$',re.I)
 FIRST_PERSON = re.compile(r'[“"‘\'](I|we)\b',re.I)
@@ -197,6 +205,69 @@ def reporting_witnesses(passages,target):
             wording = text[left:right]
             yield next(iter(speakers)),wording,{'block':block,'start':left-origin,'end':right-origin,
                                                'visible_sha256':digest(wording.encode())}
+
+
+def interrupted_laughter_witness(analysis,lead,tail):
+    """Trace restarted speech through laughter and the next paragraph's named actor."""
+    from .dialogue_analysis import visible_source
+    from .dialogue_context import addressed_owners, compatible, named_roles, protected_ownership, vocative
+    from .dialogue_interjections import REACTION_CUTOFF
+
+    if (lead['scene']!=tail['scene']
+            or any(len(row['parts'])!=1 or row['continued'] or row.get('mixed_delimiters')
+                   or any(row.get(kind) for kind in ('spoken_form','narrative_use','first_person_report',
+                                                   'reporting_parts','shared_dialogue','ambiguous_name'))
+                   for row in (lead,tail))):
+        return None
+    first,last = lead['parts'][0],tail['parts'][0]
+    if first['block']!=last['block']:
+        return None
+    index = analysis.block_order[first['block']]
+    blocks = analysis.document.blocks[index:index+2]
+    if len(blocks)!=2:
+        return None
+    block,next_block = blocks
+    if next_block.role!='body' or analysis.discovery['block_scenes'][next_block.id]!=lead['scene']:
+        return None
+    text,following = map(visible_source,blocks)
+    if (text[first['start']] not in ('"', '“') or text[first['start']]!=text[last['start']]
+            or text[last['end']:].strip()
+            or not (beat:=LAUGHTER_BEAT.fullmatch(text,first['end'],last['start']))
+            or not (cutoff:=REACTION_CUTOFF.search(text,last['start']+1,last['end']-1))
+            or not (loss:=SPEECH_LOSS.match(following))
+            or beat['subject'].casefold()!=loss['subject'].casefold()):
+        return None
+    opening = text[first['start']+1:first['end']-1].rstrip()
+    restart = text[last['start']+1:cutoff.start()].rstrip()
+    if (not opening.endswith('!') or len(restart.split())<2
+            or not opening.casefold().startswith(restart.casefold()+' ')):
+        return None
+    prose = re.split(r'["“]',following[loss.end():240],maxsplit=1)[0]
+    names = named_roles(analysis.roles,lead['scene'])
+    matches = list(NAMED_LAUGHTER.finditer(prose))
+    if (len(matches)!=1
+            or re.search(r"\b(?:if|whether|not|never)\b|n['’]t\b",prose[:matches[0].start()],re.I)
+            or len(owners:=addressed_owners(matches[0]['actor'],names))!=1):
+        return None
+    owner, = owners
+    if (not compatible(analysis.roles[owner],beat['subject'].casefold())
+            or vocative(opening,names)==owner):
+        return None
+    stop = loss.end()+matches[0].end()
+    parts = [{'block':block.id,'start':first['start'],'end':last['end']},
+             {'block':next_block.id,'start':0,'end':stop}]
+    wording = text[first['start']:last['end']],following[:stop]
+    if any(item.issue or protected_ownership(item,part) or analysis.manual.get(item.id)
+           for item,part in zip(blocks,parts,strict=True)):
+        return None
+    proof = [{**part,'visible_sha256':digest(words.encode())} for part,words in zip(parts,wording,strict=True)]
+    return owner,'\n\n'.join(wording),{'kind':'exchange','parts':proof}
+
+
+def covers_attribution_witness(window, witness):
+    return all((part:=window.get(proof['block']))
+               and part['start']<=proof['start']<proof['end']<=part['end']
+               for proof in witness['parts'])
 
 
 def preceding_family_subject(analysis,target,actors):
@@ -476,6 +547,17 @@ def identify(runtime, passages, candidates, context, *, bounds=None):
     payload = json.loads(messages[1]['content'])
     payload['task'] = 'identify_with_source'
     direct = {slot:list(reporting_witnesses(passages,target)) for slot,target in requested.items()}
+    window = {part['block']:part for part in source}
+    revision = passages.analysis.discovery['identity_revision']
+    if revision>=162:
+        for slot,target in requested.items():
+            if direct[slot]:
+                continue
+            i = passages.fragment_indices[target['id']]
+            for origin in range(max(0,i-1),min(i+1,len(passages.fragments)-1)):
+                match = interrupted_laughter_witness(passages.analysis,*passages.fragments[origin:origin+2])
+                if match and match[0] in target['roles'] and covers_attribution_witness(window,match[2]):
+                    direct[slot].append(match)
     payload['proposals'] = {slot:slots.get(speaker,'unknown')
                            for slot,(_,speaker) in zip(requested,candidates,strict=True) if direct[slot]}
     families = {slot:report for slot,target in requested.items()
@@ -523,8 +605,6 @@ def identify(runtime, passages, candidates, context, *, bounds=None):
         raise Error('cast_analysis_reply','The local attribution reviewer returned an invalid identification.')
     results = {}
     local_groups = {}
-    window = {part['block']:part for part in source}
-    revision = passages.analysis.discovery['identity_revision']
     for slot,(target,proposal) in zip(requested,candidates,strict=True):
         value = verdicts[slot]
         speaker = roles.get(value['speaker'])

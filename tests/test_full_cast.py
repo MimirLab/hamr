@@ -70,6 +70,28 @@ def test_unattached_outcry_keeps_the_previous_owner_and_narration():
         (unit['text'],unit['cast']['speaker']) for unit in after['utterances']]
 
 
+@pytest.mark.parametrize('after,expected',[
+    ('She clutched her arm and staggered.', 'mira'),
+    ('She grabbed his arm and staggered.', None),
+    ('Nora clutched her arm and staggered.', None),
+])
+def test_named_outcry_and_physical_follow_through_anchor_the_bare_question(after,expected):
+    paragraphs = ('The latch snapped. Mira screamed.', '“What did you do?!”', after)
+    doc = Document('The door','text','named-outcry-and-reaction',
+                   [Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{'roles':{'mira':{'label':'Mira'},'nora':{'label':'Nora'}}}})
+    q, = result['full_cast']['quotation_fragments']
+    assert q['speaker']==expected
+    if expected:
+        assert q['basis']=='verified_cast_report'
+        for part in q['attribution_witness']['parts']:
+            block = paragraphs[int(part['block'])]
+            assert part['visible_sha256']==digest(block[part['start']:part['end']].encode())
+        assert [part['block'] for part in q['attribution_witness']['parts']]==['0','1','2']
+        assert [(u['text'],u['cast']['speaker']) for u in result['utterances']]==[
+            (paragraphs[0],'narrator'),(paragraphs[1],'mira'),(paragraphs[2],'narrator')]
+
+
 def test_outcry_anchors_its_own_turn_without_inheriting_the_previous_reply():
     text = [
         '“Look at that, James and Mr. Crawley,” cried Mrs. Bute, pointing at the scared figure.',
