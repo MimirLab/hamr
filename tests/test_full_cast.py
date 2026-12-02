@@ -5237,3 +5237,25 @@ def test_recalled_speech_uses_printed_reports_and_keeps_a_missing_role_open(alte
         assert all(f['basis']=='verified_cast_report' for f in (middle,last))
     else:
         assert not any(f.get('basis')=='verified_cast_report' for f in (middle,last))
+
+
+@pytest.mark.parametrize('confirmed',['Ellis','Milo'])
+def test_returning_callers_report_and_repeat_preserve_the_two_actors(confirmed):
+    lines = (
+        '“I will wait here,” said Bram.',
+        'He looked up. Ellis came back, looking worried. "Uh, Boss?" he mumbled. “I think you should read it.”',
+        'Bram stared at him. “Say that again.”',
+        f'“…Uh,” said {confirmed}. “It’s just—the report—”',
+        '“Another report,” he breathed. He was beginning to wonder.',
+    )
+    doc = Document('Report','text','returning-exchange',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    result = plan(doc,{'full_cast':True})
+    recovered = [row for row in result['full_cast']['quotation_fragments'] if row.get('basis')=='verified_cast_report']
+    if confirmed=='Ellis':
+        roles = {r['id']:r['label'] for r in result['full_cast']['roles']}
+        assert [(r['parts'][0]['block'],roles[r['speaker']]) for r in recovered]==[
+            ('1','Ellis'),('1','Ellis'),('2','Bram'),('4','Bram')]
+        assert all([part['block'] for part in r['attribution_witness']['parts']]==['1','2','3','4']
+                   for r in recovered)
+    else:
+        assert not recovered

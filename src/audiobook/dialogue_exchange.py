@@ -52,6 +52,14 @@ RECALLED_ALTERNATIVE = re.compile(
 RECALLED_OUTBURST = re.compile(
     rf"[ \t]+(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) had had enough(?: by then)?\. "
     r"(?P<subject>He|She)(?:['’]d| had) exploded[—–][ \t]*")
+RETURNED_CALLER = re.compile(
+    rf"(?:^|(?<=[.!?]))[ \t]*(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) "
+    r"(?:was coming back|came back|returned)(?:, [^.!?\r\n“”\"]{1,52})?\.[ \t]*$")
+HESITANT_ADDRESS = re.compile(r"(?:uh,[ \t]*)?boss[.…]*[?]",re.I)
+QUIET_REPORT = re.compile(r"[ \t]*(?P<subject>he|she) (?:mumbled|murmured|whispered)\.[ \t]*",re.I)
+NAMED_STARE = re.compile(rf"(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) stared at (?:him|her)\.[ \t]*")
+REPEAT_REQUEST = re.compile(r"(?:say (?:that|it) again|what did you say)[.!?]",re.I)
+REACTION_REPORT = re.compile(r"[ \t]*(?P<subject>he|she) (?:breathed|muttered)\.",re.I)
 NEW_PARTICIPANT = re.compile(
     r"\b(?:another\s+(?!to\b)[a-z-]+|someone|somebody|stranger|arrived|entered|came in|joined)\b",re.I)
 SEES_VISITOR = re.compile(r'\bI\s+(?:looked\s+(?:down|up|back|around)\s+and\s+)?'
@@ -95,7 +103,8 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
 
 
 def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False,
-                           reported_reactions=False, reciprocal_addresses=False, reported_exchanges=False):
+                           reported_reactions=False, reciprocal_addresses=False, reported_exchanges=False,
+                           returning_exchanges=False):
     """Resolve a source-owned response using a named action or a confirmed name answer."""
     offsets = [start for _,start,_ in locations]
     own = [reports.get(quote['fragment']['id']) for quote in quotes]
@@ -166,6 +175,49 @@ def answers_with_witnesses(text, quotes, locations, reports, roles, block_order,
     if reported_exchanges:
         yield from answered_summons(text,quotes,locations,reports,roles,block_order,offsets)
         yield from recalled_responses(text,quotes,locations,reports,roles,block_order,offsets)
+    if returning_exchanges:
+        yield from returning_caller_exchanges(text,quotes,locations,reports,roles,block_order,offsets)
+
+
+def returning_caller_exchanges(text, quotes, locations, reports, roles, block_order, offsets):
+    """Use a named return and an explicit repeated report to preserve a two-person exchange."""
+    for i in range(len(quotes)-5):
+        call,detail,request,ack,resumed,reaction = quotes[i:i+6]
+        rows = [row['fragment'] for row in (call,detail,request,ack,resumed,reaction)]
+        if (any(len(row['parts'])!=1 or row['continued'] or row.get('narrative_use')
+                or row.get('spoken_form') for row in rows)
+                or not HESITANT_ADDRESS.fullmatch(spoken(text,call))
+                or not REPEAT_REQUEST.fullmatch(spoken(text,request)) or not SECOND_PERSON.search(spoken(text,detail))
+                or any(rows[index]['id'] in reports for index in (1,2))):
+            continue
+        testimony = own_report(ack,reports)
+        respondent = rows[3]['speaker']
+        if not testimony or not respondent or rows[4]['speaker']!=respondent:
+            continue
+        starts = [row['start']-fragment['parts'][0]['start']
+                  for row,fragment in zip((call,detail,request,ack,resumed,reaction),rows,strict=True)]
+        returned = RETURNED_CALLER.search(text,starts[0],call['start'])
+        quiet = QUIET_REPORT.fullmatch(text,call['end'],detail['start'])
+        stare = NAMED_STARE.fullmatch(text,starts[2],request['start'])
+        breath = REACTION_REPORT.match(text,reaction['end'])
+        if (not returned or not quiet or not stare or not breath or starts[0]!=starts[1] or starts[3]!=starts[4]
+                or starts[5]!=reaction['start'] or text[detail['end']:starts[2]]!='\n\n'
+                or text[request['end']:starts[3]]!='\n\n' or text[resumed['end']:starts[5]]!='\n\n'):
+            continue
+        names = named_roles(roles,rows[5]['scene'])
+        subjects = addressed_owners(stare['name'],names)
+        if (addressed_owners(returned['name'],names)!={respondent} or len(subjects)!=1
+                or respondent in subjects or not compatible(roles[respondent],quiet['subject'].casefold())):
+            continue
+        subject, = subjects
+        candidates = [(rows[0],respondent),(rows[1],respondent),(rows[2],subject),(rows[5],subject)]
+        if (not compatible(roles[subject],breath['subject'].casefold())
+                or any(fragment['speaker'] not in (None,owner) for fragment,owner in candidates)):
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,returned.start(),breath.end()):
+            for fragment,owner in candidates:
+                if fragment['speaker'] is None:
+                    yield fragment,owner,None,proof
 
 
 def answered_summons(text, quotes, locations, reports, roles, block_order, offsets):
