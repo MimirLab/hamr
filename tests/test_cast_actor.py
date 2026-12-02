@@ -547,6 +547,45 @@ def test_portrait_review_includes_uncited_motives_from_the_same_character():
     assert [card['statement'] for card in evidence] == [claims['goal']['statement']]
 
 
+@pytest.mark.parametrize(('text','other_site','other_scope','expected'),[
+    ("Ria stays eager to race despite her coach's dismay.",('later',2),'event','unsettled'),
+    ("Despite her coach's dismay, Ria remains eager to race.",('later',2),'event','unsettled'),
+    ("Ria stays eager to race despite her coach's dismay.",('later',1),'event','unsettled'),
+    ("Ria stays eager to race despite her coach's dismay.",('opening',1),'event','supported'),
+    ("Ria stays eager to race despite her coach's dismay.",('later',2),'recurring_habit','supported'),
+    ("Ria stays eager to race. Her coach looks dismayed when she misses a shot.",
+     ('later',2),'event','supported'),
+])
+def test_biography_keeps_opposing_events_with_their_source_scene(text,other_site,other_scope,expected):
+    from audiobook import cast_persona
+
+    base = {'basis':'narrator_assertion','stance':'asserted','facet':'relationships'}
+    cards = {
+        'race':{**base,'id':'race','scope':'event','statement':'Ria is eager to race again.',
+                'support':['start','later'],'witnesses':[{'evidence':'start','start':0,'end':10}]},
+        'coach':{**base,'id':'coach','scope':other_scope,
+                 'statement':'Ria misses a shot and her coach looks dismayed.',
+                 'support':['later']},
+    }
+    evidence = {
+        'start':{'id':'start','chapter':'opening','scene':1,'source':{'block':'start','start':0,'text':'Race again.'}},
+        'later':{'id':'later','chapter':other_site[0],'scene':other_site[1],
+                 'source':{'block':'later','start':0,'text':'The coach is dismayed.'}},
+    }
+    section = {'topic':'archetype','text':text,'claims':['race','coach']}
+    model = Model([{'s1':'supported'}])
+    verdict,observation = cast_persona.verify(lambda:model,[section],cards,evidence)
+    assert verdict==[expected]
+    if expected=='unsettled':
+        assert not model.calls
+        assert observation=={'unlinked_opposition':[0]}
+    results = {'ria':{'claims':cards,'evidence':evidence,'unresolved':[],'review':{}}}
+    ledger = {'persona_revision':cast_persona.REVISION,'personas':{'ria':{'study':{
+        'claims':list(cards),'sections':[section],'verdicts':['supported']}}}}
+    biography = dict(cast_persona.biographies(results,ledger))['ria']
+    assert bool(biography['sections']) is (expected=='supported')
+
+
 @pytest.mark.parametrize('authority',('explicit_voice','speech_history','cultural_default'))
 def test_unnamed_english_teachers_do_not_establish_a_regional_accent(authority):
     role,biography = character()

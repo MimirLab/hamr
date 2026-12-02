@@ -2,13 +2,14 @@
 import json
 import re
 
-from .cast_claims import EVIDENCE_COMMENT, enumeration
+from .boundaries import sentence_spans
+from .cast_claims import EVIDENCE_COMMENT, PREDICATE_FUNCTION_WORDS, enumeration
 from .core import Error, key
 from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 8
+REVISION = 9
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -22,6 +23,12 @@ TOPIC_FACETS = {
 }
 TOPICS = tuple(TOPIC_FACETS)
 DURABLE_SCOPE = {'identity', 'recurring_habit'}
+OPPOSITION = re.compile(r'\bdespite\b',re.I)
+CLAUSE_BOUNDARY = re.compile(r'[,;]\s*(?:(?:and|but|yet)\s+)?',re.I)
+OPPOSITION_FUNCTION_WORDS = PREDICATE_FUNCTION_WORDS | frozenset((
+    'although','despite','however','remained','remains','seems','stayed','stays',
+    'though','wants','would','even','only','could','still','these','those'))
+
 PORTRAYAL_TOPICS = {'archetype', 'wants_and_costs', 'public_mask', 'relationships', 'contradictions_and_change'}
 WORKING_NOTE = re.compile(r'\[(?:c\d+|claim)\b|\b(?:note\s*:|the (?:prompt|schema)\b)',re.I)
 COMPLETE_SENTENCE = re.compile(r"""[.!?][”’"')\]]*$""")
@@ -88,6 +95,51 @@ def witnessed_evidence(claim):
     return claim.get('support',())
 
 
+def evidence_sites(claim, evidence):
+    return tuple(dict.fromkeys((row['chapter'],row['scene']) for identifier in witnessed_evidence(claim)
+                               if (row:=evidence.get(identifier))))
+
+
+def opposition_words(text):
+    return {word[:4] for word in re.findall(r'[^\W\d_]{4,}',text.casefold())
+            if word not in OPPOSITION_FUNCTION_WORDS}
+
+
+def unsupported_opposition(section, cards, evidence):
+    """Keep literal scene-local actions from inheriting opposition from another scene."""
+    if section['topic'] not in PORTRAYAL_TOPICS or not evidence or not OPPOSITION.search(section['text']):
+        return False
+    sources = [(opposition_words(card['statement']),evidence_sites(card,evidence),card['scope'])
+               for card in cards if card['stance']=='asserted'
+               and card['basis'] in ('narrator_assertion','observed_behavior')]
+    for sentence in sentence_spans(section['text']):
+        if not (marker:=OPPOSITION.search(sentence['text'])):
+            continue
+        before,after = sentence['text'][:marker.start()],sentence['text'][marker.end():]
+        if before.strip():
+            action = CLAUSE_BOUNDARY.split(before)[-1]
+            resistance = CLAUSE_BOUNDARY.split(after)[0]
+        else:
+            resistance,_,action = after.partition(',')
+        main,opposing = opposition_words(action),opposition_words(resistance)
+        if min(len(main),len(opposing))<2:
+            continue
+        active,other = set(),set()
+        connected = False
+        for words,sites,scope in sources:
+            if not sites:
+                continue
+            if main<=words:
+                active.update(sites)
+            if opposing<=words:
+                other.update(sites)
+                connected |= scope in DURABLE_SCOPE
+            connected |= (main|opposing)<=words
+        if not connected and active and other and not active & other:
+            return True
+    return False
+
+
 def relevant_topic(topic, cards, evidence):
     relevant = [card for card in cards if card['facet'] in TOPIC_FACETS[topic]]
     if topic in ('identity_and_formation', 'speech_behavior'):
@@ -106,8 +158,7 @@ def relevant_topic(topic, cards, evidence):
     if topic=='contradictions_and_change' and any(card['scope']=='narrative_phase' and
             card['facet'] in ('narrative_change','speech_behavior','embodiment') for card in cards):
         return True
-    sites = {(row['chapter'],row['scene']) for card in relevant for identifier in witnessed_evidence(card)
-             if (row:=evidence.get(identifier))}
+    sites = {site for card in relevant for site in evidence_sites(card,evidence)}
     return len(sites)>=2
 
 
@@ -118,8 +169,7 @@ def write(runtime, labels, role, claims, evidence=None):
     for slot,identifier in ids.items():
         claim = claims[identifier]
         card = {name:claim[name] for name in ('facet','basis','stance','scope','statement')}
-        sites = list(dict.fromkeys((row['chapter'],row['scene']) for item in witnessed_evidence(claim)
-                                   if (row:=evidence.get(item))))
+        sites = evidence_sites(claim,evidence)
         if sites:
             card['scenes'] = [dict(chapter=chapter,scene=scene) for chapter,scene in sites]
         cards[slot] = card
@@ -165,15 +215,19 @@ def write(runtime, labels, role, claims, evidence=None):
     return sections,observation
 
 
-def verify(acquire, sections, claims):
+def verify(acquire, sections, claims, evidence=None):
     state = {}
     exact = set()
     cited = set()
+    unsettled = set()
     def claim_summary(card):
         return {name:card[name] for name in ('statement','scope','basis','stance')}
 
     for index,row in enumerate(sections):
         cards = [claims[identifier] for identifier in row['claims']]
+        if unsupported_opposition(row,cards,evidence):
+            unsettled.add(index)
+            continue
         # The claim stage already verified these words and their source. Keep
         # reported or inferred evidence under review so its stance survives.
         if (row['topic']!='archetype' and row['text']==claim_text(cards)
@@ -202,7 +256,9 @@ def verify(acquire, sections, claims):
     reply,observed = choose(acquire(),state,questions,guidance=REVIEW_GUIDANCE) if questions else ({},None)
     if exact:
         observed = {**(observed or {}),'exact_claim_restatements':sorted(exact)}
-    return [('supported' if index in exact else reply[f's{index+1}'])
+    if unsettled:
+        observed = {**(observed or {}),'unlinked_opposition':sorted(unsettled)}
+    return [('unsettled' if index in unsettled else 'supported' if index in exact else reply[f's{index+1}'])
             for index in range(len(sections))],observed
 
 
@@ -228,7 +284,7 @@ def complete(acquire, results, labels, ledger, checkpoint):
                 if 'sections' not in item:
                     item['sections'],item['writing'] = write(acquire(),labels,role,group,row['evidence'])
                     checkpoint('after_cast_persona')
-                item['verdicts'],item['judgment'] = verify(acquire,item['sections'],group)
+                item['verdicts'],item['judgment'] = verify(acquire,item['sections'],group,row['evidence'])
             except ContextLimit:
                 if middle:
                     item['split'] = True
@@ -264,6 +320,10 @@ def biographies(results, ledger):
                 if (verdict not in ('supported','unsettled') or not section['claims']
                         or not set(section['claims'])<=set(item['claims'])):
                     raise Error('cast_analysis_receipt','A saved biography section lacks current claim support.')
+                cards = [claims[identifier] for identifier in section['claims']]
+                if (verdict=='supported' and ledger.get('persona_revision',0)>=9
+                        and unsupported_opposition(section,cards,row['evidence'])):
+                    verdict = 'unsettled'
                 if verdict=='supported':
                     text = ' '.join(section['text'].casefold().split())
                     if text not in shown:
