@@ -1979,3 +1979,61 @@ def test_pronoun_led_reflection_must_cite_both_named_source_anchors():
     assert not reflection_context([before,thought,card('c','Leda closed the door.',mark='Leda')],order)
     assert not reflection_context([before,thought,{**after,'scene':5}],order)
     assert not narrative_subjects(card('d','And Leda, once.',mark='Leda'))
+
+
+@pytest.mark.parametrize(('repair_enabled','added_witness','expected_calls','expected_verdict'), [
+    (True, 'target paragraph', 2, 'supported'),
+    (True, 'separate paragraph', 2, 'ambiguous'),
+    (True, 'none', 2, 'ambiguous'),
+    (False, 'target paragraph', 1, 'ambiguous'),
+])
+def test_subject_scope_retry_requires_the_new_name_and_original_action_in_one_paragraph(
+    repair_enabled, added_witness, expected_calls, expected_verdict,
+):
+    from audiobook.cast_claims import review
+
+    labels = {'mara': 'Mara', 'rowan': 'Rowan'}
+
+    def passage(identifier, text):
+        mentions = [{'role': role, 'start': text.index(name), 'end': text.index(name)+len(name)}
+                    for role,name in labels.items() if name in text]
+        return {'id': identifier, 'source': {'text': text}, 'mentions': mentions,
+                'speech': [], 'chapter': 'opening', 'scene': 1}
+
+    body = ('As he crossed the yard, he met Mara. Since Rowan had joined the crew, she joined too. '
+            'She wanted a steady job, she said.')
+    evidence = [passage('body',body), passage('different','Mara owned a red scarf.')]
+    packet = {'role':'mara', 'labels':labels, 'claim_scope':True, 'named_subject_witnesses':True,
+              'repair_subject_witnesses':repair_enabled}
+    claim = {'id':'claim', 'role':'mara', 'facet':'wants_and_costs', 'scope':'event',
+             'basis':'narrator_assertion', 'stance':'inferred', 'related_role':None,
+             'statement':'Mara joined the crew to find a steady job.', 'support':['body','different']}
+    calls = []
+
+    class Model:
+        def decide(self, messages, schema, limit):
+            data = json.loads(messages[1]['content'])
+            calls.append(messages[0]['content'])
+            lines = {text.strip(): identifier for evidence in data['evidence'].values()
+                     for identifier,text in evidence['lines'].items()}
+            chosen = [lines['Since Rowan had joined the crew, she joined too.'],
+                      lines['She wanted a steady job, she said.']]
+            if len(calls)==2 and added_witness != 'none':
+                asserted = data['claims']['c1']
+                assert asserted['original_witness_choices'] == chosen
+                assert asserted['subject_witness_choices'] == [lines['As he crossed the yard, he met Mara.']]
+                name = ('As he crossed the yard, he met Mara.' if added_witness == 'target paragraph'
+                        else 'Mara owned a red scarf.')
+                chosen.append(lines[name])
+            return {'c1': {'verdict':'supported', 'scope':'event', 'witnesses':chosen}},{}
+
+    result,_,witnesses,observed = review(Model,packet,evidence,[claim])
+    assert result == {'claim':expected_verdict}
+    assert len(calls) == expected_calls
+    if expected_calls == 2:
+        assert 'same paragraph' in calls[1]
+        assert observed['subject_scope_retry']['attempted'] == ['claim']
+    if expected_verdict == 'supported':
+        proof = witnesses['claim']
+        assert any(row['start']==0 and row['evidence']=='body' for row in proof)
+        assert all(row['evidence']=='body' for row in proof)

@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 13
+ROLE_EVIDENCE_REVISION = 14
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -678,6 +678,12 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     if formation:
                         previous['formation_prior_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
                         boundary['formation_sources'] = formation
+                if (role_evidence_revision>=14 and boundary.get('claim_scope')
+                        and any(not row['speech'] and any(mark['role']==role for mark in row['mentions'])
+                                for row in evidence)):
+                    previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                    previous.pop('formation_prior_packet',None)
+                    boundary['repair_subject_witnesses'] = True
                 yield {'id':key([*packet_binding,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
                        'labels':labels,**boundary,**previous,

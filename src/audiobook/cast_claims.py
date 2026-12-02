@@ -117,6 +117,13 @@ VIEWPOINT_GUIDANCE = (
     'as a participant, or include the line that establishes who a pronoun refers to. '
     'The storyteller’s own acts, thoughts and perspective do not describe the dossier character.'
 )
+SUBJECT_WITNESS_GUIDANCE = (
+    ' An earlier check could not establish the actor of a pronoun-led sentence. '
+    'For a supported claim, select an original witness and a subject witness from the listed '
+    'choices in the same paragraph. A name in a subordinate clause or a comparison '
+    'does not by itself identify who performs the action. Keep the exact stance and scope. '
+    'If the paragraph leaves the subject unsettled, choose ambiguous.'
+)
 VIEWPOINT_PRONOUN = re.compile(r'\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b',re.I)
 VIEWPOINT_ASSERTION = re.compile(
     r'\s+(?:(?:is|was) (?:(?:a|the) )?(?:first[- ]person )?(?:narrator|storyteller)\b|'
@@ -572,7 +579,24 @@ def viewpoint_scope(claim, proof, evidence, labels):
     return not first_person,proof
 
 
-def review(acquire, packet, evidence, claims, *, cache_prompt=False):
+def named_subject_witnesses(proof, evidence, role):
+    return {part['evidence'] for part in proof for mark in evidence[part['evidence']]['mentions']
+            if mark['role']==role and part['start']<=mark['start']<mark['end']<=part['end']}
+
+
+def unanchored_prose_roles(proof, evidence, role):
+    """Find exact prose cards with a locally printed subject left out of the proof."""
+    cards = set()
+    for part in proof:
+        row = evidence[part['evidence']]
+        if (not row['speech'] and not row.get('unresolved_reports')
+                and leading_pronoun(row['source']['text'][part['start']:part['end']])
+                and any(mark['role']==role for mark in row['mentions'])):
+            cards.add(part['evidence'])
+    return cards-named_subject_witnesses(proof,evidence,role)
+
+
+def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_repair=None):
     state,slots,_ = evidence_state(packet,evidence)
     source_roles = packet.get('source_role_witnesses',False)
     scoped = packet.get('claim_scope',False)
@@ -583,6 +607,7 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False):
     validity = {}
     witnesses = {}
     observed = None
+    unanchored = {}
     if eligible:
         by_id = {row['id']:row for row in evidence}
         lines = {}
@@ -617,6 +642,14 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False):
         state['claims'] = {slot:{'statement':row['statement'],'basis':row['basis'],'stance':row['stance'],
                                  'scope':row['scope'],'references':[to_slot[item] for item in row['support']],
                                  'concerns':labels.get(row['related_role'])} for slot,row in eligible.items()}
+        if subject_repair:
+            for slot,row in eligible.items():
+                cards,prior = subject_repair[row['id']]
+                state['claims'][slot].update(
+                    original_witness_choices=[label for label in choices[slot] if lines[label] in prior],
+                    subject_witness_choices=[label for label in choices[slot]
+                        if lines[label]['evidence'] in cards
+                        and named_subject_witnesses([lines[label]],by_id,row['role'])])
         scopes = {**VALIDITY,'other_character':'Another person’s background, action or trait.'}
         shape = {slot:{'verdict':enumeration(VERDICTS),'scope':enumeration(scopes),
                        'witnesses':{'type':'array','maxItems':6,'items':enumeration(choices[slot])}}
@@ -629,6 +662,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False):
             instruction += FORMATION_GUIDANCE
         if any(row.get('narrated_actions') for row in evidence):
             instruction += ACTION_GUIDANCE
+        if subject_repair:
+            instruction += SUBJECT_WITNESS_GUIDANCE
         messages = [{'role':'system','content':instruction},{'role':'user','content':json.dumps(
             {**state,'verdict_definitions':VERDICTS,'scope_definitions':scopes},ensure_ascii=False)}]
         options = {'cache_prompt':True} if cache_prompt else {}
@@ -663,11 +698,44 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False):
                 grounded,witnesses[row['id']] = proof_scope(row,witnesses[row['id']],by_id,labels)
                 if not grounded:
                     verdict = 'ambiguous'
+                    if (packet.get('repair_subject_witnesses') and not subject_repair
+                            and row['facet'] in ('wants_and_costs','relationships','narrative_change')
+                            and (cards:=unanchored_prose_roles(witnesses[row['id']],by_id,row['role']))):
+                        unanchored[row['id']] = cards
             if verdict=='supported' and packet.get('check_viewpoint_subject'):
                 grounded,witnesses[row['id']] = viewpoint_scope(row,witnesses[row['id']],by_id,labels)
                 if not grounded:
                     verdict = 'ambiguous'
             verdicts[row['id']] = verdict
+        if unanchored:
+            retried = [row for row in eligible.values() if row['id'] in unanchored]
+            accepted = []
+            reconsidered = {}
+            try:
+                reconsidered,scopes,proof,measurement = review(
+                    acquire,packet,evidence,retried,subject_repair={
+                        identifier:(cards,witnesses[identifier]) for identifier,cards in unanchored.items()})
+            except ContextLimit:
+                measurement = {'error':'context_limit'}
+            except Error as error:
+                if error.code!='local_text_reply':
+                    raise
+                measurement = {'error':error.code}
+            else:
+                for row in retried:
+                    identifier = row['id']
+                    old = witnesses[identifier]
+                    new = proof.get(identifier,[])
+                    anchored = named_subject_witnesses(new,by_id,row['role'])
+                    retained = {part['evidence'] for part in old if part in new}
+                    if reconsidered[identifier]=='supported' and anchored & retained & unanchored[identifier]:
+                        verdicts[identifier] = 'supported'
+                        validity[identifier] = scopes[identifier]
+                        witnesses[identifier] = new
+                        accepted.append(identifier)
+            observed = {**(observed or {}),'subject_scope_retry':{
+                'attempted':list(unanchored),'accepted':accepted,'verdicts':reconsidered,
+                'observation':measurement}}
     return verdicts,validity,witnesses,observed
 
 
@@ -697,7 +765,7 @@ def complete_packets(acquire, packets, ledger, checkpoint, *, reuse_review_prefi
             if not reuse or error.code!='local_text_reply':
                 raise
             result = review(acquire,packet,evidence,claims)
-        primed = full_window and result[-1] is not None
+        primed = full_window and result[-1] is not None and 'subject_scope_retry' not in result[-1]
         return result
 
     for _,group in groupby(packets,itemgetter('role')):
