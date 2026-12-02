@@ -4,12 +4,14 @@ from .abbreviations import EMAIL_LOCAL
 from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=183
+RULE_NUMBER=209
 RULES=f'faithful-{RULE_NUMBER}'
+# A separate development branch used 184 through 205 for different rules.
+RULE_NUMBERS=(*range(1,184),*range(206,RULE_NUMBER+1))
 
 
 def rules_since(start):
-    return tuple(f'faithful-{number}' for number in range(start,RULE_NUMBER+1))
+    return tuple(f'faithful-{number}' for number in RULE_NUMBERS if number>=start)
 
 
 SHARED_SPEECH_RULES=rules_since(52)
@@ -19,7 +21,7 @@ CAST_SOURCE_VOICE_FIT = {
                              (61,62,5),(63,64,6),(65,103,7),(104,104,8),(105,105,9),(106,118,10),
                              (119,119,11),(120,124,12),(125,129,13),(130,130,14),(131,132,15),
                              (133,152,16),(153,RULE_NUMBER,17))
-    for number in range(first,last+1)
+    for number in RULE_NUMBERS if first<=number<=last
 }
 TOKEN_EXACT_REPEATS=rules_since(60)
 PLAIN_EMPHASIS_RULES=rules_since(62)

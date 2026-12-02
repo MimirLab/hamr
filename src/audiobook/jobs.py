@@ -2,10 +2,11 @@ from __future__ import annotations
 import ctypes,errno,html,json,os,re,shutil,signal,subprocess,time,uuid
 from concurrent.futures import ThreadPoolExecutor,wait,FIRST_COMPLETED
 from contextlib import closing,nullcontext
+from copy import deepcopy
 from dataclasses import asdict
 from itertools import groupby
 from pathlib import Path
-from .core import Block,Document,Error,RATE,Store,atomic,digest,dumps,fault,filehash,key,loadjson,syncdir,syncfile,writejson
+from .core import Block,Document,Error,RATE,Store,atomic,digest,dumps,fault,filehash,key,loadjson,regular_file_stamp,syncdir,syncfile,writejson
 from .importers import inspect,cached_inspect,IMPORT_REVISION
 from .planner import plan,RULES
 from .source_bundle import capture, copy_snapshot, original_name
@@ -100,6 +101,8 @@ def create(store,source,voice=None,policy=None,output=None,aliases=None,label=No
 
 
 def finalize_intake(store,job,doc,policy,aliases,context_reviewer,rule_revision=RULES):
+    from .cast_tickets import recovered_speakers
+
     p = plan(doc,policy,aliases,rule_revision=rule_revision,context_reviewer=context_reviewer)
     if p.get('document_title'):
         doc.title = p['document_title']
@@ -108,7 +111,10 @@ def finalize_intake(store,job,doc,policy,aliases,context_reviewer,rule_revision=
     performance.bind(p,job['backend'],job['voice'],voices=job.get('cast_voices'))
     quote_timing.bind(store,job)
     writejson(store.path(job)/'plan.json',p)
-    store.save(job)
+    if tickets := recovered_speakers(job):
+        store.save(job,cast_tickets=tickets)
+    else:
+        store.save(job)
 
 
 def needs_preparation(job):
@@ -334,26 +340,45 @@ def speak(engine,unit,voice,job=None):
     text,options=planned_request(job or {},unit,voice)
     return speak_text(engine,job or {},text,voice,options)
 
-def valid_clip(store,k,*,voice_sha256=None):
+MAX_CACHED_CLIP_RECEIPTS = 16_384
+
+
+def valid_clip(store,k,*,voice_sha256=None,fresh=False):
     p=store.root/'clips'/k
-    if p.is_symlink(): return None
+    if p.is_symlink() or (os.name=='nt' and p.is_junction()): return None
+    receipt_path, pcm = p/'receipt.json', p/'audio.pcm'
+    cache = getattr(store,'clip_receipt_cache',None)
     try:
-        r=loadjson(p/'receipt.json'); pcm=p/'audio.pcm'
+        stamp = regular_file_stamp(receipt_path), regular_file_stamp(pcm)
+        if cache is not None and not fresh:
+            cached = cache.get(k)
+            if cached and cached[0]==stamp:
+                receipt = cached[1]
+                return deepcopy(receipt) if voice_sha256 is None or receipt.get('voice_sha256')==voice_sha256 else None
+        if cache is not None:
+            cache.pop(k,None)
+        r=loadjson(receipt_path)
         if not isinstance(r,dict):return None
         if voice_sha256 is not None and r.get('voice_sha256')!=voice_sha256:return None
         import math
         if type(r.get('samples')) is not int or not 0<r['samples']<=RATE*125 or type(r.get('sample_rate')) is not int or r['sample_rate']!=RATE:return None
         if type(r.get('seconds')) not in (float,int) or not math.isfinite(r['seconds']) or abs(r['seconds']-r['samples']/RATE)>.001:return None
-        if pcm.is_symlink() or pcm.stat().st_size!=r['samples']*2 or filehash(pcm)!=r['sha256'] or r['key']!=k: return None
+        if pcm.stat().st_size!=r['samples']*2 or filehash(pcm)!=r['sha256'] or r['key']!=k: return None
+        if stamp!=(regular_file_stamp(receipt_path),regular_file_stamp(pcm)): return None
+        if cache is not None:
+            # This is only a hint for repeated scans in the same process.
+            if len(cache)>=MAX_CACHED_CLIP_RECEIPTS:
+                cache.pop(next(iter(cache)))
+            cache[k] = stamp,deepcopy(r)
         return r
     except (OSError,ValueError,KeyError): return None
 
 
-def valid_take(store,job,unit,clip):
+def valid_take(store,job,unit,clip,*,fresh=False):
     """Validate a current take against the cast voice required by the render plan."""
     fingerprint = (key(full_cast.voice_identity(full_cast.effective_voice(job,unit)))
                    if 'cast' in unit else None)
-    return valid_clip(store,clip,voice_sha256=fingerprint)
+    return valid_clip(store,clip,voice_sha256=fingerprint,fresh=fresh)
 
 
 def take_receipt_signature(receipts):
@@ -682,6 +707,9 @@ def generate_with_timing(store, job, selected, parallel, engine_session):
                 yield unit,clip,data,receipt,0
 
 
+RENDER_PROGRESS_INTERVAL = 10
+
+
 def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_session=None,
            *, record_run_metrics=None):
     if max_new_takes is not None and (type(max_new_takes) is not int or not 1<=max_new_takes<=4096):
@@ -730,6 +758,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
             parallel=j['backend'].get('settings',{}).get('parallel',1)
             j['progress']={'completed_utterances':reused,'total_utterances':len(j['plan']['utterances']),'unique_takes_rendered_this_run':0,'reused_utterances':reused,'elapsed_seconds':time.monotonic()-started,'eta_seconds':None if todo else 0,'parallel':parallel}
             store.save(j)
+            next_checkpoint = time.monotonic() - started + RENDER_PROGRESS_INTERVAL
             if todo:
                 if not allow_synthesis:
                     retry = command(store.root, 'resume', jid)
@@ -761,7 +790,12 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                         elapsed=time.monotonic()-started
                         completed=sum(uid in j['clips'] for uid in (u['id'] for u in j['plan']['utterances']))
                         j['progress']={'completed_utterances':completed,'total_utterances':len(j['plan']['utterances']),'unique_takes_rendered_this_run':rendered,'reused_utterances':reused,'elapsed_seconds':elapsed,'eta_seconds':elapsed/max(1,completed-reused)*(len(j['plan']['utterances'])-completed),'parallel':parallel}
-                        store.save(j)
+                        # The PCM and receipt are durable after the rename. Resume
+                        # reattaches them from the exact take key even if this UI
+                        # progress checkpoint has not been written yet.
+                        if elapsed >= next_checkpoint:
+                            store.save(j)
+                            next_checkpoint = time.monotonic() - started + RENDER_PROGRESS_INTERVAL
                         print(f'{j["id"]}: verified {completed}/{len(j["plan"]["utterances"])}; ETA {j['progress']['eta_seconds']/60:.1f} min',file=__import__('sys').stderr,flush=True)
             j['metrics']={'wall_seconds_this_run':time.monotonic()-started,'clips_reused':reused,'clips_rendered':rendered,'retries':retries,'accepted_audio_seconds':sum(valid_clip(store,k)['seconds'] for k in j['clips'].values())}
             if max_new_takes is not None and rendered<len(todo):
@@ -870,7 +904,7 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
         for p in stage.iterdir(): p.unlink()
         stage.rmdir()
     stage.mkdir(mode=0o700); writejson(stage/'owner.json',{'job':j['id'],'revision':j['revision']})
-    receipts=[valid_take(store,j,u,j['clips'][u['id']]) for u in j['plan']['utterances']]
+    receipts=[valid_take(store,j,u,j['clips'][u['id']],fresh=True) for u in j['plan']['utterances']]
     if not receipts or any(r is None for r in receipts): raise Error('clips_missing','Verified clips are missing.','Resume to rerender missing takes.')
     from .installation import command
     from .media import tag_publication,verify_container,verify_audio_decode,packet_hash
@@ -917,7 +951,11 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
     if 'full_cast' in j['plan']:
         for row,unit in zip(rows,units,strict=True):
             voice = full_cast.effective_voice(j,unit)
-            row['voice'] = {'name':voice['name'],'fingerprint':key(full_cast.voice_identity(voice))}
+            # The reference may come from a volume that discloses a later identity.
+            # Keep its original display name in the private binding only.
+            name = (unit.get('cast', {}).get('label', 'Series actor')
+                    if voice.get('origin') == 'series_actor' else voice['name'])
+            row['voice'] = {'name':name,'fingerprint':key(full_cast.voice_identity(voice))}
     if shutil.disk_usage(parent).free<max(50*1024*1024,total*2//3+Path(j['snapshot']).stat().st_size):
         raise Error('disk_space','Insufficient space on output filesystem.','Free space at the selected output destination and resume.')
     chapter_metadata=';FFMETADATA1\ntitle='+escape_meta(j['document']['title']+(' — '+j['publication_label'] if j.get('publication_label') else ''))+'\nartist='+escape_meta(j['voice']['name'])+'\n'
@@ -1196,7 +1234,7 @@ def automatic_take_selections(job):
                 or 'seed' not in entry and (automatic_only or entry.get('revision')==job['revision']))}
 
 
-def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None,cast_preview=False,expected_cast_preview=None,_dossier_refresh_from=None):
+def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None,cast_preview=False,expected_cast_preview=None,cast_operation=None,_dossier_refresh_from=None):
     with store.lock():
         from .core import check_revision
         j=store.get(jid)
@@ -1496,6 +1534,13 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             if checked['preview_sha256']!=expected_cast_preview:
                 raise Error('cast_preview_changed','The cast or its speech requests changed after this preview.',
                             'Reload the saved cast and preview your change again.')
+        tickets = []
+        if cast_operation is not None and expected_cast_preview is not None:
+            from .cast_tickets import confirmed_edit
+            tickets.extend(confirmed_edit(cast_before,j,cast_operation))
+        if _dossier_refresh_from is not None or upgrade_rules:
+            from .cast_tickets import recovered_speakers
+            tickets.extend(recovered_speakers(j))
         if _dossier_refresh_from is None:
             j['revision']+=1
         j['status']='queued'; j['error']=None
@@ -1511,7 +1556,15 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         j['clips']={}  # content keys recover all unaffected takes without positional coupling
         j.pop('progress',None)  # A repaired plan must not display the prior run as complete.
         j.pop('failed_take',None)  # Position IDs from the former plan are stale.
-        writejson(store.path(j)/'plan.json',j['plan']); store.save(j); return summary(store,j)
+        writejson(store.path(j)/'plan.json',j['plan'])
+        if tickets:
+            store.save(j,cast_tickets=tickets)
+        else:
+            store.save(j)
+        result = summary(store,j)
+        if tickets:
+            result['cast_tickets'] = list(dict.fromkeys(row['id'] for row in tickets))
+        return result
 
 
 def bind_verified_readings(policy,repairs,source_sha256,current):

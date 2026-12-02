@@ -29,6 +29,41 @@ def test_open_quote_inside_a_nested_single_does_not_close_its_parent():
     assert outer(source) == [source.removesuffix(' Ben said.')]
 
 
+def test_mixed_double_cutoff_needs_a_printed_report_and_preserves_prose():
+    source = ('"Wait—“ the child finally got out. She pointed toward the hill. “They’re coming.”\n\n'
+              'He took a moment to understand.\n\n“You did the right thing,” said Tomas.')
+    scan = quotations(source,mixed_top_level=True)
+    assert not scan.unresolved
+    assert [source[q.start:q.end] for q in scan.quotations] == [
+        '"Wait—“','“They’re coming.”','“You did the right thing,”']
+    assert [q.mixed_delimiters for q in scan.quotations] == [True,False,False]
+
+    genuine = '"I heard—“Wait,” she said twice. Then the door closed," said Tomas.'
+    scan = quotations(genuine,mixed_top_level=True)
+    assert [q.depth for q in scan.quotations] == [0,1]
+    assert genuine[scan.quotations[1].start:scan.quotations[1].end] == '“Wait,”'
+
+
+def test_straight_opener_and_curly_closer_end_at_their_printed_paragraph():
+    source = '"Are there others here?”\n\nShe pointed toward the hill. "Look up there."'
+    scan = quotations(source,mixed_top_level=True)
+    assert not scan.unresolved
+    assert [source[q.start:q.end] for q in scan.quotations] == [
+        '"Are there others here?”','"Look up there."']
+
+
+def test_malformed_cutoffs_preserve_printed_actions_and_the_following_quote():
+    source = ('“I can reach—“\n\nBram visibly flinched.\n\n“—but I will wait,” said Alva.\n\n'
+              '“This is my—" He caught himself. "We need to agree!"')
+    scan = quotations(source,mixed_top_level=True,interrupted_quote_beats=True)
+    assert not scan.unresolved
+    assert [source[q.start:q.end] for q in scan.quotations] == [
+        '“I can reach—“', '“—but I will wait,”', '“This is my—"', '"We need to agree!"']
+    assert [q.mixed_delimiters for q in scan.quotations] == [True, False, True, False]
+    ordinary = '“I heard—“Wait until dusk,” she said. “You know what to do.” Then the door closed,” said Alva.'
+    assert quotations(ordinary,interrupted_quote_beats=True) == quotations(ordinary)
+
+
 def test_continuing_curly_paragraphs_share_one_source_turn():
     source = 'Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.'
     scan = quotations(source)

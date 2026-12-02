@@ -346,6 +346,8 @@ def parser():
     q.add_argument('--asr-profile',choices=asr_profiles,help='Choose offline speech verification (default: auto)')
     q.add_argument('--ocr-profile',choices=('auto','tesseract-fast'),help='Also set up scanned PDF support using this profile')
     sub('profiles','Show pinned candidate catalog and implemented profiles')
+    from .volume_cli import add_commands as add_volume_commands
+    add_volume_commands(sub)
     for name in ['plan','queue','open']:
         q=sub(name,{'plan':'Inspect and plan without model setup','queue':'Persist a headless job','open':'Review and start a document'}[name]); add_source(q)
         if name!='plan': q.add_argument('--voice',help='Saved voice name or cast:CHARACTER'); q.add_argument('--output',type=Path); q.add_argument('--parallel',type=int,choices=range(1,5),default=1,help='Concurrent generation streams; default 1'); q.add_argument('--label',help='Publication label appended to title, for example AI-generated comparison')
@@ -434,6 +436,18 @@ def parser():
     modes.add_argument('--serve',action='store_true',help='Open a local browser review')
     modes.add_argument('--edit',type=Path,help='Preview a revision-bound JSON edit')
     z.add_argument('--apply',action='store_true',help='Apply the previously previewed JSON edit')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('tickets',help='List confirmed speaker attribution defects')
+    view=z.add_mutually_exclusive_group()
+    view.add_argument('--job',help='List tickets first found in this job')
+    view.add_argument('--scan',metavar='JOB',help='Record verified corrections from an existing cast analysis')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('report',help='File a speaker attribution defect without editing the cast')
+    z.add_argument('job')
+    z.add_argument('occurrence',help='Exact occurrence ID from cast review')
+    z.add_argument('--expect-revision',type=int,required=True)
+    z.add_argument('--expected',required=True,help='Correct speaker label or exact role ID')
+    z.add_argument('--reason',required=True,help='Source evidence that establishes the correction')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     sub('completion','Print shell completion').add_argument('shell',choices=('bash','zsh','fish'))
     from .operator_cli import add_commands
@@ -678,6 +692,9 @@ def dispatch(argv=None):
         elif a.command=='source':
             from .intake import extract_location
             emit(extract_location(a.book,a.location,a.output),jm)
+        elif a.command=='series':
+            from .volume_cli import execute
+            emit(execute(s,a),True)
         elif a.command=='plan':
             from .cast_analysis import mode, prepare
             from .intake import inspect_source
@@ -763,6 +780,13 @@ def dispatch(argv=None):
             if result['status']=='needs_review':return 3
         elif a.command=='status':
             result=summary(s,s.get(a.job)) if a.job else {'schema_version':1,'jobs':[summary(s,j) for j in s.jobs()]}; emit(result,jm)
+        elif a.command=='cast' and a.cast_command in ('tickets','report'):
+            from . import cast_tickets
+
+            if a.cast_command=='tickets':
+                emit(cast_tickets.scan(s,a.scan) if a.scan else cast_tickets.inspect(s,a.job),True)
+            else:
+                emit(cast_tickets.report(s,a.job,a.expect_revision,a.occurrence,a.expected,a.reason),True)
         elif a.command=='cast':
             j=s.get(a.job)
             if 'full_cast' not in j['plan']:

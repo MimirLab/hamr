@@ -18,6 +18,42 @@ def job(tmp_path):
 def test_snapshot_path_replacement(job):
     s,j,source=job; source.write_text('Replaced source at same path'); assert Path(j['snapshot']).read_text().startswith('# First')
 
+def test_repeated_clip_checks_reuse_only_the_same_verified_files(job, monkeypatch):
+    import audiobook.jobs as module
+    from audiobook.core import filehash, loadjson
+
+    store, saved, _ = job
+    clip = clip_key(saved['plan']['utterances'][0],saved)
+    directory = store.root/'clips'/clip
+    receipt_path, pcm = directory/'receipt.json', directory/'audio.pcm'
+    receipt = {**loadjson(receipt_path),'voice_sha256':'voice-a','metadata':{'checked':True}}
+    writejson(receipt_path,receipt)
+    hashed = []
+
+    def record_hash(path):
+        hashed.append(path)
+        return filehash(path)
+
+    monkeypatch.setattr(module,'filehash',record_hash)
+    first = valid_clip(store,clip,voice_sha256='voice-a')
+    assert first==receipt
+    first['metadata']['checked'] = False
+    assert valid_clip(store,clip,voice_sha256='voice-a')==receipt
+    assert valid_clip(store,clip,voice_sha256='voice-b') is None
+    assert hashed==[pcm]
+    assert valid_clip(store,clip,fresh=True)==receipt
+    assert hashed==[pcm,pcm]
+
+    writejson(receipt_path,{**receipt,'voice_sha256':'voice-b'})
+    assert valid_clip(store,clip,voice_sha256='voice-a') is None
+    assert valid_clip(store,clip,voice_sha256='voice-b')['voice_sha256']=='voice-b'
+    stamp = pcm.stat()
+    with pcm.open('r+b') as audio:
+        audio.write(b'\xff\xff')
+    os.utime(pcm,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
+    assert valid_clip(store,clip,voice_sha256='voice-b') is None
+
+
 def test_equivalent_state_path_reuses_existing_job_and_pinned_asset_root(job):
     original, saved, _ = job
     reopened = Store(original.root/'runtime'/'..')
@@ -479,10 +515,21 @@ def test_parallel_checkpoint_deduplicates_identical_missing_takes(job,monkeypatc
             data=(np.sin(np.arange(RATE*3)*2*np.pi*200/RATE)*10000).astype('<i2').tobytes()
             return validate_pcm(data)
     monkeypatch.setattr(module,'Engine',Fake)
+    monkeypatch.setattr(module,'RENDER_PROGRESS_INTERVAL',60)
+    saves = []
+    save = s.save
+
+    def record_save(state, **options):
+        saves.append((state['status'], len(state['clips'])))
+        save(state, **options)
+
+    monkeypatch.setattr(s,'save',record_save)
     result=render(s,j['id']);saved=s.get(j['id'])
     assert result['status']=='ready' and len(calls)==2 and active[1]==2
     assert saved['clips']['u00001']==saved['clips']['u00003']
     assert saved['progress']['completed_utterances']==3
+    assert all(count==0 for status,count in saves if status=='rendering')
+    assert ('ready',3) in saves
     companion=json.loads((Path(result['output'])/'companion.json').read_text())
     assert [u['id'] for u in companion['segments']]==['u00001','u00002','u00003']
 

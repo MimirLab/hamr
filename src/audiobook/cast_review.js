@@ -2,6 +2,8 @@
 
 const element = id => document.getElementById(id);
 const editor = element('editor');
+const characterOnly = window.location.hash === '#characters';
+if (characterOnly) document.body.classList.add('character-review');
 let data, selected, draft;
 let visible = 24;
 let seriesBooks = [];
@@ -57,10 +59,99 @@ function listen(container, passage) {
   });
 }
 
+const feedbackAreas = [
+  {id: 'biography', label: 'Biography'},
+  {id: 'direction', label: 'Casting instructions'},
+  {id: 'voice', label: 'Cast voice'}
+];
+
+function noteForm(container, fields, text, buttonText, path, payload, saved) {
+  const revision = data.revision;
+  const form = add(container, 'form');
+  const select = add(add(form, 'label', fields.label), 'select');
+  options(select, fields.options, fields.value);
+  select.required = true;
+  const comment = add(add(form, 'label', text), 'textarea');
+  comment.required = true;
+  comment.rows = 3;
+  comment.maxLength = 1800;
+  const submit = add(form, 'button', buttonText);
+  submit.type = 'submit';
+  const result = add(form, 'p', '', 'small');
+  result.setAttribute('role', 'status');
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    try {
+      const entry = await request(path, {revision, ...payload(select.value, comment.value)});
+      comment.value = '';
+      result.textContent = saved(entry);
+    } catch (error) {
+      result.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
+function reviewActor(card, role, example) {
+  const review = add(card, 'details');
+  add(review, 'summary', 'Review character and voice');
+  add(review, 'h4', 'Biography');
+  const biography = role.biography;
+  const paragraphs = biography?.sections?.map(row => row.text) || [];
+  const remaining = new Set(biography?.unsummarized_claims || []);
+  for (const claim of biography?.claims || []) {
+    if (remaining.has(claim.id)) paragraphs.push(claim.statement);
+  }
+  for (const text of paragraphs) add(review, 'p', text);
+  if (!paragraphs.length) add(review, 'p', 'No biography is available for this role.', 'small');
+  add(review, 'h4', 'Casting instructions');
+  const recorded = role.reference_request?.instruction;
+  const direction = role.actor_proposal?.reference_direction;
+  const entries = [
+    ['Recorded voice request', recorded], ['Proposed direction', direction === recorded ? null : direction],
+    ['Saved brief', role.brief], ['Suggested brief', role.brief ? null : role.suggested_brief]
+  ];
+  for (const [label, instruction] of entries) {
+    if (!instruction) continue;
+    add(review, 'p', label, 'small');
+    add(review, 'p', instruction);
+  }
+  for (const source of role.voice_descriptions || []) add(review, 'p', source.source.text, 'small');
+  if (role.saved_voice) {
+    add(review, 'h4', 'Voice reference · ' + role.saved_voice.name);
+    listen(review, role.saved_voice);
+  }
+  if (example) {
+    add(review, 'h4', 'Rendered line · ' + example.chapter);
+    add(review, 'blockquote', example.text);
+    listen(review, example);
+  }
+  const comments = add(review, 'div');
+  const show = entry => {
+    const label = feedbackAreas.find(area => area.id === entry.area).label;
+    add(comments, 'p', label + ' · Revision ' + entry.revision, 'small');
+    add(comments, 'p', entry.comment);
+  };
+  for (const entry of role.feedback) show(entry);
+  noteForm(review, {label: 'Review area', options: feedbackAreas, value: 'voice'}, 'Comment', 'Save comment',
+    'comment', (area, comment) => ({role: role.id, area, comment}), entry => {
+      if (!role.feedback.some(row => row.id === entry.id)) {
+        role.feedback.push(entry);
+        show(entry);
+      }
+      return 'Comment saved for this cast revision.';
+    });
+}
+
 function castList() {
   const panel = element('roles');
+  const search = element('cast-filter').value.trim().toLowerCase();
+  const passages = new Map(data.passages.map(row => [row.id, row]));
   panel.replaceChildren();
   for (const role of data.roles) {
+    if (search && !roleLabel(role).toLowerCase().includes(search)) continue;
     const card = add(panel, 'article', undefined, 'card');
     add(card, 'h3', roleLabel(role));
     add(card, 'p', String(role.spoken_words || 0) + ' planned words', 'small');
@@ -72,13 +163,8 @@ function castList() {
       add(card, 'p', role.voice, 'small');
       if (role.actor_binding?.reason) add(card, 'p', role.actor_binding.reason, 'small');
     }
-    if (role.suggested_brief || role.brief) {
-      const details = add(card, 'details');
-      add(details, 'summary', 'Voice brief');
-      add(details, 'p', role.brief || role.suggested_brief);
-      for (const source of role.voice_descriptions || []) add(details, 'p', source.source.text, 'small');
-    }
-    if (role.id !== 'narrator') {
+    reviewActor(card, role, passages.get(role.saved_example));
+    if (!characterOnly && role.id !== 'narrator') {
       const edit = add(card, 'button', 'Edit role');
       edit.addEventListener('click', () => startEdit({role}));
       const merge = add(card, 'button', 'Merge role');
@@ -94,12 +180,12 @@ function render() {
   const search = element('filter').value.trim().toLowerCase();
   const chapter = element('chapters').value;
   const speaker = element('speakers').value;
+  const content = element('lines');
+  content.replaceChildren();
   const rows = data.occurrences.filter(row =>
     (!chapter || row.parts.some(part => part.chapter === chapter)) &&
     (!speaker || (row.speaker || 'undecided') === speaker) &&
     (!search || row.parts.some(part => part.text.toLowerCase().includes(search))));
-  const content = element('lines');
-  content.replaceChildren();
   element('matches').textContent = rows.length + (rows.length === 1 ? ' line' : ' lines');
   element('more').hidden = rows.length <= visible;
   const passages = new Map(data.passages.map((row, index) => [row.id, index]));
@@ -143,12 +229,13 @@ async function refresh() {
   data = await request('data');
   element('title').textContent = data.title;
   element('revision').textContent = 'Revision ' + data.revision;
+  castList();
+  if (characterOnly) return;
   const chapters = [...new Set(data.occurrences.flatMap(row => row.parts.map(part => part.chapter)))];
   options(element('chapters'), [{id: '', label: 'All chapters'}, ...chapters.map(name => ({id: name, label: name}))],
     element('chapters').value);
   options(element('speakers'), [{id: '', label: 'All speakers'}, {id: 'undecided', label: 'Undecided'},
     ...data.roles.map(role => ({id: role.id, label: role.label}))], element('speakers').value);
-  castList();
   render();
 }
 
@@ -276,6 +363,10 @@ element('apply').addEventListener('click', async () => {
     editor.close();
     await refresh();
     element('notice').textContent = 'Saved revision ' + result.revision + '.';
+    if (result.cast_tickets?.length) {
+      const count = result.cast_tickets.length;
+      element('notice').textContent += ' Recorded ' + count + (count === 1 ? ' speaker ticket.' : ' speaker tickets.');
+    }
     if (result.cast_dossier_refresh) {
       element('notice').textContent += ' Resume to refresh character evidence and finish the book.';
     }
@@ -289,6 +380,7 @@ element('edit').addEventListener('input', changesToFields);
 element('series-book').addEventListener('change', seriesRoles);
 element('close').addEventListener('click', () => editor.close());
 element('more').addEventListener('click', () => { visible += 24; render(); });
+element('cast-filter').addEventListener('input', castList);
 for (const id of ['filter', 'chapters', 'speakers']) {
   element(id).addEventListener('input', () => { visible = 24; render(); });
 }

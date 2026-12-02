@@ -38,7 +38,8 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-169':98, 'faithful-170':98, 'faithful-171':99, 'faithful-172':100,
                   'faithful-173':101, 'faithful-174':102, 'faithful-175':103, 'faithful-176':104,
                   'faithful-177':105, 'faithful-178':106, 'faithful-179':107, 'faithful-180':108,
-                  'faithful-181':109, 'faithful-182':110, 'faithful-183':111}
+                  'faithful-181':109, 'faithful-182':110, 'faithful-183':111, 'faithful-206':112,
+                  'faithful-207':113, 'faithful-208':114, 'faithful-209':115}
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',
@@ -77,6 +78,10 @@ NAME_WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*\.?")
 FAMILY_TITLE = re.compile(r"\b(?P<title>Mr|Mrs|Ms|Miss)\.?[ \t]+"
                           r"(?P<name>[^\W\d_]+(?:[-'’][^\W\d_]+)*)\b")
 SELF_NAME = re.compile(r'(?<!\w)[Mm]y name (?:is|was)\s+(?P<name>[^.!?;:\n]+?)(?=[.!?;,:\n]|$)')
+SELF_NAME_REASSURANCE = re.compile(
+    r'[ \t]*(?P<report>(?P<actor>he|she|they)[ \t]+'
+    r'(?P<verb>(?:re)?assur(?:ed|es))[ \t]+(?:her|him|them|me|us)\.)[ \t]*',re.I
+)
 PERSON_TOKEN = r"[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*"
 # Keep the honorific and surname together in an explicit report, even when
 # a lowercase particle separates them.
@@ -306,7 +311,7 @@ def name_answer(text, quotes, own, index):
     return label,start,start+len(answer),question['start'],question['end']
 
 
-def self_introductions(text, quotes, locations, reports):
+def self_introductions(text, quotes, locations, reports, *, reassurance=False):
     """Bind a printed name to one directly reported voice in the same paragraph."""
     from .dialogue_analysis import quotations
 
@@ -333,16 +338,29 @@ def self_introductions(text, quotes, locations, reports):
             previous = quotes[index-1]
             anchor = previous['fragment']
             if (len(anchor['parts'])==1 and anchor['parts'][0]['block']==source['block']
-                    and not SELF_NAME.search(text,previous['start']+1,previous['end']-1)
-                    and (candidate := reports.get(anchor['id']))
-                    and previous['end']<=candidate['reporting_start']<candidate['reporting_end']<=row['start']):
-                gap = text[candidate['reporting_end']:row['start']].strip()
-                if not gap or VOICE_ASIDE.fullmatch(gap):
+                    and not SELF_NAME.search(text,previous['start']+1,previous['end']-1)):
+                candidate = reports.get(anchor['id'])
+                if (reassurance and candidate is None and not before and not anchor.get('spoken_form')
+                        and not anchor.get('narrative_use')
+                        and (tag := SELF_NAME_REASSURANCE.fullmatch(text,previous['end'],row['start']))):
+                    printed = source_at(locations,offsets,*tag.span('report'))
+                    actor = source_at(locations,offsets,*tag.span('actor'))
+                    if printed and actor and printed['block']==actor['block']==source['block']:
+                        candidate = {**actor,'scene':anchor['scene'],'actor':tag['actor'],
+                                     'mention_start':actor['start'],'mention_end':actor['end'],
+                                     'verb':tag['verb'].casefold(),'reporting_parts':[printed],
+                                     'reporting_start':tag.start('report'),'reporting_end':tag.end('report'),
+                                     'self_name_reassurance':True}
+                if (candidate and previous['end']<=candidate['reporting_start']
+                        <candidate['reporting_end']<=row['start']
+                        and (not (gap:=text[candidate['reporting_end']:row['start']].strip())
+                             or VOICE_ASIDE.fullmatch(gap))):
                     earlier = anchor['id']
                     report = candidate
-        if not report or report['block']!=source['block'] or not nominal_reference(report['actor']):
+        if not report or report['block']!=source['block']:
             continue
-        if report['actor'].casefold() in {'he','she','they','i','we','you','it'}:
+        if not report.get('self_name_reassurance') and (
+                not nominal_reference(report['actor']) or report['actor'].casefold() in {'he','she','they','i','we','you','it'}):
             continue
         evidence = {'kind':'spoken_self_name','source':source}
         linked[turn] = label,report,evidence

@@ -14,4 +14,6 @@ For questions about available features, start with [the front-page feature guide
 
 For release work, use the checked source tree. Keep private books, job state, research, source audio candidates and user reports out of the public repository and archives.
 
+Track confirmed wrong speakers in the local development queue. Applied cast corrections and source-verified recoveries create tickets. For attribution defects found during qualification, use `hamr cast report` with the exact occurrence and source witness. Verify the underlying engine fix against the original occurrence and a regression case.
+
 Put listening tests that need user input in the workspace's shared local inbox. Use `tools/performance_review.py inbox DIRECTORY add PACK` and send the common inbox URL. Read saved picks before requesting another audition. Complete each entry after acting on its pick and recording the result. Keep the original audio, picks, and qualification evidence local.

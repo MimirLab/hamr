@@ -4886,3 +4886,82 @@ def test_verified_named_species_is_recoverable_from_the_fresh_dossier():
               if claim['id'] in bram['body']['sources']]
     assert proof['source_observation']=={'body':'orc'}
     assert proof['witnesses'][0]['text']=='Bram was a tall orc'
+
+
+@pytest.mark.parametrize(('paragraphs','expected'), [
+    (['"You are safe," he assured her. "My name is Rowan."'], True),
+    (['"I will help," she reassured him. "My name is Rowan."'], True),
+    (['"You are safe," he assured her.', '"My name is Rowan."'], False),
+    (['"You are safe," he assured her. She stepped forward. "My name is Rowan."'], False),
+    (['"You are safe," he assured her. "Yes. My name is Rowan."'], False),
+])
+def test_an_immediate_self_introduction_can_name_the_reassuring_speaker(paragraphs, expected):
+    document = Document('A meeting','text','edition',[
+        Block(str(index), text, {}) for index,text in enumerate(paragraphs)
+    ])
+    prior = plan(document,{'full_cast':True},rule_revision='faithful-206')
+    current = plan(document,{'full_cast':True})
+    quotes = current['full_cast']['quotation_fragments']
+    assert [quote['parts'] for quote in quotes] == [
+        quote['parts'] for quote in prior['full_cast']['quotation_fragments']]
+    assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(paragraphs)
+    if expected:
+        from audiobook.cast_analysis import targets
+        from audiobook.dialogue_identity import for_rules
+        from audiobook.full_cast import Analysis
+        from audiobook.planner import RULES
+
+        speaker = next(role['id'] for role in current['full_cast']['roles'] if role['label']=='Rowan')
+        assert all(quote['speaker']==speaker and quote['basis']=='self_introduction' for quote in quotes)
+        assert quotes[0]['identity_evidence']==quotes[1]['identity_evidence']
+        reporting, = [unit for unit in current['utterances'] if 'assured' in unit['text']]
+        assert reporting['cast']['speaker']=='narrator'
+        analysis = Analysis(document,{},shared_speech=True,identity_revision=for_rules(RULES))
+        assert {quote['id'] for quote in quotes}.isdisjoint(row['id'] for row in targets(analysis))
+    else:
+        assert all(quote.get('basis')!='self_introduction' for quote in quotes)
+
+
+@pytest.mark.parametrize(('acknowledgement','expected'), [
+    ('All right, Mira,','Mira'),
+    ('All right, Leda,', None),
+])
+def test_confirmed_one_word_name_answer_has_its_own_speaker(acknowledgement, expected):
+    lines = [
+        '“What’s your name?”',
+        '“Mira,” she said.',
+        'He considered the answer.',
+        f'“{acknowledgement}” he replied.',
+        '“We should leave,” said Mira.',
+    ]
+    document = Document('A meeting','text','name-answer',[
+        Block(str(index), text, {}) for index,text in enumerate(lines)
+    ])
+    cast = plan(document,{'full_cast':True})['full_cast']
+    names = {role['id']:role['label'] for role in cast['roles']}
+    answer, = [row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='1']
+    assert names.get(answer['speaker'])==expected
+    if expected:
+        assert answer['basis']=='verified_cast_report'
+        assert {part['block'] for part in answer['attribution_witness']['parts']}=={'0','1','3'}
+
+
+@pytest.mark.parametrize(('question','expected'), [
+    ('Did Lena send you?','Rowan'),
+    ('Did Mira send you?',None),
+])
+def test_named_reaction_can_own_an_answer_to_the_immediately_preceding_question(question, expected):
+    lines = [
+        f'“{question}”',
+        'Lena? Rowan frowned; he had never heard that name. “No. I came alone.”',
+        '“Keep going,” said Rowan.',
+    ]
+    document = Document('A meeting','text','named-reaction-answer',[
+        Block(str(index), text, {}) for index,text in enumerate(lines)
+    ])
+    cast = plan(document,{'full_cast':True})['full_cast']
+    names = {role['id']:role['label'] for role in cast['roles']}
+    answer, = [row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='1']
+    assert names.get(answer['speaker'])==expected
+    if expected:
+        assert answer['basis']=='verified_cast_report'

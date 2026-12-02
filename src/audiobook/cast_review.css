@@ -23,6 +23,9 @@ h2 { margin: .5rem 0; font-size: 1.25rem; }
 h3 { margin: 0; font-size: 1rem; }
 p { margin: .45rem 0; }
 .layout { display: grid; grid-template-columns: minmax(13rem, 1fr) minmax(0, 3fr); gap: 1.4rem; }
+.character-review main.shell { max-width: 52rem; }
+.character-review .layout { display: block; }
+.character-review .layout > section { display: none; }
 .small, #revision { color: var(--muted); font-size: .9rem; }
 .card, #editor { border: 1px solid var(--line); background: var(--panel); border-radius: .55rem; }
 .card { padding: .85rem 1rem; margin: .6rem 0; }

@@ -225,6 +225,46 @@ def test_speech_diagnostic_advice_uses_current_cpu_ram(tmp_path,monkeypatch,avai
     assert not (tmp_path/asr_fluid.RECORD).exists()
 
 
+def test_fluid_rechecks_changed_model_bytes_before_reusing_an_observer(tmp_path,monkeypatch):
+    import os
+    from audiobook import asr_fluid
+    from audiobook.core import Error, digest, filehash, writejson
+
+    model = tmp_path/'model'
+    model.mkdir()
+    weights = model/'weights'
+    weights.write_bytes(b'good')
+    manifest = tmp_path/'assets.json'
+    writejson(manifest,{'files':[{'path':weights.name,'bytes':4,'sha256':digest(b'good')}]})
+    monkeypatch.setattr(asr_fluid,'ASSETS',manifest)
+    monkeypatch.setattr(asr_fluid,'observer_identity',lambda:('ffmpeg','fixture'))
+    hashed = []
+
+    def count_hash(path):
+        hashed.append(path)
+        return filehash(path)
+
+    monkeypatch.setattr(asr_fluid,'filehash',count_hash)
+    recipe = asr_fluid.Recipe('python',str(model))
+    expected = recipe.identity()
+    assert recipe.identity()==expected
+    assert hashed==[weights]
+
+    previous = weights.stat()
+    weights.write_bytes(b'evil')
+    os.utime(weights,ns=(previous.st_atime_ns,previous.st_mtime_ns))
+    with pytest.raises(Error) as failure:
+        recipe.identity()
+    assert failure.value.code=='asr_diagnostic_integrity'
+    assert hashed==[weights,weights]
+
+    replacement = model/'new-weights'
+    replacement.write_bytes(b'good')
+    replacement.replace(weights)
+    assert recipe.identity()==expected
+    assert hashed==[weights,weights,weights]
+
+
 @pytest.mark.parametrize(('available','system','requested','active','recommended'),[
     (2,'Linux','auto','whisper','whisper'),
     (8,'Linux','auto','fluid-int8','fluid-int8'),

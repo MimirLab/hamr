@@ -3,6 +3,7 @@
 from collections import defaultdict
 from contextlib import ExitStack
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import wave
 
@@ -17,6 +18,7 @@ from .speech_compare import comparison_tokens
 # deliberately above the highest unflagged comparable reference in the replay.
 SPARSE_TRIGGER_HZ = 190
 SPARSE_MIN_DROP = 2**(2/12)
+PRINTED_NAME_PAIR = re.compile(r'\b[A-Z][a-z]{2,}[ \t]+[A-Z][a-z]{2,}\b')
 
 
 def pitch(pcm):
@@ -159,8 +161,31 @@ def observe_dialogue(store, python, model, second_model, probes, expected):
                 row = rows[slot]
                 row['heard'].append(qa_cache.audible_text(observed,row['take']['seconds']))
             batch = {slot:clip for slot,clip in batch.items()
-                     if comparison_tokens(rows[slot]['heard'][-1])!=expected[slot[:2]]}
+                     if comparison_tokens(rows[slot]['heard'][-1]) != comparison_tokens(expected[slot[:2]])}
     return rows
+
+
+def complete_dialogue(expected, observed):
+    """Accept exact words with one joined printed name anchored on both sides."""
+    intended, heard = comparison_tokens(expected), comparison_tokens(observed)
+    if intended == heard:
+        return True
+    if len(intended) != len(heard) + 1:
+        return False
+    pairs = {tuple(match[0].lower().split()) for match in PRINTED_NAME_PAIR.finditer(expected)}
+    for index in range(1, len(intended) - 2):
+        names = intended[index:index+2]
+        if (tuple(names) in pairs and heard[index] == ''.join(names)
+                and intended[:index] == heard[:index] and intended[index+2:] == heard[index+1:]):
+            return True
+    return False
+
+
+def verified_dialogue(expected, observations):
+    words = comparison_tokens(expected)
+    if any(comparison_tokens(heard) == words for heard in observations):
+        return True
+    return len(observations) == 2 and all(complete_dialogue(expected, heard) for heard in observations)
 
 
 def qualify(store, job, records, eligible, cache, recipes, engine_factory, backend_groups, synthesize,
@@ -213,7 +238,7 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
                             expected,reference_sha256=voice['reference_sha256'],minimum=.2)
     guard()
     observe = reference_observations(store,python,model,second_model,{role:item[:2] for role,item in taken.items()})
-    expected = {(role,unit['id']):comparison_tokens(unit['text'])
+    expected = {(role,unit['id']):unit['text']
                 for role,entry in flagged.items() for unit in entry['units']}
     rows = observe_dialogue(store,python,model,second_model,probes,expected)
     guard()
@@ -225,7 +250,7 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
         for unit in entry['units']:
             checks = {name:rows.get((role,unit['id'],name)) for name in ('baseline','retry')}
             retry, base = checks['retry'],checks['baseline']
-            complete = bool(retry and expected[role,unit['id']] in map(comparison_tokens,retry['heard']))
+            complete = bool(retry and verified_dialogue(expected[role,unit['id']], retry['heard']))
             comparable = bool(base and retry and base['pitch_hz'] and retry['pitch_hz'])
             ratio = SPARSE_MIN_DROP if entry['basis']=='low_adult_reference' else 1
             lower = bool(comparable and retry['pitch_hz']<base['pitch_hz']/ratio)

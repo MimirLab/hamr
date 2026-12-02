@@ -1,5 +1,5 @@
 from __future__ import annotations
-import contextlib,hashlib,json,os,sqlite3,subprocess,tempfile,time
+import contextlib,hashlib,json,os,sqlite3,stat,subprocess,tempfile,time
 from dataclasses import dataclass,asdict,field
 from pathlib import Path
 from typing import Any
@@ -15,6 +15,11 @@ def digest(data:bytes)->str: return hashlib.sha256(data).hexdigest()
 def key(obj:Any)->str: return digest(json.dumps(obj,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode())
 def filehash(p:Path)->str:
     with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+def regular_file_stamp(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError('Expected a regular file.')
+    return info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns
 def dumps(x): return json.dumps(x,ensure_ascii=False,indent=2)+'\n'
 def syncdir(p:Path):
     if os.name != 'nt':
@@ -113,6 +118,7 @@ class Store:
             raise Error('unsafe_path','App state root cannot be a symlink or junction.')
         requested.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.root = requested.resolve()
+        self.clip_receipt_cache = {}
         if not (self.root/'.audiobook-owned').exists():
             if any(self.root.iterdir()): raise Error('unowned_directory','State directory is not empty and has no ownership marker.')
             atomic(self.root/'.audiobook-owned',b'audiobook v1\n')
@@ -127,12 +133,16 @@ class Store:
         with self.db:
             self.db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,status TEXT NOT NULL,payload TEXT NOT NULL,updated REAL NOT NULL)')
             self.db.execute('CREATE TABLE IF NOT EXISTS events (job TEXT,kind TEXT,at REAL)')
+            self.db.execute('CREATE TABLE IF NOT EXISTS cast_tickets (id TEXT PRIMARY KEY, job TEXT NOT NULL, payload TEXT NOT NULL)')
             self.db.execute(f'PRAGMA user_version={SCHEMA}')
-    def save(self,j):
+    def save(self,j,*,cast_tickets=()):
         j['updated']=time.time()
         with self.db:
             self.db.execute('INSERT INTO jobs VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,payload=excluded.payload,updated=excluded.updated',(j['id'],j['status'],dumps(j),j['updated']))
             self.db.execute('INSERT INTO events VALUES (?,?,?)',(j['id'],j['status'],j['updated']))
+            if cast_tickets:
+                from .cast_tickets import save
+                save(self.db,cast_tickets)
     def save_if_current(self,j,expected_updated):
         stamp=time.time(); payload={**j,'updated':stamp}
         with self.db:

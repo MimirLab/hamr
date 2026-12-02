@@ -305,15 +305,17 @@ def test_resume_rebuilds_a_cached_actor_take_with_the_wrong_request(tmp_path,mon
     assert recovered['cast_voices'][roles['Mira']]['origin']=='book_actor'
 
 
-@pytest.mark.parametrize('complete',[True,False])
+@pytest.mark.parametrize('recognition',['exact','joined_name','omission','other_name'])
 @pytest.mark.parametrize('peer_count',[0,8])
-def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypatch,capsys,complete,peer_count):
+def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypatch,capsys,recognition,peer_count):
     from audiobook import cast_register
     from audiobook.core import RATE, digest
 
     names = 'Alice Beth Claire Diane Emma Fiona Grace Helen Isla'.split()[:peer_count+1]
+    line = '“Oh, Rowan Blake, the lamp is still burning.”'
+    complete = recognition in ('exact','joined_name')
     source = tmp_path/'scene.txt'
-    source.write_text('\n\n'.join(f'{name} said, “The lamp is still burning.”' for name in names),encoding='utf-8')
+    source.write_text('\n\n'.join(f'{name} said, {line}' for name in names),encoding='utf-8')
     store = Store(tmp_path/'state')
     jid = jobs.create(store,source,'cast:nigel-thornberry',{'full_cast':{}})['job']
     job = store.get(jid)
@@ -341,7 +343,11 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypa
         def speech(self,text,voice=None,instruction=None,seed=42,*,cfg_scale=1):
             if voice:
                 hz, prior = pitches[voice['reference_sha256']]
-                words = 'The lamp is.' if prior==43 and not complete else text
+                words = text
+                if prior==43:
+                    words = {'joined_name':text.replace('Rowan Blake','Rowanblake'),
+                             'omission':text.replace('still',''),
+                             'other_name':text.replace('Rowan Blake','Rowanblack')}.get(recognition,text)
             else:
                 hz = (193 if seed==42 else 113) if instruction=='Alice' else 102+3*names.index(instruction)
                 words = text
@@ -387,7 +393,7 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypa
     assert alice['take']['seed']==(43 if complete else 42)
     assert alice['register_comparison']['status']==('retry_selected' if complete else 'original_retained')
     proof, = alice['register_comparison']['actual_lines']
-    assert proof['text']=='“The lamp is still burning.”'
+    assert proof['text']==line
     assert proof['lower_register'] and proof['complete_retry_reading']==complete
     assert alice['register_comparison']['basis']==('comparable_cast' if peer_count else 'low_adult_reference')
     assert all('register_comparison' not in actors[role] for name,role in roles.items() if name!='Alice')

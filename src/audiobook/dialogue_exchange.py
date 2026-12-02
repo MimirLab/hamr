@@ -6,8 +6,8 @@ import re
 
 from .core import digest
 from .dialogue_callbacks import attested_continuation, spoken
-from .dialogue_context import NEUTER_ACTOR, compatible, named_roles, protected_ownership
-from .dialogue_identity import normalize_name, person_name
+from .dialogue_context import NEUTER_ACTOR, addressed_owners, compatible, named_roles, protected_ownership
+from .dialogue_identity import PERSON_TOKEN, name_answer, normalize_name, person_name
 from .dialogue_visits import ENTRY, OBJECT, narrative, weak_owner
 from .pdf_layout import adjacent_native_lines
 
@@ -17,6 +17,15 @@ SECOND_PERSON = re.compile(r"\byou(?:r|rself|rs)?\b", re.I)
 ECHO = re.compile(r"\s*([^\W\d_]{4,})\?\s*")
 TURN_BREAK = re.compile(r"\s*(?:--|[—–])?\s*")
 REFLECTION = re.compile(r"\s*(?:had\s+)?(?:meant|wanted|intended)\s+to\s+(?:say|ask)\b",re.I)
+ACKNOWLEDGED_NAME = re.compile(
+    rf"(?i:all right|alright|okay|right|well|yes|thank you),[ \t]+"
+    rf"(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})[,.!]?")
+NAMED_REACTION_ANSWER = re.compile(
+    rf"[ \t]*(?:(?P<echo>{PERSON_TOKEN})\?[ \t]+)?"
+    rf"(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) "
+    r"(?:frowned|blinked|flinched|hesitated|paused)"
+    r"(?:;[ \t]+(?:he|she) [^.?!:\r\n“”\"]{1,110})?\.[ \t]*")
+AFFIRMATIVE_ANSWER = re.compile(r"(?:yes|no)[.!?,]", re.I)
 NEW_PARTICIPANT = re.compile(
     r"\b(?:another\s+(?!to\b)[a-z-]+|someone|somebody|stranger|arrived|entered|came in|joined)\b",re.I)
 SEES_VISITOR = re.compile(r'\bI\s+(?:looked\s+(?:down|up|back|around)\s+and\s+)?'
@@ -57,6 +66,70 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
             return []
         evidence.append({**part,'visible_sha256':digest(text[a:b].encode())})
     return evidence
+
+
+def answers_with_witnesses(text, quotes, locations, reports, roles, block_order):
+    """Resolve a source-owned response using a named action or a confirmed name answer."""
+    offsets = [start for _,start,_ in locations]
+    own = [reports.get(quote['fragment']['id']) for quote in quotes]
+    for i in range(1,len(quotes)):
+        question,reply = quotes[i-1:i+1]
+        fragment = reply['fragment']
+        if (fragment['speaker'] is not None or len(fragment['parts'])!=1 or fragment.get('continued')
+                or fragment.get('narrative_use') or fragment.get('spoken_form')):
+            continue
+        names = named_roles(roles,fragment['scene'])
+        caller = question['fragment']['speaker']
+        if identity:=name_answer(text,quotes,own,i):
+            if i+1 == len(quotes):
+                continue
+            report, witness = own[i:i+2]
+            next_quote = quotes[i+1]
+            name, *_ = identity
+            owners = addressed_owners(name,names)
+            acknowledgement = ACKNOWLEDGED_NAME.fullmatch(spoken(text,next_quote))
+            if (len(owners)!=1 or not acknowledgement or not report or not witness
+                    or addressed_owners(acknowledgement['name'],names)!=owners
+                    or {report['actor'].casefold(),witness['actor'].casefold()}!={'he','she'}
+                    or report['verb'] not in ('said','answered','replied')
+                    or reply['end']>report['reporting_start']
+                    or text[reply['end']:report['reporting_start']].strip(' ,\t')
+                    or not next_quote['end']<=witness['reporting_start']
+                    or next_quote['start']-report['reporting_end']>360
+                    or NEW_PARTICIPANT.search(text,report['reporting_end'],next_quote['start'])):
+                continue
+            owner, = owners
+            acknowledged_by = next_quote['fragment']['speaker']
+            if (owner in (caller,acknowledged_by) or caller and acknowledged_by and caller!=acknowledged_by
+                    or not compatible(roles[owner],report['actor'].casefold())):
+                continue
+            proof = exchange_witnesses(text,locations,offsets,block_order,question['start'],report['reporting_end'])
+            confirmation = exchange_witnesses(text,locations,offsets,block_order,
+                                               next_quote['start'],witness['reporting_end'])
+            if proof and confirmation:
+                yield fragment,owner,report,[*proof,*confirmation]
+            continue
+
+        asked = spoken(text,question)
+        if own[i] or not asked.endswith('?') or not AFFIRMATIVE_ANSWER.match(spoken(text,reply)):
+            continue
+        index = bisect_right(offsets,reply['start'])-1
+        if index==0:
+            continue
+        (previous,_,previous_end),(current,begin,_) = locations[index-1:index+1]
+        if (question['fragment']['parts'][-1]['block']!=previous.id
+                or fragment['parts'][0]['block']!=current.id
+                or text[question['end']:previous_end].strip()):
+            continue
+        reaction = NAMED_REACTION_ANSWER.fullmatch(text,begin,reply['start'])
+        if not reaction or reaction['echo'] and not re.search(
+                r'\b'+re.escape(reaction['echo'])+r'\b',asked,re.I):
+            continue
+        owners = addressed_owners(reaction['actor'],names)
+        if len(owners)==1 and caller not in owners:
+            owner, = owners
+            if proof:=exchange_witnesses(text,locations,offsets,block_order,question['start'],reply['end']):
+                yield fragment,owner,None,proof
 
 
 def witnessed_visit_speech(scene,reports,roles,role,narrator,pronoun,bounds,source,block_order,*,arrival):
