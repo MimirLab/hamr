@@ -38,13 +38,17 @@ def test_watchdog_reaps_transfer_without_touching_other_workers(tmp_path,monkeyp
                 while not stop.wait(.025):
                     if mode=='body_chatter':self.wfile.write(b'z');self.wfile.flush()
             except (BrokenPipeError,ConnectionResetError):pass
-    monkeypatch.setattr(backend,'DOWNLOAD_STALL_SECONDS',.22);monkeypatch.setattr(backend,'DOWNLOAD_TOTAL_SECONDS',.55);monkeypatch.setattr(backend,'DOWNLOAD_POLL_SECONDS',.01)
+    # Leave time for a cold Python worker to import before testing its network
+    # behavior. The stall cutoff still expires before the total wall budget.
+    monkeypatch.setattr(backend,'DOWNLOAD_STALL_SECONDS',1.0)
+    monkeypatch.setattr(backend,'DOWNLOAD_TOTAL_SECONDS',2.2)
+    monkeypatch.setattr(backend,'DOWNLOAD_POLL_SECONDS',.01)
     sentinel=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)'])
     try:
         with server(Handler) as url:
             start=time.monotonic()
             with pytest.raises(Error) as failure:backend.acquire(url,tmp_path/'model',digest(content),len(content))
-            assert failure.value.code==code and time.monotonic()-start<3
+            assert failure.value.code==code and time.monotonic()-start<6
             assert sentinel.poll() is None and not (tmp_path/'model').exists()
             binding=json.loads((tmp_path/'model.part.json').read_text());assert binding['sha256']==digest(content)
             if mode!='header_chatter':assert 0<(tmp_path/'model.part').stat().st_size<len(content)

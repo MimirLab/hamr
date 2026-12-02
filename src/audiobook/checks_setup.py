@@ -132,7 +132,6 @@ def observer(store, python=None, model=None, second=None, *, use_second=True):
         available = asr_fluid.memory_available() if recipe else None
         if (recipe and platform.system()=='Linux' and platform.machine()=='x86_64'
                 and available is not None and available>=asr_fluid.BOOK_RAM_HEADROOM):
-            secondary = primary if use_second else None
             primary = asr_fluid.Recipe(recipe['python'],recipe['model'])
         elif requested=='fluid-int8':
             raise Error('asr_profile_unavailable','The selected Fluid verifier needs a complete install and 2.75 GiB of available system RAM.',

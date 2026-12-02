@@ -879,6 +879,76 @@ def test_markdown_pronoun_emphasis_reaches_the_default_request(tmp_path,monkeypa
     assert 'Stress the word you' in performance.request(unit)[1]['instruction']
 
 
+@pytest.mark.parametrize('report,recipe',[('asked','contrastive_emphasis'),('whispered','whisper')])
+def test_full_cast_preserves_emphasis_on_the_exact_owned_quote(tmp_path,monkeypatch,report,recipe):
+    monkeypatch.setattr(performance.sys,'platform','linux')
+    path=tmp_path/'book.md'
+    path.write_text(f'“Is that the way *you* manage?” Alice {report}.',encoding='utf-8')
+    doc=inspect(path)
+    current=planner.plan(doc,{'full_cast':{}})
+    saved=planner.plan(doc,{'full_cast':{}},rule_revision='faithful-163')
+    assert {**current['full_cast'],'identity_revision':saved['full_cast']['identity_revision']}==saved['full_cast']
+    actor,narrator = current['utterances']
+    assert actor['text']=='“Is that the way you manage?”' and actor['cast']['label']=='Alice'
+    assert narrator['text']==f'Alice {report}.' and narrator['cast']['speaker']=='narrator'
+    assert 'performance_candidate' not in narrator
+    assert all(evidence['kind']!='typographic_emphasis'
+               for evidence in saved['utterances'][0].get('performance_candidate',{}).get('evidence',[]))
+    cue = actor['performance_candidate']
+    assert cue['recipe']==recipe and cue['speech']==actor['text']
+    mark = next(row for row in cue['evidence'] if row['kind']=='typographic_emphasis')
+    assert mark['speaker']==actor['cast']['speaker']
+    block = next(block for block in doc.blocks if block.id==mark['block'])
+    assert block.source[slice(*mark['target_span'])]=='you'
+    voice = {'name':'Fixture voice','reference_sha256':'a'*64,'transcript':'I have an answer.'}
+    assert performance.bind(current,pinned_linux_profile('vulkan-q8'),voice)
+    speech,direction = performance.request(actor)
+    assert speech==actor['text'] and 'word you' in direction['instruction']
+    off = planner.plan(doc,{'full_cast':{},'performance':'off'})
+    assert not any(unit.get('performance_candidate') for unit in off['utterances'])
+
+
+@pytest.mark.parametrize('style',['marked_word','all_italic','partial_word','upright'])
+def test_native_pdf_projects_only_usable_typography_onto_the_actor(tmp_path,monkeypatch,style):
+    from reportlab.pdfgen import canvas
+    from audiobook import pdf_geometry
+
+    path = tmp_path/'book.pdf'
+    page = canvas.Canvas(str(path),invariant=True)
+    line = page.beginText(60,740)
+    if style in ('marked_word','partial_word'):
+        line.setFont('Times-Roman',12)
+        line.textOut('"Is that the way ')
+        line.setFont('Times-Italic',12)
+        line.textOut('you' if style=='marked_word' else 'yo')
+        line.setFont('Times-Roman',12)
+        line.textOut(('' if style=='marked_word' else 'u')+' manage?" Alice asked.')
+    else:
+        line.setFont('Times-Italic' if style=='all_italic' else 'Times-Roman',12)
+        line.textOut('"Is that the way you manage?" Alice asked.')
+    page.drawText(line)
+    page.save()
+    doc = inspect(path)
+    block, = doc.blocks
+    glyph_marks = block.locator.get('pdf_font_styles',[])
+    assert [row['source'] for row in glyph_marks]=={
+        'marked_word':['you'],'all_italic':[block.source],'partial_word':['yo'],'upright':[]}[style]
+    result = planner.plan(doc,{'full_cast':{}})
+    actor,narrator = result['utterances']
+    assert [actor['text'],narrator['text']]==['"Is that the way you manage?"','Alice asked.']
+    assert actor['cast']['label']=='Alice' and narrator['cast']['speaker']=='narrator'
+    assert ('performance_candidate' in actor)==(style=='marked_word')
+    assert 'performance_candidate' not in narrator
+    old = planner.plan(doc,{'full_cast':{}},rule_revision='faithful-164')
+    assert not any(unit.get('performance_candidate') for unit in old['utterances'])
+    if style=='marked_word':
+        mark, = actor['performance_candidate']['evidence']
+        assert block.source[slice(*mark['target_span'])]=='you'
+    monkeypatch.setattr(pdf_geometry,'italic_glyph_spans',lambda *args:[])
+    baseline, = inspect(path).blocks
+    assert baseline.id==block.id and baseline.source==block.source
+
+
 @pytest.mark.parametrize('text',[
     '“Did you read *It* yesterday?” she asked.',
     '“Did *you*nger soldiers see you before dark?” she asked.',
@@ -1272,13 +1342,16 @@ def test_saved_041_plan_binds_its_original_directions_after_setup(tmp_path,monke
 def test_native_transport_forwards_clone_instruction_and_hashes_exact_fields(tmp_path):
     received=[]
     reference=tmp_path/'voice.wav'
-    reference.write_bytes(b'fixture waveform identity')
-    voice={'reference':str(reference),'reference_sha256':digest(reference.read_bytes()),'transcript':'Fixture.'}
+    original=b'fixture waveform identity'
+    reference.write_bytes(original)
+    voice={'reference':str(reference),'reference_sha256':digest(original),'transcript':'Fixture.'}
 
     class Client:
         @contextmanager
         def stream(self,method,endpoint,*,data,files):
-            received.append((dict(data),files['ref_audio'][1].read()))
+            if 'instruction' in data:
+                reference.write_bytes(b'reference changed before multipart serialization')
+            received.append((dict(data),files['ref_audio'][1]))
             yield self
         status_code=200
         headers={'x-sample-rate':str(RATE),'x-sample-format':'s16le'}
@@ -1292,10 +1365,17 @@ def test_native_transport_forwards_clone_instruction_and_hashes_exact_fields(tmp
     _,base=engine.speech('A short control.',voice)
     _,directed=engine.speech('A short control.',voice,instruction='Use a quiet voice.')
     assert 'instruction' not in received[0][0] and received[1][0]['instruction']=='Use a quiet voice.'
-    assert received[0][1]==received[1][1]==reference.read_bytes()
+    assert received[0][1]==received[1][1]==original
     assert received[0][0]['ref_text']==received[1][0]['ref_text']==voice['transcript']
     assert received[1][0]['cfg_scale']=='1' and directed['request_sha256']!=base['request_sha256']
     assert directed['request_sha256']==key(directed['request'])
+    assert directed['request']['reference_audio_sha256']==digest(received[1][1])
+    with pytest.raises(backend.Error,match='Saved voice reference changed'):
+        engine.speech('A short control.',voice)
+    reference.unlink()
+    with pytest.raises(backend.Error,match='Saved voice reference is missing'):
+        engine.speech('A short control.',voice)
+    assert len(received)==2
 
 
 class FakeEngine:
@@ -1398,6 +1478,48 @@ def test_queue_binds_preview_and_render_to_same_directed_request(tmp_path,monkey
     saved=store.get(job['id'])
     clip=jobs.valid_clip(store,jobs.clip_key(saved['plan']['utterances'][0],saved))
     assert clip['control_request']==preview
+    def unnecessary_engine(*args,**kwargs):
+        pytest.fail('Preview must reuse the exact cached recording without loading Breeze.')
+    monkeypatch.setattr(cli,'Engine',unnecessary_engine)
+    assert cli.main(['--home',str(store.root),'preview',job['id'],'--utterance',request,'--json'])==0
+    reused=json.loads(capsys.readouterr().out)
+    assert reused['cached_recording'] and reused['receipt']['sha256']==clip['sha256']
+
+
+def test_passage_preview_preserves_prior_recordings(tmp_path, monkeypatch, capsys):
+    store, job = queued(tmp_path, SIGH + '\n\n# Later\n\nThe room was quiet.')
+    first, *_, second = (unit['id'] for unit in job['plan']['utterances'])
+    command = ['--home', str(store.root), 'preview', job['id'], '--json', '--utterance']
+    tone = TONE
+
+    class Engine(FakeEngine):
+        def speech(self, text, voice, **options):
+            _, receipt = super().speech(text, voice, **options)
+            return tone, {**receipt, **backend.validate_pcm(tone)[1]}
+
+    monkeypatch.setattr(cli, 'Engine', Engine)
+
+    def audition(unit):
+        assert cli.main([*command, unit]) == 0
+        result = json.loads(capsys.readouterr().out)
+        path = Path(result['preview'])
+        audio = path.read_bytes()
+        assert result['audio_sha256'] == digest(audio)
+        return path, audio
+
+    legacy = store.path(job) / 'preview.wav'
+    legacy.write_bytes(b'previous audition')
+    original, original_audio = audition(first)
+    other, other_audio = audition(second)
+    assert original != other
+    tone = TONE + TONE
+    retake, retake_audio = audition(first)
+    assert retake_audio != original_audio and retake != original
+    assert audition(first) == (retake, retake_audio)
+    assert original.read_bytes() == original_audio
+    assert other.read_bytes() == other_audio
+    assert legacy.read_bytes() == b'previous audition'
+    assert len(list(store.path(job).glob('preview-*.wav'))) == 3
 
 
 def test_preview_comparison_preserves_book_and_records_each_effective_request(tmp_path, monkeypatch, capsys):

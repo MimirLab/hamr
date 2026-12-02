@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cast review · Hamr</title>
+  <link rel="stylesheet" href="cast.css">
+  <script defer src="cast.js"></script>
+</head>
+<body>
+  <header>
+    <div class="shell">
+      <h1 id="title">Cast review</h1>
+      <p id="revision"></p>
+      <a id="auditions-link" href="#characters">Character auditions</a>
+    </div>
+  </header>
+  <main class="shell">
+    <p id="notice" role="status" aria-live="polite"></p>
+    <div class="layout">
+      <aside aria-label="Saved cast">
+        <h2>Cast</h2>
+        <label>Find a character <input id="cast-filter" type="search"></label>
+        <div id="roles"></div>
+      </aside>
+      <section id="character" aria-label="Character review" hidden></section>
+      <section id="dialogue" aria-labelledby="dialogue-title">
+        <h2 id="dialogue-title">Dialogue</h2>
+        <div class="filters">
+          <label>Find a line <input id="filter" type="search" placeholder="Search dialogue"></label>
+          <label>Chapter <select id="chapters"></select></label>
+          <label>Speaker <select id="speakers"></select></label>
+        </div>
+        <p id="matches" class="small"></p>
+        <div id="lines"></div>
+        <button id="more" type="button" hidden>Show more lines</button>
+      </section>
+    </div>
+  </main>
+  <dialog id="editor">
+    <form id="edit">
+      <div class="dialog-title"><h2 id="editor-title">Edit cast</h2><button type="button" id="close">Close</button></div>
+      <p id="selection"></p>
+      <label id="operation-row">Edit <select id="operation">
+        <option value="reassign">Change speaker</option>
+        <option value="split">Make a separate role</option>
+      </select></label>
+      <label id="target-row"><span id="target-label">Speaker</span> <select id="target"></select></label>
+      <label id="name-row">Display name <input id="name" maxlength="180"></label>
+      <label id="voice-row">Voice <select id="voice"></select></label>
+      <label id="brief-row">Voice brief <textarea id="brief" rows="3" maxlength="1800"></textarea></label>
+      <label id="reason-row">Reason <input id="reason" maxlength="400"></label>
+      <label id="series-book-row" hidden>Source book <select id="series-book"></select></label>
+      <label id="series-role-row" hidden>Actor from that book <select id="series-role"></select></label>
+      <div class="actions">
+        <button type="submit" id="preview">Preview change</button>
+        <button type="button" id="apply" class="primary" disabled>Apply change</button>
+      </div>
+      <p id="edit-status" role="status" aria-live="polite"></p>
+      <div id="impact"></div>
+    </form>
+  </dialog>
+</body>
+</html>

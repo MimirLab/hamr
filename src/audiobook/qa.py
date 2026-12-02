@@ -2,8 +2,9 @@ from __future__ import annotations
 import re,time,unicodedata
 from difflib import SequenceMatcher
 from .core import Error,loadjson,writejson,key,check_revision
-from .jobs import clip_key,valid_clip,summary,final_path,verify_publication,take_signature
+from .jobs import clip_key,valid_take,summary,final_path,verify_publication,take_signature,take_selection,quote_retake
 from .installation import command
+from .full_cast import effective_voice
 from .planner import count_words,SMALL,TENS,COUNT_RE
 from .speech_compare import POLICY,comparison_tokens,quantities,negations,mathematical_markers,notation_observation,unit_sites,residual_edits
 
@@ -47,15 +48,36 @@ def missing_final_words(expected,observed):
     A recovered authored ending or repeated ending abstains. Like other ASR
     findings this is a review lead; bounded retakes require a second observer.
     """
-    ref=comparison_tokens(expected);hyp=comparison_tokens(observed)
-    if len(hyp)<12 or len(ref)-len(hyp)<4:return False
-    n=min(6,len(hyp))
-    if distance(ref[-n:],hyp[-n:])<n-1:return False
-    for end in range(max(12,len(hyp)-2),min(len(ref)-4,len(hyp)+2)+1):
-        prefix=ref[:end]
-        if distance(prefix,hyp)<=max(1,int(len(prefix)*.06)) and distance(prefix[-n:],hyp[-n:])<=1:
-            return True
-    return False
+    return final_word_cut(comparison_tokens(expected), comparison_tokens(observed)) is not None
+
+
+def final_word_cut(reference, heard):
+    """Locate a recovered prefix even with up to two stray words at the cutoff."""
+    if len(heard)<12 or len(reference)-len(heard)<4:
+        return None
+    if distance(reference[-6:], heard[-6:])<5:
+        return None
+    matches = []
+    for noise in range(min(2,len(heard)-12)+1):
+        observed = heard[:len(heard)-noise]
+        for end in range(max(12,len(observed)-2),min(len(reference)-4,len(observed)+2)+1):
+            prefix = reference[:end]
+            if distance(prefix[-6:], observed[-6:])>1:
+                continue
+            errors = distance(prefix,observed)
+            if errors==0:
+                return end
+            if errors<=max(1,int(end*.06)):
+                matches.append((errors,noise,end))
+    return min(matches)[2] if matches else None
+
+
+def opening_word_cut(reference, heard):
+    """Find an absent opening phrase with an otherwise exact recovered reading."""
+    missing = len(reference)-len(heard)
+    if missing>=2 and len(heard)>=5 and reference[missing:]==heard:
+        return missing
+
 
 def content_gaps(expected,observed):
     """Review multiword internal losses bracketed by recovered source anchors."""
@@ -146,6 +168,14 @@ def missing_parenthetical_counts(expected,observed,protected=None):
 
 WORD_ERROR_REVIEW = 'WER above 20%; inspect this passage for drops/insertions.'
 RESIDUAL_WORD_REVIEW = 'ASR differs at a spoken-word site; verify the words before publication.'
+GAP_REVIEW = 'ASR misses an internal source phrase between recovered anchors; inspect possible missing speech.'
+MEASUREMENT_REVIEW = 'ASR loses the opening verb of a measurement instruction; inspect the sentence boundary.'
+CLAUSE_REVIEW = 'ASR stops near an earlier clause boundary; inspect a possibly missing final clause.'
+TAIL_REVIEW = 'ASR recovers a source prefix but misses its ending; inspect possible mid-sentence truncation.'
+RETAKEN_ENDING_REVIEW = 'An independent speech check has yet to confirm the replacement ending.'
+OPENING_REVIEW = 'ASR misses the opening words of the planned reading; inspect possible missing speech.'
+RETAKEN_OPENING_REVIEW = 'An independent speech check has yet to confirm the replacement opening words.'
+SOURCE_LOSS_REVIEWS = {GAP_REVIEW, MEASUREMENT_REVIEW, CLAUSE_REVIEW, TAIL_REVIEW, OPENING_REVIEW}
 
 
 def previous_report(store,j):
@@ -175,13 +205,64 @@ def previous_report(store,j):
 
 
 def reading_identity(job, utterance):
-    return key([job['document']['source_sha256'],utterance['sources'],utterance['text']])
+    values = [job['document']['source_sha256'],utterance['sources'],utterance['text']]
+    if reaction:=utterance.get('reaction'):
+        values.append(reaction['source'])
+    return key(values)
 
 
-def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=False):
+def retaken_boundary_checks(job):
+    attempts = {}
+    for entry in job.get('automatic_retakes',()):
+        if 'seed' not in entry:
+            continue
+        if {'opening_loss','short_opening_loss'}.intersection(entry.get('reasons',())):
+            attempts[entry['identity'],entry['seed']] = ('replacement_opening_confirmation', RETAKEN_OPENING_REVIEW)
+        elif 'terminal_endings' in (entry.get('word_disagreement') or {}):
+            attempts[entry['identity'],entry['seed']] = ('replacement_ending_confirmation', RETAKEN_ENDING_REVIEW)
+    return attempts
+
+
+def boundary_confirmation(job, unit, attempts):
+    attempt = attempts.get((take_selection(unit),unit.get('seed',42)))
+    if not attempt and quote_retake(job,unit):
+        return 'replacement_ending_confirmation', RETAKEN_ENDING_REVIEW
+    return attempt
+
+
+def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,model,saved,recheck):
+    from .qa_cache import model_fingerprint, observe_subset, reading
+    from .speech_text import QUOTE_RETAKE_FIELDS
+
+    attempts = retaken_boundary_checks(job)
+    if not attempts and not any(any(field in row for field in QUOTE_RETAKE_FIELDS)
+                                for row in job.get('automatic_retakes',())):
+        return None
+    candidates = []
+    for unit,row in zip(utterances,rows):
+        if row['flags']:
+            continue
+        if attempt := boundary_confirmation(job,unit,attempts):
+            candidates.append((unit,row,attempt))
+    targets = [(unit,row) for unit,row,_ in candidates]
+    identity, observed = observe_subset(store,job,targets,python,model,{model_fingerprint(primary)},
+                                        label='Speech QA replacement boundaries',saved=saved,recheck=recheck)
+    for unit,row,(field,flag) in candidates:
+        raw = observed.get(unit['id'])
+        result = reading(unit,row,raw,roles,identity) if raw is not None else None
+        row[field] = result
+        if (row['observation_warnings'] or comparison_tokens(row['comparison_text'])!=comparison_tokens(unit['text'])
+                or not result or not result['matches_reading']):
+            row['flags'].append(flag)
+    return identity
+
+
+def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=False,second_model=None):
     with store.lock():
         j=store.get(jid); utterances=j['plan']['utterances']
         from . import performance
+        from .cast_name_qa import check_spellings, name_roles
+        roles = name_roles(j)
         if recheck: require_review=True
         if require_review: all_clips=True
         listening_keys={r['clip_key'] for r in j.get('listening_findings',[]) if r['status']=='open'}
@@ -189,8 +270,16 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         if not utterances: raise Error('qa_empty','No eligible speech passages.')
         from .qa_cache import audible_text, observe
         historical_challengers={}
+        saved_name_observer=None
+        saved_name_challenger=None
+        saved_retake_observer=None
+        saved_word_observer=None
         if recheck:
             previous=previous_report(store,j)
+            saved_name_observer=previous.get('cast_name_observer')
+            saved_name_challenger=previous.get('cast_name_challenger')
+            saved_retake_observer=(previous.get('replacement_opening_observer') or previous.get('replacement_ending_observer'))
+            saved_word_observer=previous.get('word_site_observer') or saved_name_observer or saved_retake_observer
             observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'])
             historical_challengers={(row['utterance'],row['pcm_sha256']):row['challenger_observation']
                                     for row in previous['rows'] if 'challenger_observation' in row}
@@ -212,7 +301,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             literal_ref=tokens(u['text']);literal_hyp=tokens(row['text']);literal_edits=distance(literal_ref,literal_hyp);raw_errors+=literal_edits;raw_words+=len(literal_ref)
             plausible=[s for s in row['segments'] if s['start']<row['audio_seconds']+.1]
             observed=audible_text(row,row['audio_seconds'])
-            comparison_text=notation_observation(u['text'],performance.lexical_observation(u,observed))
+            lexical = performance.lexical_observation(u,observed)
+            comparison_text=notation_observation(u['text'],lexical,name_roles=roles) if roles else notation_observation(u['text'],lexical)
             sound=performance.authored_sound_observation(u,observed,comparison_text)
             ref=comparison_tokens(u['text']);hyp=comparison_tokens(comparison_text);edits=distance(ref,hyp);errors+=edits;words+=len(ref)
             expected_numbers=re.findall(r'(?<!\w)[+-]?\d+(?:[.,]\d+)*',u['text']); observed_numbers=re.findall(r'(?<!\w)[+-]?\d+(?:[.,]\d+)*',row['text'])
@@ -231,14 +321,17 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             if negations(ref)!=negations(hyp): flags.append('Negation disagreement requires listening.')
             if misplaced_negation(u['text'],comparison_text):flags.append('Negation is associated with different neighboring words; inspect its scope.')
             gaps=content_gaps(u['text'],comparison_text)
-            if gaps:flags.append('ASR misses an internal source phrase between recovered anchors; inspect possible missing speech.')
-            if missing_measurement_instruction(u['text'],comparison_text):flags.append('ASR loses the opening verb of a measurement instruction; inspect the sentence boundary.')
-            if reference_leakage(u['text'],comparison_text,(j.get('voice') or {}).get('transcript')):flags.append('ASR contains a reference-only phrase; inspect possible conditioning-audio leakage.')
+            if gaps:flags.append(GAP_REVIEW)
+            if missing_measurement_instruction(u['text'],comparison_text):flags.append(MEASUREMENT_REVIEW)
+            if not sound and opening_word_cut(ref,hyp) is not None:flags.append(OPENING_REVIEW)
+            if reference_leakage(u['text'],comparison_text,(effective_voice(j,u) or {}).get('transcript')):flags.append('ASR contains a reference-only phrase; inspect possible conditioning-audio leakage.')
             if [t for t in ref if t in ('checked','unchecked')]!=[t for t in hyp if t in ('checked','unchecked')]:flags.append('Checklist status disagreement requires listening.')
             if mathematical_markers(u['text'])!=mathematical_markers(comparison_text):flags.append('Fraction, mathematical operator or physical-unit disagreement requires inspection.')
-            if not sound and edits/max(1,len(ref))>.2: flags.append(WORD_ERROR_REVIEW)
-            if missing_final_clause(u['text'],comparison_text):flags.append('ASR stops near an earlier clause boundary; inspect a possibly missing final clause.')
-            if missing_final_words(u['text'],comparison_text):flags.append('ASR recovers a source prefix but misses its ending; inspect possible mid-sentence truncation.')
+            if u.get('reaction') and hyp:
+                flags.append('ASR reports extra words in a planned wordless reaction.')
+            elif not sound and edits/max(1,len(ref))>.2: flags.append(WORD_ERROR_REVIEW)
+            if missing_final_clause(u['text'],comparison_text):flags.append(CLAUSE_REVIEW)
+            if missing_final_words(u['text'],comparison_text):flags.append(TAIL_REVIEW)
             missing_counts=missing_parenthetical_counts(u['text'],comparison_text,u.get('protected_counts'))
             if missing_counts:flags.append('Parenthetical count not recovered by ASR; inspect the source and take: '+', '.join(missing_counts))
             residual = residual_edits(ref,hyp) if edits and not sound else []
@@ -260,9 +353,43 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 rows[-1]['residual_word_edits'] = residual
             if event:=(u.get('performance') or {}).get('event'):
                 rows[-1]['expected_intentional_event']={k:event[k] for k in ('kind','position')}
+            if reaction:=u.get('reaction'):
+                rows[-1]['expected_intentional_event']={'kind':reaction['kind'],'position':'after',
+                                                       'utterance':reaction['after'],'speaker':reaction['speaker']}
             if sound:
                 rows[-1]['authored_sound_observation']=sound
+        disputes = [(u, row) for u, row in zip(utterances, rows)
+                    if row['flags'] in ([RESIDUAL_WORD_REVIEW], [WORD_ERROR_REVIEW])]
+        name_observer,name_challenger = check_spellings(
+            store,j,disputes,roles,observer,python,second_model,saved_observer=saved_name_observer,
+            saved_challenger=saved_name_challenger,recheck=recheck)
+        for _, row in disputes:
+            if 'cast_name_resolution' in row:
+                errors -= row['word_errors']
+                row.update(flags=[], word_errors=0, wer=0)
+                row['cast_name_resolution']['original_comparison_text'] = row['comparison_text']
+                row['comparison_text'] = row['expected']
+                row.pop('residual_word_edits', None)
+        retake_observer = check_retaken_boundaries(store,j,utterances,rows,roles,observer,python,second_model,
+                                                  saved_retake_observer,recheck) if require_review else None
+        word_observer = None
+        if require_review:
+            from .qa_word_corroboration import check_words
+
+            word_observer = check_words(store,j,disputes,roles,observer,python,second_model,
+                                        saved=saved_word_observer,recheck=recheck)
         report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'ASR disagreements are uncertain evidence. Recorded listening findings remain independent holds until the exact audio is accepted or replaced; a matching transcript cannot clear them.','rows':rows}
+        if name_observer is not None:
+            report['cast_name_observer'] = name_observer
+        if name_challenger is not None:
+            report['cast_name_challenger'] = name_challenger
+        if word_observer is not None:
+            report['word_site_observer'] = word_observer
+            report['word_site_resolved_passages'] = sum('word_site_resolution' in row for row in rows)
+        if retake_observer is not None:
+            for edge in ('ending','opening'):
+                if any(f'replacement_{edge}_confirmation' in row for row in rows):
+                    report[f'replacement_{edge}_observer'] = retake_observer
         report['primary_profile']=observer.get('profile','whisper')
         report['device']=observer.get('device','cpu')
         report['compute_type']=observer.get('compute_type','int8')
@@ -336,7 +463,7 @@ def accept(store,jid,utterance,reason,*,expect_revision=None,expected_take=None,
         review=next((r for r in j.get('audio_review',[]) if r['utterance']==utterance),None)
         if not u or not review: raise Error('unknown_review','No pending speech review for that utterance.')
         k=clip_key(u,j)
-        receipt=valid_clip(store,k)
+        receipt=valid_take(store,j,u,k)
         if k!=review['clip_key'] or not receipt or review.get('pcm_sha256')!=receipt['sha256']: raise Error('review_changed','The reviewed take changed; run QA on the current plan before accepting it.')
         exact_take(expected_take,k,receipt)
         take=(k,receipt['sha256'])
@@ -377,7 +504,7 @@ def flag(store,jid,utterance,reason,*,expect_revision=None,expected_take=None,
         check_revision(j,expect_revision)
         u=next((u for u in j['plan']['utterances'] if u['id']==utterance),None)
         if u is None:raise Error('unknown_utterance','Listening finding names no current source occurrence.')
-        k=clip_key(u,j);receipt=valid_clip(store,k)
+        k=clip_key(u,j);receipt=valid_take(store,j,u,k)
         if not receipt:raise Error('review_missing_clip','A listening finding requires a committed verified take.')
         exact_take(expected_take,k,receipt)
         finding={'kind':kind,'utterance':utterance,'revision':j['revision'],'clip_key':k,'pcm_sha256':receipt['sha256'],'source_sha256':j['document']['source_sha256'],'sources':u['sources'],'reason':reason.strip(),'status':'open','created':time.time()}

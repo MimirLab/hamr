@@ -139,6 +139,34 @@ If the same quotation is whispered, Hamr can keep the whisper and the authored s
 
 An attribution can specify both delivery and emotion. “She whispered eagerly” asks for a whisper with a little anticipation. “She whispered angrily” keeps the line quiet and gives it restrained anger. Hamr can connect longer speaker descriptions such as “the tall man with a scar” to the same reporting clause. If the attribution interrupts one continuous turn, both quoted parts share the delivery and the attribution uses the usual narrator voice.
 
+Full Cast can follow a speaker through an action before the quote. In “Mary gave John the key, and then said,” Mary speaks and the narrator reads the action. In “Mary gave John the key, and John answered,” the explicit change of subject gives the quote to John.
+
+A short narrator aside can also sit inside an actor's unfinished sentence. In “I haven’t seen them—” (he counted on his fingers) “five days,” Hamr can perform the thought together and restore the narrator at the checked break.
+
+In Full Cast, the narrator also reads a clearly described action printed inside a quotation, such as “Lizzy! Georgy! (calling to his sisters) Tell mother I am coming!” The same actor speaks on both sides, and parentheses that belong to the spoken line stay with the actor. The action can inform how the character resumes speaking. A lasting trait needs supporting evidence beyond that exchange. Source coordinates in the companion preserve the original text and the action's location.
+
+When an actor continues a proven thought after another character interrupts, Hamr can ask Breeze to perform the actor's whole thought together. It verifies the words and checks the audio at each cut before placing the other actor and narrator back in printed order. If the dash does not yield a verified cut, Hamr can try a pause cue in the speech request while keeping the printed script intact. If the checks still cannot confirm the cuts, Hamr uses separate takes. A double hyphen, en dash or em dash at a dialogue cutoff produces the same pause target, with any authored wait still respected.
+
+A reporting tag such as “replied the smooth Mr. Davies” can interrupt a thought too. In a native PDF, a confirmed line wrap through the title or just after the tag can still preserve the complete narrator tag and one continuous actor reading.
+
+A thought can cross both a narrator tag and another character’s interruption. When the source confirms who resumes, Hamr can perform the original speaker’s fragments together. It verifies each piece before restoring the narrator and the other actor. If either cut fails, it can still keep the shorter verified continuation.
+
+If a rejected take leaves the trouble spot unclear, Hamr can try a synthesis pause at the printed dash where the other speaker comes in. The printed text, narrator’s tag and intervening line keep their original places.
+
+Hamr can also mark both interruptions in a single synthesis request. For a short-slice disagreement it checks the complete take, looks for quiet inside the bounds supported by all three readers, and checks the exact words of each slice with two independent readers. A word that both timed readers place entirely in silence fails the check.
+
+Another character can supply a word needed to finish a sentence. When the text shows that handoff, Hamr keeps the contribution with the second voice and returns the rest of the thought to the first voice.
+
+The narrator can also continue one sentence around an actor's line. In “The Colonel said quietly, ‘Engage!’ and the two blades touched and tingled,” Hamr can generate the narrator's two clauses together and restore the Colonel's line at a verified cut. Both pieces keep the narrator's cadence and share a mastering level. Other sentences in the paragraph keep their source positions. If the cut or words cannot be confirmed, the narrator uses separate takes.
+
+An older edition may spell an elision like ’tis or ’em with a straight apostrophe. Full Cast can recover later dialogue when that apostrophe never acquired a closing mark. Existing closed quotations keep their printed ranges. A surname shared by several characters can resolve locally when two explicit reports of one titled speaker enclose the bare name.
+
+Speech checkers can agree on the words while disagreeing on their exact timing. Hamr can use a nearby quiet cut supported by another timestamp when all three checkers recover the words on each side independently. Quoted alternatives in a report such as “whether she said ‘yes’ or ‘no’” stay with the narrator and do not count as dialogue evidence for casting.
+
+A narrator’s description inside a tag can sit between two fragments of the same actor’s speech. In “If you please, miss,” said Charley, to whom I looked in some astonishment, “Jenny says…”, Hamr gives both quoted fragments to Charley and the whole tag to the narrator. A fresh speech verb can start a separate turn. The person being asked remains the listener.
+
+When a report interrupts the same spoken sentence, an attached action such as “poking the fire” stays with the narrator. An explicit direction such as “said Richard in a whisper” applies to both parts of Richard’s speech.
+
 Authored sounds are available in the ordinary workflow. Listening evidence includes leading sighs for Nigel Thornberry and Cave Johnson on Linux CPU Q8, trailing sighs on Linux Vulkan Q8, and Nigel's opening chuckle on Vulkan Q8 and F16. The plan records the direction that ran. Delivery varies with the voice, engine and passage.
 
 Save plain delivery for new books with `hamr settings --performance off`. Add `--mode study` or `--mode procedure` for a technical reading policy. Use `hamr settings --mode listen --performance auto` to restore expressive listening. A per-book flag or an explicitly selected listening profile can override the saved preference. Existing jobs keep their delivery until you choose a revision. Use `hamr repair JOB --performance auto` to apply the current expressive rules to an existing job.
@@ -257,6 +285,8 @@ The verifier uses system RAM and runs in a separate process. When memory is tigh
 
 When a wording check holds ordinary narration and both checkers identify a replacement at the same source word, Hamr can retake that passage automatically. The replacement goes through the normal publication checks, and the disputed original stays available for comparison.
 
+Hamr can also retry a disputed extra word at the end of a passage. When the independent checker reads the complete source and the extra word changes after a brief silence is added for checking, Hamr can try one fresh recording. The original audio stays intact. The new take has to pass the regular speech check.
+
 Fluid INT8 and Whisper are the installed verifier choices. The local comparison also ran Nemotron Streaming Q8 and Fluid FP32. Nemotron lost a softly spoken quote that Fluid recovered, and Fluid FP32 matched INT8's results on the controls with higher memory use. Those comparison models have no Hamr setup preset. For a finished book, `hamr status JOB --json` reports the active observer and `metrics.semantic_qa` for the saved job.
 
 ### Tune readings that depend on context
@@ -318,7 +348,7 @@ The PDF reading can include positioned formulas and independent equations under 
 
 Hamr exports ambiguous candidate requests in `.contextual_resolution.review_requests`. Pass a local JSON array of replies with `--context-review FILE`, or explicitly opt into a local service with `--context-review-endpoint http://127.0.0.1:PORT/review`. The service receives a POST containing a versioned `{"schema_version":1,"requests":[...]}` batch of unresolved candidates and nearby source snippets. It returns the same reply array as the file interface. A selection includes the request's `source_digest` and `occurrence_id`, `action` set to `select`, a listed `candidate_id`, listed `evidence_ids`, and an empty `requested_context` array. An endpoint can ask for `neighbors` or `chapter` using `action: "request_context"` and a null candidate. Hamr sends at most one follow-up, with an `additional_context` field containing available excerpts from the same source scope. The same candidate and evidence IDs apply. Invalid, stale, or unavailable replies leave the automatic reading in place. Settings and accepted replies are saved with the job. Resuming uses those choices without contacting the endpoint again.
 
-A preview is stored beside the job snapshot and never placed in ready output. The preview command returns exact source locations. JSON diagnostics use exit 2 for failures, 3 for needs-review, 130 for interruption; normal success is 0. Source/script export requires `show --content`; ordinary diagnostics omit transcripts.
+A preview is stored beside the job snapshot. Hamr returns its path, the SHA-256 of the WAV, and the exact source locations. Each passage and take keeps its own file, so a later audition leaves earlier recordings available. JSON diagnostics use exit 2 for failures, 3 for needs-review, 130 for interruption. Normal success is 0. Source and script export requires `show --content`.
 
 ## Built-in character cast
 
@@ -376,15 +406,21 @@ The default planner keeps complete paragraphs and sentences together within its 
 
 ## Audio mastering
 
-New books use natural mastering automatically. After speech verification, Hamr measures the book and applies gain on the CPU with FFmpeg. Intentional changes in delivery keep their relative levels. The original takes stay available for recovery and revision.
+Natural mastering is automatic, including unfinished saved jobs resumed with natural mastering enabled. After speech verification, Hamr measures ordinary speech for each voice, brings the actors to a shared baseline, then regulates explicit quiet or forceful delivery relative to it. Whisper phonation and audible volume are separate: Breeze supplies the performance and Hamr controls its level. Other emotional readings keep their natural relationship to that voice's baseline. This works for solo and full-cast books on the CPU. Headings, technical readings, verse and brief replies retain their source pacing while receiving ordinary volume control.
 
-The same pass reduces sharp mouth clicks and similar bursts in short, local regions before encoding. It leaves authored sounds such as laughs and sighs alone. If the speech checker finds a new word discrepancy after the edit, Hamr uses the original take. The book report records applied repairs, and the edit preserves the sample count.
+Hamr also reduces short, unusually loud high-frequency bursts during export. It treats the affected samples in the high band and protects authored vocal events such as laughter and sighs. If the speech checker reports a new word discrepancy after treatment, Hamr keeps the original take for that passage. Exact treatment ranges and decisions appear in the mastering report.
 
-For an isolated level jump, Hamr compares the take to steady neutral narration on both sides within the same chapter and scene. When the active speech and peak measurements agree, it can correct up to 3 dB. It counts quiet margins already present at ordinary narration joins toward the planned pause, up to 120 milliseconds or half the inserted pause. A fade of eight samples can smooth an isolated discontinuity on the very edge of a take. Dialogue, expressive cues, authored sounds, and scene and chapter boundaries are excluded from these joins.
+When a character's continuing thought comes from one checked performance, Hamr measures the actor's slices together and applies one gain to them. A change in emphasis carries across the restored narrator or other speaker. Their own performances keep their own levels.
 
-The target is −19 LUFS for the mono audiobook. Hamr limits book-wide boost to 6 dB and checks the decoded M4B against a −2 dBTP ceiling. On a peak overshoot it lowers gain and encodes again from the saved recordings. Peaks or very short material can keep a book below target. `report.json` records level findings, corrections, and the decoded measurements. When a join is adjusted, the timed companion records the planned and actual inserted pauses. Chapter and subtitle times follow the finished sample sequence. Every export checks the decoded audio length against that sample sequence, independently of the chapter markers. If the check fails, Hamr retains the verified speech and prints the exact resume command.
+Repeated use of one recording counts once when estimating a voice's ordinary level. When a voice has no standalone ordinary take, Hamr can use verified reporting speech around dialogue. Each verified region gets its own peak headroom. The report records any gain that peak or safety limits prevented.
 
-Use `--mastering off` on `open` or `queue` to keep the assembly's original playback level. Saved jobs retain the mastering recipe they were created with. An explicit remaster uses the current recipe. To master an existing book from its checked takes:
+Gain is constant within each controlled performance, with smooth transitions at verified boundaries. When a take combines dialogue and reporting words, timing evidence tied to that exact recording lets Hamr adjust them separately. Unverified mixed scopes remain visible in the report. Very brief speech uses a labeled short-region estimate; a role without ordinary book speech uses its pinned reference or a reported context estimate. The final decoded export is checked for speech-level drift as well as peaks. Original takes and timing remain available for recovery and revision.
+
+At joins, Hamr counts quiet already present toward the planned pause and can smooth an isolated edge discontinuity. Dialogue handoffs, reporting clauses and chapter breaks keep their source-aware pause rules. Speech and authored sounds remain tied to their original recordings.
+
+The ordinary-speech target is −19 LUFS for mono playback. Final gain uses that speech baseline, so a mostly whispered book stays quieter. Corrections and programme boost are bounded to 18 dB, with peak headroom; the decoded M4B must meet a −2 dBTP ceiling. Strong peaks can keep ordinary speech below target. On a peak overshoot Hamr lowers gain and encodes again from the saved recordings. `report.json` records the baselines, gain components, constraints and decoded measurements. Chapter and subtitle times follow the finished sample sequence, and each export checks its decoded sample count independently of chapter markers. A failed export retains the checked speech and prints its resume command.
+
+Use `--mastering off` on `open` or `queue` to keep the assembly's original playback level. Saved jobs retain their mastering mode. Published editions stay unchanged; an explicit remaster uses the current recipe. To master an existing book from its checked takes:
 
 ```sh
 hamr repair JOB --mastering natural
@@ -394,6 +430,8 @@ hamr resume JOB --no-synthesis
 Hamr makes a new edition and keeps the previous one playable. When a saved take is missing or needs speech checking, `hamr resume JOB` uses the ordinary recovery workflow. Use `hamr repair JOB --mastering off` to make an edition at the original playback level. A metadata-only revision copies the existing audio packets.
 
 Cast introductions are balanced separately for browsing. They are the clips you hear from the cast guide and `hamr voice sample CHARACTER --play`.
+
+Ordinary passage previews reuse a matching cached recording when available, without loading Breeze again. They use the same delivery policy against a consistent normal-voice playback reference, so a whisper stays quieter than ordinary speech. The advanced `preview --compare` workflow retains raw synthesis variants for diagnosing model settings; its recordings are distinct from the consumer preview.
 
 ## Recovery and repair
 
@@ -410,6 +448,12 @@ hamr review JOB --report speech-review.md
 The first command shows grouped counts and retrieves the playback and export commands. The second prints a browser link on your computer. Review possible cutoffs, omissions, and changed values first. Filter by chapter or reason, or sample one passage per recurring pattern. Each passage shows the source, intended reading, saved verifier transcript, words to listen for, and a playable WAV. Check the recording before saving a decision. Reopen an acceptance from the decision history if you hear a problem on another listen. The report includes all flagged passages and the decision history. Use a `.json` filename for structured output.
 
 If the plan is right and the audio is faulty, use the displayed retake command. If the intended reading is wrong, report a planned reading problem and check the source block with `hamr show JOB --content`. Apply a verified reading with `hamr repair JOB --block BLOCK --text-file corrected.txt` or use a scoped pronunciation correction with `hamr repair JOB --pronounce 'SOURCE=SPOKEN'`. The changed passage gets new audio when you resume. Check the replacement recording before clearing it.
+
+Run `hamr repair JOB --pronounce 'SOURCE='` to remove an override and restore the printed reading. On resume, Hamr reuses any saved take that still matches that reading.
+
+The speech check can match a known pronunciation to the name printed at that position, or match a standard spelling to supported phonetic spellings inside a line of dialogue. The narrator reads the original planned text, and the report keeps the verifier’s raw wording alongside the comparison.
+
+Full Cast groups isolated name disagreements by the printed name and includes saved independent transcripts. With Fluid and both Whisper checkpoints installed, Hamr can clear a name-only discrepancy when both additional checks recover the entire planned line. A disagreement involving a different cast name stays available for review.
 
 After a comparison-rule fix, run `hamr qa JOB --recheck` to compare the full set of saved transcripts again without synthesis or recognition. If some transcripts are missing, `hamr qa JOB --all --require-review` fills them from the recordings using the installed checker. Existing listening decisions stay bound to the audio you reviewed. Once the flags are resolved, `hamr resume JOB` publishes the book.
 

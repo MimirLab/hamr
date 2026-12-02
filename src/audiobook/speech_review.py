@@ -2,14 +2,17 @@
 from collections import defaultdict
 from io import BytesIO
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import wave
 
-from .core import Error, RATE, digest, loadjson
+from .core import Error, RATE, digest, key, loadjson
+from .cast_name_qa import mentioned_name_sites, name_roles
 from .installation import command
-from .jobs import clip_key, final_path, valid_clip
-from .speech_compare import comparison_tokens
+from .jobs import clip_key, final_path, valid_clip, valid_take
+from .qa_cache import saved_transcript
+from .speech_compare import comparison_tokens, extra_final_words
 
 
 REASONS = {
@@ -19,12 +22,13 @@ REASONS = {
     'omission': (3, 'Possible missing phrase'),
     'meaning': (4, 'Possible change in value or meaning'),
     'extra_audio': (5, 'Possible extra speech'),
-    'notation': (7, 'Same values with a notation disagreement'),
+    'notation': (8, 'Same values with a notation disagreement'),
+    'name': (7, 'Name pronunciation or transcription'),
     'words': (6, 'Other word disagreement'),
 }
 
 
-def category(flags, findings, edits, intended, row):
+def category(flags, findings, edits, intended, row, ending=()):
     open_kinds = {finding.get('kind', 'recording') for finding in findings if finding['status'] == 'open'}
     if 'planned_reading' in open_kinds:
         return 'planned_reading'
@@ -40,11 +44,16 @@ def category(flags, findings, edits, intended, row):
         if (end == length and end-first >= 3 and first >= 3 and len(edits[-1]['observed']) <= 1
                 and earlier_edits <= min(2, first//5)):
             return 'cutoff'
-    if 'internal source phrase' in flags or 'opening verb' in flags:
+    if any(term in flags for term in ('internal source phrase','opening verb','opening words')):
         return 'omission'
     if any(term in flags for term in ('quantity', 'negation', 'count not recovered', 'operator', 'checklist status')):
         return 'meaning'
-    if any(term in flags for term in ('extra speech', 'unplanned words', 'reference-only phrase')):
+    if (len(edits) == 1 and edits[0]['operation'] == 'delete'
+            and edits[0]['expected_token_range'] == [0, 1]
+            and edits[0]['observed_token_range'] == [0, 0]
+            and length >= 2 and not row.get('observation_warnings')):
+        return 'omission'
+    if ending or any(term in flags for term in ('extra speech', 'unplanned words', 'reference-only phrase')):
         return 'extra_audio'
     values = row.get('comparison_quantities_expected')
     both_values_match = values and values == row.get('comparison_quantities_observed')
@@ -52,7 +61,25 @@ def category(flags, findings, edits, intended, row):
             all(set(edit['expected'] + edit['observed']) <= {'to', 'through', 'and', 'dash', 'hyphen'}
                 for edit in edits)):
         return 'notation'
+    if (name:=row.get('cast_name_dispute')) and not name['different_cast_name']:
+        return 'name'
     return 'words'
+
+
+def second_observer(directory, jid, plan, primary):
+    path = directory / 'pipeline.json'
+    try:
+        if path.is_symlink():
+            return None
+        state = loadjson(path)
+        secondary = state['second_observer_sha256']
+        if (state['job']==jid and state['plan_sha256']==plan
+                and state['observer_sha256']==key(primary)
+                and secondary!=state['observer_sha256']
+                and re.fullmatch(r'[0-9a-f]{64}',secondary)):
+            return secondary
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
 
 
 def snapshot(store, job):
@@ -61,15 +88,19 @@ def snapshot(store, job):
     report_path = directory / f'qa-r{rev}.json'
     reports = {}
     verifier = None
+    secondary = None
     try:
         if not report_path.is_symlink():
             report = loadjson(report_path)
             if (report['job'], report['revision'], report['plan_sha256']) == (jid, rev, job['plan']['plan_sha256']):
                 reports = {row['utterance']: row for row in report['rows']}
                 verifier = report.get('primary_profile')
+                if isinstance(report.get('observer'),dict):
+                    secondary = second_observer(directory,jid,report['plan_sha256'],report['observer'])
     except (OSError, ValueError, TypeError, KeyError):
         pass
     blocks = {block['id']: block for block in job['document']['blocks']}
+    cast_names = name_roles(job)
     passages = {u['id']: u for u in job['plan']['utterances']}
     by_take = defaultdict(list)
     history = []
@@ -89,6 +120,7 @@ def snapshot(store, job):
                 by_take[clip, pcm].append(row)
 
     groups = defaultdict(list)
+    name_patterns = {}
     for pending in job.get('audio_review', []):
         uid = pending['utterance']
         if uid not in passages or not pending.get('pcm_sha256'):
@@ -104,7 +136,9 @@ def snapshot(store, job):
         findings = [finding for finding in findings if not finding.get('reading_sha256')
                     or finding.get('reading_sha256')==reading]
         edits = row.get('residual_word_edits') or pending.get('residual_word_edits', [])
-        reason = pending.get('kind') or category(pending['flags'], findings, edits, intended, row)
+        compared = row.get('comparison_text')
+        ending = extra_final_words(comparison_tokens(intended), comparison_tokens(compared)) if compared else ()
+        reason = pending.get('kind') or category(pending['flags'], findings, edits, intended, row, ending)
         listen_for = []
         for edit in edits:
             if edit['expected']:
@@ -117,13 +151,42 @@ def snapshot(store, job):
                          '--output', f'hamr-review-{jid}-{uid}-r{rev}')
         repair = (command(store.root, 'show', jid, '--content') if reason == 'planned_reading'
                   else command(store.root, 'repair', jid, '--retake', uid, '--expect-revision', str(rev)))
+        name = row.get('cast_name_dispute', {})
+        mentioned = []
+        if reason == 'words' and not name and row:
+            mentioned = mentioned_name_sites(u, row, blocks, cast_names)
+            if mentioned:
+                reason = 'name'
         pattern = REASONS[reason][1]
         if reason == 'words' and len(edits) == 1:
             edit = edits[0]
             if 0 < len(edit['expected']) + len(edit['observed']) <= 4:
                 pattern = (' '.join(edit['expected']) or 'No planned words') + ' → ' + (' '.join(edit['observed']) or 'Omitted')
+        elif reason == 'extra_audio' and ending:
+            pattern = 'Words after the planned ending'
+            listen_for = [' '.join(ending)]
         elif reason == 'meaning':
             pattern = pending['flags'][0]
+        if reason=='name':
+            listen_for = mentioned or list(dict.fromkeys(site['printed'] for site in name.get('sites',[name])))
+            printed = ', '.join(listen_for)
+            pattern = name_patterns.setdefault(printed.casefold(),printed)
+        comparison = name.get('second_observation') or {}
+        second = (comparison or row.get('replacement_opening_confirmation')
+                  or row.get('replacement_ending_confirmation') or {}).get('text')
+        if second is None:
+            second = (row.get('challenger_observation') or {}).get('text')
+        if second is None and row and secondary and clip_key(u,job)==clip:
+            receipt = valid_take(store,job,u,clip)
+            if receipt and receipt['sha256']==pcm:
+                second = saved_transcript(store,clip,pcm,secondary)
+        warnings = list(row.get('observation_warnings',[]))
+        if mentioned:
+            warnings.append('The disagreement falls on possible names printed in the source. Listen to verify their pronunciation.')
+        if comparison.get('matches_reading'):
+            warnings.append('The independent checker recovered the planned words from this take.')
+        if third:=name.get('third_observation'):
+            warnings.append('Additional speech check: '+third['text'])
         groups[reason].append({
             'utterance': uid, 'clip_key': clip, 'pcm_sha256': pcm, 'chapter': chapter,
             'source': [{'id': b['id'], 'text': b['source']} for b in source],
@@ -131,8 +194,8 @@ def snapshot(store, job):
             'play': command(store.root, 'review', jid, '--play', uid),
             'pattern': pattern,
             'comparison_text': row.get('comparison_text'), 'listen_for': listen_for,
-            'second_transcript': (row.get('challenger_observation') or {}).get('text'),
-            'flags': pending['flags'], 'warnings': row.get('observation_warnings', []),
+            'second_transcript': second,
+            'flags': pending['flags'], 'warnings': warnings,
             'export': export, 'repair': repair,
         })
 
@@ -225,7 +288,7 @@ def play(store, job, uid):
         raise Error('unknown_utterance', 'That passage is outside the current reading plan.')
     clip = clip_key(unit, job)
     row = next((r for r in job.get('audio_review', []) if r['utterance']==uid), None)
-    receipt = valid_clip(store, clip)
+    receipt = valid_take(store, job, unit, clip)
     if not receipt:
         raise Error('review_missing_clip', 'This passage has no verified recording.')
     pcm = (row or {}).get('pcm_sha256', receipt['sha256'])

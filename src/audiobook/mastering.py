@@ -92,8 +92,8 @@ def meter(source=None, *, chunks=None, pcm_input=PCM_INPUT):
             'true_peak_dbtp': peak if math.isfinite(peak) else None}
 
 
-def initial_gain(reading, recipe):
-    loudness = reading['integrated_lufs']
+def initial_gain(reading, recipe, *, gain_reference_lufs=None):
+    loudness = reading['integrated_lufs'] if gain_reference_lufs is None else gain_reference_lufs
     gain = 0 if loudness is None else min(recipe['target_lufs'] - loudness, recipe['max_boost_db'])
     peak = reading['true_peak_dbtp']
     if peak is not None:
@@ -101,9 +101,9 @@ def initial_gain(reading, recipe):
     return math.floor(gain * 100 + 1e-8) / 100
 
 
-def encode_checked(path, reading, recipe, encode):
+def encode_checked(path, reading, recipe, encode, *, gain_reference_lufs=None):
     """Retry only from the approved input stream, with static gain and codec headroom."""
-    gain = initial_gain(reading, recipe)
+    gain = initial_gain(reading, recipe,gain_reference_lufs=gain_reference_lufs)
     attempts = []
     for _ in range(3):
         encode(gain)
@@ -113,10 +113,11 @@ def encode_checked(path, reading, recipe, encode):
         if peak is None and reading['true_peak_dbtp'] is not None:
             raise Error('mastering_measure_failed', 'The decoded export lost all measurable signal.')
         if peak is None or peak <= recipe['export_ceiling_dbtp']:
-            loudness = reading['integrated_lufs']
+            loudness = reading['integrated_lufs'] if gain_reference_lufs is None else gain_reference_lufs
             peak_limited = (loudness is not None and gain < min(recipe['target_lufs'] - loudness,
                          recipe['max_boost_db']) - .011)
             return {'meter': METER, 'recipe': recipe, 'input': reading, 'applied_gain_db': gain,
+                    **({'gain_reference':'ordinary_speech','gain_reference_lufs':gain_reference_lufs} if gain_reference_lufs is not None else {}),
                     'decoded': measured, 'peak_limited': peak_limited, 'attempts': attempts}
         gain = math.floor((gain - (peak - recipe['export_ceiling_dbtp']) - .1) * 100 + 1e-8) / 100
     raise Error('mastering_peak', f'The decoded export reached {peak:.2f} dBTP after three attempts. '
@@ -178,7 +179,7 @@ def _assess(job, receipts, readings):
         scene_ids = {scenes[bid] for bid in unit['sources'] if bid in scenes}
         roles = {blocks[bid]['role'] for bid in unit['sources'] if bid in blocks}
         protection = None
-        if (unit.get('performance') or unit.get('performance_candidate') or unit.get('performance_state')
+        if (unit.get('performance') or unit.get('performance_candidate') or unit.get('performance_state') or unit.get('reaction')
                 or receipt.get('quote_timing',{}).get('selected')=='directed'):
             protection = 'directed_or_possible_performance'
         elif (len(scene_ids) != 1 or roles != {'body'} or unit.get('literal_repeat')
@@ -191,9 +192,13 @@ def _assess(job, receipts, readings):
                'samples': receipt['samples'], 'seconds': receipt['samples'] / RATE, **reading,
                'protection': protection,
                'scene': next(iter(scene_ids)) if len(scene_ids) == 1 else None}
+        from .full_cast import effective_voice, voice_identity
+        actor = key(voice_identity(effective_voice(job,unit))) if 'full_cast' in job['plan'] else None
+        if actor is not None:
+            row['voice_identity'] = actor
         levels.append(row)
         if protection is None:
-            groups[chapter, next(iter(scene_ids))].append(row)
+            groups[chapter, next(iter(scene_ids)), actor].append(row)
 
     findings = []
     for group in groups.values():
@@ -212,7 +217,7 @@ def _assess(job, receipts, readings):
     return {'meter': TAKE_METER, 'offset_threshold_db': OFFSET_DB, 'takes': levels, 'findings': findings}
 
 
-def analyze(cache_path, job, takes, receipts, *, store=None):
+def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=None, force_reply_alignment=False):
     try:
         cache = loadjson(cache_path)
     except (OSError, ValueError):
@@ -234,7 +239,7 @@ def analyze(cache_path, job, takes, receipts, *, store=None):
     edits = {}
     source = rendered_pcm
     pcm_input = PCM_INPUT
-    if job.get('mastering_contract', 1) >= 2 or job.get('mastering') == 'natural':
+    if job.get('mastering_contract', 1) >= 2 or job.get('mastering')=='natural':
         margins = {}
         saved = cache.get('edges') if cache.get('edge_meter') == continuity.EDGE_METER else None
         for (path, _), receipt in zip(takes, receipts, strict=True):
@@ -244,21 +249,66 @@ def analyze(cache_path, job, takes, receipts, *, store=None):
             margin = saved.get(sha) if isinstance(saved, dict) else None
             margins[sha] = margin if continuity.valid_edges(margin, receipt['samples']) else continuity.observe_edges(path, receipt['samples'])
         updated.update(edge_meter=continuity.EDGE_METER, edges=margins)
-        edits = continuity.plan(job, receipts, diagnostics['takes'], margins)
+        cast_edges = None
+        if 'full_cast' in job['plan']:
+            cast_edges = {}
+            saved = cache.get('cast_edges') if cache.get('cast_edge_meter')==continuity.CAST_EDGE_METER else None
+            for (path,_),receipt in zip(takes,receipts,strict=True):
+                sha = receipt['sha256']
+                if sha in cast_edges:
+                    continue
+                observation = saved.get(sha) if isinstance(saved,dict) else None
+                cast_edges[sha] = (observation if continuity.valid_cast_edges(observation,receipt['samples'])
+                                   else continuity.observe_cast_edges(path,receipt['samples']))
+            updated.update(cast_edge_meter=continuity.CAST_EDGE_METER,cast_edges=cast_edges)
+        calibrated = job.get('mastering')=='natural' and job.get('voice') is not None
+        tail_repairs = None
+        if calibrated and cast_edges is not None and store is not None:
+            from .mastering_tails import prepare
+            tail_repairs, updated['reporting_tail_checks'] = prepare(
+                store, job, takes, receipts, cache.get('reporting_tail_checks'))
+        edits = continuity.plan(job, receipts, diagnostics['takes'], margins, cast_edges,
+                                calibrated=calibrated, tail_repairs=tail_repairs)
         restoration = mastering_bursts.plan(units, takes, receipts) if job.get('mastering') == 'natural' else {}
         if restoration and store is not None:
             old_checks = cache.get('burst_speech_checks')
             if not isinstance(old_checks, dict):
                 old_checks = {}
-            restoration, checks, used = mastering_bursts.check(
-                store, job, takes, receipts, restoration, old_checks,
-                checkpoint=lambda rows: writejson(cache_path, {**cache, **updated,
-                    'burst_speech_checks': {**old_checks, **rows}}))
+            restoration, checks, used = mastering_bursts.check(store,job,takes,receipts,restoration,old_checks,
+                checkpoint=lambda rows:writejson(cache_path,{**cache,**updated,
+                    'burst_speech_checks':{**old_checks,**rows}}))
             updated['burst_speech_checks'] = used
             if checks:
                 diagnostics['burst_speech_checks'] = checks
         for uid, treatment in restoration.items():
             edits.setdefault(uid, {})['burst_restoration'] = treatment
+        if calibrated:
+            from .mastering_levels import plan as level_plan
+            if store is not None:
+                from .mastering_scopes import prepare
+                receipts,scopes = prepare(store,job,takes,receipts,cache.get('delivery_scopes'),
+                    checkpoint=lambda scopes:writejson(cache_path,{**updated,'delivery_scopes':scopes}))
+                updated['delivery_scopes'] = scopes
+            gains,control,observations = level_plan(job,takes,receipts,diagnostics['takes'],edits,cache,
+                checkpoint=lambda observations:writejson(cache_path,{**updated,**observations}))
+            for uid,correction in gains.items():
+                edits.setdefault(uid,{}).update(correction)
+            if cast_edges is not None and store is not None:
+                from .mastering_shared import prepare
+                mix_delays, checks, updated['shared_reply_checks'] = prepare(
+                    store, job, takes, receipts, edits, cast_edges, cache.get('shared_reply_checks'),
+                    rejected=rejected_replies,force_alignment=force_reply_alignment)
+                if mix_delays:
+                    edits = continuity.plan(job, receipts, diagnostics['takes'], margins, cast_edges,
+                                            calibrated=True, tail_repairs=tail_repairs, mix_delays=mix_delays)
+                    for uid,treatment in restoration.items():
+                        edits.setdefault(uid, {})['burst_restoration'] = treatment
+                    for uid,correction in gains.items():
+                        edits.setdefault(uid,{}).update(correction)
+                if checks:
+                    diagnostics['shared_reply_timing'] = checks
+            diagnostics['level_control'] = control
+            updated.update(observations)
         edit_identity = continuity.identity(receipts, units, edits)
         diagnostics['continuity'] = {'recipe': continuity.RECIPE, 'identity': edit_identity, 'edits': edits}
         if edits:

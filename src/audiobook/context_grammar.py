@@ -7,7 +7,7 @@ from .context_candidate import Candidate, Component, exact_components, literal, 
 from .context_forms import MONTHS, SYMBOLS, UNIT_NAMES, currency_name, money_words
 from .linguistic import UNITS as TECHNICAL_UNITS
 from .spoken_forms import identifier, number, ordinal
-from .typed_readings import clock_words
+from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_seconds_words, clock_words
 
 LEFT = r'(?<![\w./:@#$£€+-])(?<![0-9],)'
 RIGHT = r'(?!\w|[.,:/@-]\w|[$£€])'
@@ -16,6 +16,8 @@ SLASH_DATE = r'[0-9]{1,2}/[0-9]{1,2}/(?:[0-9]{4}|[0-9]{2})'
 CLOCK_SUFFIX = r'(?:UTC|GMT)(?![+−-][0-9])|[AP]M|[aApP]\.[ \t]*[mM]\.?(?!\.?\w)'
 CLOCK_CORE = r'([0-9]{1,3}):([0-9]{1,3})(?:[ \t]*(' + CLOCK_SUFFIX + '))?'
 CLOCK = re.compile(CLOCK_CORE)
+CLOCK_TYPOGRAPHIC = re.compile(CLOCK_CORE.replace(r'[ \t]',CLOCK_SPACE))
+CLOCK_DAYPART = re.compile(rf'{CLOCK_SPACE}+(?:in the (?:morning|afternoon|evening)|at night)\b',re.I)
 CLOCK_ZONE = re.compile(r'\s+(?:UTC|GMT|[ECMP][SD]T)\b')
 CLOCK_CLAUSE = re.compile(r"""^,[ \t]+["“'‘(]*[^\W\d_]""")
 AFTER_SENTENCE = re.compile(r"""[.!?]["”’')\]]*\s+["“'‘ \t]*$""")
@@ -23,6 +25,7 @@ CLOCK_SECONDS = (
     r'(?P<hour>0?[1-9]|1[0-2]):(?P<minute>[0-5][0-9]):(?P<second>[0-5][0-9])'
     r'[ \t]*(?P<meridiem>(?i:[AP][.]?[ \t]*M\.?))'
 )
+CLOCK_SECONDS_TYPOGRAPHIC = CLOCK_SECONDS.replace(r'[ \t]',CLOCK_SPACE)
 SERIAL_PAIR = (
     r'(?P<series>[0-9]{1,4})(?P<letters>[A-Z]{2,6})-(?P<first>[0-9]{2,8})'
     r'[ \t]+(?P<join>and|or)[ \t]+-(?P<second_id>[0-9]{2,8})'
@@ -57,12 +60,18 @@ PATTERNS = {
 }
 
 def expressions(lexicon, initialisms, price_nouns, native_names=(), *, precise_codes=False, keyboard=False,
-                character_inventories=False, grouped_units=False):
+                character_inventories=False, grouped_units=False, explicit_clock_words=False, masked_years=False):
     fields=dict(context_lexical.expressions(LEFT,RIGHT,initialisms,native_names,keyboard=keyboard,
                                             character_inventories=character_inventories))
     # A dash between two numbers belongs to the numeric expression.
     precise={name:LEFT+pattern+RIGHT for name,pattern in PRECISE.items()} if precise_codes else {}
     fields={**precise, **PATTERNS, **fields}
+    if not masked_years:
+        fields.pop('masked_year_date')
+    if explicit_clock_words:
+        fields['colon'] = LEFT + CLOCK_TYPOGRAPHIC.pattern + RIGHT
+        if precise_codes:
+            fields['clock_seconds'] = LEFT + CLOCK_SECONDS_TYPOGRAPHIC + RIGHT
     if grouped_units:
         fields['compound_unit'] = LEFT+context_forms.COMPOUND_UNIT+RIGHT
     fields['abbreviation']=PATTERNS['abbreviation'].format(lexicon='|'.join(map(re.escape,lexicon)))
@@ -264,15 +273,15 @@ def candidates(kind, raw, env):
     if kind in COMPOSITES:
         return context_forms.expand(kind, raw, env)
     if kind=='clock_seconds':
-        match=re.fullmatch(CLOCK_SECONDS,raw)
+        expression=CLOCK_SECONDS_TYPOGRAPHIC if env.resolver.explicit_clock_words else CLOCK_SECONDS
+        match=re.fullmatch(expression,raw)
         hour,minute,second,period=match.groups()
-        meridiem=re.sub(r'[. \t]','',period).upper()
+        meridiem=re.sub(r'[.\s]','',period).upper()
         fields={'hour':hour,'minute':minute,'seconds':second,'meridiem':meridiem}
         part=Component('CR-N016','clock_time',(0,match.end('second')),fields)
-        seconds=f'{number(int(second))} '+('second' if int(second)==1 else 'seconds')
         stop=period.endswith('.') and not CLOCK_ZONE.match(env.after) and (
             not env.after.strip() or env.after.lstrip()[0].isupper() or env.after.lstrip()[0] in '"”’)]')
-        spoken=f'{clock_words(hour,minute)} and {seconds} {" ".join(meridiem)}'+('.' if stop else '')
+        spoken=f'{clock_seconds_words(hour,minute,second)} {" ".join(meridiem)}'+('.' if stop else '')
         return [Candidate('clock_time',fields,spoken,('syntax',),(part,))]
     if kind=='related_identifiers':
         series,letters,first,join,second=re.fullmatch(SERIAL_PAIR,raw).groups()
@@ -335,9 +344,10 @@ def candidates(kind, raw, env):
             return []
         return options
     if kind=='colon':
-        clock=CLOCK.fullmatch(raw)
+        expression=CLOCK_TYPOGRAPHIC if env.resolver.explicit_clock_words else CLOCK
+        clock=expression.fullmatch(raw)
         first,second,written_suffix=clock.groups()
-        suffix=written_suffix.translate(str.maketrans('', '', '. \t')).upper() if written_suffix else None
+        suffix=re.sub(r'[.\s]','',written_suffix).upper() if written_suffix else None
         numeric=raw[:clock.end(2)]
         base={'components':[first,second],'separator':':'}
         fallback=literal(raw,exact_components(numeric,':','colon')+((' '+written_suffix) if written_suffix else ''),fields=base)
@@ -348,13 +358,15 @@ def candidates(kind, raw, env):
         if suffix is None and (durations:=colon_duration(first,second,base,fallback,env)):
             return durations
         if len(second)==2 and int(first)<24 and int(second)<60 and (suffix not in ('AM','PM') or 1<=int(first)<=12):
+            designator=not suffix and env.resolver.explicit_clock_words and CLOCK_DESIGNATOR.match(env.after)
             clock_cue=env.cue('clock') if suffix is None else None
             contextual=not (suffix or clock_cue) and not (env.nearby('reference') or env.nearby('ratio')) and (
                 getattr(env.resolver,'narrative_clocks',False) and env.cue('clock_narrative')
                 or (governor:=env.cue('clock_at')) and (env.cue('clock_daypart',side='right')
+                    or env.resolver.explicit_clock_words and CLOCK_DAYPART.match(env.after)
                     or env.cue('clock_transport',side='right') or env.nearby('clock_transport',side='left')
                     or opening_clock(env,governor)))
-            if not (suffix or clock_cue or contextual):return [fallback]
+            if not (suffix or clock_cue or contextual or designator):return [fallback]
             fields={'hour':first,'minute':second,'zone':suffix if suffix in ('UTC','GMT') else None}
             if suffix in ('AM','PM'):
                 fields['meridiem']=suffix
@@ -364,8 +376,9 @@ def candidates(kind, raw, env):
                 punctuation='.' if stop and not CLOCK_ZONE.match(env.after) else ''
                 return [Candidate('clock_time',fields,clock_words(first,second)+' '+' '.join(suffix)+punctuation,('syntax',),(part,))]
             # The existing formatter still owns unsuffixed clocks and UTC/GMT.
-            return [Candidate('clock_time',fields,clock_words(first,second) if contextual else None,
-                              ('governor','nearby') if contextual and env.neighbors else ('governor',) if contextual else ('syntax',))]
+            spoken=clock_words(first,second,has_designator=bool(designator)) if contextual or designator else None
+            supports=('governor','nearby') if contextual and env.neighbors else ('governor',) if contextual else ('syntax',)
+            return [Candidate('clock_time',fields,spoken,supports)]
         return [fallback]
     if kind=='parentheses':
         amount=raw[1:-1].strip()

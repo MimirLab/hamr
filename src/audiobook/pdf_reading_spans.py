@@ -1,6 +1,6 @@
 """Bind qualified PDF readings to the shared paragraph and table spans."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 
 
 @dataclass(frozen=True)
@@ -18,6 +18,20 @@ class Observation:
 
 def span(source, start, end, reading, *, kind='formula'):
     return {'kind':kind,'source_start':start,'source_end':end,'source':source[start:end],'reading':reading}
+
+
+def include_font_styles(document):
+    """Admit exact native typography under the current narration rules."""
+    blocks = []
+    for block in document.blocks:
+        native = block.locator.get('pdf_font_styles',())
+        verified = [mark for mark in native if 0<=mark['source_start']<mark['source_end']<=len(block.source)
+                    and block.source[mark['source_start']:mark['source_end']]==mark['source']]
+        if verified:
+            locator = {**block.locator,'inline_semantics':[*block.locator.get('inline_semantics',()),*verified]}
+            block = replace(block,locator=locator)
+        blocks.append(block)
+    return replace(document,blocks=blocks)
 
 
 def paragraph(block):

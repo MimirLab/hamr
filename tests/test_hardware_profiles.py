@@ -33,13 +33,22 @@ def test_unknown_memory_starts_small_and_does_not_claim_compatibility():
     assert result['uncertainties']
 
 
-@pytest.mark.parametrize('ram,expected', [(24,'cpu-q8'), (10,'cpu-q4')])
+@pytest.mark.parametrize('ram,expected', [(24,'cpu-q8'), (11,'cpu-q6'), (10,'cpu-q4')])
 def test_software_vulkan_or_missing_driver_offers_cpu(ram, expected):
     data = host(ram=ram, vulkan='unavailable');data['gpus'] = []
     result = hardware.advise(data, catalog())
     assert result['recommended_profile']['profile'] == expected
     assert not result['recommended_profile']['automatic_eligible']
     assert all(p['compatibility']=='unavailable' for p in result['profiles'] if p['implemented'] and p['id'].startswith('vulkan-'))
+
+
+def test_cpu_q6_timing_evidence_stays_on_the_tested_platform():
+    data = host(ram=11, vulkan='unavailable', system='Windows')
+    data['gpus'] = []
+    result = hardware.advise(data, catalog())
+    assert result['recommended_profile']['profile'] == 'cpu-q4'
+    q6 = next(row for row in result['profiles'] if row['id']=='cpu-q6')
+    assert q6['testing_status']=='implemented_experimental' and q6['testing_evidence'] is None
 
 
 def test_missing_linked_loader_does_not_suggest_cpu_will_fix_it():
@@ -97,6 +106,26 @@ def test_doctor_applies_the_tightest_cgroup_memory_headroom(tmp_path,monkeypatch
     assert hardware.advise(observed,catalog())['recommended_profile'] is None
 
 
+@pytest.mark.parametrize(('reserved','host_budget','expected'),[(0,20,6),(5,20,3),(0,4,4),('max',20,1)])
+def test_linux_fit_credits_only_clean_inactive_disk_cache(tmp_path,reserved,host_budget,expected):
+    gib = hardware.GIB
+    proc,sys = tmp_path/'proc',tmp_path/'sys'
+    (proc/'self').mkdir(parents=True)
+    (proc/'self/cgroup').write_text('0::/parent/child\n')
+    parent = sys/'fs/cgroup/parent'
+    child = parent/'child'
+    child.mkdir(parents=True)
+    # The child has more usable room than its ancestor. Active data, shared
+    # memory and uncommitted writes still count under the ancestor's cap.
+    for folder,limit,used in ((parent,8,7),(child,9,3)):
+        (folder/'memory.max').write_text(str(limit*gib))
+        (folder/'memory.current').write_text(str(used*gib))
+    fields = {'file':7,'shmem':1,'inactive_file':6,'file_dirty':1,'file_writeback':0}
+    (parent/'memory.stat').write_text(''.join(f'{key} {value*gib}\n' for key,value in fields.items()))
+    (parent/'memory.min').write_text('max' if reserved=='max' else str(reserved*gib))
+    assert hardware.effective_ram(host_budget*gib,sys,proc)==expected*gib
+
+
 def test_every_model_has_cpu_and_vulkan_choices_with_bound_download_sizes():
     records = catalog()
     rows = hardware.profile_catalog(records,{'system':'Linux','arch':'x86_64'})
@@ -104,7 +133,7 @@ def test_every_model_has_cpu_and_vulkan_choices_with_bound_download_sizes():
     runtime = records['runtimes']['hoppou']
     timed, previous = runtime['profile_archives']['linux_x86_64']
     timed_profiles = {'vulkan-f16','vulkan-q8','cpu-q8'}
-    assert set(timed['profiles'])==timed_profiles
+    assert set(timed['profiles'])==timed_profiles|{'cpu-q6'}
     assert timed['quote_guidance']==timed['narration_conditioning']==1
     assert set(previous['profiles'])==timed_profiles and previous['sha256']!=timed['sha256']
     terms = next(f['bytes'] for f in records['packages']['official']['files'] if f['path']=='LICENSE')
@@ -114,12 +143,13 @@ def test_every_model_has_cpu_and_vulkan_choices_with_bound_download_sizes():
         assert gpu['implemented'] and cpu['implemented']
         for row in (gpu,cpu):
             model = records['packages'][row['packages'][0]]['payload_bytes']
-            asset = timed if row['id'] in timed_profiles else runtime['linux_x86_64']
+            asset = timed if row['id'] in timed['profiles'] else runtime['linux_x86_64']
             assert row['download_bytes']==model+asset['bytes']+terms
             assert row['download_bytes']>2*hardware.GIB
     assert not mapping['cuda-bf16-eager']['implemented']
     assert mapping['vulkan-f16']['testing_status'] == 'locally_tested'
     assert mapping['vulkan-q6']['testing_status'] == 'implemented_experimental'
+    assert mapping['cpu-q6']['testing_status'] == 'short_control_tested'
     assert mapping['vulkan-q8-cpu-text-encoder']['settings']['parallel'] == 1
 
 
@@ -193,6 +223,46 @@ def test_speech_diagnostic_advice_uses_current_cpu_ram(tmp_path,monkeypatch,avai
     assert advisory['recommended']==profile
     assert advisory['download_bytes']==800847271
     assert not (tmp_path/asr_fluid.RECORD).exists()
+
+
+def test_fluid_rechecks_changed_model_bytes_before_reusing_an_observer(tmp_path,monkeypatch):
+    import os
+    from audiobook import asr_fluid
+    from audiobook.core import Error, digest, filehash, writejson
+
+    model = tmp_path/'model'
+    model.mkdir()
+    weights = model/'weights'
+    weights.write_bytes(b'good')
+    manifest = tmp_path/'assets.json'
+    writejson(manifest,{'files':[{'path':weights.name,'bytes':4,'sha256':digest(b'good')}]})
+    monkeypatch.setattr(asr_fluid,'ASSETS',manifest)
+    monkeypatch.setattr(asr_fluid,'observer_identity',lambda:('ffmpeg','fixture'))
+    hashed = []
+
+    def count_hash(path):
+        hashed.append(path)
+        return filehash(path)
+
+    monkeypatch.setattr(asr_fluid,'filehash',count_hash)
+    recipe = asr_fluid.Recipe('python',str(model))
+    expected = recipe.identity()
+    assert recipe.identity()==expected
+    assert hashed==[weights]
+
+    previous = weights.stat()
+    weights.write_bytes(b'evil')
+    os.utime(weights,ns=(previous.st_atime_ns,previous.st_mtime_ns))
+    with pytest.raises(Error) as failure:
+        recipe.identity()
+    assert failure.value.code=='asr_diagnostic_integrity'
+    assert hashed==[weights,weights]
+
+    replacement = model/'new-weights'
+    replacement.write_bytes(b'good')
+    replacement.replace(weights)
+    assert recipe.identity()==expected
+    assert hashed==[weights,weights,weights]
 
 
 @pytest.mark.parametrize(('available','system','requested','active','recommended'),[

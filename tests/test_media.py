@@ -117,6 +117,44 @@ def test_real_cli_metadata_clear_remux_preserves_packets_clips_and_previous_book
     assert packet_hash(third/'book.m4b')==audio
 
 
+@pytest.mark.parametrize('legacy_checkpoint',[False,True])
+def test_metadata_repackage_requires_the_original_recording_even_at_the_same_length(tmp_path,legacy_checkpoint):
+    source=tmp_path/'book.txt'
+    source.write_text('The printed sentence stays the same.')
+    store,job=prepared(tmp_path,source)
+    job['mastering']='off'
+    store.save(job)
+    jid=job['id']
+    original=Path(render(store,jid,allow_synthesis=False)['output'])
+    original_packet_hash=packet_hash(original/'book.m4b')
+    original_manifest=json.loads((original/'manifest.json').read_text())
+    original_report=json.loads((original/'report.json').read_text())
+    repair(store,jid,metadata={'title':'An updated title'})
+    revision=store.get(jid)
+    assert revision['plan']['plan_sha256']==original_manifest['plan_sha256']
+    assert revision['metadata_repackage']['takes_sha256']==original_manifest['takes_sha256']
+    if legacy_checkpoint:
+        del revision['metadata_repackage']['takes_sha256']
+        store.save(revision)
+    clip=clip_key(revision['plan']['utterances'][0],revision)
+    directory=store.root/'clips'/clip
+    samples=valid_clip(store,clip)['samples']
+    replacement=(10000*np.sin(np.arange(samples)*2*np.pi*330/RATE)).astype('<i2').tobytes()
+    _,receipt=validate_pcm(replacement)
+    atomic(directory/'audio.pcm',replacement)
+    writejson(directory/'receipt.json',{**receipt,'key':clip})
+    outcome=render(store,jid,allow_synthesis=False)
+    assert outcome['status']=='ready' and outcome['metrics']['clips_rendered']==0
+    export=Path(outcome['output'])
+    report=json.loads((export/'report.json').read_text())
+    assert report['publication_metadata']['audio_stream_copy'] is False
+    # Older FFmpeg decoders can emit the final AAC frame's padding.
+    assert report['pcm_samples']==original_report['pcm_samples']
+    assert report['decoded_audio']==original_report['decoded_audio']
+    assert packet_hash(export/'book.m4b')!=original_packet_hash
+    assert packet_hash(original/'book.m4b')==original_packet_hash
+
+
 def test_a_playable_but_shortened_container_is_rejected(tmp_path):
     source=tmp_path/'book.md';source.write_text('# One\n\nA source passage.\n\n# Two\n\nThe final canary remains.')
     store,job=prepared(tmp_path,source);out=Path(render(store,job['id'],allow_synthesis=False)['output']);c=json.loads((out/'companion.json').read_text());short=tmp_path/'short.m4b'
@@ -126,7 +164,8 @@ def test_a_playable_but_shortened_container_is_rejected(tmp_path):
     assert not verify_publication(out,store.get(job['id']))
 
 
-def test_chapter_duration_cannot_hide_missing_decoded_audio(tmp_path):
+@pytest.mark.parametrize('missing_samples',[2200,240])
+def test_chapter_duration_cannot_hide_missing_decoded_audio(tmp_path,missing_samples):
     source=tmp_path/'book.md'
     source.write_text('# One\n\nThe first passage.\n\n# Two\n\nThe last passage.')
     store,job=prepared(tmp_path,source)
@@ -139,7 +178,7 @@ def test_chapter_duration_cannot_hide_missing_decoded_audio(tmp_path):
     shortened=tmp_path/'shortened audio.m4b'
     subprocess.run(['ffmpeg','-v','error','-nostdin','-i',output/'book.m4b',
                     '-map','0:a:0','-map_metadata','0','-map_chapters','0',
-                    '-af',f'atrim=end_sample={expected-2200}','-c:a','aac',
+                    '-af',f'atrim=end_sample={expected-missing_samples}','-c:a','aac',
                     '-movflags','+faststart+disable_chpl','-f','mp4',shortened],check=True)
     verify_container(shortened,companion['chapters'],expected)
     with pytest.raises(Error) as failure:
@@ -166,13 +205,14 @@ def test_failed_full_audio_decode_does_not_publish(tmp_path,monkeypatch):
     source=tmp_path/'book.md'
     source.write_text('A connected recording to package.')
     store,job=prepared(tmp_path,source)
-    real_run=media.run
+    real_popen=media.subprocess.Popen
 
     def failed_decode(args,*a,**kw):
-        if '-xerror' in args:raise Error('subprocess_failed','Fixture decoder failure.')
-        return real_run(args,*a,**kw)
+        if '-xerror' in args and args[-1]=='pipe:1':
+            args=[sys.executable,'-c','raise SystemExit(1)']
+        return real_popen(args,*a,**kw)
 
-    monkeypatch.setattr(media,'run',failed_decode)
+    monkeypatch.setattr(media.subprocess,'Popen',failed_decode)
     with pytest.raises(Error) as failure:render(store,job['id'],allow_synthesis=False)
     assert failure.value.code=='audio_decode_failed'
     assert not jobs.final_path(job).exists()

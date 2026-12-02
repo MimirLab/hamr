@@ -10,6 +10,8 @@ UNITS = {'mL': 'milliliter', '°C': 'degree Celsius', '°F': 'degree Fahrenheit'
 CLOCK_LABEL = r'(?:departure|arrival)(?: time)?|clock reads'
 CLOCK = r'(?i:' + CLOCK_LABEL + r')(?:\s*:\s*|\s+)(?:[01]?[0-9]|2[0-3]):[0-5][0-9]'
 CLOCK_END = RIGHT + r'(?!\s+(?:UTC|GMT|ratio|seconds?|minutes?|milliseconds?|hours?)\b)'
+CLOCK_SPACE = r'[ \t\u00a0\u202f]'
+CLOCK_DESIGNATOR = re.compile(rf"{CLOCK_SPACE}+o['’]clock(?!\w)",re.I)
 # A recognizer can put a sentence stop between an explicit clock label and
 # its value. The cue must be immediately adjacent to the value in its text.
 CLOCK_OBSERVATION = re.compile(r'\b((?i:departure time|arrival time|clock reads)(?:[,:]\s*|\.\s+|\s+))'
@@ -43,9 +45,17 @@ def decimal(raw):
     return sign + spoken + (' point ' + identifier(fraction) if dot else '')
 
 
-def clock_words(hour, minute):
+def clock_words(hour, minute, *, has_designator=False):
     minutes = int(minute)
-    return number(int(hour)) + (' o’clock' if minutes == 0 else (' oh ' if minutes < 10 else ' ') + number(minutes))
+    if minutes == 0:
+        return number(int(hour)) + ('' if has_designator else ' o’clock')
+    return number(int(hour)) + (' oh ' if minutes < 10 else ' ') + number(minutes)
+
+
+def clock_seconds_words(hour, minute, seconds):
+    count = int(seconds)
+    unit = 'second' if count==1 else 'seconds'
+    return f'{clock_words(hour,minute)} and {number(count)} {unit}'
 
 
 def clock_observation(text):

@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import ctypes.util
 import io
+import os
 from pathlib import Path
 import platform
 import re
@@ -52,6 +53,22 @@ def _integer(path):
         return None
 
 
+def _reclaimable_file_cache(folder, used):
+    """Credit inactive disk pages that can be reclaimed without swap or writeback."""
+    minimum = _read(folder/'memory.min')
+    if minimum=='max':
+        return 0
+    fields = dict(re.findall(
+        r'^(file|shmem|inactive_file|file_dirty|file_writeback)\s+(\d+)$',
+        _read(folder/'memory.stat'), re.M))
+    if len(fields)!=5:
+        return 0
+    cold = min(int(fields['inactive_file']),int(fields['file'])-int(fields['shmem']))
+    clean = cold-int(fields['file_dirty'])-int(fields['file_writeback'])
+    above_reserve = used-(int(minimum) if minimum.isdecimal() else 0)
+    return max(0,min(clean,above_reserve))
+
+
 def effective_ram(host_available,sysroot,procroot):
     """Limit available memory to the tightest Linux cgroup v2 ancestor."""
     root=sysroot/'fs/cgroup'
@@ -62,7 +79,9 @@ def effective_ram(host_available,sysroot,procroot):
         for folder in (group,*group.parents):
             if not folder.is_relative_to(root):break
             limit,used=_integer(folder/'memory.max'),_integer(folder/'memory.current')
-            if limit is not None and used is not None:candidates.append(max(0,limit-used))
+            if limit is not None and used is not None:
+                cache = _reclaimable_file_cache(folder,used)
+                candidates.append(max(0,limit-max(0,used-cache)))
     return min(candidates,default=None)
 
 
@@ -123,6 +142,8 @@ def inspect_host(sysroot=Path('/sys'), procroot=Path('/proc'), command=_command)
         total, used = gpu.get('vram_bytes'), gpu.get('used_bytes')
         gpu['available_vram_bytes'] = max(0, total-used) if total is not None and used is not None else None
         gpu['memory_kind'] = 'dedicated' if total else 'unknown_or_shared'
+        if linux and gpu['vendor']=='AMD' and gpu['driver']=='amdgpu':
+            gpu['rocm_kfd_access'] = os.access('/dev/kfd',os.R_OK|os.W_OK)
     vulkan = {'status': 'unknown', 'loader_found': bool(ctypes.util.find_library('vulkan')), 'devices': [],
               'reason': 'vulkaninfo is not installed; GPU/driver presence alone does not prove usable Vulkan. Install vulkan-tools and run vulkaninfo --summary.'}
     if shutil.which('vulkaninfo'):
@@ -157,13 +178,22 @@ def inspect_host(sysroot=Path('/sys'), procroot=Path('/proc'), command=_command)
             for index, device in enumerate(probe.get('devices', [])):
                 if device.get('type') not in ('INTEGRATED_GPU', 'DISCRETE_GPU', 'VIRTUAL_GPU'):
                     continue
-                gpu = next((g for g in gpus if not g.get('vulkan_device') and g.get('pci_id', '').lower() == f'0x{device.get("device_id", -1):04x}'), None)
+                bus = device.get('pci_bus')
+                gpu = next((g for g in gpus if g.get('pci_bus')==bus and bus),None)
+                if gpu is None:
+                    gpu = next((g for g in gpus if not g.get('vulkan_device') and (not bus or not g.get('pci_bus'))
+                                and g.get('pci_id', '').lower() == f'0x{device.get("device_id", -1):04x}'), None)
                 if gpu is None:
                     gpu = next((g for g in gpus if not g.get('vulkan_device') and not g.get('pci_id') and g['name'].casefold() == device['name'].casefold()), None)
                 if gpu is None:
                     gpu = {'device': f'vulkan:{index}', 'vendor': {0x1002:'AMD',0x10de:'NVIDIA',0x8086:'Intel'}.get(device.get('vendor_id'), 'Unknown'), 'driver': 'Vulkan', 'pci_id': f'0x{device.get("device_id", 0):04x}'}
                     gpus.append(gpu)
-                gpu.update(name=device['name'], vulkan_device=True)
+                gpu.update(name=device['name'], vulkan_device=True, vulkan_index=index,
+                           vulkan_api=device.get('api_version'), vulkan_driver=device.get('driver_version'),
+                           vulkan_driver_cache=device.get('driver_cache_uuid'), vulkan_device_uuid=device.get('device_uuid'),
+                           vulkan_driver_uuid=device.get('driver_uuid'))
+                if bus:
+                    gpu['pci_bus'] = bus
                 gpu['memory_kind'] = 'shared' if device['type'] == 'INTEGRATED_GPU' else 'dedicated'
                 if not gpu.get('vram_bytes'):
                     gpu['vram_bytes'] = device.get('vram_bytes')
@@ -179,8 +209,9 @@ def inspect_host(sysroot=Path('/sys'), procroot=Path('/proc'), command=_command)
         total, available, avx2 = windows_memory()
     host_available=available
     if linux:available=effective_ram(available,sysroot,procroot)
+    cpu_count = len(os.sched_getaffinity(0)) if hasattr(os,'sched_getaffinity') else os.cpu_count()
     return {'system': system, 'arch': platform.machine(), 'gpus': gpus,
-            'ram_total_bytes': total, 'ram_available_bytes': available, 'cpu_avx2': avx2, 'vulkan': vulkan,
+            'ram_total_bytes': total, 'ram_available_bytes': available, 'cpu_avx2': avx2, 'cpu_count': cpu_count, 'vulkan': vulkan,
             'host_ram_available_bytes':host_available,'cgroup_ram_limited':linux and available!=host_available}
 
 
@@ -210,6 +241,9 @@ def profile_catalog(catalog, host=None):
                 tested = ('A short Linux control survived interruption and passed speech and M4B checks.'
                           if variant == 'linux_x86_64' else
                           'A short control passed speech and M4B checks on a native Windows runner.')
+            if row['id'] == 'cpu-q6' and variant == 'linux_x86_64' and runtime.get('quote_guidance') == 1:
+                status = 'short_control_tested'
+                tested = 'Short Linux Full Cast and timed-whisper controls passed offline speech and M4B checks.'
             row.update(platforms=['Linux x86_64 with AVX2','Windows x86_64 with AVX2 (preview)'], precision=precision,
                        estimated_peak_vram_gib=list(vram), estimated_peak_system_ram_gib=list(ram),
                        memory_basis='Planning estimates; upstream approximate GPU footprint plus transient headroom. System RAM/offload peaks unmeasured.',
@@ -301,19 +335,22 @@ def advise(host, catalog):
     roomy = [r for r in gpu_rows if free is not None and free >= r['estimated_peak_vram_gib'][1]*GIB]
     choice = next(iter(roomy), None) or min(gpu_rows, key=lambda r: r['estimated_peak_vram_gib'][1], default=None)
     if choice is None:
-        q8, q4 = by_id.get('cpu-q8'), by_id.get('cpu-q4')
-        if q8 and q8['compatibility'] == 'likely':
-            choice = q8
-        elif q4 and q4['compatibility'] in ('likely', 'tentative'):
+        choice = next((row for profile in ('cpu-q8', 'cpu-q6') if (row := by_id.get(profile))
+                       and row['compatibility'] == 'likely' and row['testing_status'] == 'short_control_tested'), None)
+        q4 = by_id.get('cpu-q4')
+        if choice is None and q4 and q4['compatibility'] in ('likely', 'tentative'):
             choice = q4
     if choice:
-        cpu = choice['settings'].get('device') == 'cpu'
+        quality_basis = {
+            'cpu-q8': 'prefer the tested Q8 CPU option when memory permits',
+            'cpu-q6': 'prefer the tested Q6 CPU option when the estimated Q8 working range is tight',
+            'cpu-q4': 'prefer the smallest implemented CPU option when memory is tight',
+        }.get(choice['id'], 'prefer reference precision when headroom permits; quality equivalence has not been established')
         recommendation = {'profile': choice['id'], 'command': f'hamr setup --profile {choice["id"]}',
                           'confidence': 'tentative' if choice['compatibility'] != 'likely' or len(host['gpus']) > 1 else 'moderate',
                           'reasons': choice['reasons'], 'testing_status': choice['testing_status'],
                           'uncertainty': 'Fit estimate. Setup checks loading on this computer. Choosing the best sound requires a matched listening comparison.',
-                          'quality_basis': ('prefer the tested Q8 CPU option when memory permits' if cpu else
-                                            'prefer reference precision when headroom permits; quality equivalence has not been established'),
+                          'quality_basis': quality_basis,
                           'automatic_eligible': choice['compatibility'] == 'likely' and choice['testing_status'] == 'locally_tested' and len(host['gpus']) <= 1}
     else:
         recommendation = None

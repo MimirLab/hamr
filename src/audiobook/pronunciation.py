@@ -1,10 +1,86 @@
-"""Source-scoped PLS aliases and explicit unsupported-phoneme dispositions."""
+"""Source-scoped pronunciation hints and observed name spellings."""
+from functools import lru_cache
+from pathlib import Path
 import re
 from lxml import etree
-from .core import digest
+from .core import digest, loadjson
 from .source_math import MATH_SPANS
 
 PROTECTED_SPANS = MATH_SPANS | {'note_reference','ruby','hidden'}
+SOURCE_WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)?|\d+")
+WORD = re.compile(r"[a-z]+(?:'[a-z]+)?|\d+")
+NAME_SPELLINGS = Path(__file__).with_name('timing_name_spellings.json')
+# The exact spoken letter and alternate transcript spellings, checked in
+# the original literary context. The first form is the synthesis spelling.
+MASKED_LETTER_READINGS = {'L': ('ell','el','elle')}
+MASKED_LETTER = re.compile(r'(?i:\b(?:at|from|in|to))[ \t]+(?P<letter>['
+                           + ''.join(MASKED_LETTER_READINGS) + r'])(?:—|–|--)(?![\w—–-])')
+
+
+def words(text):
+    return WORD.findall(text.lower().replace('’', "'"))
+
+
+def masked_letter_spellings(text):
+    """Alternate spellings at the exact word site of a printed place initial."""
+    sites = {match.start('letter'):match['letter'] for match in MASKED_LETTER.finditer(text)}
+    return [[index,spelling,letter.lower()] for index,token in enumerate(SOURCE_WORD.finditer(text))
+            if (letter:=sites.get(token.start())) for spelling in MASKED_LETTER_READINGS[letter]]
+
+
+@lru_cache(maxsize=1)
+def name_spelling_groups():
+    # The timing lexicon uses matching CMUdict pronunciations. Cambridge
+    # also gives the same pronunciations for these two additional pairs.
+    groups = [*loadjson(NAME_SPELLINGS)['groups'], ('davies','davis'), ('griffon','gryphon')]
+    # CMUdict 74790861 records S AY1 M for both surname spellings.
+    groups.append(('sime','syme'))
+    # These have the same single CMUdict reading. Philips has two readings.
+    groups.append(('phillipps','phillips','philipps'))
+    # CMUdict 74790861 records K EY1 L for both words.
+    groups.append(('cale','kale'))
+    return {name:group for group in groups for name in group}
+
+
+def pronunciation_roles(role_names):
+    """Index printed aliases and the bare surnames of titled cast roles."""
+    from .dialogue_identity import TITLES
+
+    index = {}
+    for label, actors in role_names.items():
+        name = label.casefold().replace('’', "'")
+        index.setdefault(name,set()).update(actors)
+        name = name.removeprefix('the ')
+        index.setdefault(name,set()).update(actors)
+        parts = name.split()
+        if len(parts)>1 and parts[-2].rstrip('.') in TITLES:
+            index.setdefault(parts[-1],set()).update(actors)
+    return index
+
+
+def name_observation_spellings(text):
+    """Match verified name spellings at their original word positions."""
+    tokens = list(SOURCE_WORD.finditer(text))
+    observed_words = [match[0].lower().replace('’',"'") for match in tokens]
+    if observed_words!=words(text):
+        return []
+    names = {}
+    groups = name_spelling_groups()
+    for index,match in enumerate(tokens):
+        start,end = match.span()
+        if ((start and (text[start-1].isalnum() or text[start-1]=='_'))
+                or (end<len(text) and (text[end].isalnum() or text[end]=='_'))):
+            continue
+        surface = match[0].replace('’',"'")
+        stem = surface.removesuffix("'s")
+        name = stem.lower()
+        if stem.istitle() and name in groups:
+            names[index] = name,surface[len(stem):]
+    # Distinct source names stay distinct even when a pronunciation is shared.
+    written = {name for name,_ in names.values()}
+    return [[index,other+suffix,name+suffix] for index,(name,suffix) in names.items()
+            if written.intersection(groups[name])=={name}
+            for other in groups[name] if other!=name]
 
 
 def attribute(node,name,inherit=False):

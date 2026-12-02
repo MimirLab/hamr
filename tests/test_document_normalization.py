@@ -4,7 +4,7 @@ import zipfile
 import pytest
 from reportlab.pdfgen.canvas import Canvas
 
-from audiobook.core import Error, digest
+from audiobook.core import Block, Document, Error, digest
 from audiobook.importers import cached_inspect, epub, inspect, markdown, pdf
 from audiobook.planner import normalize, plan
 from audiobook.speech_compare import comparison_tokens, mathematical_markers
@@ -136,6 +136,142 @@ def test_unknown_legacy_encoding_is_an_actionable_error(tmp_path):
     assert raised.value.code == 'text_encoding'
 
 
+@pytest.mark.parametrize(('codec','declaration','body','selected'),[
+    ('iso-8859-1','ISO-8859-1','Café is written as café.','iso8859-1'),
+    ('windows-1252','Windows-1252','“Café costs €2,” she said.','cp1252'),
+    ('utf-8','ISO-8859-1','“Café costs €2,” she said.','utf-8'),
+])
+def test_gutenberg_legacy_encoding_is_decoded_without_changing_source_bytes(tmp_path,codec,declaration,body,selected):
+    source = tmp_path/'Book.txt'
+    prefix = ('The Project Gutenberg EBook of Book, by Author\r\n\r\n'
+              f'Character set encoding: {declaration}\r\n\r\n'
+              '*** START OF THIS PROJECT GUTENBERG EBOOK BOOK ***\r\n\r\n')
+    raw = (prefix+body+'\r\n').encode(codec)
+    source.write_bytes(raw)
+    document = cached_inspect(source,tmp_path/'cache')
+    info = document.inventory[0]
+    assert document.source_sha256==digest(raw) and source.read_bytes()==raw
+    assert info['encoding']==selected
+    assert info.get('encoding_source')==('publisher_header' if selected!='utf-8' else None)
+    assert document.blocks[-1].locator['exact']==body+'\r\n'
+
+
+@pytest.mark.parametrize('declaration',[
+    '*** START OF THIS PROJECT GUTENBERG EBOOK BOOK ***\nCharacter set encoding: ISO-8859-1',
+    'Character set encoding: Latin-1\nCharacter set encoding: Windows-1252\n'
+    '*** START OF THIS PROJECT GUTENBERG EBOOK BOOK ***',
+])
+def test_legacy_gutenberg_declaration_must_be_unambiguous_and_in_the_header(tmp_path,declaration):
+    path = tmp_path/'Book.txt'
+    path.write_bytes(f'The Project Gutenberg EBook of Book\n{declaration}\n\nCafé'.encode('latin-1'))
+    with pytest.raises(Error) as exc:
+        inspect(path)
+    assert exc.value.code=='text_encoding'
+
+
+@pytest.mark.parametrize('last_heading', ['CHAPTER II','CHAPTER II (AND LAST)'])
+@pytest.mark.parametrize('appendix', ['', '\nAPPENDIX\n\nThe author returned to the village.\n'])
+def test_gutenberg_wrapper_and_verified_contents_stay_in_the_companion(tmp_path,last_heading,appendix):
+    path = tmp_path/'example.txt'
+    original = ('The Project Gutenberg EBook of Example\nTitle: Example\nPublisher introduction.\n'
+                '*** START OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\n'
+                'CONTENTS\n\nCHAPTER PAGE\n\nI FIRST  1\n\nII SECOND  3\n\n'
+                'ILLUSTRATIONS\n\nTree from the front garden  2\n\n'
+                'CHAPTER I\n\nFIRST\n\nNora waited.\n\n'
+                f'{last_heading}\n\nSECOND\n\nNora went home.\n\n'
+                f'* * * *\n\nTranscriber’s notes:\n\nPage 4 was corrected.\n{appendix}'
+                '*** END OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\nLicense text.\n')
+    path.write_text(original,encoding='utf-8')
+    document = inspect(path)
+    reading = plan(document,{'full_cast':True})
+    planned = speech(reading)
+    assert document.title=='Example'
+    assert reading['chapters']==['Chapter I — FIRST','Chapter II — SECOND']
+    assert 'Nora waited.' in planned and 'Nora went home.' in planned
+    if appendix:
+        assert 'The author returned to the village.' in planned
+    for element in ('Publisher introduction.','I FIRST  1','Tree from the front garden','Page 4 was corrected.','License text.'):
+        assert element not in planned
+        assert any(element in item.locator['exact'] and item.role=='furniture' for item in document.blocks)
+    assert all(original[item.locator['start']:item.locator['end']]==item.locator['exact'] for item in document.blocks)
+
+
+def test_gutenberg_mismatched_wrappers_do_not_hide_source_text(tmp_path):
+    path = tmp_path/'example.txt'
+    path.write_text('The Project Gutenberg EBook of Example\n\n'
+                    '*** START OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\n\nThe story begins.\n\n'
+                    '*** END OF THIS PROJECT GUTENBERG EBOOK ANOTHER BOOK ***\n',encoding='utf-8')
+    document = inspect(path)
+    assert all(item.role=='body' for item in document.blocks)
+    assert 'The story begins.' in speech(plan(document))
+
+
+@pytest.mark.parametrize('policy',[{}, {'full_cast':True}, {'delivery':{'flow':'segmented'}}])
+def test_gutenberg_illustration_caption_has_its_own_reading_and_preserves_print(tmp_path,policy):
+    path = tmp_path/'illustrated.txt'
+    original = ('The Project Gutenberg EBook of Example\nTitle: Example\n\n'
+                '*** START OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\n\n'
+                '“Come here,” said Nora.\n\n'
+                '[Illustration: “Who goes there?” said Miriam at\n'
+                'the old gate.]\n\n'
+                '[Illustration]\n\n'
+                'Nora closed the door.\n\n'
+                'She copied [Illustration: a tree] onto the card.\n\n'
+                '*** END OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\n')
+    path.write_text(original,encoding='utf-8')
+    document = inspect(path)
+    saved = document.json()
+    reading = plan(document,policy)
+    block = next(item for item in document.blocks if 'said Miriam' in item.source)
+    decision = next(row for row in reading['decisions'] if row['block']==block.id)
+    assert decision['source']==block.source and decision['spoken_prefix']=='Illustration caption. '
+    assert original[block.locator['start']:block.locator['end']]==block.locator['exact']
+    caption = [u for u in reading['utterances'] if block.id in u['sources']]
+    assert caption and all(u['sources']==[block.id] for u in caption)
+    assert 'Illustration caption.' in caption[0]['text']
+    assert '[Illustration:' not in ' '.join(u['text'] for u in caption)
+    assert 'said Miriam at the old gate.' in ' '.join(u['text'] for u in caption)
+    if policy.get('full_cast'):
+        assert all(u['cast']['speaker']=='narrator' for u in caption)
+        assert 'Miriam' not in {role['label'] for role in reading['full_cast']['roles']}
+    empty = next(row for row in reading['decisions'] if row['source']=='[Illustration]')
+    assert empty['action']=='companion' and empty['spoken']==''
+    assert 'copied [Illustration: a tree] onto the card.' in speech(reading)
+    assert document.json()==saved
+    assert '[Illustration:' in speech(plan(document,policy,rule_revision='faithful-125'))
+
+
+@pytest.mark.parametrize('policy',[{}, {'full_cast':True}])
+def test_gutenberg_plain_text_italics_preserve_words_and_literal_underscores(tmp_path,policy):
+    path = tmp_path/'edition.txt'
+    body = ('_Published October, 1905_\r\n\r\n'
+            '“Follow the _Old\r\nNorth Road_,” said Nora.\r\n\r\n'
+            '[Illustration: A _19th Century_ engraving.]\r\n\r\n'
+            'He read _Ti--aras_ aloud.\r\n\r\n'
+            'Keep `code _name_`, variable _count_, item_key, _123_, and _unmatched.\r\n\r\n')
+    source = ('The Project Gutenberg EBook of Example\r\nTitle: Example\r\n\r\n'
+              '*** START OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\r\n\r\n'
+              +body+'*** END OF THIS PROJECT GUTENBERG EBOOK EXAMPLE ***\r\n')
+    path.write_bytes(source.encode())
+    document = inspect(path)
+    saved = document.json()
+    current = plan(document,policy)
+    decisions = {row['source']:row['spoken'] for row in current['decisions']}
+    for marker in ('Published October, 1905','Old\r\nNorth Road','19th Century','Ti--aras'):
+        spoken, = [value for original,value in decisions.items() if f'_{marker}_' in original]
+        assert spoken and '_' not in spoken
+    assert 'Old North Road' in speech(current)
+    for literal in ('_name_','_count_','item_key','_123_','_unmatched'):
+        assert literal in speech(current)
+    if policy.get('full_cast'):
+        assert any(row['cast']['label']=='Nora' and 'Old North Road' in row['text'] for row in current['utterances'])
+    assert all(source[item.locator['start']:item.locator['end']]==item.locator['exact'] for item in document.blocks)
+    assert document.json()==saved
+    assert '_Published October, 1905_' in speech(plan(document,policy,rule_revision='faithful-142'))
+    path.write_bytes(body.encode())
+    assert '_Published October, 1905_' in speech(plan(inspect(path),policy))
+
+
 def test_typed_readings_preserve_distinct_repeated_ranges_and_unknown_forms():
     text = 'Room 007 costs $12.50. Departure 08:05. Record 0.080 and 0.080. Use 1,234.500 mL at 20 °C. Dates 03/04 and v1.090 stay literal.'
     decision = plan(markdown(text.encode()))['decisions'][0]
@@ -195,6 +331,63 @@ def test_unknown_character_is_localized_and_can_be_repaired():
     policy = {'source_sha256':doc.source_sha256,'blocks':{bad['block']:{'verified':True,'action':'speak',
               'reason':'Checked the original visual reading.', 'expected_source_sha256':digest(bad['source'].encode()),'spoken':'Value 0.93 is uncertain.'}}}
     assert 'Value 0.93' in speech(plan(doc,{'document':policy}))
+
+
+@pytest.mark.parametrize('policy', [{}, {'full_cast':{}}])
+def test_repeated_email_header_repairs_only_missing_closing_punctuation(policy):
+    source = io.BytesIO()
+    with zipfile.ZipFile(source,'w') as book:
+        book.writestr('META-INF/container.xml','<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>')
+        book.writestr('book.opf','<package><manifest><item id="a" href="a.xhtml"/>'
+                      '<item id="b" href="b.xhtml"/></manifest><spine><itemref idref="a"/>'
+                      '<itemref idref="b"/></spine></package>')
+        book.writestr('a.xhtml','<html><body><h1>First</h1><p><b>From:</b> “Nora Page”</p>'
+                      '<p>&lt;nora@example.test&gt;</p><p>The first letter.</p></body></html>')
+        book.writestr('b.xhtml','<html><body><h1>Second</h1><p><b>From:</b> “Nora Page��</p>'
+                      '<p>&lt;nora@example.test&gt;</p><p>“Read the letter,” said Mira.</p></body></html>')
+    document = epub(source.getvalue())
+    raw = {block.id:block.source for block in document.blocks}
+    result = plan(document,policy)
+    assert '“Read the letter,” said Mira.' in raw.values()
+    assert not result['issues']
+    repaired, = [row for row in result['decisions'] if row.get('source_character_repair')]
+    repair = repaired['source_character_repair']
+    assert repaired['action']=='speak' and repaired['spoken']=='From: “Nora Page”'
+    assert repaired['source']==raw[repaired['block']]=='From: “Nora Page��'
+    assert repaired['source'][repair['start']:repair['end']]=='��'
+    assert repaired['source_characters']['count']==2 and repair['replacement']=='”'
+    for evidence in (repair['target'],repair['witness']):
+        assert evidence['sha256']==digest(raw[evidence['block']].encode())
+        assert evidence['address_sha256']==digest(raw[evidence['address_block']].encode())
+    assert repaired['spoken'] in speech(result)
+    if policy:
+        dialogue = result['full_cast']['quotation_fragments']
+        excluded = {repair['target']['block'],repair['witness']['block']}
+        assert not any(part['block'] in excluded for quote in dialogue for part in quote['parts'])
+        header_takes = [unit for unit in result['utterances'] if any(
+            part['block']==repaired['block'] for part in unit['cast']['reading_parts'])]
+        assert header_takes and all(unit['cast']['speaker']=='narrator' for unit in header_takes)
+        assert any(unit['cast']['label']=='Mira' and 'Read the letter' in unit['text']
+                   for unit in result['utterances'])
+    assert plan(document,policy,rule_revision='faithful-111')['issues'][0]['block']==repaired['block']
+    assert {block.id:block.source for block in document.blocks}==raw
+
+
+@pytest.mark.parametrize('damaged,extra,separate_scope', [
+    ('From: “Nora Pa�� <nora@example.test>', (), False),
+    ('From: “Nora Page�� <different@example.test>', (), False),
+    ('To: “Nora Page�� <nora@example.test>', (), False),
+    ('From: “Nora Page�� and then she laughed.', (), False),
+    ('From: “Nora Page��', ('<nora@example.test>',), True),
+    ('From: “Nora Page�� <nora@example.test>', ('From: “Eli Gray” <nora@example.test>',), False),
+    ('From: “Nora Page��\x1c <nora@example.test>', (), False),
+])
+def test_email_punctuation_repair_requires_exact_source_corroboration(damaged,extra,separate_scope):
+    source = ['From: “Nora Page” <nora@example.test>',damaged,*extra]
+    blocks = [Block(str(index), text, {'format':'epub','occurrence':2 if separate_scope and index==2 else 1})
+              for index,text in enumerate(source)]
+    decision = plan(Document('Mail','epub','hash',blocks))['decisions'][1]
+    assert decision['action']=='unreadable' and 'source_character_repair' not in decision
 
 
 def test_nonpainting_pdf_text_admits_an_independent_visual_reading(monkeypatch):

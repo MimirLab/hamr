@@ -1,6 +1,462 @@
-# hamr 0.4.9.dev90
+# hamr development
 
-- Natural mastering now reduces isolated sharp mouth clicks before encoding. Hamr protects authored vocal events, retains the original if an edit introduces a speech-check discrepancy, and preserves chapter and passage timing. Existing books can use `hamr repair JOB --mastering natural` and `hamr resume JOB --no-synthesis`.
+- Mixed quotation marks preserve adjacent narration when a printed vocal report or a clear interruption separates two lines of speech.
+- In development, `hamr series` keeps ordered source editions, links roles after editorial review, and shows the per-volume biographies and citations together. Append a volume and use `series link --extends` to add an appearance while preserving the earlier dossier. Export a cast recipe to reuse a linked actor's exact reference while naming the role as it appears in the destination book.
+- A linked dossier can reopen an exact, source-verified cast record from an earlier development branch through its saved digest.
+- Automatic Full Cast leaves accent open when the source and casting brief give no pronunciation direction.
+- The local cast review shows character biographies, casting instructions, saved voice references, and rendered examples together. The character-only view saves feedback against the selected cast revision.
+- Full Cast can recover a straight opening quote with a malformed curly closing mark. A reversed mark on an interrupted line requires an adjacent printed speech report. Paragraph narration and later speakers keep their own ranges.
+- When a malformed cutoff is followed by a printed reaction and the speech resumes, the reaction keeps its narration range.
+- A printed speaker tag can anchor a multi-paragraph quotation whose final mark uses a different glyph. Named reporting clauses also separate adjacent narration from mixed quotation marks.
+- A self-introduction immediately after a reported reassurance can identify the speaker of both lines.
+- Full Cast can assign a short name reply when another speaker immediately confirms the same name. It can also use a named reaction in the next paragraph to identify an answer to the preceding question.
+- Long renders checkpoint their committed takes and reuse verified take receipts. Fluid speech checks reuse verified hashes for unchanged model files.
+- A cast register retry can use two matching readings that differ from the printed line only by spacing inside one name.
+- Speech review can clear isolated interior word disagreements when each unprompted observer recovers the printed word and its adjacent context at every site disputed by the other. The report keeps both observations bound to the same saved take.
+- Speech comparison recognizes matching spoken forms of numbered parts, ranks, place names and English spelling variants. It preserves changed numeric values and distinct cast names.
+- Full Cast can retake a short actor reply when two speech checkers corroborate the same missing opening word. Both checkers must recover the complete replacement reading.
+- The automatic retake pass checks source-loss candidates first and stops ordinary second-observer batches when enough eligible readings fill the remaining budget. The publication check still evaluates the entire reading.
+
+## hamr 0.4.9.dev162
+
+- Full Cast can use an explicitly recalled meeting to connect an anonymous arrival and a returning character. The identity can carry across chapters when the source witnesses agree.
+- Local reporting clauses, consecutive questions and replies, and explicitly repeated words can establish speech during the witnessed exchange. The narrator and visitor keep their own lines, and a new participant stops the local inference.
+- The cast dossier keeps an aside spoken by the narrator available as prose. It records an actor’s action when the source supplies an actor and a turn for it.
+
+## hamr 0.4.9.dev161
+
+- Full Cast keeps an actor’s thought together when the next line has a report such as “she repeated her words.” The pronoun is the subject of that report. The preceding speech keeps its own speaker evidence.
+- When the speech check disputes the ending of a repeated line read by the narrator, Hamr can try a sentence break in the Breeze request. Both speech checkers must recover the planned words. The companion keeps the original punctuation.
+
+## hamr 0.4.9.dev160
+
+- Full Cast can retry a continuing actor sentence with a pause at the printed comma before a source-verified narrator tag when the first take has no checked cut. It verifies the complete take and both sides of the insertion and keeps the printed punctuation in the companion.
+- Speech timing recognizes the exact abbreviated or spoken title before the same name, such as “Mr Markham” and “Mister Markham.” Treating those spellings alike leaves the physical cut and word checks in force.
+
+## hamr 0.4.9.dev159
+
+- If the continuous take fails at a printed place initial such as “at L—” just before a verified narrator aside, Hamr can retry it with the letter spelled out and a pause. The speech checks recognize exact spellings of the spoken letter at that source position. The companion keeps the original spelling and punctuation.
+
+## hamr 0.4.9.dev158
+
+- Full Cast can give a continuing actor sentence one performance around a short narrator aside in parentheses. It checks both pieces of the take before restoring the aside at its printed position. A reply can recover its named speaker from an immediately addressed remark or a witnessed recognition in the same exchange.
+- The narrator's aside is sent to Breeze as plain prose, with its printed punctuation still in the companion. The cut checker accepts an exact numeral spelling such as “5 days” for “five days” at the same word positions.
+- Speech verification accepts British and American spellings of “recognised” and the other forms of the verb. Rechecking cached speech retains the original text, recording and verifier transcript.
+
+## hamr 0.4.9.dev157
+
+- Full Cast follows the subject of a speech report through an attached action or gesture. In “Grimsby repulsed him … and then turning to me, continued,” Grimsby speaks the quotation and the narrator reads the action. Hamr also recognizes these clauses across verified line wraps in native PDFs.
+- Speech verification recognizes “to-night” and “tonight” as spellings of the same word at the same point in a passage. A saved take can be rechecked without synthesis.
+
+## hamr 0.4.9.dev156
+
+- Full Cast can ask for a pause at both a reporting tag and a spoken interruption within one actor’s thought. When all readers recover the complete performance, a physically quiet cut inside their shared timing and two exact independent reads of every slice can resolve a short-fragment disagreement. A silent region claimed as a whole word rejects the take.
+
+## hamr 0.4.9.dev155
+
+- Full Cast can retry a joint performance with a pause cue at the actual speaker interruption when it also contains a narrator tag and the speech check cannot locate the problem. The cue only affects the synthesis request. Hamr verifies every slice before inserting the other performances in their printed order.
+
+## hamr 0.4.9.dev154
+
+- Full Cast can return a dashed pickup to its original speaker when a separately attributed reply supplies the missing noun. The actor who answers still speaks their own words. Hamr keeps that contribution in the book's original order and avoids generating an incomplete sentence as a single-actor request.
+
+## hamr 0.4.9.dev153
+
+- Full Cast can follow a named reporting tag when the title and surname wrap onto two lines within one paragraph. It keeps the exact printed ranges and does not treat separate paragraphs as one name.
+
+## hamr 0.4.9.dev152
+
+- Full Cast can synthesize one speaker’s thought across both a narrator’s reporting tag and an interruption from another character. It independently checks the words on both sides of each cut and restores every voice in printed order. If the whole take has no verified cut, an already supported shorter continuation can still be used.
+
+## hamr 0.4.9.dev151
+
+- Full Cast recovers dialogue hidden by unclosed straight apostrophes in expressions such as ’tis and ’em. It keeps existing closed quotes and their printed ranges.
+- When the same surname belongs to several characters, two explicit reports of a uniquely titled speaker in the scene can identify a bare surname between them.
+
+## hamr 0.4.9.dev150
+
+- Full Cast can preserve an actor’s thought around a reporting tag that contains a relative clause. The full tag stays with the narrator, and a polite lead-in such as “If you please, miss” can carry through to the first complete sentence of the resumed speech.
+- In a tag such as “said Charley, who asked Ada,” Charley voices the new question as a separate turn. Ada remains the listener.
+- A sustained, near-silent gap can serve as a cut in an ordinary actor take. Hamr checks each extracted part with all three readers before restoring the narrator’s words.
+
+## hamr 0.4.9.dev149
+
+- Full Cast can retain an uninterrupted performance when an early word timestamp hides a nearby quiet cut. Hamr verifies each restored slice with all three speech checkers and keeps the original words, recording and speaker order.
+- Quoted possibilities in a “whether” report remain part of the narration and stay out of confirmed dialogue evidence for character dossiers.
+
+## hamr 0.4.9.dev148
+
+- Full Cast can keep a narrator's sentence together across a separately voiced quotation. Hamr verifies both slices before restoring the actor's line in source order, with the original speaker and delivery. A verified native PDF line wrap can carry an introductory report such as “The Colonel said quietly” into the quotation that follows.
+
+## hamr 0.4.9.dev147
+
+- Natural mastering uses one gain for the verified slices of a continuing Full Cast performance. The actor keeps the emphasis and volume changes from the original reading across reporting tags and spoken interruptions.
+
+## hamr 0.4.9.dev146
+
+- Linux CPU Q6 uses the checked narration runtime for Full Cast and timed whispers. Setup suggests Q6 when its estimated memory range fits and the larger Q8 range is tight.
+
+## hamr 0.4.9.dev145
+
+- Speech review recognizes the shared pronunciation of “Syme” and “Sime” while retaining the printed name. A different cast member keeps the dispute open, including when the text gives one member a title or uses a possessive.
+
+## hamr 0.4.9.dev144
+
+- When both halves of one actor’s thought have the same authored delivery, Hamr can carry that direction through a single performance across a narrator tag. Both parts still need independently checked words. A sustained quiet span can provide a cut when all readers agree on the gap and the waveform is near zero at the seam. Separate takes remain available for a change of direction or an unclear boundary.
+- Unattended resume saves newly linked actor passages before looking for reusable takes. A narrator’s existing clip is kept while the affected actor passages are rendered and checked again.
+- Hamr reuses the encoded audiobook for metadata edits only when the same checked recordings still apply. A changed performance is assembled from its current recordings, even when the text is identical.
+
+## hamr 0.4.9.dev143
+
+- Full Cast can record a short direct address such as “My dear Rick” together with the actor’s following speech across a narrator tag. Hamr restores the narrator between checked slices. If either slice fails verification, it uses separate takes. The actor’s following passage keeps its existing sentence boundaries.
+- A rules upgrade preserves a prior scoped retake when it would otherwise create a joint performance for only one side of a turn. Targeted repairs of an existing joint performance retain the other checked slices.
+- Scanned dialogue can use the full quoted paragraph to distinguish a first-person “I” from a vertical bar. Hamr checks the candidate's shape on the printed line before restoring it.
+
+## hamr 0.4.9.dev142
+
+- Full Cast preserves the named speaker on both sides of a reporting clause with an attached action or speaking direction. In “said Richard in a whisper,” the narrator reads the printed tag and Richard whispers both parts of his speech. The rule also handles a verified native PDF line wrap through the tag.
+
+## hamr 0.4.9.dev141
+
+- Full Cast recognizes complete reporting tags such as “replied the smooth Mr. Davies” and can link earlier descriptions to the same actor when the scene identifies them. Qualifiers such as “the younger Mr. Bell” still distinguish characters.
+- A verified PDF line wrap inside a reporting tag keeps the surrounding speech with its actor. Breeze can perform both halves of the thought together, with the narrator’s complete tag restored between the checked audio slices.
+- Speech checking recognizes the shared pronunciation of “Davies” and “Davis” while keeping the author’s spelling and retaining disputes between distinct cast roles.
+
+## hamr 0.4.9.dev140
+
+- Full Cast uses the same short handoff for a printed double hyphen, en dash or em dash that cuts off dialogue. Hamr adjusts its added pause while preserving the source, the speakers and any authored wait. Updating a saved book can reuse its original audio and speech checks.
+
+## hamr 0.4.9.dev139
+
+- Full Cast can keep a thought together when the author explicitly names the person who interrupts and the surrounding dialogue confirms who resumes. Breeze performs the continuing thought as one take. If the original dash yields no verified cut, Hamr can try a pause cue with the same words, then restore the interruption and reporting tag in their original positions.
+
+## hamr 0.4.9.dev138
+
+- Full Cast recognizes complete reporting clauses such as “screamed the Gryphon.” The named character reads the quotation and the narrator reads the printed report. Hamr evaluates a reply in a preceding paragraph on its own evidence.
+- The offline checker can match “Griffon” and “Gryphon” at the same spoken word. It keeps the original spelling and retains a dispute when the book identifies them as separate roles.
+- Speech checking recognizes “jelly-fish” and “jellyfish” at the same spoken occurrence.
+
+## hamr 0.4.9.dev137
+
+- Full Cast can retake a verified standalone actor quote with its exterior quote marks removed from the speech request when offline checkers disagree about a trailing word. The source keeps the printed quote, and a second checker must confirm the replacement before publication.
+
+## hamr 0.4.9.dev136
+
+- Full Cast recognizes a continuing sentence with independently attributed replies printed in parentheses. The narrator keeps the reporting words, and a speaker’s false start and correction keep their own takes. Hamr can generate the interrupted actor’s thought as one request and use it when every cut passes the existing timing and speech checks.
+
+## hamr 0.4.9.dev135
+
+- Full Cast can recover the boundary when a nested quote ends with a repeated opening mark next to the enclosing closing mark. This keeps later dialogue available for speaker attribution while preserving the printed punctuation and source offsets.
+
+## hamr 0.4.9.dev134
+
+- Full Cast can continue a thought across a narrator’s reporting clause in single quotes and guillemets. When a quote also contains a neighboring sentence, Hamr keeps that sentence in its own take and maps every word back to the printed edition.
+
+## hamr 0.4.9.dev133
+
+- Full Cast can recover a quiet cut when a speech checker’s early token timestamp marks only part of a real pause. Hamr corroborates the word timing, stays inside the same quiet interval, and checks the words in every original slice.
+
+## hamr 0.4.9.dev132
+
+- Full Cast uses the source quotation parser for interrupted thoughts across actors. An edition can use double quotes, single quotes or guillemets and keep the same continuation. Apostrophes inside the actor’s words stay in the synthesis request.
+
+## hamr 0.4.9.dev131
+
+- Native PDF intake carries visible italic runs into the existing emphasis rules. A supported marked pronoun can guide solo narration or its exact Full Cast actor while preserving every source word and its block identifier.
+
+## hamr 0.4.9.dev130
+
+- Full Cast can let one actor finish a thought across another speaker’s interjection when the printed dashes and source ownership establish the continuation. Hamr verifies the cut and keeps the other speaker and narrator in their original positions.
+- Full Cast keeps supported italics-based emphasis with the actor’s exact words after separating a quote from its narrator tag. A reporting instruction such as whispering can coexist with the marked stress.
+
+## hamr 0.4.9.dev129
+
+- Full Cast can keep a continuing thought together through a verified near-silent gap. Hamr checks the gap against the surrounding audio and verifies every original word on each side before restoring the narrator.
+
+## hamr 0.4.9.dev128
+
+- Full Cast can recover a verified actor take when the first cut produces an ambiguous fragment transcript. Hamr checks other positions in the same quiet interval, keeps every sample, and rechecks all affected fragments before assembling the book.
+
+## hamr 0.4.9.dev127
+
+- Full Cast can keep a first-person sentence together when a reporting tag interrupts an opening such as “Before you go”. Hamr restores the narrator at the checked cut and keeps subsequent sentences in their original order under the same actor.
+
+## hamr 0.4.9.dev126
+
+- New jobs keep ebook layout marks next to em dashes and ellipses in the source and companion. Hamr leaves those marks out of the speech request so they do not interfere with delivery. Guided quotations still target the same words, and saved jobs keep their original synthesis requests.
+
+## hamr 0.4.9.dev125
+
+- Full Cast can recognize the same speaker on either side of a dash-delimited narrator aside, using an explicit speech cue or evidence from the surrounding exchange. Breeze can read the complete thought together while Hamr checks where the original aside can be inserted.
+
+## hamr 0.4.9.dev124
+
+- Full Cast can record a continuing thought together when the individual quotes themselves wrap across adjacent PDF lines. Hamr preserves the original speaker and every source range.
+
+## hamr 0.4.9.dev123
+
+- Full Cast can carry a character’s continuing sentence across a narrator’s parenthetical comment or an attached gesture. The narrator reads the aside at its printed position, and Hamr checks the actor’s audio before using the cut.
+
+## hamr 0.4.9.dev122
+
+- Full Cast follows a continuing thought across verified line wraps in a PDF. Both reporting tags keep their original words and narrator voice.
+
+## hamr 0.4.9.dev121
+
+- Full Cast can carry a named speaker through repeated pronoun tags in one sentence. Breeze can read the full thought together, and Hamr restores each narrator tag only when both the words and all cut boundaries check out.
+
+## hamr 0.4.9.dev120
+
+- If an uninterrupted dialogue take passes the word check but offers no verified cut, Full Cast can try one new joint take before using the separate recordings.
+
+## hamr 0.4.9.dev119
+
+- Full Cast can render both sides of an interrupted dialogue sentence together. It restores the original narrator tag at a checked quiet boundary and keeps separate takes available when the audio check cannot verify a clean cut.
+
+## hamr 0.4.9.dev118
+
+- Full Cast revisits a clear narrator description of training or lasting interests when the first dossier pass leaves it out. The follow-up keeps durable background distinct from a character’s recollection or an action in one scene, and reuses previously checked passages.
+
+## hamr 0.4.9.dev117
+
+- Full Cast keeps clear descriptions of a character’s education and interests in the material used to write their biography. It prioritizes evidence attached to the named character within the existing model budget.
+
+## hamr 0.4.9.dev116
+
+- Full Cast keeps the same character when a reporting tag adds a phrase such as “with enthusiasm” or “in a soft voice.” The narrator still reads the complete tag, and saved voice choices remain in effect.
+
+## hamr 0.4.9.dev115
+
+- Full Cast recognizes attached reporting clauses such as “the coachman rejoined” and “retorted Richard.” The character reads the dialogue, and the narrator reads the tag. On a saved book, a reading-rule upgrade can correct these speaker assignments and reuse unaffected takes.
+
+## hamr 0.4.9.dev114
+
+- Full Cast can keep the same character across tags such as “said the footman” and “said the footman sneeringly.” The narrator reads the entire tag. In a clause like “to his master he merely said,” Hamr can use the nearby scene to identify who spoke.
+
+## hamr 0.4.9.dev113
+
+- When a repair gives an automatic character a new voice recipe, Hamr tries that recipe even if the old one fell back to the narrator. Approved and explicitly chosen voices stay pinned. Unchanged speech can reuse its saved takes.
+
+## hamr 0.4.9.dev112
+
+- Full Cast reserves the narrator’s recording and any explicitly chosen voices when designing automatic actors. When a new or recovered take repeats an occupied recording, Hamr tries the next reference candidate while keeping the chosen voice.
+
+## hamr 0.4.9.dev111
+
+- Hamr gives a printed “(Signed)” its own spoken phrase when the edition marks the sender or signature. The companion preserves the original wording and punctuation. In Full Cast, a character already identified as reading the letter aloud keeps the sign-off.
+
+## hamr 0.4.9.dev110
+
+- Speech review raises a missing opening phrase beside other possible omissions. When both installed speech checkers agree on the missing phrase and recover the rest of the passage, Hamr can retry the same reading and voice. Both checkers must confirm the replacement before it can publish automatically.
+
+## hamr 0.4.9.dev109
+
+- On the qualified 4B CPU route, Full Cast now reuses shared source context between different questions about the same character. Each question keeps its source order and saved checkpoint. A resumed job starts its first pending review with a fresh prompt.
+
+## hamr 0.4.9.dev108
+
+- Speech review now recognizes common compound spelling variants at the same source position, including “motorcar” and “motor car.” Recheck a held book to apply the comparison to its saved recordings. The original script, audio, verifier transcript and listening findings stay available.
+
+## hamr 0.4.9.dev107
+
+- When local voice analysis exhausts its context or returns an unusable design, Full Cast uses the available source-based voice. The character keeps their lines, and the dossier records why the alternate design was used.
+
+## hamr 0.4.9.dev106
+
+- Full Cast keeps one voice and dossier when the narration and dialogue establish that a full titled name, its shorter titled form, and its surname refer to the same person. The book retains the printed name at each occurrence. Distinct family members and separately pinned actors keep their own voices.
+
+## hamr 0.4.9.dev105
+
+- Full Cast can follow the person who turns to someone and asks a question, including a short reading and action with a clear continuing subject. The question and named answer keep separate voices, and character dossiers use the corrected speaker evidence.
+
+## hamr 0.4.9.dev104
+
+- Speech review highlights possible names mentioned in Full Cast books, including characters who have no lines. Open the existing review to see the printed names alongside the saved recording and verifier transcript. The same spoken-word checks still apply.
+
+## hamr 0.4.9.dev103
+
+- Full Cast can follow a named speaker through an impersonal reaction and two matching “he added” or “she added” reports. The character keeps the continued dialogue, and the narrator reads the reaction and reporting words.
+
+## hamr 0.4.9.dev102
+
+- Speech review can reconcile “Horsley” with the source's “hoarsely” in an otherwise matching spoken reporting phrase. Hamr keeps the printed text, original recording, and raw verifier transcript.
+
+## hamr 0.4.9.dev101
+
+- Hamr can retake an intact but extended passage when two speech checkers hear an extra final word at the same source position, even if they transcribe that word differently. The retake keeps the speaker and delivery, retains the original recording, and requires both checkers to recover the intended ending before automatic publication.
+
+## hamr 0.4.9.dev100
+
+- Speech review groups reports of extra words after a complete passage under possible extra speech and shows the words to listen for. The original recordings, transcripts and review decisions remain available.
+
+## hamr 0.4.9.dev99
+
+- Speech review reconciles joined, hyphenated, and spaced spellings of supported compounds at the same spoken phrase. A transcript that writes “any one” for “anyone” no longer introduces a count error. Changed values and missing words still go to review.
+
+## hamr 0.4.9.dev98
+
+- Full Cast can follow a named speaker’s account through a narrated aside about a listener and an explicit resumption such as “he went on.” The narrator reads the aside and the reporting words. The supported speech becomes evidence for the speaker’s dossier.
+- When two speech checkers locate the same missing words in a passage whose performance direction leaves its spoken script intact, Hamr can retake it with the same actor and direction.
+
+## hamr 0.4.9.dev97
+
+- Hamr keeps an intentionally unspecified year in a printed date. For example, it reads “August 190‒” in a dated passage as “August nineteen-oh-something” and preserves the original date in the companion.
+
+## hamr 0.4.9.dev96
+
+- Speech checking can automatically replace a take when two independent checkers hear the same extra words after the complete planned passage. Hamr retains the original recording and the exact observations, and checks the new take before export.
+
+## hamr 0.4.9.dev95
+
+- Full Cast keeps both pieces of an interrupted reply in the same voice when a named speaker's reporting phrase contains an attached action. The narrator reads the reporting words and the action. A separate named speaker or a break in PDF reading order keeps its own boundary.
+
+## hamr 0.4.9.dev94
+
+- Full Cast can resolve a shared family name when the speaker identifies themselves and a named relative immediately recognizes them. An interrupted quote keeps one voice, and the printed reporting words stay with the narrator. The same check follows verified line breaks in native PDFs.
+
+## hamr 0.4.9.dev93
+
+- The qualified Bonsai 2 4B Linux CPU recipe now reuses shared source context when checking several dossier topics for the same character. Extractions and reviews save independently, so a restart can pick up with the next unfinished check.
+
+## hamr 0.4.9.dev92
+
+- Full Cast recognizes a named listener in reporting clauses such as “said he to Temple,” including between two pieces of the same sentence. A shared surname requires separate speaker evidence before Hamr gives either possible listener the line.
+
+## hamr 0.4.9.dev91
+
+- Saved Full Cast text and embedding profiles keep working when you move their parent workspace and leave a directory link at the old location. Hamr still verifies the installed model bytes and runtime before use.
+
+## hamr 0.4.9.dev90
+
+- Full Cast can follow a narrated character through a question about an injury even when the text switches pronouns. Attached dialogue keeps the character’s voice, and the narrator reads the printed reporting words.
+- Full Cast speech review groups name differences when the verifier gets the surrounding title right, including a printed name shared by multiple cast roles. It still checks the complete spoken line and flags a different known cast name.
+- Plain-text Gutenberg editions read through paired italics around dates, names, and wrapped passages. The companion retains the original typography, and identifiers keep their underscores.
+- Speech review recognizes matching compact or dotted clock transcripts, named dates, and spacing inside edition revision IDs. A changed day, time, AM/PM, or revision still raises a flag.
+- Export verifies the M4B audio track's declared sample count and the actual decoded samples separately. It accounts for the bounded AAC end padding emitted by some FFmpeg versions.
+- A compatible 24 kHz mono PCM WAV imported with `--wash off` keeps its exact bytes, so existing takes using that approved voice reference can be reused.
+- Restore a printed pronunciation with `hamr repair JOB --pronounce 'SOURCE='`. Hamr reuses the exact earlier take when it still matches.
+- Print and ebook clocks such as “4:30 o’clock” and “4:40 p.m.” now read as times. The speech checker keeps the exact minute, seconds and AM/PM values when a transcript writes them as digits.
+- A passage retake keeps the saved reading, performance directions and cast bindings. A job created with older contextual rules can generate a new seed without upgrading its plan.
+- Hamr can retake a passage when two speech checkers locate the same missing ending, even if one reports a couple of stray words. Confirmed omissions get priority within the existing retry limit.
+- An edited casting brief refreshes the affected automatic actor on resume. The preview lists its affected passages, and explicit voice selections take priority. Hamr carries plain descriptions such as “adult masculine voice with low pitch and chest resonance” into the planned Breeze direction.
+- Full Cast can corroborate multiple character names on the same recording when the speech checkers disagree only at those names. The review shows which printed names to listen for and still flags other missing or changed speech.
+- Breeze requests now send the exact reference audio bytes that Hamr verified. A missing or changed reference produces an error naming the affected file before speech synthesis starts.
+- Full Cast carries confirmed descriptions from the narrator into the resolved character’s dossier and voice design. A source-backed Sand-fairy voice keeps its weathered texture and uses connected phrasing for its reference recording.
+- Full Cast follows a named speech introduction into the next quoted paragraph and keeps first-person dialogue together across a short action by the speaker. When the source confirms that one speaker announces and restates the same result, that voice can carry the whole exchange.
+- Full Cast can keep the same voice across chapters when a named character is reminded of a specific agreement in the text. It uses the original exchange and corroborating narrator descriptions, including physically wrapped passages in native PDFs.
+- Full Cast checks a saved but unbound character reference against its current Breeze request before reusing it. If the saved direction, seed, script or guidance cannot be confirmed, Hamr regenerates that reference when the job resumes.
+- Full Cast recovers short exchanges where named reports establish both participants and a reply tagged “it said” echoes the preceding question. The narrator keeps the printed reporting clauses.
+- Full Cast keeps two printed descriptions with one actor when the narrator repeatedly identifies them as equivalent and the scene supports the same speaker. It preserves both descriptions in the text and keeps separate actors where the scene distinguishes them.
+- Full Cast keeps a monologue with its speaker when a reporting tag and a named pause support the assignment. It follows verified native PDF line wraps, and the narrator reads the intervening gesture.
+- Speech checks recognize “senor” as a spelling of “señor” while keeping the source wording.
+- Full Cast checks isolated name disagreements with the available offline recognizers and groups unresolved readings by printed name. The review keeps the exact recordings and transcripts.
+- Full Cast designs an original voice for an identified speaking role when the book gives few acoustic clues. The cast dossier identifies the creative choices, and explicit voice assignments still take priority.
+- Full Cast can link a character's given name and surname when the text gives both names and attributes the same personal gesture to them. It uses that identity to carry a continuing quote through a narrator's comment about the speaker's sincerity.
+- EPUB titles and subtitles in heading groups get heading delivery and a clear break before the prose begins.
+- Hamr reads Roman numerals marked as EPUB chapter numbers aloud. The chapter list and companion keep the printed numerals.
+- Speech checks recognize the English spelling “Cadiz” for “Cádiz” in verifier transcripts. The book keeps the printed spelling.
+- Speech checks treat “I’ve” and “I have” as equivalent while still detecting a missing subject.
+- Full Cast can compare a second take when a low-register voice lands unusually high against comparable voices in the same book. It checks actual lines before replacing the reference.
+- The same audio check can catch a pronounced mismatch for a low, chest-centered adult masculine voice in a small cast or a single-character preview.
+- New automatic cast references retain the exact Breeze instruction, generation settings and execution device alongside the audio and speech checks. Hamr stops actor preparation with a diagnostic if Breeze's receipt is missing or disagrees with the request.
+- Full Cast resolves “the former” and “the latter” when the preceding prose identifies an ordered pair of speakers. Other such tags stay available to speaker analysis without creating a character named “the latter.”
+- Full Cast recognizes reporting tags such as “indignantly demanded Billy,” including when the tag wraps onto a second line in a native PDF. It gives the quotation to the named speaker and keeps the reporting prose with the narrator.
+- Full Cast checks the saved actor binding before using a recording for speech verification or assembly. An ordinary resume restores a mismatched take and reuses the rest.
+- Job status counts saved audio that matches the current plan, including verified takes kept across a repair or reading-rules upgrade.
+- Hamr reads Project Gutenberg plain-text captions separately from the story. Empty illustration markers stay in the companion, and dialogue quoted in a caption is read by the narrator.
+- Natural mastering reduces short, unusually loud high-frequency bursts in solo and full-cast books. It keeps authored vocal sounds, the verified takes, and the book's timing. [Audio mastering](docs/USAGE.md#audio-mastering)
+- Full Cast designs original character voices. Saved and built-in clones are selected directly for a narrator or a specific role. The cast report identifies any dialogue delivered by the narrator.
+- Characters with identical voice directions get separate generation seeds. Preview, resume and full rendering use the same saved seed for each take.
+- Full Cast carries a narrator’s explicit childhood descriptions into the voice direction. A corroborated group description can inform several named characters, with source evidence retained in their dossiers.
+- Full Cast keeps standalone punctuation in the companion source and skips it in synthesis. A change of speaker inside a caption or aside no longer schedules a bare closing bracket as speech.
+- Full Cast can use a narrator’s description of a speaker’s own action to support casting. The dossier retains the printed cue.
+- Full Cast gives a source-established sand-fairy a weathered voice with compact phrasing. The actor keeps the source's other voice properties and its separate direction for each scene.
+- When AAC encoding alters a passage’s measured level, Hamr retries at a higher bitrate using the same verified speech. The exported book still has to pass the decoded audio checks.
+- Full Cast can use directly reported designations and titles to design original voices when the text gives few vocal details. The cast report records the source clue and the chosen acoustics. Reporting adverbs stay with the narrator.
+- Full Cast uses a printed self-introduction or direct answer to a request for recognition to keep one character’s voice across name variants. Nearby dialogue guesses stop counting an exchange between those variants as two speakers.
+- Full Cast recognizes a narrator who explicitly addresses themself by name. A name printed in an untagged introduction can become a speaker candidate for local review while existing dialogue ownership stays intact.
+- When a third-person speech tag clearly refers to another person in a first-person scene, Full Cast excludes the narrator from the speaker choices and keeps the exact printed reason for review.
+- Full Cast can trace an interrupted reporting clause back to its printed subject. An earlier explicit role description and a nearby named report can identify a speaker such as “the courier.” The narrator reads the aside and reporting words.
+- Full Cast can follow a named speaker from an explanation into the next quoted line and distinguish them from the person being addressed. A full name spoken directly to someone and corroborated by their tagged reply can keep both name forms on one actor.
+- Full Cast recognizes the person addressed in greetings such as “Morning, Mrs Gildea.” It clears an unsupported proposal for that listener even when the verifier leaves the speaker unresolved.
+- Full Cast preserves leading name apostrophes in prose, such as “to ’Becca,” while keeping the surrounding dialogue in separate turns.
+- Full Cast keeps each scene’s speaker when you export and reimport a cast with repeated labels such as “the captain.”
+- Full Cast retains character evidence from companion-only material. Actor preparation limits its work to characters who have lines in the audiobook.
+- Reporting words such as “kindly” stay with the narrator when the speaker is described as “her mistress” or “the station-master.” Updating the reading rules refreshes character evidence affected by the change.
+- Full Cast can recognize a named speaker in a speech tag such as “the Psammead went on.” A nearby source passage can then identify who speaks in an attached “it said” report.
+- Full Cast can ground “said it” and “it said in a weak voice” in a named action or an explicitly acknowledged reply. It follows verified native PDF wraps and keeps the speech tag with the narrator.
+- Full Cast keeps a character’s interrupted reply together when a reporting clause ends with a semicolon. It can use nearby named reactions to resolve “it said,” including when the reaction wraps across a printed line break.
+- Full Cast keeps a same-paragraph continuation with its speaker when the printed dialogue tag ends with a phrase such as “still more quietly.” It follows verified line wraps in native PDFs, and the narrator reads the full tag.
+- A reporting tag such as “said the hopeful Jane” keeps Jane’s voice when the scene also establishes her by name. The narrator still reads the full printed tag.
+- After a speaker correction or reading-rule upgrade, `hamr status` shows the character evidence refresh, the saved preparation stage and the affected role count.
+- During character voice preparation, `hamr status` shows how many roles have saved reference recordings, how many passed speech verification, and how many use their assigned fallback voices.
+- Full Cast preparation and playback use the same source evidence rules. Resume can reopen an older refresh and rebuild the missing character evidence while reusing completed speaker checks and matching packets.
+- Cast review can merge two roles that belong to one person. The preview shows which passages will use the kept role’s voice and which speech requests will be reused.
+- Full Cast can use a named voice that breaks in, or a speaker who continues after a brief shared action, to resolve the next pronoun-tagged line. The narrator keeps the printed reporting words.
+- Full Cast can use both sides of an exchange to confirm who replies. It checks that the addressed character acknowledges the caller and that the caller then acts on the reply.
+- Full Cast keeps the complete name in a speech tag such as “said Mrs. van der Luyden.” A distinct title can identify another person with the same surname.
+- A slow single-stream Breeze request can continue while the engine reports advancing audio and Hamr receives the corresponding samples. If verified progress stops, Hamr closes the worker and keeps completed takes for resume.
+- Full Cast can read a verified illustration caption after the surrounding paragraph. The narrator reads the caption announcement and any reporting words. Quoted speech within the caption keeps its source-assigned actor.
+- Plain text can use a legacy Project Gutenberg Latin-1 or Windows-1252 declaration automatically. The original file and exact decoded source positions remain available.
+- Project Gutenberg text with matched book markers keeps the publisher wrapper in the companion. Matched printed contents and chapter headings supply chapter navigation.
+- Full Cast can link a scene’s visiting role to a named character when the source repeats distinctive details at arrival and departure. It can recover a matching untagged reply and retain the printed evidence.
+- Natural mastering can remove a brief burst at the end of a cast take after a long quiet gap. It retains the original take and checks the remaining words with two speech checkers.
+- A complete quote can retain its speaker after a reporting sentence in the same paragraph. Full Cast keeps the narrator’s report, includes the continuation in the character’s evidence, and counts both quoted parts as one turn when inferring the next speaker.
+- Full Cast keeps names such as McBryde intact in dialogue reports and reads connective words such as “then” as narration.
+- Plain-text books can use paired underscores for italics. Hamr reads the enclosed prose and preserves the printed source, including literal identifiers and paths.
+- Full Cast keeps the words and speaker of a repeated quotation attached to their source, including lines that begin with a quote or end in a spaced ellipsis.
+- Full Cast checks quoted reading and first-person narration separately when both appear in the same passage. This helps it keep a letter’s reader distinct from the character who wrote it and from the story’s narrator.
+- Natural mastering can shorten the silence before an immediate action following an attributed speech tag. It cites the exact timing cue and preserves authored breaks. [Full Cast pacing](docs/CAST.md)
+- For two characters speaking the same line, Full Cast checks timing with either actor leading when the prose leaves the order open. It keeps explicit unison aligned, verifies the words in the exported audiobook, and gives the line one caption covering both takes. [Shared dialogue](docs/CAST.md)
+- `hamr status JOB` shows which Full Cast preparation stage has saved progress, including speaker proposals, source checks, and dossier counts when available. [Full Cast preparation](docs/CAST.md)
+- Resume commands in saved speech-check progress use the current Hamr executable and the job's state directory.
+- When a printed dialogue tag uses a shared surname, Full Cast checks the surrounding scene for the speaker among the characters with that name and shows those candidates in cast review.
+- Full Cast checks who spoke before using a dialogue tag to support a relationship in a character dossier. The audiobook keeps the tag and the surrounding narration.
+- Character dossiers cite the source that links a pronoun to a person and distinguish what a character intended from what happened.
+- A character's dossier checks who is telling a first-person account and who the cited passage describes. The reporting line can identify an unnamed speaker when the narrator turns to see them.
+- Full Cast checks relatives named in the narration when a dialogue tag uses their shared surname. It keeps the speaker unresolved if the scene leaves both possible.
+- Correcting a speaker can change what Hamr knows about a character. On resume, Full Cast refreshes the affected dossiers from their revised evidence and reuses checked work for unchanged evidence.
+- Speech QA can match recognizer spellings like “Mr Everwind” to “Mister Everwind” at the same name in the planned reading. Reports retain both the raw transcript and any remaining speech differences.
+- Full Cast restarts a timed-out local text worker and keeps completed decisions. It saves a split for a large speaker batch before retrying the smaller groups. After repeated timeouts the job stays resumable with an explicit error.
+- Full Cast can keep a caller’s voice through an intervening physical description when a named call and a following instruction tie the lines together. The narrator reads the description and the cast report cites it.
+- Full Cast resolves uncertain speakers before it builds character dossiers. Exact reporting clauses can recover misassigned lines, and source-supported exchanges can inform delivery in the scene. The cast report records unresolved assignments with the original source positions.
+
+- Full Cast can let named actors perform their source-authored laughs in sequence after the narrator finishes the sentence describing them. The narrator keeps every word, including imagined or uncertain reactions. Each performance has its own playable clip, speaker, and repair target.
+- If independent speech checks find added words in a wordless reaction, Hamr retries the sound. When those attempts are exhausted, it publishes the complete narration and records the omitted sound in the companion. A targeted retake can restore that sound later.
+- Full Cast can identify a first-person speaker from their answer to a name question and corroborating forms of address. It keeps the character’s voice through their dialogue and supported reactions, with a neutral label until the source reveals their name.
+- Full Cast can follow source-supported changes in a character’s delivery across a scene and return to their ordinary voice after a recovery.
+- Full Cast can follow datelines, countdowns to the same named event, and explicit flashback and return cues, including paired cues printed as plain paragraphs. A stated multi-day condition can carry across chapters and clear at recovery or at its known end. Chapters play in the written order.
+- OCR can recover a first-person “I” misread as a vertical bar at the start of quoted dialogue or inside a quotation. The correction checks the surrounding words and printed glyph against nearby capital letters. The companion records the original OCR token and the correction.
+- Full Cast can design and verify a character’s voice from a source-cited dossier. The assigned reference stays with the book across renders, previews and repairs. Explicit cast choices take precedence.
+- Full-cast narration recognizes source-linked speaking turns, keeps reporting words with the narrator, and supports an editable `hamr cast export JOB --output cast.json` workflow. Cast-aware pauses account for generated quiet margins and changes of delivery.
+- Use `hamr cast dossier JOB` to inspect whole-book dialogue, source descriptions, and suggested voice briefs. Focus on a role to see nearby exchanges and listen to representative passages from the saved chapter selection.
+- When local cast analysis is configured, Hamr indexes the whole book and retrieves passages for each character before writing the dossiers. A narrator identified later in the story can draw on earlier passages when the printed evidence supports the link.
+- Full Cast resolves pronunciation from each character’s own checked dossier before designing the rest of the voice. A specific edition choice takes precedence, short model answers are expanded into English pronunciation cues, and the cast report identifies the facts behind source-derived accents.
+- Switching between speech profiles that use identical pinned model weights reuses the installed file and its disk space.
+- Use `hamr cast review JOB --serve` to edit a saved cast in a local browser. Filter dialogue, listen to the saved takes, and preview affected recordings before saving a revised actor assignment, brief, or speaker for a specific line.
+- **Link series actor** in cast review carries a saved voice into another book by explicit role selection. It keeps the exact reference and transcript available for later repairs, along with the originating job and role. [Series voice continuity](docs/CAST.md#carry-a-voice-into-another-book)
+- Cast inspection reports neighboring roles that share the same conditioning audio.
+- Full Cast uses explicit descriptions of a character’s voice to guide casting. It preserves the narration and gives habitual descriptions priority over the delivery of a single line.
+- Full Cast keeps one voice across supported title and name variants. The cast report retains the printed labels and the evidence for each link.
+- Full Cast carries explicit narrator descriptions of named characters into actor design, with the original source passages visible in the dossier.
+- Full Cast gives letters read aloud and recited verses to the supported reader, keeps the surrounding reporting words with the narrator, and records the source cue separately from the reader’s own testimony.
+- Full Cast keeps borrowed words out of character fact checks while retaining their exact source. Source-linked TEI quotations preserve both the speaking actor and the original citation.
+- Full Cast can follow a writer who reads a line back aloud. It checks the nearby writing action and retains the original performer cue when local cast analysis supplies the actor.
+- Full Cast follows quoted speech reported by tags such as “hissed the dockhand” and “came the voice of Mira.” A supported continuation keeps the character’s voice across an intervening description, which the narrator reads in full.
+- Full Cast can keep a character’s voice through two spoken lines separated by a single action in the same paragraph. The narrator reads the action, and the cast report records the exact source evidence for the continuation.
+- Speech QA accepts standard spellings such as “traveling” and “travelling,” and spoken compounds such as “stonemason” and “stone mason.”
+- Speech QA matches common historical spellings such as “syphon” and “siphon” or “to-morrow” and “tomorrow.” Run `hamr qa JOB --recheck` to recheck saved recordings. Reports retain the original transcript and flag remaining speech differences.
+- TEI verse follows marked running lines in one speech request, preserving the original line breaks and each line’s source location. Full Cast keeps separate actors at a change of speaker.
+- Speech QA can retry a short line when two independent recognizers agree on the same substituted word inside a longer mismatch. The repair history retains the original take and the exact word position.
+- Speech QA accounts for known alternate name spellings and source-supported phonetic spellings in dialogue. Reports keep the raw transcript and flag remaining differences.
+- Full Cast ranks likely speakers for some untagged replies and pronouns using nearby dialogue and action. The cast report shows the evidence. Spaced apostrophes and dialect contractions inside double quotes no longer hide later dialogue.
+- Full Cast recognizes chapter viewpoint labels and some source-supported first-person identities. A character can speak their own quoted lines while the narrator reads the surrounding prose. Ordinary repairs retain saved voice choices for recognized roles.
+- Natural mastering calibrates ordinary speech per voice, then controls explicit quiet and forceful delivery using measured loudness. It preserves the acting while handling sparse roles, short lines and verified mixed dialogue/reporting scopes. Decoded speech levels are checked after export. Existing books can be remastered without new speech; original recordings and previous editions stay available.
+- New timed-whisper jobs keep verified performances for engine level control instead of retrying solely because their raw volume is wrong. Existing frozen synthesis choices remain reusable when mastering changes. Ordinary passage previews use the same voice-relative delivery policy.
+- Mixed solo passages can reuse offline word timing to control dialogue and reporting words separately. Final gain follows the ordinary-speech baseline, keeping a mostly whispered book quieter instead of bringing the whisper back to normal volume.
+- Passage previews reuse matching cached speech and timing observations, avoiding another model startup or a different rendition of the line being reviewed.
+- Reimport full-cast books without losing exact manual speaker spans, saved delivery decisions, direction dependencies or selected retakes. Reassigning a speaker preserves the author's delivery over those words. Conflicting source mappings leave the saved job unchanged.
+- Retake one occurrence of repeated dialogue in a long speaking turn. Identical synthesis requests can still share a cached recording until a specific occurrence needs a retake.
 - Read a sentence opening like “At 7:43, the keeper opened the gate” as “at seven forty-three.” The rule uses shared text preparation for documents and scans. Existing jobs can adopt it with `hamr repair JOB --upgrade-rules`.
 
 # hamr 0.4.9.dev89

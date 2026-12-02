@@ -1,3 +1,4 @@
+import shlex
 import subprocess
 import sys
 import time
@@ -6,7 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from audiobook.backend import Engine
+from audiobook.backend import Engine, SpeechProgress
 from audiobook.core import Error,filehash,Store
 
 
@@ -34,6 +35,65 @@ def test_total_deadline_ends_periodic_chatter_and_reaps_only_owned_server(tmp_pa
         sentinel.wait(timeout=5)
 
 
+@pytest.mark.parametrize('stage',['speech-progress','speech-stall'])
+def test_single_stream_deadline_distinguishes_real_audio_from_repeated_counters(tmp_path,stage,monkeypatch):
+    portfile = tmp_path/'port'
+    runtime = tmp_path/'runtime'
+    runtime.mkdir()
+    engine = Engine.__new__(Engine)
+    engine.store = SimpleNamespace(root=tmp_path)
+    engine.identity = {'settings':{'device':'cpu'}}
+    monkeypatch.setattr(Engine,'REQUEST_SECONDS',.35)
+    monkeypatch.setattr(Engine,'TERMINATE_SECONDS',.05)
+    with (runtime/'backend.log').open('wb') as log:
+        log.write(b'backend: CPU, sample rate: 24000\n')
+        log.flush()
+        script = Path(__file__).with_name('owned_stream_server.py')
+        engine.process = subprocess.Popen(
+            [sys.executable,str(script),str(portfile),stage,'normal'],stdout=log,
+            stderr=log,start_new_session=True)
+        try:
+            started = time.monotonic()
+            while not portfile.exists():
+                assert time.monotonic()-started<5
+                time.sleep(.01)
+            engine.client = httpx.Client(base_url='http://127.0.0.1:'+portfile.read_text(),
+                                         timeout=.03,trust_env=False)
+            if stage=='speech-progress':
+                pcm,receipt = engine.speech('A canary passage.')
+                assert len(pcm)==8*3840
+                assert receipt['completion']['verified_progress_ms']>=400
+            else:
+                started = time.monotonic()
+                with pytest.raises(Error,match='stopped making verified speech progress') as error:
+                    engine.speech('A canary passage.')
+                assert error.value.code=='speech_deadline'
+                assert time.monotonic()-started<1.5
+                assert engine.process.poll() is not None
+        finally:
+            engine.__exit__(None,None,None)
+
+
+def test_progress_requires_current_pcm_and_a_complete_native_record(tmp_path):
+    log = tmp_path/'backend.log'
+    row = ('\r  6%|█▌                      | 0.9/14.0s [01:24<20:56, 0.1 fps, 0.01x]  ').encode()
+    log.write_bytes(row)
+    pcm = bytearray()
+    observe = SpeechProgress(log,len(row),pcm)
+    with log.open('ab') as stream:
+        stream.write(row[:-2])
+    assert not observe()
+    with log.open('ab') as stream:
+        stream.write(row[-2:])
+    assert not observe()
+    pcm.extend(b'\0'*43200)
+    assert observe() and observe.verified_tenths==9
+    with log.open('ab') as stream:
+        stream.write(row)
+    pcm.extend(b'\0'*43200)
+    assert not observe()
+
+
 @pytest.mark.parametrize('value',['x'*6000,'界'*400])
 def test_single_huge_token_is_rejected_before_transport(value):
     engine=Engine.__new__(Engine)
@@ -43,7 +103,9 @@ def test_single_huge_token_is_rejected_before_transport(value):
 
 def test_startup_health_body_has_its_own_total_budget(tmp_path,monkeypatch):
     script=Path(__file__).with_name('owned_stream_server.py');binary=tmp_path/'fake-backend';model=tmp_path/'model';model.write_text('CPU-only fault control')
-    binary.write_text('#!'+sys.executable+'\nimport os,sys\nos.execv(sys.executable,[sys.executable,'+repr(str(script))+','+repr(str(tmp_path/'port'))+',"body","normal",*sys.argv[1:]])\n');binary.chmod(0o755)
+    command = shlex.join([sys.executable,str(script),str(tmp_path/'port'),'body','normal'])
+    binary.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+    binary.chmod(0o755)
     identity={'binary':str(binary),'binary_sha256':filehash(binary),'model':str(model),'model_sha256':filehash(model),'settings':{}}
     monkeypatch.setattr(Engine,'STARTUP_SECONDS',.35);monkeypatch.setattr(Engine,'TERMINATE_SECONDS',.05)
     engine=Engine(Store(tmp_path/'state'),identity);started=time.monotonic()

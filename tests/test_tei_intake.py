@@ -2,6 +2,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from PIL import Image
+import pytest
 
 from audiobook.core import loadjson
 from audiobook.intake import extract_location, inspect_source
@@ -19,6 +20,69 @@ def tei(body,*,appendix=''):
 
 def speech(doc):
     return ' '.join(row['text'] for row in plan(doc)['utterances'])
+
+
+@pytest.mark.parametrize('full_cast',[False,True])
+def test_running_verse_keeps_phrase_and_each_printed_line(tmp_path,full_cast):
+    path = tmp_path/'verses.tei'
+    path.write_text(tei(
+        '<lg><l xml:id="one" enjamb="strong">I kept a lamp beside the</l>'
+        '<l xml:id="two" enjamb="no">door until morning.</l>'
+        '<l xml:id="three">Then the rain came.</l></lg>'
+        '<lg><l xml:id="four" enjamb="weak">She asked</l>'
+        '<l xml:id="five">if the ferry had gone.</l></lg>'), encoding='utf-8')
+    doc = inspect_source(path)
+    config = {'full_cast':{}} if full_cast else {}
+    before = plan(doc,config,rule_revision='faithful-47')
+    after = plan(doc,config)
+    assert not after['issues']
+    assert [u['text'] for u in before['utterances']]==[b.source for b in doc.blocks]
+    assert [u['text'] for u in after['utterances']]==[
+        'I kept a lamp beside the\ndoor until morning.', 'Then the rain came.', 'She asked\nif the ferry had gone.']
+    assert [u['sources'] for u in after['utterances']]==[
+        [b.id for b in doc.blocks[:2]], [doc.blocks[2].id], [b.id for b in doc.blocks[3:]]]
+    first,last = doc.blocks[:2]
+    assert first.locator['tei_verse_line']=={'enjambment':'strong','continues_to':last.locator['xml_path']}
+    assert [b.locator['tei_verse_line']['enjambment'] for b in doc.blocks]==['strong','no',None,'weak',None]
+
+
+def test_running_line_respects_a_change_of_performer_or_missing_source(tmp_path):
+    path = tmp_path/'verses.tei'
+    path.write_text(tei(
+        '<sp who="#m"><lg><l enjamb="yes">Do not say</l></lg></sp>'
+        '<sp who="#i"><lg><l>anything like that.</l></lg></sp>'
+        '<lg><l enjamb="yes">Carry the lamp</l><l><gap reason="illegible"/></l></lg>',
+        appendix='<standOff><listPerson><person xml:id="m"><persName>Mara</persName></person>'
+                 '<person xml:id="i"><persName>Ilya</persName></person></listPerson></standOff>'),encoding='utf-8')
+    result = plan(inspect_source(path),{'full_cast':{}})
+    assert [(u['cast']['label'],u['text']) for u in result['utterances']]==[
+        ('Mara','Do not say'),('Ilya','anything like that.'),('Narrator','Carry the lamp')]
+    assert len(result['issues'])==1 and 'missing text' in result['issues'][0]['reason']
+
+
+def test_tei_signed_line_retains_the_authored_performer(tmp_path):
+    path = tmp_path/'letter.tei'
+    path.write_text(tei(
+        '<sp who="#m"><p>We shall soon be home.</p><closer><signed>(Signed) <persName>Nora Vale</persName></signed></closer></sp>'
+        '<p>The original lay beside the lamp.</p>',
+        appendix='<standOff><listPerson><person xml:id="m"><persName>Mara</persName></person></listPerson></standOff>'),
+        encoding='utf-8')
+    result = plan(inspect_source(path),{'full_cast':{}})
+    signoff, = [row for row in result['decisions'] if 'source_signoff' in row]
+    assert signoff['source']=='(Signed) Nora Vale'
+    assert signoff['source_signoff'][0]['origin']=='Printed label in a TEI signed element'
+    unit, = [u for u in result['utterances'] if signoff['block'] in u['sources']]
+    assert (unit['text'],unit['cast']['label'])==('Signed, Nora Vale.','Mara')
+
+
+def test_long_running_verse_splits_between_lines_with_exact_sources(tmp_path):
+    long_line = ' '.join('the river moves below the cliffs'.split()*14)
+    path = tmp_path/'verses.tei'
+    path.write_text(tei('<lg><l enjamb="yes">'+long_line+'</l><l>'+long_line+' again.</l></lg>'),encoding='utf-8')
+    doc = inspect_source(path)
+    result = plan(doc,{'full_cast':{}})
+    assert not result['issues']
+    assert [(u['text'],u['sources']) for u in result['utterances']]==[(b.source,[b.id]) for b in doc.blocks]
 
 
 def test_tei_uses_one_authored_reading_and_preserves_alternatives(tmp_path):

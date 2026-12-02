@@ -72,18 +72,18 @@ def technical(text,preserve_lines=False):
 
 def comparison_text(text):
     from .spoken_forms import expand, number
-    from .typed_readings import clock_observation, expand as interpret
-    from .typed_readings import clock_words
+    from .typed_readings import CLOCK_SPACE, clock_observation, expand as interpret
+    from .typed_readings import clock_seconds_words, clock_words
     # English ASR can print a single coefficient's trailing digits as separate
     # groups. Only a complete singular coefficient clause owns this reading.
     text=COEFFICIENT_OBSERVATION.sub(lambda m:m[1]+''.join(m[2].split()),text)
     meridiem=re.compile(r'(?<![\w.,])([0-9]{1,2})([.:])([0-9]{2})\s*([AP])(?:\.\s*|[ \t]*)M(?!\w)',re.I)
     clock_context=re.compile(r'\b(?:departs at|arrives at|departure|arrival|clock reads|time is|starts at|opens at|closes at)\s*[:=]?\s*$',re.I)
-    meridiem_zone=r'[.,]?[ \t]+(?:UTC|GMT|[ECMP][SD]T)\b'
+    meridiem_zone=rf'[.,]?{CLOCK_SPACE}+(?:UTC|GMT|[ECMP][SD]T)\b'
     clock_zone=re.compile(meridiem_zone)
     seconds_clock=re.compile(
-        r'(?<![\w.,:/])([0-9]{1,2})(:|[ \t]+)([0-5][0-9])(:|[ \t]+)([0-5][0-9])'
-        r'[ \t]*([AP])(?:\.[ \t]*|[ \t]*)M(?!\w)',re.I)
+        rf'(?<![\w.,:/])([0-9]{{1,2}})(:|{CLOCK_SPACE}+)([0-5][0-9])(:|{CLOCK_SPACE}+)([0-5][0-9])'
+        rf'{CLOCK_SPACE}*([AP])\.?{CLOCK_SPACE}*M(?!\w)',re.I)
 
     def clock_with_seconds(match):
         hour,first_separator,minute,second_separator,seconds,period=match.groups()
@@ -91,9 +91,7 @@ def comparison_text(text):
             return match[0]
         if first_separator!=':' and not clock_zone.match(text,match.end()):
             return match[0]
-        clock = clock_words(hour,minute)
-        seconds = ('oh ' if int(seconds)<10 else '') + number(int(seconds))
-        return f'{clock} {seconds} {period.upper()} M'
+        return f'{clock_seconds_words(hour,minute,seconds)} {period.upper()} M'
 
     text=seconds_clock.sub(clock_with_seconds,text)
 

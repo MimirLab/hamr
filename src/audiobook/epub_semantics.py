@@ -6,11 +6,116 @@ from .source_math import MATH_SPANS, mathml, speak as speak_math
 
 EMBEDDED = ('audio', 'canvas', 'embed', 'iframe', 'object', 'video')
 NON_TEXT = (Comment, Declaration, Doctype, ProcessingInstruction)
-AUDIT_SPANS={'hyperlink','title_style','emphasis','display_case','font_style','math_script','math_vector','abbreviation_label'}
+HEADING_TAGS=('h1','h2','h3','h4','h5','h6')
+HEADING_ORDINAL='heading_ordinal'
+LETTER_SIGNOFF='letter_signoff'
+AUDIT_SPANS={'hyperlink','title_style','emphasis','display_case','font_style','math_script','math_vector',
+             'abbreviation_label',HEADING_ORDINAL,LETTER_SIGNOFF}
+SIGNED=re.compile(r'''["“‘']?(\(signed\),?)(?=\s)''',re.I)
 HAN_NAMES=('CJK UNIFIED IDEOGRAPH','CJK COMPATIBILITY IDEOGRAPH')
 KANA_NAMES=('HIRAGANA LETTER','KATAKANA LETTER')
 KANA_MARKS={'KATAKANA-HIRAGANA PROLONGED SOUND MARK','HIRAGANA ITERATION MARK','HIRAGANA VOICED ITERATION MARK',
             'KATAKANA ITERATION MARK','KATAKANA VOICED ITERATION MARK'}
+
+def heading_groups(body, ranks):
+    """Relate direct title paragraphs to their authored heading."""
+    result = {}
+    for group in body.find_all('hgroup'):
+        headings = group.find_all(HEADING_TAGS,recursive=False)
+        if len(headings)!=1:
+            continue
+        heading, = headings
+        rank = ranks[id(group)]
+        result[id(heading)] = {'rank':rank,'part':'heading'}
+        for paragraph in group.find_all('p',recursive=False):
+            result[id(paragraph)] = {'rank':rank,'part':'subtitle'}
+    return result
+
+
+def heading_ordinal(node, start, value):
+    """Bind a numeral to the publisher's explicit ordinal markup."""
+    from .spoken_forms import roman
+    from .typed_readings import decimal
+
+    tags = set(node.get('epub:type','').split())
+    if 'z3998:roman' not in tags or not tags.intersection(('ordinal','z3998:ordinal')):
+        return None
+    numeral = value.strip()
+    number = roman(numeral)
+    if number is None:
+        return None
+    start += len(value)-len(value.lstrip())
+    return {'kind':HEADING_ORDINAL,'source_start':start,'source_end':start+len(numeral),
+            'reading':decimal(str(number)),'value':number,'origin':'Explicit EPUB Roman heading ordinal'}
+
+
+def qualify_heading_ordinals(node, source, spans):
+    section = node.find_parent(('section','article'))
+    chapter = section is not None and 'chapter' in section.get('epub:type','').split()
+    authored_label = any(s['kind']=='generated_label' for s in spans)
+    blockers = [s for s in spans if s['kind'] in ('hidden','literal','note_reference','pronunciation_hint')]
+    retained = []
+    for span in spans:
+        if span['kind']==HEADING_ORDINAL:
+            start,end = span['source_start'],span['source_end']
+            if any(s['source_start']<end and start<s['source_end'] for s in blockers):
+                continue
+            name = 'Chapter ' if chapter and span['source']==source and not authored_label else ''
+            span['reading'] = name+span['reading']
+        retained.append(span)
+    return retained
+
+
+def signoff_roles(node):
+    if node.name!='p':
+        return ()
+    footer = node.find_parent(('footer','blockquote'))
+    if footer is None or footer.name!='footer':
+        return ()
+    quotation = footer.find_parent('blockquote')
+    if quotation is None:
+        return ()
+    if 'z3998:letter' in quotation.get('epub:type','').split():
+        return ('z3998:sender','z3998:signature')
+    return ('z3998:signature',)
+
+
+def signoff_label(source, spans, signers, origin):
+    """Bind a printed signature label to the immediately following marked name."""
+    if not (label:=SIGNED.match(source)):
+        return None
+    blockers = [(s['source_start'],s['source_end']) for s in spans
+                if s['kind'] in ('hidden','literal','note_reference','pronunciation_hint')]
+    start,end = label.span(1)
+    if any(a<end and b>start for a,b in blockers):
+        return None
+    for first,last in signers:
+        first = max(end,first)
+        if source[end:first].strip() or any(a<=first and b>=last for a,b in blockers):
+            continue
+        if any(c.isalnum() and not any(a<=i<b for a,b in blockers)
+               for i,c in enumerate(source[first:last],first)):
+            return {'kind':LETTER_SIGNOFF,'source_start':start,'source_end':end,'source':label[1],'origin':origin}
+    return None
+
+
+def signoff_reading(block):
+    """Change pause punctuation for speech while retaining the printed sign-off."""
+    for span in block.locator.get('inline_semantics',()):
+        if span['kind']!=LETTER_SIGNOFF:
+            continue
+        source = block.source
+        match = SIGNED.match(source)
+        if match is None or (span['source_start'],span['source_end'],span['source'])!=(*match.span(1),match[1]):
+            continue
+        edits = [{**span,'kind':'typed_reading','reading':'Signed,'}]
+        end = len(source.rstrip('”’"\'»)]'))
+        if source[end-1:end] not in ('.','!','?','…',':',';',',','—'):
+            edits.append({'kind':'typed_reading','source_start':end,'source_end':end,'source':'','reading':'.',
+                          'origin':span['origin']})
+        return edits
+    return ()
+
 
 def noteref(node):
     return getattr(node,'attrs',None) is not None and ('noteref' in str(node.get('epub:type','')) or node.get('role')=='doc-noteref')
@@ -139,9 +244,12 @@ def ruby_base(node):
                    for child in node.children if not isinstance(child,NON_TEXT))
 
 
-def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_markup=None, note_body=False, children=None):
+def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_markup=None, note_body=False,
+             children=None, signoff_origin=None):
     pieces=[];spans=[];position=0
     root_children=children
+    signoff = signoff_roles(node) if children is None else ()
+    signers = []
     def note_target(tag):
         if note_markup:
             if id(tag) in note_markup.wrappers:
@@ -163,7 +271,7 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         start=position;first_piece=len(pieces)
         paragraph = note_body and n is not node and n.name in ('p','li','dt','dd','pre','blockquote')
         if paragraph:mark_boundary(start)
-        if projected and (semantic:=projected.get(id(n))):
+        if projected and (semantic:=projected.get(id(n))) and semantic['kind'] not in ('speech_owner','tei_quotation'):
             raw=semantic['source']
             pieces.append(raw);position+=len(raw)
             spans.append({**semantic,'source_start':start,'source_end':position})
@@ -180,7 +288,15 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         if end<=start:return
         if paragraph:mark_boundary(end)
         data={'source_start':start,'source_end':end}
+        if (n is node and signoff_origin or
+                signoff and any(tag in n.get('epub:type','').split() for tag in signoff)):
+            signers.append((start,end))
+        if projected and (semantic:=projected.get(id(n))) and semantic['kind'] in ('speech_owner','tei_quotation'):
+            spans.append({**semantic,**data})
         if n.get('id'):spans.append({**data,'kind':'anchor','id':n['id']})
+        if node.name in HEADING_TAGS and n.get('epub:type'):
+            if ordinal:=heading_ordinal(n,start,''.join(pieces[first_piece:])):
+                spans.append(ordinal)
         if hidden(n):spans.append({**data,'kind':'hidden','disposition':'companion','evidence':'Explicit hidden attribute or inline visibility declaration'})
         if (note_body and n.get('role')=='doc-backlink') or (note_markup and id(n) in note_markup.backlinks):
             spans.append({**data,'kind':'hidden','disposition':'companion','evidence':'Authored return link to note reference'})
@@ -276,12 +392,19 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         span['source_start']=max(0,span['source_start']-left)
         span['source_end']=max(0,min(len(source),span['source_end']-left))
         span['source']=source[span['source_start']:span['source_end']]
+    if any(span['kind']==HEADING_ORDINAL for span in spans):
+        spans = qualify_heading_ordinals(node,source,spans)
+    if signers:
+        ranges = [(max(0,a-left),min(len(source),b-left)) for a,b in signers]
+        origin = signoff_origin or 'Printed label in a quotation footer with an explicit sender or signature'
+        if label:=signoff_label(source,spans,ranges,origin):
+            spans.append(label)
     from .source_scripts import prepare
 
     return source,prepare(source,spans)
 
 
-def reading(block,note_policy='after_paragraph', *, with_spans=False, extra_spans=()):
+def reading(block,note_policy='after_paragraph', *, with_spans=False, extra_spans=(), projection_audit=None):
     """Project bound roles without guessing at ambiguous presentation."""
     source=block.source;edits=[];spans=[*block.locator.get('inline_semantics',()),*extra_spans]
     layout_edits=set()
@@ -309,7 +432,7 @@ def reading(block,note_policy='after_paragraph', *, with_spans=False, extra_span
         elif kind=='task_status' and span.get('checked') is not None:edits.append((a,a,'Checked. ' if span['checked'] else 'Unchecked. '))
         elif kind=='lexicon_hint' and span.get('reading') and not span.get('shadowed_by_inline') and not span.get('protected_overlap'):
             edits.append((a,b,span['reading']))
-        elif kind in MATH_SPANS or kind in ('typed_reading','layout_reading'):
+        elif kind in MATH_SPANS or kind in ('typed_reading','layout_reading',HEADING_ORDINAL):
             if span.get('reading'):
                 edit = (a,b,span['reading'])
                 edits.append(edit)
@@ -333,13 +456,27 @@ def reading(block,note_policy='after_paragraph', *, with_spans=False, extra_span
             before=sum(len(value)-(y-x) for x,y,value in selected if y<=a)
             after=sum(len(value)-(y-x) for x,y,value in selected if y<=b)
             protected.append((a+before,b+after))
+    if projection_audit is not None:
+        narration=[]
+        shift=0
+        for a,b,value in selected:
+            if value and any(span['kind'] in ('note_reference','generated_label','object_label')
+                             and a<=span['source_start'] and span['source_end']<=b for span in spans):
+                narration.append((a+shift,a+shift+len(value)))
+            shift+=len(value)-(b-a)
+        projection_audit.update(edits=list(selected),narration=narration)
     for a,b,value in reversed(selected):source=source[:a]+value+source[b:]
+    before_notes=source
     notes={link['href']:link for link in block.links if link.get('kind')=='note' and any(s['source_start']==link.get('source_start') for s in references)}
     if note_policy=='after_paragraph':
         for note in notes.values():
             if not note.get('reference_only'):
                 source+=' Note. '+note.get('reading',note['text'])+' End note.'
     elif note_policy=='companion' and notes:source+=' A note is available in the companion.'
+    if projection_audit is not None and source!=before_notes:
+        suffix=source[len(before_notes):]
+        projection_audit['edits'].append((len(block.source),len(block.source),suffix))
+        projection_audit['narration'].append((len(before_notes),len(source)))
     return (source,protected) if with_spans else source
 
 

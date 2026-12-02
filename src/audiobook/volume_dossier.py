@@ -1,0 +1,288 @@
+"""Preserve linked character appearances and the source of each observation."""
+from itertools import combinations
+import re
+
+from . import volume_cast, volumes
+from .core import Error, digest, key, writejson
+from .full_cast import NARRATOR
+
+
+SCHEMA = 1
+ADDRESS = re.compile(r'[a-f0-9]{64}')
+REGISTER = ('low', 'mid', 'high')
+
+
+def resolve_members(store, series, mode, addresses, *, pinned=None):
+    sources = {row['number']: row for row in series['volumes']}
+    records = {}
+    for address in addresses:
+        number, separator, role_id = address.partition(':')
+        if (not separator or not number.isascii() or not number.isdecimal()
+                or len(number) > 9 or not role_id or role_id == NARRATOR):
+            raise Error('series_cast_member', 'Use the exact volume and role ID from hamr series cast.')
+        number = int(number)
+        if number not in sources:
+            raise Error('series_volume', 'Choose an existing volume number.')
+        volume = sources[number]
+        expected = pinned[address] if pinned is not None else None
+        if (number, expected) not in records:
+            records[number, expected] = volume_cast.find_record(store, series, volume, mode, expected_sha=expected)
+        saved = records[number, expected]
+        if saved is None:
+            if pinned is not None:
+                raise Error('series_link_changed', f'The series identity link cannot find its saved cast for volume {number}.')
+            raise Error('series_cast_pending', f'Prepare Full Cast for volume {number} first.')
+        role = next((role for role in saved['roles'] if role['id'] == role_id), None)
+        if role is None:
+            raise Error('series_cast_member', f'The chosen role is absent from volume {number}.')
+        yield volume, saved, role
+
+
+def citation(volume, blocks, anchor):
+    block = blocks.get(anchor.get('block'))
+    start, end = anchor.get('start'), anchor.get('end')
+    if block is None or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(block.source):
+        raise Error('series_evidence_changed', f'An evidence range is unavailable in volume {volume["number"]}.')
+    source = block.source[start:end]
+    checksum = digest(source.encode())
+    if anchor.get('sha256', checksum) != checksum or anchor.get('text', source) != source:
+        raise Error('series_evidence_changed', f'An evidence range has changed in volume {volume["number"]}.')
+    return {'volume': volume['number'], 'volume_id': volume['id'], 'source_sha256': volume['source_sha256'],
+            'block': block.id, 'start': start, 'end': end, 'text': source, 'sha256': checksum,
+            'locator': block.locator}
+
+
+def edition_blocks(store, series, numbers):
+    return {volume['number']: (volume, {block.id: block for block in doc.blocks})
+            for volume, doc in volumes.documents(store, series, numbers)}
+
+
+def find_evidence(store, series, mode, addresses, numbers=()):
+    """Find exact co-mentions for editorial review without assigning an identity."""
+    members = list(resolve_members(store, series, mode, addresses))
+    patterns = {}
+    for volume, _, role in members:
+        address = f'{volume["number"]}:{role["id"]}'
+        forms = {tuple(name.split()) for name in (role['label'], *role.get('aliases', ())) if name.strip()}
+        expressions = [r'\s+'.join(map(re.escape, words))
+                       for words in sorted(forms, key=lambda words: (-len(' '.join(words)), words))]
+        patterns[address] = re.compile(r'(?<![\w’\'-])(?:' + '|'.join(expressions) + r')(?![\w’\'-])', re.I)
+    if len(patterns) < 2 or len(patterns) != len(members):
+        raise Error('series_evidence_members', 'Choose at least two distinct prepared roles.')
+    passages = []
+    for volume, document in volumes.documents(store, series, volume_cast.selection(series, numbers)):
+        for block in document.blocks:
+            hits = [(match.start(), match.end(), address, ' '.join(match[0].casefold().split()))
+                    for address, pattern in patterns.items()
+                    for match in pattern.finditer(block.source)]
+            nearest = {}
+            for left, right in combinations(sorted(hits), 2):
+                first, left_end, left_role, left_name = left
+                right_start, end, right_role, right_name = right
+                if left_end > right_start or left_role == right_role or left_name == right_name:
+                    continue
+                pair = tuple(sorted((left_role, right_role)))
+                candidate = (right_start - left_end, first, left_end, right_start, end)
+                if pair not in nearest or candidate < nearest[pair]:
+                    nearest[pair] = candidate
+            for pair, (distance, first, left_end, right_start, end) in nearest.items():
+                anchor = {'block': block.id, 'start': 0, 'end': len(block.source)}
+                passages.append({'cite': f'{volume["number"]}:{block.id}:0:{len(block.source)}',
+                                 'source': citation(volume, {block.id: block}, anchor),
+                                 'members': list(pair), 'distance': distance,
+                                 'mentions': [{'start': first, 'end': left_end},
+                                              {'start': right_start, 'end': end}]})
+    return {'schema_version': SCHEMA, 'series': series['id'], 'revision': series['revision'], 'mode': mode,
+            'matches': sorted(passages, key=lambda row: row['distance'])}
+
+
+def link_path(store, series, identifier, *, create=False):
+    if not ADDRESS.fullmatch(identifier):
+        raise Error('series_link_id', 'Use the exact identity link ID printed by hamr series link.')
+    parent = volumes.directory(store, series['id']) / 'cast-links'
+    if parent.is_symlink() or parent.is_junction() or (parent.exists() and not parent.is_dir()):
+        raise Error('unsafe_path', 'Series links must use a real directory.')
+    if create:
+        parent.mkdir(mode=0o700, exist_ok=True)
+    return parent / f'{identifier}.json'
+
+
+def link(store, series, mode, addresses, citations, *, extends=None):
+    members = list(resolve_members(store, series, mode, addresses))
+    previous_evidence = []
+    if extends is not None:
+        previous, _ = read_link(store, series, mode, extends)
+        pins = {item['id']: item['record_sha256'] for item in previous['members']}
+        members.extend(resolve_members(store, series, mode, pins, pinned=pins))
+        previous_evidence = previous['evidence']
+    members.sort(key=lambda item: item[0]['number'])
+    if len(members) < 2 or len({volume['number'] for volume, _, _ in members}) != len(members):
+        raise Error('series_link_members', 'Choose one role per volume from two or more volumes.')
+    if not (addresses or citations):
+        raise Error('series_link_witness', 'Add another appearance or an exact source citation to extend a link.')
+    witnesses = []
+    for value in citations:
+        volume_address, _, source_range = value.partition(':')
+        parts = [volume_address, *source_range.rsplit(':', 2)]
+        if len(parts) != 4 or not all(parts[index].isascii() and parts[index].isdecimal()
+                                      and len(parts[index]) <= 9 for index in (0, 2, 3)):
+            raise Error('series_link_witness', 'Use VOLUME:BLOCK:START:END for each source citation.')
+        number, block, start, end = parts
+        witnesses.append((int(number), {'block': block, 'start': int(start), 'end': int(end)}))
+    volume_cast.selection(series, [number for number, _ in witnesses])
+    sources = edition_blocks(store, series, {number for number, _ in witnesses})
+    row = {'schema_version': SCHEMA, 'series_sha256': series['sha256'], 'series_revision': series['revision'],
+           'mode': mode, 'basis': 'editorial',
+           'members': [{'id': f'{volume["number"]}:{role["id"]}', 'record_sha256': record['sha256']}
+                       for volume, record, role in members],
+           'evidence': [*previous_evidence, *(citation(*sources[number], anchor) for number, anchor in witnesses)]}
+    if extends is not None:
+        row['extends'] = extends
+    identifier = key(row)
+    with store.lock('series-cast'):
+        path = link_path(store, series, identifier, create=True)
+        if path.exists() or path.is_symlink():
+            if volumes.checked_json(path) != row:
+                raise Error('series_link_changed', 'The saved series identity link has changed.')
+        else:
+            writejson(path, row)
+    return {'id': identifier, **row}
+
+
+def read_link(store, series, mode, identifier):
+    row = volumes.checked_json(link_path(store, series, identifier))
+    if (not isinstance(row, dict) or key(row) != identifier or row.get('schema_version') != SCHEMA
+            or row.get('mode') != mode):
+        raise Error('series_link_changed', 'Use an identity link for this series and analysis mode.')
+    revision = row.get('series_revision')
+    if row.get('series_sha256') == series['sha256'] and revision in (None, series['revision']):
+        return {'id': identifier, **row}, series['revision']
+    # Early links only recorded the manifest digest. Match their prior manifest
+    # against the already verified source prefix of the selected revision.
+    if revision is None:
+        earlier = range(series['revision'] - 1, 0, -1)
+    elif type(revision) is int and 0 < revision < series['revision']:
+        earlier = (revision,)
+    else:
+        earlier = ()
+    for number in earlier:
+        ancestor = volumes.manifest(store, series['id'], number)
+        if (ancestor['sha256'] == row.get('series_sha256') and ancestor['title'] == series['title']
+                and ancestor['volumes'] == series['volumes'][:len(ancestor['volumes'])]):
+            return {'id': identifier, **row}, number
+    raise Error('series_link_changed', 'Use a link from this or an earlier revision of the series.')
+
+
+def cited_biography(volume, blocks, biography):
+    evidence = {row['id']: {**row, 'source': citation(volume, blocks, row['source'])}
+                for row in biography['evidence']}
+    claims = []
+    for claim in biography['claims']:
+        if not claim['support'] or any(item not in evidence for item in claim['support']):
+            raise Error('series_evidence_changed', 'A character claim has lost its source evidence.')
+        if any(span.get('evidence') not in claim['support'] for span in claim.get('witnesses', ())):
+            raise Error('series_evidence_changed', 'A character claim has a witness outside its cited evidence.')
+        for span in claim.get('witnesses', ()):
+            source = evidence[span['evidence']]['source']
+            if span['block'] != source['block'] or not source['start'] <= span['start'] < span['end'] <= source['end']:
+                raise Error('series_evidence_changed', 'A character claim has a witness outside its cited range.')
+        claims.append({**claim, 'observed_volume': volume['number'],
+                       'witnesses': [{**citation(volume, blocks, span), 'evidence': span['evidence']}
+                                     for span in claim.get('witnesses', ())]})
+    return {**biography, 'claims': claims, 'evidence': list(evidence.values())}
+
+
+def register_observations(appearance):
+    from .cast_dossier import PITCH
+
+    observations = []
+    for cue in appearance.get('voice_descriptions', ()):
+        if cue.get('scope') != 'recurring_voice_description':
+            continue
+        pitches = {PITCH[trait] for trait in cue['traits'] if trait in PITCH}
+        if len(pitches) == 1:
+            pitch, = pitches
+            observations.append({'register': pitch, 'sources': [cue['source']]})
+    for claim in appearance.get('biography', {}).get('claims', ()):
+        pitch = claim.get('source_observation', {}).get('register')
+        if (pitch in REGISTER and claim['facet'] == 'speech_behavior'
+                and claim['scope'] == 'recurring_habit' and claim['basis'] == 'narrator_assertion'
+                and claim['stance'] == 'asserted' and claim['witnesses']):
+            observations.append({'register': pitch, 'sources': claim['witnesses']})
+    unique = {}
+    for observation in observations:
+        identifier = key([appearance['id'], observation])
+        unique[identifier] = {'id': identifier, **observation}
+    return list(unique.values())
+
+
+def dossier(store, series, mode, identifier):
+    identity, revision = read_link(store, series, mode, identifier)
+    pins = {item['id']: item['record_sha256'] for item in identity['members']}
+    members = list(resolve_members(store, series, mode, pins, pinned=pins))
+    sources = edition_blocks(store, series, {volume['number'] for volume, _, _ in members})
+    appearances = []
+    for volume, record, role in members:
+        number = volume['number']
+        local = record['dossiers'].get(role['id'], {})
+        row = {'volume': number, 'title': volume['title'], 'id': f'{number}:{role["id"]}',
+               'label': role['label'], 'source_sha256': volume['source_sha256']}
+        if biography := local.get('biography'):
+            row['biography'] = cited_biography(*sources[number], biography)
+        if descriptions := local.get('voice_descriptions'):
+            row['voice_descriptions'] = [{**description, 'source': citation(*sources[number], description['source'])}
+                                         for description in descriptions]
+        if observations := register_observations(row):
+            row['register_observations'] = observations
+        appearances.append(row)
+    return {'schema_version': SCHEMA, 'series': series['id'], 'revision': revision,
+            'identity': identity, 'appearances': appearances}
+
+
+def actor_file(store, series, mode, number, choices, registers=()):
+    """Bind chosen saved voices or reviewed directions in a source-specific cast file."""
+    from . import cast_series
+
+    volume_cast.selection(series, [number])
+    volume = series['volumes'][number - 1]
+    if not (choices or registers):
+        raise Error('series_actor_choice', 'Choose a saved actor or a reviewed register observation.')
+    selected = {}
+    for choice in choices:
+        identifier, separator, job_id = choice.partition('=')
+        if not separator or not job_id:
+            raise Error('series_actor_choice', 'Use LINK_ID=JOB for each saved actor.')
+        identity, _ = read_link(store, series, mode, identifier)
+        job = store.get(job_id)
+        pins = {item['id']: item['record_sha256'] for item in identity['members']}
+        appearances = list(resolve_members(store, series, mode, pins, pinned=pins))
+        target = next((role for source, _, role in appearances if source['number'] == number), None)
+        origin = next((role for source, _, role in appearances
+                       if source['source_sha256'] == job['document']['source_sha256']), None)
+        if target is None or origin is None:
+            raise Error('series_actor_choice', 'The target volume and saved job must both belong to the identity link.')
+        if target['id'] in selected:
+            raise Error('series_actor_choice', 'Choose one actor reference for each destination role.')
+        selected[target['id']] = (job, origin['id'])
+    directions = {}
+    provenance = {}
+    for choice in registers:
+        identifier, separator, observation_id = choice.partition('=')
+        if not separator or not ADDRESS.fullmatch(observation_id):
+            raise Error('series_register_choice', 'Use LINK_ID=OBSERVATION_ID from hamr series dossier.')
+        appearances = dossier(store, series, mode, identifier)['appearances']
+        target = next((row for row in appearances if row['volume'] == number), None)
+        observation = next((item for row in appearances for item in row.get('register_observations', ())
+                            if item['id'] == observation_id), None)
+        if target is None or observation is None:
+            raise Error('series_register_choice', 'Choose a linked destination role and a verified register observation.')
+        role = target['id'].partition(':')[2]
+        if role in directions or role in selected:
+            raise Error('series_register_choice', 'Choose one register observation or saved actor for each role.')
+        directions[role] = {'brief': f'Use a {observation["register"]}-pitched speaking voice.'}
+        provenance[role] = {'link': identifier, 'observation': observation_id}
+    with store.lock('series-cast'):
+        roles = {role: {'voice': cast_series.pin(store, job, origin)}
+                 for role, (job, origin) in selected.items()}
+    return {'schema_version': 1, 'source_sha256': volume['source_sha256'], 'roles': {**roles, **directions},
+            **({'series_register': provenance} if provenance else {})}

@@ -2,6 +2,18 @@ from audiobook.speech_compare import comparison_tokens as c,negations,quantities
 from audiobook.speech_compare import mathematical_markers as math
 
 
+def test_place_initial_only_accepts_its_exact_spoken_letter():
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'He has business at L—'
+    for spelling in ('L','El','Ell','Elle'):
+        assert c(notation_observation(expected,f'He has business at {spelling}'))==c(expected)
+    for observed in ('He has business at least','He has business Adele','He has business at M',
+                     'He has business at L today'):
+        assert c(notation_observation(expected,observed))!=c(expected)
+    assert notation_observation('He wrote L—','He wrote Elle')=='He wrote Elle'
+
+
 def test_observed_year_pairs_need_the_same_value_and_surrounding_words():
     from audiobook.speech_compare import notation_observation
 
@@ -12,6 +24,57 @@ def test_observed_year_pairs_need_the_same_value_and_surrounding_words():
     assert quantities(c(notation_observation(expected,wrong_value)))!=quantities(c(expected))
     assert notation_observation('in 1957 the total fell','in nineteen, fifty seven the total fell')=='in nineteen, fifty seven the total fell'
     assert notation_observation('in 1957 the total fell','she called nineteen fifty seven then')=='she called nineteen fifty seven then'
+
+
+def test_rank_decades_retain_their_number_and_plural_scope():
+    expected = 'A few level 30’s and a level 50 entered the hall.'
+    assert c(expected) == c('A few level thirties and a level fifty entered the hall.')
+    assert quantities(c(expected)) == ['30','50']
+    assert c(expected) != c('A few level forties and a level fifty entered the hall.')
+    assert c('They used levels 20s and level 90s.') == c('They used levels twenties and level nineties.')
+    assert c('It took 30s to descend one level.') != c('It took thirties to descend one level.')
+
+
+def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
+    from audiobook.speech_compare import notation_observation as compare
+
+    cases = [
+        ('Number twenty six, The River (II)','Number 26, The River two','Number 26, The River three'),
+        ('17. At the Gate (III) They waited.','17. At the Gate 3, they waited.','17. At the Gate 2, they waited.'),
+        ('Keen Aim I (Active) [Common] Range improves.','Keen Aim 1 active common range improves.',
+         'Keen Aim 01 active common range improves.'),
+        ('It reached tier II—then changed.','It reached tier 2 then changed.','It reached tier 2 and changed.'),
+        ('Stage I Powers: Hidden Light.','Stage one powers hidden light.','Stage two powers hidden light.'),
+        ('Clear Water II (Common).','Clear Water 2 Common.','Clear Water 2 rare.'),
+    ]
+    for expected,correct,wrong in cases:
+        assert c(compare(expected,correct))==c(expected)
+        assert c(compare(expected,wrong))!=c(expected)
+    assert compare('In class I saw it.','In class one saw it.')=='In class one saw it.'
+    assert compare('The Room (I) was empty.','The Room one was empty.')=='The Room one was empty.'
+    assert compare('At this stage I promise to wait.','At this stage one promise to wait.') == (
+        'At this stage one promise to wait.')
+    assert compare('I (Common).','One common.') == 'One common.'
+
+
+def test_saint_place_and_attested_compound_keep_surrounding_words():
+    from audiobook.speech_compare import notation_observation as compare
+
+    expected = 'The crystalback specimen crossed Lake Saint Claire.'
+    assert c(compare(expected,'The crystal back specimen crossed Lake St. Claire.'))==c(expected)
+    assert c(compare(expected,'The crystal specimen crossed Lake St. Claire.'))!=c(expected)
+    assert c(compare(expected,'The crystal back specimen crossed Lake Street Claire.'))!=c(expected)
+    assert compare('The Saint spoke.','The St. spoke.')=='The St. spoke.'
+
+
+def test_dictionary_name_spelling_keeps_distinct_cast_names():
+    from audiobook.speech_compare import notation_observation as compare
+
+    expected = 'Cale lowered his sword.'
+    observed = 'Kale lowered his sword.'
+    assert c(compare(expected,observed,name_roles={'Cale':{'cale-id'}}))==c(expected)
+    assert c(compare(expected,observed,name_roles={'Cale':{'cale-id'},'Kale':{'kale-id'}}))!=c(expected)
+    assert c(compare(expected,'Gail lowered his sword.'))!=c(expected)
 
 
 def test_book_identifier_formatting_preserves_each_digit_and_distinct_counts():
@@ -60,6 +123,49 @@ def test_known_orthographic_compounds_do_not_permit_arbitrary_merges():
     assert c('Minimal DTBook')==c('Minimal DT book')
     assert c('Reflog Shortnames')==c('Ref Log Short Names')
     assert c('nowhere')!=c('now here')
+
+
+def test_spaced_everybody_keeps_recorded_insertions_and_omissions_visible():
+    from audiobook.speech_compare import residual_edits
+
+    expected = "(looking round with the most good-humoured dependence on every body's assent)"
+    heard = 'Looking round with the most good-humoured dependence on everybody’s assent.'
+    assert c('Every body was quiet.') == c('Everybody was quiet.')
+    assert c(expected) == c(heard)
+    edits = residual_edits(c(expected), c(heard + ' He.'))
+    assert [(row['operation'],row['observed']) for row in edits] == [('insert',['he'])]
+    assert c(expected) != c(heard.replace('everybody’s','every'))
+
+
+def test_historical_compounds_compare_without_hiding_spoken_word_changes():
+    from audiobook.speech_compare import residual_edits
+
+    expected = 'I daresay we can go to the sand-pit to-morrow.'
+    observed = 'I dare say we can go to the sandpit tomorrow.'
+    assert c(expected) == c(observed)
+    edits = residual_edits(c(expected), c(observed + ' Now.'))
+    assert [(row['operation'], row['observed']) for row in edits] == [('insert', ['now'])]
+    assert c(expected) != c(observed.replace('tomorrow', 'today'))
+    assert c(expected) != c(observed.replace('sandpit', 'pit'))
+    assert c('Good-bye to the gold-fish for ever.') == c('Goodbye to the goldfish forever.')
+    assert c('Some day we can get on to the gate-house.') == c('Someday we can get onto the gatehouse.')
+
+
+def test_pence_compounds_preserve_the_price_and_unit_for_both_observers():
+    from audiobook.pipeline import corroborated, critical
+
+    expected = 'The shop offered the crocodile-skin purse for nine-pence, without change.'
+    first = expected.replace('nine-pence','ninepence')
+    second = first.replace('crocodile-skin','crocodile skin').replace(', without',' without')
+    assert c(expected)==c(first)==c(second)
+    assert quantities(c(first))==['9']
+    assert not critical(expected,first)
+    assert not corroborated(expected,first,second)
+    assert 'quantity' in critical(expected,first.replace('ninepence','sixpence'))
+    assert 'math_or_unit' in critical(expected,first.replace('ninepence','nine shillings'))
+    assert 'math_or_unit' in critical(expected,first.replace('ninepence','nine'))
+    assert c('minus twopence')==c('minus two pence')
+    assert c('Sixpence and twelve pence')==c('6 pence and twelvepence')
 
 
 def test_printed_roman_amendment_labels_match_the_spoken_number():
@@ -120,6 +226,15 @@ def test_negative_contractions_and_elongated_no_preserve_polarity():
     assert quantities(c('faculty, four'))==['4']
 
 
+def test_have_contractions_preserve_subjects_and_modals():
+    source = 'I’ve a very important message for Superintendent Falmouth.'
+    assert c(source)==c('I have a very important message for Superintendent Falmouth.')
+    assert c(source)!=c('Have a very important message for Superintendent Falmouth.')
+    assert c("They've said he should've called.")==c('They have said he should have called.')
+    assert c("They've said he should've called.")!=c('They have said he could have called.')
+    assert c("I’d leave.")!=c('I had leave.')
+
+
 def test_uncertainty_and_fraction_drops_are_not_hidden_by_matching_numbers():
     assert quantities(c('3.69 plus or minus 0.29'))==quantities(c('3.69 minus 0.29'))
     assert math('3.69 plus or minus 0.29')!=math('3.69 minus 0.29')
@@ -159,6 +274,42 @@ def test_calendar_ordinals_do_not_create_time_units():
     assert math('The second runner waited one second.')=={'unit:second':1}
     assert math('First 8. Second 3.')=={}
     assert 'math_or_unit' in critical('Wait one second.','Wait one minute.')
+
+
+def test_edition_clock_formatting_keeps_the_year_time_and_revision_exact():
+    from audiobook.pipeline import corroborated, critical
+    from audiobook.speech_compare import notation_observation
+
+    expected = ('The ebook appeared on March seventeenth, twenty twenty five, '
+                'eight oh nine P M and used revision 73ab021.')
+    for clock in ('809 p.m.', '8.09pm', '8:09 P.M.'):
+        heard = f'The e-book appeared on March 17, 2025, {clock} and used revision 73AB 021.'
+        assert c(notation_observation(expected,heard)) == c(expected)
+        assert not critical(expected,heard)
+        for old,new in (('2025','2026'),('17','18'),('73AB 021','73AC021'),
+                        ('73AB 021','73AB020'),('73AB 021','73AB021 7')):
+            assert 'quantity' in critical(expected,heard.replace(old,new))
+    assert 'math_or_unit' in critical(expected,heard.replace('P.M.','A.M.'))
+    assert 'math_or_unit' in critical(expected,heard.replace(' P.M.',''))
+    assert 'quantity' in corroborated(expected,heard.replace('8:09','8:10'),
+                                      heard.replace('8:09','8:10').replace('e-book','ebook'))
+    assert c('The report uses an E book.') != c('The report uses an ebook.')
+
+
+def test_dotted_clock_needs_a_clock_cue_and_the_planned_reading():
+    from audiobook.pipeline import critical
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'At about twelve thirty o’clock the coach arrived.'
+    heard = "At about 12.30 o'clock the coach arrived."
+    assert c(notation_observation(expected,heard)) == c(expected)
+    assert 'quantity' in critical(expected,heard.replace('12.30','12.31'))
+    assert 'quantity' in critical(expected,heard.replace(" o'clock",''))
+    assert 'quantity' in critical('At about twelve colon three zero o’clock the coach arrived.',heard)
+    for literal in ('809', '8.09', '1,809 p.m.', '18.09 p.m.', '8.09.01 p.m.'):
+        observed = f'The reading was {literal} then.'
+        assert notation_observation('The reading was eight oh nine P M then.',observed) == observed
+    assert c('The number was 73ab021.') != c('The number was 73AB 021.')
 
 
 def test_clock_seconds_need_exact_fields_and_time_context():
@@ -267,6 +418,89 @@ def test_regional_spelling_does_not_create_a_word_error():
     assert comparison_tokens('Four boats entered the harbour.')!=comparison_tokens('For boats entered the harbor.')
 
 
+def test_dictionary_outcry_name_variant_keeps_distinct_roles_and_neighbor_words():
+    from audiobook.speech_compare import notation_observation
+
+    scripted = 'screamed the Gryphon.'
+    observed = 'screamed the griffon.'
+    assert notation_observation(scripted,observed)==scripted
+    roles = {'the gryphon':{'character:a'},'the griffon':{'character:b'}}
+    assert notation_observation(scripted,observed,name_roles=roles)==observed
+    assert notation_observation(scripted,'screamed the Griffin.')=='screamed the Griffin.'
+    expected = 'the Gryphon did not scream.'
+    assert notation_observation(expected,'the griffon did scream.')=='the Gryphon did scream.'
+
+
+def test_dictionary_surname_spelling_keeps_distinct_titled_roles():
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'replied the smooth Mr. Davies,'
+    transcript = 'replied the smooth Mr. Davis.'
+    roles = {'mr. davies':{'character:a'}}
+    assert notation_observation(expected,transcript,name_roles=roles)=='replied the smooth Mr. Davies.'
+    roles['the elder mr. davis'] = {'character:b'}
+    assert notation_observation(expected,transcript,name_roles=roles)==transcript
+    substituted = 'replied the smooth Mr. David.'
+    assert notation_observation(expected,substituted)==substituted
+    omitted = 'replied the Mr. Davis.'
+    assert 'smooth' not in notation_observation(expected,omitted)
+
+
+def test_name_spelling_keeps_the_possessive_of_a_competing_cast_role():
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'I read Syme’s note to the others.'
+    heard = "I read Sime's note to the others."
+    roles = {'syme':{'character:a'}}
+    assert notation_observation(expected,heard,name_roles=roles)==expected
+    roles['mrs. sime'] = {'character:b'}
+    assert notation_observation(expected,heard,name_roles=roles)==heard
+
+
+def test_same_pronunciation_leaves_different_sounds_and_words_intact():
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'said Syme in a low voice,'
+    assert notation_observation(expected,'said Sime in a low voice.')=='said Syme in a low voice.'
+    for other in ('Sign','Time','Sy'):
+        heard = f'said {other} in a low voice.'
+        assert notation_observation(expected,heard)==heard
+    assert notation_observation(expected,'said Sime in a loud voice.')=='said Syme in a loud voice.'
+
+
+def test_jelly_fish_spelling_preserves_other_words():
+    from audiobook.speech_compare import comparison_tokens, notation_observation
+
+    line = "Then when you've cleared all the jelly-fish out of the way."
+    transcript = "Then when you've cleared all the jellyfish out of the way."
+    assert comparison_tokens(notation_observation(line,transcript))==comparison_tokens(line)
+    omitted = transcript.replace(' all ',' ')
+    assert comparison_tokens(notation_observation(line,omitted))!=comparison_tokens(line)
+
+
+def test_historical_tonight_matches_only_the_same_spoken_word():
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'I have taken three times as much as they have to-night, and you see I am perfectly steady.'
+    matched = expected.replace('to-night','tonight')
+    assert c(notation_observation(expected,matched))==c(expected)
+    assert c(notation_observation(matched,expected))==c(matched)
+    assert c(notation_observation(expected.replace('to-night','to‑night'),matched))==c(expected)
+    wrong = (matched.replace('tonight','tomorrow'),matched.replace('three','four'),
+             matched.replace(' as much',''),matched.replace('perfectly steady','perfectly'))
+    assert all(c(notation_observation(expected,heard))!=c(expected) for heard in wrong)
+    spoken = 'They worked from morning to night.'
+    assert c(notation_observation(spoken,spoken.replace('to night','tonight')))!=c(spoken)
+
+
+def test_recognise_spelling_preserves_the_spoken_tense():
+    assert c('I recognised him at the same moment.')==c('I recognized him at the same moment.')
+    assert c('She recognises the face.')==c('She recognizes the face.')
+    assert c('I am recognising him now.')==c('I am recognizing him now.')
+    assert c('I recognised him at the same moment.')!=c('I recognized her at the same moment.')
+    assert c('She recognises the face.')!=c('She recognized the face.')
+
+
 def test_scoped_name_spelling_preserves_other_words_and_name_positions():
     from audiobook.speech_compare import notation_observation
 
@@ -327,6 +561,8 @@ def test_read_email_keeps_each_address_field_and_occurrence():
 
 
 def test_common_english_spelling_variants_preserve_changed_words():
+    assert c('She moralises about a marvellous story.') == c('She moralizes about a marvelous story.')
+    assert c('She moralises about a marvellous story.') != c('She moralizes about a marvelous store.')
     assert c('The traveller favours mould and notices an odour.') == c(
         'The traveler favors mold and notices an odor.')
     assert c('Recognise the favourable behaviour and maximise the defences.') == c(
@@ -334,3 +570,21 @@ def test_common_english_spelling_variants_preserve_changed_words():
     assert c('Two travellers favour the new defences.') != c('Two travellers fear the new offences.')
     assert c('Descent from a common ancestor.') != c('Dissent from a common ancestor.')
     assert c('The fox caches food.') != c('The fox catches food.')
+    assert c('A syphon, armour and a moustache.') == c('A siphon, armor and a mustache.')
+    assert c('A syphon, armour and a moustache.') != c('A siphon, arm and a mustache.')
+    assert c('The gipsy walked over to the gipsies.') == c('The gypsy walked over to the gypsies.')
+    assert c('Bring two syphons to-day.') != c('Bring three siphons today.')
+    assert c('Do not bring the syphon to-day.') != c('Do bring the siphon today.')
+    assert c('I heard you, señor.') == c('I heard you, senor.')
+    assert c('I heard you, señor.') != c('I heard you, senior.')
+    assert c('El año de la guerra.') != c('El ano de la guerra.')
+
+
+def test_equivalent_name_spellings_preserve_adjacent_words_and_changed_sounds():
+    from audiobook.speech_compare import notation_observation
+
+    assert c(notation_observation('Jon asked,','John asked.'))==c('Jon asked,')
+    assert c(notation_observation('John asked,','Jon asked.'))==c('John asked,')
+    assert c(notation_observation('Jon asked,','Joan asked.'))!=c('Jon asked,')
+    assert c(notation_observation('Jon asked,','John.'))!=c('Jon asked,')
+    assert c(notation_observation('Jon counted four birds.','John counted five birds.'))!=c('Jon counted four birds.')

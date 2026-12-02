@@ -30,7 +30,7 @@
         "linux_x86_64": [
           {
             "revision": "d488305b445ee188056c4d763c083fc7780ccc8a",
-            "profiles": ["vulkan-f16", "vulkan-q8", "cpu-q8"],
+            "profiles": ["vulkan-f16", "vulkan-q8", "cpu-q8", "cpu-q6"],
             "filename": "breeze-narration-linux-x86_64.tar.gz",
             "url": "https://github.com/MimirLab/hamr/releases/download/v0.4.7/breeze-narration-linux-x86_64.tar.gz",
             "bytes": 18395516,

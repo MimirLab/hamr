@@ -222,7 +222,7 @@ def html_tree(data,encoding):
 def html_read(data,builder, *, where='html', part=None, metadata=True, fragment=None, encoding=None, collect_links=False,
               collect_resources=False, source_annotations=None, docutils=False):
     from urllib.parse import unquote
-    from .epub_semantics import AUDIT_SPANS, hidden, note_container, reading, uncertainty
+    from .epub_semantics import AUDIT_SPANS, HEADING_ORDINAL, LETTER_SIGNOFF, hidden, note_container, reading, uncertainty
     from .html_navigation import illustration_titles, linked_contents
     from .html_notes import RenderedNotes
     from .importers import html_text
@@ -230,8 +230,8 @@ def html_read(data,builder, *, where='html', part=None, metadata=True, fragment=
     from .source_notes import Definition, NoteGraph, note_text
     from .source_numbering import bind_ordered, html_ordered_items
 
-    structural_audit = AUDIT_SPANS - ({'hyperlink'} if collect_links else set())
-    narration_audit = structural_audit - {'emphasis','font_style','title_style'}
+    structural_audit = (AUDIT_SPANS | {'tei_quotation'}) - ({'hyperlink'} if collect_links else set())
+    narration_audit = structural_audit - {'emphasis','font_style','title_style','tei_quotation',HEADING_ORDINAL,LETTER_SIGNOFF}
     soup,recovered = html_tree(data,encoding)
     if recovered:
         builder.doc.inventory.append({'kind':'html_structure_recovered','element':where,
@@ -316,8 +316,10 @@ def html_read(data,builder, *, where='html', part=None, metadata=True, fragment=
                 span['target_href'] = unquote(span['href'])
 
     def annotated_semantics(node,*,note_body=False,children=None):
+        annotation = (source_annotations or {}).get(node.get('data-hamr-node'),{})
         source,spans = semantics(node,resolve_asset=illustrations.get if illustrations else None,
-                                 note_markup=markup,note_body=note_body,projected=projected,children=children)
+                                 note_markup=markup,note_body=note_body,projected=projected,children=children,
+                                 signoff_origin=annotation.get('signoff_origin') if children is None else None)
         for span in spans:
             if span['kind']=='object_label' and (caption:=span.get('image_resource')):
                 span['image_resource'] = caption['image']
@@ -391,7 +393,7 @@ def html_read(data,builder, *, where='html', part=None, metadata=True, fragment=
         if annotation:
             for item in builder.doc.blocks[first:]:
                 for field,value in annotation.items():
-                    if field not in ('source_role','reading_span','source_element','inline_location'):
+                    if field not in ('source_role','reading_span','source_element','inline_location','signoff_origin'):
                         item.locator.setdefault(field,value)
         if first<len(builder.doc.blocks) and not isinstance(node,NavigableString):
             anchor = node.get('id') or (node.get('name') if node.name=='a' else None)

@@ -1,8 +1,37 @@
 """Decode plain text without guessing legacy encodings or inventing structure."""
 import codecs
+from dataclasses import replace
 import re
 
 from .core import Document, Error, digest
+
+
+PUBLISHER_OPENING = r'(?:The )?Project Gutenberg eBook\b'
+PUBLISHER_MARKER = re.compile(
+    r'^\*\*\* (START|END) OF (?:THIS|THE) PROJECT GUTENBERG EBOOK ([^\r\n]+?) \*\*\*[ \t\r]*$',re.I|re.M)
+PUBLISHER_CLOSING = re.compile(r'End of (?:the )?Project Gutenberg eBook of [^\r\n]+',re.I)
+CONTENTS_ROW = re.compile(r'\s*([IVXLCDM]+)\s+([^\r\n]+?)\s{2,}(\d+)\s*')
+EDITORIAL_NOTE = re.compile(r'(?:Page\s+\d+\b|Varied\s+hyphenation\b)',re.I)
+ILLUSTRATION = re.compile(r'\s*\[Illustration(?::[ \t]*(?P<caption>[^\[\]]+))?\]\s*',re.I)
+
+
+def publisher_encoding(data):
+    """Read a legacy Project Gutenberg declaration before the book body."""
+    header = data[:8192].lstrip(b' \t\r\n')
+    if not re.match(PUBLISHER_OPENING.encode(),header,re.I):
+        return None
+    start = re.search(rb'^\*\*\* START OF (?:THIS|THE) PROJECT GUTENBERG EBOOK\b',header,re.I|re.M)
+    if start is None:
+        return None
+    declarations = re.findall(rb'^Character set encoding:[ \t]*([a-z0-9._-]+)[ \t\r]*$',
+                              header[:start.start()],re.I|re.M)
+    try:
+        names = {codecs.lookup(item.decode('ascii')).name for item in declarations}
+    except LookupError:
+        return None
+    if len(names)==1 and names <= {'iso8859-1','cp1252'}:
+        return names.pop()
+    return None
 
 
 def physical_lines(text):
@@ -10,9 +39,153 @@ def physical_lines(text):
     return re.finditer(r'[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$', text)
 
 
+def contents_chapters(body):
+    """Use a printed chapter table only when every heading also appears in order."""
+    candidates = [index for index in range(len(body)-1) if body[index].source.strip().casefold()=='contents'
+                  and ' '.join(body[index+1].source.casefold().split())=='chapter page']
+    if len(candidates)!=1:
+        return None
+    first, = candidates
+    entries = []
+    end = first+2
+    while end<len(body) and (entry:=CONTENTS_ROW.fullmatch(body[end].source)):
+        number,title,page = entry.groups()
+        if entries and int(page)<=entries[-1][2]:
+            return None
+        entries.append((number,title.strip(),int(page)))
+        end += 1
+    if len(entries)<2 or len({entry[0] for entry in entries})!=len(entries):
+        return None
+    headings = []
+    next_heading = end
+    for entry,(number,title,_) in enumerate(entries):
+        heading = ('chapter '+number).casefold()
+        accepted = {heading}
+        if entry==len(entries)-1:
+            accepted.add(heading+' (and last)')
+        expected_title = ' '.join(title.casefold().split())
+        matches = [index for index in range(next_heading,len(body)-1)
+                   if ' '.join(body[index].source.casefold().split()) in accepted
+                   and ' '.join(body[index+1].source.casefold().split())==expected_title]
+        if len(matches)!=1:
+            return None
+        index, = matches
+        headings.append((index,number,title))
+        next_heading = index+2
+    return first,end,headings
+
+
+def publisher_markers(text):
+    if not re.match(PUBLISHER_OPENING,text.lstrip(' \t\r\n'),re.I):
+        return None
+    markers = list(PUBLISHER_MARKER.finditer(text))
+    if (len(markers)!=2 or [item[1].casefold() for item in markers]!=['start','end']
+            or markers[0][2].casefold()!=markers[1][2].casefold()):
+        return None
+    return markers
+
+
+def publisher_layout(text,blocks,markers):
+    """Keep the exact publisher apparatus while projecting the marked book body."""
+    start,end = markers
+    body_start = start.end()+1
+
+    def companion(part, section, reason):
+        part.role = 'furniture'
+        part.locator['publisher_section'] = section
+        part.evidence.append(reason)
+
+    body = []
+    for item in blocks:
+        a,b = item.locator['start'],item.locator['end']
+        if b<=body_start or a>=end.start():
+            companion(item,'wrapper','The marked publisher wrapper is retained in the companion.')
+        elif a>=body_start and b<=end.start():
+            body.append(item)
+    if body and PUBLISHER_CLOSING.fullmatch(body[-1].source.strip()):
+        companion(body.pop(),'wrapper','The printed publisher closing line is retained in the companion.')
+    if (body and body[0].source.startswith('Produced by ')
+            and 'Distributed Proofreading Team' in ' '.join(body[0].source.split())):
+        companion(body[0],'credit','The transcription credit is retained in the companion.')
+    chapters = 0
+    if layout:=contents_chapters(body):
+        first,last,headings = layout
+        for part in body[first:last]:
+            companion(part,'contents','The printed contents are retained in the companion and used for chapter navigation.')
+        illustrations = body[last:headings[0][0]]
+        if (len(illustrations)>1 and illustrations[0].source.strip().casefold()=='illustrations'
+                and all(re.search(r'(?:[ \t]{2,}\d+|_Frontispiece_)\s*$',part.source,re.I)
+                        for part in illustrations[1:])):
+            for part in illustrations:
+                companion(part,'illustration_index','The printed illustration index is retained in the companion.')
+        notes = [index for index in range(headings[-1][0]+2,len(body))
+                 if re.fullmatch(r"Transcriber[’']s notes?:?",body[index].source.strip(),re.I)
+                 and re.fullmatch(r'(?:\*\s*){3,}',body[index-1].source.strip())]
+        if len(notes)==1:
+            first_note = notes[0]
+            note_end = first_note+1
+            while note_end<len(body) and EDITORIAL_NOTE.match(body[note_end].source.lstrip()):
+                note_end += 1
+            if note_end>first_note+1:
+                for part in body[first_note:note_end]:
+                    companion(part,'transcription_notes','The marked transcription notes are retained in the companion.')
+        chapter = 'Opening'
+        chapter_id = None
+        starts = {index:(number,title) for index,number,title in headings}
+        heading_rows = {index+offset for index,_,_ in headings for offset in (0,1)}
+        for index,part in enumerate(body):
+            if index in starts:
+                number,title = starts[index]
+                chapter,chapter_id = f'Chapter {number} — {title}',f'text:chapter:{number}'
+            part.chapter = chapter
+            if chapter_id:
+                part.locator['chapter_id'] = chapter_id
+            if index in heading_rows:
+                part.role = 'heading'
+        chapters = len(headings)
+    title = re.search(r'^Title:[ \t]*([^\r\n]+)',text[:start.start()],re.I|re.M)
+    return (title[1].strip() if title else 'Text document'),{'kind':'publisher_layout','publisher':'Project Gutenberg',
+               'chapter_count':chapters,'body_start':body_start,'body_end':end.start()}
+
+
+def gutenberg_plain_text(document):
+    return document.format=='text' and any(row.get('kind')=='publisher_layout' and
+            row.get('publisher')=='Project Gutenberg' for row in document.inventory)
+
+
+def project_illustrations(document):
+    """Expose a Gutenberg caption's original words and keep its wrapper in source."""
+    if not gutenberg_plain_text(document):
+        return document
+    blocks = []
+    for block in document.blocks:
+        match = ILLUSTRATION.fullmatch(block.source) if block.role=='body' and not block.issue else None
+        if not match:
+            blocks.append(block)
+            continue
+        if match['caption'] is None:
+            blocks.append(replace(block,role='placeholder'))
+            continue
+        if not any(char.isalnum() for char in match['caption']):
+            blocks.append(block)
+            continue
+        first,last = match.span('caption')
+        last = first+len(match['caption'].rstrip())
+        ending = ' ' if block.source[first:last].rstrip('’”"\'').endswith(('.', '!', '?')) else '.'
+        spans = [{'kind':'layout_reading','source_start':start,'source_end':end,
+                  'source':block.source[start:end],'reading':reading}
+                 for start,end,reading in ((0,first,' '),(last,len(block.source),ending))]
+        blocks.append(replace(block,role='caption',
+            locator={**block.locator,'publisher_caption':True,
+                     'inline_semantics':[*block.locator.get('inline_semantics',()),*spans]},
+            evidence=[*block.evidence,'The whole block matches the publisher’s plain-text illustration caption convention.']))
+    return replace(document,blocks=blocks)
+
+
 def plain(data,encoding=None,*,fallback='utf-8'):
     from .importers import block
 
+    automatic = encoding is None
     if encoding is None:
         encoding = fallback
         marks = ((codecs.BOM_UTF32_LE,'utf-32'),(codecs.BOM_UTF32_BE,'utf-32'),
@@ -27,17 +200,29 @@ def plain(data,encoding=None,*,fallback='utf-8'):
     except (LookupError, ValueError) as exc:
         raise Error('text_encoding',f'{encoding} does not name a recognized text encoding.',
                     'Choose the known source encoding, such as windows-1252, or export as UTF-8.') from exc
+    def decode(selected):
+        try:
+            return data.decode(selected)
+        except UnicodeDecodeError as exc:
+            raise Error('text_encoding', f'Plain text cannot be decoded as {selected} at byte {exc.start}.',
+                        'Use --encoding for a known legacy encoding or export as UTF-8.') from exc
+
+    declared = None
     try:
-        text = data.decode(encoding)
-    except UnicodeDecodeError as exc:
-        raise Error('text_encoding', f'Plain text cannot be decoded as {encoding} at byte {exc.start}.',
-                    'Use --encoding for a known legacy encoding or export as UTF-8.') from exc
+        text = decode(encoding)
+    except Error:
+        if not (automatic and encoding=='utf-8' and (declared:=publisher_encoding(data))):
+            raise
+        encoding = declared
+        text = decode(encoding)
     if '\0' in text:
         raise Error('text_encoding','The decoded file has embedded NUL bytes and may be binary.',
                     'Choose a readable text export or a correctly encoded Unicode copy.')
     out = []
     start = first = None
     lines = blank = 0
+    markers = publisher_markers(text)
+    layout_boundaries = {markers[0].end()+1,markers[1].start()} if markers else set()
 
     def finish(end, last):
         exact = text[start:end]
@@ -46,6 +231,9 @@ def plain(data,encoding=None,*,fallback='utf-8'):
 
     for status in physical_lines(text):
         lines += 1
+        if start is not None and status.start() in layout_boundaries:
+            finish(status.start(),lines-1)
+            start = None
         if not status[0].strip(' \t\r\n'):
             blank += 1
             if start is not None:
@@ -56,5 +244,10 @@ def plain(data,encoding=None,*,fallback='utf-8'):
     if start is not None:
         finish(len(text), lines)
     inventory = [{'kind': 'decoded_lines', 'encoding': encoding, 'line_count': lines, 'blank_lines': blank,
+                  **({'encoding_source':'publisher_header'} if declared else {}),
                   'represented_lines': lines - blank, 'coordinate_basis': 'Decoded Unicode code points, excluding any byte-order mark'}]
-    return Document('Text document', 'text', digest(data), out, inventory=inventory)
+    title = 'Text document'
+    if markers:
+        title,layout = publisher_layout(text,out,markers)
+        inventory.append(layout)
+    return Document(title, 'text', digest(data), out, inventory=inventory)
