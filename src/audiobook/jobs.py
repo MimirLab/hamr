@@ -685,25 +685,33 @@ def generate_with_timing(store, job, selected, parallel, engine_session):
             yield from generate_takes(engine,job,selected,parallel)
         return
 
+    from .asr_fluid import BOOK_RAM_HEADROOM, memory_available
     from .backend import ResidentEngineSession
 
     context = nullcontext(engine_session) if engine_session else ResidentEngineSession(store,factory=Engine)
+    resident_vulkan = engine_session is not None and job['backend'].get('profile','').startswith('vulkan-')
     with context as session:
+        def release_for_timing():
+            if not resident_vulkan or (memory_available() or 0) < 2 * BOOK_RAM_HEADROOM:
+                session.release()
+
         def synthesize(text,options):
             try:
                 with session.use(job['backend']) as engine:
-                    return speak_text(engine,job,text,full_cast.effective_voice(job,unit),options)
-            finally:
-                # Speech recognition runs after the model releases memory.
+                    result = speak_text(engine,job,text,full_cast.effective_voice(job,unit),options)
+            except BaseException:
                 session.release()
+                raise
+            release_for_timing()
+            return result
 
         for timed, units in groupby(selected,lambda item:mode(item[0])):
             if not timed:
                 with session.use(job['backend']) as engine:
                     yield from generate_takes(engine,job,units,parallel)
                 continue
-            session.release()
             for unit,clip in units:
+                release_for_timing()
                 started = time.monotonic()
                 try:
                     if timed=='continued':

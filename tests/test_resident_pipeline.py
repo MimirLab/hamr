@@ -135,6 +135,42 @@ def test_staged_observation_cannot_attach_to_replaced_pcm(tmp_path,monkeypatch):
     assert not qa_cache.observation_path(store, clip, receipt['sha256'], identity).exists()
 
 
+@pytest.mark.parametrize('mode', ['vulkan', 'low_memory', 'cpu', 'nonresident'])
+def test_resident_timing_keeps_the_model_only_when_the_cpu_checks_fit(monkeypatch, mode):
+    from audiobook import asr_fluid, continued_dialogue, full_cast, quote_timing
+
+    events, engine = engine_control(monkeypatch)
+    profile = 'cpu-q8' if mode=='cpu' else 'vulkan-f16'
+    job = {'backend':{'profile':profile}}
+    selected = [({'id':name},name) for name in ('opening','timed','closing')]
+    keep_loaded = mode=='vulkan'
+    monkeypatch.setattr(asr_fluid, 'memory_available', lambda: asr_fluid.BOOK_RAM_HEADROOM *
+                        (1 if mode=='low_memory' else 2))
+    monkeypatch.setattr(continued_dialogue, 'selection', lambda *_: None)
+    monkeypatch.setattr(quote_timing, 'active', lambda _job, unit: unit['id']=='timed')
+    monkeypatch.setattr(full_cast, 'effective_voice', lambda *_: None)
+
+    def generate(engine_instance, _job, takes, parallel):
+        for unit, clip in takes:
+            data, receipt = engine_instance.speech(unit['id'], None)
+            yield unit, clip, data, receipt, 0
+
+    def render(_store, _job, unit, _clip, synthesize):
+        for _ in range(2):
+            data, receipt = synthesize(unit['id'], {})
+            assert engine['live'] is keep_loaded
+        return data, receipt
+
+    monkeypatch.setattr(jobs, 'generate_takes', generate)
+    monkeypatch.setattr(jobs, 'speak_text', lambda e, _j, text, voice, _options: e.speech(text, voice))
+    monkeypatch.setattr(quote_timing, 'render', render)
+    with ResidentEngineSession(None, factory=jobs.Engine) as session:
+        records = list(jobs.generate_with_timing(None, job, selected, 1,
+                                                 session if mode!='nonresident' else None))
+    assert [unit['id'] for unit, *_ in records]==['opening','timed','closing']
+    assert engine['calls']==4 and events==['start','exit'] * (1 if keep_loaded else 4)
+
+
 def test_generation_failure_closes_resident_engine_and_retains_prior_commit(tmp_path,monkeypatch):
     store,job=pending_book(tmp_path,monkeypatch);events,state=engine_control(monkeypatch,fail_after=1)
     with pytest.raises(Error,match='Resident test generation failed'):
