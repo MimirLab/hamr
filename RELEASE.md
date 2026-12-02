@@ -14,7 +14,7 @@
 - Rendering reuses the verification result for unchanged PCM and receipt files within the same process. Publication rechecks the recorded bytes.
 - The Fluid speech checker reuses a model's verified hashes within one run when its files stay unchanged. A changed file is checked against the pinned hash again.
 - The resident pipeline can keep Breeze loaded across actor reference attempts, CPU voice checks and book synthesis when the host has enough system memory.
-- With enough free RAM, a resident Vulkan batch of at least 64 new takes can start CPU Fluid transcription on the first 32 saved takes while synthesis continues. The speech review uses the same verification and publication rules.
+- With enough free RAM, a resident Vulkan batch of at least 64 new takes can start CPU Fluid transcription on committed groups of 32 while synthesis continues. Larger batches can reuse that worker across multiple groups. The speech review uses the same verification and publication rules.
 - Fluid can use two independent CPU workers for a full speech-check batch when available CPU threads and RAM fit. It returns the transcripts in passage order and can retry with one worker if capacity changes.
 - Resident Vulkan synthesis can stay loaded during CPU word-timing checks for timed quotes and interrupted dialogue when system RAM fits.
 - Reporting clauses can recover a mixed closing quotation mark within a paragraph while preserving the printed glyphs and the following dialogue turn. A tag such as “Mira confirmed” can attribute the adjacent quote.

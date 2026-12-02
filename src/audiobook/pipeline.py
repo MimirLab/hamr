@@ -221,32 +221,52 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
         def render_batch(budget, missing):
             takes = []
             observation = None
+            committed_takes = 0
+            failed = False
+            # Save one chunk for the ordinary observation phase. Keep at most
+            # one submitted chunk and one group of receipts waiting behind it.
+            eligible_takes = min(budget, missing) - qa_cache.BATCH_SIZE
+
+            def collect(*, wait=False):
+                nonlocal observation, failed
+                if observation is None or not (wait or observation.done()):
+                    return
+                try:
+                    state['overlapped_observations'] += observation.result()
+                except (Error, OSError) as exc:
+                    failed = True
+                    state['observation_overlap_failures'] += 1
+                    if report_progress:
+                        reason = exc.code if isinstance(exc, Error) else type(exc).__name__
+                        print(f'{jid}: retrying the staged speech check ({reason}).', file=sys.stderr, flush=True)
+                observation = None
 
             def committed(clip, receipt):
-                nonlocal observation
-                if len(takes) >= qa_cache.BATCH_SIZE:
+                nonlocal observation, committed_takes
+                committed_takes += 1
+                if failed or committed_takes > eligible_takes:
                     return
-                takes.append((clip, receipt))
-                if (len(takes) == qa_cache.BATCH_SIZE and receipt.get('actual_device','').startswith('Vulkan')
+                if len(takes) < qa_cache.BATCH_SIZE:
+                    takes.append((clip, receipt))
+                if len(takes) < qa_cache.BATCH_SIZE:
+                    return
+                collect()
+                if observation is not None or failed:
+                    return
+                if (receipt.get('actual_device','').startswith('Vulkan')
                         and (memory_available() or 0) >= BOOK_RAM_HEADROOM):
                     observation = speech_executor.submit(qa_cache.cache_committed, store.root, tuple(takes),
                                                          python, model, observer)
+                takes.clear()
 
             render_options = {}
-            if speech_executor is not None and min(budget, missing) >= 2 * qa_cache.BATCH_SIZE:
+            if speech_executor is not None and eligible_takes >= qa_cache.BATCH_SIZE:
                 render_options['on_take_committed'] = committed
             result = wait_writer(lambda: jobs.render(store, jid, max_new_takes=budget,
                                                      engine_session=engine_session, include_batch_summary=False,
                                                      **render_options))
             finished = time.monotonic()
-            if observation is not None:
-                try:
-                    state['overlapped_observations'] += observation.result()
-                except (Error, OSError) as exc:
-                    state['observation_overlap_failures'] += 1
-                    if report_progress:
-                        reason = exc.code if isinstance(exc, Error) else type(exc).__name__
-                        print(f'{jid}: retrying the staged speech check ({reason}).', file=sys.stderr, flush=True)
+            collect(wait=True)
             return result, finished
         def spoken_observation(row,unit):
             observed=qa_cache.audible_text(row,row['audio_seconds'])

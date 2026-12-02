@@ -135,6 +135,56 @@ def test_staged_observation_cannot_attach_to_replaced_pcm(tmp_path,monkeypatch):
     assert not qa_cache.observation_path(store, clip, receipt['sha256'], identity).exists()
 
 
+def test_large_resident_batch_stages_multiple_groups_before_required_review(tmp_path,monkeypatch):
+    from concurrent.futures import Future
+
+    observe = qa_cache.observe
+    store, job = pending_book(tmp_path,monkeypatch)
+    monkeypatch.setattr(qa_cache, 'observe', observe)
+    monkeypatch.setattr(qa_cache, 'BATCH_SIZE', 2)
+    monkeypatch.setattr(pipeline, 'memory_available', lambda: pipeline.BOOK_RAM_HEADROOM)
+    events, engine = engine_control(monkeypatch)
+    speech = jobs.Engine.speech
+    lines = {unit['id']:unit['text'] for unit in job['plan']['utterances']}
+    lines.update({jobs.clip_key(unit, job):unit['text'] for unit in job['plan']['utterances']})
+    dispatched_at = []
+
+    class AvailableExecutor:
+        def __init__(self, max_workers):
+            assert max_workers==1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+        def submit(self, task, *args):
+            dispatched_at.append(engine['calls'])
+            completed = Future()
+            completed.set_result(task(*args))
+            return completed
+
+    def synthesize(self, *args, **kwargs):
+        data, receipt = speech(self, *args, **kwargs)
+        return data, {**receipt,'actual_device':'Vulkan0'}
+
+    def recognize(_python, _model, clips):
+        return [{'text':lines[clip['utterance']], 'segments':[], 'seconds':1, 'timing_kind':'unavailable'}
+                for clip in clips]
+
+    monkeypatch.setattr(pipeline, 'ThreadPoolExecutor', AvailableExecutor)
+    monkeypatch.setattr(jobs.Engine, 'speech', synthesize)
+    monkeypatch.setattr(qa_cache, 'recognize', recognize)
+    result = pipeline.run(store, job['id'], Path('/unused'), Recipe('/unused','/unused'),
+                          batch_takes=8, resident=True)
+    state = json.loads((store.path(job)/'pipeline.json').read_text())
+    assert dispatched_at==[2,4,6]
+    assert state['overlapped_observations']==6 and state['observed_unique_takes']==8
+    assert state['observation_overlap_failures']==0 and result['status']=='ready'
+    assert events==['start','exit']
+
+
 @pytest.mark.parametrize('mode', ['vulkan', 'low_memory', 'cpu', 'nonresident'])
 def test_resident_timing_keeps_the_model_only_when_the_cpu_checks_fit(monkeypatch, mode):
     from audiobook import asr_fluid, continued_dialogue, full_cast, quote_timing
