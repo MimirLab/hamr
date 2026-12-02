@@ -586,6 +586,45 @@ def test_biography_keeps_opposing_events_with_their_source_scene(text,other_site
     assert bool(biography['sections']) is (expected=='supported')
 
 
+@pytest.mark.parametrize(('text','extra','expected'),[
+    ('Ria is a feisty five-year-old.',None,'unsettled'),
+    ('Ria is 5 years old and already knows what she wants.',None,'unsettled'),
+    ('Ria is five years old, according to Kit.',None,'supported'),
+    ('Ria corrects Kit when he calls her five.',None,'supported'),
+    ('Ria is a feisty five-year-old.',('narrator_assertion','Ria is five years old.'),'supported'),
+    ('Ria is five years old.',('self_report','Ria says she is five years old.'),'supported'),
+    ('Ria is five years old.',('self_report','Ria says she is around five years old.'),'unsettled'),
+    ('Ria is a determined nine-year-old.',('self_report','Ria says she is nine years old.'),'supported'),
+])
+def test_biography_preserves_attribution_of_a_numeric_age_estimate(text,extra,expected):
+    from audiobook import cast_persona
+
+    estimate = {'id':'estimate','statement':'Ria objects when Kit says she’s like five.',
+                'basis':'narrator_assertion','stance':'asserted','scope':'event','facet':'speech_behavior',
+                'support':['exchange']}
+    cards = {'estimate':estimate}
+    if extra:
+        basis,statement = extra
+        cards['age'] = {**estimate,'id':'age','basis':basis,'scope':'identity','facet':'embodiment',
+                        'statement':statement,'support':['age_line']}
+    evidence = {
+        'exchange':{'id':'exchange','chapter':'story','scene':1,'source':{'block':'exchange','start':0,'text':'Kit guessed.'}},
+        'age_line':{'id':'age_line','chapter':'story','scene':1,'source':{'block':'age_line','start':0,'text':'Ria answered.'}},
+    }
+    section = {'topic':'archetype','text':text,'claims':list(cards)}
+    model = Model([{'s1':'supported'}])
+    verdict,observation = cast_persona.verify(lambda:model,[section],cards,evidence,character='Ria')
+    assert verdict==[expected]
+    if expected=='unsettled':
+        assert not model.calls
+        assert observation=={'attributed_age_estimates':[0]}
+    results = {'ria':{'claims':cards,'evidence':evidence,'unresolved':[],'review':{}}}
+    ledger = {'persona_revision':cast_persona.REVISION,'personas':{'ria':{'study':{
+        'character':'Ria','claims':list(cards),'sections':[section],'verdicts':['supported']}}}}
+    biography = dict(cast_persona.biographies(results,ledger))['ria']
+    assert bool(biography['sections']) is (expected=='supported')
+
+
 @pytest.mark.parametrize('authority',('explicit_voice','speech_history','cultural_default'))
 def test_unnamed_english_teachers_do_not_establish_a_regional_accent(authority):
     role,biography = character()
