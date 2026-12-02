@@ -46,7 +46,8 @@ def owned_folder(root, name):
     return path
 
 
-def read(store, identifier, revision=None):
+def manifest(store, identifier, revision=None):
+    """Read a checked manifest without rehashing the underlying source files."""
     root = directory(store, identifier)
     if revision is not None and (type(revision) is not int or revision < 1):
         raise Error('series_revision', 'Choose a positive series revision.')
@@ -70,11 +71,18 @@ def read(store, identifier, revision=None):
                 or not isinstance(volume.get('selection'), dict)):
             raise Error('series_record', 'Series volumes must have distinct sources in their declared order.')
         seen.add(volume['source_sha256'])
+    return row
+
+
+def read(store, identifier, revision=None):
+    row = manifest(store, identifier, revision)
+    root = directory(store, identifier)
+    for volume in row['volumes']:
         # Paths are resolved through every component without following links.
         original = relative_file(root, volume['snapshot'])
         document = relative_file(root, volume['document'])
         if filehash(original) != volume['source_sha256'] or key(checked_json(document)) != volume['document_sha256']:
-            raise Error('series_source_changed', f'Volume {number} no longer matches its saved source.')
+            raise Error('series_source_changed', f'Volume {volume["number"]} no longer matches its saved source.')
     return row
 
 

@@ -66,10 +66,17 @@ def link_path(store, series, identifier, *, create=False):
     return parent / f'{identifier}.json'
 
 
-def link(store, series, mode, addresses, citations):
-    members = sorted(resolve_members(store, series, mode, addresses),
-                     key=lambda item: (item[0]['number'], item[2]['id']))
-    if len(members) < 2 or len({volume['number'] for volume, _, _ in members}) != len(members):
+def link(store, series, mode, addresses, citations, *, extends=None):
+    members = list(resolve_members(store, series, mode, addresses))
+    previous_evidence = []
+    if extends is not None:
+        previous, _ = read_link(store, series, mode, extends)
+        pins = {item['id']: item['record_sha256'] for item in previous['members']}
+        members.extend(resolve_members(store, series, mode, pins, pinned=pins))
+        previous_evidence = previous['evidence']
+    members.sort(key=lambda item: item[0]['number'])
+    if (len(members) < 2 or not addresses
+            or len({volume['number'] for volume, _, _ in members}) != len(members)):
         raise Error('series_link_members', 'Choose one role per volume from two or more volumes.')
     witnesses = []
     for value in citations:
@@ -82,10 +89,13 @@ def link(store, series, mode, addresses, citations):
         witnesses.append((int(number), {'block': block, 'start': int(start), 'end': int(end)}))
     volume_cast.selection(series, [number for number, _ in witnesses])
     sources = edition_blocks(store, series, {number for number, _ in witnesses})
-    row = {'schema_version': SCHEMA, 'series_sha256': series['sha256'], 'mode': mode, 'basis': 'editorial',
+    row = {'schema_version': SCHEMA, 'series_sha256': series['sha256'], 'series_revision': series['revision'],
+           'mode': mode, 'basis': 'editorial',
            'members': [{'id': f'{volume["number"]}:{role["id"]}', 'record_sha256': record['sha256']}
                        for volume, record, role in members],
-           'evidence': [citation(*sources[number], anchor) for number, anchor in witnesses]}
+           'evidence': [*previous_evidence, *(citation(*sources[number], anchor) for number, anchor in witnesses)]}
+    if extends is not None:
+        row['extends'] = extends
     identifier = key(row)
     with store.lock('series-cast'):
         path = link_path(store, series, identifier, create=True)
@@ -100,9 +110,25 @@ def link(store, series, mode, addresses, citations):
 def read_link(store, series, mode, identifier):
     row = volumes.checked_json(link_path(store, series, identifier))
     if (not isinstance(row, dict) or key(row) != identifier or row.get('schema_version') != SCHEMA
-            or row.get('series_sha256') != series['sha256'] or row.get('mode') != mode):
-        raise Error('series_link_changed', 'Use an identity link for this exact series revision and analysis mode.')
-    return {'id': identifier, **row}
+            or row.get('mode') != mode):
+        raise Error('series_link_changed', 'Use an identity link for this series and analysis mode.')
+    revision = row.get('series_revision')
+    if row.get('series_sha256') == series['sha256'] and revision in (None, series['revision']):
+        return {'id': identifier, **row}, series['revision']
+    # Early links only recorded the manifest digest. Match their prior manifest
+    # against the already verified source prefix of the selected revision.
+    if revision is None:
+        earlier = range(series['revision'] - 1, 0, -1)
+    elif type(revision) is int and 0 < revision < series['revision']:
+        earlier = (revision,)
+    else:
+        earlier = ()
+    for number in earlier:
+        ancestor = volumes.manifest(store, series['id'], number)
+        if (ancestor['sha256'] == row.get('series_sha256') and ancestor['title'] == series['title']
+                and ancestor['volumes'] == series['volumes'][:len(ancestor['volumes'])]):
+            return {'id': identifier, **row}, number
+    raise Error('series_link_changed', 'Use a link from this or an earlier revision of the series.')
 
 
 def cited_biography(volume, blocks, biography):
@@ -125,7 +151,7 @@ def cited_biography(volume, blocks, biography):
 
 
 def dossier(store, series, mode, identifier):
-    identity = read_link(store, series, mode, identifier)
+    identity, revision = read_link(store, series, mode, identifier)
     pins = {item['id']: item['record_sha256'] for item in identity['members']}
     members = list(resolve_members(store, series, mode, pins, pinned=pins))
     sources = edition_blocks(store, series, {volume['number'] for volume, _, _ in members})
@@ -141,7 +167,7 @@ def dossier(store, series, mode, identifier):
             row['voice_descriptions'] = [{**description, 'source': citation(*sources[number], description['source'])}
                                          for description in descriptions]
         appearances.append(row)
-    return {'schema_version': SCHEMA, 'series': series['id'], 'revision': series['revision'],
+    return {'schema_version': SCHEMA, 'series': series['id'], 'revision': revision,
             'identity': identity, 'appearances': appearances}
 
 
@@ -156,7 +182,7 @@ def actor_file(store, series, mode, number, choices):
         identifier, separator, job_id = choice.partition('=')
         if not separator or not job_id:
             raise Error('series_actor_choice', 'Use LINK_ID=JOB for each saved actor.')
-        identity = read_link(store, series, mode, identifier)
+        identity, _ = read_link(store, series, mode, identifier)
         job = store.get(job_id)
         pins = {item['id']: item['record_sha256'] for item in identity['members']}
         appearances = list(resolve_members(store, series, mode, pins, pinned=pins))

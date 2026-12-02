@@ -1,6 +1,6 @@
 # hamr development
 
-- In development, `hamr series` keeps ordered source editions, links roles after editorial review, and shows the per-volume biographies and citations together. Export a cast recipe to reuse a linked actor's exact reference while naming the role as it appears in the destination book.
+- In development, `hamr series` keeps ordered source editions, links roles after editorial review, and shows the per-volume biographies and citations together. Append a volume and use `series link --extends` to add an appearance while preserving the earlier dossier. Export a cast recipe to reuse a linked actor's exact reference while naming the role as it appears in the destination book.
 
 ## hamr 0.4.9.dev162
 
