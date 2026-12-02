@@ -5644,3 +5644,49 @@ def test_ambiguous_group_or_different_pronoun_does_not_supply_a_new_speaker():
     first,second,third,last = cast['quotation_fragments']
     assert first['speaker'] is None and second['speaker'] is None
     assert third['speaker'] and last['speaker'] is None
+
+
+def test_spoken_self_address_binds_the_title_to_named_and_pronoun_reports_in_its_scene():
+    paragraphs = (
+        '"No," said the doctor with a tired smile. "Call me Mira.”',
+        'Mira felt a sudden fondness for the child. It was the kind of thing anyone could understand.',
+        '“Keep moving,” she gritted out.',
+        '"Wait!" growled Mira. The door shut.',
+        '***',
+        '"Stop there," said the doctor.',
+    )
+    doc = Document('Passage','text','scoped-self-address',[
+        Block(str(i),text,{},role='scene_break' if i==4 else 'body') for i,text in enumerate(paragraphs)])
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-230')
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    head,addressed,thought,warning,distant = cast['quotation_fragments']
+    owner = head['speaker']
+    assert [row['speaker'] for row in (addressed,thought,warning)]==[owner]*3
+    assert old['full_cast']['quotation_fragments'][0]['speaker']==owner
+    assert distant['speaker']!=owner
+    by_role = {row['id']:row for row in cast['roles']}
+    assert 'Mira' in by_role[owner]['aliases'] and 'Mira' not in by_role[distant['speaker']]['aliases']
+    name = addressed['identity_evidence']['source']
+    assert paragraphs[0][name['start']:name['end']]=='Mira'
+    reads = [(row['text'],row['cast']['label']) for row in result['utterances']]
+    assert ('said the doctor with a tired smile.','Narrator') in reads
+    assert ('she gritted out.','Narrator') in reads
+    assert any('growled Mira.' in text and label=='Narrator' for text,label in reads)
+
+
+@pytest.mark.parametrize('paragraphs',[
+    ('"No," said the doctor.', '"Call me Mira."'),
+    ('"No," said the doctor. "Call me Mira," said Nell.',),
+    ('Mira felt a sudden fondness for the boy. It seemed he wanted to leave.', '“Keep moving,” she gritted out.'),
+])
+def test_scoped_names_and_reflected_subjects_require_their_printed_link(paragraphs):
+    doc = Document('Passage','text','unlinked-self-address-or-reflection',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)],
+    )
+    result = plan(doc,{'full_cast':{}})
+    for role in result['full_cast']['roles']:
+        if role['label']=='the doctor':
+            assert 'Mira' not in role['aliases']
+    if len(paragraphs)==2 and 'gritted out' in paragraphs[1]:
+        assert result['full_cast']['quotation_fragments'][-1].get('basis')!='cast_exchange'

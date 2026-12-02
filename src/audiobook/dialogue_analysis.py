@@ -47,6 +47,10 @@ REPORT_RECEIVER = (
     rf"(?:the|his|her|their|my|our|your) (?:{RECEIVER_WORD} ){{0,2}}{RECEIVER_WORD})")
 DIRECTED_REPORT_GESTURE = (
     rf'(?:pointing|gesturing|nodding|looking|turning)[ \t]+(?:to|toward|towards|at)[ \t]+{REPORT_RECEIVER}')
+SELF_ADDRESS = re.compile(
+    rf'[ \t]*(?:(?i:please)[ \t]+)?(?i:call me)[ \t]+(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[.!][ \t]*')
+SELF_ADDRESS_MANNER = re.compile(
+    r'[ \t]*with[ \t]+an?[ \t]+(?:[a-z-]+[ \t]+){0,2}(?:smile|grin|nod|grimace|shrug)\.[ \t]*')
 PARAGRAPH_TAIL = re.compile(r'[ \t]*(?=\n\n|\Z)')
 REVEALED_SPEAKER = re.compile(
     rf'[ \t]+(?P<subject>someone|somebody|a voice)[ \t]+'
@@ -545,7 +549,7 @@ def interrupted_beginnings(text, outer, found, actor_pattern):
 
 
 def attached_report_continuations(text, quotes, observed, recipes, bridge_blocks, native_wraps, *,
-                                  relative_asides=False, gesture_report=None):
+                                  relative_asides=False, gesture_report=None, scoped_self_names=False):
     """Let a complete modified report own both sides of a comma-continued turn."""
     from .dialogue_actions import relative_reporting_verb, report_gesture, report_relative
     from .dialogue_identity import person_name
@@ -555,12 +559,26 @@ def attached_report_continuations(text, quotes, observed, recipes, bridge_blocks
         lead = reports.get(first)
         if (not lead or lead['basis']!='explicit_reporting_clause'
                 or any(lead.get(flag) for flag in ('voice_source','kinship_report','standalone_report'))
-                or not person_name(' '.join(lead['actor'].split()))
                 or first.continued_at or second.continued_at
                 or text[first.end-2:first.end-1]!=','
                 or text[second.end-2:second.end-1] not in ('.','!','?',',',';','…','—','–')
                 or not first.end<=lead['reporting_start']<lead['reporting_end']<=second.start
                 or second.start-first.end>160):
+            continue
+        if (scoped_self_names and lead['actor'].casefold().startswith('the ') and second not in reports
+                and (claim:=SELF_ADDRESS.fullmatch(text,second.start+1,second.end-1))
+                and person_name(claim['name'])):
+            stop = lead['reporting_end']
+            gap = text[stop:second.start]
+            if (('\n' not in text[first.end:second.start]
+                 and (text[stop-1]=='.' and not gap.strip() or SELF_ADDRESS_MANNER.fullmatch(gap)))
+                    and bridge_blocks(first.start,second.end)):
+                tag = {**lead,'reporting_end':stop+len(gap.rstrip())}
+                reports[first] = tag
+                reports[second] = {**tag,'quote':second,'scoped_self_name':(
+                    ' '.join(claim['name'].split()),*claim.span('name'))}
+                continue
+        if not person_name(' '.join(lead['actor'].split())):
             continue
         if (gesture_report and (boundary:=gesture_report.match(text,first.end))
                 and boundary.end()==second.end and bridge_blocks(first.start,second.end)
@@ -652,7 +670,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
                     action_reports=False, interposed_reports=False, repeated_word_reports=False,
                     named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False, addressed_reports=False,
-                    announcements=False, revealed_speakers=False):
+                    announcements=False, revealed_speakers=False, strained_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
     from .dialogue_titles import fold_title_wraps
@@ -753,6 +771,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         cue = r'(?P<verb>announced)'
         complete_tags.extend(re.compile(rf'[ \t]+{tag}{adverb}(?=[ \t]*[,.;!?]|$)')
                              for tag in (rf'{speaker}[ \t]+{cue}',rf'{cue}[ \t]+{speaker}'))
+    if strained_reports:
+        cue = r'(?P<verb>gritted[ \t]+out|growled|snarled)'
+        subject = rf'(?P<actor>he|she|they|I|we|{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+        complete_tags.extend(re.compile(rf'[ \t]+{tag}{adverb}{closing}')
+                             for tag in (rf'{subject}[ \t]+{cue}',rf'{cue}[ \t]+{subject}'))
     if vocal_outcry_reports:
         cue = r'(?P<verb>screamed)\b'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{adverb}{closing}')
@@ -1539,7 +1562,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  named_speech_cues=identity_revision>=117,
                                  split_vocal_reports=identity_revision>=124, introduced_speakers=identity_revision>=127,
                                  addressed_reports=identity_revision>=130, announcements=identity_revision>=131,
-                                 revealed_speakers=identity_revision>=131)
+                                 revealed_speakers=identity_revision>=131,strained_reports=identity_revision>=137)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -1555,7 +1578,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             direct = attached_report_continuations(text,scan.quotations,direct,recipes,bridge_blocks,native_title_wraps,
                                                    relative_asides=identity_revision>=103,
-                                                   gesture_report=gesture_report)
+                                                   gesture_report=gesture_report,scoped_self_names=identity_revision>=137)
         if identity_revision>=25:
             for observed in direct[:]:
                 if observed.get('standalone_report'):
@@ -1663,6 +1686,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 witness = [{**part,'sha256':digest(sources[part['block']][part['start']:part['end']].encode())}
                            for part in report]
                 turns[turn]['spoken_form'] = {'kind':form,'source':witness}
+            if claim:=observed.get('scoped_self_name'):
+                label,a,z = claim
+                witness, = source_parts(a,z)
+                observed['scoped_self_name'] = {'label':label,'source':witness}
             observations.append({**observed,'block':block.id,'scene':scene,'parts':parts,
                                  'turn':turn,'reporting_parts':report,
                                  'actor':' '.join(observed['actor'].split()),
@@ -1690,6 +1717,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         scope = observed.get('portrayal_scope',observed['scene'] if nominal or observed.get('kinship_report') else None)
         return folded,scope
 
+    aliases_by_scene = {}
+    for observed in observations:
+        if claim:=observed.get('scoped_self_name'):
+            form = claim['label'].casefold(),observed['scene']
+            aliases_by_scene.setdefault(form,set()).add(reported_name(observed))
+    scoped_aliases = {form:next(iter(anchors)) for form,anchors in aliases_by_scene.items() if len(anchors)==1}
+
     for observed in observations:
         if observed.get('rejoinder'):
             deferred_rejoinders[observed['turn']] = observed
@@ -1713,7 +1747,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                             for role in initial_roles.values())):
             ordered_references[observed['turn']] = int(ordinal[1]=='latter')
             continue
-        if folded in pronouns or observed['turn'] in local_families:
+        if (folded in pronouns or observed['turn'] in local_families
+                or (folded,observed['scene']) in scoped_aliases):
             continue
         name = reported_name(observed)
         discovered_names = voice_names if 'voice_origin' in observed else names
@@ -1757,6 +1792,17 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,
                                            replay_scoped=identity_revision>=48 or source_bound_roles,
                                            keep_printed_scopes=identity_revision>=77 and source_bound_roles)
+    scoped_alias_roles = {}
+    for form,anchor in scoped_aliases.items():
+        if owner:=bindings.get(anchor):
+            scoped_alias_roles[form] = owner
+            bindings[form] = owner
+    for observed in observations:
+        if (claim:=observed.get('scoped_self_name')) and (
+                owner:=scoped_alias_roles.get((claim['label'].casefold(),observed['scene']))):
+            aliases = roles[owner]['aliases']
+            if claim['label'] not in aliases:
+                aliases.append(claim['label'])
     origin_roles = set()
     if new_voices:={form:label for form,label in voice_names.items() if form not in names}:
         # A newly heard title can name this speaker without making an independently
@@ -1866,6 +1912,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 'start':part['start'],'end':part['end'],'speaker':'narrator','basis':'reporting_clause',
                 'reported_turns':[turn]})
         mentions.append({**mention,'entity':identifier})
+        if claim:=observed.get('scoped_self_name'):
+            fragment['identity_evidence'] = {'kind':'spoken_self_name','source':claim['source']}
+            mentions.append({**claim['source'],'entity':identifier})
 
     def remove_owned_span(fragment, observed=None):
         turn = fragment['id']
@@ -1897,7 +1946,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if turn in self_named or turn in local_families or turn in ordered_references:
             continue
         folded = observed['actor'].casefold()
-        identifier = (scoped_speakers.get(turn) or bindings.get((folded,None))
+        identifier = (scoped_speakers.get(turn) or scoped_alias_roles.get((folded,observed['scene']))
+                      or bindings.get((folded,None))
                       or bindings.get((folded,observed.get('portrayal_scope',observed['scene']))))
         if identifier not in initial_roles and (claim:=observed.get('kinship_name')):
             identifier = bindings.get((claim['label'].casefold(),None),identifier)
@@ -1972,7 +2022,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         text,context,locations,context_roles,context_reports,block_order,
                         communicative_report=identity_revision>=32,continued_speech=identity_revision>=33,
                         neuter_context=identity_revision>=50,neuter_reactions=identity_revision>=51,
-                        neuter_self_actions=identity_revision>=57)
+                        neuter_self_actions=identity_revision>=57,reflected_subject=identity_revision>=137)
             if identity_revision>=30:
                 subjects = chain(subjects,interrupted_reporting_subjects(
                     text,context,locations,context_roles,context_reports))

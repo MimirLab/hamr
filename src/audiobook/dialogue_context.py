@@ -54,6 +54,9 @@ ANOTHER_PERSON = re.compile(r'\b(?:I|me|we|us|she|he|they|him|her|them|hers|his|
 COMMAND = re.compile(
     r'(?:please\s+)?(?:line up|stay|wait|stand|come|sit|keep|follow|listen|take|tell|bring|go|'
     r'get|hold|put|look|open|close|move|run|turn)(?:\s|[.!…]|$)',re.I)
+INWARD_REACTION = re.compile(r'[ \t]+(?:felt|thought|wondered|remembered|realized)\b')
+IMPERSONAL_REFLECTION = re.compile(r'[ \t]*(?:It was|It seemed|It felt)\b')
+REFLECTION_HANDOFF = re.compile(r'\b(?:he|she|they|his|her|their)\b',re.I)
 NARRATION_LEAD = re.compile(r'\s*(?:(?:After|Before|For|At|In) (?:[a-z-]+[ \t]+){0,6}[a-z-]+,\s*)?')
 NEUTER_REFUSAL = re.compile(
     r"\bwhen\s+(?:they|he|she|we|I)\s+(?:found|met|reached|approached)\s+"
@@ -751,7 +754,7 @@ def reported_account_subjects(text, quotes, locations, roles, reports, block_ord
 
 def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,
                                 communicative_report=False, continued_speech=False, neuter_context=False,
-                                neuter_reactions=False, neuter_self_actions=False):
+                                neuter_reactions=False, neuter_self_actions=False, reflected_subject=False):
     """Find an attached pronoun tag whose preceding prose keeps one subject."""
     from .boundaries import sentence_spans
     from .core import digest
@@ -837,6 +840,15 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
             continue
         sentence = sentences[-1]
         supported = continued_speech and continued_speech_subject(prose,sentences,names,pronoun)
+        if not supported and reflected_subject and len(sentences)==2:
+            opening = sentences[0]
+            first_name = names.match(prose,opening['start'],opening['end'])
+            if (first_name and INWARD_REACTION.match(prose,first_name.end(),opening['end'])
+                    and IMPERSONAL_REFLECTION.match(prose,sentence['start'],sentence['end'])
+                    and not names.search(prose,first_name.end())
+                    and not REPORTING_HANDOFF.search(prose,first_name.end())
+                    and not REFLECTION_HANDOFF.search(prose,sentence['start'],sentence['end'])):
+                supported = first_name,opening['start']
         if supported:
             mention,witness_start = supported
         else:
