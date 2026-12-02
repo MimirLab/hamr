@@ -10,7 +10,7 @@ SCHEMA = 1
 ADDRESS = re.compile(r'[a-f0-9]{64}')
 
 
-def resolve_members(store, series, mode, addresses):
+def resolve_members(store, series, mode, addresses, *, pinned=None):
     sources = {row['number']: row for row in series['volumes']}
     records = {}
     for address in addresses:
@@ -22,10 +22,13 @@ def resolve_members(store, series, mode, addresses):
         if number not in sources:
             raise Error('series_volume', 'Choose an existing volume number.')
         volume = sources[number]
-        if number not in records:
-            records[number] = volume_cast.saved_record(store, series, volume, mode)
-        saved = records[number]
+        expected = pinned[address] if pinned is not None else None
+        if (number, expected) not in records:
+            records[number, expected] = volume_cast.find_record(store, series, volume, mode, expected_sha=expected)
+        saved = records[number, expected]
         if saved is None:
+            if pinned is not None:
+                raise Error('series_link_changed', f'The series identity link cannot find its saved cast for volume {number}.')
             raise Error('series_cast_pending', f'Prepare Full Cast for volume {number} first.')
         role = next((role for role in saved['roles'] if role['id'] == role_id), None)
         if role is None:
@@ -99,11 +102,6 @@ def read_link(store, series, mode, identifier):
     if (not isinstance(row, dict) or key(row) != identifier or row.get('schema_version') != SCHEMA
             or row.get('series_sha256') != series['sha256'] or row.get('mode') != mode):
         raise Error('series_link_changed', 'Use an identity link for this exact series revision and analysis mode.')
-    if any(record['sha256'] != saved['record_sha256']
-           for saved, (_, record, _) in zip(
-               row['members'], resolve_members(store, series, mode, [item['id'] for item in row['members']]),
-               strict=True)):
-        raise Error('series_link_changed', 'The series identity link uses a different prepared cast.')
     return {'id': identifier, **row}
 
 
@@ -128,7 +126,8 @@ def cited_biography(volume, blocks, biography):
 
 def dossier(store, series, mode, identifier):
     identity = read_link(store, series, mode, identifier)
-    members = list(resolve_members(store, series, mode, [item['id'] for item in identity['members']]))
+    pins = {item['id']: item['record_sha256'] for item in identity['members']}
+    members = list(resolve_members(store, series, mode, pins, pinned=pins))
     sources = edition_blocks(store, series, {volume['number'] for volume, _, _ in members})
     appearances = []
     for volume, record, role in members:
@@ -159,7 +158,8 @@ def actor_file(store, series, mode, number, choices):
             raise Error('series_actor_choice', 'Use LINK_ID=JOB for each saved actor.')
         identity = read_link(store, series, mode, identifier)
         job = store.get(job_id)
-        appearances = list(resolve_members(store, series, mode, [item['id'] for item in identity['members']]))
+        pins = {item['id']: item['record_sha256'] for item in identity['members']}
+        appearances = list(resolve_members(store, series, mode, pins, pinned=pins))
         target = next((role for source, _, role in appearances if source['number'] == number), None)
         origin = next((role for source, _, role in appearances
                        if source['source_sha256'] == job['document']['source_sha256']), None)
