@@ -39,6 +39,8 @@ Full-cast planning reads the whole source before selecting chapters. It preserve
 
 Automatic casting includes a pronunciation instruction when the story establishes it or a casting brief directs it. When that evidence is absent, the voice request leaves accent open.
 
+A character's own account of where they grew up or where they are based can appear in the dossier with its source. The dossier keeps travel and current work separate from formative speech history.
+
 When the prose says that a character reads a letter aloud or recites a verse, that character performs the quoted words. The surrounding prose stays with the narrator. The cast report includes the source cue and keeps the borrowed words separate from the reader’s own testimony.
 
 A heading such as “Chapter Two · Thom” can identify the character behind a first-person dialogue tag. So can the narrator's answer to “What’s your name?” when it is clear who answers. Repeated forms of address can confirm the identity across chapters of the same story. The configured narrator reads the prose and tags. The character voices their quoted dialogue and supported reactions. Inspect `viewpoints` in the cast report for the source evidence. Listener-facing captions can show “Viewpoint speaker” until the name appears in the source.

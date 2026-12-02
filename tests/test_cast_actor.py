@@ -365,6 +365,10 @@ def test_verified_narrated_subject_constrains_the_model_and_respects_explicit_di
      'Speak English with Polish influence.'),
     ('Northern Irish','cultural_default','Bea grew up in Belfast.',
      'Use Northern Irish pronunciation in English.'),
+    ('American','cultural_default','Bea had lived in Seattle her whole life.',
+     'Use American pronunciation in English.'),
+    ('American','cultural_default','Bea said, “I’m from Seattle.”',
+     'Use American pronunciation in English.'),
     ('Russian','cultural_default','Bea is Russian.','Use Russian pronunciation in English.'),
     ('Glasgow','explicit_voice','Bea speaks with a Glasgow accent.','Use Glasgow pronunciation in English.'),
     ('Fluent English with a light Polish influence','speech_history',
@@ -579,6 +583,10 @@ def test_prevent_an_invented_pronunciation_blend_and_keep_supported_fallback():
     ('Bea learned English from American sailors as an adult for a short trip.','speech_history'),
     ('Bea observed that her brother spoke with a strong American accent.','explicit_voice'),
     ('Bea was born on Friday.','cultural_default'),
+    ('Bea said she came from Washington and works in Seattle.','cultural_default'),
+    ('Bea runs the American ferry.','cultural_default'),
+    ('Bea came from American Samoa to deliver the letter.','speech_history'),
+    ('Bea visited American relatives for a short stay.','cultural_default'),
 ])
 def test_reject_accent_evidence_for_a_different_person_or_speech_event(statement,authority):
     role,biography = character()

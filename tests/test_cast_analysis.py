@@ -546,6 +546,78 @@ def test_formation_packets_keep_the_named_actors_training_among_unrelated_dialog
         assert graph.blocks[part['block']].source[part['start']:part['end']]==part['text']
 
 
+def test_formation_reserves_one_slot_for_owned_background_with_other_dialogue_present(tmp_path):
+    from audiobook.cast_claims import REVISION, accepted
+    from audiobook.cast_evidence import ROLE_EVIDENCE_REVISION, packets, reported_formation, scan
+    from audiobook.full_cast import Analysis
+
+    report = '“I came from up in Dunbar. I run a ferry up there,” said Nessa.'
+    visit = '“I came from Norwich this morning,” said Nessa.'
+    someone_else = '“I grew up in York,” said Rowan.'
+    source = tmp_path/'harbor.md'
+    passages = [
+        '“The lamp is lit,” said Nessa.',
+        'Nessa, an apprentice of the shipwright, looked at the river.',
+        '“Open the door,” said Nessa.',
+        visit,
+        '“My parents taught me to mend nets,” said Nessa.',
+        report,
+        someone_else,
+        '“Are the clouds clearing?” asked Nessa.',
+        '“Better close this,” said Nessa.',
+    ]
+    source.write_text('\n\n'.join(passages),encoding='utf-8')
+    graph = Analysis(inspect_source(source),{})
+    role = next(role for role,row in graph.roles.items() if row['label']=='Nessa')
+    indexed = scan(graph,whole_edition=True,exact_named_subjects=True,verify_ownership=True)[0][role]
+    selected = [row['source']['text'].strip() for row,_ in indexed.values() if reported_formation(row,role)]
+    assert selected==[report]
+    packet = next(row for row in packets(graph,3840,role_evidence_revision=ROLE_EVIDENCE_REVISION)
+                  if row['role']==role and row['group']=='formation')
+    texts = [card['source']['text'].strip() for card in packet['evidence']]
+    assert len(texts)==4 and report in texts and passages[1] in texts
+    evidence, = packet['reported_formation']
+    first = packet['reported_formation'][evidence][0]
+    guess = {'role':role,'facet':'embodiment','scope':'identity','basis':'inference',
+             'stance':'claimed','statement':'Nessa speaks English.','support':[evidence],'related_role':None}
+    identifier = key(guess)[:24]
+    witness = {'evidence':evidence,'start':first['start'],'end':first['end']}
+    saved = {'claims':[{**guess,'id':identifier}],'verdicts':{identifier:'supported'},
+             'witnesses':{identifier:[witness]}}
+    ledger = {'revision':REVISION,'packets':{packet['id']:{'windows':{'study':saved}}}}
+    dossier = accepted([packet],ledger)[role]
+    assert [(claim['scope'],claim['basis'],claim['stance'],claim['statement'])
+            for claim in dossier['claims'].values()]==[
+        ('event','self_report','claimed','Nessa said, “I came from up in Dunbar.”'),
+        ('narrative_phase','self_report','claimed','Nessa said, “I run a ferry up there.”'),
+    ]
+
+
+def test_complete_analysis_can_upgrade_evidence_without_rechecking_identical_speaker_decisions(
+    source,tmp_path,local_model,monkeypatch,
+):
+    from audiobook import cast_evidence
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import RULES
+
+    store = Store(tmp_path/'state')
+    document = inspect_source(source)
+    checkpoint = tmp_path/'analysis.json'
+    policy = {'full_cast':{}}
+    revision = cast_evidence.ROLE_EVIDENCE_REVISION
+    kwargs = {'shared_speech':True,'identity_revision':for_rules(RULES)}
+    monkeypatch.setattr(cast_evidence,'ROLE_EVIDENCE_REVISION',revision-1)
+    first = cast_analysis.enhanced_policy(store,document,policy,checkpoint,**kwargs)
+    before = first['full_cast']['analysis']
+    assert before['role_evidence_revision']==revision-1 and loadjson(checkpoint)['complete']
+    monkeypatch.setattr(cast_evidence,'ROLE_EVIDENCE_REVISION',revision)
+    current = cast_analysis.enhanced_policy(store,document,policy,checkpoint,**kwargs)
+    after = current['full_cast']['analysis']
+    assert after['role_evidence_revision']==revision and loadjson(checkpoint)['complete']
+    assert before['decisions']==after['decisions']
+    assert before['attribution_runs']==after['attribution_runs']
+
+
 def test_missed_narrated_formation_resumes_without_repeating_an_accepted_source(monkeypatch):
     from audiobook import cast_claims
     from audiobook.core import key

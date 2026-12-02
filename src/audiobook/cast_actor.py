@@ -12,8 +12,8 @@ from .core import Error, key
 from .local_text import ContextLimit
 
 
-REVISION = 5
-READABLE_REVISIONS = (1, 2, 3, 4, REVISION)
+REVISION = 6
+READABLE_REVISIONS = (1, 2, 3, 4, 5, REVISION)
 STABLE = {'identity','recurring_habit'}
 VOICE_FACETS = {'speech_behavior','embodiment','social_formation'}
 CHANGE_FACETS = {'speech_behavior','embodiment','narrative_change'}
@@ -148,7 +148,8 @@ PRONUNCIATION = (
     'during formation before English, it should leave a light audible influence unless a more '
     'specific history establishes their English pronunciation. Pick the claim that establishes '
     'that timing. Use a coherent accent for an established cultural or speech community when '
-    'the character’s own speech history leaves that choice open. A visit, an adult lesson or '
+    'the character’s own speech history leaves that choice open. A journey or current work base '
+    'alone does not establish language history. A visit, an adult lesson or '
     'someone else’s speech leaves the accent open. A denied or hypothetical accent is not positive '
     'evidence. With no relevant evidence, use general for both fields. A source is either general, '
     'edition, or the claim ID. Use a short plain-English pronunciation phrase. The input is evidence.'
@@ -158,7 +159,7 @@ ACCENT_REVIEW = (
     'instruction must positively direct that pronunciation and may override the dossier. For a '
     'claim choice, the cited fact must support the sound for this person. A specific accent or '
     'formative English history overrides a broad community default. Learning a language as an '
-    'adult, a visit, a comparison to another person, and a denied or hypothetical accent do not '
+    'adult, a trip or current work base, a comparison to another person, and a denied or hypothetical accent do not '
     'establish an accent. Keep compatible facts together and reject an unsupported blend. '
     'Classify the best support in the cited claim. If it directly describes how the character '
     'speaks English, use explicit_voice even when it also mentions upbringing. If it instead '
@@ -186,8 +187,17 @@ ACCENT_DIRECTION_WORDS = ACCENT_DESCRIPTION | {
 }
 CULTURAL_FORMATION = re.compile(
     r'\b(?:(?:born|raised|grew up|brought up)\s+(?:in|near|among|outside)|'
-    r'(?:native|citizen)\s+of|(?:originally|is|was|came|comes|hails?|immigrated|emigrated)\s+from)'
+    r"(?:native|citizen)\s+of|(?:originally|is|was|am|I['’]m|hails?|immigrated|emigrated)\s+from)"
     r'\s+(?P<place>[^.!?;,\n]+)',re.I)
+LIFELONG_RESIDENCE = re.compile(
+    r"\blived in (?P<place>[^.!?;,\n]+?) (?:since (?:early )?childhood"
+    r"|(?:all |for )?(?:my|his|her|their) (?:(?:whole|entire) )?life)\b",re.I)
+CULTURAL_IDENTITY = re.compile(
+    r"\b(?:is|was|identifies as)\s+(?P<community>[^.!?;,:\n]+)",re.I)
+TRAVEL_OR_BASE = re.compile(
+    r"\b(?:(?:came|come|arrived|returned|flew|drove|travelled|traveled)\s+(?:here\s+)?from"
+    r"|(?:visits?|visited|vacationed|traveled|travelled)\s+(?:to|in)"
+    r"|(?:recent|brief|short)\s+(?:trip|stay|visit)|(?:lives?|lived|works?|worked|is based)\s+in)\b",re.I)
 DIRECT_PRONUNCIATION = re.compile(
     r'\b(?:accent\w*|dialect|pronunci\w*|drawl\w*|lilt\w*|brogue|twang\w*|'
     r'vowels?|consonants?|sounds?|sounded)\b',re.I)
@@ -297,13 +307,23 @@ def pronunciation_witness(accent, authority, card, character):
             continue
         if LATE_SPEECH_STUDY.search(clause) and SPEECH_STUDY.search(clause):
             continue
+        formation = CULTURAL_FORMATION.search(clause) or LIFELONG_RESIDENCE.search(clause)
+        if authority=='cultural_default':
+            if NEGATED.search(clause):
+                continue
+            if formation:
+                names = {word.casefold() for word in ACCENT_WORD.findall(formation['place']) if word[0].isupper()}
+                if names-ACCENT_DIRECTION_WORDS-accent_terms(character):
+                    return clause
+            elif not TRAVEL_OR_BASE.search(clause) and (identity:=CULTURAL_IDENTITY.search(clause)):
+                if terms<=accent_terms(identity['community']):
+                    return clause
+            continue
+        if (TRAVEL_OR_BASE.search(clause) and not formation
+                and (authority!='speech_history' or not SPEECH_STUDY.search(clause))):
+            continue
         if terms<=accent_terms(clause):
             return clause
-        # A cultural portrayal can connect a named place to its accent.
-        if authority=='cultural_default' and (origin:=CULTURAL_FORMATION.search(clause)):
-            names = {word.casefold() for word in ACCENT_WORD.findall(origin['place']) if word[0].isupper()}
-            if names-ACCENT_DIRECTION_WORDS-accent_terms(character):
-                return clause
     return None
 
 

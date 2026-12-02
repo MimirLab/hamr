@@ -634,6 +634,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
     prior_dossier = saved.get('receipt',{}).get('dossier',{})
     prior_actors = saved.get('receipt',{}).get('actors',{})
     prior_scenes = saved.get('receipt',{}).get('scenes',{})
+    prior_evidence = saved.get('receipt',{}).get('role_evidence_revision',0)
+    refresh_completed_evidence = 17<=prior_evidence<cast_evidence.ROLE_EVIDENCE_REVISION
     if prior_scenes.get('revision') in (4,5):
         # These revisions change projection. Existing verified witnesses
         # and interpretations can support a pending plan.
@@ -641,7 +643,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         upgraded = {**saved['receipt'],'scenes':prior_scenes}
         saved = {**saved,'receipt':upgraded,'sha256':key(upgraded)}
         writejson(checkpoint,saved)
-    finished = (saved.get('complete') and prior_dossier.get('revision')==cast_claims.REVISION
+    finished = (saved.get('complete') and not refresh_completed_evidence
+                and prior_dossier.get('revision')==cast_claims.REVISION
                 and prior_dossier.get('persona_revision')==cast_persona.REVISION
                 and prior_actors.get('revision')==cast_actor.REVISION and prior_actors.get('complete')
                 and prior_scenes.get('revision')==cast_scene.REVISION and prior_scenes.get('complete'))
@@ -678,8 +681,9 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
             ledger = {'revision':cast_claims.REVISION,'packets':{},'personas':{}}
         if ledger.get('persona_revision')!=cast_persona.REVISION:
             ledger = {**ledger,'complete':False}
-        if (5<=evidence_revision<cast_evidence.ROLE_EVIDENCE_REVISION
-                and (not saved.get('complete') or ledger.get('persona_revision')!=cast_persona.REVISION)):
+        if (5<=evidence_revision<cast_evidence.ROLE_EVIDENCE_REVISION and (
+                refresh_completed_evidence or not saved.get('complete')
+                or ledger.get('persona_revision')!=cast_persona.REVISION)):
             # Reopen the evidence and biography stages while retaining exact speaker reviews and packets.
             evidence_revision = cast_evidence.ROLE_EVIDENCE_REVISION
             ledger = {**ledger,'complete':False}

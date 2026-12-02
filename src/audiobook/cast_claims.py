@@ -882,7 +882,12 @@ def complete(acquire, packet, ledger, checkpoint, *, extract_only=False, review_
             window['error'] = error.code
             checkpoint()
 
-    record(packet['evidence'])
+    if retained:=packet.get('reported_formation'):
+        evidence = [row for row in packet['evidence'] if row['id'] not in retained]
+        if evidence:
+            record(evidence)
+    else:
+        record(packet['evidence'])
     if not extract_only:
         if packet.get('formation_sources'):
             primary = {'windows':{identifier:window for identifier,window in entry['windows'].items()
@@ -980,6 +985,26 @@ def retain_actions(packet,dossier):
         dossier['evidence'].update(support)
 
 
+def retain_reported_formation(packet, dossier):
+    """Keep volunteered background in the speaker's printed words."""
+    if not (reports:=packet.get('reported_formation')):
+        return
+    role = packet['role']
+    name = packet['labels'][role]
+    for row in packet['evidence']:
+        evidence = row['id']
+        for span in reports.get(evidence,()):
+            start,end = span['start'],span['end']
+            words = row['source']['text'][start:end].strip(' “”"').rstrip(',;.')
+            claim = {'role':role,'facet':'social_formation','scope':span['scope'],'basis':'self_report',
+                     'stance':'claimed','statement':f'{name} said, “{words}.”',
+                     'support':[evidence],'related_role':None}
+            identifier = key(claim)[:24]
+            dossier['claims'][identifier] = {**claim,'id':identifier,
+                'witnesses':[{'evidence':evidence,'start':start,'end':end}]}
+            dossier['evidence'][evidence] = row
+
+
 def accepted(packets, ledger):
     """Replay only judgments whose exact packet, stance and proof still match the source."""
     results = defaultdict(lambda:{'claims':{},'evidence':{},'review':{},'unresolved':[]})
@@ -988,6 +1013,7 @@ def accepted(packets, ledger):
         linked_portrayals(packet,dossier)
         named_portrayals(packet,dossier)
         retain_actions(packet,dossier)
+        retain_reported_formation(packet,dossier)
         entry = ledger['packets'].get(packet['id'])
         if not entry:
             dossier['unresolved'].append({'packet':packet['id'],'reason':'evidence_changed'})
@@ -1015,6 +1041,9 @@ def accepted(packets, ledger):
                         or any(not valid_witness(part,claim['support'],evidence) for part in proof)):
                     raise Error('cast_analysis_receipt','A saved character judgment lacks its exact source lines.')
                 if verdict=='supported' and another_characters_motive(claim,packet):
+                    verdict = 'unsupported'
+                if verdict=='supported' and any(part['evidence'] in packet.get('reported_formation',{})
+                                                 for part in proof):
                     verdict = 'unsupported'
                 if (verdict=='supported' and packet.get('named_subject_witnesses')
                         and not witness_supports_actor({**claim,'scope':scope},proof,evidence,
