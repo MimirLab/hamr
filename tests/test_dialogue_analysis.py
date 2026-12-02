@@ -90,6 +90,20 @@ def test_inverted_speech_report_can_bound_a_mixed_quote():
     assert quotations(nested,mixed_top_level=True,postposed_mixed_reports=True) == quotations(nested)
 
 
+def test_mixed_quotes_close_at_possessive_group_and_named_speech_reports():
+    text = ('"Will you wait?” asked another of Maya’s friends—a worried woman.\n\n'
+            'The rain grew heavier.\n\n"Not for long,” Nora grumbled. The hall went quiet.\n\n'
+            '"Please stay," said Maya.')
+    options = {'mixed_top_level':True,'postposed_mixed_reports':True}
+    scan = quotations(text,**options,supplemental_mixed_reports=True)
+    assert not scan.unresolved
+    assert [(text[q.start:q.end],q.depth,q.mixed_delimiters) for q in scan.quotations] == [
+        ('"Will you wait?”',0,True),('"Not for long,”',0,True),('"Please stay,"',0,False),
+    ]
+    nested = '"Maya wrote “I can stay,” asked another one of Nora’s friends, but I never saw it," said Ivo.'
+    assert quotations(nested,**options,supplemental_mixed_reports=True)==quotations(nested,**options)
+
+
 def test_adverbial_mixed_quote_recovery_is_limited_to_the_paragraph_ending_tag():
     source = '"The key is here,” said Rowan quietly. “I can prove it."'
     prior = quotations(source,mixed_top_level=True,postposed_mixed_reports=True)

@@ -5851,6 +5851,29 @@ def test_recovered_cutoff_leaves_later_paragraphs_outside_the_quote():
         assert [u['cast']['speaker'] for u in plan_after['utterances'] if text in u['text']]==['narrator']
 
 
+def test_recovered_mixed_quote_distinguishes_an_unnamed_group_member_from_its_owner():
+    sources = {
+        'earlier':'"Please stay," said Maya.',
+        'group':'"Will you wait?” asked another of Maya’s friends—a worried woman.',
+        'prose':'The rain grew heavier.',
+        'named':'"Not for long,” Nora grumbled. The hall went quiet.',
+        'end':'"Then come inside," said Maya.',
+    }
+    doc = Document('Storm','text','mixed-delimiter-possessive-group',[
+        Block(identifier,text,{}) for identifier,text in sources.items()
+    ])
+    result = plan(doc,{'full_cast':True})
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    group,named = [q for q in cast['quotation_fragments'] if q['parts'][0]['block'] in ('group','named')]
+    assert group['parts']==[{'block':'group','start':0,'end':len('"Will you wait?”')}]
+    assert group['speaker'] is None
+    assert labels[named['speaker']]=='Nora' and named['basis']=='explicit_reporting_clause'
+    assert named['parts']==[{'block':'named','start':0,'end':len('"Not for long,”')}]
+    for text in ('asked another of',sources['prose'],'Nora grumbled.','The hall went quiet.'):
+        assert [u['cast']['speaker'] for u in result['utterances'] if text in u['text']]==['narrator']
+
+
 @pytest.mark.parametrize('case',[
     'mixed_quotes','new_name','different_speaker','one_nod','new_subject',
     'different_listener','interruption','unspoken_intention',
