@@ -26,7 +26,7 @@ def add_commands(sub):
     evidence = commands.add_parser('evidence', help='Find source passages that mention the selected roles together')
     link = commands.add_parser('link', help='Record which prepared roles portray the same character')
     dossier = commands.add_parser('dossier', help='Read a linked character’s dossier across volumes')
-    actor_file = commands.add_parser('cast-file', help='Use saved actors in a volume through verified identity links')
+    actor_file = commands.add_parser('cast-file', help='Use a saved actor or a reviewed voice direction in a volume')
     for command in (prepare, cast, evidence, link, dossier, actor_file):
         command.add_argument('series')
         command.add_argument('--revision', type=int)
@@ -41,7 +41,9 @@ def add_commands(sub):
     link.add_argument('--extends', metavar='LINK', help='Keep an earlier identity and add the specified roles')
     dossier.add_argument('link')
     actor_file.add_argument('volume', type=int)
-    actor_file.add_argument('--actor', action='append', required=True, metavar='LINK_ID=JOB')
+    actor_file.add_argument('--actor', action='append', default=[], metavar='LINK_ID=JOB')
+    actor_file.add_argument('--register', action='append', default=[], metavar='LINK_ID=OBSERVATION_ID',
+                            help='Confirm that this habitual voice register applies to the destination volume')
     for command in (create, append, inspect, recover, prepare, cast, evidence, link, dossier, actor_file):
         command.add_argument('--json', action='store_true', default=argparse.SUPPRESS)
 
@@ -75,6 +77,6 @@ def execute(store, args):
         if args.series_command == 'link':
             return volume_dossier.link(store, series, args.cast_analysis, args.members, args.cite, extends=args.extends)
         if args.series_command == 'cast-file':
-            return volume_dossier.actor_file(store, series, args.cast_analysis, args.volume, args.actor)
+            return volume_dossier.actor_file(store, series, args.cast_analysis, args.volume, args.actor, args.register)
         return volume_dossier.dossier(store, series, args.cast_analysis, args.link)
     return volumes.inspect(store, args.series, revision=args.revision, content=args.content)
