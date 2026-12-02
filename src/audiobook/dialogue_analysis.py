@@ -47,6 +47,12 @@ GROUP_MIXED_REPORT = re.compile(
     r"(?:[a-z-]+ ){0,2}[a-z-]+(?=[ \t]*[,.!?;:—–])")
 GRUMBLED_REPORT = re.compile(
     rf"[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})[ \t]+(?P<verb>grumbled)(?=[ \t]*[,.!?])")
+VOCAL_REPORT_SUBJECT = rf'(?P<actor>he|she|they|I|we|{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+VOCAL_REPORT_VERB = r'(?P<verb>groaned|grunted|rasped)'
+VOCAL_EFFORT_REPORTS = tuple(re.compile(rf'[ \t]+{tag}(?=[ \t]*[,.!?])') for tag in (
+    rf'{VOCAL_REPORT_SUBJECT}[ \t]+{VOCAL_REPORT_VERB}',
+    rf'{VOCAL_REPORT_VERB}[ \t]+{VOCAL_REPORT_SUBJECT}',
+))
 RECEIVER_WORD = r"(?!(?:to|that|which|when|where|why|how|what|if|whether|as|and|but|or|while)\b)[a-z-]+"
 REPORT_RECEIVER = (
     rf"(?:him|her|them|me|us|you|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}|"
@@ -192,7 +198,8 @@ def split_speech_report(cues, *, addressed=False, announcements=False, gesture=F
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
                mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
                narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
-               gesture_report=None, named_cutoff_beats=False, supplemental_mixed_reports=False):
+               gesture_report=None, named_cutoff_beats=False, supplemental_mixed_reports=False,
+               vocal_effort_reports=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -203,7 +210,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            narrated_quote_restarts=narrated_quote_restarts,
                            adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report,
                            gesture_report=gesture_report,named_cutoff_beats=named_cutoff_beats,
-                           supplemental_mixed_reports=supplemental_mixed_reports)
+                           supplemental_mixed_reports=supplemental_mixed_reports,
+                           vocal_effort_reports=vocal_effort_reports)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -216,7 +224,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 postposed_mixed_reports=postposed_mixed_reports,narrated_quote_restarts=narrated_quote_restarts,
                                 adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report,
                                 gesture_report=gesture_report,named_cutoff_beats=named_cutoff_beats,
-                                supplemental_mixed_reports=supplemental_mixed_reports)
+                                supplemental_mixed_reports=supplemental_mixed_reports,
+                                vocal_effort_reports=vocal_effort_reports)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -230,7 +239,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
 
 def mixed_double_closer(text, character, position, quote, before, *, postposed_mixed_reports=False,
                         narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
-                        gesture_report=None, supplemental_mixed_reports=False):
+                        gesture_report=None, supplemental_mixed_reports=False,vocal_effort_reports=False):
     if character not in ('“', '”'):
         return False
     opening = quote['start']
@@ -256,6 +265,8 @@ def mixed_double_closer(text, character, position, quote, before, *, postposed_m
         # A possessive names the group, not the person speaking for it.
         # Use it only to locate the closing delimiter.
         report = report or GROUP_MIXED_REPORT.match(text,position+1) or GRUMBLED_REPORT.match(text,position+1)
+    if vocal_effort_reports and not spanning and not report:
+        report = next((tag for pattern in VOCAL_EFFORT_REPORTS if (tag:=pattern.match(text,position+1))),None)
     if not spanning and report and before in ',.!?…—–':
         return True
     if before not in '.!?…—–':
@@ -303,7 +314,8 @@ def closes_before_action(text, position, opening, *, narrated_quote_restarts=Fal
 def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=(), *,
                     mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
                     narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
-                    gesture_report=None, named_cutoff_beats=False, supplemental_mixed_reports=False):
+                    gesture_report=None,named_cutoff_beats=False,supplemental_mixed_reports=False,
+                    vocal_effort_reports=False):
     result = QuoteScan()
     stack = []
     line_has_text = False
@@ -362,7 +374,8 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                                       narrated_quote_restarts=narrated_quote_restarts,
                                       adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report,
                                       gesture_report=gesture_report,
-                                      supplemental_mixed_reports=supplemental_mixed_reports)):
+                                      supplemental_mixed_reports=supplemental_mixed_reports,
+                                      vocal_effort_reports=vocal_effort_reports)):
             closes = mixed = True
         elif (interrupted_quote_beats and len(stack) == 1 and stack[-1]['opening'] == '“'
               and character in ('"', '“') and closes_before_action(text,position,stack[-1]['start'],
@@ -700,7 +713,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     action_reports=False, interposed_reports=False, repeated_word_reports=False,
                     named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False, addressed_reports=False,
                     announcements=False, revealed_speakers=False, strained_reports=False, croaked_reports=False,
-                    hesitant_questions=False, grumbled_reports=False):
+                    hesitant_questions=False,grumbled_reports=False,vocal_effort_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -809,6 +822,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                              for tag in (rf'{subject}[ \t]+{cue}',rf'{cue}[ \t]+{subject}'))
     if grumbled_reports:
         complete_tags.append(GRUMBLED_REPORT)
+    if vocal_effort_reports:
+        complete_tags.extend(VOCAL_EFFORT_REPORTS)
     if vocal_outcry_reports:
         cue = r'(?P<verb>screamed)\b'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{adverb}{closing}')
@@ -1498,7 +1513,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           postposed_mixed_reports=identity_revision>=116,narrated_quote_restarts=identity_revision>=117,
                           adverbial_mixed_reports=identity_revision>=120,
                           split_report=split_report,gesture_report=gesture_report,
-                          named_cutoff_beats=identity_revision>=144,supplemental_mixed_reports=identity_revision>=145)
+                          named_cutoff_beats=identity_revision>=144,supplemental_mixed_reports=identity_revision>=145,
+                          vocal_effort_reports=identity_revision>=146)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -1605,7 +1621,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  addressed_reports=identity_revision>=130, announcements=identity_revision>=131,
                                  revealed_speakers=identity_revision>=131,strained_reports=identity_revision>=137,
                                  croaked_reports=identity_revision>=140, hesitant_questions=identity_revision>=143,
-                                 grumbled_reports=identity_revision>=145)
+                                 grumbled_reports=identity_revision>=145,vocal_effort_reports=identity_revision>=146)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:

@@ -5874,6 +5874,29 @@ def test_recovered_mixed_quote_distinguishes_an_unnamed_group_member_from_its_ow
         assert [u['cast']['speaker'] for u in result['utterances'] if text in u['text']]==['narrator']
 
 
+@pytest.mark.parametrize('reply,tag',[
+    ('"I can still walk,”','Nora rasped'),
+    ('“Yes,”','grunted Nora'),
+    ('“Leave the door open,”','Nora groaned'),
+])
+def test_vocal_effort_reporting_keeps_the_tag_with_the_narrator(reply,tag):
+    text = f'{reply} {tag}, leaning on the doorway.'
+    doc = Document('A doorway','text','vocal-effort-report',[
+        Block('speech',text,{}),
+        Block('prose','The hall grew quiet.',{}),
+        Block('response','“Let me help,” said Mira.',{}),
+    ])
+    plan_after = plan(doc,{'full_cast':True})
+    cast = plan_after['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    first,last = cast['quotation_fragments']
+    assert labels[first['speaker']]=='Nora' and first['basis']=='explicit_reporting_clause'
+    assert first['parts']==[{'block':'speech','start':0,'end':len(reply)}]
+    assert labels[last['speaker']]=='Mira'
+    assert [u['cast']['speaker'] for u in plan_after['utterances'] if tag in u['text']]==['narrator']
+    assert [u['cast']['speaker'] for u in plan_after['utterances'] if u['text']=='The hall grew quiet.']==['narrator']
+
+
 @pytest.mark.parametrize('case',[
     'mixed_quotes','new_name','different_speaker','one_nod','new_subject',
     'different_listener','interruption','unspoken_intention',

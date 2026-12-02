@@ -226,6 +226,36 @@ def shared_report_part(analysis, lead, tail):
     return {**part,'visible_sha256':digest(text[start:stop].encode())}
 
 
+def shared_vocal_report_part(analysis, lead, tail):
+    """Recognize two quotes joined by a single comma-delimited vocal report."""
+    from .dialogue_analysis import VOCAL_EFFORT_REPORTS
+    from .dialogue_context import protected_ownership
+
+    if (len(lead.get('reporting_parts',()))!=1 or tail.get('reporting_parts')
+            or any(len(row['parts'])!=1 or row['scene']!=lead['scene'] or row['continued']
+                   or row.get('spoken_form') or row.get('narrative_use') for row in (lead,tail))):
+        return None
+    left,right = lead['parts'][0],tail['parts'][0]
+    report, = lead['reporting_parts']
+    block = analysis.blocks[left['block']]
+    if right['block']!=block.id or report['block']!=block.id:
+        return None
+    text = visible_source(block)
+    a,b,c,d = left['start'],left['end'],right['start'],right['end']
+    start,end = report['start'],report['end']
+    if (not a<b<=start<end<=c<d or text[b-2]!=',' or text[b:start].strip()
+            or text[end:c].strip() or text[end-1]!=',' or not text[c+1:d-1].strip()):
+        return None
+    if not any((tag:=pattern.match(text,b,end)) and tag['actor'].casefold() in ('he','she','they','i','we')
+               and text[tag.end():end].strip()==',' for pattern in VOCAL_EFFORT_REPORTS):
+        return None
+    part = {'block':block.id,'start':a,'end':d}
+    if protected_ownership(block,part) or any(
+            a<row['end'] and row['start']<d for row in analysis.manual.get(block.id,())):
+        return None
+    return {**part,'visible_sha256':digest(text[a:d].encode())}
+
+
 def additive_report_part(analysis, first, middle, tail):
     """Find a reporting tag and an additive continuation after the same actor's gesture."""
     from .dialogue_context import protected_ownership
@@ -338,10 +368,14 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
         else:
             continue
         identifier = recipient['id']
-        if (identifier in reviewed or recipient['speaker'] is not None or identifier not in eligible
+        if (recipient['speaker'] is not None or identifier not in eligible
                 or donor['speaker'] not in eligible[identifier]['roles']):
             continue
-        if not (proof:=shared_report_part(analysis,lead,tail)):
+        proof = shared_report_part(analysis,lead,tail) if identifier not in reviewed else None
+        if (not proof and revision>=146 and donor is lead
+                and (identifier not in reviewed or donor['speaker'] in conflicts.get(identifier,()))):
+            proof = shared_vocal_report_part(analysis,lead,tail)
+        if not proof:
             continue
         anchor = lead['id']
         inherit(recipient,donor,proof,paragraph_anchor=anchor)

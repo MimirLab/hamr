@@ -104,6 +104,18 @@ def test_mixed_quotes_close_at_possessive_group_and_named_speech_reports():
     assert quotations(nested,**options,supplemental_mixed_reports=True)==quotations(nested,**options)
 
 
+def test_vocal_effort_tag_closes_a_mixed_quote_before_narration():
+    text = ('"Wait,” he rasped, “I can still walk."\n\nThe door was open.\n\n'
+            'Rain covered the floor.\n\n"Ready?" he said.')
+    scan = quotations(text,mixed_top_level=True,vocal_effort_reports=True)
+    assert not scan.unresolved
+    assert [(text[q.start:q.end],q.depth,q.mixed_delimiters) for q in scan.quotations] == [
+        ('"Wait,”',0,True),('“I can still walk."',0,True),('"Ready?"',0,False),
+    ]
+    nested = '"I heard “Wait!” he rasped twice, and that was all," said Mira.'
+    assert quotations(nested,mixed_top_level=True,vocal_effort_reports=True)==quotations(nested,mixed_top_level=True)
+
+
 def test_adverbial_mixed_quote_recovery_is_limited_to_the_paragraph_ending_tag():
     source = '"The key is here,” said Rowan quietly. “I can prove it."'
     prior = quotations(source,mixed_top_level=True,postposed_mixed_reports=True)
