@@ -69,6 +69,10 @@ hamr cast review JOB --serve
 
 Replace `JOB` with the printed job ID and open the local link in a browser. Filter by chapter or speaker, read the evidence, and listen to saved recordings when they are available. Change a role's actor, name or brief, reassign an exact line, or give one occurrence a separate role. **Preview change** lists the affected passages and speech requests. **Apply change** saves a new revision. Run `hamr resume JOB` when you're ready to render. Cast evidence may include plot spoilers.
 
+**Review character and voice** shows the biography, recorded casting request when available, original voice reference, and a rendered line. Save a comment about the biography, direction or voice. Each comment records the job revision and the exact voice reference digest in the local job's `cast-feedback.json`.
+
+Choose **All passages in reading order** to review narration and dialogue together. **Report wrong speaker** files an attribution ticket from the selected source range with the expected character and your evidence. Reports leave the current revision available for further listening.
+
 ### Track speaker attribution defects
 
 Applying a speaker correction records a local development ticket. Hamr also records one when source verification recovers a different speaker from the one proposed. The ticket retains the wrong and expected labels, the saved planner revision, and the exact source ranges and available witnesses. The same correction at the same printed occurrence reuses its ticket.

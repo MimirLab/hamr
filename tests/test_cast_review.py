@@ -375,6 +375,9 @@ def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):
     from audiobook.cast_review_server import server
 
     store,job = saved_cast
+    ada_id = next(row['id'] for row in job['plan']['full_cast']['roles'] if row['label']=='Ada')
+    job['cast_voice_selections'][ada_id] = 'narrator'
+    store.save(job)
     httpd,url = server(store,job['id'])
     thread = Thread(target=httpd.serve_forever,daemon=True)
     thread.start()
@@ -401,10 +404,26 @@ def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):
 
         with pytest.raises(HTTPError):
             post('preview',edit,site='http://localhost')
+        with urlopen(url+ada['saved_voice']['audio'],timeout=5) as response:
+            assert response.headers['Content-Type']=='audio/wav'
+            assert response.read()==Path(job['cast_voices'][ada['id']]['reference']).read_bytes()
+        review = {'revision':data['revision'],'role':ada['id'],'area':'voice','comment':'The delivery sounds too bright.'}
+        entry = post('comment',review)
+        assert entry['reference_sha256']==job['cast_voices'][ada['id']]['reference_sha256']
+        assert post('comment',review)==entry
+        with urlopen(url+'data',timeout=5) as response:
+            refreshed = json.load(response)
+        assert next(row for row in refreshed['roles'] if row['id']==ada['id'])['feedback']==[entry]
+        quote = next(row for row in data['occurrences'] if row['speaker']==ada['id'])
+        assert post('report-speaker',{'revision':data['revision'],'occurrence':quote['id'],
+                    'expected':ben['id'],'reason':'The speaker was identified in the previous paragraph.'})['ticket']
+        assert any(row['source_ranges'] for row in data['passages'])
         draft = post('preview',edit)
         assert draft['affected']==[] and draft['same_requests']==draft['total_requests']
         assert store.get(job['id'])==job
         assert post('apply',{**edit,'preview_sha256':draft['preview_sha256']})['revision']==2
+        with pytest.raises(HTTPError):
+            post('comment',review)
         with pytest.raises(HTTPError):
             urlopen(url+data['passages'][0]['audio'],timeout=5)
         with pytest.raises(HTTPError):

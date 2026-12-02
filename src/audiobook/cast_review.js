@@ -57,10 +57,110 @@ function listen(container, passage) {
   });
 }
 
+const feedbackAreas = [
+  {id: 'biography', label: 'Biography'},
+  {id: 'direction', label: 'Casting instructions'},
+  {id: 'voice', label: 'Cast voice'}
+];
+
+function noteForm(container, fields, text, buttonText, path, payload, saved) {
+  const revision = data.revision;
+  const form = add(container, 'form');
+  const select = add(add(form, 'label', fields.label), 'select');
+  options(select, fields.options, fields.value);
+  select.required = true;
+  const comment = add(add(form, 'label', text), 'textarea');
+  comment.required = true;
+  comment.rows = 3;
+  comment.maxLength = 1800;
+  const submit = add(form, 'button', buttonText);
+  submit.type = 'submit';
+  const result = add(form, 'p', '', 'small');
+  result.setAttribute('role', 'status');
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    try {
+      const entry = await request(path, {revision, ...payload(select.value, comment.value)});
+      comment.value = '';
+      result.textContent = saved(entry);
+    } catch (error) {
+      result.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
+function reportSpeaker(card, speaker, occurrence) {
+  const report = add(card, 'details');
+  add(report, 'summary', 'Report wrong speaker');
+  const roles = [{id: '', label: 'Choose a speaker'},
+    ...data.roles.filter(role => role.id !== speaker).map(role => ({id: role.id, label: roleLabel(role)}))];
+  noteForm(report, {label: 'Correct speaker', options: roles, value: ''}, 'Source evidence', 'File ticket',
+    'report-speaker', (expected, reason) => ({occurrence, expected, reason}),
+    entry => 'Speaker ticket filed · ' + entry.ticket.slice(0, 12));
+  return report;
+}
+
+function reviewActor(card, role, example) {
+  const review = add(card, 'details');
+  add(review, 'summary', 'Review character and voice');
+  add(review, 'h4', 'Biography');
+  const biography = role.biography;
+  const paragraphs = biography?.sections?.map(row => row.text) || [];
+  const remaining = new Set(biography?.unsummarized_claims || []);
+  for (const claim of biography?.claims || []) {
+    if (remaining.has(claim.id)) paragraphs.push(claim.statement);
+  }
+  for (const text of paragraphs) add(review, 'p', text);
+  if (!paragraphs.length) add(review, 'p', 'No biography is available for this role.', 'small');
+  add(review, 'h4', 'Casting instructions');
+  const recorded = role.reference_request?.instruction;
+  const direction = role.actor_proposal?.reference_direction;
+  const entries = [
+    ['Recorded voice request', recorded], ['Proposed direction', direction === recorded ? null : direction],
+    ['Saved brief', role.brief], ['Suggested brief', role.brief ? null : role.suggested_brief]
+  ];
+  for (const [label, instruction] of entries) {
+    if (!instruction) continue;
+    add(review, 'p', label, 'small');
+    add(review, 'p', instruction);
+  }
+  for (const source of role.voice_descriptions || []) add(review, 'p', source.source.text, 'small');
+  if (role.saved_voice) {
+    add(review, 'h4', 'Voice reference · ' + role.saved_voice.name);
+    listen(review, role.saved_voice);
+  }
+  if (example) {
+    add(review, 'h4', 'Rendered line · ' + example.chapter);
+    add(review, 'blockquote', example.text);
+    listen(review, example);
+  }
+  const comments = add(review, 'div');
+  const show = entry => {
+    const label = feedbackAreas.find(area => area.id === entry.area).label;
+    add(comments, 'p', label + ' · Revision ' + entry.revision, 'small');
+    add(comments, 'p', entry.comment);
+  };
+  for (const entry of role.feedback) show(entry);
+  noteForm(review, {label: 'Review area', options: feedbackAreas, value: 'voice'}, 'Comment', 'Save comment',
+    'comment', (area, comment) => ({role: role.id, area, comment}), entry => {
+      if (!role.feedback.some(row => row.id === entry.id)) {
+        role.feedback.push(entry);
+        show(entry);
+      }
+      return 'Comment saved for this cast revision.';
+    });
+}
+
 function castList() {
   const panel = element('roles');
+  const search = element('cast-filter').value.trim().toLowerCase();
+  const passages = new Map(data.passages.map(row => [row.id, row]));
   panel.replaceChildren();
   for (const role of data.roles) {
+    if (search && !roleLabel(role).toLowerCase().includes(search)) continue;
     const card = add(panel, 'article', undefined, 'card');
     add(card, 'h3', roleLabel(role));
     add(card, 'p', String(role.spoken_words || 0) + ' planned words', 'small');
@@ -72,12 +172,7 @@ function castList() {
       add(card, 'p', role.voice, 'small');
       if (role.actor_binding?.reason) add(card, 'p', role.actor_binding.reason, 'small');
     }
-    if (role.suggested_brief || role.brief) {
-      const details = add(card, 'details');
-      add(details, 'summary', 'Voice brief');
-      add(details, 'p', role.brief || role.suggested_brief);
-      for (const source of role.voice_descriptions || []) add(details, 'p', source.source.text, 'small');
-    }
+    reviewActor(card, role, passages.get(role.saved_example));
     if (role.id !== 'narrator') {
       const edit = add(card, 'button', 'Edit role');
       edit.addEventListener('click', () => startEdit({role}));
@@ -94,12 +189,33 @@ function render() {
   const search = element('filter').value.trim().toLowerCase();
   const chapter = element('chapters').value;
   const speaker = element('speakers').value;
+  const content = element('lines');
+  content.replaceChildren();
+  if (element('view').value === 'passages') {
+    const rows = data.passages.filter(row => (!chapter || row.chapter === chapter) &&
+      (!speaker || row.speaker === speaker) && (!search || row.text.toLowerCase().includes(search)));
+    element('matches').textContent = rows.length + (rows.length === 1 ? ' passage' : ' passages');
+    element('more').hidden = rows.length <= visible;
+    for (const row of rows.slice(0, visible)) {
+      const card = add(content, 'article', undefined, 'card');
+      add(card, 'h3', row.label + ' · ' + row.chapter);
+      add(card, 'blockquote', row.text);
+      listen(card, row);
+      for (const part of row.source_ranges) {
+        const report = reportSpeaker(card, row.speaker, `${part.block}:${part.start}:${part.end}`);
+        if (row.source_ranges.length > 1) {
+          const evidence = document.createElement('blockquote');
+          evidence.textContent = part.text;
+          report.children[0].after(evidence);
+        }
+      }
+    }
+    return;
+  }
   const rows = data.occurrences.filter(row =>
     (!chapter || row.parts.some(part => part.chapter === chapter)) &&
     (!speaker || (row.speaker || 'undecided') === speaker) &&
     (!search || row.parts.some(part => part.text.toLowerCase().includes(search))));
-  const content = element('lines');
-  content.replaceChildren();
   element('matches').textContent = rows.length + (rows.length === 1 ? ' line' : ' lines');
   element('more').hidden = rows.length <= visible;
   const passages = new Map(data.passages.map((row, index) => [row.id, index]));
@@ -136,6 +252,7 @@ function render() {
     }
     const edit = add(card, 'button', 'Edit speaker');
     edit.addEventListener('click', () => startEdit({line: row}));
+    if (row.utterances.length) reportSpeaker(card, row.speaker, row.id);
   }
 }
 
@@ -143,7 +260,9 @@ async function refresh() {
   data = await request('data');
   element('title').textContent = data.title;
   element('revision').textContent = 'Revision ' + data.revision;
-  const chapters = [...new Set(data.occurrences.flatMap(row => row.parts.map(part => part.chapter)))];
+  const chapters = [...new Set([
+    ...data.passages.map(row => row.chapter), ...data.occurrences.flatMap(row => row.parts.map(part => part.chapter))
+  ])];
   options(element('chapters'), [{id: '', label: 'All chapters'}, ...chapters.map(name => ({id: name, label: name}))],
     element('chapters').value);
   options(element('speakers'), [{id: '', label: 'All speakers'}, {id: 'undecided', label: 'Undecided'},
@@ -293,7 +412,8 @@ element('edit').addEventListener('input', changesToFields);
 element('series-book').addEventListener('change', seriesRoles);
 element('close').addEventListener('click', () => editor.close());
 element('more').addEventListener('click', () => { visible += 24; render(); });
-for (const id of ['filter', 'chapters', 'speakers']) {
+element('cast-filter').addEventListener('input', castList);
+for (const id of ['filter', 'chapters', 'speakers', 'view']) {
   element(id).addEventListener('input', () => { visible = 24; render(); });
 }
 refresh().catch(error => { element('notice').textContent = error.message; });

@@ -32,6 +32,10 @@ def server(store, jid):
                     from .cast_series import choices
 
                     self.json(200,{'books':choices(self.store,jid)})
+                elif sample:=re.fullmatch(r'voice/(\d{1,10})/([a-zA-Z0-9:_-]{1,120})\.wav',route):
+                    job = self.store.get(jid)
+                    check_revision(job,int(sample[1]))
+                    self.reply(200,cast_review.voice_audio(job,sample[2]),'audio/wav')
                 elif audio:=re.fullmatch(r'audio/(\d{1,10})/(u\d{5,9})\.wav',route):
                     job = self.store.get(jid)
                     check_revision(job,int(audio[1]))
@@ -51,13 +55,23 @@ def server(store, jid):
         def do_POST(self):
             try:
                 route = self.route()
-                if route not in ('preview','apply'):
+                if route not in ('preview','apply','comment','report-speaker'):
                     self.json(404,{'error':'This cast review action does not exist.'})
                     return
                 value = self.read_json()
                 revision,operation = value.get('revision'),value.get('operation')
                 if route=='preview':
                     self.json(200,cast_review.preview(self.store,jid,revision,operation))
+                elif route=='comment':
+                    self.json(200,cast_review.comment(self.store,jid,revision,value.get('role'),
+                                                      value.get('area'),value.get('comment')))
+                elif route=='report-speaker':
+                    from . import cast_tickets
+
+                    if type(revision) is not int or not isinstance(value.get('occurrence'),str):
+                        raise Error('cast_ticket','Reload this line before reporting its speaker.')
+                    self.json(200,cast_tickets.report(self.store,jid,revision,value.get('occurrence'),
+                                                      value.get('expected'),value.get('reason')))
                 else:
                     self.json(200,cast_review.apply(self.store,jid,revision,operation,
                                                     value.get('preview_sha256')))

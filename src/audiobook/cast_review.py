@@ -1,11 +1,15 @@
 """Inspect and preview source-bound changes to a saved cast."""
 from collections import defaultdict, deque
+from pathlib import Path
 
-from .core import Error, check_revision, digest, key
+from .core import Error, check_revision, digest, key, loadjson, writejson
 from .full_cast import (NARRATOR, authored_ownership, effective_voice, export_assignments,
                         requires_direct_selection, selected_role_voice)
 from .jobs import clip_key, repair
 from .source_projection import SpanProjection
+
+
+FEEDBACK_AREAS = ('biography', 'direction', 'voice')
 
 
 def book(job):
@@ -14,6 +18,56 @@ def book(job):
         raise Error('cast_required','This book uses a single narrator.',
                     'Open or queue a full-cast book to review its roles.')
     return cast
+
+
+def reference_voice(job, role):
+    if role == NARRATOR:
+        return job.get('voice')
+    try:
+        return effective_voice(job, {'id':'voice reference', 'cast':{'speaker':role}})
+    except Error as error:
+        if error.code != 'cast_voice_missing':
+            raise
+        return None
+
+
+def voice_audio(job, role):
+    if not any(row['id'] == role for row in book(job)['roles']):
+        raise Error('review_audio', 'This role is not in the saved cast.')
+    voice = reference_voice(job, role)
+    if voice is None:
+        raise Error('review_audio', 'This role has no saved voice reference.')
+    audio = Path(voice['reference']).read_bytes()
+    if digest(audio) != voice['reference_sha256']:
+        raise Error('review_audio', 'The saved reference no longer matches this voice.')
+    return audio
+
+
+def role_feedback(store, job):
+    path = store.path(job) / 'cast-feedback.json'
+    return loadjson(path) if path.exists() else []
+
+
+def comment(store, jid, revision, role, area, message):
+    if type(revision) is not int:
+        raise Error('cast_feedback', 'Reload the cast review before saving a comment.')
+    if area not in FEEDBACK_AREAS or not isinstance(message, str) or not 0 < len(message.strip()) <= 1800:
+        raise Error('cast_feedback', 'Choose what you reviewed and enter a comment of up to 1,800 characters.')
+    with store.lock('cast-feedback'):
+        job = store.get(jid)
+        check_revision(job, revision)
+        actor = next((row for row in book(job)['roles'] if row['id'] == role), None)
+        if actor is None:
+            raise Error('cast_feedback', 'Choose a character or the narrator from this cast.')
+        voice = reference_voice(job, role)
+        entry = {'job': jid, 'revision': revision, 'plan_sha256': job['plan']['plan_sha256'],
+                 'role': role, 'label': actor['label'], 'area': area, 'comment': message.strip(),
+                 'reference_sha256': voice['reference_sha256'] if voice else None}
+        entry = {'id': key(entry), **entry}
+        entries = role_feedback(store, job)
+        if not any(row['id'] == entry['id'] for row in entries):
+            writejson(store.path(job) / 'cast-feedback.json', [*entries, entry])
+        return entry
 
 
 def block_map(job):
@@ -126,15 +180,30 @@ def snapshot(store, job):
     cast = book(job)
     envelope = dossiers(job,None,lambda uid: command(store.root,'preview',job['id'],'--utterance',uid,'--play'))
     policy = job['plan']['policy'].get('full_cast')
+    feedback = defaultdict(list)
+    for entry in role_feedback(store,job):
+        feedback[entry['role']].append(entry)
+    examples = {}
+    for unit in job['plan']['utterances']:
+        if unit['id'] in job.get('clips',{}):
+            examples.setdefault(unit['cast']['speaker'], unit['id'])
     for role in envelope['roles']:
-        role['configured_voice'] = selected_role_voice(policy,role['id'])
+        identifier = role['id']
+        role['configured_voice'] = selected_role_voice(policy,identifier)
+        if voice := reference_voice(job,identifier):
+            role['saved_voice'] = {'name': voice['name'], 'audio': f'voice/{job["revision"]}/{identifier}.wav'}
+        if identifier in examples:
+            role['saved_example'] = examples[identifier]
+        role['feedback'] = feedback[identifier]
     saved = sorted(path.parent.name for path in (store.root/'voices').glob('*/voice.json')
                    if not path.parent.name.startswith('.'))
     inventory = [{'id':NARRATOR,'label':'Narrator'}]
     inventory.extend({'id':'cast:'+row['id'],'label':row['name']} for row in characters())
     inventory.extend({'id':name,'label':name} for name in saved)
+    blocks = block_map(job)
     rows = [{'id':unit['id'],'text':unit['text'],'speaker':unit['cast']['speaker'],
              'label':unit['cast']['label'],'chapter':unit['chapter'],
+             'source_ranges':list(source_parts(unit['cast'].get('reading_parts', ()),blocks)),
              'audio':f'audio/{job["revision"]}/{unit["id"]}.wav'}
             for unit in job['plan']['utterances']]
     disputes = list(targets(job))
