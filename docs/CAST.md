@@ -163,7 +163,7 @@ hamr series link SERIES_ID 1:ROLE_ONE 2:ROLE_TWO --cite 2:BLOCK:START:END --json
 hamr series dossier SERIES_ID LINK_ID --json
 ```
 
-The dossier is for production review and can contain spoilers. It gives each appearance its local name and cites claims in the book where the evidence appears. A scene-bound change keeps its original scope. Adding books makes a new series revision. Earlier links and their volumes can still be opened with `--revision NUMBER`.
+The dossier is for production review and can contain spoilers. It gives each appearance its local name and cites claims in the book where the evidence appears. A scene-bound change keeps its original scope. Adding books makes a new series revision. Earlier links and their volumes can still be opened with `--revision NUMBER`. Preparing a cast with newer narration rules keeps the exact earlier cast available to existing links.
 
 Once a linked role has a saved actor, choose its source job and export a cast file for another volume. The generated recipe reuses the checked reference and transcript. Listener-facing audio metadata uses the destination volume's local speaker label.
 

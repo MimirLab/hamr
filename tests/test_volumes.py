@@ -149,6 +149,34 @@ def test_a_later_dossier_claim_keeps_its_scope_and_rejects_moved_witnesses(tmp_p
     assert error.value.code == 'series_evidence_changed'
 
 
+def test_dossier_links_survive_new_planner_rules_and_reuse_an_older_job(tmp_path):
+    from audiobook import jobs, volume_cast, volume_dossier
+    from audiobook.planner import RULE_NUMBER, RULES
+
+    first = tmp_path / 'first.txt'
+    second = tmp_path / 'second.txt'
+    first.write_text('“Open the gate,” said the envoy.', encoding='utf-8')
+    second.write_text('“I will return,” said Mara Vale.', encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', [first, second])
+    older_rules = f'faithful-{RULE_NUMBER - 1}'
+    for source, (_, document) in zip((first, second), volumes.documents(store, series), strict=True):
+        queued = jobs.create(store, source, policy={'full_cast': {}})
+        job = store.get(queued['job'])
+        jobs.finalize_intake(store, job, document, {'full_cast': {}}, {}, None, rule_revision=older_rules)
+        catalog = volume_cast.adopt(store, series, 'code', job['id'])
+    assert [row['rule_revision'] for row in catalog['volumes']] == [older_rules, older_rules]
+    addresses = [row['roles'][0]['id'] for row in catalog['volumes']]
+    saved = volume_dossier.link(store, series, 'code', addresses, [])
+    before = volume_dossier.dossier(store, series, 'code', saved['id'])
+
+    current = volume_cast.prepare(store, series, 'code')
+    assert [row['rule_revision'] for row in current['volumes']] == [RULES, RULES]
+    compare = volume_dossier.link(store, series, 'code', addresses, [])
+    assert saved['id'] != compare['id']
+    assert volume_dossier.dossier(store, series, 'code', saved['id']) == before
+
+
 def test_append_retains_the_exact_prior_revision_and_source(tmp_path, books):
     store = Store(tmp_path / 'state')
     before = volumes.create(store, 'The Envoy', books[:1])
