@@ -5889,6 +5889,26 @@ def test_mixed_sibling_boundaries_keep_independent_speakers_and_reporting_prose(
         assert [row['cast']['speaker'] for row in reading['utterances'] if phrase in row['text']]==['narrator']
 
 
+def test_a_named_taunt_keeps_both_quotes_separate_from_the_reporting_clause():
+    sources = {
+        'lead':'"Very brave,” taunted Mira. "I wonder if you will say that in front of the captain!"',
+        'reaction':'Nadia looked away.',
+        'answer':'“I will,” said Nadia.',
+    }
+    doc = Document('The captain','text','separate-taunt',
+                   [Block(identifier,source,{}) for identifier,source in sources.items()])
+    reading = plan(doc,{'full_cast':True})
+    labels = {role['id']:role['label'] for role in reading['full_cast']['roles']}
+    assert [labels[q['speaker']] for q in reading['full_cast']['quotation_fragments']]==['Mira','Mira','Nadia']
+    for phrase in ('taunted Mira.','Nadia looked away.'):
+        assert [row['cast']['speaker'] for row in reading['utterances'] if phrase in row['text']]==['narrator']
+
+    missing_close = Document('The captain','text','incomplete-taunt',
+                             [Block('line',sources['lead'].removesuffix('"'),{})])
+    reading = plan(missing_close,{'full_cast':True})
+    assert not any(role['label']=='Mira' for role in reading['full_cast']['roles'])
+
+
 def test_recovered_mixed_quote_distinguishes_an_unnamed_group_member_from_its_owner():
     sources = {
         'earlier':'"Please stay," said Maya.',

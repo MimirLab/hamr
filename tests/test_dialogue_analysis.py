@@ -90,6 +90,23 @@ def test_inverted_speech_report_can_bound_a_mixed_quote():
     assert quotations(nested,mixed_top_level=True,postposed_mixed_reports=True) == quotations(nested)
 
 
+def test_mixed_cutoff_closes_before_a_separately_bounded_paragraph():
+    cutoff = '“We can still—"'
+    reply = '"Go on," Nadia turned her gaze to Lena. "I am listening."'
+    options = {'interrupted_quote_beats':True}
+    scan = quotations(cutoff+'\n\n'+reply,**options,paragraph_cutoff_restarts=True)
+    text = cutoff+'\n\n'+reply
+    assert not scan.unresolved
+    assert [(text[q.start:q.end],q.depth,q.mixed_delimiters) for q in scan.quotations]==[
+        (cutoff,0,True),('"Go on,"',0,False),('"I am listening."',0,False)]
+    reported = cutoff+'\n\n"Go on," said Nadia.'
+    assert [reported[q.start:q.end] for q in quotations(
+        reported,**options,paragraph_cutoff_restarts=True).quotations]==[cutoff,'"Go on,"']
+    for source in (text.removesuffix('"'), text.replace('still—','still'),
+                   cutoff+'\n\n“We can still make it,” Lena said.'):
+        assert quotations(source,**options,paragraph_cutoff_restarts=True)==quotations(source,**options)
+
+
 def test_mixed_quotes_close_at_possessive_group_and_named_speech_reports():
     text = ('"Will you wait?” asked another of Maya’s friends—a worried woman.\n\n'
             'The rain grew heavier.\n\n"Not for long,” Nora grumbled. The hall went quiet.\n\n'
