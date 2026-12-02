@@ -285,7 +285,7 @@ The verifier uses system RAM and runs in a separate process. When memory is tigh
 
 When a wording check holds ordinary narration and both checkers identify a replacement at the same source word, Hamr can retake that passage automatically. The replacement goes through the normal publication checks, and the disputed original stays available for comparison.
 
-When both checkers hear “was an” or “and” at a supported contracted negation, the synthesis request for the replacement can use “was not” or “had not.” Both checkers compare the entire replacement audio with the original passage before publication. Hamr can try up to three different seeds with that request, including after ordinary seed-only attempts. Each recorded attempt counts toward the job's retake budget.
+When both checkers hear “was an” or “and” at a supported contracted negation, the synthesis request for the replacement can use “was not” or “had not.” Both checkers compare the entire replacement audio with the original passage before publication. Hamr can try up to four different seeds with that request, including after ordinary seed-only attempts. Each recorded attempt counts toward the job's retake budget.
 
 Hamr can also retry a disputed extra word at the end of a passage. When the independent checker reads the complete source and the extra word changes after a brief silence is added for checking, Hamr can try one fresh recording. The original audio stays intact. The new take has to pass the regular speech check.
 

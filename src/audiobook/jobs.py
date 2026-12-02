@@ -16,6 +16,9 @@ from .cast import resolve_voice
 from . import cast_mix,continued_dialogue,full_cast,mastering,mastering_continuity,performance,quote_timing,speech_text
 
 
+MAX_NEGATION_EXPANSIONS = 4
+
+
 def rename_new(src,dst):
     # Linux atomic no-replace protects against a destination race, including empty directories.
     if os.name == 'nt':
@@ -253,7 +256,7 @@ def negation_retake(job,unit,voice=None):
 def automatic_retake_allowed(history, identity, *, expansion=False):
     attempts = [row for row in history if row['identity'] == identity]
     expanded = sum(bool(row.get('expanded_negation')) for row in attempts)
-    return expanded < 3 if expansion else len(attempts)-expanded < 2
+    return expanded < MAX_NEGATION_EXPANSIONS if expansion else len(attempts)-expanded < 2
 
 
 def negation_retake_index(job, unit, reasons, witness):

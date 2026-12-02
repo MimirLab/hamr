@@ -310,7 +310,7 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
     secondary = Path('/secondary')
     seen = []
     requests = []
-    second_expansion_seed = expected.startswith('Notice…')
+    multiple_expansion_seeds = expected.startswith('Notice…')
 
     def identity(python,model,worker):
         return {'model_files':{'model.bin':model.name}}
@@ -322,7 +322,7 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
         heard = unit['text']
         if clip==old:
             heard = heard.replace(site,first if model==primary else second)
-        elif second_expansion_seed and unit.get('seed')==43 and model==secondary:
+        elif multiple_expansion_seeds and 43<=unit.get('seed',42)<46 and model==secondary:
             heard = heard.removeprefix('Notice… ')
         seen.append((clip,model,heard))
         row = {'utterance':unit['id'],'text':heard,'audio_seconds':pcm['seconds'],
@@ -370,9 +370,9 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
     assert result['status']==('ready' if reason else 'needs_review')
     if reason:
         record, *later = state['automatic_retakes']
-        assert len(later) == int(second_expansion_seed)
+        assert len(later) == (3 if multiple_expansion_seeds else 0)
         if later:
-            assert later[0]['reasons'] == ['negation_expansion_disagreement']
+            assert all(row['reasons']==['negation_expansion_disagreement'] for row in later)
         assert record['reasons']==[reason] and record['previous_clip']==old
         witness = record['word_disagreement']
         assert witness['pcm_sha256']==jobs.valid_clip(store,old)['sha256']
@@ -382,20 +382,20 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
         if reason=='negation':
             expanded = {"wasn't":'was not','hadn’t':'had not'}[site]
             reading = expected.replace(site,expanded)
-            if second_expansion_seed:
+            if multiple_expansion_seeds:
                 reading = reading.replace('Notice… he','Notice. He')
-                assert requests == [(reading,43),(reading,44)]
+                assert requests == [(reading,seed) for seed in range(43,47)]
             else:
                 assert requests == [(reading,43)]
             unit, = state['plan']['utterances']
             assert unit['text'] == expected
-            position = 6 if second_expansion_seed else 3
+            position = 6 if multiple_expansion_seeds else 3
             assert record['expanded_negation']['token_index'] == position
             voice = jobs.full_cast.effective_voice(state,unit)
             assert not jobs.negation_retake(state,unit,{**voice,'transcript':'The other narrator.'})
             published = loadjson(Path(result['output'])/'report.json')
             assert published['expanded_negation_retakes'] == [{
-                'utterance':unit['id'],'seed':44 if second_expansion_seed else 43,'token_index':position}]
+                'utterance':unit['id'],'seed':46 if multiple_expansion_seeds else 43,'token_index':position}]
     else:
         assert not state.get('audio_gate_approved_takes')
 
