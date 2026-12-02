@@ -7,9 +7,10 @@ from __future__ import annotations
 import contextlib,json,math,shutil,subprocess,sys,time
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from .asr_fluid import Recipe, observe_many
 from .core import Error,RATE,digest,filehash,key,loadjson,writejson,fault
-from .jobs import clip_key,valid_take
+from .jobs import clip_key,valid_clip,valid_take
 
 BATCH_SIZE=32
 ENDING_PAD_SAMPLES=RATE*240//1000
@@ -216,6 +217,31 @@ def recognize(python, model, clips):
         except (ValueError,KeyError,TypeError) as e:
             raise Error('asr_contract','ASR returned an invalid observation.') from e
     return checked
+
+
+def cache_committed(root, takes, python, model, identity):
+    """Write only raw observations for newly committed PCM during synthesis."""
+    store = SimpleNamespace(root=root)
+    worker = Path(__file__).with_name('qa_worker.py')
+
+    def check_observer():
+        if observer_identity(python, model, worker) != identity:
+            raise Error('asr_environment_changed', 'The primary speech checker changed during the job.')
+
+    def check_take(clip, receipt):
+        current = valid_clip(store, clip, voice_sha256=receipt['voice_sha256'])
+        if not current or current['sha256'] != receipt['sha256']:
+            raise Error('qa_clip_changed', 'Speech changed during ASR; run QA on the current verified take.')
+        return current
+
+    check_observer()
+    requests = [{'utterance':clip, 'path':str(root/'clips'/clip/'audio.pcm'), 'receipt':check_take(clip, receipt)}
+                for clip, receipt in takes]
+    rows = recognize(python, model, requests)
+    check_observer()
+    for (clip, original), row in zip(takes, rows, strict=True):
+        write_observation(store, clip, check_take(clip, original), identity, row)
+    return len(takes)
 
 
 def ending_padding(store,j,selected,python,model,identity):

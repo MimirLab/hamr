@@ -1,11 +1,13 @@
 """Model residency/lifecycle controls use tone speech and substitute ASR."""
 import json
 from pathlib import Path
+from threading import Event
 import numpy as np
 import pytest
-from audiobook import jobs,pipeline
+from audiobook import jobs,pipeline,qa_cache
+from audiobook.asr_fluid import Recipe
 from audiobook.backend import ResidentEngineSession,validate_pcm
-from audiobook.core import Error,RATE
+from audiobook.core import Error,RATE,writejson
 from test_media import prepared
 from test_pipeline import observer
 
@@ -61,6 +63,76 @@ def test_cached_resident_pipeline_never_starts_a_model(tmp_path,monkeypatch):
     def forbidden(*a):pytest.fail('Cached resident completion must remain model-free.')
     monkeypatch.setattr(jobs,'Engine',forbidden)
     assert pipeline.run(store,job['id'],Path('/unused'),Path('/unused'),resident=True)['status']=='ready'
+
+
+@pytest.mark.parametrize('mode', ['overlap', 'low_memory', 'cpu', 'retry'])
+def test_resident_fluid_checks_committed_pcm_while_synthesis_continues(tmp_path,monkeypatch,mode):
+    observe = qa_cache.observe
+    store, job = pending_book(tmp_path,monkeypatch)
+    monkeypatch.setattr(qa_cache, 'observe', observe)
+    monkeypatch.setattr(qa_cache, 'BATCH_SIZE', 2)
+    events, engine = engine_control(monkeypatch)
+    monkeypatch.setattr(pipeline, 'memory_available', lambda: pipeline.BOOK_RAM_HEADROOM
+                        if mode != 'low_memory' or engine['calls'] >= 4 else 0)
+    started = Event()
+    speech = jobs.Engine.speech
+    words = {unit['id']:unit['text'] for unit in job['plan']['utterances']}
+    words.update({jobs.clip_key(unit, job):unit['text'] for unit in job['plan']['utterances']})
+    checked = []
+
+    def synthesize(self, *args, **kwargs):
+        if engine['calls'] == 2 and mode in ('overlap','retry'):
+            assert started.wait(5), 'The observer must start before the third take is rendered.'
+        data, receipt = speech(self, *args, **kwargs)
+        return data, {**receipt, 'actual_device':'cpu' if mode == 'cpu' else 'Vulkan0'}
+
+    def recognize(_python, _model, clips):
+        during_render = clips[0]['utterance'] == Path(clips[0]['path']).parent.name
+        checked.append(during_render)
+        if during_render:
+            assert engine['live']
+            for clip in clips:
+                assert Path(clip['path']).is_file() and Path(clip['path']).with_name('receipt.json').is_file()
+            started.set()
+            if mode == 'retry':
+                raise Error('fixture_asr', 'Controlled staging failure.')
+        return [{'text':words[clip['utterance']], 'segments':[], 'seconds':1, 'timing_kind':'unavailable'}
+                for clip in clips]
+
+    monkeypatch.setattr(jobs.Engine, 'speech', synthesize)
+    monkeypatch.setattr(qa_cache, 'recognize', recognize)
+    result = pipeline.run(store, job['id'], Path('/unused'), Recipe('/unused', '/unused'),
+                          batch_takes=4, max_new_takes=4, resident=True)
+    state = json.loads((store.path(job)/'pipeline.json').read_text())
+    assert state['observed_unique_takes'] == 4
+    assert state['overlapped_observations'] == (2 if mode == 'overlap' else 0)
+    assert state['observation_overlap_failures'] == (1 if mode == 'retry' else 0)
+    assert checked == {'overlap':[True,False], 'low_memory':[False,False], 'cpu':[False,False],
+                       'retry':[True,False,False]}[mode]
+    assert result['status'] == 'paused' and not jobs.final_path(job).exists()
+    assert events.count('start') == events.count('exit') == 1
+
+
+def test_staged_observation_cannot_attach_to_replaced_pcm(tmp_path,monkeypatch):
+    source = tmp_path/'book.md'
+    source.write_text('A complete source sentence.')
+    store, job = prepared(tmp_path,source)
+    take = job['plan']['utterances'][0]
+    clip = jobs.clip_key(take, job)
+    receipt = {**jobs.valid_take(store, job, take, clip), 'voice_sha256':'fixture-voice'}
+    writejson(store.root/'clips'/clip/'receipt.json', receipt)
+    identity = {'profile':'substitute'}
+    monkeypatch.setattr(qa_cache, 'observer_identity', lambda *_: identity)
+
+    def replace(_python, _model, clips):
+        path = Path(clips[0]['path'])
+        path.write_bytes(bytes(path.stat().st_size))
+        return [{'text':take['text'], 'segments':[], 'seconds':1, 'timing_kind':'unavailable'}]
+
+    monkeypatch.setattr(qa_cache, 'recognize', replace)
+    with pytest.raises(Error, match='Speech changed during ASR'):
+        qa_cache.cache_committed(store.root, [(clip,receipt)], '/unused', '/unused', identity)
+    assert not qa_cache.observation_path(store, clip, receipt['sha256'], identity).exists()
 
 
 def test_generation_failure_closes_resident_engine_and_retains_prior_commit(tmp_path,monkeypatch):

@@ -1,8 +1,9 @@
 """Standalone bounded synthesis, CPU observation, review and publication loop."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from contextlib import contextmanager,ExitStack
 from difflib import SequenceMatcher
-import math,time
+import math,sys,time
 from .core import Error,key,writejson,loadjson,filehash,fault
 from . import jobs,performance,qa,qa_cache,speech_text
 from .asr_fluid import BOOK_RAM_HEADROOM, Recipe, memory_available
@@ -115,6 +116,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
     code={str(p):filehash(p) for p in Path(__file__).parent.glob('*.py')}
     from .backend import ResidentEngineSession
     with store.lock('pipeline'), ExitStack() as resources:
+        can_overlap = resident and isinstance(model, Recipe) and batch_takes >= 2 * qa_cache.BATCH_SIZE
+        speech_executor = resources.enter_context(ThreadPoolExecutor(max_workers=1)) if can_overlap else None
         engine_session=resources.enter_context(ResidentEngineSession(store,factory=jobs.Engine)) if resident else None
         job=store.get(jid)
         starting_binding=binding(job)
@@ -132,7 +135,6 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
 
             if cast_reference.pending(job):
                 if report_progress:
-                    import sys
                     print(f'{jid}: preparing voices for the book’s characters',file=sys.stderr,flush=True)
                 actors_prepared=cast_reference.prepare(
                     store,job,python,model,second_model,jobs.Engine,guard=reference_progress,
@@ -152,6 +154,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
         state.pop('second_observer_status',None)
         state.update(observer_sha256=key(observer),observer_profile=observer.get('profile','whisper'),observer_options={'python':str(python),'model':str(model),'second_model':str(second_model) if second_model else None})
         state.update(binding=owner,job=jid,plan_sha256=job['plan']['plan_sha256'],phase='starting',error=None,resident_model=resident)
+        state.update(overlapped_observations=0, observation_overlap_failures=0)
         state['runs'].append({'revision':job['revision'],'started':time.time(),'batch_takes':batch_takes,'max_retakes':max_retakes,'prepare_clear':prepare_clear,'resident':resident,'batch_rest_seconds':batch_rest_seconds,'overlap_batch_rest':overlap_batch_rest})
         last_phase = None
         def progress(phase,*,take_keys=None,**fields):
@@ -160,7 +163,6 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                       'checking_disputed_endings': 'Checking disputed passage endings',
                       'assembling': 'Assembling the audiobook'}
             if report_progress and phase != last_phase and phase in labels:
-                import sys
                 profile=f' ({state["observer_profile"]})' if phase!='assembling' else ''
                 print(f'{jid}: {labels[phase]}{profile}', file=sys.stderr, flush=True)
             last_phase = phase
@@ -216,6 +218,36 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             with writer():
                 rows,identity,checkpoint=qa_cache.observe(store,current(),selected,python,chosen_model)
             return rows,identity
+        def render_batch(budget, missing):
+            takes = []
+            observation = None
+
+            def committed(clip, receipt):
+                nonlocal observation
+                if len(takes) >= qa_cache.BATCH_SIZE:
+                    return
+                takes.append((clip, receipt))
+                if (len(takes) == qa_cache.BATCH_SIZE and receipt.get('actual_device','').startswith('Vulkan')
+                        and (memory_available() or 0) >= BOOK_RAM_HEADROOM):
+                    observation = speech_executor.submit(qa_cache.cache_committed, store.root, tuple(takes),
+                                                         python, model, observer)
+
+            render_options = {}
+            if speech_executor is not None and min(budget, missing) >= 2 * qa_cache.BATCH_SIZE:
+                render_options['on_take_committed'] = committed
+            result = wait_writer(lambda: jobs.render(store, jid, max_new_takes=budget,
+                                                     engine_session=engine_session, include_batch_summary=False,
+                                                     **render_options))
+            finished = time.monotonic()
+            if observation is not None:
+                try:
+                    state['overlapped_observations'] += observation.result()
+                except (Error, OSError) as exc:
+                    state['observation_overlap_failures'] += 1
+                    if report_progress:
+                        reason = exc.code if isinstance(exc, Error) else type(exc).__name__
+                        print(f'{jid}: retrying the staged speech check ({reason}).', file=sys.stderr, flush=True)
+            return result, finished
         def spoken_observation(row,unit):
             observed=qa_cache.audible_text(row,row['audio_seconds'])
             return performance.lexical_observation(unit,observed)
@@ -481,11 +513,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     budget=batch_takes if max_new_takes is None else min(batch_takes,max_new_takes-generated)
                     if budget<=0:
                         progress('paused_at_run_limit',take_keys=required.keys());return finish_without_publication()
-                    result=wait_writer(lambda:jobs.render(store,jid,max_new_takes=budget,engine_session=engine_session,
-                                                           include_batch_summary=False))
-                    # Rendering has returned only after all this batch's streams
-                    # finished and their complete PCM was durably committed.
-                    batch_completed=time.monotonic()
+                    result, batch_completed = render_batch(budget, len(missing))
                     batch_metrics = result.get('metrics',{})
                     generated += batch_metrics.get('clips_rendered',0)
                     retries += batch_metrics.get('retries',0)

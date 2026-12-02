@@ -727,7 +727,7 @@ RENDER_PROGRESS_INTERVAL = 10
 
 
 def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_session=None,
-           *, record_run_metrics=None, include_batch_summary=True):
+           *, record_run_metrics=None, include_batch_summary=True, on_take_committed=None):
     if max_new_takes is not None and (type(max_new_takes) is not int or not 1<=max_new_takes<=4096):
         raise Error('render_budget','Choose one to4096 new takes per render batch.')
     if needs_preparation(store.get(jid)):
@@ -802,6 +802,8 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                         fault('before_clip_rename'); rename_new(temp,dest); fault('after_clip_rename')
                         if receipt.get('quote_timing'):
                             store.safe_remove(store.path(j)/'quote-timing'/k)
+                        if on_take_committed is not None:
+                            on_take_committed(k, receipt)
                         for uid in occurrences[k]: j['clips'][uid]=k
                         j.pop('failed_take',None); rendered+=1
                         elapsed=time.monotonic()-started
