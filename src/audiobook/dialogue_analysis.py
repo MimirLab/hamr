@@ -1861,6 +1861,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     if basis in ('narrated_pen_name','verified_pen_name'):
                         link['reveal'] = max(evidence,key=lambda part:(block_order[part['block']],part['end']))
                     approved.append(link)
+        if identity_revision>=119:
+            from .character_review import disguise_links, merge_alias
+
+            for name,alias,scope,reveal,anchors in list(disguise_links(
+                    pen_name_scenes,identity_reports,bindings,frames_by_scene,work_frames)):
+                owner, masked = bindings[name,None],bindings[alias,scope]
+                if owner in fixed or masked in fixed:
+                    continue
+                if link:=merge_alias(bindings,roles,fixed,name,alias,[reveal],basis='narrated_disguise_reveal',
+                                     redirected=redirected,scope=scope,distinct=distinct):
+                    approved.append({**link,'reveal':reveal})
+                    mentions.extend({**anchor,'entity':link['role']} for anchor in anchors)
         if contractions:
             from .character_review import merge_alias
 

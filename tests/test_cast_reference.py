@@ -27,6 +27,46 @@ def prepared(tmp_path):
     return store,job,roles
 
 
+def test_a_revealed_book_actor_keeps_the_local_name_in_published_metadata(tmp_path, monkeypatch):
+    from audiobook.backend import validate_pcm
+    from audiobook.core import RATE
+
+    source = tmp_path/'scenes.txt'
+    source.write_text('“Follow the road,” said the hooded courier.\n\n'
+                      'The hooded courier lowered her hood. It was Rowan. '
+                      '“I came alone,” said Rowan.', encoding='utf-8')
+    store = Store(tmp_path/'state')
+    job = store.get(jobs.create(store,source,'cast:nigel-thornberry',{'full_cast':{}},output=tmp_path)['job'])
+    actor, = [role for role in job['plan']['full_cast']['roles'] if role['label']=='Rowan']
+    voice = {**job['voice'],'name':'Rowan','origin':'book_actor'}
+    job.update(backend={'test':'packaging only'},audio_gate=False,
+               actor_references={actor['id']:{'status':'verified','voice':voice}})
+    full_cast.bind(store,job)
+    store.save(job)
+    audio = (np.sin(np.arange(2*RATE)*2*np.pi*220/RATE)*10000).astype('<i2').tobytes()
+
+    class Transport:
+        def __init__(self,*args):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self,*args):
+            pass
+
+        def speech(self,text,voice,**options):
+            return audio,validate_pcm(audio)[1]
+
+    monkeypatch.setattr(jobs,'Engine',Transport)
+    result = jobs.render(store,job['id'])
+    assert result['status']=='ready'
+    companion = json.loads((Path(result['output'])/'companion.json').read_bytes())
+    scenes = [row for row in companion['segments'] if row['cast']['speaker']==actor['id']]
+    assert [row['voice']['name'] for row in scenes]==['the hooded courier','Rowan']
+    assert {row['voice']['fingerprint'] for row in scenes}=={key(full_cast.voice_identity(voice))}
+
+
 def test_status_checks_binding_receipts_and_keeps_bound_takes_during_preparation(tmp_path):
     from audiobook.backend import validate_pcm
     from audiobook.core import RATE, atomic, writejson

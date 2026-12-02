@@ -235,7 +235,8 @@ class Analysis:
                                   source_bound_roles=bool(supplied) and 'source_sha256' in config)
         self.pen_name_reveals = {link['role']:(self.block_order[link['reveal']['block']],link['reveal']['end'])
                                  for link in self.discovery['identity_links']
-                                 if link.get('basis') in ('narrated_pen_name','verified_pen_name')}
+                                 if link.get('basis') in ('narrated_pen_name','verified_pen_name',
+                                                          'narrated_disguise_reveal')}
         self.ambiguous_reports = {}
         if self.discovery['identity_revision']>=19:
             for fragment in self.discovery['quotation_fragments']:

@@ -938,10 +938,10 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
     if 'full_cast' in j['plan']:
         for row,unit in zip(rows,units,strict=True):
             voice = full_cast.effective_voice(j,unit)
-            # The reference may come from a volume that discloses a later identity.
-            # Keep its original display name in the private binding only.
+            # A reference may use a name disclosed later in the story or series.
+            # Keep the printed speaker label in listener-facing metadata.
             name = (unit.get('cast', {}).get('label', 'Series actor')
-                    if voice.get('origin') == 'series_actor' else voice['name'])
+                    if voice.get('origin') in ('series_actor', 'book_actor') else voice['name'])
             row['voice'] = {'name':name,'fingerprint':key(full_cast.voice_identity(voice))}
     if shutil.disk_usage(parent).free<max(50*1024*1024,total*2//3+Path(j['snapshot']).stat().st_size):
         raise Error('disk_space','Insufficient space on output filesystem.','Free space at the selected output destination and resume.')

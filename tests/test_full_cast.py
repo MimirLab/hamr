@@ -1182,6 +1182,48 @@ def test_reporting_description_keeps_the_printed_person_and_narration(source, pr
     assert ' '.join(row['text'] for row in current['utterances']) == source
 
 
+@pytest.mark.parametrize(('reveal','extra','linked'), [
+    ('The hooded courier lowered her hood. It was Rowan.', '', True),
+    ('The hooded courier took off her mask. It was Rowan.', '', True),
+    ('“The hooded courier lowered her hood. It was Rowan,” said Dana.', '', False),
+    ('Mira thought the hooded courier lowered her hood. It was Rowan.', '', False),
+    ('The hooded courier lowered her hood. It was Rowan.', 'Rowan spoke to the hooded courier.', False),
+    ('The hooded courier lowered her hood. It was Rowan.', '“I took the other road,” said the hooded courier.', False),
+])
+def test_a_narrated_unmasking_shares_one_actor_and_keeps_the_printed_names(reveal, extra, linked):
+    lines = ['“Take the lower road,” said the hooded courier.', reveal,
+             '“I left at dawn,” said Rowan.']
+    if extra:
+        lines.append(extra)
+    document = Document('The courier','text','edition',[
+        Block(str(index), line, {}, chapter='Part One' if index==0 else 'Part Two')
+        for index,line in enumerate(lines)
+    ])
+    before = plan(document,{'full_cast':True},rule_revision='faithful-191')
+    after = plan(document,{'full_cast':True})
+    old = before['full_cast']['quotation_fragments']
+    cast = after['full_cast']
+    fragments = cast['quotation_fragments']
+    assert [row['parts'] for row in fragments] == [row['parts'] for row in old]
+    assert [row['text'] for row in after['utterances']] == [row['text'] for row in before['utterances']]
+    assert old[0]['speaker'] != old[-1 if not extra else 1]['speaker']
+    links = [row for row in cast.get('identity_links',()) if row.get('basis')=='narrated_disguise_reveal']
+    assert bool(links) is linked
+    if not linked:
+        return
+    link, = links
+    assert link['role'] == fragments[0]['speaker'] == fragments[1]['speaker']
+    assert link['reveal']['sha256'] == digest(reveal.encode())
+    assert [unit['cast']['label'] for unit in after['utterances'] if unit['cast']['speaker']==link['role']] == [
+        'the hooded courier', 'Rowan']
+    assert {reveal[row['start']:row['end']] for row in cast['mentions'] if row['block']=='1'} == {
+        'The hooded courier', 'Rowan'}
+    fixed = {'source_sha256': document.source_sha256, 'roles': {old[0]['speaker']: 'cast:garak'}}
+    fixed_plan = plan(document,{'full_cast':fixed})['full_cast']
+    assert fixed_plan['quotation_fragments'][0]['speaker'] == old[0]['speaker']
+    assert all(row.get('basis')!='narrated_disguise_reveal' for row in fixed_plan.get('identity_links',()))
+
+
 def test_reporting_description_respects_a_source_bound_cast_assignment():
     source = '“Stay back,” cried a tanned, muscular woman.'
     document = Document('A meeting','text','edition',[Block('scene',source,{})])

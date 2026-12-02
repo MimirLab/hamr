@@ -126,6 +126,12 @@ UNCERTAIN_NAME = re.compile(
     r"\b(?:if|whether|said|heard|claimed|alleged|thought|believed|suspected|supposed|"
     r"rumou?red|dreamed|wondered|pretended)\b", re.I
 )
+DISGUISE_REVEAL = re.compile(
+    r"(?:\A|(?<=[.!?\n]))[ \t]*(?P<alias>[Tt]he (?:masked|hooded|veiled) [a-z]+(?:-[a-z]+)?) "
+    r"(?:removed|lowered|lifted|pulled back|took off|threw back) (?:her|his|their) "
+    r"(?:hood|mask|veil|helmet|visor)\.[ \t]+It was "
+    rf"(?P<name>{PRINTED_PERSON})\.(?!\w)"
+)
 
 
 def question(kind, pair, evidence, passages, **details):
@@ -509,6 +515,49 @@ def exact_narrated_matches(scenes, pattern):
                     if raw==match[0]:
                         yield match,proof
             start = resume
+
+
+def disguise_links(scenes, reports, bindings, frames, work_frames):
+    """Link an earlier printed disguise to a narrator's immediate name reveal."""
+    from .dialogue_context import protected_ownership
+    from .dialogue_titles import interaction
+
+    blocks = {block.id: (block, frame) for frame, _, _, locations in scenes for block, _, _ in locations}
+    works = {frame: index for index, work in enumerate(work_frames) for frame in work}
+    scopes = defaultdict(list)
+    for alias, scope in bindings:
+        if alias.startswith(('the masked ', 'the hooded ', 'the veiled ')):
+            scopes[alias].append(scope)
+    candidates = defaultdict(dict)
+    for match, proof in exact_narrated_matches(scenes, DISGUISE_REVEAL):
+        alias, name = (normalize_name(match[field]) for field in ('alias', 'name'))
+        block, frame = blocks[proof['block']]
+        if (len(scopes[alias]) != 1 or (name, None) not in bindings or not person_name(match['name'])
+                or protected_ownership(block, proof)):
+            continue
+        scope, = scopes[alias]
+        if scope is not None and works.get(frames.get(scope)) != works[frame]:
+            continue
+        anchors = []
+        for field in ('alias', 'name'):
+            start = proof['start'] + match.start(field) - match.start()
+            end = start + len(match[field])
+            anchors.append({'block': block.id, 'start': start, 'end': end, 'sha256': digest(block.source[start:end].encode())})
+        candidates[alias].setdefault(name, (scope, proof, anchors))
+    for alias, names in candidates.items():
+        if len(names) != 1:
+            continue
+        (name, (scope, proof, anchors)), = names.items()
+        for _, text, quotes, _ in scenes:
+            by_name = defaultdict(list)
+            for quote in quotes:
+                report = reports.get(quote['fragment']['id'])
+                if report and (form := normalize_name(report['actor'])) in (alias, name):
+                    by_name[form].append(report)
+            if interaction(text, name, alias, by_name):
+                break
+        else:
+            yield name, alias, scope, proof, anchors
 
 
 def pen_name_links(scenes, reports, bindings, fixed, *, distinct=None):
