@@ -147,6 +147,29 @@ def test_report_source_span_files_dialogue_missing_from_cast_review(tmp_path, ca
         assert store.get(job['id'])==job
 
 
+def test_report_accepts_an_exact_role_id_when_two_actors_share_a_label(tmp_path, capsys):
+    from audiobook import cast_tickets
+
+    source = tmp_path/'decks.txt'
+    source.write_text('“Lower the sails,” said the captain.\n\n* * *\n\n'
+                      '“Raise the anchor,” said the captain.', encoding='utf-8')
+    store = Store(tmp_path/'state')
+    with closing(store.db):
+        queued = create(store,source,voice='cast:james-burke',policy={'full_cast':{}})
+        job = store.get(queued['job'])
+        first,second = cast_review.targets(job)
+        assert first['speaker'] != second['speaker']
+        arguments = ['--home',str(store.root),'cast','report',job['id'], second['id'],
+                     '--expect-revision','1','--reason','The second scene resumes the first captain’s account.']
+        assert main([*arguments,'--expected',first['speaker']]) == 0
+        reported = json.loads(capsys.readouterr().out)['ticket']
+        issue, = cast_tickets.inspect(store)['tickets']
+        assert issue['id'] == reported
+        assert issue['observed'] == {'id':second['speaker'],'label':'the captain'}
+        assert issue['expected'] == {'id':first['speaker'],'label':'the captain'}
+        assert store.get(job['id']) == job
+
+
 def test_exported_role_settings_restore_two_identically_named_scoped_speakers(tmp_path):
     from audiobook.full_cast import export_assignments
 

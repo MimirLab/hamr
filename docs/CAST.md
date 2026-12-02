@@ -89,7 +89,7 @@ hamr cast tickets --scan JOB --json
 hamr cast report JOB OCCURRENCE --expect-revision N --expected 'Mara' --reason 'The next sentence names Mara as the speaker.'
 ```
 
-Use `--scan` to recover tickets from a previously saved cast analysis. Use `cast report` to file a confirmed error while leaving the saved cast as it is. This includes dialogue assigned to the narrator when Hamr could not identify the speaker. Get the occurrence ID from `hamr cast review JOB --json`. Tickets stay in local state and can contain source excerpts and spoilers.
+Use `--scan` to recover tickets from a previously saved cast analysis. Use `cast report` to file a confirmed error while leaving the saved cast as it is. Get the occurrence ID from `hamr cast review JOB --json`. Use `BLOCK:START:END` with the original source offsets when the dialogue is missing from that review. If two actors share a label, pass the intended role ID to `--expected`. Tickets stay in local state and can contain source excerpts and spoilers.
 
 For a quote missing from cast review, pass its printed `BLOCK:START:END` in place of the occurrence ID. Use zero-based Unicode offsets with an exclusive end. The range must belong to a single saved reading.
 

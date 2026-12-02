@@ -449,7 +449,7 @@ def parser():
     z.add_argument('job')
     z.add_argument('occurrence',help='Exact cast review occurrence ID or printed BLOCK:START:END')
     z.add_argument('--expect-revision',type=int,required=True)
-    z.add_argument('--expected',required=True,help='Correct speaker label')
+    z.add_argument('--expected',required=True,help='Correct speaker label or exact role ID')
     z.add_argument('--reason',required=True,help='Source evidence that establishes the correction')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     sub('completion','Print shell completion').add_argument('shell',choices=('bash','zsh','fish'))

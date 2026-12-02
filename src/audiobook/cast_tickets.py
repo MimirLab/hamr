@@ -157,11 +157,16 @@ def report(store, job_id, revision, occurrence, expected, reason):
             or not isinstance(reason, str) or not reason.strip()):
         raise Error('cast_ticket', 'Choose an occurrence with a saved reading, the expected speaker, and a reason.')
     expected = expected.strip()
-    if expected.casefold() == role_labels[prior].casefold():
+    if expected in role_labels:
+        expected_id, expected_label = expected, role_labels[expected]
+    else:
+        expected_label = expected
+        matches = [role for role, label in role_labels.items() if label.casefold() == expected.casefold()]
+        expected_id = matches[0] if len(matches) == 1 else None
+    if prior == expected_id or (expected_id is None and expected_label.casefold() == role_labels[prior].casefold()):
         raise Error('cast_ticket', 'The expected speaker matches the saved speaker label.')
-    matches = [role for role, label in role_labels.items() if label.casefold() == expected.casefold()]
     issue = ticket(job, row['parts'], {'id': prior, 'label': role_labels[prior]},
-                   {'id': matches[0] if len(matches) == 1 else None, 'label': expected},
+                   {'id': expected_id, 'label': expected_label},
                    reason.strip(), origin='operator_report')
     with store.db:
         save(store.db, [issue])
