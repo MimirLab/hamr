@@ -2118,6 +2118,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     role['scope_scenes'] = sorted({arrival,*role['scope_scenes']})
                     approved.append({**link,'scenes':sorted({arrival,earlier,later})})
                     recognized.append((arrival,later,link['role'],visit,evidence))
+        if identity_revision>=127:
+            from .dialogue_callbacks import serialized_chapter_roles
+
+            for label,earlier,later,evidence in serialized_chapter_roles(document,scenes,identity_reports,block_scenes):
+                if ((label,earlier) in bindings and (label,later) in bindings
+                        and (link:=merge_alias(bindings,roles,fixed,label,label,evidence,
+                                basis='numbered_chapter_continuation',redirected=redirected,scope=later,
+                                preferred_scope=earlier,distinct=distinct,join_scopes=True))):
+                    approved.append({**link,'scenes':[earlier,later]})
         visits = []
         if identity_revision>=18:
             from .dialogue_visits import exchanges, reconcile

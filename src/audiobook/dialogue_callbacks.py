@@ -1,4 +1,4 @@
-"""Follow a quoted agreement when the same named caller is reminded of it."""
+"""Recover character continuity from source-supported callbacks and chapter joins."""
 
 from collections import defaultdict
 from dataclasses import dataclass
@@ -27,6 +27,14 @@ RECALL_RESULT = re.compile(r"\band you(?:'ve| have) (?:got|received) it[.!]$",re
 REQUESTER_SURPRISE = re.compile(r"i (?:didn't|did not) know (?:it|that)[,.!]",re.I)
 RECIPIENT_SURPRISE = re.compile(r"(?:oh,\s+)?(?:have|did) (?:we|i)\?",re.I)
 FORGOTTEN = re.compile(r"(?:so[, ]+)?you(?:'ve| have) forgotten\?",re.I)
+CHAPTER_PART = re.compile(rf'(?P<number>[1-9][0-9]*)\.[ \t]+'
+                          rf'(?P<title>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{1,2}})'
+                          r'[ \t]+\((?P<part>[IVXLCDM]+)\)')
+CHAPTER_RESTART = re.compile(
+    r'\b(?:(?:the next|the following) (?:day|morning|night)|'
+    r'(?:hours?|days?|weeks?|months?|years?) later|'
+    r'(?:succeeded|replaced) (?:him|her|them)|(?:his|her|their) successor)\b',re.I)
+CHAPTER_MARGIN = 8
 
 
 @dataclass(frozen=True)
@@ -108,6 +116,76 @@ def source_parts(text, locations, *ranges):
     return [{'block':block.id,'start':max(start,a)-start,'end':min(end,b)-start,
              'sha256':digest(text[max(start,a):min(end,b)].encode())}
             for a,b in ranges for block,start,end in locations if start<b and a<end]
+
+
+def serialized_chapter_roles(document, scenes, reports, block_scenes):
+    """Read a named role across two consecutively numbered parts of the same encounter."""
+    from .character_review import descriptor_multiplicity
+    from .dialogue_analysis import visible_source
+    from .dialogue_visits import narrative
+    from .spoken_forms import roman
+
+    order = {block.id:index for index,block in enumerate(document.blocks)}
+    headings = []
+    chapter = None
+    for block in document.blocks:
+        section = block.locator.get('chapter_id') or block.chapter
+        if section == chapter:
+            continue
+        chapter = section
+        heading = CHAPTER_PART.fullmatch(visible_source(block).strip())
+        if block.source.strip() != block.chapter.strip():
+            heading = None
+        headings.append((block,heading))
+
+    by_scope = {quotes[0]['fragment']['scene']:(text,quotes,locations) for _,text,quotes,locations in scenes}
+    by_name = defaultdict(list)
+    for row in reports.values():
+        if (row['basis'] == 'explicit_reporting_clause' and not row.get('voice_source')
+                and not row.get('standalone_report')):
+            by_name[row['actor'].casefold(),row['scene']].append(row)
+
+    for (earlier,first),(later,second) in zip(headings,headings[1:]):
+        if not (first and second and first['title'] == second['title']
+                and int(second['number']) == int(first['number'])+1
+                and (part := roman(first['part'])) is not None and roman(second['part']) == part+1):
+            continue
+        boundary = order[later.id]
+        left_scope = block_scenes[document.blocks[boundary-1].id]
+        right_scope = block_scenes[later.id]
+        label = 'the '+first['title'].casefold()
+        left = by_name.get((label,left_scope), ())
+        right = by_name.get((label,right_scope), ())
+        if (left_scope != right_scope-1 or not left or not right
+                or not any(order[row['block']] >= boundary-CHAPTER_MARGIN for row in left)
+                or left_scope not in by_scope or right_scope not in by_scope):
+            continue
+        witnesses = []
+        identity = re.compile(r'\b'+re.escape(label)+r"(?![\w'’\-])",re.I)
+        competing = descriptor_multiplicity((label,))
+        later_tags = {(row['block'],row['mention_start'],row['mention_end']) for row in right}
+        for scope in (left_scope,right_scope):
+            text,quotes,locations = by_scope[scope]
+            for block,start,end in locations:
+                if not boundary-CHAPTER_MARGIN <= order[block.id] <= boundary+CHAPTER_MARGIN:
+                    continue
+                prose = narrative(text,quotes,start,end)
+                if competing.search(prose) or CHAPTER_RESTART.search(prose):
+                    break
+                match = next((hit for hit in identity.finditer(prose)
+                              if (block.id,*hit.span()) not in later_tags),None)
+                if match:
+                    witnesses.append((scope,source_parts(text,locations,(start+match.start(),start+match.end()))[0]))
+            else:
+                continue
+            break
+        else:
+            before = [part for scope,part in witnesses if scope == left_scope]
+            after = [part for scope,part in witnesses if scope == right_scope]
+            if before and after:
+                headers = [{'block':block.id,'start':0,'end':len(block.source),
+                            'sha256':digest(block.source.encode())} for block in (earlier,later)]
+                yield label,left_scope,right_scope,[headers[0],before[-1],headers[1],after[0]]
 
 
 def exchanges(scenes, reports, bindings, roles, order):

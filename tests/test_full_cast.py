@@ -1337,6 +1337,37 @@ def test_short_explicit_tags_recover_mixed_turns_without_merging_unnamed_speaker
     assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
 
 
+@pytest.mark.parametrize(('next_heading','opening','joined'), [
+    ('11. Silver Fox (III)','Mira kept pace with the Silver Fox.',True),
+    ('11. Silver Fox (IV)','Mira kept pace with the Silver Fox.',False),
+    ('11. Silver Fox (III)','Years later, Mira met the Silver Fox.',False),
+    ('11. Silver Fox (III)','Mira met a new Silver Fox at the harbor.',False),
+    ('11. Silver Fox (III)','Mira ran to the harbor.',False),
+])
+def test_consecutive_chapter_parts_keep_the_same_named_actor(next_heading, opening, joined):
+    first_heading = '10. Silver Fox (II)'
+    chapters = [(first_heading,['“We have no time,” said the Silver Fox.',
+                                'The Silver Fox started running.']),
+                (next_heading,[opening,'“Follow me,” said the Silver Fox.'])]
+    blocks = [Block(f'{i}-{j}',printed,{},chapter=title)
+              for i,(title,body) in enumerate(chapters) for j,printed in enumerate([title,*body])]
+    document = Document('The harbor','text','edition',blocks)
+    prior = plan(document,{'full_cast':True},rule_revision='faithful-199')['full_cast']
+    current = plan(document,{'full_cast':True})['full_cast']
+    old, separated = prior['quotation_fragments']
+    earlier, later = current['quotation_fragments']
+    assert old['speaker'] != separated['speaker']
+    assert earlier['speaker'] == old['speaker']
+    assert (earlier['speaker'] == later['speaker']) is joined
+    links = [row for row in current.get('identity_links',()) if row.get('basis')=='numbered_chapter_continuation']
+    if joined:
+        link, = links
+        assert {part['block'] for part in link['evidence']} == {'0-0','0-2','1-0','1-1'}
+    else:
+        assert not links
+        assert later['speaker'] == separated['speaker']
+
+
 @pytest.mark.parametrize(('paragraphs','expected'), [
     (['"You are safe," he assured her. "My name is Rowan."'], True),
     (['"I will help," she reassured him. "My name is Rowan."'], True),
