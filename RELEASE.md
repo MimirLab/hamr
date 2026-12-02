@@ -10,6 +10,7 @@
 - Full Cast can assign a short name reply when another speaker immediately confirms the same name. It can also use a named reaction in the next paragraph to identify an answer to the preceding question.
 - Long renders checkpoint their committed takes and reuse verified take receipts. Fluid speech checks reuse verified hashes for unchanged model files.
 - A cast register retry can use two matching readings that differ from the printed line only by spacing inside one name.
+- Automatic Full Cast leaves accent open when the source and casting brief give no pronunciation direction.
 
 ## hamr 0.4.9.dev162
 

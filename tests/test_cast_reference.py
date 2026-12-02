@@ -27,6 +27,26 @@ def prepared(tmp_path):
     return store,job,roles
 
 
+
+@pytest.mark.parametrize('authority', ['editorial', 'edition_direction', 'explicit_voice'])
+def test_saved_reference_plans_only_send_supported_pronunciation(authority):
+    from audiobook.cast_actor import EDITORIAL_ACCENT
+    from audiobook.cast_reference import proposed, reference_fields, reference_recipes
+
+    plain = 'Use a warm speaking voice.'
+    after = ' Give short replies a quick lift.'
+    old = plain + ' ' + EDITORIAL_ACCENT + after
+    original = {'status':'proposed','profile':{'accent_authority':authority},
+                'input_sha256':'actor-dossier','reference_direction':old}
+    job = {'plan':{'full_cast':{'dossiers':{'role':{'actor_proposal':original}}}}}
+    candidate = proposed(job,'role')
+    expected = plain + after if authority=='editorial' else old
+    assert reference_fields(candidate,42)['instruction']==expected
+    old_recipe = reference_recipes({}, {'role':original})[-1]
+    new_recipe = reference_recipes({}, {'role':candidate})[-1]
+    assert (old_recipe!=new_recipe)==(authority=='editorial')
+    assert original['reference_direction']==old
+
 def test_status_checks_binding_receipts_and_keeps_bound_takes_during_preparation(tmp_path):
     from audiobook.backend import validate_pcm
     from audiobook.core import RATE, atomic, writejson
