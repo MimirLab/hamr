@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 18
+ROLE_EVIDENCE_REVISION = 19
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -613,7 +613,7 @@ def named_windows(analysis, role, group, descriptions):
 
 
 def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
-    from .cast_claims import claim_scope_needed, motive_ownership_needed
+    from .cast_claims import claim_scope_needed, motive_ownership_needed, narrated_subject_needed
     from .dialogue_identity import in_scene, scene_scope
 
     questions = PORTRAYAL_QUESTIONS if role_evidence_revision>=13 else QUESTIONS
@@ -763,6 +763,10 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
                     previous.pop('formation_prior_packet',None)
                     boundary['check_portrayal_owner'] = True
+                if role_evidence_revision>=19 and any(narrated_subject_needed(row,role) for row in evidence):
+                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    previous.pop('formation_prior_packet',None)
+                    boundary['check_narrated_subject'] = True
                 yield {'id':key([*packet_binding,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
                        'labels':labels,**boundary,**previous,

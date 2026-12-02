@@ -1,6 +1,7 @@
 """Cast analysis decisions must stay attached to the occurrences they reviewed."""
 from dataclasses import replace
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -2242,3 +2243,44 @@ def test_an_example_does_not_inherit_the_named_characters_motive():
         ledger = {'revision':REVISION,'packets':{'sailing':{'windows':{'scope':staged}}}}
         incoming = {**packet,'role':claim['role']}
         assert bool(accepted([incoming],ledger)[claim['role']]['claims']) is expected
+
+
+@pytest.mark.parametrize(('role','statement','scope','source_lines','expected'),[
+    ('leda','Leda was a lonely, frightened orphan.','identity',(0,1,2,3),False),
+    ('mara','Mara was a lonely, frightened orphan.','identity',(0,1,2,3),True),
+    ('leda','Leda was an expert navigator.','identity',(0,1,2,3),True),
+    ('leda','Leda was a lonely, frightened orphan.','identity',(0,1,2,3,4),True),
+    ('leda','Mara shouted once.','event',(0,),False),
+    ('leda','Mara offered help.','event',(5,),True),
+])
+def test_exact_narrated_predicate_stays_with_its_subject(role,statement,scope,source_lines,expected):
+    from audiobook.cast_claims import REVISION, accepted, review
+    from audiobook.core import key
+
+    text = ('Mara shouted once. This was before she joined the crew, back when she was a lonely, '
+            'frightened orphan. Then Leda heard her crying. Leda was an expert navigator. '
+            'Leda was herself a lonely, frightened orphan. Mara offered Leda help.')
+    labels = {'mara':'Mara','leda':'Leda'}
+    row = {'id':'opening','source':{'text':text},'speech':[],'chapter':'Open water','scene':1,
+           'mentions':[{'role':actor,'start':match.start(),'end':match.end()}
+                       for actor,name in labels.items() for match in re.finditer(name,text)]}
+    packet = {'id':'portrait','role':role,'labels':labels,'evidence':[row],'check_narrated_subject':True}
+    fields = {'facet':'narrative_change','scope':scope,'basis':'narrator_assertion','stance':'asserted',
+              'role':role,'related_role':None,'statement':statement,'support':[row['id']]}
+    claim = {**fields,'id':key(fields)[:24]}
+    identifier = claim['id']
+
+    class Reviewer:
+        def decide(self,messages,schema,limit):
+            assert 'a bystander or comparison' in messages[0]['content']
+            state = json.loads(messages[1]['content'])
+            lines = list(next(iter(state['evidence'].values()))['lines'])
+            return {'c1':{'verdict':'supported','scope':scope,'witnesses':[lines[i] for i in source_lines]}},{}
+
+    verdicts,scopes,proof,_ = review(Reviewer,packet,[row],[claim])
+    assert (verdicts[identifier]=='supported') is expected
+    # Even a saved model verdict from before the rule must agree with the exact source witness.
+    window = {'claims':[claim],'evidence':[row['id']],'verdicts':{identifier:'supported'},
+              'validity':scopes,'witnesses':proof}
+    ledger = {'revision':REVISION,'packets':{packet['id']:{'windows':{'one':window}}}}
+    assert bool(accepted([packet],ledger)[role]['claims']) is expected

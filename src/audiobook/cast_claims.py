@@ -42,6 +42,13 @@ COMPARISON_CLAIM = re.compile(
     r'(?:looks?|looked|sounds?|sounded)\s+like|similar to)\b',re.I)
 CONTINUING_SUBJECT = re.compile(r'^\W*(?:she|he|they|the (?:woman|man|lady|boy|girl))\b',re.I)
 PRONOUN_SUBJECT = re.compile(r'^\W*(?:then\s+)?(?P<pronoun>he|she|they|his|her|their)\b',re.I)
+COPULA = re.compile(r'\s+(?:had been|was|were|is|are)\s+',re.I)
+TRAIT_CONTINUATION = re.compile(
+    r'(?:^\W*|\b(?:before|when|while)\s+)(?P<pronoun>he|she)'+COPULA.pattern,re.I)
+NAME_LEAD = re.compile(r'^\W*(?:(?:and|but|then)\s+)?',re.I)
+PREDICATE_FUNCTION_WORDS = frozenset((
+    'and','are','been','before','from','had','has','her','him','his','into','just','only',
+    'than','that','the','their','them','then','they','this','was','were','what','when','who','with'))
 SPOKEN_INTENTION = re.compile(
     r"^\W*(?:i|we|you|he|she|they)\s+(?:will|shall|intend(?:s)?\s+to|plan(?:s)?\s+to|"
     r"(?:am|is|are)\s+going\s+to)\b|^\W*(?:i|we|you|he|she|they)['’]ll\b",re.I)
@@ -123,6 +130,11 @@ SUBJECT_WITNESS_GUIDANCE = (
     'choices in the same paragraph. A name in a subordinate clause or a comparison '
     'does not by itself identify who performs the action. Keep the exact stance and scope. '
     'If the paragraph leaves the subject unsettled, choose ambiguous.'
+)
+NARRATED_SUBJECT_GUIDANCE = (
+    ' A name in the same paragraph does not establish who an earlier predicate describes. '
+    'Include the clause stating the trait or action and any earlier line needed to identify its '
+    'subject or recipient. A later mention as a bystander or comparison cannot supply that anchor.'
 )
 VIEWPOINT_PRONOUN = re.compile(r'\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b',re.I)
 VIEWPOINT_ASSERTION = re.compile(
@@ -568,6 +580,108 @@ def proof_scope(claim, proof, evidence, labels):
     return True,[*proof,*(part for part in anchors if part not in proof)]
 
 
+def narrated_subject_needed(row, role):
+    source = row['source']['text']
+    for sentence in sentence_spans(source):
+        start,end = sentence['start'],sentence['end']
+        if any(mark['start']<end and start<mark['end'] for mark in row['speech']):
+            continue
+        names = [mark for mark in row['mentions'] if start<=mark['start']<mark['end']<=end]
+        if (all(mark['role']!=role for mark in names)
+                and any(NAME_LEAD.fullmatch(source[start:mark['start']]) for mark in names)):
+            return True
+    return False
+
+
+def printed_subject(text, names):
+    start = NAME_LEAD.match(text).end()
+    for name in sorted(names,key=len,reverse=True):
+        if re.match(re.escape(name)+r'(?!\w|[\'’]s\b)',text[start:],re.I):
+            return names[name],start+len(name)
+    return None,0
+
+
+def explicit_subject_participation(row, start, end, role):
+    if any(mark['role']==role and start<=mark['start']<mark['end']<=end for mark in row['mentions']):
+        return True
+    if any(mark['speaker']==role and mark['basis'] in DIRECT
+           and mark['start']<end and start<mark['end'] for mark in row['speech']):
+        return True
+    if (link:=row.get('narrated_introduction')) and link['role']==role and start<link['end'] and link['start']<end:
+        return True
+    return (row.get('viewpoint',{}).get('speaker')==role and bool(FIRST_PERSON.search(
+        witness_narration(row,start,end,[*row['speech'],*row.get('reporting',())]))))
+
+
+def predicate_triples(text):
+    words = [word for word in re.findall(r'[^\W\d_]{3,}',text.casefold())
+             if word not in PREDICATE_FUNCTION_WORDS]
+    return set(zip(words,words[1:],words[2:]))
+
+
+def earlier_prose_subject(row, start, names, pronoun, labels):
+    # Only carry a subject from an unbroken, single-person prose lead.
+    from .dialogue_context import compatible
+
+    prior = row['source']['text'][:start]
+    opening = next(sentence_spans(prior),None)
+    if not opening or '\n\n' in prior or crosses_unverified_evidence(row,0,start) or any(
+        mark['start']<start for mark in row['speech']
+    ):
+        return None
+    role,_ = printed_subject(opening['text'],names)
+    if (role in labels and compatible({'label':labels[role]},pronoun)
+            and {mark['role'] for mark in row['mentions'] if mark['start']<start}=={role}):
+        return role
+    return None
+
+
+def narrated_subject_supported(claim, proof, evidence, labels):
+    """Keep an exact narrated predicate with the person it describes."""
+    if claim['basis'] not in ('narrator_assertion','observed_behavior'):
+        return True
+    role = claim['role']
+    names = {name.casefold():actor for actor,name in labels.items()}
+    for identifier in {part['evidence'] for part in proof}:
+        row = evidence[identifier]
+        for mark in row['mentions']:
+            name = row['source']['text'][mark['start']:mark['end']].casefold()
+            names[name] = mark['role'] if names.get(name,mark['role'])==mark['role'] else None
+    statement = NARRATOR_FRAME.sub('',claim['statement'])
+    subject,offset = printed_subject(statement,names)
+    if subject is None:
+        return True
+    spans = [(evidence[part['evidence']],part['start'],part['end']) for part in proof]
+    lines = [witness_narration(row,start,end,[*row['speech'],*row.get('reporting',())])
+             for row,start,end in spans]
+    if subject!=role:
+        if not any(printed_subject(line,names)[0]==subject for line in lines):
+            return True
+        if any(actor==role and re.search(r'(?<!\w)'+re.escape(name)+r'(?!\w)',statement,re.I)
+               for name,actor in names.items()):
+            return True
+        return (any(explicit_subject_participation(row,start,end,role) for row,start,end in spans)
+                or any(supported_reflection(row,role,proof,evidence) for row,_,_ in spans))
+    if (claim['scope'] not in ('identity','recurring_habit','narrative_phase')
+            or not (linking:=COPULA.match(statement,offset))):
+        return True
+    predicate = predicate_triples(statement[linking.end():])
+    if not predicate:
+        return True
+    found_foreign = False
+    for (row,start,end),line in zip(spans,lines):
+        if not predicate & predicate_triples(line):
+            continue
+        continuation = TRAIT_CONTINUATION.search(line)
+        if (not continuation or line!=row['source']['text'][start:end]
+                or not predicate & predicate_triples(line[continuation.end():])
+                or earlier_prose_subject(row,start+continuation.start('pronoun'),names,
+                                         continuation['pronoun'].lower(),labels) in (None,role)):
+            return True
+        found_foreign = True
+    return not found_foreign
+
+
 def viewpoint_scope(claim, proof, evidence, labels):
     """Require an identified participant in another character's first-person account."""
     role = claim['role']
@@ -711,6 +825,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             instruction += FORMATION_GUIDANCE
         if any(row.get('narrated_actions') for row in evidence):
             instruction += ACTION_GUIDANCE
+        if packet.get('check_narrated_subject'):
+            instruction += NARRATED_SUBJECT_GUIDANCE
         if subject_repair:
             instruction += SUBJECT_WITNESS_GUIDANCE
         messages = [{'role':'system','content':instruction},{'role':'user','content':json.dumps(
@@ -756,6 +872,9 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                 grounded,witnesses[row['id']] = viewpoint_scope(row,witnesses[row['id']],by_id,labels)
                 if not grounded:
                     verdict = 'ambiguous'
+            if (verdict=='supported' and packet.get('check_narrated_subject')
+                    and not narrated_subject_supported({**row,'scope':scope},witnesses[row['id']],by_id,labels)):
+                verdict = 'ambiguous'
             verdicts[row['id']] = verdict
         if unanchored:
             retried = [row for row in eligible.values() if row['id'] in unanchored]
@@ -836,7 +955,7 @@ def complete(acquire, packet, ledger, checkpoint, *, extract_only=False, review_
     if packet['id'] not in packets:
         prior = packets.get(packet.get('extraction_packet'),{})
         extracted = {identifier:{field:value for field,value in row.items()
-                                 if field in ('evidence','claims','extraction','split')}
+                                 if field in ('evidence','claims','extraction','split','formation_only')}
                      for identifier,row in prior.get('windows',{}).items() if 'claims' in row or 'split' in row}
         if earlier := packets.get(packet.get('formation_prior_packet')):
             extracted = deepcopy(earlier['windows'])
@@ -1058,6 +1177,9 @@ def accepted(packets, ledger):
                     grounded,proof = viewpoint_scope(claim,proof,evidence,packet['labels'])
                     if not grounded:
                         verdict = 'ambiguous'
+                if (verdict=='supported' and packet.get('check_narrated_subject')
+                        and not narrated_subject_supported({**claim,'scope':scope},proof,evidence,packet['labels'])):
+                    verdict = 'ambiguous'
                 if verdict in ('supported','ambiguous','contradicted'):
                     dossier['evidence'].update((item,evidence[item]) for item in claim['support'])
                 if verdict=='supported':
