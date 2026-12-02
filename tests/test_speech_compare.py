@@ -62,6 +62,16 @@ def test_saint_place_and_attested_compound_keep_surrounding_words():
     assert compare('The Saint spoke.','The St. spoke.')=='The St. spoke.'
 
 
+def test_dictionary_name_spelling_keeps_distinct_cast_names():
+    from audiobook.speech_compare import notation_observation as compare
+
+    expected = 'Cale lowered his sword.'
+    observed = 'Kale lowered his sword.'
+    assert c(compare(expected,observed,name_roles={'Cale':{'cale-id'}}))==c(expected)
+    assert c(compare(expected,observed,name_roles={'Cale':{'cale-id'},'Kale':{'kale-id'}}))!=c(expected)
+    assert c(compare(expected,'Gail lowered his sword.'))!=c(expected)
+
+
 def test_book_identifier_formatting_preserves_each_digit_and_distinct_counts():
     assert c('ISBN: 9781122334455')==c('ISBN 978-1122-334455')
     assert quantities(c('ISBN: 9781122334455'))!=quantities(c('ISBN 978-1122-3344550'))

@@ -37,6 +37,8 @@ def name_spelling_groups():
     groups.append(('sime','syme'))
     # These have the same single CMUdict reading. Philips has two readings.
     groups.append(('phillipps','phillips','philipps'))
+    # CMUdict 74790861 records K EY1 L for both words.
+    groups.append(('cale','kale'))
     return {name:group for group in groups for name in group}
 
 
