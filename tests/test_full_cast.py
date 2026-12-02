@@ -4977,3 +4977,25 @@ def test_named_reaction_can_own_an_answer_to_the_immediately_preceding_question(
     assert names.get(answer['speaker'])==expected
     if expected:
         assert answer['basis']=='verified_cast_report'
+
+
+def test_mixed_quote_bridges_leave_unquoted_paragraphs_with_the_narrator():
+    lines = [
+        '"Wait,” Mara gasped, "stay near the door!" She reached for the latch.',
+        'The visitors moved back.',
+        '“When I took the—" He got too carried away; the room went quiet. “I meant the small one,” said Kellan.',
+        'Mara watched a shadow move.',
+        '"Is anyone there?" asked Iona.',
+    ]
+    document = Document('A locked door','text','mixed-quote-bridges',[
+        Block(str(index),text,{}) for index,text in enumerate(lines)
+    ])
+    current = plan(document,{'full_cast':True})
+    assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
+    reading = [(unit['text'],unit['cast']['label']) for unit in current['utterances']]
+    for prose in ('She reached for the latch.', lines[1],
+                  'He got too carried away; the room went quiet.', lines[3]):
+        assert any(prose in text and label=='Narrator' for text,label in reading)
+        assert all(prose not in text for text,label in reading if label!='Narrator')
+    assert any('Is anyone there?' in text and label=='Iona' for text,label in reading)
+    assert all(len(row['parts'])==1 for row in current['full_cast']['quotation_fragments'])
