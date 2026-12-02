@@ -1355,6 +1355,37 @@ def test_same_paragraph_action_and_speech_continue_an_explicitly_tagged_actor(br
         assert reply.get('attribution_witness')==earlier[1].get('attribution_witness')
 
 
+@pytest.mark.parametrize(('reply','recover'), [
+    ('“Oh, did I?” Reese tried to play it off casually—was it too late?',True),
+    ('“Oh, did I?” Mira tried to play it off casually—was it too late?',False),
+    ('“Oh, did you?” Reese tried to play it off casually—was it too late?',False),
+    ('“Oh, did I?” Reese looked at the floor.',False),
+])
+def test_a_named_attempt_to_play_off_a_self_question_can_own_the_reply(reply,recover):
+    paragraphs = [
+        '“I left it by the window,” Reese said.',
+        '“Yes,” said the guard slowly, “you told me twice.”',
+        reply,
+    ]
+    document = Document('The window','text','played-off-reply',[
+        Block(str(index),paragraph,{}) for index,paragraph in enumerate(paragraphs)
+    ])
+    previous = plan(document,{'full_cast':True},rule_revision='faithful-196')
+    result = plan(document,{'full_cast':True})
+    original = previous['full_cast']['quotation_fragments']
+    first,*_,last = actual = result['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in original]==[row['parts'] for row in actual]
+    assert ' '.join(row['text'] for row in result['utterances'])==' '.join(paragraphs)
+    if recover:
+        assert original[-1]['speaker'] is None
+        assert last['speaker']==first['speaker'] and last['basis']=='cast_exchange'
+        assert {part['block'] for part in last['attribution_witness']['parts']}=={'0','1','2'}
+        assert next(row for row in result['utterances'] if 'tried to play it off' in row['text'])['cast']['speaker']=='narrator'
+    else:
+        assert last['speaker']==original[-1]['speaker']
+        assert last.get('attribution_witness')==original[-1].get('attribution_witness')
+
+
 def test_reporting_description_respects_a_source_bound_cast_assignment():
     source = '“Stay back,” cried a tanned, muscular woman.'
     document = Document('A meeting','text','edition',[Block('scene',source,{})])

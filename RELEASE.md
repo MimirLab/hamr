@@ -7,6 +7,8 @@
 - A self-introduction immediately after a reassurance can identify both lines in the same paragraph. The reporting clause stays with the narrator.
 - Full Cast can keep a host's greeting and explanation of an acronym with the host who later introduces themself. Explicitly tagged replies in the exchange keep their own speakers.
 - Full Cast can carry an explicitly tagged speaker through their own action and the attached speech cue within the same paragraph. The narrator reads the action.
+- Full Cast can use the named reaction immediately after a short self-question to recover a reply in an exchange with two already tagged speakers.
+- Confirmed speaker tickets also cover dialogue left with the narrator. Reporting and then correcting the same quoted occurrence reuses one ticket.
 - Long renders commit takes as soon as they are ready and group progress writes to the job database. Resume recovers committed recordings by their exact take receipts.
 - Long-book checkpoints use smaller SQLite records and reuse take keys when reporting progress within a batch.
 - Rendering reuses the verification result for unchanged PCM and receipt files within the same process. Publication rechecks the recorded bytes.

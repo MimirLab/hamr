@@ -49,6 +49,8 @@ A host can introduce a term before giving their name. When a visitor repeats the
 
 An explicitly tagged speaker can keep the next quote when the same paragraph gives that speaker an action and an attached speech cue. The narrator reads the action. A paragraph break or a change of subject ends the connection.
 
+In a nearby exchange between already tagged speakers, narration that immediately names who tries to play off a short self-question can identify the reply's speaker. The reaction stays with the narrator.
+
 An explicit unmasking can connect an earlier description to the character's name. If the narrator says that the hooded courier removed her hood and immediately names her, the two labels can use one actor. Before the reveal, listener-facing passage labels still follow the earlier description.
 
 When the preceding narration clearly describes that same person, Hamr can carry the description into the character dossier. An age estimate stays an estimate, and an age at death stays tied to that point in the story. The dossier gives you the source wording and the name reveal that supports the link.
@@ -87,7 +89,7 @@ hamr cast tickets --scan JOB --json
 hamr cast report JOB OCCURRENCE --expect-revision N --expected 'Mara' --reason 'The next sentence names Mara as the speaker.'
 ```
 
-Use `--scan` to recover tickets from a previously saved cast analysis. Use `cast report` to file a confirmed error while leaving the saved cast as it is. Get the occurrence ID from `hamr cast review JOB --json`. Tickets stay in local state and can contain source excerpts and spoilers.
+Use `--scan` to recover tickets from a previously saved cast analysis. Use `cast report` to file a confirmed error while leaving the saved cast as it is. This includes dialogue assigned to the narrator when Hamr could not identify the speaker. Get the occurrence ID from `hamr cast review JOB --json`. Tickets stay in local state and can contain source excerpts and spoilers.
 
 When the same character has two entries, choose **Merge role** on the entry you want to absorb and select the role whose voice you want to keep. Preview the change before applying it. The printed dialogue and reporting words stay with their source passages. The combined dossier can use the speech from both entries. Hamr asks you to correct the source assignment first if the two roles share a line as distinct speakers.
 

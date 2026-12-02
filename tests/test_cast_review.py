@@ -99,6 +99,28 @@ def test_speaker_ticket_can_be_reported_without_editing_the_book(saved_cast, cap
     assert store.get(job['id'])==job
 
 
+def test_report_and_edit_reuse_the_ticket_for_dialogue_read_by_the_narrator(saved_cast, capsys):
+    from audiobook import cast_tickets
+
+    store,job = saved_cast
+    occurrence = next(row for row in cast_review.targets(job) if 'anyone' in row['parts'][0]['text'])
+    assert occurrence['speaker'] is None and occurrence['utterances']
+    ben = next(role['id'] for role in job['plan']['full_cast']['roles'] if role['label']=='Ben')
+    reason = 'The author confirmed this line belongs to Ben.'
+    command = ['--home',str(store.root),'cast','report',job['id'],occurrence['id'],
+               '--expect-revision','1','--expected','Ben','--reason',reason]
+    assert main(command)==0
+    reported = json.loads(capsys.readouterr().out)['ticket']
+    assert store.get(job['id'])==job
+    issue, = cast_tickets.inspect(store)['tickets']
+    assert issue['observed']=={'id':'narrator','label':'Narrator'}
+    assert issue['expected']=={'id':ben,'label':'Ben'}
+    operation = {'action':'reassign','role':ben,'occurrence':occurrence['id'],'reason':reason}
+    draft = cast_review.preview(store,job['id'],1,operation)
+    applied = cast_review.apply(store,job['id'],1,operation,draft['preview_sha256'])
+    assert applied['cast_tickets']==[reported] and cast_tickets.inspect(store)['tickets']==[issue]
+
+
 def test_exported_role_settings_restore_two_identically_named_scoped_speakers(tmp_path):
     from audiobook.full_cast import export_assignments
 

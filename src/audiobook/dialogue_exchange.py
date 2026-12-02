@@ -1,5 +1,5 @@
 """Recover short exchanges from independent narrative and reporting witnesses."""
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from itertools import pairwise
 import re
@@ -86,6 +86,10 @@ OWNED_ACTION_REPORT = re.compile(
     r'(?:lowered|raised|lifted|put down|picked up) (?P<possessive>his|her) '
     r'(?:lantern|torch|lamp|hand|head|cup) and '
     r'(?P<verb>said|added|continued|whispered|murmured)(?: [a-z]+ly)?[,:])[ \t]*')
+SHORT_SELF_QUESTION = re.compile(r'(?:(?:oh|well|wait),? )?(?:did|do|had|have|was|am) I\?',re.I)
+PLAYS_OFF_REPLY = re.compile(
+    rf'[ \t]+(?P<report>(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
+    r'(?P<verb>tried|attempted) to play it off(?: [a-z]+ly)?)(?=[.!?—–])')
 
 
 def exchange_witnesses(text, locations, offsets, block_order, start, end):
@@ -189,6 +193,45 @@ def owned_action_replies(text, quotes, locations, reports, roles, block_order):
         if evidence and tag and subject:
             yield reply,owner,{'actor':report['actor'],'verb':report['verb'],'block':block.id,
                                 'mention_start':subject['start'],'mention_end':subject['end'],
+                                'reporting_parts':[tag]},evidence
+
+
+def played_off_replies(text, quotes, locations, reports, roles, block_order):
+    """Connect a short question about the speaker's own words to the named response."""
+    offsets = [start for _,start,_ in locations]
+    starts = [row['start'] for row in quotes]
+    for index in range(2,len(quotes)):
+        left,right = quotes[index-1:index+1]
+        earlier,reply = left['fragment'],right['fragment']
+        if (reply['speaker'] is not None or reply['id'] in reports or not short_source_quote(right)
+                or not SHORT_SELF_QUESTION.fullmatch(spoken(text,right))
+                or not own_report(left,reports) or not earlier['speaker']):
+            continue
+        position = bisect_right(offsets,right['start'])-1
+        block,start,end = locations[position]
+        if position<2 or text[start:right['start']].strip():
+            continue
+        previous = locations[position-1][0]
+        before,begin,finish = locations[position-2]
+        if earlier['parts'][-1]['block']!=previous.id or not (
+                report:=PLAYS_OFF_REPLY.match(text,right['end'],end)):
+            continue
+        names = named_roles(roles,reply['scene'])
+        matches = addressed_owners(report['actor'],names)
+        if len(matches)!=1 or earlier['speaker'] in matches:
+            continue
+        owner, = matches
+        preceding = quotes[bisect_left(starts,begin):bisect_left(starts,finish)]
+        anchor = next((row for row in reversed(preceding) if row['fragment']['speaker']==owner
+                       and row['fragment']['parts'][-1]['block']==before.id and own_report(row,reports)),None)
+        if anchor is None:
+            continue
+        evidence = exchange_witnesses(text,locations,offsets,block_order,anchor['start'],report.end('report'))
+        tag = source_at(locations,offsets,*report.span('report'))
+        actor = source_at(locations,offsets,*report.span('actor'))
+        if evidence and tag and actor:
+            yield reply,owner,{'actor':report['actor'],'verb':report['verb'],'block':block.id,
+                                'mention_start':actor['start'],'mention_end':actor['end'],
                                 'reporting_parts':[tag]},evidence
 
 

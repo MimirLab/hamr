@@ -9,6 +9,18 @@ def labels(job):
     return {role['id']: role['label'] for role in cast.get('roles', ())}
 
 
+def observed_speaker(job, occurrence):
+    from .full_cast import NARRATOR
+
+    if occurrence['speaker'] is not None:
+        return occurrence['speaker']
+    if occurrence['mixed'] or not occurrence['utterances']:
+        return None
+    utterances = set(occurrence['utterances'])
+    speakers = {unit['cast']['speaker'] for unit in job['plan']['utterances'] if unit['id'] in utterances}
+    return NARRATOR if speakers == {NARRATOR} else None
+
+
 def ticket(job, parts, observed, expected, reason, *, origin, witnesses=()):
     anchors = [{field: part[field] for field in ('block', 'start', 'end', 'sha256')} for part in parts]
     source = job['document']['source_sha256']
@@ -51,7 +63,7 @@ def confirmed_edit(before, after, operation):
     old_labels, new_labels = labels(before), labels(after)
     issues = []
     for row in corrected:
-        prior = row['speaker']
+        prior = observed_speaker(before,row)
         current = updated.get(row['id'], {}).get('speaker')
         if prior not in old_labels or current not in new_labels or prior == current:
             continue
@@ -108,10 +120,10 @@ def report(store, job_id, revision, occurrence, expected, reason):
     check_revision(job, revision)
     row = next((row for row in targets(job) if row['id'] == occurrence), None)
     role_labels = labels(job)
-    prior = row['speaker'] if row else None
+    prior = observed_speaker(job,row) if row else None
     if (prior not in role_labels or not isinstance(expected, str) or not expected.strip()
             or not isinstance(reason, str) or not reason.strip()):
-        raise Error('cast_ticket', 'Choose an assigned occurrence, the expected speaker, and a reason.')
+        raise Error('cast_ticket', 'Choose an occurrence with a saved reading, the expected speaker, and a reason.')
     expected = expected.strip()
     if expected.casefold() == role_labels[prior].casefold():
         raise Error('cast_ticket', 'The expected speaker matches the saved speaker label.')
