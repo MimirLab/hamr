@@ -5386,3 +5386,58 @@ def test_a_speaker_reveal_needs_an_adjacent_indefinite_report_without_a_conflict
     result = plan(doc,{'full_cast':{}})
     roles = {row['label'] for row in result['full_cast']['roles']}
     assert roles==expected
+
+
+def test_named_apposition_anchors_an_interrupted_turn_and_creates_the_character():
+    source = ('They drew closer. Mara, the station keeper, piped up—“Wait,” she stammered. '
+              '“Did you see this—” she looked around. “Did the light go out?” Her voice faltered.')
+    doc = Document('Lantern','text','appositive-speech-with-action',[Block('p',source,{})])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    role, = [row for row in cast['roles'] if row['label']=='Mara']
+    assert [row['speaker'] for row in cast['quotation_fragments']]==[role['id']]*3
+    assert [(row['text'],row['cast']['label']) for row in result['utterances']]==[
+        ('They drew closer. Mara, the station keeper, piped up—','Narrator'),
+        ('“Wait,”','Mara'),('she stammered.','Narrator'),('“Did you see this—”','Mara'),
+        ('she looked around.','Narrator'),('“Did the light go out?”','Mara'),
+        ('Her voice faltered.','Narrator'),
+    ]
+    for fragment in cast['quotation_fragments']:
+        mention = fragment['mention']
+        proof, = fragment['attribution_witness']['parts']
+        assert source[mention['start']:mention['end']]=='Mara'
+        assert proof['visible_sha256']==digest(source[proof['start']:proof['end']].encode())
+
+
+@pytest.mark.parametrize('tail,owners',[
+    (' she waved a hand. “I see.” said Gale.', ['Mara','Mara','Gale']),
+    (' he gestured around. “I see.”', ['Mara','Mara',None]),
+    ('\n\n“I see.”', ['Mara','Mara',None]),
+])
+def test_appositive_turn_yields_when_the_source_changes_speaker_or_paragraph(tail,owners):
+    source = 'Mara, a station keeper, said—“Look,” she stammered. “The light is—”'+tail
+    doc = Document('Lantern','text','appositive-speech-handoff',[
+        Block(str(i),text,{}) for i,text in enumerate(source.split('\n\n'))])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {row['id']:row['label'] for row in cast['roles']}
+    assert [labels.get(row['speaker']) for row in cast['quotation_fragments']]==owners
+
+
+def test_subordinate_apposition_does_not_create_a_speaker():
+    source = 'After Mara, the station keeper, piped up—“Wait!” remained her usual warning.'
+    doc = Document('Lantern','text','subordinate-apposition',[Block('p',source,{})])
+    result = plan(doc,{'full_cast':{}})
+    quote, = result['full_cast']['quotation_fragments']
+    assert quote['speaker'] is None
+    assert [row['label'] for row in result['full_cast']['roles']]==['Narrator']
+
+
+def test_appositive_onset_and_its_pronoun_tag_refer_to_the_same_speaker():
+    source = 'The lights flickered. Amir, a medic, asked: “Can you see it?” he said. “Can you see the red light?”'
+    doc = Document('Signal','text','appositive-with-ordinary-report',[Block('p',source,{})])
+    result = plan(doc,{'full_cast':{}})
+    assert [(row['text'],row['cast']['label']) for row in result['utterances']]==[
+        ('The lights flickered. Amir, a medic, asked:','Narrator'),
+        ('“Can you see it?”','Amir'),('he said.','Narrator'),('“Can you see the red light?”','Amir'),
+    ]

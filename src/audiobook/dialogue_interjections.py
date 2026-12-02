@@ -27,6 +27,16 @@ COMPLETION = re.compile(r'(?P<article>[Tt]he|[Aa]n?)\s+(?P<word>[^\W\d_]+(?:[-�
 CONTINUING_COMPLEMENT = re.compile(
     rf'{DASH}\s*(?:as\s+far|back\s+to|into|onto|towards?|past|through|from|over|under|until|before|after)\b')
 POSTPOSED_MANNER = re.compile(r'\s*(?:with|in)\s+(?:a|an)\s+[a-z][a-z ’\x27-]{0,100}\.\s*')
+SPOKEN_BEAT = re.compile(
+    r'[ \t]+(?P<subject>(?i:he|she|they))[ \t]+'
+    r'(?:said|asked|continued|added|murmured|croaked|stammered|stuttered|whispered)'
+    r'(?:[ \t]+[a-z]+ly)?\.[ \t]*')
+GESTURE_BEAT = re.compile(
+    r'[ \t]+(?P<subject>(?i:he|she|they))[ \t]+'
+    r'(?:gestured(?:[ \t]+(?:around|round))?|looked[ \t]+(?:around|round)|'
+    r'waved[ \t]+(?:a|one|his|her|their)[ \t]+hand|paused|hesitated)\.[ \t]*')
+APPOSITIVE = r',[ \t]+(?:the|a|an)(?:[ \t]+[a-z]+(?:-[a-z]+)*){1,6},'
+SUBORDINATOR = r'(?i:after|although|as|because|before|if|once|since|though|unless|until|when|whenever|where|while|whilst)'
 EXCLUDED_WORDS = {'no','not','yes','well','perhaps','maybe','really','was','were','is','are','be','can','could','will','would'}
 
 
@@ -88,9 +98,67 @@ def interruption(text, outer, index, reports, opening, lead):
     return None
 
 
-def observe(text, quotes, direct, witness):
+def restates_speaker(text, quote, report, subject=None):
+    """An attached pronoun tag can restate an earlier named subject."""
+    if report is None:
+        return True
+    if report['reporting_start']<quote.end:
+        return False
+    beat = SPOKEN_BEAT.fullmatch(text,quote.end,report['reporting_end'])
+    return bool(beat and beat['subject'].casefold()==report['actor'].casefold()
+                and subject in (None,beat['subject'].casefold()))
+
+
+def appositive_speech(text, outer, reports, witness, cues):
+    """Follow a named speech onset through attached reporting and a brief gesture."""
+    from .cast_quotation_use import witness as prose_witness
+
+    onset = re.compile(
+        rf'(?:^|(?<=[.!?])|(?<=\n\n))[ \t]*(?:(?:Then|Finally|Presently)[ \t]+)?'
+        rf'(?!{SUBORDINATOR}\b)(?P<actor>{NAME}){APPOSITIVE}[ \t]+'
+        rf'(?P<verb>piped up|spoke|{cues})[ \t]*(?:{DASH}|:)[ \t]*$')
+    lead = previous = subject = None
+    for quote in outer:
+        before = previous
+        previous = quote
+        words = text[quote.start+1:quote.end-1].rstrip()
+        if not plain_quote(quote) or not re.search(r'\w',words):
+            lead = subject = None
+            continue
+        prefix_start = max(before.end if before else 0,quote.start-220)
+        attached = reports.get(quote)
+        start = onset.search(text,prefix_start,quote.start)
+        if start and person_name(start['actor']) and restates_speaker(text,quote,attached):
+            if proof:=witness(start.start(),quote.end):
+                lead = report_from_match(quote,start)
+                reports[quote] = {**lead,'introduction_witness':proof}
+                subject = None
+                continue
+        if (lead is None or text[before.start]!=text[quote.start]
+                or quote.start-before.end>120 or quote.start-lead['reporting_start']>1200
+                or not restates_speaker(text,quote,attached,subject)
+                or not words.endswith((',','.','!','?','—','–','…','--'))
+                or prose_witness(text,quote.start,quote.end,reported_phrases=True)):
+            lead = subject = None
+            continue
+        spoken = text[before.start+1:before.end-1].rstrip()
+        beat = SPOKEN_BEAT.fullmatch(text,before.end,quote.start) if spoken.endswith((',', '?','!','…')) else None
+        if not beat and subject and CUTOFF.search(spoken):
+            beat = GESTURE_BEAT.fullmatch(text,before.end,quote.start)
+        if (not beat or subject not in (None,beat['subject'].casefold())
+                or not (proof:=witness(lead['reporting_start'],quote.end))):
+            lead = subject = None
+            continue
+        subject = beat['subject'].casefold()
+        reports[quote] = {**lead,'quote':quote,'reporting_start':beat.start('subject'),
+                          'reporting_end':len(beat[0].rstrip())+beat.start(),'introduction_witness':proof}
+
+
+def observe(text, quotes, direct, witness, *, appositive_cues=None):
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
+    if appositive_cues is not None:
+        appositive_speech(text,outer,reports,witness,appositive_cues)
     for index,(left,reply) in enumerate(zip(outer,outer[1:])):
         if (not plain_quote(left) or not CUTOFF.search(text,left.start+1,left.end-1)
                 or not (opening:=PARENTHETICAL_OPEN.match(text,left.end,reply.start))):

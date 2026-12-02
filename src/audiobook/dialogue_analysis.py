@@ -1547,7 +1547,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             def exchange_source(first,last):
                 return exchange_witnesses(text,locations,offsets,source_positions,first,last)
 
-            direct = observe_interjections(text,scan.quotations,direct,exchange_source)
+            direct = observe_interjections(text,scan.quotations,direct,exchange_source,
+                                           appositive_cues=cue_pattern if identity_revision>=132 else None)
         block_offsets = [start for _,start,_ in locations] if identity_revision>=19 else ()
         quote_ends = [quote.end for quote in scan.quotations if quote.depth==0] if block_offsets else ()
         open_quote = min((row['start'] for row in scan.unresolved),default=len(text))
