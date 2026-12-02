@@ -251,6 +251,33 @@ def test_an_edited_speech_span_cannot_inherit_a_younger_actors_age():
     assert any(unit['text']==later and unit['cast']['speaker']==role for unit in result['utterances'])
 
 
+@pytest.mark.parametrize(('introduction','age'), [
+    ('“I heard you!” It was Rhea, the little girl he had rescued.', 'child'),
+    ('It was Rhea, the little girl he had rescued decades ago.', None),
+    ('“It was Rhea, the little girl he had rescued,” said Martin.', None),
+])
+def test_named_child_introduction_locks_only_the_supported_speaking_age(tmp_path, introduction, age):
+    from audiobook.intake import inspect_source
+    from audiobook.planner import plan
+
+    source = tmp_path/'chapter.txt'
+    source.write_text(f'{introduction}\n\n“Please pass the book,” said Rhea.')
+    document = inspect_source(source)
+    old, new = (plan(document, {'full_cast': {}}, rule_revision=rule)
+                for rule in ('faithful-211', 'faithful-300'))
+    for result, expected in ((old, None), (new, age)):
+        cast = result['full_cast']
+        role, = [r['id'] for r in cast['roles'] if r['label'] == 'Rhea']
+        dossier = cast['dossiers'][role]
+        assert dossier.get('actor_proposal', {}).get('profile', {}).get('age') == expected
+        if expected:
+            witness, = [row['source']['text'] for row in dossier['voice_fit_evidence']
+                        if row['dimension'] == 'age']
+            assert witness == 'It was Rhea, the little girl'
+    assert [(u['text'], u['cast']['speaker']) for u in old['utterances']] == [
+        (u['text'], u['cast']['speaker']) for u in new['utterances']]
+
+
 def test_source_age_retains_an_independently_supported_portrayal():
     age = {'scope':'named_narration','dimension':'age','value':'child','description':'a child',
            'source':{'block':'b1','start':0,'end':16,'text':'Omar was a child'}}
@@ -482,6 +509,38 @@ def test_biography_selects_verified_card_text_without_asking_the_model_to_rewrit
     assert cast_persona.verify(lambda:pytest.fail('Exact claim needed no new model call'),rows,
                                arguments[-1])==(['supported'],{'exact_claim_restatements':[0]})
     assert cast_persona.write(model,*arguments)[0]==[]
+
+
+def test_ordinary_anatomy_needs_a_portrayal_relevance_check_even_when_copied_exactly():
+    from audiobook import cast_persona
+
+    _, biography = character()
+    ordinary = {**biography['claims'][0], 'id': 'arms', 'facet': 'embodiment',
+                'statement': 'Bea has arms.'}
+    section = {'topic': 'identity_and_formation', 'text': ordinary['statement'], 'claims': ['arms']}
+    model = Model([{'s1': 'unsettled'}])
+    verdicts, _ = cast_persona.verify(lambda: model, [section], {'arms': ordinary})
+    assert verdicts == ['unsettled']
+    assert model.calls[0]['state']['s1']['topic'] == 'identity_and_formation'
+    assert 'relevant' in model.calls[0]['questions']['s1']['question']
+
+
+def test_portrait_review_includes_uncited_motives_from_the_same_character():
+    from audiobook import cast_persona
+
+    base = {'basis': 'narrator_assertion', 'stance': 'asserted', 'scope': 'event'}
+    claims = {
+        'model': {**base, 'facet': 'relationships', 'statement': 'Iona admires her instructor.'},
+        'goal': {**base, 'facet': 'wants_and_costs', 'statement': 'Iona trains so she can sail alone.'},
+        'noise': {**base, 'facet': 'embodiment', 'statement': 'Iona wears a shirt.'},
+    }
+    section = {'topic': 'archetype', 'text': 'Iona gives up independence to please her teacher.',
+               'claims': ['model']}
+    model = Model([{'s1': 'unsettled'}])
+    verdicts, _ = cast_persona.verify(lambda: model, [section], claims)
+    assert verdicts == ['unsettled']
+    evidence = model.calls[0]['state']['other_character_evidence']
+    assert [card['statement'] for card in evidence] == [claims['goal']['statement']]
 
 
 @pytest.mark.parametrize('authority',('explicit_voice','speech_history','cultural_default'))

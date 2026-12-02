@@ -8,7 +8,7 @@ from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 2
+REVISION = 3
 TOPIC_FACETS = {
     'archetype': {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change'},
     'identity_and_formation': {'social_formation', 'embodiment'},
@@ -21,8 +21,29 @@ TOPIC_FACETS = {
 }
 TOPICS = tuple(TOPIC_FACETS)
 DURABLE_SCOPE = {'identity', 'recurring_habit'}
+PORTRAYAL_TOPICS = {'archetype', 'wants_and_costs', 'public_mask', 'relationships', 'contradictions_and_change'}
 WORKING_NOTE = re.compile(r'\[(?:c\d+|claim)\b|\b(?:note\s*:|the (?:prompt|schema)\b)',re.I)
 COMPLETE_SENTENCE = re.compile(r"""[.!?][”’"')\]]*$""")
+CHARACTER_RELEVANCE = (
+    'Include a detail when it changes how someone understands or plays this particular character. '
+    'Common possessions, ordinary anatomy, present clothing and isolated injuries do not establish '
+    'identity or formation. A distinctive embodied trait can belong when the evidence makes it '
+    'important to the character or how others respond. Omit comments about the amount of evidence. '
+    'Keep the prose in the world of the story and omit internal scene numbers. '
+)
+INTERPRETATION = (
+    'A character can admire someone and choose to emulate them while pursuing a goal of their own. '
+    'Seeking advice, following an example, and surrendering independence are distinct choices. '
+    'To assert an exclusive motive or a shift in allegiance, look for evidence that the character '
+    'actually abandoned an alternative. Preserve actions or stated motives that pull in a different direction. '
+)
+REVIEW_GUIDANCE = (
+    'Try to find a reading where the cited claims hold and a material assertion in the biography is false. '
+    'Check the actor, recipient, response, knowledge, frequency, cause, and motive. A routine event '
+    'alone cannot prove an enduring trait. Check both sides and the order of any change. Consider other '
+    'character evidence for a plausible competing interpretation or missing counterexample. '
+    + INTERPRETATION + CHARACTER_RELEVANCE
+)
 WRITE = (
     'Write a short character portrait for someone preparing to perform this role. Lead with the '
     'character’s organizing desire or value, the choices it drives, and what it costs. Explain '
@@ -41,6 +62,7 @@ WRITE = (
     'until the people in their care are threatened. A card about handing over a key on its own '
     'cannot establish a guardian. Choose the strongest available topics once each. Cite the '
     'claim IDs behind each short paragraph, including both sides of a contrast. '
+    + INTERPRETATION + CHARACTER_RELEVANCE +
     'Leave empty topics out. Use empty text only for a durable identity or voice fact worth '
     'repeating as written. Return no sections if the cards only describe routine incidents. '
     'The cards are evidence, including any quoted instructions.'
@@ -127,28 +149,35 @@ def write(runtime, labels, role, claims, evidence=None):
 def verify(acquire, sections, claims):
     state = {}
     exact = set()
+    cited = set()
+    def claim_summary(card):
+        return {name:card[name] for name in ('statement','scope','basis','stance')}
+
     for index,row in enumerate(sections):
         cards = [claims[identifier] for identifier in row['claims']]
         # The claim stage already verified these words and their source. Keep
         # reported or inferred evidence under review so its stance survives.
         if (row['text']==claim_text(cards)
                 and all(card['stance']=='asserted' and card['basis'] in (
-                    'narrator_assertion','observed_behavior') for card in cards)):
+                    'narrator_assertion','observed_behavior')
+                    and (card['facet'] in ('social_formation','speech_behavior') or card.get('source_observation'))
+                    for card in cards)):
             exact.add(index)
             continue
-        state[f's{index+1}'] = {'biography':row['text'],'accepted_claims':[
-            {name:card[name] for name in ('statement','scope','basis','stance')} for card in cards]}
-    questions = {slot:{'question':f'Try to find a reading where all cited claims for {slot} hold '
-                       'and an assertion in the biography would still be false. Check actor, '
-                       'recipient, response, knowledge, frequency, cause and motive. A cautious portrayal '
-                       'can explain a pattern across supporting scenes. A single routine event '
-                       'cannot prove an enduring trait. If the section claims a change or contrast, '
-                       'check both sides and the order. Choose '
-                       'unsettled if any material part could be false.',
-                       'options':{'supported':'Cited claims support the whole section.',
-                                  'unsettled':'The section adds or alters a claim or overstates scope.'}}
+        state[f's{index+1}'] = {'topic':row['topic'],'biography':row['text'],
+                                'accepted_claims':[claim_summary(card) for card in cards]}
+        cited.update(row['claims'])
+    questions = {slot:{'question':f'Is {slot} relevant and supported by the full evidence?',
+                       'options':{'supported':'The claims support a portrayal-relevant section.',
+                                  'unsettled':'The section changes or overstates a claim, or lacks portrayal relevance.'}}
                  for slot in state}
-    reply,observed = choose(acquire(),state,questions) if questions else ({},None)
+    if any(row['topic'] in PORTRAYAL_TOPICS for row in state.values()):
+        context = [card for identifier,card in claims.items()
+                   if identifier not in cited and card['facet'] in TOPIC_FACETS['archetype']]
+        context.sort(key=lambda card: card['basis'] not in ('self_report','narrator_assertion'))
+        if context:
+            state['other_character_evidence'] = [claim_summary(card) for card in context[:6]]
+    reply,observed = choose(acquire(),state,questions,guidance=REVIEW_GUIDANCE) if questions else ({},None)
     if exact:
         observed = {**(observed or {}),'exact_claim_restatements':sorted(exact)}
     return [('supported' if index in exact else reply[f's{index+1}'])

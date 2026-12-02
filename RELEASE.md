@@ -4,6 +4,7 @@
 - In development, `hamr series` keeps ordered source editions, links roles after editorial review, and shows the per-volume biographies and citations together. Append a volume and use `series link --extends` to add an appearance while preserving the earlier dossier. Export a cast recipe to reuse a linked actor's exact reference while naming the role as it appears in the destination book.
 - A linked dossier can reopen an exact, source-verified cast record from an earlier development branch through its saved digest.
 - Full Cast retrieves turning points and relationship evidence for character portraits and carries the supported character concept into voice design.
+- Full Cast checks whether biography details matter to the portrayal. A narrator’s direct introduction of a named little girl or boy can supply child speaking age.
 - Automatic Full Cast leaves accent open when the source and casting brief give no pronunciation direction.
 - The local cast review shows character biographies, casting instructions, saved voice references, and rendered examples together. The character-only view saves feedback against the selected cast revision.
 - Full Cast can recover a straight opening quote with a malformed curly closing mark. A reversed mark on an interrupted line requires an adjacent printed speech report. Paragraph narration and later speakers keep their own ranges.
