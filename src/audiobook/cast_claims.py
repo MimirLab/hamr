@@ -138,6 +138,7 @@ def evidence_state(packet, evidence):
     labels = packet['labels']
     slots = {f'e{index+1}':row for index,row in enumerate(evidence)}
     excerpts = {}
+    names_by_id = {row['id']:slot for slot,row in slots.items()}
     for slot,row in slots.items():
         source = row['source']['text']
         uncertain = [mark for mark in row['speech'] if mark['basis']=='unverified_dialogue']
@@ -178,6 +179,12 @@ def evidence_state(packet, evidence):
             excerpts[slot]['narrative_viewpoint'] = {
                 'character':labels[viewpoint['speaker']],
                 'scope':'This character tells the unquoted first-person narration.'}
+        if link := row.get('narrative_link'):
+            excerpts[slot]['character_link'] = {
+                'character':labels.get(link['role']),
+                'nearby_named_lines':[names_by_id[item] for item in link['anchors'] if item in names_by_id],
+                'scope':'Cite the named lines on both sides to support the role in this reflection.',
+            }
         if row.get('retrieval',{}).get('character_link')=='candidate':
             excerpts[slot]['character_link'] = ('Unverified semantic match. Cite this only if the text '
                 'and linked continuity establish this person as the actual subject. Similarity alone proves nothing.')
@@ -471,6 +478,15 @@ def claim_scope_needed(row, role):
             )) for mark in row['speech']))
 
 
+def supported_reflection(row, role, proof, evidence):
+    link = row.get('narrative_link')
+    if not link or link['role']!=role or len(set(link['anchors']))!=2:
+        return False
+    named = {part['evidence'] for part in proof for mark in evidence[part['evidence']]['mentions']
+             if mark['role']==role and part['start']<=mark['start']<mark['end']<=part['end']}
+    return set(link['anchors'])<=named
+
+
 def proof_scope(claim, proof, evidence, labels):
     """Retain the exact support for a pronoun, and check what a speech act proves."""
     anchors = []
@@ -495,11 +511,14 @@ def proof_scope(claim, proof, evidence, labels):
         if not (pronoun:=leading_pronoun(text)) or active:
             continue
         pronoun_witness = True
-        if not (linked:=pronoun_anchor(row,start,pronoun,labels)):
+        if linked:=pronoun_anchor(row,start,pronoun,labels):
+            who,anchor = linked
+            anchors.append(anchor)
+            participant |= who==role
+        elif supported_reflection(row,role,proof,evidence):
+            participant = True
+        else:
             return False,proof
-        who,anchor = linked
-        anchors.append(anchor)
-        participant |= who==role
     if pronoun_witness and not participant:
         return False,proof
     if spoken and not narrative:

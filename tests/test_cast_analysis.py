@@ -331,7 +331,8 @@ def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_
         verified, = [row for row in analysis.discovery['quotation_fragments'] if row.get('basis')=='verified_cast_report']
         assert analysis.roles[verified['speaker']]['label']=='Mira'
         calls.append('embedding')
-        return {'profile':'fixture-encoder','purpose':'additional_evidence','roles':[],'chapters':{}}
+        return {'profile':'fixture-encoder','purpose':'additional_evidence',
+                'portrayal_queries':True,'roles':[],'chapters':{}}
 
     if with_embedding:
         monkeypatch.setattr(embedding_setup,'active',lambda _: {'identity':{'profile':'fixture-encoder'}})
@@ -1934,3 +1935,47 @@ def test_pause_during_analysis_keeps_saved_intake(source,tmp_path,monkeypatch):
     assert job['intake']['state']=='pending' and job['plan']['utterances']==[]
     monkeypatch.setattr(cast_analysis,'prepare',lambda *args:args[2])
     assert jobs.finish_intake(store,job['id'])['status']=='queued'
+
+
+def test_portrayal_retrieval_prefers_change_and_stakes_over_an_isolated_keyword():
+    from audiobook.cast_evidence import PORTRAYAL_SIGNALS, retrieve
+
+    text = (
+        'Mara greeted the porter.',
+        'Mara heard a story about family.',
+        'Mara had always been afraid of losing her pupils. For the first time she recognized '
+        'that she had to trust them to lead.',
+        'Mara wondered about a new house.',
+        'Mara went to sleep.',
+    )
+    rows = [({'source':{'text':line},'chapter':str(i),'scene':i},2) for i,line in enumerate(text)]
+    [chosen] = retrieve(rows,r'family',1,signals=PORTRAYAL_SIGNALS['turning_points'])
+    assert chosen['source']['text']==text[2]
+
+
+def test_pronoun_led_reflection_must_cite_both_named_source_anchors():
+    from audiobook.cast_claims import proof_scope
+    from audiobook.cast_evidence import narrative_subjects, reflection_context
+
+    def card(identifier, text, *, mark=None, scene=4):
+        names = [] if mark is None else [
+            {'role':mark.lower(),'start':text.index(mark),'end':text.index(mark)+len(mark)}]
+        return {'id':identifier,'source':{'block':identifier,'text':text},'chapter':'first',
+                'scene':scene,'mentions':names,'speech':[]}
+
+    before = card('a','Mara waited by the river.',mark='Mara')
+    thought = card('b','She knew for the first time how much she would miss her students.')
+    after = card('c','Before today, Mara had refused to imagine leaving them.',mark='Mara')
+    order = {'a':0,'b':1,'c':2}
+    links = reflection_context([before,thought,after],order)
+    _, linked = links['mara'][0]
+    assert linked['narrative_link']=={'role':'mara','anchors':['a','c']}
+    evidence = {row['id']:row for row in (before,linked,after)}
+    claim = {'role':'mara','statement':'Mara realizes she will miss her students.','stance':'asserted'}
+    witnesses = [{'evidence':row['id'],'start':0,'end':len(row['source']['text'])}
+                 for row in (before,linked,after)]
+    assert proof_scope(claim,witnesses,evidence,{'mara':'Mara'}) == (True,witnesses)
+    assert not proof_scope(claim,witnesses[:2],evidence,{'mara':'Mara'})[0]
+    assert not reflection_context([before,thought,card('c','Leda closed the door.',mark='Leda')],order)
+    assert not reflection_context([before,thought,{**after,'scene':5}],order)
+    assert not narrative_subjects(card('d','And Leda, once.',mark='Leda'))

@@ -61,3 +61,5 @@ audio { display: block; max-width: 100%; margin-top: .25rem; }
   .character-review aside { position: static; }
   .character-review #roles { max-height: 13rem; }
 }
+
+.character-concept { font-weight: 650; }

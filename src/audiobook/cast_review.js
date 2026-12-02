@@ -125,18 +125,32 @@ function reviewActor(card, role, example) {
 
   add(review, 'h4', 'Biography');
   const biography = role.biography;
-  const paragraphs = biography?.sections?.map(row => row.text) || [];
-  const remaining = new Set(biography?.unsummarized_claims || []);
-  for (const claim of biography?.claims || []) {
-    if (remaining.has(claim.id)) paragraphs.push(claim.statement);
+  const sections = biography?.sections || [];
+  const shown = new Set();
+  for (const section of sections) {
+    const key = section.text.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!key || shown.has(key)) continue;
+    shown.add(key);
+    add(review, 'p', section.text, section.topic === 'archetype' ? 'character-concept' : undefined);
   }
-  for (const text of paragraphs) add(review, 'p', text);
-  if (!paragraphs.length) {
+  if (!shown.size) {
     const chapter = role.examples?.[0]?.chapter;
     const description = role.id === 'narrator' ? 'Narrates the book.' :
       'A biography has yet to be saved for this role.' + (chapter ? ' Appears in ' + chapter + '.' : '');
     add(review, 'p', description, 'small');
   }
+  if (biography?.claims?.length) {
+    const evidence = add(review, 'details');
+    add(evidence, 'summary', 'Source observations');
+    const observations = new Set();
+    for (const claim of biography.claims) {
+      const key = claim.statement.trim().replace(/\s+/g, ' ').toLowerCase();
+      if (!key || observations.has(key)) continue;
+      observations.add(key);
+      add(evidence, 'p', claim.statement);
+    }
+  }
+
   add(review, 'h4', 'Casting instructions');
   const recorded = role.reference_request?.instruction;
   const direction = role.actor_proposal?.reference_direction;

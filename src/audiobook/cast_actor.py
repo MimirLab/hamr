@@ -17,6 +17,7 @@ STABLE = {'identity','recurring_habit'}
 VOICE_FACETS = {'speech_behavior','embodiment','social_formation'}
 CHANGE_FACETS = {'speech_behavior','embodiment','narrative_change'}
 PORTRAYAL = {'wants_and_costs','public_mask','relationships'}
+SYNTHESIZED_PORTRAYAL = {'archetype','contradictions_and_change'}
 OPTIONS = {
     'placement':('feminine','masculine','androgynous'),
     'age':('young','young adult','adult','middle-aged','older'),
@@ -341,8 +342,14 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
                        and change['start']<span['end']
                        for span in claim.get('witnesses',()) for change in change_witnesses))
 
-    context = [section for section in biography['sections'] if section['topic'] in PORTRAYAL
-               and not any(temporary(identifier) for identifier in section['claims'])]
+    synthesized = biography.get('persona_revision',0)>=2
+    context = [section for section in biography['sections'] if (
+        synthesized and section['topic'] in SYNTHESIZED_PORTRAYAL
+        and any(claims[identifier]['facet'] in PORTRAYAL | {'narrative_change'}
+                for identifier in section['claims'])
+        or section['topic'] in PORTRAYAL and not any(temporary(identifier) for identifier in section['claims']))]
+    if synthesized:
+        context.sort(key=lambda section: section['topic']!='archetype')
     # Use whole statements even under a small context budget. Round-robin
     # keeps distinct facts about formation and habitual voice in the request.
     voice = [identifier for identifier,row in durable.items() if row['facet']=='speech_behavior']
@@ -624,6 +631,13 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
     observed = None
     for attempt in range(2):
         guidance = NEUTRAL_ACTOR if typed else ACTOR
+        if any(card['topic']=='archetype' for card in state['portrayal']):
+            guidance += (
+                ' Build from the archetype and its defining tension. Choose one specific audible '
+                'gesture the listener can recognize across scenes. Turn the character’s way of '
+                'dealing with pressure or other people into phrasing, attack or resonance. '
+                'Use the ordinary voice in this reference and leave room for relationship or '
+                'scene-specific variation. Preserve every established vocal fact.')
         if typed and 'age' in fixed and projection.get('narrated_ages'):
             guidance += (' Fit the open acoustic properties to the specified speaking age. '
                          'Keep any independently established vocal traits.')

@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 12
+ROLE_EVIDENCE_REVISION = 13
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -67,6 +67,114 @@ QUESTIONS = {
         'How does their behavior change with distinct people? Consider the recipient of each action '
         'and who made a charged claim. Preserve an accusation or joke as reported speech.'),
 }
+
+
+PORTRAYAL_QUESTIONS = {
+    **QUESTIONS,
+    'disposition': (
+        ('wants_and_costs', 'public_mask', 'knowledge'),
+        r'\b(?:wanted?|wished?|refused?|feared?|pretended?|promised?|cherished|what mattered|'
+        r'would rather|couldn[’\']t care|would (?:die|risk|give up)|wanted no part)\b',
+        'What matters enough for this character to make a difficult choice? Retrieve a recurring '
+        'pursuit, a refusal, a sacrifice or a stated reason. Explain the choice and its cost '
+        'when the source supports them. Skip routine actions.'),
+    'relationships': (
+        ('relationships', 'public_mask', 'wants_and_costs'),
+        r'\b(?:protect\w*|owe\w*|trust\w*|betray\w*|loyal\w*|afraid for|friend\w*|'
+        r'disappoint\w*|would die for|couldn[’\']t bear|looked up to)\b',
+        'With whom does this character behave differently, and why does the difference matter? '
+        'Find trust, rivalry, obligation, intimacy or a change in loyalty. Quote ownership and '
+        'named recipients must survive. Skip routine exchanges and gifts.'),
+    'turning_points': (
+        ('narrative_change', 'relationships', 'wants_and_costs', 'public_mask'),
+        r'\b(?:for the first time|until then|no longer|used to|always been|never before|'
+        r'before (?:he|she|they) (?:learned|took up)|realized that|taught (?:him|her|them)|'
+        r'(?:whole|entire) life|was no longer the)\b',
+        'What actually changes in the character or how the story lets us understand them? '
+        'Find a before and after or the source that establishes both. Distinguish an enduring '
+        'change, an earlier fact revealed late, and an emotion confined to one scene.'),
+}
+
+
+# Several kinds of evidence in a paragraph make it a stronger reading
+# candidate than a single thematic keyword. The model still checks scope.
+PORTRAYAL_SIGNALS = {
+    'formation': (
+        r'\b(?:childhood|as a child|(?:as|was) (?:a|an) (?:\w+ ){0,4}(?:kid|boy|girl|child)|parents?)\b',
+        r'\b(?:before (?:he|she|they) (?:learned|took up|could)|grew up|used to|once was)\b',
+        r'\b(?:trained|raised|taught|learned to|took up|education|apprentice)\b',
+    ),
+    'disposition': (
+        r'\b(?:wanted no part|had no interest|never wanted|would rather|refused|couldn[’\']t care)\b',
+        r'\b(?:values?|freedom|follow|power|fight|chose|choice|sacrific\w*|risk\w*)\b',
+        r'\b(?:what mattered|whole life|wanted to|dreamed of|felt alive|reminded .{1,25} why)\b',
+        r'\b(?:because|instead|even if|nor did|as long as|no matter)\b',
+    ),
+    'relationships': (
+        r'\b(?:friend\w*|mentor|pupil|father|mother|parents?|family|brother|sister|partner)\b',
+        r'\b(?:protect\w*|owe\w*|trust\w*|shield\w*|betray\w*|would die for|let .{1,28} down)\b',
+        r'\b(?:feared?|furious|afraid|felt|care[ds]?|love[ds]?|hate[ds]?|couldn[’\']t bear)\b',
+        r'\b(?:for the first time|but not|rather|had never|always been|until)\b',
+    ),
+    'turning_points': (
+        r'\b(?:for the first time|always been|used to|no longer|before (?:he|she|they) (?:learned|took up))\b',
+        r'\b(?:realized|recognized|discovered|felt|learned|understood|intuition)\b',
+        r'\b(?:alone|friend\w*|family|parents?|child|kid|trust\w*|afraid|furious)\b',
+        r'\b(?:whole life|what mattered|from then on|until then|for years|any more)\b',
+        r'\b(?:but not|instead|by the end|never knew|changed)\b',
+    ),
+}
+
+
+REFLECTION = re.compile(
+    r'\b(?:for the first time|always been|used to|never (?:known|felt|thought)|'
+    r'never knew|from now on|whole life|any more|no longer|until then)\b', re.I)
+SUBJECT_FOLLOW = re.compile(r'[ \t]+[^\W\d_]')
+SUBJECT_LEAD = re.compile(r'\s*(?:(?:before today|until then|now|then|later|but|and)[, ]+)?',re.I)
+
+
+def narrative_subjects(row):
+    text = row['source']['text']
+    starts = [sentence['start'] for sentence in sentence_spans(text)]
+    blocked = [*row['speech'], *row.get('reporting',())]
+    return {mark['role'] for mark in row['mentions']
+            if any(start<=mark['start'] and SUBJECT_LEAD.fullmatch(text[start:mark['start']])
+                   for start in starts)
+            and SUBJECT_FOLLOW.match(text,mark['end'])
+            and not any(span['start']<mark['end'] and mark['start']<span['end'] for span in blocked)}
+
+
+def reflection_context(corpus, block_order):
+    """Retrieve pronoun-led reflections between two named narrative anchors."""
+    linked = defaultdict(list)
+    subjects = [narrative_subjects(row) for row in corpus]
+
+    def nearby(index, step):
+        row = corpus[index]
+        current = block_order[row['source']['block']]
+        for offset in range(1,7):
+            candidate = index + offset*step
+            if not 0<=candidate<len(corpus):
+                break
+            neighbor = corpus[candidate]
+            if (neighbor['scene']!=row['scene'] or neighbor['chapter']!=row['chapter']
+                    or abs(block_order[neighbor['source']['block']]-current)>6):
+                break
+            if subjects[candidate]:
+                return candidate
+        return None
+
+    for index,row in enumerate(corpus):
+        if subjects[index] or row.get('viewpoint') or not REFLECTION.search(row['source']['text']):
+            continue
+        left,right = nearby(index,-1),nearby(index,1)
+        if left is None or right is None or subjects[left]!=subjects[right] or len(subjects[left])!=1:
+            continue
+        role, = subjects[left]
+        link = {'role':role,'anchors':[corpus[i]['id'] for i in (left,right)]}
+        marked = {**row,'narrative_link':link,'id':key([row['id'],link])[:24]}
+        linked[role].append((row['id'],marked))
+    return linked
 
 
 def literal_ranges(block):
@@ -356,7 +464,7 @@ def authored_formation(row, role):
 
 
 def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False, prefer_owned=False,
-             formation_role=None):
+             formation_role=None, signals=()):
     """Mix early, late, relevant and nearby evidence across the actual edition."""
     anchors = [index for index,(_,weight) in enumerate(rows) if weight]
     if prefer_owned:
@@ -364,28 +472,35 @@ def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False,
     seen = set()
     if not anchors:
         return []
-    chosen = [anchors[0]]
-    if anchors[-1]!=anchors[0]:
+    formation = []
+    if formation_role is not None:
+        formation = [i for i,(row,weight) in enumerate(rows)
+                     if weight>=2 and authored_formation(row,formation_role)][:2]
+    if formation:
+        signals = ()
+    preserve_opening = not signals or (context_index is None and formation_role is not None)
+    chosen = [anchors[0]] if preserve_opening else []
+    if not signals and anchors[-1]!=anchors[0]:
         chosen.append(anchors[-1])
     if context_index is not None:
         chosen.append(context_index)
         if link_anchor and context_index+1 not in chosen:
             chosen.append(context_index+1)
-    if formation_role is not None:
-        # Keep a few explicit clues without replacing the ordinary source
-        # coverage or expanding the local model's packet.
-        anchors = [i for i,(row,weight) in enumerate(rows)
-                   if weight>=2 and authored_formation(row,formation_role)][:2]
+    if formation:
+        # Keep exact authored background and its checkpoint binding.
         available = max(0,count-len(chosen))
-        chosen.extend([i for i in anchors if i not in chosen][:available])
+        chosen.extend([i for i in formation if i not in chosen][:available])
     for index in chosen:
         seen.add((rows[index][0]['chapter'],rows[index][0]['scene']))
     cue = re.compile(cue_pattern,re.I) if cue_pattern else None
+    patterns = [re.compile(signal,re.I) for signal in signals]
+    matching = [sum(bool(pattern.search(row['source']['text'])) for pattern in patterns)
+                + bool(row.get('narrative_link')) for row,_ in rows] if patterns else None
     for _ in range(min(count,len(rows))-len(chosen)):
         index = max((i for i in range(len(rows)) if i not in chosen),key=lambda i:(
-            bool(cue and cue.search(rows[i][0]['source']['text'])),
+            matching[i] if matching is not None else bool(cue and cue.search(rows[i][0]['source']['text'])),
             (rows[i][0]['chapter'],rows[i][0]['scene']) not in seen,
-            rows[i][1],min(abs(i-j) for j in chosen),-i))
+            rows[i][1],min((abs(i-j) for j in chosen),default=0),-i))
         chosen.append(index)
         seen.add((rows[index][0]['chapter'],rows[index][0]['scene']))
     return [rows[index][0] for index in sorted(chosen)]
@@ -447,17 +562,20 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     from .cast_claims import claim_scope_needed
     from .dialogue_identity import in_scene, scene_scope
 
-    facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
+    questions = PORTRAYAL_QUESTIONS if role_evidence_revision>=13 else QUESTIONS
+    general_facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
     labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
     # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
     named_subjects = role_evidence_revision>=3
     actions = described_actions(analysis) if role_evidence_revision>=10 else {}
-    attached,corpus = scan(analysis, bool(semantic),
+    attached,corpus = scan(analysis, bool(semantic) or role_evidence_revision>=13,
                            viewpoint_evidence=named_subjects or bool(semantic and semantic.get('revision',0)>=3),
                            exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4,
                            verify_ownership=role_evidence_revision>=5,verify_reporting=role_evidence_revision>=6,
                            scope_actions=role_evidence_revision>=10)
     catalog = {occurrence_id(row):row for row in corpus}
+    contexts = reflection_context(corpus,analysis.block_order) if role_evidence_revision>=13 else {}
+    context_cards = {row['id']:row for row in corpus} if contexts else {}
     if semantic:
         from .cast_embeddings import match_ranks
         ranked = match_ranks(analysis,semantic)
@@ -483,7 +601,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
         # Large roles get separate topical passes. Smaller ones can share a
         # single pass while whole-book retrieval still looks beyond their first line.
         count = min(8,max(4,context//960))
-        groups = QUESTIONS if expanded or len(rows)>min(5,count) else {'character':(facets,None,
+        groups = questions if expanded or len(rows)>min(5,count) else {'character':(general_facets,None,
             'What does the evidence establish about this person, their voice or their behavior with others?')}
         introduction = (introductory_context(rows,role,analysis.block_order,require_formation=role_evidence_revision<2)
                         if role_evidence_revision>=1 else None)
@@ -492,12 +610,25 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
         if introduction is not None and not link and not FORMATION_CONTEXT.search(rows[introduction][0]['source']['text']):
             introduction = None
         for group,(wanted,cue,prompt) in groups.items():
+            candidates = rows
+            if group in ('relationships','turning_points') and role in contexts:
+                additions = dict(contexts[role])
+                candidates = [entry for entry in rows if entry[0]['id'] not in additions]
+                candidates += [(row,0) for row in additions.values()]
+                candidates.sort(key=lambda entry:(analysis.block_order[entry[0]['source']['block']],
+                                                  entry[0]['source']['start']))
             context_index = introduction if group in ('formation','character') else None
-            evidence = retrieve(rows,cue,count,context_index=context_index,link_anchor=bool(link),
+            evidence = retrieve(candidates,cue,count,context_index=context_index,link_anchor=bool(link),
                                 prefer_owned=named_subjects and group in ('formation','voice_and_phases'),
                                 formation_role=role if role_evidence_revision>=11
-                                and group in ('formation','character') else None)
+                                and group in ('formation','character') else None,
+                                signals=PORTRAYAL_SIGNALS.get(group,()) if role_evidence_revision>=13 else ())
             existing = {row['id'] for row in evidence}
+            for row in evidence[:]:
+                for identifier in row.get('narrative_link',{}).get('anchors',()):
+                    if identifier not in existing:
+                        evidence.append(context_cards[identifier])
+                        existing.add(identifier)
             for hit in hits_by_group.get(group,()):
                 row = catalog.get(hit['id'])
                 if row is None or row['id'] in existing:

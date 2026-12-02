@@ -69,6 +69,8 @@ hamr cast review JOB --serve
 
 Replace `JOB` with the printed job ID and open the local link in a browser. Filter by chapter or speaker, read the evidence, and listen to saved recordings when they are available. Change a role's actor, name or brief, reassign an exact line, or give one occurrence a separate role. **Preview change** lists the affected passages and speech requests. **Apply change** saves a new revision. Run `hamr resume JOB` when you're ready to render. Cast evidence may include plot spoilers.
 
+Biographies synthesize the character’s motives, relationships and changes from verified source claims. A character concept captures the role in one playable sentence and informs the original voice design. The review keeps the individual source observations available for inspection. A role with sparse evidence can have a short biography.
+
 **Review character and voice** shows the biography, recorded casting request when available, original voice reference, and a rendered line. Save a comment about the biography, direction or voice. Each comment records the job revision and the exact voice reference digest in the local job's `cast-feedback.json`.
 
 Append `#characters` to the local review URL for character auditions. Choose a role from the cast to see its biography and casting instructions, play the saved voice reference and a rendered example, and leave a comment. Saved comments appear with that character and include the revision you heard.

@@ -673,3 +673,46 @@ def test_general_choice_keeps_literal_formative_language_on_its_own_axis(stateme
         assert 'Polish' in profile['accent']
         assert profile['accent_claims']==['origin']
         assert history[-1]['source_resolution']=='formative_language'
+
+
+def test_a_supported_character_concept_reaches_casting_with_a_small_context():
+    from audiobook import cast_persona
+
+    base = {'basis':'narrator_assertion','stance':'asserted','scope':'event','observed_at':[]}
+    claims = {
+        'declines':{**base,'id':'declines','facet':'wants_and_costs','support':['council'],
+                    'statement':'Iona refuses the captaincy because she values her independence.'},
+        'protects':{**base,'id':'protects','facet':'relationships','support':['flood'],
+                    'statement':'Iona takes command when her students are trapped across the river.'},
+        'routine':{**base,'id':'routine','facet':'speech_behavior','support':['council'],
+                   'statement':'Iona coughs once during the meeting.'},
+    }
+    evidence = {'council':{'chapter':'first','scene':1},'flood':{'chapter':'third','scene':9}}
+    concept = 'Iona is a reluctant guardian who prizes independence and takes command when her students need her.'
+    model = Model([{'sections':[
+        {'topic':'identity_and_formation','text':'','claims':['c3']},
+        {'topic':'speech_behavior','text':'','claims':['c3']},
+        {'topic':'archetype','text':'Iona is a gruff veteran.','claims':['c1']},
+        {'topic':'archetype','text':concept,'claims':['c1','c2']},
+    ]}])
+    sections,_ = cast_persona.write(model,{'iona':'Iona'},'iona',claims,evidence)
+    assert sections == [{'topic':'archetype','text':concept,'claims':['declines','protects']}]
+    verdicts,_ = cast_persona.verify(lambda:Model([{'s1':'supported'}]),sections,claims)
+    assert verdicts == ['supported']
+    biography = {'claims':list(claims.values()),'sections':sections,'persona_revision':cast_persona.REVISION}
+    projection,_ = cast_actor.project({'id':'iona','label':'Iona'},biography)
+    assert not projection['durable_facts']
+    assert projection['portrayal']==sections
+    actor = Model([acoustic_reply()])
+    cast_actor.request(actor,projection,compact=True)
+    assert actor.calls[0]['portrayal']==[{'topic':'archetype','text':concept}]
+
+
+def test_a_cited_concept_needs_independent_scenes_or_a_durable_claim():
+    from audiobook import cast_persona
+
+    first={'facet':'relationships','scope':'event','support':['first']}
+    second={'facet':'public_mask','scope':'event','support':['second']}
+    with_one_scene = dict.fromkeys(('first','second'),{'chapter':'bridge','scene':5})
+    assert not cast_persona.relevant_topic('archetype',[first,second],with_one_scene)
+    assert cast_persona.relevant_topic('archetype',[{**first,'scope':'recurring_habit'}],with_one_scene)
