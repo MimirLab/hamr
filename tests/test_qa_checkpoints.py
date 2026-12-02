@@ -442,12 +442,20 @@ def test_recheck_rescores_original_observations_without_a_checker(case, monkeypa
     ('Careful crews guide heavy wagons over winding roads today.', 30, False, False),
     ('Careful crews guide heavy wagons over narrow roads today.', 2.8, True, False),
 ])
+@pytest.mark.parametrize('direction',[None,'delivery','modified_words'])
 def test_independent_word_site_checks_preserve_both_transcripts_and_recheck(
-        case, monkeypatch, challenger, challenger_end, retaken, clears):
+        case, monkeypatch, challenger, challenger_end, retaken, clears, direction):
     store, jid, primary, calls, _, clips = case
     job = store.get(jid)
     unit = job['plan']['utterances'][0]
     unit['text'] = 'Careful crews guide heavy wagons over narrow roads today.'
+    if direction:
+        synthesis = unit['text']
+        if direction=='modified_words':
+            synthesis = synthesis.replace('heavy','empty')
+            clears = False
+        unit['performance'] = {'synthesis':synthesis,'cfg_scale':1,
+                               'instruction':'Use a quiet, measured delivery.'}
     if retaken:
         from audiobook.jobs import take_selection
 

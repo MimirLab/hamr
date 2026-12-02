@@ -65,9 +65,11 @@ def check_words(store, job, disputes, roles, primary, python, model, *, saved=No
     required = qa.retaken_boundary_checks(job)
     names = [phrase for name in roles if (phrase := comparison_tokens(name))]
     for unit, row in disputes:
+        delivery = unit.get('performance') or {}
         if (row['flags'] not in ([qa.RESIDUAL_WORD_REVIEW], [qa.WORD_ERROR_REVIEW])
                 or row['observation_warnings'] or 'cast_name_dispute' in row
-                or unit.get('performance') or unit.get('reaction') or unit.get('fragment_echo')
+                or delivery.get('event') or delivery.get('synthesis',unit['text'])!=unit['text']
+                or unit.get('reaction') or unit.get('fragment_echo')
                 or qa.boundary_confirmation(job, unit, required)):
             continue
         reference = comparison_tokens(unit['text'])
