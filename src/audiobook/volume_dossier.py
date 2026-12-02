@@ -1,0 +1,174 @@
+"""Preserve linked character appearances and the source of each observation."""
+import re
+
+from . import volume_cast, volumes
+from .core import Error, digest, key, writejson
+from .full_cast import NARRATOR
+
+
+SCHEMA = 1
+ADDRESS = re.compile(r'[a-f0-9]{64}')
+
+
+def resolve_members(store, series, mode, addresses):
+    sources = {row['number']: row for row in series['volumes']}
+    records = {}
+    for address in addresses:
+        number, separator, role_id = address.partition(':')
+        if (not separator or not number.isascii() or not number.isdecimal()
+                or len(number) > 9 or not role_id or role_id == NARRATOR):
+            raise Error('series_cast_member', 'Use the exact volume and role ID from hamr series cast.')
+        number = int(number)
+        if number not in sources:
+            raise Error('series_volume', 'Choose an existing volume number.')
+        volume = sources[number]
+        if number not in records:
+            records[number] = volume_cast.saved_record(store, series, volume, mode)
+        saved = records[number]
+        if saved is None:
+            raise Error('series_cast_pending', f'Prepare Full Cast for volume {number} first.')
+        role = next((role for role in saved['roles'] if role['id'] == role_id), None)
+        if role is None:
+            raise Error('series_cast_member', f'The chosen role is absent from volume {number}.')
+        yield volume, saved, role
+
+
+def citation(volume, blocks, anchor):
+    block = blocks.get(anchor.get('block'))
+    start, end = anchor.get('start'), anchor.get('end')
+    if block is None or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(block.source):
+        raise Error('series_evidence_changed', f'An evidence range is unavailable in volume {volume["number"]}.')
+    source = block.source[start:end]
+    checksum = digest(source.encode())
+    if anchor.get('sha256', checksum) != checksum or anchor.get('text', source) != source:
+        raise Error('series_evidence_changed', f'An evidence range has changed in volume {volume["number"]}.')
+    return {'volume': volume['number'], 'volume_id': volume['id'], 'source_sha256': volume['source_sha256'],
+            'block': block.id, 'start': start, 'end': end, 'text': source, 'sha256': checksum,
+            'locator': block.locator}
+
+
+def edition_blocks(store, series, numbers):
+    return {volume['number']: (volume, {block.id: block for block in doc.blocks})
+            for volume, doc in volumes.documents(store, series) if volume['number'] in numbers}
+
+
+def link_path(store, series, identifier, *, create=False):
+    if not ADDRESS.fullmatch(identifier):
+        raise Error('series_link_id', 'Use the exact identity link ID printed by hamr series link.')
+    parent = volumes.directory(store, series['id']) / 'cast-links'
+    if parent.is_symlink() or parent.is_junction() or (parent.exists() and not parent.is_dir()):
+        raise Error('unsafe_path', 'Series links must use a real directory.')
+    if create:
+        parent.mkdir(mode=0o700, exist_ok=True)
+    return parent / f'{identifier}.json'
+
+
+def link(store, series, mode, addresses, citations):
+    members = sorted(resolve_members(store, series, mode, addresses),
+                     key=lambda item: (item[0]['number'], item[2]['id']))
+    if len(members) < 2 or len({volume['number'] for volume, _, _ in members}) != len(members):
+        raise Error('series_link_members', 'Choose one role per volume from two or more volumes.')
+    witnesses = []
+    for value in citations:
+        volume_address, _, source_range = value.partition(':')
+        parts = [volume_address, *source_range.rsplit(':', 2)]
+        if len(parts) != 4 or not all(parts[index].isascii() and parts[index].isdecimal()
+                                      and len(parts[index]) <= 9 for index in (0, 2, 3)):
+            raise Error('series_link_witness', 'Use VOLUME:BLOCK:START:END for each source citation.')
+        number, block, start, end = parts
+        witnesses.append((int(number), {'block': block, 'start': int(start), 'end': int(end)}))
+    volume_cast.selection(series, [number for number, _ in witnesses])
+    sources = edition_blocks(store, series, {number for number, _ in witnesses})
+    row = {'schema_version': SCHEMA, 'series_sha256': series['sha256'], 'mode': mode, 'basis': 'editorial',
+           'members': [{'id': f'{volume["number"]}:{role["id"]}', 'record_sha256': record['sha256']}
+                       for volume, record, role in members],
+           'evidence': [citation(*sources[number], anchor) for number, anchor in witnesses]}
+    identifier = key(row)
+    with store.lock('series-cast'):
+        path = link_path(store, series, identifier, create=True)
+        if path.exists() or path.is_symlink():
+            if volumes.checked_json(path) != row:
+                raise Error('series_link_changed', 'The saved series identity link has changed.')
+        else:
+            writejson(path, row)
+    return {'id': identifier, **row}
+
+
+def read_link(store, series, mode, identifier):
+    row = volumes.checked_json(link_path(store, series, identifier))
+    if (not isinstance(row, dict) or key(row) != identifier or row.get('schema_version') != SCHEMA
+            or row.get('series_sha256') != series['sha256'] or row.get('mode') != mode):
+        raise Error('series_link_changed', 'Use an identity link for this exact series revision and analysis mode.')
+    if any(record['sha256'] != saved['record_sha256']
+           for saved, (_, record, _) in zip(
+               row['members'], resolve_members(store, series, mode, [item['id'] for item in row['members']]),
+               strict=True)):
+        raise Error('series_link_changed', 'The series identity link uses a different prepared cast.')
+    return {'id': identifier, **row}
+
+
+def cited_biography(volume, blocks, biography):
+    evidence = {row['id']: {**row, 'source': citation(volume, blocks, row['source'])}
+                for row in biography['evidence']}
+    claims = []
+    for claim in biography['claims']:
+        if not claim['support'] or any(item not in evidence for item in claim['support']):
+            raise Error('series_evidence_changed', 'A character claim has lost its source evidence.')
+        if any(span.get('evidence') not in claim['support'] for span in claim.get('witnesses', ())):
+            raise Error('series_evidence_changed', 'A character claim has a witness outside its cited evidence.')
+        for span in claim.get('witnesses', ()):
+            source = evidence[span['evidence']]['source']
+            if span['block'] != source['block'] or not source['start'] <= span['start'] < span['end'] <= source['end']:
+                raise Error('series_evidence_changed', 'A character claim has a witness outside its cited range.')
+        claims.append({**claim, 'observed_volume': volume['number'],
+                       'witnesses': [{**citation(volume, blocks, span), 'evidence': span['evidence']}
+                                     for span in claim.get('witnesses', ())]})
+    return {**biography, 'claims': claims, 'evidence': list(evidence.values())}
+
+
+def dossier(store, series, mode, identifier):
+    identity = read_link(store, series, mode, identifier)
+    members = list(resolve_members(store, series, mode, [item['id'] for item in identity['members']]))
+    sources = edition_blocks(store, series, {volume['number'] for volume, _, _ in members})
+    appearances = []
+    for volume, record, role in members:
+        number = volume['number']
+        local = record['dossiers'].get(role['id'], {})
+        row = {'volume': number, 'title': volume['title'], 'id': f'{number}:{role["id"]}',
+               'label': role['label'], 'source_sha256': volume['source_sha256']}
+        if biography := local.get('biography'):
+            row['biography'] = cited_biography(*sources[number], biography)
+        if descriptions := local.get('voice_descriptions'):
+            row['voice_descriptions'] = [{**description, 'source': citation(*sources[number], description['source'])}
+                                         for description in descriptions]
+        appearances.append(row)
+    return {'schema_version': SCHEMA, 'series': series['id'], 'revision': series['revision'],
+            'identity': identity, 'appearances': appearances}
+
+
+def actor_file(store, series, mode, number, choices):
+    """Bind chosen saved voices through the existing source-specific cast file."""
+    from . import cast_series
+
+    volume_cast.selection(series, [number])
+    volume = series['volumes'][number - 1]
+    selected = {}
+    for choice in choices:
+        identifier, separator, job_id = choice.partition('=')
+        if not separator or not job_id:
+            raise Error('series_actor_choice', 'Use LINK_ID=JOB for each saved actor.')
+        identity = read_link(store, series, mode, identifier)
+        job = store.get(job_id)
+        appearances = list(resolve_members(store, series, mode, [item['id'] for item in identity['members']]))
+        target = next((role for source, _, role in appearances if source['number'] == number), None)
+        origin = next((role for source, _, role in appearances
+                       if source['source_sha256'] == job['document']['source_sha256']), None)
+        if target is None or origin is None:
+            raise Error('series_actor_choice', 'The target volume and saved job must both belong to the identity link.')
+        if target['id'] in selected:
+            raise Error('series_actor_choice', 'Choose one actor reference for each destination role.')
+        selected[target['id']] = (job, origin['id'])
+    with store.lock('series-cast'):
+        roles = {role: {'voice': cast_series.pin(store, job, origin)}
+                 for role, (job, origin) in selected.items()}
+    return {'schema_version': 1, 'source_sha256': volume['source_sha256'], 'roles': roles}

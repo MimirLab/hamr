@@ -346,6 +346,8 @@ def parser():
     q.add_argument('--asr-profile',choices=asr_profiles,help='Choose offline speech verification (default: auto)')
     q.add_argument('--ocr-profile',choices=('auto','tesseract-fast'),help='Also set up scanned PDF support using this profile')
     sub('profiles','Show pinned candidate catalog and implemented profiles')
+    from .volume_cli import add_commands as add_volume_commands
+    add_volume_commands(sub)
     for name in ['plan','queue','open']:
         q=sub(name,{'plan':'Inspect and plan without model setup','queue':'Persist a headless job','open':'Review and start a document'}[name]); add_source(q)
         if name!='plan': q.add_argument('--voice',help='Saved voice name or cast:CHARACTER'); q.add_argument('--output',type=Path); q.add_argument('--parallel',type=int,choices=range(1,5),default=1,help='Concurrent generation streams; default 1'); q.add_argument('--label',help='Publication label appended to title, for example AI-generated comparison')
@@ -678,6 +680,9 @@ def dispatch(argv=None):
         elif a.command=='source':
             from .intake import extract_location
             emit(extract_location(a.book,a.location,a.output),jm)
+        elif a.command=='series':
+            from .volume_cli import execute
+            emit(execute(s,a),True)
         elif a.command=='plan':
             from .cast_analysis import mode, prepare
             from .intake import inspect_source

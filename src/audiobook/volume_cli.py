@@ -1,0 +1,74 @@
+"""CLI for the ordered source editions behind shared character dossiers."""
+import argparse
+from pathlib import Path
+
+
+def add_commands(sub):
+    parser = sub('series', 'Register and inspect ordered volumes for a shared cast')
+    commands = parser.add_subparsers(dest='series_command', required=True)
+    create = commands.add_parser('create', help='Save the books in their declared reading order')
+    create.add_argument('title')
+    create.add_argument('sources', nargs='+', type=Path)
+    append = commands.add_parser('add', help='Append books without editing an earlier series revision')
+    append.add_argument('series')
+    append.add_argument('sources', nargs='+', type=Path)
+    append.add_argument('--expect-revision', type=int, required=True)
+    inspect = commands.add_parser('inspect', help='Verify a series or list saved series')
+    inspect.add_argument('series', nargs='?')
+    inspect.add_argument('--revision', type=int)
+    inspect.add_argument('--content', action='store_true', help='Include the complete saved source text')
+    recover = commands.add_parser('recover', help='Restore a complete revision after an interrupted head update')
+    recover.add_argument('series')
+    recover.add_argument('--revision', type=int, required=True)
+    recover.add_argument('--expect-revision', type=int, required=True)
+    prepare = commands.add_parser('prepare', help='Prepare source-linked character dossiers for the volumes')
+    cast = commands.add_parser('cast', help='List prepared roles and possible cross-volume name matches')
+    link = commands.add_parser('link', help='Record which prepared roles portray the same character')
+    dossier = commands.add_parser('dossier', help='Read a linked character’s dossier across volumes')
+    actor_file = commands.add_parser('cast-file', help='Use saved actors in a volume through verified identity links')
+    for command in (prepare, cast, link, dossier, actor_file):
+        command.add_argument('series')
+        command.add_argument('--revision', type=int)
+        command.add_argument('--cast-analysis', choices=('code', 'enhanced'), default='enhanced')
+    selection = prepare.add_mutually_exclusive_group()
+    selection.add_argument('--volume', action='append', type=int, default=[])
+    selection.add_argument('--from-job', metavar='JOB', help='Reuse a saved whole-volume Full Cast plan')
+    link.add_argument('members', nargs='+', metavar='VOLUME:ROLE')
+    link.add_argument('--cite', action='append', default=[], metavar='VOLUME:BLOCK:START:END')
+    dossier.add_argument('link')
+    actor_file.add_argument('volume', type=int)
+    actor_file.add_argument('--actor', action='append', required=True, metavar='LINK_ID=JOB')
+    for command in (create, append, inspect, recover, prepare, cast, link, dossier, actor_file):
+        command.add_argument('--json', action='store_true', default=argparse.SUPPRESS)
+
+
+def execute(store, args):
+    from . import volumes
+
+    if args.series_command == 'create':
+        row = volumes.create(store, args.title, args.sources)
+        return {'schema_version':1, 'series':row, 'source_verified':True}
+    if args.series_command == 'add':
+        row = volumes.append(store, args.series, args.sources, expect_revision=args.expect_revision)
+        return {'schema_version':1, 'series':row, 'source_verified':True}
+    if args.series_command == 'recover':
+        row = volumes.recover(store, args.series, args.revision, expect_revision=args.expect_revision)
+        return {'schema_version':1, 'series':row, 'source_verified':True}
+    if args.series_command in ('prepare', 'cast', 'link', 'dossier', 'cast-file'):
+        from . import volume_cast
+
+        series = volumes.read(store, args.series, args.revision)
+        if args.series_command == 'prepare':
+            if args.from_job:
+                return volume_cast.adopt(store, series, args.cast_analysis, args.from_job)
+            return volume_cast.prepare(store, series, args.cast_analysis, args.volume)
+        if args.series_command == 'cast':
+            return volume_cast.catalog(store, series, args.cast_analysis)
+        from . import volume_dossier
+
+        if args.series_command == 'link':
+            return volume_dossier.link(store, series, args.cast_analysis, args.members, args.cite)
+        if args.series_command == 'cast-file':
+            return volume_dossier.actor_file(store, series, args.cast_analysis, args.volume, args.actor)
+        return volume_dossier.dossier(store, series, args.cast_analysis, args.link)
+    return volumes.inspect(store, args.series, revision=args.revision, content=args.content)
