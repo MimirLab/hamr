@@ -8,7 +8,8 @@ from .core import Block, digest
 from .dialogue_actions import DIRECTED_WATCH_ASIDE, REPORT_NAME
 from .dialogue_analysis import ADVERBIAL_PRONOUN_REPORT, OUTCRY_AND_RECOIL, visible_source
 from .dialogue_context import addressed_owners, compatible, named_roles, protected_ownership, vocative
-from .dialogue_exchange import EMBARRASSED_BEAT, NEW_PARTICIPANT, SECOND_PERSON
+from .dialogue_exchange import EMBARRASSED_BEAT, NEW_PARTICIPANT, SECOND_PERSON, VISIT_BREAK
+from .dialogue_visits import ENTRY
 
 
 SPEECH_TAG = re.compile(
@@ -77,6 +78,17 @@ ADDRESSEE_LOOK = re.compile(
     r'(?:^|(?<=[.!?]))[ \t]*(?P<actor>He|She) (?:stared|glared|looked) '
     r'(?:(?:up|back|down) )?at (?P<target>him|her)\.[ \t]*$')
 RETRY = re.compile(r'(?:try|go|do it)[.,!]?[ \t]+(?:again|once more)[.!?]',re.I)
+
+CONTINUE_URGE = re.compile(r"(?:keep going|go on|keep at it|carry on|don[’']t stop)[,.!]",re.I)
+REPEATED_ATTEMPT = re.compile(
+    r'(?P<actor>He|She) (?:tried again|had another go|(?:pressed|went) on|made another attempt)\b')
+REQUEST_TO_SELF = re.compile(r'(?:please )?(?P<verb>[a-z]{3,})(?: [a-z-]+){0,3} me[.!?]',re.I)
+REQUEST_FOR_DIRECTNESS = re.compile(
+    r"(?:(?:just|please) |you can )?(?:ask|tell) me to (?P<action>[a-z]+(?: [a-z-]+){0,5}) "
+    r"if that(?:['’]s| is) what you (?:mean|want)[.!?]",re.I)
+ACKNOWLEDGED_REQUEST = re.compile(r'(?:then|please) (?P<action>[a-z]+(?: [a-z-]+){0,5})[.!?]',re.I)
+AGREES_TO_REPHRASE = re.compile(r'(?:okay|ok|fine|right|all right)(?:, (?:okay|fine|right))?[,.!]',re.I)
+REPLY_REACTION = re.compile(r'(?P<actor>He|She) (?:sighed|frowned|paused|exhaled|hesitated)\.[ \t]+')
 
 
 @dataclass(frozen=True)
@@ -414,6 +426,67 @@ def witnessed_renewed_offer(fragments, roles, blocks, order, speaker, *, manual=
             assignments.extend((q,proposer) for q in retry.quotes if speaker(q) is None)
             yield assignments,proof
             break
+
+
+def witnessed_rephrased_request(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Assign a paired exchange when a demand is explicitly clarified and repeated."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(2,len(groups)-3):
+        before,other,urging,demand,response,agreement = groups[i-2:i+4]
+        if tuple(map(len,(urging,demand,response,agreement)))!=(2,1,1,2):
+            continue
+        actors = [{owner for q in group if (owner:=speaker(q))} for group in (before,other)]
+        if any(len(owners)!=1 for owners in actors) or actors[0]==actors[1]:
+            continue
+        proposer,listener = (next(iter(owners)) for owners in actors)
+        scene = urging[0]['scene']
+        runs = (before,other,urging,demand,response,agreement)
+        indexes = [order[group[0]['parts'][0]['block']] for group in runs]
+        first,previous,start,ask,reply,last = indexes
+        if not 0<previous-first<=8 or (start,ask,reply,last)!=(previous+1,previous+3,previous+4,previous+5):
+            continue
+        paragraphs = [_source_paragraph(group,scene,blocks,order,manual) for group in runs]
+        if any(row is None for row in paragraphs):
+            continue
+        lead,partner,urge,request,answer,confirmation = paragraphs
+        actor,other_actor = _attached_pronoun(lead),_attached_pronoun(partner)
+        if (actor not in POSSESSIVE or other_actor not in POSSESSIVE or actor==other_actor
+                or not compatible(roles[proposer],actor) or not compatible(roles[listener],other_actor)):
+            continue
+        rows = (urge,request,answer,confirmation)
+        if (any(row.after.strip() for row in rows) or request.before.strip()
+                or not (start_tag:=urge.tag()) or start_tag['actor'].casefold()!=actor
+                or not (end_tag:=confirmation.tag()) or end_tag['actor'].casefold()!=actor
+                or not (attempt:=REPEATED_ATTEMPT.match(urge.before)) or attempt['actor'].casefold()!=other_actor
+                or not (reaction:=REPLY_REACTION.fullmatch(answer.before)) or reaction['actor'].casefold()!=other_actor
+                or not CONTINUE_URGE.fullmatch(urge.words(0)) or not urge.words().endswith('?')
+                or not SECOND_PERSON.search(urge.words()) or not AGREES_TO_REPHRASE.fullmatch(confirmation.words(0))):
+            continue
+        final_request = re.split(r'[.!?]+[ \t]+',request.words())[-1]
+        imperative = REQUEST_TO_SELF.fullmatch(final_request)
+        clarification = REQUEST_FOR_DIRECTNESS.match(answer.words())
+        repeated = ACKNOWLEDGED_REQUEST.fullmatch(confirmation.words())
+        if (not imperative or not clarification or not repeated
+                or clarification['action'].casefold()!=repeated['action'].casefold()
+                or clarification['action'].split()[0].casefold()!=imperative['verb'].casefold()):
+            continue
+        action = _body_source(blocks[ask-1],manual)
+        pronoun = 'him' if actor=='he' else 'her'
+        if (not action or not action.casefold().startswith(other_actor+' ')
+                or not re.search(r'\b'+re.escape(imperative['verb'])+rf' {pronoun}\b',action,re.I)):
+            continue
+        names = named_roles(roles,scene)
+        assignments = []
+        for row,owner,opposite in ((urge,proposer,listener),(request,proposer,listener),
+                                   (answer,listener,proposer),(confirmation,proposer,listener)):
+            if any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',())
+                   or vocative(row.words(j),names) not in (None,opposite) for j,q in enumerate(row.quotes)):
+                break
+            assignments.extend((q,owner) for q in row.quotes if speaker(q) is None)
+        else:
+            context = [(block,_body_source(block,manual)) for block in blocks[first:last+1]]
+            if not any(text is None or ENTRY.search(text) or VISIT_BREAK.search(text) for _,text in context):
+                yield assignments,_paragraph_proof(Paragraph(block,text,()) for block,text in context)
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):

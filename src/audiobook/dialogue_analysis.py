@@ -2967,7 +2967,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     if identity_revision>=173:
         from .dialogue_explanations import (witnessed_action_exchange, witnessed_conditions,
-                                            witnessed_explanations, witnessed_named_resumption, witnessed_renewed_offer)
+                                            witnessed_explanations, witnessed_named_resumption, witnessed_renewed_offer,
+                                            witnessed_rephrased_request)
 
         recoveries = (witnessed_explanations,)
         if identity_revision>=174:
@@ -2976,8 +2977,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             recoveries += (witnessed_action_exchange,witnessed_named_resumption)
         if identity_revision>=176:
             recoveries += (witnessed_renewed_offer,)
+        if identity_revision>=177:
+            recoveries += (witnessed_rephrased_request,)
         for recover in recoveries:
-            allow_pronoun_tags = recover in (witnessed_action_exchange,witnessed_named_resumption,witnessed_renewed_offer)
+            allow_pronoun_tags = recover in (witnessed_action_exchange,witnessed_named_resumption,
+                                             witnessed_renewed_offer,witnessed_rephrased_request)
             for assignments,proof in recover(list(turns.values()),roles,document.blocks,block_order,attributed_name):
                 observations = [reports.get(q['id']) for q,_ in assignments]
                 if all(not row or allow_pronoun_tags and row['actor'].casefold() in ('he','she')

@@ -3067,3 +3067,51 @@ def test_same_speaker_reassurance_and_refusal_require_distinct_printed_witnesses
     if restored:
         assert actor_rows(result,'he said,')==['Narrator']
         assert [u['cast']['label'] for u in result['utterances'] if 'She looked back at him.' in u['text']]==['Narrator']
+
+
+@pytest.mark.parametrize('case',['matched','different_request','unverified_partner','new_participant'])
+def test_rephrased_action_request_uses_both_confirmed_voices_and_the_printed_action(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    action = 'Then pull faster.' if case=='different_request' else 'Then push faster.'
+    setup = 'Nora entered the workshop.' if case=='new_participant' else 'The wheels were pointing another way.'
+    urge = 'He had another go. “Keep going,” she said, grinning. “Is that as far as you can go?”'
+    strings = (
+        '“I can hold it,” she said.',setup,'“Good,” he said.',urge,
+        'He tried to push her forward, but the trolley kept going another way.',
+        '“Is that all? Push me!”',
+        'He exhaled. “Please ask me to push faster if that is what you want. I can manage that.”',
+        f'She gave him a look. “All right,” she said. “{action}”',
+    )
+    doc = Document('Workshop','text','rephrased-action-request',[
+        Block(str(i),line,{}) for i,line in enumerate(strings)
+    ])
+    config = {'roles':{'finn':{'label':'Finn'},'mira':{'label':'Mira'},'nora':{'label':'Nora'}}}
+    raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    context = [{'block':str(i),'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+               for i,line in enumerate(strings)]
+    trusted = {'0':'mira'}
+    if case!='unverified_partner':
+        trusted['2'] = 'finn'
+    decisions = {}
+    for target in cast_analysis.targets(raw):
+        part, = target['parts']
+        if (owner:=trusted.get(part['block'])):
+            decisions[target['id']] = {'speaker':owner,'parts':target['proof'],'request_sha256':'dialogue'}
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':decisions,'oversized':[],'runs':[{'request_sha256':'dialogue',
+                                                            'targets':list(decisions),'source':context}]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    expected = {'3':['mira','mira'],'5':['mira'],'6':['finn'],'7':['mira','mira']}
+    for block,owners in expected.items():
+        selected = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']==block]
+        assert [q['speaker'] for q in selected]==(owners if case=='matched' else [None]*len(owners))
+        if case=='matched':
+            assert all(q['attribution_witness']['parts']==context for q in selected)
+    if case=='matched':
+        assert actor_rows(result,'He exhaled.')==['Narrator']
+        assert actor_rows(result,'she said, grinning.')==['Narrator']
+        assert actor_rows(result,'She gave him a look.')==['Narrator']
