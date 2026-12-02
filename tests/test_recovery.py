@@ -479,10 +479,21 @@ def test_parallel_checkpoint_deduplicates_identical_missing_takes(job,monkeypatc
             data=(np.sin(np.arange(RATE*3)*2*np.pi*200/RATE)*10000).astype('<i2').tobytes()
             return validate_pcm(data)
     monkeypatch.setattr(module,'Engine',Fake)
+    monkeypatch.setattr(module,'RENDER_PROGRESS_INTERVAL',60)
+    saves = []
+    save = s.save
+
+    def record_save(state, **options):
+        saves.append((state['status'], len(state['clips'])))
+        save(state, **options)
+
+    monkeypatch.setattr(s,'save',record_save)
     result=render(s,j['id']);saved=s.get(j['id'])
     assert result['status']=='ready' and len(calls)==2 and active[1]==2
     assert saved['clips']['u00001']==saved['clips']['u00003']
     assert saved['progress']['completed_utterances']==3
+    assert all(count==0 for status,count in saves if status=='rendering')
+    assert ('ready',3) in saves
     companion=json.loads((Path(result['output'])/'companion.json').read_text())
     assert [u['id'] for u in companion['segments']]==['u00001','u00002','u00003']
 
