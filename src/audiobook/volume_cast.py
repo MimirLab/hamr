@@ -104,8 +104,8 @@ def prepare(store, series, mode, numbers=()):
 
     wanted = selection(series, numbers)
     with store.lock('series-cast'):
-        for volume, doc in volumes.documents(store, series):
-            if volume['number'] not in wanted or saved_record(store, series, volume, mode):
+        for volume, doc in volumes.documents(store, series, wanted):
+            if saved_record(store, series, volume, mode):
                 continue
             print(f'Preparing Full Cast for volume {volume["number"]}.', file=sys.stderr, flush=True)
             path = record_path(store, series, volume, mode)

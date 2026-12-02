@@ -1,4 +1,5 @@
 """Preserve linked character appearances and the source of each observation."""
+from itertools import combinations
 import re
 
 from . import volume_cast, volumes
@@ -52,7 +53,46 @@ def citation(volume, blocks, anchor):
 
 def edition_blocks(store, series, numbers):
     return {volume['number']: (volume, {block.id: block for block in doc.blocks})
-            for volume, doc in volumes.documents(store, series) if volume['number'] in numbers}
+            for volume, doc in volumes.documents(store, series, numbers)}
+
+
+def find_evidence(store, series, mode, addresses, numbers=()):
+    """Find exact co-mentions for editorial review without assigning an identity."""
+    members = list(resolve_members(store, series, mode, addresses))
+    patterns = {}
+    for volume, _, role in members:
+        address = f'{volume["number"]}:{role["id"]}'
+        forms = {tuple(name.split()) for name in (role['label'], *role.get('aliases', ())) if name.strip()}
+        expressions = [r'\s+'.join(map(re.escape, words))
+                       for words in sorted(forms, key=lambda words: (-len(' '.join(words)), words))]
+        patterns[address] = re.compile(r'(?<![\w’\'-])(?:' + '|'.join(expressions) + r')(?![\w’\'-])', re.I)
+    if len(patterns) < 2 or len(patterns) != len(members):
+        raise Error('series_evidence_members', 'Choose at least two distinct prepared roles.')
+    passages = []
+    for volume, document in volumes.documents(store, series, volume_cast.selection(series, numbers)):
+        for block in document.blocks:
+            hits = [(match.start(), match.end(), address, ' '.join(match[0].casefold().split()))
+                    for address, pattern in patterns.items()
+                    for match in pattern.finditer(block.source)]
+            nearest = {}
+            for left, right in combinations(sorted(hits), 2):
+                first, left_end, left_role, left_name = left
+                right_start, end, right_role, right_name = right
+                if left_end > right_start or left_role == right_role or left_name == right_name:
+                    continue
+                pair = tuple(sorted((left_role, right_role)))
+                candidate = (right_start - left_end, first, left_end, right_start, end)
+                if pair not in nearest or candidate < nearest[pair]:
+                    nearest[pair] = candidate
+            for pair, (distance, first, left_end, right_start, end) in nearest.items():
+                anchor = {'block': block.id, 'start': 0, 'end': len(block.source)}
+                passages.append({'cite': f'{volume["number"]}:{block.id}:0:{len(block.source)}',
+                                 'source': citation(volume, {block.id: block}, anchor),
+                                 'members': list(pair), 'distance': distance,
+                                 'mentions': [{'start': first, 'end': left_end},
+                                              {'start': right_start, 'end': end}]})
+    return {'schema_version': SCHEMA, 'series': series['id'], 'revision': series['revision'], 'mode': mode,
+            'matches': sorted(passages, key=lambda row: row['distance'])}
 
 
 def link_path(store, series, identifier, *, create=False):

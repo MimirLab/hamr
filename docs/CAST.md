@@ -156,9 +156,10 @@ hamr series inspect SERIES_ID --revision 1 --json
 
 Preparation uses configured local cast analysis. Use `--cast-analysis code` to discover roles and printed voice descriptions without loading a model. Use the same mode when listing, linking, and reading those dossiers. Repeat an interrupted preparation command to continue. `--volume NUMBER` limits preparation to one or more books. `--from-job JOB` reuses a completed whole-volume cast from the same state.
 
-The cast listing shows matching names as leads. If the veiled envoy in volume one is revealed as Mara Vale in volume two, use the two volume-prefixed role IDs printed by the cast listing. Add the reveal as a source citation using the block ID and character offsets from `series inspect --content`.
+The cast listing shows matching names as leads. If the veiled envoy in volume one is revealed as Mara Vale in volume two, use the two volume-prefixed role IDs from the cast listing. `series evidence` finds passages that mention both roles or their aliases. Read the passage to check what it actually says, then use its `cite` value to record the reveal. `series inspect --content` shows the full source if you need more context.
 
 ```sh
+hamr series evidence SERIES_ID 1:ROLE_ONE 2:ROLE_TWO --volume 2 --json
 hamr series link SERIES_ID 1:ROLE_ONE 2:ROLE_TWO --cite 2:BLOCK:START:END --json
 hamr series dossier SERIES_ID LINK_ID --json
 ```

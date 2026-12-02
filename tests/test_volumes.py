@@ -149,6 +149,38 @@ def test_a_later_dossier_claim_keeps_its_scope_and_rejects_moved_witnesses(tmp_p
     assert error.value.code == 'series_evidence_changed'
 
 
+def test_series_evidence_returns_exact_copyable_spans_without_joining_roles(tmp_path, capsys):
+    from audiobook import volume_cast, volume_dossier
+
+    first, second, third = (tmp_path / name for name in ('first.txt', 'second.txt', 'third.txt'))
+    first.write_text('“Open the gate,” said the veiled envoy.', encoding='utf-8')
+    second.write_text('“I will return,” said Mara Vale.', encoding='utf-8')
+    third.write_text('The veiled envoy was Mara Vale.\n\nMara Vale greeted Mara Valencourt.\n\n'
+                     '“Mara Vale may be the veiled envoy,” said the scout.\n\n'
+                     '“We should go,” said Mara Vale.', encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', [first, second, third])
+    catalog = volume_cast.prepare(store, series, 'code')
+    envoy = next(role['id'] for role in catalog['volumes'][0]['roles'] if role['label'] == 'the veiled envoy')
+    mara = next(role['id'] for role in catalog['volumes'][1]['roles'] if role['label'] == 'Mara Vale')
+    base = ['--home', str(store.root), 'series']
+    assert main([*base, 'evidence', series['id'], envoy, mara, '--volume', '3', '--cast-analysis', 'code']) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert [row['source']['text'] for row in result['matches']] == [
+        'The veiled envoy was Mara Vale.', '“Mara Vale may be the veiled envoy,” said the scout.']
+    proof = result['matches'][0]
+    assert proof['source']['volume_id'] == series['volumes'][2]['id']
+    assert set(proof['members']) == {envoy, mara}
+    assert [proof['source']['text'][span['start']:span['end']] for span in proof['mentions']] == [
+        'The veiled envoy', 'Mara Vale']
+    assert not (volumes.directory(store, series['id']) / 'cast-links').exists()
+    identity = volume_dossier.link(store, series, 'code', [envoy, mara], [proof['cite']])
+    assert identity['evidence'] == [proof['source']]
+
+    later_mara = next(role['id'] for role in catalog['volumes'][2]['roles'] if role['label'] == 'Mara Vale')
+    assert volume_dossier.find_evidence(store, series, 'code', [mara, later_mara])['matches'] == []
+
+
 def test_dossier_links_survive_new_planner_rules_and_reuse_an_older_job(tmp_path):
     from audiobook import jobs, volume_cast, volume_dossier
     from audiobook.planner import RULE_NUMBER, RULES
