@@ -113,6 +113,40 @@ def test_saved_job_followups_use_the_invoking_installation_and_state(
     assert row['resume']==installation.shell_command([*saved,'resume',job['id']])
 
 
+@pytest.mark.parametrize('mode', ['paired', 'limited_cpu', 'limited_ram', 'fallback'])
+def test_fluid_batch_can_use_two_independent_workers_in_source_order(monkeypatch, mode):
+    from threading import Barrier
+
+    from audiobook import asr_fluid, qa_cache
+    from audiobook.core import Error
+
+    requests = [{'id':index} for index in range(qa_cache.BATCH_SIZE)]
+    recipe = asr_fluid.Recipe('/fixture/python', '/fixture/model')
+    both_running = Barrier(2, timeout=5)
+    calls = []
+    monkeypatch.setattr(qa_cache.os, 'sched_getaffinity', lambda _: range(4 if mode=='limited_cpu' else 8),
+                        raising=False)
+    monkeypatch.setattr(qa_cache, 'memory_available', lambda: asr_fluid.BOOK_RAM_HEADROOM *
+                        (1 if mode=='limited_ram' else 2))
+
+    def observe(current, rows):
+        calls.append((current, rows))
+        if rows != requests:
+            both_running.wait()
+            if mode=='fallback' and rows[0]['id']==0:
+                raise Error('asr_diagnostic_memory', 'Memory changed during dispatch.')
+        return [row['id'] for row in rows]
+
+    monkeypatch.setattr(qa_cache, 'observe_many', observe)
+    assert qa_cache.recognize_fluid_batch(recipe, requests)==list(range(len(requests)))
+    if mode in ('limited_cpu','limited_ram'):
+        assert calls==[(recipe,requests)]
+    else:
+        assert sorted(rows[0]['id'] for _, rows in calls[:2])==[0,1]
+        assert calls[0][0] is not calls[1][0]
+        assert calls[2:]==([(recipe,requests)] if mode=='fallback' else [])
+
+
 def test_open_uses_automatically_selected_fluid_for_publication(tmp_path,capsys,monkeypatch):
     from audiobook import asr_fluid, qa_cache
     from audiobook.core import filehash, loadjson

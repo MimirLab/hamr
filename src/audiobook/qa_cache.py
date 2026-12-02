@@ -4,11 +4,13 @@ Store them beside the pinned clip so normal clip GC also removes its observation
 Never cache expected text, review decisions or a speech-quality pass.
 """
 from __future__ import annotations
-import contextlib,json,math,shutil,subprocess,sys,time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+import contextlib,json,math,os,shutil,subprocess,sys,time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from .asr_fluid import Recipe, observe_many
+from .asr_fluid import BOOK_RAM_HEADROOM, Recipe, memory_available, observe_many
 from .core import Error,RATE,digest,filehash,key,loadjson,writejson,fault
 from .jobs import clip_key,valid_clip,valid_take
 
@@ -188,6 +190,26 @@ def write_observation(store,k,receipt,identity,row,provenance='fresh unprompted 
     writejson(p,{'schema_version':1,'observer_sha256':key(identity),'pcm_sha256':receipt['sha256'],
                  'observation':raw,'observation_sha256':key(raw),'provenance':provenance,'recorded':time.time()})
 
+
+def recognize_fluid_batch(recipe, requests):
+    # The pinned Fluid workers use two inference threads each. Reserve room
+    # for other host work and the longer passages each worker may receive.
+    if len(requests) >= BATCH_SIZE and hasattr(os, 'sched_getaffinity') and len(os.sched_getaffinity(0)) >= 8 and (
+            memory_available() or 0) >= 2 * BOOK_RAM_HEADROOM:
+        try:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                even = executor.submit(observe_many, recipe, requests[::2])
+                odd = executor.submit(observe_many, replace(recipe), requests[1::2])
+                rows = [None] * len(requests)
+                rows[::2] = even.result()
+                rows[1::2] = odd.result()
+            return rows
+        except Error as exc:
+            if exc.code not in ('asr_diagnostic_memory', 'asr_diagnostic_failed'):
+                raise
+    return observe_many(recipe, requests)
+
+
 def recognize(python, model, clips):
     """Decode supplied PCM without sending the worker the expected words."""
     if isinstance(model,Recipe):
@@ -196,7 +218,7 @@ def recognize(python, model, clips):
             path=Path(clip['path'])
             receipt=clip.get('receipt') or {'samples':path.stat().st_size//2,'sha256':filehash(path)}
             requests.append({'pcm':str(path),'samples':receipt['samples'],'pcm_sha256':receipt['sha256']})
-        return [raw_observation({**row,'segments':[]}) for row in observe_many(model,requests)]
+        return [raw_observation({**row,'segments':[]}) for row in recognize_fluid_batch(model,requests)]
     worker=Path(__file__).with_name('qa_worker.py')
     request={'model':str(Path(model).absolute()),'clips':clips}
     try:
