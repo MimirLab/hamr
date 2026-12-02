@@ -92,6 +92,13 @@ def test_orphan_elisions_use_the_printed_words_instead_of_case_or_all_lowercase_
     assert quotations(incomplete,recover_orphan_apostrophes=True)==quotations(incomplete)
 
 
+def test_a_closed_curly_single_quote_is_preserved_by_malformed_quote_recovery():
+    source = 'Mira said, "He wrote ‘em’ in the margin. “That was the whole message,” he said."'
+    before = quotations(source,recover_orphan_apostrophes=True)
+    assert not before.unresolved and [row.depth for row in before.quotations] == [0,1,1]
+    assert quotations(source,recover_orphan_apostrophes=True,inline_mixed_closer=True) == before
+
+
 def test_full_cast_assigns_quotes_after_orphan_contraction_without_rewriting_the_source():
     from audiobook.core import Block, Document
     from audiobook.planner import plan

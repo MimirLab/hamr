@@ -1279,13 +1279,17 @@ def test_a_mixed_single_quote_does_not_absorb_the_next_explicit_speaker():
     assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
 
 
-@pytest.mark.parametrize('cutoff', ['"Go on, you can do it—“', '“Wait, I was trying to—"'])
-def test_a_mixed_interruption_at_paragraph_end_does_not_absorb_the_next_tag(cutoff):
+@pytest.mark.parametrize(('cutoff','prior_rule'), [
+    ('"Go on, you can do it—“','faithful-197'),
+    ('“Wait, I was trying to—"','faithful-197'),
+    ('“Hold on, I have to—“','faithful-198'),
+])
+def test_a_mixed_interruption_at_paragraph_end_does_not_absorb_the_next_tag(cutoff,prior_rule):
     lines = [cutoff, '"Please stop," said Mira.']
     document = Document('An interruption','text','edition',[
         Block(str(index), line, {}) for index,line in enumerate(lines)
     ])
-    old = plan(document,{'full_cast':True},rule_revision='faithful-197')
+    old = plan(document,{'full_cast':True},rule_revision=prior_rule)
     current = plan(document,{'full_cast':True})
     voices = {role['id']:role['label'] for role in current['full_cast']['roles']}
     interrupted, reply = current['full_cast']['quotation_fragments']
@@ -1294,6 +1298,42 @@ def test_a_mixed_interruption_at_paragraph_end_does_not_absorb_the_next_tag(cuto
     assert reply['parts'] == [{'block':'1','start':0,'end':len('"Please stop,"')}]
     assert voices[reply['speaker']] == 'Mira'
     assert not any(row['parts'] == reply['parts'] for row in old['full_cast']['quotation_fragments'])
+    assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
+
+
+@pytest.mark.parametrize(('line','first','second'),[
+    ('"I left the lantern there!” or “Try the window!”','"I left the lantern there!”','“Try the window!”'),
+    ('"I left the lantern there.” She waved. “Try the window!”','"I left the lantern there.”','“Try the window!”'),
+    ('"Go look for ‘em.” “Try the window!”','"Go look for ‘em.”','“Try the window!”'),
+])
+def test_a_mixed_quote_keeps_adjacent_speech_separate(line, first, second):
+    document = Document('Lost light','text','edition',[Block('b',line, {})])
+    prior = plan(document,{'full_cast':True},rule_revision='faithful-198')
+    current = plan(document,{'full_cast':True})
+    quotes = current['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in quotes] == [
+        [{'block':'b','start':line.index(quote),'end':line.index(quote)+len(quote)}]
+        for quote in (first,second)]
+    assert not any(row['parts']==quotes[0]['parts'] for row in prior['full_cast']['quotation_fragments'])
+    assert quotes[0]['mixed_delimiters']
+    assert ' '.join(unit['text'] for unit in current['utterances']) == line
+
+
+def test_short_explicit_tags_recover_mixed_turns_without_merging_unnamed_speakers():
+    lines = ['"Leave the keys!” cried another.', '"Go now!” asked another.',
+             '"Fine,” Mira spat.', '“Wait!” Mira spat out the seeds.']
+    document = Document('Lost keys','text','edition',[
+        Block(str(index),line,{}) for index,line in enumerate(lines)
+    ])
+    prior = plan(document,{'full_cast':True},rule_revision='faithful-198')
+    current = plan(document,{'full_cast':True})
+    voices = {role['id']:role['label'] for role in current['full_cast']['roles']}
+    first, second, named, action = current['full_cast']['quotation_fragments']
+    assert voices[first['speaker']] == voices[second['speaker']] == 'another'
+    assert first['speaker'] != second['speaker']
+    assert voices[named['speaker']] == 'Mira'
+    assert action.get('surface_label') is None
+    assert not any(row['parts']==first['parts'] for row in prior['full_cast']['quotation_fragments'])
     assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
 
 

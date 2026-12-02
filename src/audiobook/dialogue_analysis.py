@@ -14,6 +14,8 @@ MIXED_CUTOFF_CLOSERS = {'"': '“”', '“': '"'}
 SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
 LEADING_CONTRACTION = re.compile(
     r"'(?:t(?:is|was|were|will|would|had)(?:n['’]t)?\b|em\b|change\b|at-a-boy\b|a(?=\s+(?:course|did)\b))",re.I)
+CURLY_ELISION = re.compile(r'‘(?:em|till?)\b',re.I)
+MIXED_QUOTE_FOLLOWUP = re.compile(r"[ \t]+(?:(?:(?:and|or)[ \t]+)?“|(?:He|She|They)\b)")
 RECIPIENT_PREFIX = re.compile(r'\bto[ \t]+$',re.I)
 ELIDED_RECIPIENT = re.compile(r"[A-Z][^\W\d_]*(?:-[A-Z][^\W\d_]*)*(?=[.!?]+(?![.!?'’]))")
 CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
@@ -122,7 +124,7 @@ class QuoteScan:
 
 
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
-               paragraph_mixed_closer=False, mixed_reporting_clause=None):
+               paragraph_mixed_closer=False, mixed_reporting_clause=None, inline_mixed_closer=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -130,17 +132,19 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     """
     scan = scan_quotations(text,elided_recipients,repeated_nested_closer,
                            paragraph_mixed_closer=paragraph_mixed_closer,
-                           mixed_reporting_clause=mixed_reporting_clause)
+                           mixed_reporting_clause=mixed_reporting_clause,inline_mixed_closer=inline_mixed_closer)
     if not recover_orphan_apostrophes:
         return scan
-    contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
+    contractions = {row['start'] for row in scan.unresolved
+                    if LEADING_CONTRACTION.match(text,row['start'])
+                    or inline_mixed_closer and CURLY_ELISION.match(text,row['start'])}
     if not contractions:
         return scan
     # A straight apostrophe at the start of 'tis can be a printed quote.
     # Only revisit openings that never acquired a closing mark.
     recovered = scan_quotations(text,elided_recipients,repeated_nested_closer,contractions,
                                 paragraph_mixed_closer=paragraph_mixed_closer,
-                                mixed_reporting_clause=mixed_reporting_clause)
+                                mixed_reporting_clause=mixed_reporting_clause,inline_mixed_closer=inline_mixed_closer)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -153,7 +157,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
 
 
 def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=(), *,
-                    paragraph_mixed_closer=False, mixed_reporting_clause=None):
+                    paragraph_mixed_closer=False, mixed_reporting_clause=None, inline_mixed_closer=False):
     result = QuoteScan()
     stack = []
     line_has_text = False
@@ -204,7 +208,8 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             mixed = text.find('”', position+1, paragraph_end) < 0
             closes = closes or mixed
         elif (mixed_reporting_clause is not None and len(stack) == 1 and before in '—–'
-              and character in MIXED_CUTOFF_CLOSERS.get(stack[-1]['opening'], ())):
+              and (character in MIXED_CUTOFF_CLOSERS.get(stack[-1]['opening'], ())
+                   or inline_mixed_closer and character == stack[-1]['opening'] == '“')):
             paragraph_end = text.find('\n\n', position+1)
             paragraph_end = len(text) if paragraph_end < 0 else paragraph_end
             if not text[position+1:paragraph_end].strip():
@@ -213,6 +218,12 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                 and stack[-1]['closing'] in ('"', "'") and before in ',.!?…'
                 and '\n' not in text[stack[-1]['start']:position]
                 and mixed_reporting_clause.match(text, position+1)):
+            closes = mixed = True
+        elif (inline_mixed_closer and len(stack) == 1 and character == '”'
+                and stack[-1]['opening'] == '"' and before in '.!?…'
+                and '\n' not in text[stack[-1]['start']:position]
+                and MIXED_QUOTE_FOLLOWUP.match(text,position+1)):
+            # A new narrative sentence or a coordinated quotation stays outside this turn.
             closes = mixed = True
         elif (paragraph_mixed_closer and stack and character == '”' and stack[-1]['closing'] == '"'
                 and before in '.!?…' and (not after or after.isspace())):
@@ -527,7 +538,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
                     native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
                     action_reports=False, interposed_reports=False, repeated_word_reports=False,
-                    descriptive_subjects=False):
+                    descriptive_subjects=False, brief_spoken_tags=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
     from .dialogue_titles import fold_title_wraps
@@ -617,6 +628,12 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         cue = r'(?P<verb>demanded|intimated)'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{closing}')
                              for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
+    indefinite_tag = None
+    if brief_spoken_tags:
+        complete_tags.append(re.compile(rf'\s*,?\s*{speaker}[ \t]+(?P<verb>spat){closing}'))
+        indefinite_tag = re.compile(rf'\s*,?\s*(?P<verb>said|cried|shouted|asked)[ \t]+'
+                                    rf'(?P<actor>another){closing}')
+        complete_tags.append(indefinite_tag)
     if vocal_outcry_reports:
         cue = r'(?P<verb>screamed)\b'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{adverb}{closing}')
@@ -923,6 +940,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       'mention_start':offset+first, 'mention_end':offset+last,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
+                      **({'indefinite_report':True} if match.re is indefinite_tag else {}),
                       **({'rejoinder':True} if match.re in rejoinder_patterns else {}),
                       **({'wrapped_reporting_manner':True} if wrapped_manner else {}),
                       **({'standalone_report':True} if prior_paragraph else {}),
@@ -1194,7 +1212,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         named = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
         speaker = rf'(?:{named}|he|she|they|we|I)'
         cue = rf'(?:{cue_pattern}|cried|exclaimed|responded)(?!\w)'
-        mixed_reporting_clause = re.compile(rf'[ \t]+(?:{cue}[ \t]+{speaker}|{speaker}[ \t]+{cue})'
+        alternate = ''
+        if identity_revision>=126:
+            alternate = rf'|(?:said|cried|shouted|asked)[ \t]+another|{speaker}[ \t]+spat'
+        mixed_reporting_clause = re.compile(rf'[ \t]+(?:{cue}[ \t]+{speaker}|{speaker}[ \t]+{cue}{alternate})'
                                             r'(?:[ \t]+[a-z]+ly)?[ \t]*(?:[.!?]|$|(?=\n))')
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
@@ -1271,7 +1292,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           repeated_nested_closer=identity_revision>=96,
                           recover_orphan_apostrophes=identity_revision>=104,
                           paragraph_mixed_closer=identity_revision>=120,
-                          mixed_reporting_clause=mixed_reporting_clause)
+                          mixed_reporting_clause=mixed_reporting_clause,inline_mixed_closer=identity_revision>=126)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -1382,7 +1403,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  wrapped_preposed_reports=identity_revision>=101,inline_title_wraps=identity_revision>=105,
                                  action_reports=identity_revision>=107,interposed_reports=identity_revision>=108,
                                  repeated_word_reports=identity_revision>=109,
-                                 descriptive_subjects=identity_revision>=118)
+                                 descriptive_subjects=identity_revision>=118,brief_spoken_tags=identity_revision>=126)
         if narrative_uses:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in narrative_uses]
         if identity_revision>=100:
@@ -1529,7 +1550,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                             for role in initial_roles.values())):
             ordered_references[observed['turn']] = int(ordinal[1]=='latter')
             continue
-        if folded in pronouns or observed['turn'] in local_families:
+        if folded in pronouns or observed['turn'] in local_families or observed.get('indefinite_report'):
             continue
         name = reported_name(observed)
         discovered_names = voice_names if 'voice_origin' in observed else names
@@ -1753,6 +1774,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             continue
         folded = observed['actor'].casefold()
         identifier = bindings.get((folded,None)) or bindings.get((folded,observed.get('portrayal_scope',observed['scene'])))
+        if observed.get('indefinite_report'):
+            # The text identifies a different participant without providing a reusable name.
+            label = observed['actor']
+            identifier = source_role_id(document.source_sha256,label,turn)
+            roles.setdefault(identifier,{'id':identifier,'label':label,'aliases':[label],
+                                        'scope_scene':observed['scene'],'discovery':'explicit_reporting_clause'})
         if identifier not in initial_roles and (claim:=observed.get('kinship_name')):
             identifier = bindings.get((claim['label'].casefold(),None),identifier)
         if identifier is not None:
