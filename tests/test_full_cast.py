@@ -6494,3 +6494,18 @@ def test_an_ability_question_can_anchor_a_contrasting_reply(beat,owner):
         assert [(u['text'],u['cast']['speaker']) for u in result['utterances'][-2:]]==[
             (beat,'narrator'),(spoken,'mira'),
         ]
+
+
+@pytest.mark.parametrize('subject,owner',[('She','mira'),('He',None)])
+def test_explicit_name_survives_two_same_subject_beats_and_a_pronoun_report(subject,owner):
+    source = ('“Okay,” said Mira. She sounded tired, and her mouth was dry. '
+              f'{subject} was holding it open, breathing through her mouth. '
+              '“Not yet,” she said. “I need to sit for a minute.”')
+    doc = Document('Workshop','text','named-resumption',[Block('body',source,{})])
+    result = plan(doc,{'full_cast':{'roles':{'mira':{'label':'Mira'},'finn':{'label':'Finn'}}}})
+    lead,first,second = result['full_cast']['quotation_fragments']
+    assert lead['speaker']=='mira'
+    assert [first['speaker'],second['speaker']]==[owner,owner]
+    if owner:
+        assert first['basis']==second['basis']=='verified_cast_report'
+        assert any(u['text']=='she said.' and u['cast']['speaker']=='narrator' for u in result['utterances'])

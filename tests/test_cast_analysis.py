@@ -2974,3 +2974,49 @@ def test_conditions_remain_with_the_inviter_after_a_mixed_quote_repair(case):
         assert not set(q['id'] for q in quotes)&set(result['full_cast']['analysis'].get('pending_attributions',()))
     else:
         assert [q['speaker'] for q in quotes]==['nora' if case=='different_speaker' else None,None,None]
+
+
+@pytest.mark.parametrize('interruption',[False,True])
+def test_reciprocal_instructions_and_outcry_require_a_continuous_pair(interruption):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    outcry = '"Ouch!” she cried out, staggering back, holding her arm. She fell onto the seat.'
+    strings = (
+        '“I’ll go slowly,” he said.', '“Just tap me,” she said.',
+        'A volunteer entered the room.' if interruption else 'She leaned toward him.',
+        'He stopped his hand a finger from her shoulder. The rope went slack.',
+        '“Where are you going?” He said. “Move.”',
+        '“No, don’t stop,” she said. “Go on—”',
+        'He pushed her with his other hand. The seat creaked.',outcry,'"…"',
+    )
+    doc = Document('Workshop','text','interrupted-instructions',[
+        Block(str(i),line,{}) for i,line in enumerate(strings)
+    ])
+    config = {'roles':{name.lower():{'label':name} for name in ('Finn','Mira','Nora')}}
+    raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    context = [{'block':str(i),'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+               for i,line in enumerate(strings)]
+    decisions = {}
+    for target in cast_analysis.targets(raw):
+        part, = target['parts']
+        i = int(part['block'])
+        if i in (0,1):
+            owner = 'finn' if i==0 else 'mira'
+            decisions[target['id']] = {'speaker':owner,'parts':target['proof'],'request_sha256':'dialogue'}
+        elif i in (4,5,7):
+            owner = 'finn' if i==4 else 'mira'
+            decisions[target['id']] = {'speaker':None,'parts':target['proof'],'request_sha256':'dialogue',
+                                       'attribution_review':{'verdict':'conflict','proposed_speaker':owner,
+                                                             'reviewed_speaker':'nora'}}
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':decisions,'oversized':[],'runs':[
+                   {'request_sha256':'dialogue','targets':list(decisions),'source':context}]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    expected = {'4':['finn','finn'],'5':['mira','mira'],'7':['mira'],'8':[None]}
+    for block,owners in expected.items():
+        quotes = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']==block]
+        assert [q['speaker'] for q in quotes]==([None]*len(owners) if interruption else owners)
+    assert all(u['cast']['speaker']=='narrator' for u in result['utterances'] if 'staggering back' in u['text'])

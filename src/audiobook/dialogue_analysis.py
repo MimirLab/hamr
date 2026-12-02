@@ -42,6 +42,11 @@ MIXED_QUOTE_REPORT = re.compile(
     rf"(?:man|woman|girl|boy|child))|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})"
     r"(?:[ \t]+(?:finally|[a-z]+ly)){0,2}[ \t]+"
     r"(?:got out|managed|said|asked|answered|replied|whispered)(?=[ \t]*[,.!?])")
+OUTCRY_AND_RECOIL = re.compile(
+    r'[ \t]+(?P<actor>he|she)[ \t]+(?:screamed|shrieked|cried out|yelled),[ \t]+'
+    r'(?:(?:doubling|bending) over|reeling(?: back)?|staggering(?: back)?|flinching),[ \t]+'
+    r'(?:clutching(?: at)?|holding|covering)[ \t]+(?P<possessive>his|her)[ \t]+'
+    r'(?:face|nose|mouth|head|arm|hand|side|chest|stomach)\.')
 ADVERBIAL_PRONOUN_REPORT = re.compile(
     r'[ \t]+(?P<report_actor>he|she|they)[ \t]+(?:said|asked|answered|replied|added|whispered)'
     r'[ \t]+[a-z]+ly\.[ \t]+')
@@ -276,7 +281,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                gesture_report=None, named_cutoff_beats=False, supplemental_mixed_reports=False,
                vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False,
                mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False,
-               adverbial_cutoff_restarts=False):
+               adverbial_cutoff_restarts=False,postposed_outcries=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -291,7 +296,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            vocal_effort_reports=vocal_effort_reports,sibling_report=sibling_report,
                            paragraph_cutoff_restarts=paragraph_cutoff_restarts,
                            mixed_elision_closers=mixed_elision_closers,anonymous_replies=anonymous_replies,
-                           mixed_single_siblings=mixed_single_siblings,adverbial_cutoff_restarts=adverbial_cutoff_restarts)
+                           mixed_single_siblings=mixed_single_siblings,adverbial_cutoff_restarts=adverbial_cutoff_restarts,
+                           postposed_outcries=postposed_outcries)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -308,7 +314,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 vocal_effort_reports=vocal_effort_reports,sibling_report=sibling_report,
                                 paragraph_cutoff_restarts=paragraph_cutoff_restarts,
                                 mixed_elision_closers=mixed_elision_closers,anonymous_replies=anonymous_replies,
-                                mixed_single_siblings=mixed_single_siblings,adverbial_cutoff_restarts=adverbial_cutoff_restarts)
+                                mixed_single_siblings=mixed_single_siblings,adverbial_cutoff_restarts=adverbial_cutoff_restarts,
+                                postposed_outcries=postposed_outcries)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -323,7 +330,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
 def mixed_double_closer(text, character, position, quote, before, *, postposed_mixed_reports=False,
                         narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
                         gesture_report=None, supplemental_mixed_reports=False,vocal_effort_reports=False,
-                        anonymous_replies=False):
+                        anonymous_replies=False,postposed_outcries=False):
     if character not in ('“', '”'):
         return False
     opening = quote['start']
@@ -353,6 +360,8 @@ def mixed_double_closer(text, character, position, quote, before, *, postposed_m
         report = next((tag for pattern in VOCAL_EFFORT_REPORTS if (tag:=pattern.match(text,position+1))),None)
     if anonymous_replies and not spanning and not report:
         report = ANONYMOUS_REPLY.match(text,position+1)
+    if postposed_outcries and not spanning and before in '!?':
+        report = report or OUTCRY_AND_RECOIL.match(text,position+1)
     if not spanning and report and before in ',.!?…—–':
         return True
     if before not in '.!?…—–':
@@ -411,7 +420,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     gesture_report=None,named_cutoff_beats=False,supplemental_mixed_reports=False,
                     vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False,
                     mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False,
-                    adverbial_cutoff_restarts=False):
+                    adverbial_cutoff_restarts=False,postposed_outcries=False):
     result = QuoteScan()
     stack = []
     sibling_ends = {}
@@ -499,7 +508,8 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                                       adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report,
                                       gesture_report=gesture_report,
                                       supplemental_mixed_reports=supplemental_mixed_reports,
-                                      vocal_effort_reports=vocal_effort_reports,anonymous_replies=anonymous_replies)):
+                                      vocal_effort_reports=vocal_effort_reports,anonymous_replies=anonymous_replies,
+                                      postposed_outcries=postposed_outcries)):
             closes = mixed = True
         elif (interrupted_quote_beats and len(stack) == 1 and stack[-1]['opening'] == '“'
               and character in ('"', '“') and closes_before_action(text,position,stack[-1]['start'],
@@ -1681,7 +1691,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           vocal_effort_reports=identity_revision>=146,sibling_report=sibling_report,
                           paragraph_cutoff_restarts=identity_revision>=152,
                           mixed_elision_closers=identity_revision>=154,anonymous_replies=identity_revision>=155,
-                          mixed_single_siblings=identity_revision>=163,adverbial_cutoff_restarts=identity_revision>=169)
+                          mixed_single_siblings=identity_revision>=163,adverbial_cutoff_restarts=identity_revision>=169,
+                          postposed_outcries=identity_revision>=175)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -2955,16 +2966,22 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     if identity_revision>=173:
-        from .dialogue_explanations import witnessed_conditions, witnessed_explanations
+        from .dialogue_explanations import (witnessed_action_exchange, witnessed_conditions,
+                                            witnessed_explanations, witnessed_named_resumption)
 
         recoveries = (witnessed_explanations,)
         if identity_revision>=174:
             recoveries += (witnessed_conditions,)
+        if identity_revision>=175:
+            recoveries += (witnessed_action_exchange,witnessed_named_resumption)
         for recover in recoveries:
+            allow_pronoun_tags = recover in (witnessed_action_exchange,witnessed_named_resumption)
             for assignments,proof in recover(list(turns.values()),roles,document.blocks,block_order,attributed_name):
-                if all(q['id'] not in reports for q,_ in assignments):
-                    for fragment,speaker in assignments:
-                        attribute(fragment,speaker,'verified_cast_report')
+                observations = [reports.get(q['id']) for q,_ in assignments]
+                if all(not row or allow_pronoun_tags and row['actor'].casefold() in ('he','she')
+                       for row in observations):
+                    for (fragment,speaker),observed in zip(assignments,observations,strict=True):
+                        attribute(fragment,speaker,'verified_cast_report',observed)
                         fragment.pop('candidates',None)
                         fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}

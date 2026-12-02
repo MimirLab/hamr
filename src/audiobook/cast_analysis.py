@@ -1077,11 +1077,14 @@ def apply(analysis, receipt=None):
         flagged = [row for row in flagged if row['fragment'] not in resolved]
         unavailable.difference_update(resolved)
     if analysis.discovery['identity_revision']>=173:
-        from .dialogue_explanations import witnessed_conditions, witnessed_explanations
+        from .dialogue_explanations import (witnessed_action_exchange, witnessed_conditions,
+                                            witnessed_explanations, witnessed_named_resumption)
 
         recoveries = (witnessed_explanations,)
         if analysis.discovery['identity_revision']>=174:
             recoveries += (witnessed_conditions,)
+        if analysis.discovery['identity_revision']>=175:
+            recoveries += (witnessed_action_exchange,witnessed_named_resumption)
         resolved = set()
         for recover in recoveries:
             for assignments,proof in recover(

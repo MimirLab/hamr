@@ -550,3 +550,13 @@ def test_mixed_pronoun_tag_recovers_three_quotes_around_a_directed_look():
     ]
     for other in (text.replace('watched her grip carefully.','wondered what might happen.'),text[:-1]):
         assert quotations(other,**options,sibling_report=before)==quotations(other,**options,sibling_report=after)
+
+
+def test_recoiling_outcry_closes_before_the_report_and_the_next_paragraph():
+    words = '"Ouch!”'
+    text = f'{words} she cried out, staggering back, holding her arm. She fell onto the seat.\n\n"…"'
+    scan = quotations(text,mixed_top_level=True,postposed_mixed_reports=True,postposed_outcries=True)
+    assert not scan.unresolved
+    assert [(text[q.start:q.end],q.mixed_delimiters) for q in scan.quotations]==[(words,True),('"…"',False)]
+    unclear = text.replace('staggering back, holding her arm','remembering something')
+    assert quotations(unclear,mixed_top_level=True,postposed_outcries=True)==quotations(unclear,mixed_top_level=True)

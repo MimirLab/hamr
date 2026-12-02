@@ -5,9 +5,9 @@ from itertools import groupby, pairwise
 import re
 
 from .core import Block, digest
-from .dialogue_actions import DIRECTED_WATCH_ASIDE
-from .dialogue_analysis import ADVERBIAL_PRONOUN_REPORT, visible_source
-from .dialogue_context import compatible, named_roles, protected_ownership, vocative
+from .dialogue_actions import DIRECTED_WATCH_ASIDE, REPORT_NAME
+from .dialogue_analysis import ADVERBIAL_PRONOUN_REPORT, OUTCRY_AND_RECOIL, visible_source
+from .dialogue_context import addressed_owners, compatible, named_roles, protected_ownership, vocative
 from .dialogue_exchange import EMBARRASSED_BEAT, NEW_PARTICIPANT, SECOND_PERSON
 
 
@@ -38,6 +38,26 @@ CALL_TO_WAIT = re.compile(r'(?:wait(?:, wait)?|hold on|hang on|one moment)[.!?]'
 RESTRICTION = re.compile(r"\b(?:no|not|without|only|just|don['’]t|keep|unless)\b",re.I)
 CONDITIONAL_WARNING = re.compile(r'(?:if|otherwise|in case)\b',re.I)
 COMMITMENT = re.compile(r"(?:…|\.\.\.)?[ \t]*I(?:['’]ll| will)\b",re.I)
+
+CONTACT_REQUEST = re.compile(
+    r'(?:(?:just|please|go ahead and) )?(?:hit|strike|tap|push|pull|touch|grab|poke|shove) me[!.,]',re.I)
+HALTED_ACTION = re.compile(
+    r'(?P<actor>He|She) (?:halted|stopped|checked|held) (?P<possessive>his|her) '
+    r'(?:fist|hand|arm|foot|leg) [^.!?;:\r\n]{1,65}\b(?P<target>his|her) '
+    r'(?:nose|face|head|chest|shoulder|arm)\.')
+AVOID_CONTACT = re.compile(r'(?:duck|dodge|move|step back|get back|watch out)[.!]',re.I)
+PROTEST = re.compile(r"(?:no, )?(?:don['’]t stop|keep going|carry on|go on)[.!?,]",re.I)
+INTERRUPTED_REQUEST = re.compile(r"(?:keep|go on|do it|don[’']t stop)\b.*(?:—|–|--)",re.I)
+IMPACT = re.compile(r'(?P<actor>He|She) (?:hit|punched|struck|slapped|kicked|pushed|shoved) '
+                    r'(?P<target>him|her)(?: [^.!?;:\r\n]{1,95})?\.')
+POSSESSIVE = {'he':'his','she':'her'}
+SUBJECT = {'his':'he','her':'she','him':'he'}
+NAMED_TAG = re.compile(rf'[ \t]+(?:said|replied|answered|added) (?P<name>{REPORT_NAME})\.[ \t]+')
+SUSTAINED_REACTION = re.compile(
+    r'(?P<subject>He|She) (?:looked|sounded|seemed|was) [^.!?;:“”"\r\n]{1,160}\.[ \t]+'
+    r'(?P=subject) (?:was |kept )?(?:holding|clutching|covering|cradling|rubbing|wiping|breathing|pressing) '
+    r'[^.!?;:“”"\r\n]{1,120}\.[ \t]+')
+BODY_POSSESSOR = re.compile(r"\b(his|her) (?:nose|mouth|face|eyes?|hands?|arms?|head|chest)\b",re.I)
 
 
 @dataclass(frozen=True)
@@ -123,17 +143,21 @@ def _kind(row, previous_kind, previous, prior_question, actor, partner):
     return None
 
 
+def _body_source(block, manual):
+    text = visible_source(block)
+    part = {'block':block.id,'start':0,'end':len(text)}
+    if block.role=='body' and not block.issue and not protected_ownership(block,part) and not (manual and manual.get(block.id)):
+        return text
+
+
 def _source_paragraph(group, scene, blocks, order, manual):
     if any(len(q['parts'])!=1 or q['scene']!=scene or q['continued']
            or any(q.get(k) for k in ('narrative_use','spoken_form','shared_dialogue','first_person_report'))
            for q in group):
         return None
     block = blocks[order[group[0]['parts'][0]['block']]]
-    text = visible_source(block)
-    part = {'block':block.id,'start':0,'end':len(text)}
-    if block.issue or block.role!='body' or protected_ownership(block,part) or manual and manual.get(block.id):
-        return None
-    return Paragraph(block,text,group)
+    if text:=_body_source(block,manual):
+        return Paragraph(block,text,group)
 
 
 def _paragraph_proof(paragraphs):
@@ -186,6 +210,103 @@ def witnessed_conditions(fragments, roles, blocks, order, speaker, *, manual=Non
                 or any(vocative(restrictions.words(i),names) not in (None,listener) for i in range(3))):
             continue
         yield [(q,inviter) for q in conditions if speaker(q) is None],_paragraph_proof(paragraphs)
+
+
+def witnessed_action_exchange(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Follow a reciprocal instruction and its immediate outcry using printed subjects."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(2,len(groups)-1):
+        opening,question,answer = groups[i-1:i+2]
+        if tuple(map(len,(opening,question,answer)))!=(1,2,2) or not (requester:=speaker(opening[0])):
+            continue
+        scene = opening[0]['scene']
+        paragraphs = [_source_paragraph(group,scene,blocks,order,manual) for group in (opening,question,answer)]
+        if any(not row for row in paragraphs):
+            continue
+        request,response,insistence = paragraphs
+        a,b,c = [order[row.block.id] for row in paragraphs]
+        if not (a<b-1 and c==b+1 and (request_tag:=request.tag()) and CONTACT_REQUEST.fullmatch(request.words())
+                and (response_tag:=response.tag()) and (answer_tag:=insistence.tag())
+                and not any(row.before.strip() or row.after.strip() for row in (response,insistence))
+                and response.words(0).endswith('?') and SECOND_PERSON.search(response.words(0))
+                and AVOID_CONTACT.fullmatch(response.words()) and PROTEST.fullmatch(insistence.words(0))
+                and INTERRUPTED_REQUEST.fullmatch(insistence.words())):
+            continue
+        actor,partner = request_tag['actor'].casefold(),response_tag['actor'].casefold()
+        if actor not in POSSESSIVE or partner not in POSSESSIVE or actor==partner or answer_tag['actor'].casefold()!=actor:
+            continue
+        action = _body_source(blocks[b-1],manual)
+        if not (action and (halt:=HALTED_ACTION.match(action)) and halt['actor'].casefold()==partner
+                and halt['possessive']==POSSESSIVE[partner] and halt['target']==POSSESSIVE[actor]):
+            continue
+        # The other role must have its own accepted speech and an exact conflicting pronoun tag nearby.
+        anchor = None
+        for group in reversed(groups[max(0,i-5):i-1]):
+            if len(group)!=1 or not (candidate:=speaker(group[0])) or candidate==requester:
+                continue
+            witness = _source_paragraph(group,scene,blocks,order,manual)
+            if witness and (tag:=witness.tag()) and tag['actor'].casefold()==partner:
+                anchor,respondent = witness,candidate
+                break
+        if not anchor:
+            continue
+        names = named_roles(roles,scene)
+        resolved = [(q,respondent) for q in question]+[(q,requester) for q in answer]
+        if (not compatible(roles[requester],actor) or not compatible(roles[respondent],partner)
+                or any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',())
+                       for q,owner in resolved)
+                or any(vocative(row.words(j),names) not in (None,listener)
+                       for row,listener in ((response,requester),(insistence,respondent)) for j in range(2))):
+            continue
+        origin = order[anchor.block.id]
+        context = [(block,_body_source(block,manual)) for block in blocks[origin:c+1]]
+        if (any(text is None or NEW_PARTICIPANT.search(text) for _,text in context)
+                or any(row['scene']!=scene or speaker(row) not in (None,requester,respondent)
+                       for group in groups[max(0,i-5):i-1] for row in group
+                       if origin<order[row['parts'][0]['block']]<a)):
+            continue
+        proof = _paragraph_proof(Paragraph(block,text,()) for block,text in context)
+        yield [(q,owner) for q,owner in resolved if speaker(q) is None],proof
+
+        if i+2>=len(groups) or len(groups[i+2])!=1:
+            continue
+        outcry = _source_paragraph(groups[i+2],scene,blocks,order,manual)
+        if not outcry or order[outcry.block.id]!=c+2 or outcry.before.strip() or not outcry.words().endswith('!'):
+            continue
+        action = _body_source(blocks[c+1],manual)
+        report = OUTCRY_AND_RECOIL.match(outcry.after)
+        quote, = outcry.quotes
+        if (action and (impact:=IMPACT.match(action)) and impact['actor'].casefold()==partner
+                and SUBJECT[impact['target']]==actor and report and report['actor']==actor
+                and report['possessive']==POSSESSIVE[actor] and speaker(quote) is None
+                and requester not in quote.get('excluded_speakers',())):
+            yield [(quote,requester)],proof+_paragraph_proof((Paragraph(blocks[c+1],action,()),outcry))
+
+
+def witnessed_named_resumption(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Carry a named speaker through their own repeated physical reaction and resumed speech."""
+    for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block']):
+        quotes = tuple(group)
+        if len(quotes)!=3 or not (owner:=speaker(quotes[0])) or quotes[0].get('basis')!='explicit_reporting_clause':
+            continue
+        scene = quotes[0]['scene']
+        row = _source_paragraph(quotes,scene,blocks,order,manual)
+        if not row or row.before.strip() or row.after.strip():
+            continue
+        named,first,last = row.parts
+        named_tag = NAMED_TAG.match(row.text,named['end'],first['start'])
+        resumed = SPEECH_TAG.fullmatch(row.text,first['end'],last['start'])
+        if not named_tag or not resumed or not FIRST_PERSON.search(row.words()):
+            continue
+        reaction = SUSTAINED_REACTION.fullmatch(row.text,named_tag.end(),first['start'])
+        names = named_roles(roles,scene)
+        actor = resumed['actor'].casefold()
+        if (actor not in POSSESSIVE or not reaction or reaction['subject'].casefold()!=actor
+                or {m[1].casefold() for m in BODY_POSSESSOR.finditer(reaction[0])}!={POSSESSIVE[actor]}
+                or addressed_owners(named_tag['name'],names)!={owner} or not compatible(roles[owner],actor)
+                or any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',()) for q in quotes[1:])):
+            continue
+        yield [(q,owner) for q in quotes[1:] if speaker(q) is None],_paragraph_proof((row,))
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):
