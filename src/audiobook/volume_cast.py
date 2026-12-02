@@ -11,27 +11,49 @@ SCHEMA = 1
 MODES = ('code', 'enhanced')
 
 
-def record_path(store, series, volume, mode):
-    from .planner import RULES
+def record_path(store, series, volume, mode, rule_revision=None):
+    from .planner import KNOWN_RULES, RULES
 
     if mode not in MODES:
         raise Error('series_cast_mode', 'Choose code or enhanced series preparation.')
+    rule_revision = rule_revision or RULES
+    if rule_revision not in KNOWN_RULES:
+        raise Error('newer_rules', 'Use a Hamr build that supports the saved series cast rules.')
     root = volumes.directory(store, series['id'])
     owned = volumes.owned_folder(volumes.owned_folder(root, 'volumes'), f'{volume["number"]:04d}')
-    return owned / f'cast-{RULES}-{mode}.json'
+    return owned / f'cast-{rule_revision}-{mode}.json'
 
 
-def saved_record(store, series, volume, mode):
-    path = record_path(store, series, volume, mode)
+def saved_record(store, series, volume, mode, rule_revision=None):
+    from .planner import RULES
+
+    rule_revision = rule_revision or RULES
+    path = record_path(store, series, volume, mode, rule_revision)
     if not (path.exists() or path.is_symlink()):
         return None
     row = volumes.checked_json(path)
     if (not isinstance(row, dict) or row.get('schema_version') != SCHEMA
             or row.get('volume_id') != volume['id'] or row.get('mode') != mode
             or row.get('source_sha256') != volume['source_sha256']
+            or row.get('rule_revision') != rule_revision
             or row.get('sha256') != key({name: value for name, value in row.items() if name != 'sha256'})):
         raise Error('series_cast_changed', f'The saved Full Cast record for volume {volume["number"]} has changed.')
     return row
+
+
+def find_record(store, series, volume, mode, *, expected_sha=None):
+    """Read the latest supported cast or the exact record pinned by a link."""
+    from .planner import KNOWN_RULES
+
+    directory = record_path(store, series, volume, mode).parent
+    options = {path.name for path in directory.glob(f'cast-faithful-*-{mode}.json')}
+    for rules in sorted(KNOWN_RULES, key=lambda revision: int(revision.split('-')[-1]), reverse=True):
+        if f'cast-{rules}-{mode}.json' not in options:
+            continue
+        row = saved_record(store, series, volume, mode, rules)
+        if row and (expected_sha is None or row['sha256'] == expected_sha):
+            return row
+    return None
 
 
 def selection(series, numbers):
@@ -55,13 +77,14 @@ def save_record(path, volume, mode, plan, job=None):
 
 def adopt(store, series, mode, job_id):
     """Reuse a completed analysis of a whole source volume in this store."""
-    from .planner import RULES
+    from .planner import KNOWN_RULES
 
     job = store.get(job_id)
     plan = job['plan']
     config = plan.get('policy', {}).get('full_cast')
     cast = plan.get('full_cast')
-    if (not cast or not isinstance(config, dict) or plan.get('rule_revision') != RULES
+    rule_revision = plan.get('rule_revision')
+    if (not cast or not isinstance(config, dict) or rule_revision not in KNOWN_RULES
             or plan.get('policy', {}).get('chapters') or job.get('intake', {}).get('state') == 'pending'
             or (mode == 'enhanced') != ('analysis' in config)):
         raise Error('series_cast_job', 'Choose a complete Full Cast plan for the whole volume and this analysis mode.')
@@ -70,8 +93,9 @@ def adopt(store, series, mode, job_id):
     if volume is None or cast.get('source_sha256') != source:
         raise Error('series_cast_job', 'The saved job does not match a source edition in this series.')
     with store.lock('series-cast'):
-        if saved_record(store, series, volume, mode) is None:
-            save_record(record_path(store, series, volume, mode), volume, mode, plan, job)
+        if saved_record(store, series, volume, mode, rule_revision) is None:
+            path = record_path(store, series, volume, mode, rule_revision)
+            save_record(path, volume, mode, plan, job)
     return catalog(store, series, mode)
 
 
@@ -106,7 +130,7 @@ def catalog(store, series, mode):
     for volume in series['volumes']:
         number = volume['number']
         row = {'volume': number, 'title': volume['title'], 'status': 'pending'}
-        if prepared := saved_record(store, series, volume, mode):
+        if prepared := find_record(store, series, volume, mode):
             roles = []
             for role in prepared['roles']:
                 if role['id'] == NARRATOR:
@@ -118,7 +142,8 @@ def catalog(store, series, mode):
                     for name in (label, *role.get('aliases', ())):
                         normalized = ' '.join(name.casefold().split())
                         by_name[normalized][address] = {'id': address, 'label': label, 'volume': number}
-            row.update(status='prepared', roles=roles, issues=prepared['issues'], passages=prepared['passages'])
+            row.update(status='prepared', roles=roles, issues=prepared['issues'], passages=prepared['passages'],
+                       rule_revision=prepared['rule_revision'])
         rows.append(row)
     return {'schema_version': SCHEMA, 'series': series['id'], 'revision': series['revision'],
             'series_sha256': series['sha256'], 'mode': mode, 'volumes': rows,
