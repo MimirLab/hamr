@@ -35,6 +35,9 @@ QUESTION_REACTION = re.compile(
     r'\s*(?P<subject>he|she)\s+(?:asked|(?:looked|seemed|sounded)\s+[^\W\d_]+)\.\s*',re.I)
 REPLY_PURPOSE = re.compile(r'\s*(?:To be [^\W\d_]+(?: [^\W\d_]+)?,\s+)?',re.I)
 FIRST_PERSON_REPLY = re.compile(r'[“"](?:I|we)\b',re.I)
+FIRST_PERSON_PLAN = re.compile(
+    r"""[“"](?P<person>I|we)(?:['’](?:m|re|ll)|[ \t]+(?:am|are|will|shall|must|need to|have to))\b""",re.I)
+PLAN_GESTURE = re.compile(r'[ \t]*(?P<subject>he|she)[ \t]+(?:gestured|nodded|pointed|motioned)\.[ \t]*',re.I)
 
 PROGRESS_PHASES = {
     'source_retrieval': 'Finding character evidence',
@@ -248,8 +251,7 @@ def unattached_shared_report_part(analysis, lead, tail, *, completed_report=Fals
             or text[end:c].strip() or text[end-1]!=separator or not text[c+1:d-1].strip()):
         return None
     if completed_report:
-        if (lead['mixed_delimiters'] or tail['mixed_delimiters'] or text[a]!=text[c]
-                or not PRONOUN_TAG.fullmatch(text[start:end-1].strip())):
+        if text[a]!=text[c] or not PRONOUN_TAG.fullmatch(text[start:end-1].strip()):
             return None
     elif not any(
             (tag:=pattern.match(text,b,end)) and tag['actor'].casefold() in ('he','she','they','i','we')
@@ -268,6 +270,7 @@ def confirmed_instruction_parts(analysis, lead, plan, answer):
 
     if (answer.get('basis')!='explicit_reporting_clause' or answer.get('scene')!=lead['scene']
             or not answer['speaker'] or answer['speaker']==plan['speaker'] or len(answer['parts'])!=1
+            or lead['mixed_delimiters'] or plan['mixed_delimiters']
             or not (instruction:=unattached_shared_report_part(analysis,lead,plan,completed_report=True))):
         return None
     first,current,reply = (row['parts'][0] for row in (lead,plan,answer))
@@ -291,6 +294,38 @@ def confirmed_instruction_parts(analysis, lead, plan, answer):
             for row in analysis.manual.get(reply_block.id,())):
         return None
     return instruction,{**proof,'visible_sha256':digest(answer_text[proof['start']:].encode())}
+
+
+def continued_plan_parts(analysis, lead, plan, following):
+    """Follow a tagged speaker's plan through an adjacent same-subject gesture."""
+    from .dialogue_context import protected_ownership
+
+    if (lead['mixed_delimiters'] or len(following['parts'])!=1 or following['scene']!=lead['scene']
+            or following['continued'] or following['mixed_delimiters'] or following.get('reporting_parts')
+            or following.get('spoken_form') or following.get('narrative_use')
+            or not (opening:=unattached_shared_report_part(analysis,lead,plan,completed_report=True))):
+        return None
+    tag, = lead['reporting_parts']
+    first,last = plan['parts'][0],following['parts'][0]
+    source,followup = (analysis.blocks[part['block']] for part in (first,last))
+    if analysis.block_order[followup.id]!=analysis.block_order[source.id]+1:
+        return None
+    text,continuation = visible_source(source),visible_source(followup)
+    actor = PRONOUN_TAG.fullmatch(text[tag['start']:tag['end']-1].strip())
+    first_person = FIRST_PERSON_PLAN.match(text,first['start'],first['end'])
+    next_person = FIRST_PERSON_PLAN.match(continuation,last['start'],last['end'])
+    gesture = PLAN_GESTURE.fullmatch(continuation,0,last['start'])
+    if (text[first['end']:].strip() or continuation[last['end']:].strip()
+            or not (first_person and next_person and gesture)
+            or first_person['person'].casefold()!=next_person['person'].casefold()
+            or (actor['before'] or actor['after']).casefold()!=gesture['subject'].casefold()
+            or plan['mixed_delimiters'] and (text[first['start']]!='"' or text[first['end']-1]!='”')):
+        return None
+    proof = {'block':followup.id,'start':0,'end':last['end']}
+    if protected_ownership(followup,proof) or any(
+            row['start']<proof['end'] for row in analysis.manual.get(followup.id,())):
+        return None
+    return opening,{**proof,'visible_sha256':digest(continuation[:proof['end']].encode())}
 
 
 def additive_report_part(analysis, first, middle, tail):
@@ -457,6 +492,26 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
                 inherit(lead,plan,*proof,paragraph_anchor=identifier)
                 paragraph_turns[identifier] = {identifier:lead,plan['id']:plan}
                 linked.update((identifier,plan['id']))
+    if revision>=148:
+        for lead,plan,following in zip(ordered,ordered[1:],ordered[2:]):
+            identifier = lead['id']
+            speaker = lead['speaker']
+            if identifier not in accepted or any(row['speaker'] not in (None,speaker) for row in (plan,following)):
+                continue
+            pending = [row for row in (plan,following) if row['speaker'] is None]
+            if (not pending or any(row['id'] not in eligible or speaker not in eligible[row['id']]['roles']
+                                   or row['id'] in reviewed and speaker not in conflicts.get(row['id'],())
+                                   for row in pending)):
+                continue
+            if plan in pending and (identifier in linked or plan['id'] in linked):
+                continue
+            if proof:=continued_plan_parts(analysis,lead,plan,following):
+                if plan in pending:
+                    inherit(plan,lead,*proof,paragraph_anchor=identifier)
+                    paragraph_turns[identifier] = {identifier:lead,plan['id']:plan}
+                    linked.update((identifier,plan['id']))
+                if following in pending:
+                    inherit(following,lead,*proof)
     return inherited
 
 

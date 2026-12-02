@@ -2313,3 +2313,57 @@ def test_named_reply_can_link_an_accepted_instruction_to_its_opening(case):
     else:
         assert first['speaker'] is None
         assert lead['id'] not in audit.get('inherited_continuations',{})
+
+
+@pytest.mark.parametrize('case',[
+    'mixed_closer','matching_marks','other_actor','different_person','intervening_block',
+    'changed_context','separate_speaker',
+])
+def test_plan_can_continue_after_the_same_speakers_pronoun_gesture(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    closer = '"' if case=='matching_marks' else '”'
+    first = f'"Wait," she said. "We’ll walk along the embankment.{closer}'
+    gesture = 'He pointed.' if case=='other_actor' else 'She pointed.'
+    instruction = '"I’ll take the stairs."' if case=='different_person' else '"We’ll have to take the stairs."'
+    second = f'{gesture} {instruction}'
+    blocks = [Block('opening',first,{})]
+    if case=='intervening_block':
+        blocks.append(Block('between','The wind rose.',{}))
+    blocks.append(Block('follow',second,{}))
+    doc = Document('Embankment','text','plan-same-subject-gesture',blocks)
+    config = {'roles':{'nora':{'label':'Nora'},'mina':{'label':'Mina'}}}
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    opening,planned,follow = cast_analysis.targets(analysis)
+    source = [{'block':name,'start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+              for name,text in (('opening',first),('follow',second))]
+    fingerprint = digest(b'older source') if case=='changed_context' else source[0]['visible_sha256']
+    choices = {opening['id']:{'parts':opening['proof'],'speaker':'nora','request_sha256':'opening'}}
+    runs = [{'request_sha256':'opening','targets':[opening['id']],
+             'source':[{**source[0],'visible_sha256':fingerprint}]}]
+    if case=='separate_speaker':
+        choices[follow['id']] = {'parts':follow['proof'],'speaker':'mina','request_sha256':'follow'}
+        runs.append({'request_sha256':'follow','targets':[follow['id']],'source':[source[1]]})
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':choices,'oversized':[],'runs':runs}
+    policy = {'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}}
+    before = plan(doc,policy,rule_revision='faithful-241')
+    assert before['full_cast']['quotation_fragments'][1]['speaker'] is None
+    after = plan(doc,policy)
+    lead,middle,last = after['full_cast']['quotation_fragments']
+    assert lead['speaker']=='nora'
+    audit = after['full_cast']['analysis']
+    if case in ('mixed_closer','matching_marks'):
+        assert middle['speaker']==last['speaker']=='nora'
+        assert lead['turn']==middle['turn']!=last['turn']
+        assert audit['inherited_continuations']=={planned['id']:opening['id'],follow['id']:opening['id']}
+        assert middle['attribution_witness']['parts']==last['attribution_witness']['parts']==source
+        assert actor_rows(after,'she said.')==['Narrator']
+        assert actor_rows(after,gesture)==['Narrator']
+        assert actor_rows(after,instruction)==['Nora']
+    else:
+        assert middle['speaker'] is None
+        assert last['speaker']==('mina' if case=='separate_speaker' else None)
