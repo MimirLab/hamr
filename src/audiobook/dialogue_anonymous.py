@@ -2,6 +2,8 @@
 
 import re
 
+from .core import digest
+from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
 from .dialogue_interjections import plain_quote, report_from_match
 
 
@@ -24,6 +26,89 @@ OTHER_REPORTS = tuple(re.compile(rf'[ \t]+{clause}[ \t]*\.')
                       for clause in (rf'{VOICE}[ \t]+{DISTINCT}',rf'{DISTINCT}[ \t]+{VOICE}'))
 ANONYMOUS_REPLY = re.compile(rf'[ \t]+{VOICE}[ \t]+(?P<actor>another)\.[ \t]*(?=\n\n|\Z)')
 ONE_REPORT = re.compile(r'[ \t]+(?:said|asked|answered|cried|choked|murmured|whispered) one\.[ \t]*')
+CONTINUING_DESCRIPTION = re.compile(
+    r'[ \t]*(?P<label>the (?P<head>man|woman|person|boy|girl|speaker|guard|stranger)) '
+    r'(?:continued|went on|resumed)(?: [a-z]+ly)?\.',re.I)
+CONTINUATION_BEAT = re.compile(
+    r'\s*(?:(?:There was (?:a|another)(?: short| brief)? pause|(?P<subject>He|She|They) paused'
+    r'(?: briefly| for a moment)?)\.[ \t]*)?'
+    r'(?:(?P<possessive>His|Her|Their) (?:lips|mouth|face) (?:curved|twisted|broke) '
+    r'(?:into|in) (?:a|an) (?:sneer|smile|grin|frown|smirk)\.[ \t]*)?')
+DESCRIPTOR_POSSESSIVES = {'man':'his','woman':'her','boy':'his','girl':'her'}
+PAUSE_POSSESSIVES = {'He':'his','She':'her','They':'their'}
+NAMED_TURN_BOUNDARY = re.compile(
+    rf'[ \t]*(?:(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?:said|asked|replied|added)'
+    rf'|(?:said|asked|replied|added) (?P<inverted>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}))'
+    r'(?: [a-z]+ly)?[.!?][ \t]*')
+SILENT_LISTENER_BEAT = re.compile(
+    rf'[ \t]*(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
+    r'(?:shrugged|nodded|blinked|flinched|frowned)(?: [a-z]+ly)?\.')
+
+
+def continuing_descriptions(fragments, roles, document_blocks, block_order, speaker, *, fixed=(), manual=None):
+    """Resolve a generic continuation through two already attributed portions of the same speech."""
+    from .dialogue_analysis import visible_source
+    from .dialogue_context import REPORTING_HANDOFF, addressed_owners, named_roles, protected_ownership
+    from .dialogue_exchange import NEW_PARTICIPANT
+
+    for previous,lead,tail in zip(fragments,fragments[1:],fragments[2:]):
+        former = lead['speaker']
+        role = roles.get(former,{})
+        if (former in fixed or lead.get('basis')!='explicit_reporting_clause'
+                or role.get('scope_scene')!=lead['scene']):
+            continue
+        owner = speaker(tail)
+        if (not owner or owner==former or speaker(previous)!=owner or not person_name(roles[owner]['label'])
+                or any(q['scene']!=lead['scene'] or len(q['parts'])!=1 or q['continued']
+                       or any(q.get(k) for k in ('narrative_use','spoken_form','shared_dialogue','first_person_report'))
+                       for q in (previous,lead,tail))):
+            continue
+        left,first,last = (q['parts'][0] for q in (previous,lead,tail))
+        if last['block']!=first['block']:
+            continue
+        a,b = (block_order[p['block']] for p in (left,first))
+        if b-a not in (1,2):
+            continue
+        blocks = document_blocks[a:b+1]
+        texts = [visible_source(block) for block in blocks]
+        before,text = texts[0],texts[-1]
+        start,stop = first['start'],first['end']
+        resume,end = last['start'],last['end']
+        if (text[:start].strip() or text[start] not in ('"','“') or text[resume] not in ('"','“')
+                or text[stop-2]!=',' or not (tag:=CONTINUING_DESCRIPTION.match(text,stop,resume))
+                or normalize_name(tag['label'])!=normalize_name(role['label'])
+                or not (beat:=CONTINUATION_BEAT.fullmatch(text,tag.end(),resume))):
+            continue
+        possessives = {value for value in (DESCRIPTOR_POSSESSIVES.get(tag['head'].casefold()),
+                       PAUSE_POSSESSIVES.get(beat['subject']),(beat['possessive'] or '').casefold()) if value}
+        if len(possessives)>1:
+            continue
+        names = named_roles(roles,lead['scene'])
+        for suffix in (before[left['end']:],text[end:]):
+            if suffix.strip():
+                report = NAMED_TURN_BOUNDARY.fullmatch(suffix)
+                if not report or addressed_owners(report['name'] or report['inverted'],names)!={owner}:
+                    break
+        else:
+            if len(blocks)==3:
+                bridge = texts[1]
+                listener = SILENT_LISTENER_BEAT.match(bridge)
+                if (not listener or len(bridge)>145 or any(mark in bridge for mark in ('"','“','”'))
+                        or REPORTING_HANDOFF.search(bridge) or NEW_PARTICIPANT.search(bridge)):
+                    continue
+                listeners = addressed_owners(listener['name'],names)
+                if len(listeners)!=1 or owner in listeners:
+                    continue
+            proof = []
+            for block,reading in zip(blocks,texts,strict=True):
+                begin = left['start'] if block.id==left['block'] else 0
+                part = {'block':block.id,'start':begin,'end':len(reading)}
+                if (block.issue or block.role!='body' or protected_ownership(block,part)
+                        or manual and manual.get(block.id)):
+                    break
+                proof.append({**part,'visible_sha256':digest(reading[begin:].encode())})
+            else:
+                yield lead,owner,proof
 
 
 def earlier_anonymous_turn(text, outer, index, reports):

@@ -347,6 +347,31 @@ def test_narrated_subject_resolves_a_pronoun_without_taking_the_reporting_words(
         '“and I can walk to the station.”']
 
 
+@pytest.mark.parametrize('report,pause,expected',[
+    ('continued','There was a pause.','Ivo'),
+    ('said','There was a pause.','the man'),
+    ('continued','She paused for a moment.','the man'),
+])
+def test_named_turns_ground_a_generic_continuation_at_its_own_occurrence(report,pause,expected):
+    paragraphs = [
+        '“The pier is closed,” said Ivo.',
+        f'“The current is strong,” the man {report}. {pause} “Wait for the rope,” said Ivo.',
+        'Later, on the other bank, a man called out.',
+        '“Can you see me?” said the man.',
+    ]
+    doc = Document('The crossing','text','named-surroundings-and-continuation',
+                   [Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {r['id']:r['label'] for r in cast['roles']}
+    first,lead,tail,other = cast['quotation_fragments']
+    assert [labels[q['speaker']] for q in (first,lead,tail,other)]==['Ivo',expected,'Ivo','the man']
+    if expected=='Ivo':
+        assert lead['basis']=='verified_cast_report'
+        assert [p['block'] for p in lead['attribution_witness']['parts']]==['0','1']
+    assert all(u['cast']['speaker']=='narrator' for u in result['utterances'] if u['text'].startswith('the man '))
+
+
 def test_named_listener_and_continued_report_keep_one_full_name_actor():
     blocks = [
         '“I can join,” said Ada Mercer.', '“I can wait,” said Mr. Holt.',

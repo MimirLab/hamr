@@ -930,6 +930,23 @@ def apply(analysis, receipt=None):
             verified[identifier] = speaker,witness
             sourced.add(identifier)
         flagged = [row for row in flagged if row['fragment'] not in sourced]
+    if analysis.discovery['identity_revision']>=164:
+        from .dialogue_anonymous import continuing_descriptions
+
+        def attributed_name(fragment):
+            identifier = fragment['id']
+            if identifier not in unavailable:
+                if chosen:=verified.get(identifier):
+                    return chosen[0]
+                if fragment.get('basis') in ('explicit_reporting_clause','verified_cast_report','cast_exchange'):
+                    return fragment['speaker']
+
+        for fragment,speaker,proof in continuing_descriptions(
+                list(fragments.values()),analysis.roles,analysis.document.blocks,analysis.block_order,
+                attributed_name,fixed=analysis.config.get('roles',{}),manual=analysis.manual):
+            identifier = fragment['id']
+            if identifier not in unavailable and dialogue[fragment['turn']]['fragments']==[identifier]:
+                verified[identifier] = speaker,{'kind':'exchange','parts':proof}
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier

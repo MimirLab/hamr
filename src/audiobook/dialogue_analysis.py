@@ -2786,6 +2786,20 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             attribute(fragment,speaker,'verified_cast_report')
             fragment.pop('candidates',None)
             fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=164:
+        from .dialogue_anonymous import continuing_descriptions
+
+        def attributed_name(fragment):
+            if fragment.get('basis') in ('explicit_reporting_clause','verified_cast_report','cast_exchange'):
+                return fragment['speaker']
+
+        for fragment,speaker,proof in continuing_descriptions(
+                list(turns.values()),roles,document.blocks,block_order,attributed_name,fixed=initial_roles):
+            report = reports[fragment['id']]
+            remove_owned_span(fragment,report)
+            attribute(fragment,speaker,'verified_cast_report',report)
+            fragment.pop('candidates',None)
+            fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

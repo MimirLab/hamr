@@ -2647,3 +2647,47 @@ def test_reaction_question_uses_the_observer_and_leaves_the_answer_with_the_list
         assert [u['cast']['speaker'] for u in result['utterances'] if 'flicker' in u['text']]==['narrator']
     else:
         assert not question.get('attribution_witness')
+
+
+@pytest.mark.parametrize('case',['matched','different_speakers','stale_sibling','other_speaker_enters'])
+def test_reviewed_turns_ground_the_definite_description_in_a_continuation(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    beat = 'Elin nodded. A stranger entered.' if case=='other_speaker_enters' else 'Elin nodded. It seemed possible.'
+    paragraphs = {
+        'lead':'“The new trail reaches the river.”',
+        'beat':beat,
+        'continuation':'“We could cross before night,” the man continued. There was a short pause. “And the road is clear.”',
+    }
+    doc = Document('The trail','text','continued-description-with-reviewed-neighbors',
+                   [Block(block,text,{}) for block,text in paragraphs.items()])
+    config = {'roles':{'ivo':{'label':'Ivo'},'elin':{'label':'Elin'}}}
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    previous,tail = cast_analysis.targets(analysis)
+    choices = {}
+    runs = []
+    owners = 'ivo','elin' if case=='different_speakers' else 'ivo'
+    for q,role in zip((previous,tail),owners,strict=True):
+        block = q['parts'][0]['block']
+        identifier = q['id']
+        wording = paragraphs[block]
+        visible_sha = digest(b'stale') if case=='stale_sibling' and q is tail else digest(wording.encode())
+        source = {'block':block,'start':0,'end':len(wording),'visible_sha256':visible_sha}
+        runs.append({'request_sha256':identifier,'source':[source],'targets':[identifier]})
+        choices[identifier] = {'parts':q['proof'],'speaker':role,'request_sha256':identifier,
+                              'attribution_review':{'proposed_speaker':role,'reviewed_speaker':role,'verdict':'tentative'}}
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'profile':None,
+               'decisions':choices,'runs':runs,'oversized':[]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    cast = result['full_cast']
+    roles = {r['id']:r['label'] for r in cast['roles']}
+    _,quote,tail = cast['quotation_fragments']
+    assert tail['speaker']==owners[-1]
+    assert roles[quote['speaker']]==('Ivo' if case=='matched' else 'the man')
+    if case=='matched':
+        assert quote['basis']=='cast_exchange'
+        assert [part['block'] for part in quote['attribution_witness']['parts']]==list(paragraphs)
+        assert [u['cast']['speaker'] for u in result['utterances'] if 'the man continued.' in u['text']]==['narrator']
