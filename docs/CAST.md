@@ -93,6 +93,8 @@ Use `--scan` to recover tickets from a previously saved cast analysis. Use `cast
 
 For a quote missing from cast review, pass its printed `BLOCK:START:END` in place of the occurrence ID. Use zero-based Unicode offsets with an exclusive end. The range must belong to a single saved reading.
 
+When a rules upgrade recovers quotation ranges, enhanced Full Cast reuses its saved speaker decisions for unchanged ranges. Resume checks new unresolved quotes against the source before refreshing affected character dossiers.
+
 When the same character has two entries, choose **Merge role** on the entry you want to absorb and select the role whose voice you want to keep. Preview the change before applying it. The printed dialogue and reporting words stay with their source passages. The combined dossier can use the speech from both entries. Hamr asks you to correct the source assignment first if the two roles share a line as distinct speakers.
 
 ### Carry a voice into another book

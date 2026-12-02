@@ -54,7 +54,10 @@ def emit(value,json_mode=False):
             print(f'Saved audio matches {count} takes in the current plan.')
         if cast_progress and 'roles_to_refresh' in cast_progress:
             count = cast_progress['roles_to_refresh']
-            print(f'Character evidence refresh · {count:,} affected {"role" if count==1 else "roles"}')
+            if count:
+                print(f'Character evidence refresh · {count:,} affected {"role" if count==1 else "roles"}')
+        if cast_progress and (count := cast_progress.get('speaker_ranges_to_check')):
+            print(f'Speaker recheck · {count:,} newly recognized {"quote" if count==1 else "quotes"}')
         if cast_progress and cast_progress['phase']!='starting':
             label=cast_progress['label']
             if 'total' in cast_progress:

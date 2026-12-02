@@ -131,8 +131,10 @@ def finish_dossier_repair(store,jid):
         stamp = job['updated']
         try:
             plan = job['plan']
+            pending = job['cast_dossier_refresh'].get('attributions')
             cast = refresh(store,document(job),plan['policy']['full_cast'],plan['rule_revision'],
-                           store.path(job)/'cast-dossier-repair.json')
+                           store.path(job)/'cast-dossier-repair.json',
+                           **({'attributions':pending} if pending else {}))
             return repair(store,jid,cast_policy=cast,_dossier_refresh_from=stamp)
         except Error as exc:
             with store.lock(wait=True):
@@ -1475,10 +1477,18 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                 reference_refresh = discard_edited_references(j,prior_cast)
             full_cast.bind(store,j,preserve_choices=cast_policy is None or _dossier_refresh_from is not None)
             if cast_policy is not None or upgrade_rules or j.get('cast_dossier_refresh'):
-                from .cast_dossier_repair import pending_roles
+                from .cast_dossier_repair import pending_attributions, pending_roles
 
-                if roles:=pending_roles(j['plan']):
-                    j['cast_dossier_refresh'] = {'state':'pending','roles':roles}
+                roles = pending_roles(j['plan'])
+                attributions = []
+                if _dossier_refresh_from is None:
+                    if upgrade_rules:
+                        attributions = pending_attributions(prior_cast, j['plan'])
+                    if previous := j.get('cast_dossier_refresh', {}).get('attributions'):
+                        attributions = sorted(set(attributions) | set(previous))
+                if roles or attributions:
+                    j['cast_dossier_refresh'] = {'state':'pending', 'roles':roles,
+                                                **({'attributions':attributions} if attributions else {})}
                 else:
                     j.pop('cast_dossier_refresh',None)
                 if roles and _dossier_refresh_from is not None:

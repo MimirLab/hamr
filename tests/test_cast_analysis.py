@@ -1612,6 +1612,66 @@ def test_speaker_repair_refreshes_changed_dossiers_without_rerunning_attribution
                         for row in rows)
 
 
+def test_rule_upgrade_checks_new_quote_ranges_and_resumes_saved_proposals(tmp_path,local_model,monkeypatch):
+    source = tmp_path/'cutoff.txt'
+    line = '"Keep going—“'
+    source.write_text('“The gate is open,” said Mira.\n\n“Here is the rope,” said Jon.\n\n'
+                      'The wind moved across the bridge.\n\n“Move the lantern.”\n\n'
+                      'The storm was growing louder.\n\n'+line+'\n\n'
+                      '“Leave it,” said Mira.',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    doc = inspect_source(source)
+    earlier = 'faithful-197'
+    policy = cast_analysis.prepare(store,doc,{'full_cast':{}},'enhanced',rule_revision=earlier)
+    jid = jobs.create(store,source,'cast:james-burke',policy)['job']
+    job = store.get(jid)
+    job['plan'] = plan(doc,policy,rule_revision=earlier)
+    store.save(job)
+    old = policy['full_cast']['analysis']
+    local_model.clear()
+    jobs.repair(store,jid,upgrade_rules=True)
+    queued = store.get(jid)
+    target, = queued['cast_dossier_refresh']['attributions']
+    assert actor_rows(queued['plan'],line)==['Narrator']
+    assert not local_model
+
+    original = local_text.LocalTextRuntime.decide
+    calls = []
+
+    def model(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        if 'requested' not in payload:
+            return original(self,messages,schema,limit)
+        assert payload['requested']==['q1'] and 'Keep going' in payload['source']
+        who = next(slot for slot,role in payload['roles'].items() if role['name']=='Mira')
+        if payload.get('task')=='identify_with_source':
+            calls.append('verification')
+            if calls.count('verification')==1:
+                raise InterruptedError
+            return {'q1':{'speaker':who,'witness':'none'}},{}
+        calls.append('proposal')
+        return {'q1':who},{}
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',model)
+    with pytest.raises(InterruptedError):
+        jobs.finish_intake(store,jid)
+    checkpoint = loadjson(store.path(queued)/'cast-dossier-repair.json')
+    assert not checkpoint['complete']
+    assert target in checkpoint['receipt']['proposals']
+    assert target not in checkpoint['receipt']['decisions']
+    assert store.get(jid)==queued
+    progress = jobs.summary(store,queued)['cast_progress']
+    assert (progress['phase'],progress['completed'],progress['total'])==('verification',0,1)
+    jobs.finish_intake(store,jid)
+    repaired = store.get(jid)
+    assert repaired['revision']==queued['revision'] and not jobs.needs_preparation(repaired)
+    assert [unit['cast']['label'] for unit in repaired['plan']['utterances'] if line in unit['text']]==['Mira']
+    assert calls==['proposal','verification','verification']
+    preserved = repaired['plan']['policy']['full_cast']['analysis']
+    assert old['decisions'] and all(preserved['decisions'][identifier]==choice
+                                    for identifier,choice in old['decisions'].items())
+
+
 def test_source_only_character_dossier_survives_the_handoff_to_speech(tmp_path,local_model):
     from audiobook.cast_reference import pending
 
