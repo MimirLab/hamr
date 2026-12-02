@@ -69,6 +69,18 @@ hamr cast review JOB --serve
 
 Replace `JOB` with the printed job ID and open the local link in a browser. Filter by chapter or speaker, read the evidence, and listen to saved recordings when they are available. Change a role's actor, name or brief, reassign an exact line, or give one occurrence a separate role. **Preview change** lists the affected passages and speech requests. **Apply change** saves a new revision. Run `hamr resume JOB` when you're ready to render. Cast evidence may include plot spoilers.
 
+### Track speaker attribution defects
+
+Applying a speaker correction records a local development ticket. Hamr also records one when source verification recovers a different speaker from the one proposed. The ticket retains the wrong and expected labels, the saved planner revision, and the exact source ranges and available witnesses. The same correction at the same printed occurrence reuses its ticket.
+
+```sh
+hamr cast tickets --job JOB --json
+hamr cast tickets --scan JOB --json
+hamr cast report JOB OCCURRENCE --expect-revision N --expected 'Mara' --reason 'The next sentence names Mara as the speaker.'
+```
+
+Use `--scan` to recover tickets from a previously saved cast analysis. Use `cast report` to file a confirmed error while leaving the saved cast as it is. Get the occurrence ID from `hamr cast review JOB --json`. Tickets stay in local state and can contain source excerpts and spoilers.
+
 When the same character has two entries, choose **Merge role** on the entry you want to absorb and select the role whose voice you want to keep. Preview the change before applying it. The printed dialogue and reporting words stay with their source passages. The combined dossier can use the speech from both entries. Hamr asks you to correct the source assignment first if the two roles share a line as distinct speakers.
 
 ### Carry a voice into another book

@@ -437,6 +437,18 @@ def parser():
     modes.add_argument('--edit',type=Path,help='Preview a revision-bound JSON edit')
     z.add_argument('--apply',action='store_true',help='Apply the previously previewed JSON edit')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('tickets',help='List confirmed speaker attribution defects')
+    view=z.add_mutually_exclusive_group()
+    view.add_argument('--job',help='List tickets first found in this job')
+    view.add_argument('--scan',metavar='JOB',help='Record verified corrections from an existing cast analysis')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('report',help='File a speaker attribution defect without editing the cast')
+    z.add_argument('job')
+    z.add_argument('occurrence',help='Exact occurrence ID from cast review')
+    z.add_argument('--expect-revision',type=int,required=True)
+    z.add_argument('--expected',required=True,help='Correct speaker label')
+    z.add_argument('--reason',required=True,help='Source evidence that establishes the correction')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     sub('completion','Print shell completion').add_argument('shell',choices=('bash','zsh','fish'))
     from .operator_cli import add_commands
     add_commands(subs)
@@ -768,6 +780,13 @@ def dispatch(argv=None):
             if result['status']=='needs_review':return 3
         elif a.command=='status':
             result=summary(s,s.get(a.job)) if a.job else {'schema_version':1,'jobs':[summary(s,j) for j in s.jobs()]}; emit(result,jm)
+        elif a.command=='cast' and a.cast_command in ('tickets','report'):
+            from . import cast_tickets
+
+            if a.cast_command=='tickets':
+                emit(cast_tickets.scan(s,a.scan) if a.scan else cast_tickets.inspect(s,a.job),True)
+            else:
+                emit(cast_tickets.report(s,a.job,a.expect_revision,a.occurrence,a.expected,a.reason),True)
         elif a.command=='cast':
             j=s.get(a.job)
             if 'full_cast' not in j['plan']:
