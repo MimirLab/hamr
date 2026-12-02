@@ -163,6 +163,18 @@ NAME_TITLE = re.compile(r'(?<![\w’\x27-])(?:'+
 ACKNOWLEDGES_CALL = re.compile(
     rf'\s*(?P<name>{PERSON_WORDS})\s+(?:nodded|bowed)(?:\s+[a-z]+ly)?'
     r'\s+(?:back\s+)?(?:at|to)\s+(?:him|her|them)\.\s*')
+QUESTION_LISTENER_NOD = re.compile(
+    r'\s*(?P<listener>he|she)\s+nodded\b[^.!?;:“”"\r\n]{0,120}\.\s*',re.I)
+QUESTION_VOICE = re.compile(
+    r'[ \t]*(?P<speaker>he|she)[ \t]+(?:had to|was forced to)[ \t]+'
+    r'(?:ask|call(?: out)?|shout|yell|speak(?: up)?|raise (?:his|her) voice)\b[^.!?;:“”"\r\n]{0,120}\.',re.I)
+REPEATED_LISTENER_NOD = re.compile(
+    r'[ \t]*(?:(?:it (?:was|had been|seemed)[ \t]+(?:almost )?'
+    r'(?:hard|difficult|impossible)[ \t]+[^.!?;:“”"\r\n]{1,115},[ \t]+but[ \t]+)'
+    r'|(?:still|nevertheless),[ \t]+)?'
+    r'(?:again[ \t]+(?P<early>he|she)[ \t]+nodded|(?P<late>he|she)[ \t]+nodded again)'
+    r'[ \t]*\.[ \t]*',re.I)
+SECOND_PERSON_QUESTION = re.compile(r'\b(?:you|your)\b[^!?]{0,160}(?:\?!?)[”"]$',re.I)
 DIRECTS_CHECK = re.compile(
     r"(?:^|[,;:]\s*)(?:you\s+)?(?:look\s+to\s+see|see|check)\s+"
     r"(?:if|whether)\s+(?P<state>[^,.!?;:“”\"]{1,110})[,.!?]?\s*$",re.I)
@@ -676,6 +688,51 @@ def directed_question_subjects(text, quotes, locations, roles, reports, block_or
         response = paragraph_report_witness(text,locations,offsets,answer['start'],last,block_order)
         if asking and response:
             yield ask,owner,before,witnesses+asking+response
+
+
+def nodded_question_followups(text, quotes, locations, reports, block_order):
+    """Keep the questioner through a listener's repeated nonverbal answer."""
+    offsets = [start for _,start,_ in locations]
+    for first,second,last in zip(quotes,quotes[1:],quotes[2:]):
+        opening,question,closing = (row['fragment'] for row in (first,second,last))
+        anchor,tag = reports.get(opening['id']),reports.get(closing['id'])
+        owner = opening['speaker']
+        if (not owner or opening.get('basis')!='explicit_reporting_clause'
+                or not anchor or not anchor.get('hesitant_question') or not tag
+                or closing['speaker'] not in (None,owner)
+                or question.get('basis') not in (None,'contextual_speaker') or question['id'] in reports
+                or any(len(row['parts'])!=1 or row['continued'] or row.get('narrative_use')
+                       or row.get('spoken_form') for row in (opening,question,closing))):
+            continue
+        a,b,c = (bisect_right(offsets,row['start'])-1 for row in (first,second,last))
+        if (b!=a+2 or b!=c or text[offsets[b]:second['start']].strip()
+                or any(block_order[x.id]+1!=block_order[y.id]
+                       for (x,_,_),(y,_,_) in pairwise(locations[a:b+1]))):
+            continue
+        first_end,listener_start,listener_end = locations[a][2],locations[a+1][1],locations[a+1][2]
+        if (text[first['end']:first_end].strip()
+                or not SECOND_PERSON_QUESTION.search(text,first['start'],first['end'])
+                or not SECOND_PERSON_QUESTION.search(text,second['start'],second['end'])
+                or not (nod:=QUESTION_LISTENER_NOD.fullmatch(text,listener_start,listener_end))
+                or OTHER_SUBJECT.search(nod[0]) or REPORTING_HANDOFF.search(nod[0])):
+            continue
+        voice = QUESTION_VOICE.match(text,second['end'],last['start'])
+        repeated = voice and REPEATED_LISTENER_NOD.fullmatch(text,voice.end(),last['start'])
+        if not repeated:
+            continue
+        speaker,listener = voice['speaker'].casefold(),nod['listener'].casefold()
+        if (any(change['subject'].casefold()!=speaker for change in OTHER_SUBJECT.finditer(voice[0]))
+                or (repeated['early'] or repeated['late']).casefold()!=listener or speaker==listener
+                or tag['actor'].casefold()!=speaker
+                or tag['verb'] not in ('said','asked','shouted','called')
+                or not last['end']<=tag['reporting_start']<tag['reporting_end']<=locations[b][2]
+                or text[last['end']:tag['reporting_start']].strip()):
+            continue
+        source = [paragraph_report_witness(text,locations,offsets,start,end,block_order)
+                  for start,end in ((anchor['reporting_start'],first['end']),(listener_start,listener_end),
+                                    (second['start'],tag['reporting_end']))]
+        if all(source):
+            yield question,owner,None,[part for parts in source for part in parts]
 
 
 def added_report_subjects(text, quotes, locations, roles, reports, block_order):

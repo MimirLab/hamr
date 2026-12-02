@@ -57,6 +57,12 @@ REVEALED_SPEAKER = re.compile(
     rf'(?P<verb>said|asked|replied|answered|called|whispered)(?:[ \t]+[a-z]+ly)?'
     rf'[ \t]*\.[ \t]+It was[ \t]+(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[ \t]*\.')
 TERMINAL_REPORT = re.compile(r'[ \t]*\.[ \t]*(?=\n\n|\Z)')
+HESITANT_QUESTION = re.compile(
+    rf'[ \t]*(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[ \t]+'
+    r'(?:hesitated to|was reluctant to|hated to|'
+    r'felt (?:[a-z]+ ){0,3}(?:bad|awkward|uncomfortable|uneasy|guilty|nervous))'
+    r'[ \t]+(?P<verb>ask(?:ing)?)(?:[ \t]+[^,.!?;:“”"\r\n—]{1,48})?'
+    r'(?:,[ \t]+[^,.!?;:“”"\r\n—]{1,48})?,[ \t]+but[ \t]*(?:—|--)[ \t]*')
 NAMED_DELIVERY_REPORT = re.compile(
     rf'[ \t]+(?P<verb>laughed|gushed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\b'
     r'(?=[ \t]*\.)')
@@ -670,9 +676,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
                     action_reports=False, interposed_reports=False, repeated_word_reports=False,
                     named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False, addressed_reports=False,
-                    announcements=False, revealed_speakers=False, strained_reports=False, croaked_reports=False):
+                    announcements=False, revealed_speakers=False, strained_reports=False, croaked_reports=False,
+                    hesitant_questions=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
-    from .dialogue_context import account_aside
+    from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
 
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
@@ -873,6 +880,12 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             candidate = interjection.fullmatch(prefix)
             if candidate and person_name(candidate['actor']):
                 prefix_match = candidate
+        if (prefix_match is None and hesitant_questions and not quote.continued_at
+                and '?' in text[quote.end-3:quote.end-1]
+                and (candidate:=HESITANT_QUESTION.fullmatch(prefix)) and person_name(candidate['actor'])
+                and not OTHER_SUBJECT.search(prefix,candidate.end('verb'))
+                and not REPORTING_HANDOFF.search(prefix,candidate.end('verb'))):
+            prefix_match = candidate
         if (prefix_match is None and wrapped_before and len(paragraphs)>1
                 and WRAPPED_REPORT_ONSET.fullmatch(prefix)
                 and quote.start-len(prefix)-2 in native_title_wraps):
@@ -1102,6 +1115,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
                       **introduced,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
+                      **({'hesitant_question':True} if match.re is HESITANT_QUESTION else {}),
                       **({'rejoinder':True} if match.re in rejoinder_patterns else {}),
                       **({'wrapped_reporting_manner':True} if wrapped_manner else {}),
                       **({'standalone_report':True} if prior_paragraph else {}),
@@ -1363,7 +1377,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     from .dialogue_context import (ORDERED_REFERENCE, acknowledged_neuter_replies, acknowledged_parent_reports,
                                    acknowledged_replies, added_report_subjects, continues_native_paragraph,
                                    directed_question_subjects, identified_reply_subjects, interrupted_reporting_subjects,
-                                   narrated_reporting_subjects, ordered_reporting_subjects, policy,
+                                   narrated_reporting_subjects, nodded_question_followups, ordered_reporting_subjects, policy,
                                    reported_account_subjects, resolve_scene, resumed_report_subjects)
     from .dialogue_identity import (REVISION, SUPPLEMENT, TITLED_PARTICLE_NAME, bind_names, heading,
                                     narrated_family_members, normalize_name, printed_self_names,
@@ -1564,7 +1578,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  split_vocal_reports=identity_revision>=124, introduced_speakers=identity_revision>=127,
                                  addressed_reports=identity_revision>=130, announcements=identity_revision>=131,
                                  revealed_speakers=identity_revision>=131,strained_reports=identity_revision>=137,
-                                 croaked_reports=identity_revision>=140)
+                                 croaked_reports=identity_revision>=140, hesitant_questions=identity_revision>=143)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -1639,6 +1653,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         {**part,'visible_sha256':digest(visible[part['block']][part['start']:part['end']].encode())}
                         for part in source_parts(start,end)])
             quote = observed['quote']
+            if observed.get('hesitant_question') and len(bridge_blocks(observed['reporting_start'],quote.end))!=1:
+                continue
             parts = source_parts(quote.start,quote.end)
             mention_start,mention_end = observed['mention_start'],observed['mention_end']
             mention = next(((block,start) for block,start,end in locations
@@ -2367,6 +2383,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if identity_revision>=86:
                 subjects = chain(subjects,directed_question_subjects(
                     text,context,locations,roles,reports,block_order))
+            if identity_revision>=143:
+                subjects = chain(subjects,nodded_question_followups(text,context,locations,reports,block_order))
             for fragment,owner,report,parts in subjects:
                 if identity_revision>=86 and fragment['speaker'] is not None:
                     remove_owned_span(fragment,report)

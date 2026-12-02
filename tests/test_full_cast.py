@@ -5826,3 +5826,66 @@ def test_startled_onset_does_not_capture_a_quote_that_spans_separate_paragraphs(
     result = plan(doc,{'full_cast':{}})
     q, = result['full_cast']['quotation_fragments']
     assert len(q['parts'])==3 and q['speaker'] is None
+
+
+@pytest.mark.parametrize('case',[
+    'mixed_quotes','new_name','different_speaker','one_nod','new_subject',
+    'different_listener','interruption','unspoken_intention',
+])
+def test_named_question_can_continue_through_the_listeners_repeated_nod(case):
+    name = 'Ezra' if case=='new_name' else 'Nora'
+    opening = 'Nora felt awkward asking so late, but—"Do you know where the key is?!”'
+    acknowledgment = 'He nodded without looking up.'
+    followup = '“Can you bring it upstairs?”'
+    voice = 'She had to raise her voice as loudly as she could.'
+    reply = 'Still, he nodded again.'
+    tag = 'she said.'
+    if case=='new_name':
+        opening = 'Ezra hesitated to ask, but -- “Are you staying?”'
+        acknowledgment = 'She nodded twice.'
+        followup = '“Could you wait for me?”'
+        voice = 'He had to call out.'
+        reply = 'It seemed difficult to hear, but again she nodded.'
+        tag = 'he said.'
+    elif case=='different_speaker':
+        tag = 'Max said.'
+    elif case=='one_nod':
+        reply = 'He nodded.'
+    elif case=='new_subject':
+        acknowledgment = 'He nodded while Max turned to her.'
+    elif case=='different_listener':
+        reply = 'Still, she nodded again.'
+    elif case=='unspoken_intention':
+        opening = 'Nora thought about asking, but—"Do you know where the key is?!”'
+    sources = {'opening':opening,'acknowledgment':acknowledgment}
+    if case=='interruption':
+        sources['interruption'] = 'Outside, a cart rattled over the stones.'
+    sources['followup'] = f'{followup} {voice} {reply} “I’ll be waiting,” {tag}'
+    doc = Document('Keys','text','question-with-repeated-acknowledgments',
+                   [Block(block,text,{}) for block,text in sources.items()])
+    before = plan(doc,{'full_cast':True},rule_revision='faithful-236')
+    after = plan(doc,{'full_cast':True})
+    old = before['full_cast']['quotation_fragments']
+    first,second,last = after['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in old]==[row['parts'] for row in (first,second,last)]
+    assert old[0]['speaker'] is None and old[1]['speaker'] is None
+    labels = {role['id']:role['label'] for role in after['full_cast']['roles']}
+    if case=='unspoken_intention':
+        assert first['speaker'] is None
+    else:
+        assert labels[first['speaker']]==name and first['basis']=='explicit_reporting_clause'
+        assert sources['opening'][first['mention']['start']:first['mention']['end']]==name
+    if case in ('mixed_quotes','new_name'):
+        assert second['speaker']==first['speaker'] and second['basis']=='verified_cast_report'
+        witness = second['attribution_witness']['parts']
+        assert [part['block'] for part in witness]==['opening','acknowledgment','followup']
+        for part in witness:
+            exact = sources[part['block']][part['start']:part['end']]
+            assert digest(exact.encode())==part['visible_sha256']
+        actor = next(u['cast']['label'] for u in after['utterances'] if u['text']==followup)
+        assert actor==name
+    else:
+        assert second.get('basis')!='verified_cast_report' and not second.get('attribution_witness')
+    for passage in (acknowledgment,voice,reply):
+        narrators = [u['cast']['speaker'] for u in after['utterances'] if passage in u['text']]
+        assert narrators==['narrator']
