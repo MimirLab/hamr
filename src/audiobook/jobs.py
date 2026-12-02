@@ -1,12 +1,12 @@
 from __future__ import annotations
-import ctypes,errno,html,json,os,re,shutil,signal,stat,subprocess,time,uuid
+import ctypes,errno,html,json,os,re,shutil,signal,subprocess,time,uuid
 from concurrent.futures import ThreadPoolExecutor,wait,FIRST_COMPLETED
 from contextlib import closing,nullcontext
 from copy import deepcopy
 from dataclasses import asdict
 from itertools import groupby
 from pathlib import Path
-from .core import Block,Document,Error,RATE,Store,atomic,digest,dumps,fault,filehash,key,loadjson,syncdir,syncfile,writejson
+from .core import Block,Document,Error,RATE,Store,atomic,digest,dumps,fault,filehash,key,loadjson,regular_file_stamp,syncdir,syncfile,writejson
 from .importers import inspect,cached_inspect,IMPORT_REVISION
 from .planner import plan,RULES
 from .source_bundle import capture, copy_snapshot, original_name
@@ -347,20 +347,13 @@ def speak(engine,unit,voice,job=None):
 MAX_CACHED_CLIP_RECEIPTS = 16_384
 
 
-def clip_file_stamp(path):
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode):
-        raise OSError('A take must use regular PCM and receipt files.')
-    return info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns
-
-
 def valid_clip(store,k,*,voice_sha256=None,fresh=False):
     p=store.root/'clips'/k
     if p.is_symlink() or (os.name=='nt' and p.is_junction()): return None
     receipt_path, pcm = p/'receipt.json', p/'audio.pcm'
     cache = getattr(store,'clip_receipt_cache',None)
     try:
-        stamp = clip_file_stamp(receipt_path), clip_file_stamp(pcm)
+        stamp = regular_file_stamp(receipt_path), regular_file_stamp(pcm)
         if cache is not None and not fresh:
             cached = cache.get(k)
             if cached and cached[0]==stamp:
@@ -375,7 +368,7 @@ def valid_clip(store,k,*,voice_sha256=None,fresh=False):
         if type(r.get('samples')) is not int or not 0<r['samples']<=RATE*125 or type(r.get('sample_rate')) is not int or r['sample_rate']!=RATE:return None
         if type(r.get('seconds')) not in (float,int) or not math.isfinite(r['seconds']) or abs(r['seconds']-r['samples']/RATE)>.001:return None
         if pcm.stat().st_size!=r['samples']*2 or filehash(pcm)!=r['sha256'] or r['key']!=k: return None
-        if stamp!=(clip_file_stamp(receipt_path),clip_file_stamp(pcm)): return None
+        if stamp!=(regular_file_stamp(receipt_path),regular_file_stamp(pcm)): return None
         if cache is not None:
             # This is only a hint for repeated scans in the same process.
             if len(cache)>=MAX_CACHED_CLIP_RECEIPTS:

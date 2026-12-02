@@ -8,6 +8,7 @@
 - Full Cast can keep a host's greeting and explanation of an acronym with the host who later introduces themself. Explicitly tagged replies in the exchange keep their own speakers.
 - Long renders commit takes as soon as they are ready and group progress writes to the job database. Resume recovers committed recordings by their exact take receipts.
 - Rendering reuses the verification result for unchanged PCM and receipt files within the same process. Publication rechecks the recorded bytes.
+- The Fluid speech checker reuses a model's verified hashes within one run when its files stay unchanged. A changed file is checked against the pinned hash again.
 - Short actor replies in TEI use the same automatic opening-word check as replies whose speaker was inferred from prose. Authored speaker identities and quote boundaries are preserved.
 
 ## hamr 0.4.9.dev172
