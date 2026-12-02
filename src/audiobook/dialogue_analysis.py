@@ -34,6 +34,9 @@ REPORTING_SUBJECT_PRONOUN = re.compile(r'\s+(he|she|they|we|I|it)$')
 COMPARATIVE_REPORTING_MANNER = re.compile(
     r'\s*,\s+(?:(?:still|even|much|rather)\s+)?(?:more|less)\s+[a-z]+ly\.\s*')
 PARAGRAPH_SEPARATOR = re.compile(r'(?:\r?\n){2}')
+INTERPOSED_COMPARATIVE_TAG = re.compile(
+    r'[ \t]+(?P<actor>he|she|they) (?P<verb>said|asked|repeated) '
+    r'(?:(?:even|still|much|rather) )?(?:more|less) [a-z]+ly(?=,[ \t]*$)')
 MIXED_QUOTE_REPORT = re.compile(
     rf"[ \t]+(?:(?:he|she|they|(?:the|a) (?:[a-z-]+ ){{0,2}}"
     rf"(?:man|woman|girl|boy|child))|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})"
@@ -229,13 +232,16 @@ def split_speech_report(cues, *, addressed=False, announcements=False, gesture=F
     return re.compile(rf"[ \t]+(?:{report})[ \t]*(?P<stop>[,.;])[ \t]+(?:{quoted})")
 
 
-def mixed_sibling_report(cues, *, interrupted_gestures=False):
+def mixed_sibling_report(cues, *, interrupted_gestures=False, balanced_siblings=False):
     """Locate a complete adjacent quotation after a speech tag or interrupted gesture."""
     actor = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
     report = (
         rf'[ \t]+(?:{actor}[ \t]+(?:{cues})|(?:{cues})[ \t]+{actor})'
         r'(?:[ \t]+[a-z]+ly)?[ \t]*[,.][ \t]+')
     mixed = r'(?:"[^"“”\r\n]+[.!?…]”|“[^"“”\r\n]+[.!?…]")'
+    if balanced_siblings:
+        balanced = r'(?:"[^"“”\r\n]+[.!?…]"|“[^"“”\r\n]+[.!?…]”)[ \t]*(?=\n\n|\Z)'
+        mixed = rf'(?:{mixed}|{balanced})'
     if not interrupted_gestures:
         return re.compile(rf'{report}(?P<quote>{mixed})')
     gesture = (
@@ -808,7 +814,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False, addressed_reports=False,
                     announcements=False, revealed_speakers=False, strained_reports=False, croaked_reports=False,
                     hesitant_questions=False,grumbled_reports=False,vocal_effort_reports=False,
-                    deliberative_questions=False,derisive_reports=False,effortful_completion=False):
+                    deliberative_questions=False,derisive_reports=False,effortful_completion=False,
+                    interposed_comparatives=False,clarification_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -919,6 +926,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         complete_tags.append(GRUMBLED_REPORT)
     if vocal_effort_reports:
         complete_tags.extend(VOCAL_EFFORT_REPORTS)
+    if clarification_reports:
+        complete_tags.append(re.compile(rf'[ \t]+{speaker}\s+(?P<verb>clarified){adverb}{closing}'))
     if vocal_outcry_reports:
         cue = r'(?P<verb>screamed)\b'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{adverb}{closing}')
@@ -1060,6 +1069,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             quote_words = text[quote.start+1:quote.end-1].rstrip()
             attached = re.search(r'\w',quote_words) and (
                 quote_words.endswith((',', '?', '!', '…')) or suffix.lstrip().startswith(','))
+            if (interposed_comparatives and quote_words.endswith(',') and seam==following
+                    and index+1<len(outer) and text[following] in ('"','“')
+                    and text[outer[index+1].end-2]=='?'
+                    and (candidate:=INTERPOSED_COMPARATIVE_TAG.match(suffix))):
+                suffix_match = candidate
             if (revealed_speakers and attached and not (prefix_match or quote.continued_at)
                     and (revealed := REVEALED_SPEAKER.match(suffix))
                     and revealed['actor'] not in DAYS and person_name(revealed['actor'])):
@@ -1555,7 +1569,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     gesture_report = (split_speech_report(cue_pattern,addressed=True,announcements=True,gesture=True,
                                            derisive_reports=identity_revision>=152)
                       if identity_revision>=133 else None)
-    sibling_report = (mixed_sibling_report(cue_pattern,interrupted_gestures=identity_revision>=151)
+    sibling_report = (mixed_sibling_report(cue_pattern,interrupted_gestures=identity_revision>=151,
+                                          balanced_siblings=identity_revision>=167)
                       if identity_revision>=150 else None)
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
@@ -1747,7 +1762,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  croaked_reports=identity_revision>=140, hesitant_questions=identity_revision>=143,
                                  grumbled_reports=identity_revision>=145,vocal_effort_reports=identity_revision>=146,
                                  deliberative_questions=identity_revision>=149,derisive_reports=identity_revision>=152,
-                                 effortful_completion=identity_revision>=166)
+                                 effortful_completion=identity_revision>=166,
+                                 interposed_comparatives=identity_revision>=167,
+                                 clarification_reports=identity_revision>=167)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -2850,6 +2867,24 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         exchanges = chain(reciprocal_gaze_replies(scenes,reports,roles,block_order),
                           companion_identity_questions(scenes,reports,roles,block_order))
+        for fragment,speaker,proof in exchanges:
+            if speaker not in fragment.get('excluded_speakers',()):
+                attribute(fragment,speaker,'verified_cast_report')
+                fragment.pop('candidates',None)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=167:
+        from .dialogue_exchange import (continued_conversation_after_puzzlement, questions_repeated_after_silence,
+                                        reaffirmed_direction_warnings)
+
+        for fragment,speaker,report,proof in questions_repeated_after_silence(scenes,reports,roles,block_order):
+            if speaker in fragment.get('excluded_speakers',()):
+                continue
+            if fragment['speaker'] is None:
+                attribute(fragment,speaker,'verified_cast_report',report)
+                fragment.pop('candidates',None)
+            fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+        exchanges = chain(continued_conversation_after_puzzlement(scenes,reports,roles,block_order),
+                          reaffirmed_direction_warnings(scenes,reports,roles,block_order))
         for fragment,speaker,proof in exchanges:
             if speaker not in fragment.get('excluded_speakers',()):
                 attribute(fragment,speaker,'verified_cast_report')

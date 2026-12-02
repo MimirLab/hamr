@@ -122,6 +122,27 @@ WALKING_COMPANIONS = re.compile(
     r'(?:away|off|out|on)\b[^.!?;:"“”\r\n]{0,70}\. '
     rf'(?P<companion>{EXCHANGE_NAME}) (?:walked (?:along )?with|followed|went with|fell into step beside) '
     r'(?P<object>him|her|them)(?:, [^.!?;:"“”\r\n]{1,65})?\.')
+QUESTION_STARTER = re.compile(r'(?:so|well|now|then|look|listen),?',re.I)
+SILENCE_BOUNDARY = re.compile(
+    r'(?:A silence(?:, [^.!?;:"“”\r\n]{1,130})?|There was silence|Silence followed|'
+    r'(?:Nobody|No one) (?:answered|replied)|There was no (?:reply|answer))\.')
+NAMED_VOCAL_PREPARATION = re.compile(
+    rf'(?P<actor>{EXCHANGE_NAME}) cleared (?P<possessive>his|her|their) throat\.[ \t]*')
+QUESTION_RESPONSE_BEAT = re.compile(
+    rf'(?P<subject>He|She|They) (?:just )?(?:kept staring|stared|kept looking|looked) at (?P<listener>{EXCHANGE_NAME})'
+    rf'(?: [^.!?;:"“”\r\n]{{1,75}}?)? until (?P<reactor>{EXCHANGE_NAME}) '
+    r'(?:got|became|grew|looked) (?:uncomfortable|uneasy|nervous|embarrassed|restless)\.')
+QUESTION_SELF_REPLY = re.compile(r'(?:(?:…|\.\.\.)\s*)?(?:I|we)\b',re.I)
+UNQUOTED_PUZZLEMENT = re.compile(r'(?:…|\.\.\.)\s*(?:what|why|huh)\?',re.I)
+CONTINUING_CONVERSATION = re.compile(
+    r'(?P<subject>He|She|They) (?:talked|spoke|kept talking|went on talking) (?:as|while) they walked\.')
+DIRECTION_WARNING = re.compile(r'(?:no, )?(?:wait|stop|hold on)[,!] (?:not that way|wrong way)[.!?]',re.I)
+IGNORED_WARNING = re.compile(
+    rf"(?P<name>{EXCHANGE_NAME}) (?:didn['’]t stop|kept going|continued walking)\. "
+    r'(?:(?:Then )?(?:He|She|They|he|she|they) [^.!?;:"“”\r\n]{1,140}\. ){0,2}'
+    r'(?P<subject>He|She|They) turned (?:around|back)(?:, [^.!?;:"“”\r\n]{1,45})?\. ')
+CORRECTION_QUESTION = re.compile(r'(?:(?:…|\.\.\.)\s*)?did you just\b[^.!?]{1,65}\bme\?',re.I)
+REAFFIRMED_WARNING = re.compile(r"(?:and )?I(?:['’]m| am) serious\.",re.I)
 
 
 def exchange_witnesses(text, locations, offsets, block_order, start, end):
@@ -228,6 +249,129 @@ def companion_identity_questions(scenes, reports, roles, block_order):
             owner, = walkers
             if proof:=exchange_witnesses(text,locations,offsets,block_order,offsets[a],locations[c+1][2]):
                 yield prompt,owner,proof
+
+
+def questions_repeated_after_silence(scenes, reports, roles, block_order):
+    """Use the printed speaker and the repeated question to resolve the earlier turn and reply."""
+    from .dialogue_interjections import SUBJECT
+
+    def question_line(text, row):
+        words = spoken(text,row).casefold().split()
+        if words and QUESTION_STARTER.fullmatch(words[0]):
+            words = words[1:]
+        return words if len(words)>=3 and words[-1].endswith('?') else []
+
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for i,(first,marker,repeated) in enumerate(zip(quotes,quotes[1:],quotes[2:])):
+            original,opening,restated = (row['fragment'] for row in (first,marker,repeated))
+            if (not first['bare'] or any(len(q['parts'])!=1 or q['continued'] or q.get('spoken_form')
+                    or q.get('narrative_use') or q.get('shared_dialogue') for q in (original,opening,restated))
+                    or original['id'] in reports or restated['id'] in reports
+                    or not QUESTION_STARTER.fullmatch(spoken(text,marker))
+                    or not (question:=question_line(text,repeated)) or question_line(text,first)!=question):
+                continue
+            a,b,c = (bisect_right(offsets,row['start'])-1 for row in (first,marker,repeated))
+            if ((b,c)!=(a+2,a+2) or text[repeated['end']:locations[b][2]].strip()
+                    or not (report:=reports.get(opening['id']))
+                    or not marker['end']<=report['reporting_start']<report['reporting_end']<=repeated['start']
+                    or text[marker['end']:report['reporting_start']].strip()
+                    or text[report['reporting_end']:repeated['start']].strip()):
+                continue
+            _,silence_start,silence_end = locations[a+1]
+            if (not SILENCE_BOUNDARY.fullmatch(text[silence_start:silence_end].strip())
+                    or not (preparation:=NAMED_VOCAL_PREPARATION.fullmatch(text,offsets[b],marker['start']))):
+                continue
+            pronoun = SUBJECT[preparation['possessive']]
+            names = named_roles(roles,original['scene'])
+            owners = addressed_owners(preparation['actor'],names)
+            if len(owners)!=1 or report['actor'].casefold()!=pronoun or report['verb'] not in ('said','asked','repeated'):
+                continue
+            owner, = owners
+            if not compatible(roles[owner],pronoun) or any(q['speaker'] not in (None,owner)
+                                                           for q in (original,opening,restated)):
+                continue
+            proof = exchange_witnesses(text,locations,offsets,block_order,first['start'],repeated['end'])
+            if not proof:
+                continue
+            yield original,owner,None,proof
+            yield opening,owner,report,proof
+            yield restated,owner,None,proof
+
+            if i+3>=len(quotes) or b+2>=len(locations):
+                continue
+            following = quotes[i+3]
+            answer = following['fragment']
+            if (not following['bare'] or len(answer['parts'])!=1 or answer['continued']
+                    or answer.get('narrative_use') or answer.get('spoken_form') or answer.get('shared_dialogue')
+                    or answer['id'] in reports or answer['speaker'] is not None
+                    or following['start']!=offsets[b+2] or not QUESTION_SELF_REPLY.match(spoken(text,following))
+                    or not (beat:=QUESTION_RESPONSE_BEAT.fullmatch(text,offsets[b+1],locations[b+1][2]))
+                    or beat['subject'].casefold()!=pronoun):
+                continue
+            listeners = addressed_owners(beat['listener'],names)
+            if len(listeners)!=1 or owner in listeners or addressed_owners(beat['reactor'],names)!=listeners:
+                continue
+            if proof:=exchange_witnesses(text,locations,offsets,block_order,first['start'],following['end']):
+                listener, = listeners
+                yield answer,listener,None,proof
+
+
+def continued_conversation_after_puzzlement(scenes, reports, roles, block_order):
+    """Confirm the original speaker when unquoted puzzlement interrupts a narrated conversation."""
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for lead,previous,current in zip(quotes,quotes[1:],quotes[2:]):
+            anchor,prior,target = (row['fragment'] for row in (lead,previous,current))
+            owner = anchor['speaker']
+            if (not owner or owner!=prior['speaker'] or anchor.get('basis')!='explicit_reporting_clause'
+                    or target['speaker'] is not None or target['id'] in reports or not current['bare']
+                    or any(len(q['parts'])!=1 or q['continued'] or q.get('narrative_use') or q.get('spoken_form')
+                           for q in (anchor,prior,target))):
+                continue
+            a,b,c = (bisect_right(offsets,row['start'])-1 for row in (lead,previous,current))
+            if ((b,c)!=(a,a+2) or c+1>=len(locations) or text[previous['end']:locations[b][2]].strip()
+                    or not UNQUOTED_PUZZLEMENT.fullmatch(text[offsets[b+1]:locations[b+1][2]].strip())
+                    or not (talk:=CONTINUING_CONVERSATION.match(text,offsets[c+1],locations[c+1][2]))
+                    or not compatible(roles[owner],talk['subject'].casefold())):
+                continue
+            if proof:=exchange_witnesses(text,locations,offsets,block_order,lead['start'],talk.end()):
+                yield target,owner,proof
+
+
+def reaffirmed_direction_warnings(scenes, reports, roles, block_order):
+    """Resolve a warning and the listener's reply using the named correction and reaffirmation."""
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for warning,question,correction,reaffirmed in zip(quotes,quotes[1:],quotes[2:],quotes[3:]):
+            first,second,third,last = (row['fragment'] for row in (warning,question,correction,reaffirmed))
+            if (not warning['bare'] or first['id'] in reports or second['id'] in reports
+                    or any(q['speaker'] is not None for q in (first,second))
+                    or any(len(q['parts'])!=1 or q['continued'] or q.get('spoken_form') or q.get('narrative_use')
+                           for q in (first,second,third,last))
+                    or not DIRECTION_WARNING.fullmatch(spoken(text,warning))
+                    or not CORRECTION_QUESTION.fullmatch(spoken(text,question))
+                    or not REAFFIRMED_WARNING.match(spoken(text,reaffirmed))):
+                continue
+            a,b,c,d = (bisect_right(offsets,row['start'])-1 for row in (warning,question,correction,reaffirmed))
+            if ((b,c,d)!=(a+1,a+2,a+2) or text[question['end']:locations[b][2]].strip()
+                    or not (beat:=IGNORED_WARNING.fullmatch(text,offsets[b],question['start']))
+                    or not (tag:=reports.get(third['id'])) or tag['verb']!='clarified'
+                    or not correction['end']<=tag['reporting_start']<tag['reporting_end']<=reaffirmed['start']
+                    or text[correction['end']:tag['reporting_start']].strip()
+                    or text[tag['reporting_end']:reaffirmed['start']].strip()
+                    or not (owner:=third['speaker'])):
+                continue
+            names = named_roles(roles,first['scene'])
+            listeners = addressed_owners(beat['name'],names)
+            if len(listeners)!=1 or owner in listeners:
+                continue
+            listener, = listeners
+            if not compatible(roles[listener],beat['subject'].casefold()):
+                continue
+            if proof:=exchange_witnesses(text,locations,offsets,block_order,warning['start'],reaffirmed['end']):
+                yield first,owner,proof
+                yield second,listener,proof
 
 
 def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False,

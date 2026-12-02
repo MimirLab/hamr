@@ -6328,3 +6328,84 @@ def test_restated_self_introduction_and_named_companion_ground_the_question_and_
         assert [labels[q['speaker']] for q in (answer,restatement)]==['Mira','Mira']
         assert all(q['basis']=='self_introduction' for q in (answer,restatement))
         assert len(answer['attribution_witness']['parts'])==2
+
+
+def test_mixed_close_with_a_complete_tagged_sibling_never_owns_the_following_narration():
+    paragraphs = [
+        '“Good," said Mira. “We can leave now.”',
+        '…what?',
+        'They walked towards the door.',
+        'Ivo glanced back. “Can we go?”',
+        '“Please,” said Mira.',
+    ]
+    doc = Document('The hallway','text','mixed-close-before-balanced-sibling',
+                   [Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {r['id']:r['label'] for r in cast['roles']}
+    first,sibling,*_ = cast['quotation_fragments']
+    assert first['mixed_delimiters'] and not sibling['mixed_delimiters']
+    assert [labels[q['speaker']] for q in (first,sibling)]==['Mira','Mira']
+    assert [p['block'] for q in (first,sibling) for p in q['parts']]==['0','0']
+    assert all(u['cast']['speaker']=='narrator' for u in result['utterances']
+               if 'said Mira.'==u['text'] or any(p['block'] in ('1','2') for p in u['cast']['reading_parts']))
+
+
+@pytest.mark.parametrize('case',['matched','different_question','no_silence','different_listener'])
+def test_repeated_question_after_silence_links_the_questioner_and_named_reply(case):
+    repeat = 'When are you leaving?' if case=='different_question' else 'Where are you going?'
+    silence = 'Ivo arrived.' if case=='no_silence' else 'There was silence.'
+    reactor = 'Nora' if case=='different_listener' else 'Ivo'
+    paragraphs = [
+        '"So where are you going?”',
+        silence,
+        f'Mira cleared her throat. “So,” she said even more slowly, “{repeat}”',
+        f'She kept staring at Ivo until {reactor} became uncomfortable.',
+        '“I’m heading home.”',
+    ]
+    doc = Document('The path','text','repeated-addressed-question',
+                   [Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    roles = {name.casefold():{'label':name} for name in ('Mira','Ivo','Nora')}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    early,marker,late,answer = result['full_cast']['quotation_fragments']
+    if case in ('matched','different_listener'):
+        assert [q['speaker'] for q in (early,marker,late)]==['mira']*3
+        assert answer['speaker']==('ivo' if case=='matched' else None)
+        report, = [row for row in result['utterances'] if 'even more slowly' in row['text']]
+        assert report['text']=='she said even more slowly,' and report['cast']['speaker']=='narrator'
+    else:
+        assert 'attribution_witness' not in early and answer['speaker'] is None
+
+
+def test_narrated_conversation_continues_after_unquoted_puzzlement():
+    paragraphs = [
+        '“Good,” said Mira. “The boat is nearby.”',
+        '…what?',
+        '“I hid it under the old bridge.”',
+        'She kept talking as they walked. Ivo waited.',
+    ]
+    doc = Document('The path','text','conversation-after-unquoted-reaction',
+                   [Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    roles = {role['id']:role['label'] for role in cast['roles']}
+    spoken = cast['quotation_fragments'][-1]
+    assert roles[spoken['speaker']]=='Mira' and spoken['basis']=='verified_cast_report'
+    thought, = [u for u in result['utterances'] if u['text']=='…what?']
+    assert thought['cast']['speaker']=='narrator'
+
+
+def test_explicit_clarification_can_confirm_the_previous_warning_and_who_answers():
+    paragraphs = [
+        '“Wait, wrong way!”',
+        'Ivo kept going. Then he heard a clatter. He turned around. “Did you just shout at me?”',
+        '“I was warning you,” Mira clarified. “I’m serious. Look there.”',
+    ]
+    doc = Document('The path','text','reaffirmed-direction-warning',
+                   [Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{'roles':{'ivo':{'label':'Ivo'}}}})
+    cast = result['full_cast']
+    roles = {role['id']:role['label'] for role in cast['roles']}
+    assert [roles[q['speaker']] for q in cast['quotation_fragments']]==['Mira','Ivo','Mira','Mira']
+    assert any(row['text']=='Mira clarified.' and row['cast']['speaker']=='narrator'
+               for row in result['utterances'])
