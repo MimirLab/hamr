@@ -8,7 +8,7 @@ from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 4
+REVISION = 5
 TOPIC_FACETS = {
     'archetype': {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change'},
     'identity_and_formation': {'social_formation', 'embodiment'},

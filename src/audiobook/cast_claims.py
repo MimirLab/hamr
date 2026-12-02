@@ -131,6 +131,9 @@ VIEWPOINT_ASSERTION = re.compile(
     r'(?:story|narration|account|passages?|scene)\b|'
     r'describes?\b[^.!?;]*\bfrom (?:his|her|their)(?: own)? perspective\b)',re.I)
 NARRATOR_FRAME = re.compile(r'^the narrator (?:asserts|notes|states|explains) (?:that )?',re.I)
+MOTIVE_VERB = (r'\s+(?:(?:had|has|have|still|only|really|always|also|never|did not)\s+){0,3}'
+              r'(?:want(?:ed|s)?|wish(?:ed|es)?|cho(?:se|oses?)|refus(?:ed|es?)|'
+              r'decid(?:ed|es?)|intend(?:ed|s)?|hop(?:ed|es?)|would rather)\b')
 VOICE_BEHIND = re.compile(r'\bvoice\s+from behind me[.!?]\s*$',re.I)
 TURN_TO_VOICE = re.compile(
     r'^\s*I turned(?: around)?,? and (?:saw|found) (?:an?|the) (?:[\w-]+ ){0,4}'
@@ -596,14 +599,33 @@ def unanchored_prose_roles(proof, evidence, role):
     return cards-named_subject_witnesses(proof,evidence,role)
 
 
+def another_characters_motive(claim, packet):
+    """Keep a comparison or beneficiary from inheriting someone else's stated goal."""
+    if not packet.get('check_motive_owner') or claim['facet']!='wants_and_costs':
+        return False
+    labels = packet['labels']
+    target = labels[claim['role']].casefold()
+    statement = NARRATOR_FRAME.sub('',claim['statement'])
+    return any(label.casefold()!=target and re.match(re.escape(label)+MOTIVE_VERB,statement,re.I)
+               for label in labels.values())
+
+
+def motive_ownership_needed(row, role):
+    """Only change the receipt when a passage can mix the motives of named people."""
+    return (any(mark['role']!=role for mark in row['mentions'])
+            and re.search(MOTIVE_VERB,row['source']['text'],re.I))
+
+
 def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_repair=None):
     state,slots,_ = evidence_state(packet,evidence)
     source_roles = packet.get('source_role_witnesses',False)
     scoped = packet.get('claim_scope',False)
     to_slot = {row['id']:slot for slot,row in slots.items()}
     labels = packet['labels']
-    eligible = {f'c{idx+1}':row for idx,row in enumerate(claims) if 'rejection' not in row}
-    verdicts = {row['id']:'unsupported' for row in claims if 'rejection' in row}
+    eligible = {f'c{idx+1}':row for idx,row in enumerate(claims)
+                if 'rejection' not in row and not another_characters_motive(row,packet)}
+    admitted = {row['id'] for row in eligible.values()}
+    verdicts = {row['id']:'unsupported' for row in claims if row['id'] not in admitted}
     validity = {}
     witnesses = {}
     observed = None
@@ -964,6 +986,8 @@ def accepted(packets, ledger):
                         or ledger['revision']==REVISION and verdict=='supported' and not proof
                         or any(not valid_witness(part,claim['support'],evidence) for part in proof)):
                     raise Error('cast_analysis_receipt','A saved character judgment lacks its exact source lines.')
+                if verdict=='supported' and another_characters_motive(claim,packet):
+                    verdict = 'unsupported'
                 if (verdict=='supported' and packet.get('named_subject_witnesses')
                         and not witness_supports_actor({**claim,'scope':scope},proof,evidence,
                                                        source_roles=packet.get('source_role_witnesses',False))):

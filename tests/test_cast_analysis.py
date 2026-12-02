@@ -2037,3 +2037,30 @@ def test_subject_scope_retry_requires_the_new_name_and_original_action_in_one_pa
         proof = witnesses['claim']
         assert any(row['start']==0 and row['evidence']=='body' for row in proof)
         assert all(row['evidence']=='body' for row in proof)
+
+
+def test_an_example_does_not_inherit_the_named_characters_motive():
+    from audiobook.cast_claims import REVISION, accepted, review
+    from audiobook.core import key
+
+    text = 'Mara wanted to become as good a sailor as Rowan.'
+    names = {'mara':'Mara','rowan':'Rowan'}
+    row = {'id':'choice','source':{'text':text},'speech':[],'chapter':'Open water','scene':1,
+           'mentions':[{'role':role,'start':text.index(label),'end':text.index(label)+len(label)}
+                       for role,label in names.items()]}
+    fields = {'facet':'wants_and_costs','scope':'event','basis':'narrator_assertion','stance':'asserted',
+              'related_role':None,'statement':text,'support':['choice']}
+    wrong = {**fields,'role':'rowan'}
+    wrong['id'] = key(wrong)[:24]
+    packet = {'id':'sailing','role':'rowan','labels':names,'evidence':[row],'check_motive_owner':True}
+    verdict,*_ = review(lambda: pytest.fail('This names a different motive owner.'),packet,[row],[wrong])
+    assert verdict == {wrong['id']:'unsupported'}
+
+    right = {**fields,'role':'mara'}
+    right['id'] = key(right)[:24]
+    proof = {'evidence':'choice','start':0,'end':len(text)}
+    for claim,expected in ((right,True),(wrong,False)):
+        staged = {'claims':[claim],'verdicts':{claim['id']:'supported'},'witnesses':{claim['id']:[proof]}}
+        ledger = {'revision':REVISION,'packets':{'sailing':{'windows':{'scope':staged}}}}
+        incoming = {**packet,'role':claim['role']}
+        assert bool(accepted([incoming],ledger)[claim['role']]['claims']) is expected
