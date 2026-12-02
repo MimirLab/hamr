@@ -1,5 +1,5 @@
 """Pinned Fluid CPU recognizer used for book verification and diagnostics."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 from pathlib import Path
@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from .backend import acquire
 from .checks_setup import preflight
-from .core import Error, filehash, key, loadjson, writejson
+from .core import Error, filehash, key, loadjson, regular_file_stamp, writejson
 
 ASSETS = Path(__file__).with_name('asr_fluid_assets.json')
 LOCK = ASSETS.with_name('asr-fluid.lock')
@@ -28,18 +28,22 @@ RUNTIME_VERSIONS = {'onnx-asr':'0.12.0','onnxruntime':'1.32.0','numpy':'2.5.5'}
 class Recipe:
     python: str
     model: str
+    _verified: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def __str__(self):
         return PROFILE
 
     def identity(self):
-        catalog = check_assets(Path(self.model))
+        catalog = self.verified_assets()
         _, fingerprint = observer_identity()
         return {'schema_version':1,'profile':PROFILE,'fingerprint':fingerprint,
                 'model_files':{item['path']:item['sha256'] for item in catalog['files']},
                 'model_sha256':key([item['sha256'] for item in catalog['files']]),
                 'device':'cpu','provider':'CPUExecutionProvider','compute_type':'int8-weights',
                 'language':'auto','prompt':None,'vad_filter':False,'timing_kind':'unavailable'}
+
+    def verified_assets(self):
+        return check_assets(Path(self.model), verified=self._verified)
 
 
 def memory_available():
@@ -81,14 +85,26 @@ def advice(store, host, *, book=False):
             'installed':(store.root/RECORD).is_file(),'coverage':'Full Hamr takes' if book else 'Local excerpts up to 30 seconds'}
 
 
-def check_assets(model):
+def check_assets(model, *, verified=None):
     catalog = loadjson(ASSETS)
     for item in catalog['files']:
         path = model / item['path']
-        if (not path.is_file() or path.is_symlink() or path.stat().st_size!=item['bytes']
-                or filehash(path)!=item['sha256']):
+        try:
+            stamp = regular_file_stamp(path)
+            if stamp[2]!=item['bytes']:
+                raise ValueError('Asset size changed.')
+            identity = stamp,item['sha256']
+            if verified is not None and verified.get(path)==identity:
+                continue
+            if filehash(path)!=item['sha256'] or regular_file_stamp(path)!=stamp:
+                raise ValueError('Asset bytes changed.')
+            if verified is not None:
+                verified[path] = identity
+        except (OSError,ValueError) as exc:
+            if verified is not None:
+                verified.pop(path,None)
             raise Error('asr_diagnostic_integrity',f'Fluid diagnostic asset does not match: {path.name}.',
-                        'Rerun hamr setup --diagnostic-asr fluid-int8.')
+                        'Rerun hamr setup --diagnostic-asr fluid-int8.') from exc
     return catalog
 
 
@@ -110,7 +126,7 @@ def observe_many(recipe, clips, *, timestamps=False):
                     'Free system memory and resume. Use hamr setup --checks-only --asr-profile whisper for the lower-memory verifier.')
     ffmpeg, identity = observer_identity()
     model = Path(recipe.model)
-    catalog = check_assets(model)
+    catalog = recipe.verified_assets()
     request = {'model':str(model),'clips':clips,'ffmpeg':ffmpeg}
     if timestamps:
         request['timestamps'] = True
@@ -137,7 +153,7 @@ def observe_many(recipe, clips, *, timestamps=False):
                     or any(not isinstance(t,(float,int)) or not 0<=t<=sent['samples']/24000+0.08 for t in times)
                     or any(right<left for left,right in zip(times,times[1:]))):
                 raise Error('asr_contract','Fluid returned unexpected token timing for this take.')
-    check_assets(model)
+    recipe.verified_assets()
     metadata = {name:value for name,value in output.items() if name!='rows'}
     return [{**metadata,**row,'status':'observed','profile':PROFILE,'model_revision':catalog['revision'],
              'observer_sha256':identity,'prompt':None,'vad':False,'cleanup':False,

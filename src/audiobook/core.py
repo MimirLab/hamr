@@ -1,5 +1,5 @@
 from __future__ import annotations
-import contextlib,hashlib,json,os,sqlite3,subprocess,tempfile,time
+import contextlib,hashlib,json,os,sqlite3,stat,subprocess,tempfile,time
 from dataclasses import dataclass,asdict,field
 from pathlib import Path
 from typing import Any
@@ -15,6 +15,11 @@ def digest(data:bytes)->str: return hashlib.sha256(data).hexdigest()
 def key(obj:Any)->str: return digest(json.dumps(obj,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode())
 def filehash(p:Path)->str:
     with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+def regular_file_stamp(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError('Expected a regular file.')
+    return info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns
 def dumps(x): return json.dumps(x,ensure_ascii=False,indent=2)+'\n'
 def syncdir(p:Path):
     if os.name != 'nt':
