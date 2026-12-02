@@ -8,7 +8,7 @@
 - Full Cast can keep a host's greeting and explanation of an acronym with the host who later introduces themself. Explicitly tagged replies in the exchange keep their own speakers.
 - Full Cast can carry an explicitly tagged speaker through their own action and the attached speech cue within the same paragraph. The narrator reads the action.
 - Full Cast can use the named reaction immediately after a short self-question to recover a reply in an exchange with two already tagged speakers.
-- Confirmed speaker tickets also cover dialogue left with the narrator. Reporting and then correcting the same quoted occurrence reuses one ticket.
+- Confirmed speaker tickets also cover dialogue left with the narrator. Reporting and then correcting the same quoted occurrence reuses one ticket. A report can name the exact role ID when multiple actors share a printed label.
 - Long renders commit takes as soon as they are ready and group progress writes to the job database. Resume recovers committed recordings by their exact take receipts.
 - Long-book checkpoints use smaller SQLite records and reuse take keys when reporting progress within a batch.
 - Rendering reuses the verification result for unchanged PCM and receipt files within the same process. Publication rechecks the recorded bytes.
@@ -18,7 +18,9 @@
 - Fluid can use two independent CPU workers for a full speech-check batch when available CPU threads and RAM fit. It returns the transcripts in passage order and can retry with one worker if capacity changes.
 - Resident Vulkan synthesis can stay loaded during CPU word-timing checks for timed quotes and interrupted dialogue when system RAM fits.
 - Reporting clauses can recover a mixed closing quotation mark within a paragraph while preserving the printed glyphs and the following dialogue turn. A tag such as “Mira confirmed” can attribute the adjacent quote.
+- Full Cast recognizes mixed nested quote endings, vocal manner tags after mixed closers, and unclosed elisions such as “’cause.” Consecutive numbered chapter parts can preserve one actor when the title and nearby prose establish continuity.
 - Upgrading narration rules rechecks newly recognized, unresolved quotes in enhanced Full Cast. It saves speaker proposals as it works and refreshes the dossiers affected by new decisions.
+- When both speech observers corroborate a supported mistaken negation, Hamr can expand the contraction in a bounded replacement request. Both observers check the full replacement against the printed passage. The speech comparator also checks spoken and written rank decades by the same numeric value.
 - Short actor replies in TEI use the same automatic opening-word check as replies whose speaker was inferred from prose. Authored speaker identities and quote boundaries are preserved.
 
 ## hamr 0.4.9.dev172
