@@ -11,6 +11,7 @@
 - Full Cast can assign a short name reply when another speaker immediately confirms the same name. It can also use a named reaction in the next paragraph to identify an answer to the preceding question.
 - A named listener's request for clarification can identify the answer when the original speaker restates the same question with more detail.
 - Full Cast can keep a proven actor through an attached laugh or a narrated self-correction. A named introduction can establish the speaker of a following pronoun-tagged gasp and reply.
+- A named speech tag at the end of a paragraph can corroborate a mixed closing quotation mark when the tag includes an adverb. A quoted phrase within a named speaker's indirect report stays with the narrator.
 - Long renders checkpoint their committed takes and reuse verified take receipts. Fluid speech checks reuse verified hashes for unchanged model files.
 - A cast register retry can use two matching readings that differ from the printed line only by spacing inside one name.
 

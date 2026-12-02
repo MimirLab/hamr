@@ -1,7 +1,7 @@
 """Recognize quoted material that belongs to the surrounding prose."""
 import re
 
-from .dialogue_identity import person_name
+from .dialogue_identity import PERSON_TOKEN, person_name
 
 
 MENTION = re.compile(
@@ -33,9 +33,12 @@ UNCERTAIN_REPORT = (
 )
 QUESTIONED_SPEECH = re.compile(UNCERTAIN_REPORT+r'$',re.I)
 QUOTED_ALTERNATIVE = re.compile(r'\s*[,;]?\s+or\s+(?:(?:only|just|simply)\s+|'+UNCERTAIN_REPORT+r')?',re.I)
+INDIRECT_REPORT = re.compile(
+    rf'\b{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}[ \t]+(?:said|wrote|explained|remarked)[ \t]+'
+    r'(?:that[ \t]+)?(?:he|she|they)[ \t]*$')
 
 
-def witness(text, start, end):
+def witness(text, start, end, *, reported_phrases=False):
     """Return the local clause that makes a quote a mention, comparison or name."""
     left = text[max(0,start-120):start].rsplit('\n\n',1)[-1]
     right = text[end:min(len(text),end+65)].split('\n\n',1)[0]
@@ -44,6 +47,9 @@ def witness(text, start, end):
         return None
     if comparison := COMPARISON.search(left):
         return 'comparison', start-len(left)+comparison.start(), end
+    if (reported_phrases and (indirect:=INDIRECT_REPORT.search(left)) and words[0].islower()
+            and not re.search(r'[.!?:;…]',words) and re.match(r'[ \t]*[.,;!?]',right)):
+        return 'reported_phrase',start-len(left)+indirect.start(),end
     if mention := MENTION.search(left):
         clause = left[:mention.start()].rsplit('.',1)[-1]
         if not VOCAL.search(clause):

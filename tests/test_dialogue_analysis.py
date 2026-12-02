@@ -73,6 +73,13 @@ def test_inverted_speech_report_can_bound_a_mixed_quote():
     assert quotations(nested,mixed_top_level=True,postposed_mixed_reports=True) == quotations(nested)
 
 
+def test_adverbial_mixed_quote_recovery_is_limited_to_the_paragraph_ending_tag():
+    source = '"The key is here,” said Rowan quietly. “I can prove it."'
+    prior = quotations(source,mixed_top_level=True,postposed_mixed_reports=True)
+    scan = quotations(source,mixed_top_level=True,postposed_mixed_reports=True,adverbial_mixed_reports=True)
+    assert scan == prior
+
+
 def test_reported_multi_paragraph_quote_has_a_mixed_terminal_closer():
     spoken = '"The offer has conditions.\n\n"Here is the second part.”'
     framed = '"Of course," said Mara, the tall witness. '+spoken+'\n\nThe clerk wrote it down.'

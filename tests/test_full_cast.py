@@ -5136,3 +5136,38 @@ def test_named_reveal_grounds_a_pronoun_tagged_gasp_and_following_reply(recollec
         assert next(row for row in result['utterances'] if row['text']=='She gasped.')['cast']['label']=='Narrator'
     else:
         assert not any(row.get('basis')=='verified_cast_report' for row in replies)
+
+
+def test_adverb_after_named_tag_closes_mixed_quote_before_a_new_question():
+    lines = (
+        '"The key is here,” said Rowan quietly.',
+        '“How did you find it?”',
+        'Sasha cleaned her glasses.',
+    )
+    doc = Document('A key','text','a-key',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    result = plan(doc,{'full_cast':True})
+    answer,question = result['full_cast']['quotation_fragments']
+    assert answer['parts']==[{'block':'0','start':0,'end':lines[0].index('”')+1}]
+    assert answer['basis']=='explicit_reporting_clause' and answer['mixed_delimiters']
+    assert question['parts']==[{'block':'1','start':0,'end':len(lines[1])}]
+    assert any(u['cast']['label']=='Rowan' and u['text']=='"The key is here,”' for u in result['utterances'])
+    assert any(u['cast']['label']=='Narrator' and 'said Rowan quietly' in u['text'] for u in result['utterances'])
+    older = plan(doc,{'full_cast':True},rule_revision='faithful-213')
+    assert answer['id'] not in {row['id'] for row in older['full_cast']['quotation_fragments']}
+
+
+def test_quoted_fragment_inside_reported_prose_keeps_the_narrator():
+    from audiobook import cast_analysis
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+
+    source = 'Ruth said he ‘looked lost’. “Come inside,” said Ruth.'
+    doc = Document('Looked lost','text','looked-lost',[Block('body',source,{})])
+    result = plan(doc,{'full_cast':True})
+    cited,direct = result['full_cast']['quotation_fragments']
+    assert cited['speaker'] is None and cited['narrative_use']['kind']=='reported_phrase'
+    assert direct['basis']=='explicit_reporting_clause'
+    assert [(row['text'],row['cast']['label']) for row in result['utterances']]==[
+        ('Ruth said he ‘looked lost’.','Narrator'),('“Come inside,”','Ruth'),('said Ruth.','Narrator')]
+    analysis = Analysis(doc,{},shared_speech=True,identity_revision=for_rules(result['rule_revision']))
+    assert cited['id'] not in {row['id'] for row in cast_analysis.targets(analysis)}

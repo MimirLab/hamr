@@ -39,7 +39,8 @@ MIXED_QUOTE_REPORT = re.compile(
 POSTPOSED_MIXED_REPORT = re.compile(
     rf"[ \t]+(?:(?:said|asked|answered|replied|shouted|cried|muttered|whispered)"
     rf"[ \t]+{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}|(?:he|she|they)[ \t]+muttered)"
-    r"(?=[ \t]*[,.!?])")
+    r"(?:[ \t]+(?P<manner>[a-z]+ly))?(?=[ \t]*[,.!?])")
+TERMINAL_REPORT = re.compile(r'[ \t]*\.[ \t]*(?=\n\n|\Z)')
 NAMED_DELIVERY_REPORT = re.compile(
     rf'[ \t]+(?P<verb>laughed|gushed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\b'
     r'(?=[ \t]*\.)')
@@ -141,7 +142,7 @@ class QuoteScan:
 
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
                mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
-               narrated_quote_restarts=False):
+               narrated_quote_restarts=False, adverbial_mixed_reports=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -149,7 +150,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     """
     scan = scan_quotations(text,elided_recipients,repeated_nested_closer,mixed_top_level=mixed_top_level,
                            interrupted_quote_beats=interrupted_quote_beats,postposed_mixed_reports=postposed_mixed_reports,
-                           narrated_quote_restarts=narrated_quote_restarts)
+                           narrated_quote_restarts=narrated_quote_restarts,
+                           adverbial_mixed_reports=adverbial_mixed_reports)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -159,7 +161,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     # Only revisit openings that never acquired a closing mark.
     recovered = scan_quotations(text,elided_recipients,repeated_nested_closer,contractions,
                                 mixed_top_level=mixed_top_level,interrupted_quote_beats=interrupted_quote_beats,
-                                postposed_mixed_reports=postposed_mixed_reports,narrated_quote_restarts=narrated_quote_restarts)
+                                postposed_mixed_reports=postposed_mixed_reports,narrated_quote_restarts=narrated_quote_restarts,
+                                adverbial_mixed_reports=adverbial_mixed_reports)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -172,7 +175,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
 
 
 def mixed_double_closer(text, character, position, quote, before, *, postposed_mixed_reports=False,
-                        narrated_quote_restarts=False):
+                        narrated_quote_restarts=False, adverbial_mixed_reports=False):
     if character not in ('“', '”'):
         return False
     opening = quote['start']
@@ -185,8 +188,10 @@ def mixed_double_closer(text, character, position, quote, before, *, postposed_m
         # with introductory prose or an explicit tag corroborates the boundary.
         return bool(before in '—–' and (report or narrated_quote_restarts and (
             NARRATED_QUOTE_RESTART.match(text,position+1) or REPORTED_QUOTE_RESTART.match(text,position+1))))
-    if postposed_mixed_reports:
-        report = report or POSTPOSED_MIXED_REPORT.match(text,position+1)
+    if postposed_mixed_reports and (postposed:=POSTPOSED_MIXED_REPORT.match(text,position+1)):
+        if not postposed['manner'] or (
+                adverbial_mixed_reports and TERMINAL_REPORT.match(text,postposed.end())):
+            report = report or postposed
     if narrated_quote_restarts:
         report = report or NAMED_DELIVERY_REPORT.match(text,position+1)
     if not spanning and report and before in ',.!?…—–':
@@ -225,7 +230,7 @@ def closes_before_action(text, position, opening, *, narrated_quote_restarts=Fal
 
 def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=(), *,
                     mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
-                    narrated_quote_restarts=False):
+                    narrated_quote_restarts=False, adverbial_mixed_reports=False):
     result = QuoteScan()
     stack = []
     line_has_text = False
@@ -278,7 +283,8 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
         elif (mixed_top_level and len(stack) == 1 and stack[-1]['opening'] == '"'
               and mixed_double_closer(text,character,position,stack[-1],before,
                                       postposed_mixed_reports=postposed_mixed_reports,
-                                      narrated_quote_restarts=narrated_quote_restarts)):
+                                      narrated_quote_restarts=narrated_quote_restarts,
+                                      adverbial_mixed_reports=adverbial_mixed_reports)):
             closes = mixed = True
         elif (interrupted_quote_beats and len(stack) == 1 and stack[-1]['opening'] == '“'
               and character in ('"', '“') and closes_before_action(text,position,stack[-1]['start'],
@@ -1305,7 +1311,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           repeated_nested_closer=identity_revision>=96,
                           recover_orphan_apostrophes=identity_revision>=104,
                           mixed_top_level=identity_revision>=112,interrupted_quote_beats=identity_revision>=115,
-                          postposed_mixed_reports=identity_revision>=116,narrated_quote_restarts=identity_revision>=117)
+                          postposed_mixed_reports=identity_revision>=116,narrated_quote_restarts=identity_revision>=117,
+                          adverbial_mixed_reports=identity_revision>=120)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -1459,7 +1466,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if (fragment['id'] in group_turns or (first,last) in spoken or len(fragment['parts'])!=1
                         or fragment.get('narrative_use')):
                     continue
-                if use := witness(text,first,last):
+                if use := witness(text,first,last,reported_phrases=identity_revision>=120):
                     kind,start,end = use
                     parts = source_parts(start,end)
                     if len(parts)==1:
