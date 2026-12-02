@@ -24,6 +24,7 @@
 - Full Cast can recover a named actor from a personal title using an earlier direct identification and corroborating narration beside the dialogue.
 - The ordinary Full Cast commands select wider resident Vulkan batches when CPU Fluid checks fit alongside the engine and scale the automatic retake budget for longer books.
 - When both speech observers corroborate a supported mistaken negation, Hamr can expand the contraction in a bounded replacement request. Both observers check the full replacement against the printed passage. The speech comparator also checks spoken and written rank decades by the same numeric value.
+- Speech comparison can recognize the matching number for a Roman-numeral book part or a labeled tier. It also recognizes “St.” for a printed “Saint” in a matching place name such as Mount Saint Helens.
 - Short actor replies in TEI use the same automatic opening-word check as replies whose speaker was inferred from prose. Authored speaker identities and quote boundaries are preserved.
 
 ## hamr 0.4.9.dev172

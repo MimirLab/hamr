@@ -15,10 +15,23 @@ from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observatio
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v81'
+POLICY='bounded-english-composed-scale-typed-v82'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
+ROMAN_PART = r'(?P<roman>[IVXLCDM]{1,8})'
+HEADING_PART = re.compile(
+    rf"[ \t]*(?:Number[ \t]+[^,.\n!?]{{1,76}},|[0-9]{{1,4}}[.)])[ \t]+"
+    rf"[A-Z][^()\n!?]{{1,110}}[ \t]+\({ROMAN_PART}\)")
+RANK_PART = re.compile(rf"\b(?i:tier|phase|stage)[ \t]+{ROMAN_PART}(?=[ \t]*(?:[.,;:—–!?]|$))")
+ABILITY_PART = re.compile(rf"\b{ROMAN_PART}(?=[ \t]+\((?:Active|Passive)\)[ \t]+\[[A-Z][a-z]+\])")
+PART_NUMBERS = {**{word:value for word,value in SMALL_VALUES.items() if 0<value<20},
+                'twenty':20,**{str(value):value for value in range(1,21)}}
+OBSERVED_PART = re.compile(r"(?<![\w.'’])(?<![0-9][.,])(?:"
+                           +'|'.join(PART_NUMBERS)+r")(?![\w'’]|[.,][0-9])",re.I)
+PRINTED_SAINT_PLACE = re.compile(
+    r"\b(?:Cape|Fort|Lake|Mount|River)[ \t]+(?P<saint>Saint)[ \t]+[A-Z][a-z]+")
+OBSERVED_SAINT = re.compile(r"\bSt\.?(?=[ \t]+[^\W\d_])",re.I)
 MASKED_YEAR_DECADES={'oh':0,'ten':1,**{word:value//10 for word,value in TENS_VALUES.items()}}
 MASKED_YEAR_WORDS=re.compile(r'\b[a-z]+(?:-[a-z]+)+-something\b',re.I)
 MASKED_YEAR_MONTH=re.compile(rf'\b({MONTH_PATTERN})(?:[ \t]+{CALENDAR_DAY})?[, \t]*\Z',re.I)
@@ -30,7 +43,7 @@ PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',r
 # Keep the neighboring-word check and leave ambiguous splits such as "look out" alone.
 BOUNDARY_COMPOUNDS=(
     ('ante','room'),('any','one'),('arm','chair'),('artillery','man'),('artillery','men'),
-    ('bake','house'),('every','one'),
+    ('bake','house'),('crystal','back'),('every','one'),
     ('farm','hand'),('first','rate'),('iron','work'),('jelly','fish'),('letter','press'),('man','servant'),
     ('mid','air'),('mid','day'),('motor','car'),('note','paper'),('pen','holder'),
     ('pigeon','holes'),('pin','cushion'),('plain','clothes'),('plain','spoken'),
@@ -172,6 +185,35 @@ def word_context(text,start,end):
         return re.sub(r'\W','',items[-1 if last else 0]).casefold() if items else ''
 
     return adjacent(text[max(0,start-90):start],True),adjacent(text[end:end+90],False)
+
+
+def roman_part_observation(expected,observed):
+    """Read an observed number as the same printed part or ability tier."""
+    intended = {}
+    heading = HEADING_PART.match(expected)
+    for match in (*((heading,) if heading else ()),*RANK_PART.finditer(expected),
+                  *ABILITY_PART.finditer(expected)):
+        label = match['roman']
+        if (value:=roman(label)) and 1<=value<=20:
+            context = word_context(expected,*match.span('roman'))
+            intended.setdefault((value,context),set()).add(label)
+    if not intended:
+        return observed
+
+    def part(match):
+        value = PART_NUMBERS[match[0].casefold()]
+        forms = intended.get((value,word_context(observed,*match.span())),())
+        return next(iter(forms)) if len(forms)==1 else match[0]
+
+    return OBSERVED_PART.sub(part,observed)
+
+
+def saint_place_observation(expected,observed):
+    intended = {word_context(expected,*match.span('saint')) for match in PRINTED_SAINT_PLACE.finditer(expected)}
+    if not intended:
+        return observed
+    return OBSERVED_SAINT.sub(lambda match:'Saint' if word_context(observed,*match.span()) in intended
+                             else match[0],observed)
 
 
 def compound_observation(expected,observed):
@@ -503,6 +545,8 @@ def notation_observation(expected, observed, *, name_roles=None):
     """Resolve ASR formatting that represents the chosen spoken reading."""
     observed=spoken_currency_observation(expected,observed)
     observed=compound_observation(expected,observed)
+    observed=saint_place_observation(expected,observed)
+    observed=roman_part_observation(expected,observed)
     observed=contextual_masked_years(expected,observed)
     observed=contextual_years(expected,observed)
     observed=domain_notation(expected,observed)

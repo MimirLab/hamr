@@ -35,6 +35,33 @@ def test_rank_decades_retain_their_number_and_plural_scope():
     assert c('It took 30s to descend one level.') != c('It took thirties to descend one level.')
 
 
+def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
+    from audiobook.speech_compare import notation_observation as compare
+
+    cases = [
+        ('Number twenty six, The River (II)','Number 26, The River two','Number 26, The River three'),
+        ('17. At the Gate (III) They waited.','17. At the Gate 3, they waited.','17. At the Gate 2, they waited.'),
+        ('Keen Aim I (Active) [Common] Range improves.','Keen Aim 1 active common range improves.',
+         'Keen Aim 01 active common range improves.'),
+        ('It reached tier II—then changed.','It reached tier 2 then changed.','It reached tier 2 and changed.'),
+    ]
+    for expected,correct,wrong in cases:
+        assert c(compare(expected,correct))==c(expected)
+        assert c(compare(expected,wrong))!=c(expected)
+    assert compare('In class I saw it.','In class one saw it.')=='In class one saw it.'
+    assert compare('The Room (I) was empty.','The Room one was empty.')=='The Room one was empty.'
+
+
+def test_saint_place_and_attested_compound_keep_surrounding_words():
+    from audiobook.speech_compare import notation_observation as compare
+
+    expected = 'The Crystalback Behemoth crossed Mount Saint Helens.'
+    assert c(compare(expected,'The crystal back behemoth crossed Mount St. Helens.'))==c(expected)
+    assert c(compare(expected,'The crystal behemoth crossed Mount St. Helens.'))!=c(expected)
+    assert c(compare(expected,'The crystal back behemoth crossed Mount Street Helens.'))!=c(expected)
+    assert compare('The Saint spoke.','The St. spoke.')=='The St. spoke.'
+
+
 def test_book_identifier_formatting_preserves_each_digit_and_distinct_counts():
     assert c('ISBN: 9781122334455')==c('ISBN 978-1122-334455')
     assert quantities(c('ISBN: 9781122334455'))!=quantities(c('ISBN 978-1122-3344550'))
