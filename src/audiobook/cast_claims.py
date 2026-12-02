@@ -1,5 +1,5 @@
 """Extract and review scoped character claims using local source evidence."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from copy import deepcopy
 from itertools import groupby
 import json
@@ -147,6 +147,11 @@ NARRATED_SUBJECT_GUIDANCE = (
     'Include the clause stating the trait or action and any earlier line needed to identify its '
     'subject or recipient. A later mention as a bystander or comparison cannot supply that anchor.'
 )
+ADDRESSEE_WITNESS_GUIDANCE = (
+    ' When a claim says a character spoke to, answered, or called a particular person something, '
+    'cite the source words that identify the listener as well as the speech. A name mentioned by '
+    'the narrator after the quote can be someone other than its listener.'
+)
 VIEWPOINT_PRONOUN = re.compile(r'\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b',re.I)
 VIEWPOINT_ASSERTION = re.compile(
     r'\s+(?:(?:is|was) (?:(?:a|the) )?(?:first[- ]person )?(?:narrator|storyteller)\b|'
@@ -159,6 +164,11 @@ MOTIVE_VERB = (r'\s+(?:(?:had|has|have|still|only|really|always|also|never|did n
               r'decid(?:ed|es?)|intend(?:ed|s)?|mean(?:t|s)?|plan(?:ned|s)?|hop(?:ed|es?)|would rather)\b')
 # An infinitive can contain a second intention in an embedded clause.
 MOTIVE_INFINITIVE = re.compile(r'(?='+MOTIVE_VERB + r'\s+to\s+([^,.;!?]+))',re.I)
+DIRECT_ADDRESS_VERB = (
+    r'(?:calls?|called|tells?|told|asks?|asked|answers?|answered|warns?|warned|'
+    r'(?:says?|said|speaks?|spoke|replies|replied|responds?|responded)\s+to|'
+    r'(?:shouts?|shouted|yells?|yelled)\s+(?:at|to))'
+)
 VOICE_BEHIND = re.compile(r'\bvoice\s+from behind me[.!?]\s*$',re.I)
 TURN_TO_VOICE = re.compile(
     r'^\s*I turned(?: around)?,? and (?:saw|found) (?:an?|the) (?:[\w-]+ ){0,4}'
@@ -922,6 +932,67 @@ def missing_intention_witness(claim, proof, evidence, packet):
     return False
 
 
+def missing_addressee_witness(claim, proof, evidence, packet):
+    """Keep a claim based on the speaker's own words within what those words establish."""
+    if not packet.get('check_dialogue_addressee') or claim['basis']!='self_report':
+        return False
+    from .cast_attribution import REPORTING_WITNESS
+    from .dialogue_context import addressed_role
+
+    role = claim['role']
+    labels = packet['labels']
+    duplicates = Counter(label.casefold() for label in labels.values())
+    names = {label:actor for actor,label in labels.items()
+             if duplicates[label.casefold()]==1}
+    folded = {label.casefold():actor for label,actor in names.items()}
+    statement = NARRATOR_FRAME.sub('',claim['statement'])
+    actor,offset = printed_subject(statement,folded)
+    if actor!=role:
+        return False
+    addressed = re.match(rf'\s+{DIRECT_ADDRESS_VERB}\s+',statement[offset:],re.I)
+    if not addressed:
+        return False
+    recipient,_ = printed_subject(statement[offset+addressed.end():],folded)
+    if recipient in (None,role):
+        return False
+    receiver = rf'{re.escape(labels[recipient])}(?![\w’\'-])'
+    speaker = rf'{re.escape(labels[role])}(?![\w’\'-])'
+    direct = rf'\b{speaker}\s+{DIRECT_ADDRESS_VERB}\s+{receiver}'
+    reporting = REPORTING_WITNESS.pattern
+    author = rf'(?:{speaker}|he\b|she\b|they\b)'
+    tag = rf'(?:{author}\s+{reporting}|{reporting}\s+{author})\s+(?:to|at)\s+{receiver}'
+    attached = rf'(?:{tag}|{direct})'
+    owned = False
+    for identifier,parts in groupby(sorted(proof,key=lambda part:(part['evidence'],part['start'])),
+                                   itemgetter('evidence')):
+        row = evidence[identifier]
+        source = row['source']['text']
+        spans = []
+        for part in parts:
+            start,end = part['start'],part['end']
+            if spans and re.fullmatch(r'[ \t,]*',source[spans[-1][1]:start]):
+                spans[-1] = spans[-1][0],max(spans[-1][1],end)
+            else:
+                spans.append((start,end))
+        narration_marks = [*row['speech'],*row.get('reporting',())]
+        for start,end in spans:
+            if re.search(direct,witness_narration(row,start,end,narration_marks),re.I):
+                return False
+            for mark in row['speech']:
+                if (mark['speaker']!=role or mark['basis'] not in DIRECT
+                        or mark['start']>=end or mark['end']<=start):
+                    continue
+                owned = True
+                line = source[max(start,mark['start']):min(end,mark['end'])].strip(' \t\"“”‘’')
+                if (addressed_role(line,names)==recipient
+                        or re.match(rf'I\s+{DIRECT_ADDRESS_VERB}\s+{receiver}',line,re.I)):
+                    return False
+                if (re.search(rf'{attached}[ \t,:]*$',source[start:mark['start']],re.I)
+                        or re.match(rf'[ \t,]*{attached}',source[mark['end']:end],re.I)):
+                    return False
+    return owned
+
+
 def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_repair=None):
     state,slots,_ = evidence_state(packet,evidence)
     source_roles = packet.get('source_role_witnesses',False)
@@ -995,6 +1066,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             instruction += ACTION_GUIDANCE
         if packet.get('check_narrated_subject'):
             instruction += NARRATED_SUBJECT_GUIDANCE
+        if packet.get('check_dialogue_addressee'):
+            instruction += ADDRESSEE_WITNESS_GUIDANCE
         if subject_repair:
             instruction += SUBJECT_WITNESS_GUIDANCE
         messages = [{'role':'system','content':instruction},{'role':'user','content':json.dumps(
@@ -1046,6 +1119,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                     and not narrated_subject_supported({**row,'scope':scope},witnesses[row['id']],by_id,labels)):
                 verdict = 'ambiguous'
             if verdict=='supported' and missing_intention_witness(row,witnesses[row['id']],by_id,packet):
+                verdict = 'ambiguous'
+            if verdict=='supported' and missing_addressee_witness(row,witnesses[row['id']],by_id,packet):
                 verdict = 'ambiguous'
             if verdict=='supported' and replaces_continued_quality(row,witnesses[row['id']],packet):
                 verdict = 'contradicted'
@@ -1373,6 +1448,8 @@ def accepted(packets, ledger):
                         and not narrated_subject_supported({**claim,'scope':scope},proof,evidence,packet['labels'])):
                     verdict = 'ambiguous'
                 if verdict=='supported' and missing_intention_witness(claim,proof,evidence,packet):
+                    verdict = 'ambiguous'
+                if verdict=='supported' and missing_addressee_witness(claim,proof,evidence,packet):
                     verdict = 'ambiguous'
                 if verdict=='supported' and replaces_continued_quality(claim,proof,packet):
                     verdict = 'contradicted'

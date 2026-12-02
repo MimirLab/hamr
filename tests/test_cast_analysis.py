@@ -2058,7 +2058,8 @@ def test_characterization_retrieval_adds_contrasting_role_evidence_without_rewri
     selected = {row['source']['text'].strip() for row in character['evidence']}
     assert {mask,pressure}<=selected
     assert other not in selected
-    assert current==groups(15)
+    assert {group:row['id'] for group,row in current.items()}=={
+        group:row['id'] for group,row in groups(15).items()}
 
 
 def test_semantic_portrayal_requires_a_target_anchor_in_the_retrieved_passage():
@@ -2326,6 +2327,46 @@ def test_exact_narrated_predicate_stays_with_its_subject(role,statement,scope,so
               'validity':scopes,'witnesses':proof}
     ledger = {'revision':REVISION,'packets':{packet['id']:{'windows':{'one':window}}}}
     assert bool(accepted([packet],ledger)[role]['claims']) is expected
+
+
+@pytest.mark.parametrize(('text','statement','expected'),[
+    ('“I am old enough!” said Mira. Jon watched from the gate.','Mira replies to Jon.','ambiguous'),
+    ('“I told Pat about Jon!” said Mira.','Mira tells Jon about Pat.','ambiguous'),
+    ('“I told Jon about Pat!” said Mira.','Mira tells Jon about Pat.','supported'),
+    ('“I am old enough, Jon!” said Mira.','Mira replies to Jon.','supported'),
+    ('“I am old enough!” said Mira to Jon.','Mira replies to Jon.','supported'),
+    ('“I am old enough!” she shouted to Jon.','Mira shouts at Jon.','supported'),
+    ('“Jon is wrong,” said Mira.','Mira says Jon is wrong.','supported'),
+])
+def test_character_claim_requires_a_witness_to_the_named_addressee(text,statement,expected):
+    from audiobook.cast_claims import REVISION, accepted, review
+
+    labels = {'mira':'Mira','jon':'Jon','pat':'Pat'}
+    row = {'id':'talk','source':{'text':text},'chapter':'The gate','scene':1,
+           'speech':[{'speaker':'mira','basis':'explicit_reporting_clause',
+                      'start':0,'end':text.index('”')+1}],
+           'mentions':[{'role':role,'start':match.start(),'end':match.end()}
+                       for role,name in labels.items() for match in re.finditer(name,text)]}
+    packet = {'id':'portrait','role':'mira','labels':labels,'evidence':[row],
+              'check_dialogue_addressee':True,'named_subject_witnesses':True}
+    fields = {'facet':'speech_behavior','scope':'event','basis':'self_report','stance':'asserted',
+              'role':'mira','related_role':'jon','statement':statement,'support':[row['id']]}
+    claim = {**fields,'id':key(fields)[:24]}
+    identifier = claim['id']
+
+    class Reviewer:
+        def decide(self,messages,schema,limit):
+            assert 'identify the listener' in messages[0]['content']
+            payload = json.loads(messages[1]['content'])
+            witnesses = list(payload['evidence']['e1']['lines'])
+            return {'c1':{'verdict':'supported','scope':'event','witnesses':witnesses}},{}
+
+    verdicts,scopes,proof,_ = review(Reviewer,packet,[row],[claim])
+    assert verdicts[identifier]==expected
+    saved = {'claims':[claim],'evidence':[row['id']],'verdicts':{identifier:'supported'},
+             'validity':scopes,'witnesses':proof}
+    ledger = {'revision':REVISION,'packets':{packet['id']:{'windows':{'one':saved}}}}
+    assert bool(accepted([packet],ledger)['mira']['claims']) is (expected=='supported')
 
 
 def test_saved_pronoun_bridge_keeps_its_named_participant():

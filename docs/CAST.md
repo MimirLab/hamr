@@ -125,6 +125,8 @@ With local analysis configured, Hamr builds a cited biography to guide casting. 
 
 Semantic retrieval gives more room to characters with owned dialogue or narrated mentions in more distinct scenes. Repeated lines in one scene count once. The analysis model’s context still limits how many additional passages enter each request. For characters established across multiple scenes, focused searches for choices and relationships can add passages already linked to the character when those passages fell outside the starting sample. A narrated quality can stay part of the portrayal when the same sentence shows that something else has changed.
 
+A verified quotation establishes who spoke. When a dossier observation uses the speaker’s own words to name their listener, it also needs a source cue connecting the listener to the quotation. A direct address or attached reporting clause can establish the link. Hamr keeps uncertain observations out of biographies and casting directions while retaining supported observations about the speech itself.
+
 With local cast analysis set up, Hamr designs a voice for each speaking role with a supported actor profile. Verified scenes show the range that voice needs. Hamr uses them to choose a reusable texture and phrasing gesture, with moments like a gasp or whispered aside handled in their own scenes. A documented lasting speech habit can carry across the actor’s ordinary lines.
 
 An edition can specify a pronunciation. Otherwise Hamr looks for the character's own accent or formative language. When the book establishes a regional or cultural background, Hamr can use it to choose a representative accent. The dossier JSON shows the supporting claim and wording for source-based choices.
