@@ -3020,3 +3020,50 @@ def test_reciprocal_instructions_and_outcry_require_a_continuous_pair(interrupti
         quotes = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']==block]
         assert [q['speaker'] for q in quotes]==([None]*len(owners) if interruption else owners)
     assert all(u['cast']['speaker']=='narrator' for u in result['utterances'] if 'staggering back' in u['text'])
+
+
+@pytest.mark.parametrize('case',['confirmed','no_partner','third_party','unrelated_gesture'])
+def test_same_speaker_reassurance_and_refusal_require_distinct_printed_witnesses(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    gesture = ('She folded her arms and waited.' if case=='unrelated_gesture'
+               else 'She flashed him a tentative smile as if to prove it.')
+    setup = f'"Right,” she said, "I’m fine." {gesture} "Let’s try it once more—"'
+    refusal = '"No,” he said, "we are finished."'
+    retry = 'He turned away and reached for the ladder. She looked back at him. "Do it again!"'
+    strings = (setup,refusal,'“Come on!”',retry,
+               'Another engineer entered.' if case=='third_party' else 'He sighed.',
+               '“Fine,” he said quietly.')
+    doc = Document('Workshop','text','renewed-offer',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    config = {'roles':{'finn':{'label':'Finn'},'mira':{'label':'Mira'}}}
+    raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    context = [{'block':str(i),'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+               for i,line in enumerate(strings)]
+    decisions = {}
+    for target in cast_analysis.targets(raw):
+        part, = target['parts']
+        owner = None
+        if part['block']=='0' and setup[part['start']:part['end']].startswith('"Let’s'):
+            owner = 'mira'
+        elif part['block']=='5' and case!='no_partner':
+            owner = 'finn'
+        if owner:
+            decisions[target['id']] = {'speaker':owner,'parts':target['proof'],'request_sha256':'dialogue'}
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':decisions,'oversized':[],'runs':[
+                   {'request_sha256':'dialogue','targets':list(decisions),'source':context}]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    restored = case=='confirmed'
+    expected = {'0':[None,None,'mira'] if case=='unrelated_gesture' else ['mira']*3,
+                '1':['finn','finn'] if restored else [None,None],
+                '2':[None],'3':['mira'] if restored else [None]}
+    for block,owners in expected.items():
+        quotes = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']==block]
+        assert [q['speaker'] for q in quotes]==owners
+    assert [u['cast']['label'] for u in result['utterances'] if gesture in u['text']]==['Narrator']
+    if restored:
+        assert actor_rows(result,'he said,')==['Narrator']
+        assert [u['cast']['label'] for u in result['utterances'] if 'She looked back at him.' in u['text']]==['Narrator']

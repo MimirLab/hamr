@@ -59,6 +59,25 @@ SUSTAINED_REACTION = re.compile(
     r'[^.!?;:“”"\r\n]{1,120}\.[ \t]+')
 BODY_POSSESSOR = re.compile(r"\b(his|her) (?:nose|mouth|face|eyes?|hands?|arms?|head|chest)\b",re.I)
 
+REASSURING_OPENER = re.compile(r'(?:okay|ok|all right|right|well|yes)[,.!]',re.I)
+REASSURANCE = re.compile(
+    r"(?:I(?:['’]m| am) (?:fine|good|ready|okay|all right)|it(?:['’]s| is) (?:fine|okay|all right))[.!]",re.I)
+REASSURING_REACTION = re.compile(
+    r'[ \t]+(?P<actor>He|She) (?:gave|flashed) (?P<target>him|her) (?:a|an) '
+    r'(?:[a-z-]+ ){0,4}(?:smile|grin|nod|wink) as (?:if|though) to prove it\.[ \t]+')
+RENEWED_OFFER = re.compile(
+    r"(?:let['’]s|let me|can we|could we) [^.!?—–]{1,60}\b(?:again|once more|another go)\b",re.I)
+REFUSES_TO_CONTINUE = re.compile(
+    r"(?:we(?:['’]re| are) (?:done|finished)|that(?:['’]s| is) enough|no more)[.!]",re.I)
+SHORT_PROTEST = re.compile(r'(?:seriously|really|come on|please)[!?]',re.I)
+DEPARTING_PARTNER = re.compile(
+    r'(?P<actor>He|She) (?:(?:started|began) (?:walking|moving|turning)|walked|moved|turned) '
+    r'(?:away|to leave)\b')
+ADDRESSEE_LOOK = re.compile(
+    r'(?:^|(?<=[.!?]))[ \t]*(?P<actor>He|She) (?:stared|glared|looked) '
+    r'(?:(?:up|back|down) )?at (?P<target>him|her)\.[ \t]*$')
+RETRY = re.compile(r'(?:try|go|do it)[.,!]?[ \t]+(?:again|once more)[.!?]',re.I)
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -307,6 +326,94 @@ def witnessed_named_resumption(fragments, roles, blocks, order, speaker, *, manu
                 or any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',()) for q in quotes[1:])):
             continue
         yield [(q,owner) for q in quotes[1:] if speaker(q) is None],_paragraph_proof((row,))
+
+
+def _attached_pronoun(row):
+    names = set()
+    for q in row.quotes:
+        for part in q.get('reporting_parts',()):
+            if part['block']!=row.block.id:
+                return None
+            tag = SPEECH_TAG.fullmatch(' '+row.text[part['start']:part['end']].strip())
+            if not tag:
+                return None
+            names.add(tag['actor'].casefold())
+    if len(names)==1:
+        return names.pop()
+
+
+def witnessed_renewed_offer(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Link a renewed offer and its refusal through written actions and two known voices."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i,group in enumerate(groups):
+        if len(group)!=3 or not (proposer:=speaker(group[-1])):
+            continue
+        scene = group[-1]['scene']
+        opening = _source_paragraph(group,scene,blocks,order,manual)
+        if not opening or opening.before.strip() or opening.after.strip():
+            continue
+        first,middle,last = opening.parts
+        tag = SPEECH_TAG.fullmatch(opening.text,first['end'],middle['start'])
+        reaction = REASSURING_REACTION.fullmatch(opening.text,middle['end'],last['start'])
+        if (not tag or not reaction or not REASSURING_OPENER.fullmatch(opening.words(0))
+                or not REASSURANCE.fullmatch(opening.words(1)) or not RENEWED_OFFER.match(opening.words())
+                or any(speaker(q) not in (None,proposer) or proposer in q.get('excluded_speakers',()) for q in group[:2])):
+            continue
+        actor,partner = tag['actor'].casefold(),SUBJECT[reaction['target']]
+        if actor==partner or actor!=reaction['actor'].casefold() or not compatible(roles[proposer],actor):
+            continue
+        a = order[opening.block.id]
+        yield [(q,proposer) for q in group[:2] if speaker(q) is None],_paragraph_proof((opening,))
+
+        if i+2>=len(groups) or len(groups[i+1])!=2:
+            continue
+        refusal = _source_paragraph(groups[i+1],scene,blocks,order,manual)
+        if (not refusal or order[refusal.block.id]!=a+1 or refusal.before.strip() or refusal.after.strip()
+                or not (reply_tag:=refusal.tag()) or reply_tag['actor'].casefold()!=partner
+                or refusal.words(0).casefold() not in ('no,','no.','no!') or not REFUSES_TO_CONTINUE.fullmatch(refusal.words())):
+            continue
+        j = i+2
+        retry = _source_paragraph(groups[j],scene,blocks,order,manual)
+        if (retry and len(retry.quotes)==1 and not retry.before.strip() and not retry.after.strip()
+                and order[retry.block.id]==a+2 and SHORT_PROTEST.fullmatch(retry.words())
+                and speaker(retry.quotes[0]) in (None,proposer) and j+1<len(groups)):
+            j += 1
+            retry = _source_paragraph(groups[j],scene,blocks,order,manual)
+        if (not retry or len(retry.quotes)!=1 or order[retry.block.id]!=a+j-i or retry.after.strip()
+                or not (departure:=DEPARTING_PARTNER.match(retry.before)) or departure['actor'].casefold()!=partner
+                or not (look:=ADDRESSEE_LOOK.search(retry.before)) or look['actor'].casefold()!=actor
+                or SUBJECT[look['target']]!=partner or not RETRY.fullmatch(retry.words())):
+            continue
+        if speaker(retry.quotes[0]) not in (None,proposer) or proposer in retry.quotes[0].get('excluded_speakers',()):
+            continue
+        for k in range(j+1,len(groups)):
+            follow = _source_paragraph(groups[k],scene,blocks,order,manual)
+            if not follow or order[follow.block.id]>order[retry.block.id]+8:
+                break
+            actors = [speaker(q) for q in follow.quotes]
+            established = set(actors)-{None}
+            if established=={proposer}:
+                if None in actors and _attached_pronoun(follow)!=actor:
+                    break
+                continue
+            if len(established)!=1 or _attached_pronoun(follow)!=partner:
+                break
+            listener, = established
+            names = named_roles(roles,scene)
+            if (not compatible(roles[listener],partner)
+                    or any(speaker(q) not in (None,listener) or listener in q.get('excluded_speakers',())
+                           or vocative(refusal.words(j),names) not in (None,proposer)
+                           for j,q in enumerate(refusal.quotes))
+                    or vocative(retry.words(),names) not in (None,listener)):
+                break
+            context = [(block,_body_source(block,manual)) for block in blocks[a:order[follow.block.id]+1]]
+            if any(text is None or NEW_PARTICIPANT.search(text) for _,text in context):
+                break
+            proof = _paragraph_proof(Paragraph(block,text,()) for block,text in context)
+            assignments = [(q,listener) for q in refusal.quotes if speaker(q) is None]
+            assignments.extend((q,proposer) for q in retry.quotes if speaker(q) is None)
+            yield assignments,proof
+            break
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):

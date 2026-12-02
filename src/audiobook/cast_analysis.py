@@ -1078,13 +1078,15 @@ def apply(analysis, receipt=None):
         unavailable.difference_update(resolved)
     if analysis.discovery['identity_revision']>=173:
         from .dialogue_explanations import (witnessed_action_exchange, witnessed_conditions,
-                                            witnessed_explanations, witnessed_named_resumption)
+                                            witnessed_explanations, witnessed_named_resumption, witnessed_renewed_offer)
 
         recoveries = (witnessed_explanations,)
         if analysis.discovery['identity_revision']>=174:
             recoveries += (witnessed_conditions,)
         if analysis.discovery['identity_revision']>=175:
             recoveries += (witnessed_action_exchange,witnessed_named_resumption)
+        if analysis.discovery['identity_revision']>=176:
+            recoveries += (witnessed_renewed_offer,)
         resolved = set()
         for recover in recoveries:
             for assignments,proof in recover(
