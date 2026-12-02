@@ -92,7 +92,8 @@ def shortlist(job, records, eligible, recipes, *, sparse=False):
     groups = defaultdict(dict)
     for role,row in records.items():
         proposal = eligible.get(role)
-        if row['status']!='verified' or not proposal or row['recipe_sha256']!=recipes[role]:
+        if (row['status']!='verified' or not proposal or proposal.get('reference_pitch_open')
+                or row['recipe_sha256']!=recipes[role]):
             continue
         profile = proposal.get('profile',{})
         if profile.get('pitch')!='low' or not profile.get('placement'):

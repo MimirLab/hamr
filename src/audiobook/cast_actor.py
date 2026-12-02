@@ -755,15 +755,16 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
     raise AssertionError('The casting retry must complete.')
 
 
-def compile_direction(profile):
+def compile_direction(profile, *, include_pitch=True):
     """Build directions for a neutral reference from the locked, role-local identity."""
     if 'texture' in profile:
         sound = ' '.join([TEXTURES[profile['texture']],GESTURES[profile['gesture']],
                           *(HABITS[habit][1] for habit in profile['habits'])])
     else:
         sound = f'{profile["character_sound"]} {profile["signature"]}'
-    direction = (f'{profile["age"].capitalize()} {profile["placement"]} speaking voice, {profile["pitch"]} pitch '
-                 f'and {profile["resonance"]} resonance. Use a {profile["pace"]} pace and '
+    register = f'{profile["pitch"]} pitch and ' if include_pitch else ''
+    direction = (f'{profile["age"].capitalize()} {profile["placement"]} speaking voice, '
+                 f'{register}{profile["resonance"]} resonance. Use a {profile["pace"]} pace and '
                  f'{profile["articulation"]}.')
     if profile.get('accent_authority') not in (None,'editorial'):
         direction += ' ' + profile['accent'].rstrip('. ') + '.'
@@ -1104,8 +1105,12 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), so
     shape = projection.get('body',{}).get('name') if source_portrayal else None
     history = row.get('pronunciation_observation')
     witness = history[-1].get('source_witness') if isinstance(history,list) and history else None
-    reference = reference_direction(profile,shape,compile_direction(profile),guided=guided,
-                                    brief=projection['edition_direction'])
+    brief = projection['edition_direction']
+    include_pitch = 'pitch' in fixed or not requested_stoic_warrior(brief)
+    reference = reference_direction(profile,shape,compile_direction(profile,include_pitch=include_pitch),
+                                    guided=guided,brief=brief)
+    if not include_pitch:
+        reference['reference_pitch_open'] = True
     if (source_voice_fit==14 and profile['pitch']=='low'
             and profile.get('gesture')=='lift important stresses'):
         # A pitch-lift cue in the conditioning reference can overrule the role's baseline.
