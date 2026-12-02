@@ -5441,3 +5441,44 @@ def test_appositive_onset_and_its_pronoun_tag_refer_to_the_same_speaker():
         ('The lights flickered. Amir, a medic, asked:','Narrator'),
         ('“Can you see it?”','Amir'),('he said.','Narrator'),('“Can you see the red light?”','Amir'),
     ]
+
+
+@pytest.mark.parametrize('first_open,first_close,gesture,next_report,owner',[
+    ('“','"','pointing to the platform','','Dante'),
+    ('"','”','turning toward the ticket office','','Dante'),
+    ('“','”','looking at the far door','','Dante'),
+    ('“','"','gesturing at the platform',' said Mira.','Mira'),
+])
+def test_directed_gesture_ends_the_mixed_speech_range(first_open,first_close,gesture,next_report,owner):
+    first_line = f'{first_open}Hurry,{first_close}'
+    paragraphs = (
+        f'{first_line} said Dante, {gesture}. “The train is leaving!”{next_report}',
+        'The doors shut. A light flashed.',
+        '"When is the next one?" asked Ellis.',
+    )
+    doc = Document('Platform','text','directed-gesture-at-a-speech-boundary',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {row['id']:row['label'] for row in cast['roles']}
+    assert [labels[row['speaker']] for row in cast['quotation_fragments']]==['Dante',owner,'Ellis']
+    assert [[part['block'] for part in q['parts']] for q in cast['quotation_fragments']]==[['0'],['0'],['2']]
+    reads = [(row['text'],row['cast']['label']) for row in result['utterances']]
+    assert (first_line,'Dante') in reads
+    assert (f'said Dante, {gesture}.','Narrator') in reads
+    assert ('“The train is leaving!”',owner) in reads
+    assert ('The doors shut. A light flashed.','Narrator') in reads
+    assert ('"When is the next one?"','Ellis') in reads
+
+
+def test_directed_gesture_keeps_a_nested_straight_quote_inside_the_outer_speech():
+    quote = ('“In the play it went, "Wait," said Mira, pointing to the door. '
+             '“Come back!” Then the curtain fell.”')
+    doc = Document('Platform','text','directed-gesture-and-nested-quote',[
+        Block('p',quote+' said Dante.',{})])
+    result = plan(doc,{'full_cast':{}})
+    fragment, = result['full_cast']['quotation_fragments']
+    assert fragment['parts']==[{'block':'p','start':0,'end':len(quote)}]
+    assert [(row['text'],row['cast']['label']) for row in result['utterances']]==[
+        (quote,'Dante'),('said Dante.','Narrator'),
+    ]
