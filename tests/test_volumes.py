@@ -1,0 +1,291 @@
+"""An ordered source corpus must retain earlier editions and exact citations."""
+import json
+from pathlib import Path
+
+import pytest
+
+from audiobook import volumes
+from audiobook.cli import main
+from audiobook.core import Error, Store, digest, filehash, key, writejson
+
+
+@pytest.fixture
+def books(tmp_path):
+    first = tmp_path / 'first.txt'
+    second = tmp_path / 'second.txt'
+    first.write_text('The veiled envoy spoke softly.\n\n“I will return,” said the envoy.\n')
+    second.write_text('The veiled envoy was Mara Vale. Her voice had always been soft.\n')
+    return first, second
+
+
+def test_series_order_and_citations_survive_original_removal(tmp_path, books):
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', list(reversed(books)))
+    assert [row['source_name'] for row in series['volumes']] == ['second.txt', 'first.txt']
+    assert [row['number'] for row in series['volumes']] == [1, 2]
+    for book in books:
+        book.unlink()
+    saved = volumes.read(store, series['id'])
+    (first, doc), _ = list(volumes.documents(store, saved))
+    block = doc.blocks[0]
+    text = 'Mara Vale'
+    start = block.source.index(text)
+    citation = volumes.source_span(store, series['id'], 1, 1, block.id,
+                                   start, start + len(text), digest(text.encode()))
+    assert citation['text'] == text
+    assert citation['source_sha256'] == first['source_sha256']
+    assert citation['volume_id'] == first['id']
+    assert volumes.inspect(store, series['id'])['source_verified']
+    assert 'documents' not in volumes.inspect(store, series['id'])
+    assert volumes.inspect(store, series['id'], content=True)['documents'][0]['document'] == doc.json()
+
+
+def test_series_link_keeps_later_source_and_an_earlier_role_label(tmp_path, capsys, monkeypatch):
+    import numpy as np
+
+    from audiobook import jobs, volume_cast, volume_dossier
+    from audiobook.backend import validate_pcm
+    from audiobook.core import RATE, loadjson
+    from audiobook.full_cast import effective_voice, voice_identity
+    from audiobook.jobs import create
+
+    first = tmp_path / 'first.txt'
+    first.write_text('“Open the gate,” said the envoy.', encoding='utf-8')
+    second = tmp_path / 'second.txt'
+    second.write_text('The envoy was Mara Vale.\n\n“Open the gate,” said Mara Vale in her usual husky voice.',
+                      encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', [first, second])
+    base = ['--home', str(store.root), 'series']
+    assert main([*base, 'prepare', series['id'], '--cast-analysis', 'code', '--volume', '1']) == 0
+    assert json.loads(capsys.readouterr().out)['volumes'][1]['status'] == 'pending'
+    assert main([*base, 'prepare', series['id'], '--cast-analysis', 'code', '--volume', '2']) == 0
+    catalog = json.loads(capsys.readouterr().out)
+    envoy = next(role for role in catalog['volumes'][0]['roles'] if role['label'].lower() == 'the envoy')
+    mara = next(role for role in catalog['volumes'][1]['roles'] if role['label'] == 'Mara Vale')
+    (_, _), (_, doc) = list(volumes.documents(store, series))
+    block = doc.blocks[0]
+    proof = f'2:{block.id}:0:{len(block.source)}'
+    assert main([*base, 'link', series['id'], envoy['id'], mara['id'], '--cast-analysis', 'code',
+                 '--cite', proof]) == 0
+    identity = json.loads(capsys.readouterr().out)
+    assert identity['evidence'][0]['text'] == 'The envoy was Mara Vale.'
+    assert identity['evidence'][0]['volume'] == 2
+    assert main([*base, 'dossier', series['id'], identity['id'], '--cast-analysis', 'code']) == 0
+    dossier = json.loads(capsys.readouterr().out)
+    assert [item['label'] for item in dossier['appearances']] == [envoy['label'], 'Mara Vale']
+    assert dossier['appearances'][1]['voice_descriptions'][0]['source']['volume'] == 2
+
+    mara_id = mara['id'].partition(':')[2]
+    origin = store.get(create(store, second, voice='cast:james-burke',
+                              policy={'full_cast': {'roles': {mara_id: 'cast:hal-9000'}}})['job'])
+    origin['cast_voices'][mara_id]['name'] = 'Mara Vale'
+    store.save(origin)
+    assert main([*base, 'cast-file', series['id'], '1', '--cast-analysis', 'code',
+                 '--actor', f'{identity["id"]}={origin["id"]}']) == 0
+    recipe = json.loads(capsys.readouterr().out)
+    assert 'Mara Vale' not in json.dumps(recipe)
+    target = store.get(create(store, first, voice='cast:james-burke', output=tmp_path,
+                              policy={'full_cast': recipe})['job'])
+    utterance = next(unit for unit in target['plan']['utterances'] if unit['cast']['label'] == envoy['label'])
+    assert voice_identity(effective_voice(target, utterance)) == voice_identity(origin['cast_voices'][mara_id])
+    assert volume_cast.adopt(store, series, 'code', origin['id']) == catalog
+    with pytest.raises(Error) as error:
+        volume_dossier.actor_file(store, series, 'code', 1, [f'{identity["id"]}={origin["id"]}'] * 2)
+    assert error.value.code == 'series_actor_choice'
+
+    target.update(backend={'test': 'packaging only'}, audio_gate=False)
+    store.save(target)
+    audio = (np.sin(np.arange(RATE) * 2 * np.pi * 220 / RATE) * 10000).astype('<i2').tobytes()
+
+    class TestTransport:
+        def __init__(self, *args):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def speech(self, text, voice, **options):
+            return audio, validate_pcm(audio)[1]
+
+    monkeypatch.setattr(jobs, 'Engine', TestTransport)
+    rendered = jobs.render(store, target['id'])
+    assert rendered['status'] == 'ready'
+    companion = loadjson(Path(rendered['output']) / 'companion.json')
+    segment = next(row for row in companion['segments'] if row['cast']['speaker'] == utterance['cast']['speaker'])
+    assert segment['voice']['name'] == envoy['label']
+    assert segment['voice']['fingerprint'] == key(voice_identity(origin['cast_voices'][mara_id]))
+    assert 'Mara Vale' not in json.dumps(companion)
+
+
+def test_a_later_dossier_claim_keeps_its_scope_and_rejects_moved_witnesses(tmp_path, books):
+    from audiobook import volume_dossier
+
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', books)
+    volume, doc = list(volumes.documents(store, series))[1]
+    block = doc.blocks[0]
+    index = block.source.index('Mara Vale')
+    witness = {'block': block.id, 'start': index, 'end': index + 9, 'text': 'Mara Vale'}
+    biography = {
+        'evidence': [{'id': 'source-claim', 'source': {**witness, 'sha256': digest(b'Mara Vale')}}],
+        'claims': [{'id': 'claim', 'scope': 'narrative_phase', 'stance': 'reported',
+                    'support': ['source-claim'], 'witnesses': [{**witness, 'evidence': 'source-claim'}]}],
+    }
+    blocks = {block.id: block}
+    claim = volume_dossier.cited_biography(volume, blocks, biography)['claims'][0]
+    assert claim['observed_volume'] == 2
+    assert claim['scope'] == 'narrative_phase' and claim['stance'] == 'reported'
+    proof = claim['witnesses'][0]
+    recovered = volumes.source_span(store, series['id'], 1, 2, proof['block'], proof['start'], proof['end'],
+                                    proof['sha256'])
+    assert recovered['text'] == 'Mara Vale'
+    biography['claims'][0]['witnesses'][0] |= {'start': 0, 'end': 3, 'text': 'The'}
+    with pytest.raises(Error) as error:
+        volume_dossier.cited_biography(volume, blocks, biography)
+    assert error.value.code == 'series_evidence_changed'
+
+
+def test_append_retains_the_exact_prior_revision_and_source(tmp_path, books):
+    store = Store(tmp_path / 'state')
+    before = volumes.create(store, 'The Envoy', books[:1])
+    root = volumes.directory(store, before['id'])
+    files = [root / before['volumes'][0][name] for name in ('snapshot', 'document')]
+    identities = [(path.stat().st_ino, filehash(path)) for path in files]
+    after = volumes.append(store, before['id'], books[1:], expect_revision=1)
+    assert after['revision'] == 2
+    assert after['volumes'][:1] == before['volumes']
+    assert after['sha256'] != before['sha256']
+    assert volumes.read(store, before['id'], 1) == before
+    assert volumes.read(store, before['id']) == after
+    assert [(path.stat().st_ino, filehash(path)) for path in files] == identities
+    with pytest.raises(Error, match='revision 2') as error:
+        volumes.append(store, before['id'], [tmp_path / 'missing'], expect_revision=1)
+    assert error.value.code == 'series_revision_changed'
+
+
+def test_duplicate_or_unreadable_append_does_not_change_the_series(tmp_path, books):
+    store = Store(tmp_path / 'state')
+    before = volumes.create(store, 'The Envoy', books[:1])
+    for additional in ([books[0]], [books[1], tmp_path / 'missing.txt']):
+        with pytest.raises(Error):
+            volumes.append(store, before['id'], additional, expect_revision=1)
+        assert volumes.read(store, before['id']) == before
+        assert [path.name for path in (volumes.directory(store, before['id']) / 'volumes').iterdir()] == ['0001']
+
+
+def test_series_rejects_snapshot_and_document_tampering(tmp_path, books):
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', books)
+    root = volumes.directory(store, series['id'])
+    path = root / series['volumes'][0]['snapshot']
+    path.chmod(0o600)
+    path.write_text('A different edition.')
+    with pytest.raises(Error) as error:
+        volumes.read(store, series['id'])
+    assert error.value.code == 'series_source_changed'
+
+
+def test_repeated_local_block_ids_do_not_cross_volume_citations(tmp_path, books, monkeypatch):
+    original = volumes.inspect_saved
+
+    def same_id(*args, **kwargs):
+        document = original(*args, **kwargs)
+        for number, block in enumerate(document.blocks):
+            block.id = f'paragraph-{number}'
+        return document
+
+    monkeypatch.setattr(volumes, 'inspect_saved', same_id)
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', books)
+    text = 'The veiled envoy was Mara Vale.'
+    citation = volumes.source_span(store, series['id'], 1, 2, 'paragraph-0', 0, len(text), digest(text.encode()))
+    assert citation['text'] == text and citation['volume'] == 2
+    with pytest.raises(Error) as error:
+        volumes.source_span(store, series['id'], 1, 1, 'paragraph-0', 0, len(text), digest(text.encode()))
+    assert error.value.code == 'series_evidence_changed'
+
+
+def test_head_write_failure_retains_the_durable_revision_and_both_sources(tmp_path, books, monkeypatch):
+    store = Store(tmp_path / 'state')
+    before = volumes.create(store, 'The Envoy', books[:1])
+    original = volumes.writejson
+
+    def fail_head(path, value):
+        if path.name == 'series.json':
+            raise OSError('simulated full filesystem while committing the series head')
+        return original(path, value)
+
+    monkeypatch.setattr(volumes, 'writejson', fail_head)
+    with pytest.raises(OSError):
+        volumes.append(store, before['id'], books[1:], expect_revision=1)
+    assert volumes.read(store, before['id']) == before
+    recovered = volumes.read(store, before['id'], 2)
+    assert len(recovered['volumes']) == 2
+    assert len(list(volumes.documents(store, recovered))) == 2
+    monkeypatch.setattr(volumes, 'writejson', original)
+    assert volumes.recover(store, before['id'], 2, expect_revision=1) == recovered
+    assert volumes.read(store, before['id']) == recovered
+
+
+def test_series_paths_cannot_escape_or_follow_a_link(tmp_path, books):
+    store = Store(tmp_path / 'state')
+    with pytest.raises(Error):
+        volumes.read(store, '../outside')
+    series = volumes.create(store, 'The Envoy', books)
+    root = volumes.directory(store, series['id'])
+    manifest = {k:v for k,v in series.items() if k != 'sha256'}
+    manifest['volumes'][0]['snapshot'] = '../outside.txt'
+    writejson(root / 'series.json', {**manifest, 'sha256':key(manifest)})
+    with pytest.raises(Error) as error:
+        volumes.read(store, series['id'])
+    assert error.value.code == 'unsafe_source_member'
+
+
+def test_ordinary_series_cli_registers_and_inspects_ordered_sources(tmp_path, books, capsys):
+    args = ['--home', str(tmp_path / 'state')]
+    assert main([*args, 'series', 'create', 'The Envoy', *map(str, books), '--json']) == 0
+    created = json.loads(capsys.readouterr().out)['series']
+    assert len(created['volumes']) == 2
+    assert main([*args, 'series', 'inspect', created['id'], '--revision', '1', '--json']) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['source_verified'] and result['series'] == created
+    assert main([*args, 'series', 'inspect', '--json']) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['series'][0]['id'] == created['id'] and result['series'][0]['volumes'] == 2
+
+
+def test_append_rejects_a_redirected_volume_directory(tmp_path, books):
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', books[:1])
+    root = volumes.directory(store, series['id'])
+    (root / 'volumes').rename(root / 'saved-volumes')
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (root / 'volumes').symlink_to(outside, target_is_directory=True)
+    with pytest.raises(Error) as error:
+        volumes.append(store, series['id'], books[1:], expect_revision=1)
+    assert error.value.code == 'source_member_missing' or error.value.code == 'unsafe_source_member'
+    assert not list(outside.iterdir())
+
+
+def test_initial_head_failure_can_be_discovered_and_recovered(tmp_path, books, monkeypatch):
+    store = Store(tmp_path / 'state')
+    original = volumes.writejson
+
+    def fail_head(path, value):
+        if path.name == 'series.json':
+            raise OSError('simulated initial head interruption')
+        return original(path, value)
+
+    monkeypatch.setattr(volumes, 'writejson', fail_head)
+    with pytest.raises(OSError):
+        volumes.create(store, 'The Envoy', books)
+    identifier, = volumes.inspect(store)['pending_head_recovery']
+    monkeypatch.setattr(volumes, 'writejson', original)
+    recovered = volumes.recover(store, identifier, 1, expect_revision=0)
+    assert volumes.read(store, identifier) == recovered
+    assert len(recovered['volumes']) == 2

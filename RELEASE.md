@@ -1,4 +1,8 @@
-# hamr 0.4.9.dev162
+# hamr development
+
+- In development, `hamr series` keeps ordered source editions, links roles after editorial review, and shows the per-volume biographies and citations together. Export a cast recipe to reuse a linked actor's exact reference while naming the role as it appears in the destination book.
+
+## hamr 0.4.9.dev162
 
 - Full Cast can use an explicitly recalled meeting to connect an anonymous arrival and a returning character. The identity can carry across chapters when the source witnesses agree.
 - Local reporting clauses, consecutive questions and replies, and explicitly repeated words can establish speech during the witnessed exchange. The narrator and visitor keep their own lines, and a new participant stops the local inference.

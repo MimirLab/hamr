@@ -95,6 +95,8 @@ Use `--full-cast` to give speaking roles individual voices while keeping a narra
 
 For a sequel, choose **Link series actor** in cast review to carry a character's exact voice into the next book. [Voice continuity across books](docs/CAST.md#carry-a-voice-into-another-book)
 
+Use `hamr series` in development builds to register volumes in order, connect characters revealed under another name, and review the evidence from each book together. [Series dossiers](docs/CAST.md#build-a-series-dossier)
+
 ### Scans and archives
 
 Open a folder of JPG, PNG, TIFF, HEIC or AVIF page images directly, or point Hamr at the ZIP the book arrived in. The page preview shows the order. Completed books carry a portable copy of their original pages and the companion points back to each one. [Scan folders, archives and other document formats](docs/INTAKE.md)
