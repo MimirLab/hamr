@@ -421,6 +421,13 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         if shared & {'terminal_word_insertion','terminal_insertion_site'}:
                             terminal_endings={'expected_token_index':len(expected),
                                               'primary':list(extra_ending),'secondary':list(suffix)}
+                    negation_index = None
+                    if shared == {'negation'}:
+                        replacements = [(index,site) for site in shared_residual_sites(u['text'],first,second)
+                                        if (index:=speech_text.negation_expansion_index(u,site)) is not None]
+                        if len(replacements) == 1:
+                            (negation_index,site), = replacements
+                            sites.add(site)
                     witness = None
                     if sites or terminal_endings:
                         witness = {'pcm_sha256':row['pcm_sha256'],
@@ -429,6 +436,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             witness['sites']=[[start,end,list(words)] for start,end,words in sorted(sites)]
                         if terminal_endings:
                             witness['terminal_endings']=terminal_endings
+                        if negation_index is not None:
+                            witness['negation_token_index'] = negation_index
                     if shared:confirmed.append((u,shared,witness))
             if endings and len(confirmed)+len(state['retakes'])<max_retakes:
                 progress('checking_disputed_endings',candidates=len(endings))

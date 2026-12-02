@@ -10,6 +10,7 @@ QUOTE_RETAKE_FIELDS = ('unwrapped_quote_voice_sha256','narrated_repeat_voice_sha
 WORD_JOINERS = "\ufeff\u2060"
 PUNCTUATION_LAYOUT = re.compile(r'(?<![\ufeff\u2060 \u200a])[\ufeff\u2060 \u200a]++[—…]')
 DROP_JOINERS = str.maketrans('', '', WORD_JOINERS)
+NEGATIVE_CONTRACTION = re.compile(r"\b(?P<auxiliary>was|had)n['’]t\b",re.I)
 
 
 def clean(job, text):
@@ -85,6 +86,42 @@ def short_opening_variant(job, unit, observed):
             and comparison_tokens(variant[1])==planned and comparison_tokens(observed)==planned[1:]):
         return variant
     return None
+
+
+def expanded_negation(unit, token_index, *, auxiliary=None):
+    """Open one corroborated contraction at its exact comparison-token position."""
+    from .speech_compare import comparison_tokens
+
+    if (type(token_index) is not int or token_index < 1 or unit.get('performance')
+            or unit.get('reaction') or unit.get('fragment_echo')):
+        return None
+    text = unit['text']
+    expected = comparison_tokens(text)
+    if token_index >= len(expected) or expected[token_index] != 'not':
+        return None
+    for match in NEGATIVE_CONTRACTION.finditer(text):
+        spoken = match['auxiliary']
+        if (spoken.casefold() != expected[token_index-1]
+                or auxiliary is not None and spoken.casefold() != auxiliary
+                or len(comparison_tokens(text[:match.start()]))+1 != token_index):
+            continue
+        replacement = spoken+(' NOT' if match[0].isupper() else ' not')
+        expanded = text[:match.start()]+replacement+text[match.end():]
+        if comparison_tokens(expanded) == expected:
+            return expanded
+    return None
+
+
+def negation_expansion_index(unit, site):
+    """Identify the contracted negation behind a specific corroborated substitution."""
+    start,end,heard = site
+    if end == start+1 and tuple(heard) == ('an',):
+        index,auxiliary = start,'was'
+    elif end == start+2 and tuple(heard) == ('and',):
+        index,auxiliary = start+1,'had'
+    else:
+        return None
+    return index if expanded_negation(unit,index,auxiliary=auxiliary) else None
 
 
 def request(job, text, options):

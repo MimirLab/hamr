@@ -235,12 +235,27 @@ def quote_retake(job,unit,voice=None):
     return None
 
 
+def negation_retake(job,unit,voice=None):
+    """Bind a checked synthesis expansion to one exact take and actor."""
+    seed = unit.get('seed',42)
+    for record in reversed(job.get('automatic_retakes',())):
+        expansion = record.get('expanded_negation')
+        if not expansion or record['seed'] != seed or record['identity'] != take_selection(unit):
+            continue
+        voice = full_cast.effective_voice(job,unit) if voice is None else voice
+        identity = full_cast.voice_identity(voice) if 'cast' in unit else voice
+        if expansion['voice_sha256'] == key(identity):
+            if reading := speech_text.expanded_negation(unit,expansion['token_index']):
+                return record,reading
+    return None
+
+
 def planned_request(job,unit,voice):
     text,options = performance.request(unit)
     if text==unit['text']:
         if note:=speech_text.narrator_parenthesis(unit):
             text = note
-        elif attempt:=quote_retake(job,unit,voice):
+        elif attempt:=negation_retake(job,unit,voice) or quote_retake(job,unit,voice):
             _,text = attempt
     return text,options
 
@@ -1186,19 +1201,23 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
     eligible = {row['binding'] for row in j.get('continued_dialogue',{}).get('units',{}).values()}
     echoes = [{'utterance':unit['id'],**unit['fragment_echo']}
                for unit in units if unit.get('fragment_echo')]
-    quote_retakes = {}
+    retake_reports = {}
     for unit in units:
-        if attempt:=quote_retake(j,unit):
+        if attempt:=negation_retake(j,unit):
+            record,_ = attempt
+            retake_reports.setdefault('expanded_negation_retakes',[]).append(
+                {'utterance':unit['id'],'seed':record['seed'],'token_index':record['expanded_negation']['token_index']})
+        elif attempt:=quote_retake(j,unit):
             record,_ = attempt
             name = 'narrated_repeat_retakes' if 'narrated_repeat_voice_sha256' in record else 'actor_quote_retakes'
-            quote_retakes.setdefault(name,[]).append({'utterance':unit['id'],'seed':record['seed'],
+            retake_reports.setdefault(name,[]).append({'utterance':unit['id'],'seed':record['seed'],
                                                       'reasons':record['reasons']})
     writejson(stage/'report.json',{'schema_version':1,'job':j['id'],'revision':j['revision'],'metrics':metrics,'warnings':j['plan']['warnings']+metadata_receipt['warnings'],'issues':j['plan']['issues'],'qa':qa_message,'backend':j['backend'],'voice':{k:v for k,v in j['voice'].items() if k!='transcript'},'publication_metadata':metadata_receipt,'mastering':master_report,'container_duration':actual,'decoded_audio':decoded_audio,'pcm_samples':total,'created':time.time(),
                                   **({'quote_timing':timing} if timing else {}),
                                   **({'continued_dialogue':{'eligible_turns':len(eligible),'fragments':continued}}
                                      if eligible else {}),
                                   **({'fragment_echoes':echoes} if echoes else {}),
-                                  **quote_retakes})
+                                  **retake_reports})
     (stage/'chapters.ffmeta').unlink()
     files={p.name:filehash(p) for p in stage.iterdir() if p.name!='owner.json'}
     writejson(stage/'manifest.json',{'schema_version':1,'job':j['id'],'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'source_sha256':j['document']['source_sha256'],'takes_sha256':takes_sha256,'files':files})
@@ -1431,6 +1450,16 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                     if not any(row['identity']==identity and row.get(field) for row in history):
                         voice = full_cast.effective_voice(j,target)
                         retake_record[field] = key(full_cast.voice_identity(voice))
+                if witness and set(automatic['reasons']) == {'negation'}:
+                    position = witness.get('negation_token_index')
+                    if (type(position) is int
+                            and any(speech_text.negation_expansion_index(target,site) == position
+                                    for site in witness.get('sites',()))
+                            and not continued_dialogue.selection(j,target) and not quote_timing.active(j,target)):
+                        voice = full_cast.effective_voice(j,target)
+                        bound = full_cast.voice_identity(voice) if 'cast' in target else voice
+                        retake_record['expanded_negation'] = {
+                            'token_index':position,'voice_sha256':key(bound)}
                 history.append(retake_record)
             j['repairs'].append({'kind':'retake','utterance':retake,'seed':seed})
             if seed_only:

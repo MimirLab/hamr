@@ -17,9 +17,9 @@ from audiobook.media import packet_hash,verify_container,verify_audio_decode,mer
 from audiobook.importers import epub
 
 
-def prepared(tmp_path,source):
+def prepared(tmp_path,source,*,voice=None):
     store=Store(tmp_path/'state');output=tmp_path/"author's output é";output.mkdir()
-    job=store.get(create(store,source,output=output)['job']);job['voice']={'name':'Distinct narrator','test':True};job['backend']={'test':'tone packaging control'};job['audio_gate']=False;store.save(job)
+    job=store.get(create(store,source,output=output)['job']);job['voice']=voice or {'name':'Distinct narrator','test':True};job['backend']={'test':'tone packaging control'};job['audio_gate']=False;store.save(job)
     data=(np.sin(np.arange(RATE//4)*2*np.pi*440/RATE)*10000).astype('<i2').tobytes()
     for u in job['plan']['utterances']:
         key=clip_key(u,job);_,receipt=validate_pcm(data);receipt['key']=key

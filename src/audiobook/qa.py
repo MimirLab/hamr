@@ -2,7 +2,7 @@ from __future__ import annotations
 import re,time,unicodedata
 from difflib import SequenceMatcher
 from .core import Error,loadjson,writejson,key,check_revision
-from .jobs import clip_key,valid_take,summary,final_path,verify_publication,take_signature,take_selection,quote_retake
+from .jobs import clip_key,valid_take,summary,final_path,verify_publication,take_signature,take_selection,quote_retake,negation_retake
 from .installation import command
 from .full_cast import effective_voice
 from .planner import count_words,SMALL,TENS,COUNT_RE
@@ -175,6 +175,7 @@ TAIL_REVIEW = 'ASR recovers a source prefix but misses its ending; inspect possi
 RETAKEN_ENDING_REVIEW = 'An independent speech check has yet to confirm the replacement ending.'
 OPENING_REVIEW = 'ASR misses the opening words of the planned reading; inspect possible missing speech.'
 RETAKEN_OPENING_REVIEW = 'An independent speech check has yet to confirm the replacement opening words.'
+RETAKEN_NEGATION_REVIEW = 'An independent speech check has yet to confirm the replacement negation.'
 SOURCE_LOSS_REVIEWS = {GAP_REVIEW, MEASUREMENT_REVIEW, CLAUSE_REVIEW, TAIL_REVIEW, OPENING_REVIEW}
 
 
@@ -211,7 +212,7 @@ def reading_identity(job, utterance):
     return key(values)
 
 
-def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,model,saved,recheck):
+def check_retaken_readings(store,job,utterances,rows,roles,primary,python,model,saved,recheck):
     from .qa_cache import model_fingerprint, observe_subset, reading
     from .speech_text import QUOTE_RETAKE_FIELDS
 
@@ -223,7 +224,7 @@ def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,mode
             attempts[entry['identity'],entry['seed']] = ('replacement_opening_confirmation', RETAKEN_OPENING_REVIEW)
         elif 'terminal_endings' in (entry.get('word_disagreement') or {}):
             attempts[entry['identity'],entry['seed']] = ('replacement_ending_confirmation', RETAKEN_ENDING_REVIEW)
-    if not attempts and not any(any(field in row for field in QUOTE_RETAKE_FIELDS)
+    if not attempts and not any(any(field in row for field in (*QUOTE_RETAKE_FIELDS,'expanded_negation'))
                                 for row in job.get('automatic_retakes',())):
         return None
     candidates = []
@@ -231,13 +232,16 @@ def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,mode
         if row['flags']:
             continue
         attempt = attempts.get((take_selection(unit),unit.get('seed',42)))
-        if not attempt and quote_retake(job,unit):
-            attempt = ('replacement_ending_confirmation',RETAKEN_ENDING_REVIEW)
+        if not attempt:
+            if negation_retake(job,unit):
+                attempt = ('replacement_negation_confirmation',RETAKEN_NEGATION_REVIEW)
+            elif quote_retake(job,unit):
+                attempt = ('replacement_ending_confirmation',RETAKEN_ENDING_REVIEW)
         if attempt:
             candidates.append((unit,row,attempt))
     targets = [(unit,row) for unit,row,_ in candidates]
     identity, observed = observe_subset(store,job,targets,python,model,{model_fingerprint(primary)},
-                                        label='Speech QA replacement boundaries',saved=saved,recheck=recheck)
+                                        label='Speech QA replacement readings',saved=saved,recheck=recheck)
     for unit,row,(field,flag) in candidates:
         raw = observed.get(unit['id'])
         result = reading(unit,row,raw,roles,identity) if raw is not None else None
@@ -268,7 +272,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             previous=previous_report(store,j)
             saved_name_observer=previous.get('cast_name_observer')
             saved_name_challenger=previous.get('cast_name_challenger')
-            saved_retake_observer=(previous.get('replacement_opening_observer') or previous.get('replacement_ending_observer'))
+            saved_retake_observer=next((previous[f'replacement_{kind}_observer']
+                                       for kind in ('opening','ending','negation')
+                                       if previous.get(f'replacement_{kind}_observer')),None)
             observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'])
             historical_challengers={(row['utterance'],row['pcm_sha256']):row['challenger_observation']
                                     for row in previous['rows'] if 'challenger_observation' in row}
@@ -359,7 +365,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 row['cast_name_resolution']['original_comparison_text'] = row['comparison_text']
                 row['comparison_text'] = row['expected']
                 row.pop('residual_word_edits', None)
-        retake_observer = check_retaken_boundaries(store,j,utterances,rows,roles,observer,python,second_model,
+        retake_observer = check_retaken_readings(store,j,utterances,rows,roles,observer,python,second_model,
                                                   saved_retake_observer,recheck) if require_review else None
         report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'ASR disagreements are uncertain evidence. Recorded listening findings remain independent holds until the exact audio is accepted or replaced; a matching transcript cannot clear them.','rows':rows}
         if name_observer is not None:
@@ -367,9 +373,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         if name_challenger is not None:
             report['cast_name_challenger'] = name_challenger
         if retake_observer is not None:
-            for edge in ('ending','opening'):
-                if any(f'replacement_{edge}_confirmation' in row for row in rows):
-                    report[f'replacement_{edge}_observer'] = retake_observer
+            for kind in ('ending','opening','negation'):
+                if any(f'replacement_{kind}_confirmation' in row for row in rows):
+                    report[f'replacement_{kind}_observer'] = retake_observer
         report['primary_profile']=observer.get('profile','whisper')
         report['device']=observer.get('device','cpu')
         report['compute_type']=observer.get('compute_type','int8')

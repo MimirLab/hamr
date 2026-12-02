@@ -630,27 +630,33 @@ def test_speech_review_groups_reported_suffixes_and_preserves_priority_and_pcm(c
             if group['reason']=='extra_audio']==[[units[1]['id']]]
 
 
-@pytest.mark.parametrize('edge', ['opening','ending'])
+@pytest.mark.parametrize('edge', ['opening','ending','negation'])
 @pytest.mark.parametrize('other_result', ['matches','disagrees','unavailable'])
 def test_review_rechecks_the_exact_replacement_boundary_with_two_observers(case,monkeypatch,edge,other_result):
     from audiobook.jobs import take_selection
-    from audiobook.qa import RETAKEN_ENDING_REVIEW, RETAKEN_OPENING_REVIEW
+    from audiobook.qa import RETAKEN_ENDING_REVIEW, RETAKEN_NEGATION_REVIEW, RETAKEN_OPENING_REVIEW
     from audiobook.speech_review import snapshot
 
     store,jid,primary,_,_,add_clips = case
     job = store.get(jid)
     unit = job['plan']['utterances'][0]
-    original = 'This morning we came from the sandy shore.'
+    original = ("The shore wasn't far from our ship." if edge=='negation'
+                else 'This morning we came from the sandy shore.')
     unit.update(text=original,seed=43)
     job['plan']['plan_sha256'] = key(job['plan'])
     history = {'reasons':['opening_loss']} if edge=='opening' else {
         'word_disagreement':{'terminal_endings':{'primary':['rose'],'secondary':['roads']}}}
+    if edge=='negation':
+        job['voice'].update(reference_sha256='fixture',transcript='Test reference.')
+        history = {'reasons':['negation'],'expanded_negation':
+                   {'token_index':3,'voice_sha256':key(effective_voice(job,unit))}}
     job['automatic_retakes'] = [{'identity':take_selection(unit),'seed':43,**history}]
     store.save(job)
     add_clips()
     secondary = {'model_files':{'model.bin':'separate weights'}}
-    observed = original if other_result=='matches' else (
-        'We came from the sandy shore.' if edge=='opening' else original+' Please.')
+    disagreements = {'opening':'We came from the sandy shore.','ending':original+' Please.',
+                     'negation':original.replace("wasn't",'was an')}
+    observed = original if other_result=='matches' else disagreements[edge]
     if other_result!='unavailable':
         clip = clip_key(unit,job)
         cache.write_observation(store,clip,valid_clip(store,clip),secondary,
@@ -661,7 +667,7 @@ def test_review_rechecks_the_exact_replacement_boundary_with_two_observers(case,
     assert qa(case,require_review=True,second_model=model)['flagged_passages']==int(other_result!='matches')
     report = loadjson(store.path(job)/'qa-r1.json')
     row = report['rows'][0]
-    hold = RETAKEN_OPENING_REVIEW if edge=='opening' else RETAKEN_ENDING_REVIEW
+    hold = {'opening':RETAKEN_OPENING_REVIEW,'ending':RETAKEN_ENDING_REVIEW,'negation':RETAKEN_NEGATION_REVIEW}[edge]
     assert row['flags']==([] if other_result=='matches' else [hold])
     assert row[f'replacement_{edge}_confirmation']==(None if other_result=='unavailable' else {
         'observer_sha256':key(secondary),'text':observed,'matches_reading':other_result=='matches','timing_valid':True})

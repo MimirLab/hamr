@@ -46,6 +46,17 @@ def test_short_opening_variant_keeps_speaker_source_and_delivery_constraints(act
     assert speech_text.short_opening_variant(job,{**unit,'text':'“Me—me!”'},'Me.') is None
 
 
+def test_negation_expansion_uses_only_the_checked_token_position():
+    from audiobook import speech_text
+
+    unit = {'text':"It wasn't ready when she said it wasn’t."}
+    assert speech_text.expanded_negation(unit,2) == "It was not ready when she said it wasn’t."
+    assert speech_text.expanded_negation(unit,9) == "It wasn't ready when she said it was not."
+    assert speech_text.expanded_negation(unit,0) is None
+    assert speech_text.expanded_negation(unit,3) is None
+    assert speech_text.expanded_negation({**unit,'performance':{'style':'whisper'}},2) is None
+
+
 def test_cached_pipeline_runs_required_qa_before_real_ffmpeg_publication(tmp_path,monkeypatch):
     source=tmp_path/'book.md';source.write_text('First complete source sentence.\n\nLast complete source sentence.')
     s,j=prepared(tmp_path,source);observer(monkeypatch)

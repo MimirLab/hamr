@@ -1,4 +1,4 @@
-from audiobook.core import Block,Document,digest
+from audiobook.core import Block,Document,digest,loadjson
 from audiobook.planner import plan
 from audiobook.qa import missing_final_words
 from audiobook.pipeline import critical
@@ -295,16 +295,20 @@ def test_low_wer_residual_cannot_approve_a_take(tmp_path,monkeypatch,observed,op
     ('We leave at dawn.','at dawn','it Don','it done','adjacent_word_substitution',[(2,3,['it'])]),
     ('We leave at dawn.','at dawn','it Don','at dawn',None,[]),
     ('We leave at dawn.','at dawn','it Don','in daylight',None,[]),
+    ("The room wasn't empty when we left.","wasn't",'was an','was an','negation',[(3,4,['an'])]),
+    ("The room hadn’t emptied when we left.","hadn’t",'and','and','negation',[(2,4,['and'])]),
 ])
 def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit(
         tmp_path,monkeypatch,expected,site,first,second,reason,witness_sites):
     source = tmp_path/'book.md'
     source.write_text(expected)
-    store,job = prepared(tmp_path,source)
+    voice = {'name':'Narrator','reference_sha256':digest(b'fixture'), 'transcript':'Test reference.'}
+    store,job = prepared(tmp_path,source,voice=voice)
     old = jobs.clip_key(job['plan']['utterances'][0],job)
     primary = Path('/primary')
     secondary = Path('/secondary')
     seen = []
+    requests = []
 
     def identity(python,model,worker):
         return {'model_files':{'model.bin':model.name}}
@@ -327,12 +331,22 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
         def __enter__(self): return self
         def __exit__(self,*a): pass
         def speech(self,text,voice,seed=42):
+            requests.append((text,seed))
             pcm = (np.sin(np.arange(6000)*2*np.pi*(440+seed)/24000)*10000).astype('<i2').tobytes()
             return validate_pcm(pcm)
 
     monkeypatch.setattr(pipeline.qa_cache,'observer_identity',identity)
     monkeypatch.setattr(pipeline.qa_cache,'observe',observe)
     monkeypatch.setattr(jobs,'Engine',Engine)
+    if reason=='negation':
+        def observe_replacement(store,job,targets,python,model,existing,**kwargs):
+            confirmed = {}
+            for unit,_ in targets:
+                rows,_,_ = observe(store,job,[unit],python,model)
+                confirmed[unit['id']] = rows[0]
+            return identity(python,model,None),confirmed
+
+        monkeypatch.setattr(pipeline.qa_cache,'observe_subset',observe_replacement)
     if reason:
         def interrupt(point):
             if point=='after_automatic_retake_commit':
@@ -358,6 +372,16 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
         assert len(set(witness['observer_sha256']))==2
         assert witness['sites']==[list(row) for row in witness_sites]
         assert state['audio_gate_approved_takes']==jobs.take_signature(store,state)
+        if reason=='negation':
+            expanded = {"wasn't":'was not','hadn’t':'had not'}[site]
+            assert requests == [(expected.replace(site,expanded),43)]
+            unit, = state['plan']['utterances']
+            assert unit['text'] == expected
+            assert record['expanded_negation']['token_index'] == 3
+            voice = jobs.full_cast.effective_voice(state,unit)
+            assert not jobs.negation_retake(state,unit,{**voice,'transcript':'The other narrator.'})
+            published = loadjson(Path(result['output'])/'report.json')
+            assert published['expanded_negation_retakes'] == [{'utterance':unit['id'],'seed':43,'token_index':3}]
     else:
         assert not state.get('audio_gate_approved_takes')
 
