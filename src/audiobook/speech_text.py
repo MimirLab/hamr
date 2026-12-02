@@ -11,6 +11,7 @@ WORD_JOINERS = "\ufeff\u2060"
 PUNCTUATION_LAYOUT = re.compile(r'(?<![\ufeff\u2060 \u200a])[\ufeff\u2060 \u200a]++[—…]')
 DROP_JOINERS = str.maketrans('', '', WORD_JOINERS)
 NEGATIVE_CONTRACTION = re.compile(r"\b(?P<auxiliary>was|had)n['’]t\b",re.I)
+THOUGHT_OPENING = re.compile(r"(?P<word>[^\W\d_]+)…[ \t]+(?P<pronoun>he|she|they)\b")
 
 
 def clean(job, text):
@@ -107,6 +108,10 @@ def expanded_negation(unit, token_index, *, auxiliary=None):
             continue
         replacement = spoken+(' NOT' if match[0].isupper() else ' not')
         expanded = text[:match.start()]+replacement+text[match.end():]
+        if (unit.get('cast',{}).get('kind','narration') == 'narration'
+                and (opening:=THOUGHT_OPENING.match(expanded))):
+            # Give a printed one-word thought its own synthesis sentence.
+            expanded = f"{opening['word']}. {opening['pronoun'].capitalize()}"+expanded[opening.end():]
         if comparison_tokens(expanded) == expected:
             return expanded
     return None

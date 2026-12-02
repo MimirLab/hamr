@@ -297,6 +297,7 @@ def test_low_wer_residual_cannot_approve_a_take(tmp_path,monkeypatch,observed,op
     ('We leave at dawn.','at dawn','it Don','in daylight',None,[]),
     ("The room wasn't empty when we left.","wasn't",'was an','was an','negation',[(3,4,['an'])]),
     ("The room hadn’t emptied when we left.","hadn’t",'and','and','negation',[(2,4,['and'])]),
+    ("Notice… he said the door wasn't open.","wasn't",'was an','was an','negation',[(6,7,['an'])]),
 ])
 def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit(
         tmp_path,monkeypatch,expected,site,first,second,reason,witness_sites):
@@ -309,6 +310,7 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
     secondary = Path('/secondary')
     seen = []
     requests = []
+    second_expansion_seed = expected.startswith('Notice…')
 
     def identity(python,model,worker):
         return {'model_files':{'model.bin':model.name}}
@@ -320,6 +322,8 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
         heard = unit['text']
         if clip==old:
             heard = heard.replace(site,first if model==primary else second)
+        elif second_expansion_seed and unit.get('seed')==43 and model==secondary:
+            heard = heard.removeprefix('Notice… ')
         seen.append((clip,model,heard))
         row = {'utterance':unit['id'],'text':heard,'audio_seconds':pcm['seconds'],
                'pcm_sha256':pcm['sha256'],'audio_samples':pcm['samples'],
@@ -365,7 +369,10 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
     assert bool(state['automatic_retakes'])==bool(reason)
     assert result['status']==('ready' if reason else 'needs_review')
     if reason:
-        record, = state['automatic_retakes']
+        record, *later = state['automatic_retakes']
+        assert len(later) == int(second_expansion_seed)
+        if later:
+            assert later[0]['reasons'] == ['negation_expansion_disagreement']
         assert record['reasons']==[reason] and record['previous_clip']==old
         witness = record['word_disagreement']
         assert witness['pcm_sha256']==jobs.valid_clip(store,old)['sha256']
@@ -374,14 +381,21 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
         assert state['audio_gate_approved_takes']==jobs.take_signature(store,state)
         if reason=='negation':
             expanded = {"wasn't":'was not','hadn’t':'had not'}[site]
-            assert requests == [(expected.replace(site,expanded),43)]
+            reading = expected.replace(site,expanded)
+            if second_expansion_seed:
+                reading = reading.replace('Notice… he','Notice. He')
+                assert requests == [(reading,43),(reading,44)]
+            else:
+                assert requests == [(reading,43)]
             unit, = state['plan']['utterances']
             assert unit['text'] == expected
-            assert record['expanded_negation']['token_index'] == 3
+            position = 6 if second_expansion_seed else 3
+            assert record['expanded_negation']['token_index'] == position
             voice = jobs.full_cast.effective_voice(state,unit)
             assert not jobs.negation_retake(state,unit,{**voice,'transcript':'The other narrator.'})
             published = loadjson(Path(result['output'])/'report.json')
-            assert published['expanded_negation_retakes'] == [{'utterance':unit['id'],'seed':43,'token_index':3}]
+            assert published['expanded_negation_retakes'] == [{
+                'utterance':unit['id'],'seed':44 if second_expansion_seed else 43,'token_index':position}]
     else:
         assert not state.get('audio_gate_approved_takes')
 

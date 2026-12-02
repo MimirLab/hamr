@@ -296,9 +296,14 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     # Check optional sounds after complete speech QA so they
                     # never take retake budget from source-word faults.
                     if final and comparison_tokens(first):
-                        candidates.append((row,None,False,(),False))
+                        candidates.append((row,None,False,(),False,None))
                     continue
                 if len(state['retakes'])>=max_retakes:
+                    continue
+                if attempt:=jobs.negation_retake(j,u):
+                    if (not row.get('observation_warnings')
+                            and jobs.automatic_retake_allowed(state['retakes'],identity,expansion=True)):
+                        candidates.append((row,None,False,(),False,attempt[0]['expanded_negation']['token_index']))
                     continue
                 mismatch=critical(u['text'],first,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
                 if not final or qa.OPENING_REVIEW not in row.get('flags',()) or row.get('observation_warnings'):
@@ -334,7 +339,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         if final and not row.get('observation_warnings') and not u.get('fragment_echo'):
                             extra_ending = extra_final_words(comparison_tokens(u['text']),comparison_tokens(first))
                 if mismatch or alignment or residual or extra_ending or short_opening:
-                    candidates.append((row,alignment,residual,extra_ending,short_opening))
+                    candidates.append((row,alignment,residual,extra_ending,short_opening,None))
             confirmed=[]
             endings=[]
             if second_model and candidates:
@@ -363,7 +368,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     confirming_observer=False
                     state['second_observer_status']='changed_model'
                     return confirmed
-                for (row,alignment,residual,extra_ending,short_opening),other in zip(candidates,others):
+                for (row,alignment,residual,extra_ending,short_opening,expanded_position),other in zip(candidates,others):
                     u=byid[row['utterance']]
                     if other['utterance']!=row['utterance'] or other['pcm_sha256']!=row['pcm_sha256']:
                         raise Error('qa_clip_changed','Speech changed between independent observations.',
@@ -374,6 +379,16 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             confirmed.append((u,{'reaction_spoken_words'},
                                               {'pcm_sha256':row['pcm_sha256'],'observer_sha256':[key(observer),key(confirming_observer)],
                                                'matched_words':words}))
+                        continue
+                    if expanded_position is not None:
+                        expected = comparison_tokens(u['text'])
+                        heard = [comparison_tokens(first),comparison_tokens(second)]
+                        if (any(words != expected for words in heard)
+                                and qa_cache.reading(u,other,other,{},confirming_observer)['timing_valid']):
+                            confirmed.append((u,{'negation_expansion_disagreement'},
+                                              {'pcm_sha256':row['pcm_sha256'],
+                                               'observer_sha256':[key(observer),key(confirming_observer)],
+                                               'negation_token_index':expanded_position}))
                         continue
                     shared=corroborated(u['text'],first,second,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
                     if u.get('performance'):

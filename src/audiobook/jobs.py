@@ -252,15 +252,24 @@ def negation_retake(job,unit,voice=None):
 
 def automatic_retake_allowed(history, identity, *, expansion=False):
     attempts = [row for row in history if row['identity'] == identity]
-    if expansion:
-        return not any(row.get('expanded_negation') for row in attempts)
-    return len(attempts) < 2
+    expanded = sum(bool(row.get('expanded_negation')) for row in attempts)
+    return expanded < 3 if expansion else len(attempts)-expanded < 2
 
 
 def negation_retake_index(job, unit, reasons, witness):
-    if not witness or set(reasons) != {'negation'} or len(set(witness.get('observer_sha256',()))) != 2:
+    if not witness or len(set(witness.get('observer_sha256',()))) != 2:
         return None
     position = witness.get('negation_token_index')
+    if set(reasons) == {'negation_expansion_disagreement'}:
+        if (attempt:=negation_retake(job,unit)) and attempt[0]['expanded_negation']['token_index'] == position:
+            return position
+        return None
+    if set(reasons) != {'negation'}:
+        return None
+    identity = take_selection(unit)
+    if any(row['identity'] == identity and row.get('expanded_negation')
+           for row in job.get('automatic_retakes',())):
+        return None
     if (type(position) is int and not continued_dialogue.selection(job,unit) and not quote_timing.active(job,unit)
             and any(speech_text.negation_expansion_index(unit,site) == position for site in witness.get('sites',()))):
         return position
