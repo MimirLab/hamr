@@ -2,6 +2,7 @@
 
 - In development, `hamr series` keeps ordered source editions, links roles after editorial review, and shows the per-volume biographies and citations together. Append a volume and use `series link --extends` to add an appearance while preserving the earlier dossier. Export a cast recipe to reuse a linked actor's exact reference while naming the role as it appears in the destination book.
 - Full Cast can recover a straight opening quote with a malformed curly closing mark. A reversed mark on an interrupted line requires an adjacent printed speech report. Paragraph narration and later speakers keep their own ranges.
+- A self-introduction immediately after a reported reassurance can identify the speaker of both lines.
 
 ## hamr 0.4.9.dev162
 

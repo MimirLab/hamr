@@ -1517,7 +1517,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     introductions = {}
     if identity_revision>=3:
         for _,text,context,locations in scenes:
-            introductions.update(self_introductions(text,context,locations,identity_reports))
+            introductions.update(self_introductions(text,context,locations,identity_reports,
+                                                    reassurance=identity_revision>=113))
         for label,_,_ in introductions.values():
             names.setdefault((label.casefold(),None),label)
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,

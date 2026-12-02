@@ -4886,3 +4886,37 @@ def test_verified_named_species_is_recoverable_from_the_fresh_dossier():
               if claim['id'] in bram['body']['sources']]
     assert proof['source_observation']=={'body':'orc'}
     assert proof['witnesses'][0]['text']=='Bram was a tall orc'
+
+
+@pytest.mark.parametrize(('paragraphs','expected'), [
+    (['"You are safe," he assured her. "My name is Rowan."'], True),
+    (['"I will help," she reassured him. "My name is Rowan."'], True),
+    (['"You are safe," he assured her.', '"My name is Rowan."'], False),
+    (['"You are safe," he assured her. She stepped forward. "My name is Rowan."'], False),
+    (['"You are safe," he assured her. "Yes. My name is Rowan."'], False),
+])
+def test_an_immediate_self_introduction_can_name_the_reassuring_speaker(paragraphs, expected):
+    document = Document('A meeting','text','edition',[
+        Block(str(index), text, {}) for index,text in enumerate(paragraphs)
+    ])
+    prior = plan(document,{'full_cast':True},rule_revision='faithful-184')
+    current = plan(document,{'full_cast':True})
+    quotes = current['full_cast']['quotation_fragments']
+    assert [quote['parts'] for quote in quotes] == [
+        quote['parts'] for quote in prior['full_cast']['quotation_fragments']]
+    assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(paragraphs)
+    if expected:
+        from audiobook.cast_analysis import targets
+        from audiobook.dialogue_identity import for_rules
+        from audiobook.full_cast import Analysis
+        from audiobook.planner import RULES
+
+        speaker = next(role['id'] for role in current['full_cast']['roles'] if role['label']=='Rowan')
+        assert all(quote['speaker']==speaker and quote['basis']=='self_introduction' for quote in quotes)
+        assert quotes[0]['identity_evidence']==quotes[1]['identity_evidence']
+        reporting, = [unit for unit in current['utterances'] if 'assured' in unit['text']]
+        assert reporting['cast']['speaker']=='narrator'
+        analysis = Analysis(document,{},shared_speech=True,identity_revision=for_rules(RULES))
+        assert {quote['id'] for quote in quotes}.isdisjoint(row['id'] for row in targets(analysis))
+    else:
+        assert all(quote.get('basis')!='self_introduction' for quote in quotes)
