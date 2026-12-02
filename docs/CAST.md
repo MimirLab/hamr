@@ -141,6 +141,39 @@ A character can also identify themselves by name or be named in reply when they 
 
 A name and a description like “our visitor” can share one actor when the arrival and departure describe the same person. The link stays within that visit. A clear reply that repeats the character’s reason for coming can carry the same voice into an untagged line. The cast report retains the arrival, departure and exchange as source evidence.
 
+### Build a series dossier
+
+Give Hamr the books in reading order. It saves a verified source copy and a separate cast for each book.
+
+```bash
+hamr series create "My series" "Book one.epub" "Book two.epub" --json
+hamr series inspect SERIES_ID --json
+hamr series prepare SERIES_ID --json
+hamr series cast SERIES_ID --json
+hamr series add SERIES_ID "Book three.epub" --expect-revision 1 --json
+hamr series inspect SERIES_ID --revision 1 --json
+```
+
+Preparation uses configured local cast analysis. Use `--cast-analysis code` to discover roles and printed voice descriptions without loading a model. Use the same mode when listing, linking, and reading those dossiers. Repeat an interrupted preparation command to continue. `--volume NUMBER` limits preparation to one or more books. `--from-job JOB` reuses a completed whole-volume cast from the same state.
+
+The cast listing shows matching names as leads. If the veiled envoy in volume one is revealed as Mara Vale in volume two, use the two volume-prefixed role IDs printed by the cast listing. Add the reveal as a source citation using the block ID and character offsets from `series inspect --content`.
+
+```sh
+hamr series link SERIES_ID 1:ROLE_ONE 2:ROLE_TWO --cite 2:BLOCK:START:END --json
+hamr series dossier SERIES_ID LINK_ID --json
+```
+
+The dossier is for production review and can contain spoilers. It gives each appearance its local name and cites claims in the book where the evidence appears. A scene-bound change keeps its original scope. Adding books makes a new series revision. Earlier links and their volumes can still be opened with `--revision NUMBER`.
+
+Once a linked role has a saved actor, choose its source job and export a cast file for another volume. The generated recipe reuses the checked reference and transcript. Listener-facing audio metadata uses the destination volume's local speaker label.
+
+```sh
+hamr series cast-file SERIES_ID 1 --actor LINK_ID=JOB --json >cast.json
+hamr open "Book one.epub" --cast-file cast.json --voice cast:the-stanley-parable-narrator
+```
+
+Repeat `--actor` to carry several characters into the same volume. You can choose a different voice for a particular volume using the ordinary cast editor. Links are selected explicitly in this development workflow.
+
 ### Review uncertain speakers locally
 
 ```sh

@@ -933,7 +933,11 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
     if 'full_cast' in j['plan']:
         for row,unit in zip(rows,units,strict=True):
             voice = full_cast.effective_voice(j,unit)
-            row['voice'] = {'name':voice['name'],'fingerprint':key(full_cast.voice_identity(voice))}
+            # The reference may come from a volume that discloses a later identity.
+            # Keep its original display name in the private binding only.
+            name = (unit.get('cast', {}).get('label', 'Series actor')
+                    if voice.get('origin') == 'series_actor' else voice['name'])
+            row['voice'] = {'name':name,'fingerprint':key(full_cast.voice_identity(voice))}
     if shutil.disk_usage(parent).free<max(50*1024*1024,total*2//3+Path(j['snapshot']).stat().st_size):
         raise Error('disk_space','Insufficient space on output filesystem.','Free space at the selected output destination and resume.')
     chapter_metadata=';FFMETADATA1\ntitle='+escape_meta(j['document']['title']+(' — '+j['publication_label'] if j.get('publication_label') else ''))+'\nartist='+escape_meta(j['voice']['name'])+'\n'
