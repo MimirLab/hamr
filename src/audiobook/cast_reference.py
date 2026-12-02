@@ -39,8 +39,17 @@ def automatic(job, role):
 
 
 def proposed(job, role):
+    from .cast_actor import EDITORIAL_ACCENT
+
     proposal = job['plan'].get('full_cast', {}).get('dossiers', {}).get(role, {}).get('actor_proposal', {})
-    return proposal if proposal.get('status')=='proposed' else None
+    if proposal.get('status')!='proposed':
+        return None
+    # A saved plan can still be awaiting its first reference recording.
+    if proposal.get('profile',{}).get('accent_authority')=='editorial':
+        direction = proposal['reference_direction'].replace(' ' + EDITORIAL_ACCENT, '', 1)
+        if direction!=proposal['reference_direction']:
+            return {**proposal,'reference_direction':direction}
+    return proposal
 
 
 def discard_edited_references(job, prior_cast):

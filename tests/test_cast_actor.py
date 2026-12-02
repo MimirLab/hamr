@@ -292,7 +292,10 @@ def test_previous_actor_ledger_keeps_binding():
     ledger = {'revision':1,'profiles':{'bea':{
         'input_sha256':key(projection),'design':acoustic_reply(1) | cast_actor.editorial_pronunciation(),
     }}}
-    assert cast_actor.inspect(role,biography,ledger)['status']=='proposed'
+    proposal = cast_actor.inspect(role,biography,ledger)
+    assert proposal['status']=='proposed'
+    assert proposal['profile']['accent_authority']=='editorial'
+    assert 'accent' not in proposal['reference_direction'].casefold()
 
 
 def test_stale_actor_status_survives_source_portrayal_assignment():
