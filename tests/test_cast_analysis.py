@@ -1934,3 +1934,46 @@ def test_pause_during_analysis_keeps_saved_intake(source,tmp_path,monkeypatch):
     assert job['intake']['state']=='pending' and job['plan']['utterances']==[]
     monkeypatch.setattr(cast_analysis,'prepare',lambda *args:args[2])
     assert jobs.finish_intake(store,job['id'])['status']=='queued'
+
+
+@pytest.mark.parametrize('case',['inherit','separate_review','changed_source','new_sentence'])
+def test_saved_speaker_can_continue_through_one_shared_printed_tag(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.full_cast import Analysis
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import RULES
+
+    pickup = 'The' if case=='new_sentence' else 'the'
+    source = f'He looked over at Gavin. "No," he said, "{pickup} lock was already broken!”'
+    doc = Document('Lock','text','shared-report-replay',[
+        Block('opening','“Call the police,” said Gavin.',{}),
+        Block('exchange',source,{}),
+        Block('after','“Are you sure?” asked Ron.',{}),
+    ])
+    analysis = Analysis(doc,{},shared_speech=True,identity_revision=for_rules(RULES),source_voice_fit=17)
+    opening,end = [row for row in cast_analysis.targets(analysis) if row['parts'][0]['block']=='exchange']
+    speaker = next(role['id'] for role in analysis.roles.values() if role['label']=='Ron')
+    decisions = {opening['id']:{'parts':opening['proof'],'request_sha256':'opening','speaker':speaker,
+        'attribution_review':{'proposed_speaker':speaker,'reviewed_speaker':speaker,'verdict':'tentative'}}}
+    if case=='separate_review':
+        decisions[end['id']] = {'parts':end['proof'],'request_sha256':'opening','speaker':None,
+            'attribution_review':{'proposed_speaker':None,'reviewed_speaker':None,'verdict':'unclear'}}
+    fingerprint = digest(('changed' if case=='changed_source' else source).encode())
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'profile':None,
+               'identity':{},'decisions':decisions,'oversized':[],
+               'runs':[{'request_sha256':'opening','targets':list(decisions),'source':[
+                   {'block':'exchange','start':0,'end':len(source),'visible_sha256':fingerprint}]}]}
+    policy = {'full_cast':{'analysis':{**receipt,'sha256':key(receipt)}}}
+    result = plan(doc,policy)
+    prior = plan(doc,policy,rule_revision='faithful-219')
+    quoted = [row for row in result['full_cast']['quotation_fragments'] if row['id'] in (opening['id'],end['id'])]
+    assert [row['speaker'] for row in prior['full_cast']['quotation_fragments'] if row['id']==end['id']]==[None]
+    assert quoted[0]['speaker']==speaker
+    if case=='inherit':
+        assert quoted[1]['speaker']==speaker and quoted[0]['turn']==quoted[1]['turn']
+        assert result['full_cast']['analysis']['inherited_continuations']=={end['id']:opening['id']}
+        assert actor_rows(result,'he said,')==['Narrator']
+        assert actor_rows(result,'"the lock was already broken!”')==['Ron']
+    else:
+        assert quoted[1]['speaker'] is None
+        assert 'inherited_continuations' not in result['full_cast']['analysis']
