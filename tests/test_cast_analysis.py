@@ -2401,3 +2401,46 @@ def test_gesture_between_ellipses_can_carry_an_accepted_speaker(case):
     else:
         assert tail['speaker']==('mina' if case=='accepted_other_speaker' else None)
         assert last['id'] not in result['full_cast']['analysis'].get('inherited_continuations',{})
+
+
+@pytest.mark.parametrize('case',['agreed','pending','different_speaker','changed_context','accepted_other_speaker'])
+def test_the_accepted_continuation_can_recover_a_brief_mixed_quote_reply(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    text = '"Yes," she said, “The safer path is behind the wall."'
+    doc = Document('The path','text','brief-mixed-reply',[Block('line',text,{})])
+    config = {'roles':{'nora':{'label':'Nora'},'mina':{'label':'Mina'}}}
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    first,last = cast_analysis.targets(analysis)
+    proof = {'block':'line','start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+    choices = {last['id']:{'parts':last['proof'],'speaker':'nora','request_sha256':'continuation'}}
+    runs = [{'request_sha256':'continuation','targets':[last['id']],'source':[proof]}]
+    if case!='pending':
+        selected = 'mina' if case=='different_speaker' else 'nora'
+        opening = {'parts':first['proof'],'speaker':None,'request_sha256':'opening',
+                   'attribution_review':{'proposed_speaker':selected,'reviewed_speaker':selected,
+                                         'verdict':'tentative','reason':'disagrees_with_source_candidate'}}
+        if case=='accepted_other_speaker':
+            opening['speaker'] = 'mina'
+            opening.pop('attribution_review')
+        choices[first['id']] = opening
+        fingerprint = digest(b'changed wording') if case=='changed_context' else proof['visible_sha256']
+        runs.append({'request_sha256':'opening','targets':[first['id']],
+                     'source':[{**proof,'visible_sha256':fingerprint}]})
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':choices,'oversized':[],'runs':runs}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    lead,tail = result['full_cast']['quotation_fragments']
+    assert tail['speaker']=='nora'
+    assert [u['cast']['speaker'] for u in result['utterances'] if 'she said,' in u['text']]==['narrator']
+    inherited = result['full_cast']['analysis'].get('inherited_continuations',{})
+    if case in ('agreed','pending'):
+        assert lead['speaker']=='nora' and lead['turn']==tail['turn']
+        assert inherited=={first['id']:last['id']}
+        assert lead['attribution_witness']['parts']==[proof]
+    else:
+        assert lead['speaker']==('mina' if case=='accepted_other_speaker' else None)
+        assert first['id'] not in inherited
