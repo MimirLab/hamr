@@ -16,7 +16,7 @@
 - Full Cast can use a tagged call and repeated address to identify the caller's reply. Named reports can also identify the speakers of a recalled exchange.
 - A named returning caller and a repeated report can establish both speakers across a request for clarification.
 - Full Cast keeps the two parts of a source-verified dialogue turn together across an intervening speech tag. A mixed closing mark before such a tag no longer lets the quotation absorb later paragraphs.
-- A saved speaker decision can carry across a shared printed speech tag into an unreviewed continuation. The tag is still read by the narrator.
+- A saved speaker decision can identify either half of a turn around a shared printed speech tag. The tag is still read by the narrator.
 - Full Cast can register a newly introduced speaker when the paragraph keeps that person as its subject and an attached speech tag confirms the turn.
 - After a rules upgrade, Full Cast sends newly eligible dialogue through local speaker review and reuses the saved decisions that still match the source.
 - Long renders checkpoint their committed takes and reuse verified take receipts. Fluid speech checks reuse verified hashes for unchanged model files.

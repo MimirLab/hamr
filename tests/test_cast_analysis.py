@@ -2050,3 +2050,40 @@ def test_rule_upgrade_reviews_missing_attribution_and_resumes_from_saved_proposa
     assert {identifier:row for identifier,row in after['decisions'].items() if identifier!=target}==approved
     assert after['decisions'][target]['parts']==removed['parts']
     assert actor_rows(finished['plan'],'“I can wait.”')==['Mira']
+
+
+@pytest.mark.parametrize('source,owner_index', [
+    ('He rubbed his eyes. "Honestly," he said, "I found the key.”',0),
+    ('He rubbed his eyes. "But I realized," he continued, "the lock was broken.”',1),
+])
+def test_saved_speaker_identifies_either_half_of_a_shared_tag(source,owner_index):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    doc = Document('Key','text','two-halves-of-one-report',[
+        Block('a','“Check the room,” said Ron.',{}),
+        Block('speech',source,{}),
+        Block('b','“Did anything move?” asked Gavin.',{}),
+    ])
+    analysis = Analysis(doc,{},shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    pair = [row for row in cast_analysis.targets(analysis) if row['parts'][0]['block']=='speech']
+    owner,target = pair[owner_index],pair[1-owner_index]
+    speaker = next(role['id'] for role in analysis.roles.values() if role['label']=='Ron')
+    choice = {'parts':owner['proof'],'request_sha256':'owner','speaker':speaker}
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'profile':None,
+        'identity':{},'decisions':{owner['id']:choice},'oversized':[],
+        'runs':[{'request_sha256':'owner','targets':[owner['id']],
+                 'source':[{'block':'speech','start':0,'end':len(source),'visible_sha256':digest(source.encode())}]}]}
+    policy = {'full_cast':{'analysis':{**receipt,'sha256':key(receipt)}}}
+    result = plan(doc,policy)
+    previous = plan(doc,policy,rule_revision='faithful-222')
+    assert previous['full_cast']['analysis']['pending_attributions']==[target['id']]
+    assert result['full_cast']['analysis']['inherited_continuations']=={target['id']:owner['id']}
+    assert 'pending_attributions' not in result['full_cast']['analysis']
+    fragments = [row for row in result['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='speech']
+    assert [row['speaker'] for row in fragments]==[speaker,speaker]
+    assert fragments[0]['turn']==fragments[1]['turn']
+    assert all(unit['cast']['speaker']=='narrator' for unit in result['utterances']
+               if 'he said,' in unit['text'] or 'he continued,' in unit['text'])

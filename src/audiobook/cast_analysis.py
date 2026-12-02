@@ -194,9 +194,12 @@ def shared_report_part(analysis, lead, tail):
     resume,stop = right['start'],right['end']
     first = report['start']
     short_end,last = sorted((report['end'],following['end']))
+    pickup = text[resume+1:stop-1].lstrip()
+    continues = (pickup[:1].islower() or analysis.discovery['identity_revision']>=129
+                 and re.match(r"I(?=[ \t'’])",pickup))
     if (not start<end<=first<last<=resume<stop
             or text[start] not in '“"' or text[resume]!=text[start] or text[end-2]!=','
-            or not text[resume+1:stop-1].lstrip()[:1].islower()
+            or not continues
             or text[end:first].strip(' \t') or text[last:resume].strip(' \t')):
         return None
     wording = text[first:last].strip(' \t')
@@ -215,26 +218,36 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
     """Carry an accepted actor through the other half of the same source clause."""
     linked = set().union(*(group.keys() for group in paragraph_turns.values()))
     inherited = {}
+    bidirectional = analysis.discovery['identity_revision']>=129
     for lead,tail in pairwise(fragments.values()):
-        identifier = tail['id']
-        if (lead['id'] not in accepted or lead['id'] in linked or identifier in reviewed
-                or tail['speaker'] is not None or identifier not in eligible
-                or lead['speaker'] not in eligible[identifier]['roles']):
+        if lead['id'] in linked or tail['id'] in linked:
+            continue
+        if lead['id'] in accepted:
+            donor,recipient = lead,tail
+        elif bidirectional and tail['id'] in accepted:
+            donor,recipient = tail,lead
+        else:
+            continue
+        identifier = recipient['id']
+        speaker,basis = donor['speaker'],donor['basis']
+        if (identifier in reviewed or recipient['speaker'] is not None or identifier not in eligible
+                or speaker not in eligible[identifier]['roles']):
             continue
         if not (proof:=shared_report_part(analysis,lead,tail)):
             continue
-        speaker,basis = lead['speaker'],lead['basis']
-        tail.update(kind='dialogue',speaker=speaker,basis=basis,turn=identifier,
-                    attribution_witness={'kind':'exchange','paragraph_anchor':lead['id'],'parts':[proof]})
-        part, = tail['parts']
+        anchor = lead['id']
+        recipient.update(kind='dialogue',speaker=speaker,basis=basis,turn=identifier,
+                         attribution_witness={'kind':'exchange','paragraph_anchor':anchor,'parts':[proof]})
+        part, = recipient['parts']
         block,start,end = (part[key] for key in ('block','start','end'))
         resolved_parts.add((block,start,end))
         analysis.discovery['spans'][block].append({**part,'speaker':speaker,'basis':basis,
-                            'delivery':tail.get('delivery'),'fragment':identifier,'turn':identifier})
-        dialogue[identifier] = {'id':identifier,'speaker':speaker,'scene':tail['scene'],
-                                'parts':tail['parts'],'fragments':[identifier]}
-        paragraph_turns[lead['id']] = {lead['id']:lead,identifier:tail}
-        inherited[identifier] = lead['id']
+                            'delivery':recipient.get('delivery'),'fragment':identifier,'turn':identifier})
+        dialogue[identifier] = {'id':identifier,'speaker':speaker,'scene':recipient['scene'],
+                                'parts':recipient['parts'],'fragments':[identifier]}
+        paragraph_turns[anchor] = {lead['id']:lead,tail['id']:tail}
+        linked.update((lead['id'],tail['id']))
+        inherited[identifier] = donor['id']
     return inherited
 
 
