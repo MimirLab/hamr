@@ -26,6 +26,57 @@ def test_observed_year_pairs_need_the_same_value_and_surrounding_words():
     assert notation_observation('in 1957 the total fell','she called nineteen fifty seven then')=='she called nineteen fifty seven then'
 
 
+def test_rank_decades_retain_their_number_and_plural_scope():
+    expected = 'A few level 30’s and a level 50 entered the hall.'
+    assert c(expected) == c('A few level thirties and a level fifty entered the hall.')
+    assert quantities(c(expected)) == ['30','50']
+    assert c(expected) != c('A few level forties and a level fifty entered the hall.')
+    assert c('They used levels 20s and level 90s.') == c('They used levels twenties and level nineties.')
+    assert c('It took 30s to descend one level.') != c('It took thirties to descend one level.')
+
+
+def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
+    from audiobook.speech_compare import notation_observation as compare
+
+    cases = [
+        ('Number twenty six, The River (II)','Number 26, The River two','Number 26, The River three'),
+        ('17. At the Gate (III) They waited.','17. At the Gate 3, they waited.','17. At the Gate 2, they waited.'),
+        ('Keen Aim I (Active) [Common] Range improves.','Keen Aim 1 active common range improves.',
+         'Keen Aim 01 active common range improves.'),
+        ('It reached tier II—then changed.','It reached tier 2 then changed.','It reached tier 2 and changed.'),
+        ('Stage I Powers: Hidden Light.','Stage one powers hidden light.','Stage two powers hidden light.'),
+        ('Clear Water II (Common).','Clear Water 2 Common.','Clear Water 2 rare.'),
+    ]
+    for expected,correct,wrong in cases:
+        assert c(compare(expected,correct))==c(expected)
+        assert c(compare(expected,wrong))!=c(expected)
+    assert compare('In class I saw it.','In class one saw it.')=='In class one saw it.'
+    assert compare('The Room (I) was empty.','The Room one was empty.')=='The Room one was empty.'
+    assert compare('At this stage I promise to wait.','At this stage one promise to wait.') == (
+        'At this stage one promise to wait.')
+    assert compare('I (Common).','One common.') == 'One common.'
+
+
+def test_saint_place_and_attested_compound_keep_surrounding_words():
+    from audiobook.speech_compare import notation_observation as compare
+
+    expected = 'The crystalback specimen crossed Lake Saint Claire.'
+    assert c(compare(expected,'The crystal back specimen crossed Lake St. Claire.'))==c(expected)
+    assert c(compare(expected,'The crystal specimen crossed Lake St. Claire.'))!=c(expected)
+    assert c(compare(expected,'The crystal back specimen crossed Lake Street Claire.'))!=c(expected)
+    assert compare('The Saint spoke.','The St. spoke.')=='The St. spoke.'
+
+
+def test_dictionary_name_spelling_keeps_distinct_cast_names():
+    from audiobook.speech_compare import notation_observation as compare
+
+    expected = 'Cale lowered his sword.'
+    observed = 'Kale lowered his sword.'
+    assert c(compare(expected,observed,name_roles={'Cale':{'cale-id'}}))==c(expected)
+    assert c(compare(expected,observed,name_roles={'Cale':{'cale-id'},'Kale':{'kale-id'}}))!=c(expected)
+    assert c(compare(expected,'Gail lowered his sword.'))!=c(expected)
+
+
 def test_book_identifier_formatting_preserves_each_digit_and_distinct_counts():
     assert c('ISBN: 9781122334455')==c('ISBN 978-1122-334455')
     assert quantities(c('ISBN: 9781122334455'))!=quantities(c('ISBN 978-1122-3344550'))
@@ -510,6 +561,8 @@ def test_read_email_keeps_each_address_field_and_occurrence():
 
 
 def test_common_english_spelling_variants_preserve_changed_words():
+    assert c('She moralises about a marvellous story.') == c('She moralizes about a marvelous story.')
+    assert c('She moralises about a marvellous story.') != c('She moralizes about a marvelous store.')
     assert c('The traveller favours mould and notices an odour.') == c(
         'The traveler favors mold and notices an odor.')
     assert c('Recognise the favourable behaviour and maximise the defences.') == c(

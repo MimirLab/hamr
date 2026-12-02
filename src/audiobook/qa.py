@@ -211,10 +211,7 @@ def reading_identity(job, utterance):
     return key(values)
 
 
-def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,model,saved,recheck):
-    from .qa_cache import model_fingerprint, observe_subset, reading
-    from .speech_text import QUOTE_RETAKE_FIELDS
-
+def retaken_boundary_checks(job):
     attempts = {}
     for entry in job.get('automatic_retakes',()):
         if 'seed' not in entry:
@@ -223,6 +220,21 @@ def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,mode
             attempts[entry['identity'],entry['seed']] = ('replacement_opening_confirmation', RETAKEN_OPENING_REVIEW)
         elif 'terminal_endings' in (entry.get('word_disagreement') or {}):
             attempts[entry['identity'],entry['seed']] = ('replacement_ending_confirmation', RETAKEN_ENDING_REVIEW)
+    return attempts
+
+
+def boundary_confirmation(job, unit, attempts):
+    attempt = attempts.get((take_selection(unit),unit.get('seed',42)))
+    if not attempt and quote_retake(job,unit):
+        return 'replacement_ending_confirmation', RETAKEN_ENDING_REVIEW
+    return attempt
+
+
+def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,model,saved,recheck):
+    from .qa_cache import model_fingerprint, observe_subset, reading
+    from .speech_text import QUOTE_RETAKE_FIELDS
+
+    attempts = retaken_boundary_checks(job)
     if not attempts and not any(any(field in row for field in QUOTE_RETAKE_FIELDS)
                                 for row in job.get('automatic_retakes',())):
         return None
@@ -230,10 +242,7 @@ def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,mode
     for unit,row in zip(utterances,rows):
         if row['flags']:
             continue
-        attempt = attempts.get((take_selection(unit),unit.get('seed',42)))
-        if not attempt and quote_retake(job,unit):
-            attempt = ('replacement_ending_confirmation',RETAKEN_ENDING_REVIEW)
-        if attempt:
+        if attempt := boundary_confirmation(job,unit,attempts):
             candidates.append((unit,row,attempt))
     targets = [(unit,row) for unit,row,_ in candidates]
     identity, observed = observe_subset(store,job,targets,python,model,{model_fingerprint(primary)},
@@ -264,11 +273,13 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         saved_name_observer=None
         saved_name_challenger=None
         saved_retake_observer=None
+        saved_word_observer=None
         if recheck:
             previous=previous_report(store,j)
             saved_name_observer=previous.get('cast_name_observer')
             saved_name_challenger=previous.get('cast_name_challenger')
             saved_retake_observer=(previous.get('replacement_opening_observer') or previous.get('replacement_ending_observer'))
+            saved_word_observer=previous.get('word_site_observer') or saved_name_observer or saved_retake_observer
             observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'])
             historical_challengers={(row['utterance'],row['pcm_sha256']):row['challenger_observation']
                                     for row in previous['rows'] if 'challenger_observation' in row}
@@ -361,11 +372,20 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 row.pop('residual_word_edits', None)
         retake_observer = check_retaken_boundaries(store,j,utterances,rows,roles,observer,python,second_model,
                                                   saved_retake_observer,recheck) if require_review else None
+        word_observer = None
+        if require_review:
+            from .qa_word_corroboration import check_words
+
+            word_observer = check_words(store,j,disputes,roles,observer,python,second_model,
+                                        saved=saved_word_observer,recheck=recheck)
         report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'ASR disagreements are uncertain evidence. Recorded listening findings remain independent holds until the exact audio is accepted or replaced; a matching transcript cannot clear them.','rows':rows}
         if name_observer is not None:
             report['cast_name_observer'] = name_observer
         if name_challenger is not None:
             report['cast_name_challenger'] = name_challenger
+        if word_observer is not None:
+            report['word_site_observer'] = word_observer
+            report['word_site_resolved_passages'] = sum('word_site_resolution' in row for row in rows)
         if retake_observer is not None:
             for edge in ('ending','opening'):
                 if any(f'replacement_{edge}_confirmation' in row for row in rows):
