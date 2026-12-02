@@ -23,23 +23,26 @@ def add_commands(sub):
     recover.add_argument('--expect-revision', type=int, required=True)
     prepare = commands.add_parser('prepare', help='Prepare source-linked character dossiers for the volumes')
     cast = commands.add_parser('cast', help='List prepared roles and possible cross-volume name matches')
+    evidence = commands.add_parser('evidence', help='Find source passages that mention the selected roles together')
     link = commands.add_parser('link', help='Record which prepared roles portray the same character')
     dossier = commands.add_parser('dossier', help='Read a linked character’s dossier across volumes')
     actor_file = commands.add_parser('cast-file', help='Use saved actors in a volume through verified identity links')
-    for command in (prepare, cast, link, dossier, actor_file):
+    for command in (prepare, cast, evidence, link, dossier, actor_file):
         command.add_argument('series')
         command.add_argument('--revision', type=int)
         command.add_argument('--cast-analysis', choices=('code', 'enhanced'), default='enhanced')
     selection = prepare.add_mutually_exclusive_group()
     selection.add_argument('--volume', action='append', type=int, default=[])
     selection.add_argument('--from-job', metavar='JOB', help='Reuse a saved whole-volume Full Cast plan')
+    evidence.add_argument('members', nargs='+', metavar='VOLUME:ROLE')
+    evidence.add_argument('--volume', action='append', type=int, default=[])
     link.add_argument('members', nargs='+', metavar='VOLUME:ROLE')
     link.add_argument('--cite', action='append', default=[], metavar='VOLUME:BLOCK:START:END')
     link.add_argument('--extends', metavar='LINK', help='Keep an earlier identity and add the specified roles')
     dossier.add_argument('link')
     actor_file.add_argument('volume', type=int)
     actor_file.add_argument('--actor', action='append', required=True, metavar='LINK_ID=JOB')
-    for command in (create, append, inspect, recover, prepare, cast, link, dossier, actor_file):
+    for command in (create, append, inspect, recover, prepare, cast, evidence, link, dossier, actor_file):
         command.add_argument('--json', action='store_true', default=argparse.SUPPRESS)
 
 
@@ -55,7 +58,7 @@ def execute(store, args):
     if args.series_command == 'recover':
         row = volumes.recover(store, args.series, args.revision, expect_revision=args.expect_revision)
         return {'schema_version':1, 'series':row, 'source_verified':True}
-    if args.series_command in ('prepare', 'cast', 'link', 'dossier', 'cast-file'):
+    if args.series_command in ('prepare', 'cast', 'evidence', 'link', 'dossier', 'cast-file'):
         from . import volume_cast
 
         series = volumes.read(store, args.series, args.revision)
@@ -67,6 +70,8 @@ def execute(store, args):
             return volume_cast.catalog(store, series, args.cast_analysis)
         from . import volume_dossier
 
+        if args.series_command == 'evidence':
+            return volume_dossier.find_evidence(store, series, args.cast_analysis, args.members, args.volume)
         if args.series_command == 'link':
             return volume_dossier.link(store, series, args.cast_analysis, args.members, args.cite, extends=args.extends)
         if args.series_command == 'cast-file':
