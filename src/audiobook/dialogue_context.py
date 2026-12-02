@@ -821,12 +821,14 @@ def reported_account_subjects(text, quotes, locations, roles, reports, block_ord
 def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,
                                 communicative_report=False, continued_speech=False, neuter_context=False,
                                 neuter_reactions=False, neuter_self_actions=False, reflected_subject=False,
-                                observed_reactions=False):
+                                observed_reactions=False,named_laughter=False):
     """Find an attached pronoun tag whose preceding prose keeps one subject."""
     from .boundaries import sentence_spans
     from .core import digest
     from .dialogue_identity import person_name
 
+    if named_laughter:
+        from .dialogue_actions import LAUGH_BEFORE_SPEECH
     if observed_reactions:
         from .dialogue_actions import PAST_ACTION
 
@@ -917,6 +919,12 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
             continue
         sentence = sentences[-1]
         supported = continued_speech and continued_speech_subject(prose,sentences,names,pronoun)
+        if (not supported and named_laughter and end==first and len(fragment['parts'])==1
+                and report['reporting_end']<=block_end
+                and (laugh:=LAUGH_BEFORE_SPEECH.fullmatch(prose))
+                and (name:=names.match(prose,*laugh.span('actor'))) and name.end()==laugh.end('actor')
+                and not protected_ownership(block,{'start':start-block_start,'end':report['reporting_end']-block_start})):
+            supported = name,laugh.start('actor')
         if not supported and reflected_subject and len(sentences)==2:
             opening = sentences[0]
             first_name = names.match(prose,opening['start'],opening['end'])

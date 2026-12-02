@@ -39,11 +39,6 @@ REPLY_GESTURE = re.compile(
 NAMED_NOD = re.compile(
     rf'[ \t]*(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
     r'[ \t]+nodded(?:[ \t]+(?:once|slowly|silently|in agreement))?\.[ \t]*')
-LAUGH_BEFORE_SPEECH = re.compile(
-    rf'[ \t]*(?:Then[ \t]+)?(?P<actor>(?:(?:The|the)[ \t]+)?{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
-    r'[ \t]+(?:(?:began|started) to (?:laugh|giggle|chuckle)|laughed|giggled|chuckled)'
-    r'(?:[ \t]+[a-z]+ly|,[ \t]+to (?:his|her|their|my) surprise)?\.'
-    r'(?:[ \t]+(?:Laughter|Giggles|Chuckles)[ \t]+[a-z ,\t–—-]{1,100}\.)?[ \t]*')
 REFUSAL_QUESTION = re.compile(r'“(?:but )?why not\?”|"(?:but )?why not\?"',re.I)
 QUESTION_REACTION = re.compile(
     r'\s*(?P<subject>he|she)\s+(?:asked|(?:looked|seemed|sounded)\s+[^\W\d_]+)\.\s*',re.I)
@@ -548,6 +543,7 @@ def pronoun_reply_parts(analysis, first, intervening, reply):
 
 def acknowledged_remark_parts(analysis, earlier, listener, remark, resumed):
     """Use a named listener's silent answer and the established speaker's next turn."""
+    from .dialogue_actions import LAUGH_BEFORE_SPEECH
     from .dialogue_context import addressed_owners, named_roles, protected_ownership
     from .dialogue_exchange import SECOND_PERSON
 

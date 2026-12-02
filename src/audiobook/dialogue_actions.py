@@ -12,6 +12,11 @@ from .pdf_layout import adjacent_native_lines
 
 
 PARENTHESES = re.compile(r'\(([^()]{1,150})\)')
+LAUGH_BEFORE_SPEECH = re.compile(
+    rf'[ \t]*(?:Then[ \t]+)?(?P<actor>(?:(?:The|the)[ \t]+)?{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+    r'[ \t]+(?:(?:began|started) to (?:laugh|giggle|chuckle)|laughed|giggled|chuckled)'
+    r'(?:[ \t]+[a-z]+ly|,[ \t]+to (?:his|her|their|my) surprise)?\.'
+    r'(?:[ \t]+(?:Laughter|Giggles|Chuckles)[ \t]+[a-z ,\t–—-]{1,100}\.)?[ \t]*')
 RECIPIENT_ACTION = re.compile(
     r'(?:turning(?:\s+with\s+(?:a|an)\s+(?:[a-z-]+\s+){1,4}(?:air|expression))?\s+(?:to|towards?)'
     r'|looking\s+(?:at|towards?)|pointing\s+(?:at|to)|calling\s+to|addressing)\s+(?P<target>.+?)'

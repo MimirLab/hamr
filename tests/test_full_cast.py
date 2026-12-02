@@ -5218,6 +5218,23 @@ def test_a_recalled_saying_stays_with_the_surrounding_reflection(case):
         assert 'narrative_use' not in cited
 
 
+@pytest.mark.parametrize('action',['Dara giggled.','Dara chuckled.','Dara giggled. Milo came in.'])
+def test_a_named_laugh_can_anchor_the_speakers_following_remarks(action):
+    source = f'{action} "Good news," she said. "We can leave the gate open!"'
+    doc = Document('The gate','text','laugh-before-remarks',[Block('body',source,{})])
+    config = {'roles':{'dara':{'label':'Dara'},'milo':{'label':'Milo'}}}
+    result = plan(doc,{'full_cast':config})
+    lead,tail = result['full_cast']['quotation_fragments']
+    if action.endswith('Milo came in.'):
+        assert 'attribution_witness' not in lead
+    else:
+        assert lead['speaker']==tail['speaker']=='dara'
+        assert lead['basis']==tail['basis']=='cast_exchange'
+        witness = lead['attribution_witness']['parts'][0]
+        assert source[witness['start']:witness['end']].strip()==action
+        assert [u['cast']['speaker'] for u in result['utterances'] if 'she said.' in u['text']]==['narrator']
+
+
 @pytest.mark.parametrize(('greeting','bridge','other','expected'), [
     ('Sonia','Sonia had a fair point.','Mira','Bram'),
     ('Soni','Sonia had a fair point.','Mira','Bram'),
