@@ -10,9 +10,9 @@
 <body>
   <header>
     <div class="shell">
-      <p class="kicker">HAMR / CAST REVIEW</p>
       <h1 id="title">Cast review</h1>
       <p id="revision"></p>
+      <a id="auditions-link" href="#characters">Character auditions</a>
     </div>
   </header>
   <main class="shell">
@@ -23,7 +23,8 @@
         <label>Find a character <input id="cast-filter" type="search"></label>
         <div id="roles"></div>
       </aside>
-      <section aria-labelledby="dialogue-title">
+      <section id="character" aria-label="Character review" hidden></section>
+      <section id="dialogue" aria-labelledby="dialogue-title">
         <h2 id="dialogue-title">Dialogue</h2>
         <div class="filters">
           <label>Find a line <input id="filter" type="search" placeholder="Search dialogue"></label>

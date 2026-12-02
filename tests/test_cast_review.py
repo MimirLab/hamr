@@ -11,7 +11,8 @@ import pytest
 
 from audiobook import cast_review
 from audiobook.cli import main
-from audiobook.core import Error, Store, writejson
+from audiobook.core import RATE, Error, Store, digest, key, writejson
+from audiobook.full_cast import effective_voice, voice_identity
 from audiobook.intake import inspect_source
 from audiobook.jobs import cleanup, clip_key, create, repair
 from audiobook.planner import plan
@@ -377,6 +378,17 @@ def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):
     store,job = saved_cast
     ada_id = next(row['id'] for row in job['plan']['full_cast']['roles'] if row['label']=='Ada')
     job['cast_voice_selections'][ada_id] = 'narrator'
+    first, second = (unit for unit in job['plan']['utterances'] if unit['cast']['speaker']==ada_id)
+    pcm = b'\x00\x00' * 240
+    for unit in (first, second):
+        clip = clip_key(unit,job)
+        job['clips'][unit['id']] = clip
+        folder = store.root/'clips'/clip
+        folder.mkdir(parents=True)
+        (folder/'audio.pcm').write_bytes(pcm)
+        fingerprint = key(voice_identity(effective_voice(job,unit))) if unit is second else key('wrong voice')
+        writejson(folder/'receipt.json',{'key':clip,'samples':240,'sample_rate':RATE,'seconds':240/RATE,
+                                         'sha256':digest(pcm),'voice_sha256':fingerprint})
     store.save(job)
     httpd,url = server(store,job['id'])
     thread = Thread(target=httpd.serve_forever,daemon=True)
@@ -389,6 +401,15 @@ def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):
             assert b'textContent' in response.read()
         with urlopen(url+'data',timeout=5) as response:
             data = json.load(response)
+        with urlopen(url+'characters',timeout=5) as response:
+            characters = json.load(response)
+        assert not {'passages','occurrences','inventory'}.intersection(characters)
+        role = next(row for row in characters['roles'] if row['id']==ada_id)
+        assert role['rendered_sample']['id']==second['id']
+        assert role['rendered_sample']['speaker']==ada_id
+        with urlopen(url+role['rendered_sample']['audio'],timeout=5) as response:
+            assert response.headers['Content-Type']=='audio/wav'
+            assert response.read().startswith(b'RIFF')
         with urlopen(url+'series',timeout=5) as response:
             assert json.load(response)=={'books':[]}
         ada = next(row for row in data['roles'] if row['label']=='Ada')
@@ -411,7 +432,7 @@ def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):
         entry = post('comment',review)
         assert entry['reference_sha256']==job['cast_voices'][ada['id']]['reference_sha256']
         assert post('comment',review)==entry
-        with urlopen(url+'data',timeout=5) as response:
+        with urlopen(url+'characters',timeout=5) as response:
             refreshed = json.load(response)
         assert next(row for row in refreshed['roles'] if row['id']==ada['id'])['feedback']==[entry]
         draft = post('preview',edit)

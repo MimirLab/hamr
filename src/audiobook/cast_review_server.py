@@ -28,6 +28,8 @@ def server(store, jid):
                     self.reply(200,path.read_bytes(),media+'; charset=utf-8')
                 elif route=='data':
                     self.json(200,cast_review.snapshot(self.store,self.store.get(jid)))
+                elif route=='characters':
+                    self.json(200,cast_review.character_snapshot(self.store,self.store.get(jid)))
                 elif route=='series':
                     from .cast_series import choices
 

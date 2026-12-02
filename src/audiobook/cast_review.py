@@ -5,7 +5,7 @@ from pathlib import Path
 from .core import Error, check_revision, digest, key, loadjson, writejson
 from .full_cast import (NARRATOR, authored_ownership, effective_voice, export_assignments,
                         requires_direct_selection, selected_role_voice)
-from .jobs import clip_key, repair
+from .jobs import clip_key, repair, valid_take
 from .source_projection import SpanProjection
 
 
@@ -172,12 +172,11 @@ def targets(job):
                'mixed':len(actual)>1,'utterances':sorted(hits)}
 
 
-def snapshot(store, job):
-    from .cast import characters
+def cast_roles(store, job):
     from .cast_dossier import inspect as dossiers
     from .installation import command
 
-    cast = book(job)
+    book(job)
     envelope = dossiers(job,None,lambda uid: command(store.root,'preview',job['id'],'--utterance',uid,'--play'))
     policy = job['plan']['policy'].get('full_cast')
     feedback = defaultdict(list)
@@ -195,15 +194,46 @@ def snapshot(store, job):
         if identifier in examples:
             role['saved_example'] = examples[identifier]
         role['feedback'] = feedback[identifier]
+    return envelope
+
+
+def passage(job, unit):
+    return {'id':unit['id'],'text':unit['text'],'speaker':unit['cast']['speaker'],
+            'label':unit['cast']['label'],'chapter':unit['chapter'],
+            'audio':f'audio/{job["revision"]}/{unit["id"]}.wav'}
+
+
+def character_snapshot(store, job):
+    """Return just the cast and one playable example per role."""
+    envelope = cast_roles(store, job)
+    recorded = defaultdict(list)
+    for unit in job['plan']['utterances']:
+        if unit['id'] in job.get('clips',{}):
+            recorded[unit['cast']['speaker']].append(unit)
+    for role in envelope['roles']:
+        if 'saved_voice' not in role:
+            continue
+        # Prefer a sentence-length example over a first appearance of a word or two.
+        candidates = sorted(recorded[role['id']], key=lambda unit: abs(len(unit['text'].split()) - 18))
+        for unit in candidates:
+            if valid_take(store, job, unit, clip_key(unit, job)):
+                role['rendered_sample'] = passage(job, unit)
+                break
+    return envelope
+
+
+def snapshot(store, job):
+    from .cast import characters
+    from .installation import command
+
+    cast = book(job)
+    envelope = cast_roles(store, job)
     saved = sorted(path.parent.name for path in (store.root/'voices').glob('*/voice.json')
                    if not path.parent.name.startswith('.'))
     inventory = [{'id':NARRATOR,'label':'Narrator'}]
     inventory.extend({'id':'cast:'+row['id'],'label':row['name']} for row in characters())
     inventory.extend({'id':name,'label':name} for name in saved)
-    rows = [{'id':unit['id'],'text':unit['text'],'speaker':unit['cast']['speaker'],
-             'label':unit['cast']['label'],'chapter':unit['chapter'],
-             'audio':f'audio/{job["revision"]}/{unit["id"]}.wav'}
-            for unit in job['plan']['utterances']]
+    rows = [passage(job, unit) for unit in job['plan']['utterances']]
     disputes = list(targets(job))
     disputes.sort(key=lambda row:(row['speaker'] not in (None,NARRATOR),-len(row['candidates'])))
     return {**envelope,'plan_sha256':job['plan']['plan_sha256'],'inventory':inventory,
