@@ -5171,3 +5171,32 @@ def test_quoted_fragment_inside_reported_prose_keeps_the_narrator():
         ('Ruth said he ‘looked lost’.','Narrator'),('“Come inside,”','Ruth'),('said Ruth.','Narrator')]
     analysis = Analysis(doc,{},shared_speech=True,identity_revision=for_rules(result['rule_revision']))
     assert cited['id'] not in {row['id'] for row in cast_analysis.targets(analysis)}
+
+
+@pytest.mark.parametrize(('greeting','bridge','other','expected'), [
+    ('Sonia','Sonia had a fair point.','Mira','Bram'),
+    ('Soni','Sonia had a fair point.','Mira','Bram'),
+    ('Mira','Sonia had a fair point.','Mira',None),
+    ('Soni','Sonia had a fair point.','Sonika',None),
+    ('Sonia','Sonia looked at Mira, who then spoke.','Mira',None),
+])
+def test_reciprocal_addresses_ground_a_reply_after_named_laughter(greeting, bridge, other, expected):
+    lines = (
+        f'“I will wait here,” said {other}.',
+        '“Wait a moment,” said Sonia.',
+        '“You should leave,” said Bram.',
+        'Sonia frowned. "You invited me, Bram! You know why I came.”',
+        bridge,
+        f'Bram laughed nervously. "Hey {greeting}, I can explain."',
+    )
+    doc = Document('An invitation','text','an-invitation',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    result = plan(doc,{'full_cast':True})
+    answer, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='5']
+    if expected:
+        roles = {row['id']:row['label'] for row in result['full_cast']['roles']}
+        assert roles[answer['speaker']]==expected and answer['basis']=='verified_cast_report'
+        assert [part['visible_sha256'] for part in answer['attribution_witness']['parts']]==[
+            digest(line.encode()) for line in lines[3:]]
+        assert next(row for row in result['utterances'] if row['text']=='Bram laughed nervously.')['cast']['label']=='Narrator'
+    else:
+        assert answer.get('basis')!='verified_cast_report'

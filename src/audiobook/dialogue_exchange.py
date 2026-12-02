@@ -6,7 +6,8 @@ import re
 
 from .core import digest
 from .dialogue_callbacks import attested_continuation, own_report, spoken
-from .dialogue_context import NEUTER_ACTOR, addressed_owners, compatible, named_roles, protected_ownership
+from .dialogue_context import (NEUTER_ACTOR, addressed_owners, addressed_role, compatible, named_roles,
+                               protected_ownership)
 from .dialogue_identity import PERSON_TOKEN, name_answer, normalize_name, person_name
 from .dialogue_visits import ENTRY, OBJECT, narrative, weak_owner
 from .pdf_layout import adjacent_native_lines
@@ -34,6 +35,8 @@ RELATION_REVEAL = re.compile(
     rf"It was (?:his|her|their) (?:ex-)?(?P<relation>girlfriend|boyfriend) "
     rf"(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\.[ \t]*")
 RELATION_RECOLLECTION = re.compile(r"\s*They(?:['’]d| had)? met\b")
+LAUGHING_ACTOR = re.compile(rf"(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) laughed [a-z]+ly\.[ \t]*")
+RECIPROCAL_GREETING = re.compile(rf"(?i:hey|hi|hello)[ \t]+(?P<name>{PERSON_TOKEN})[ \t]*,")
 NEW_PARTICIPANT = re.compile(
     r"\b(?:another\s+(?!to\b)[a-z-]+|someone|somebody|stranger|arrived|entered|came in|joined)\b",re.I)
 SEES_VISITOR = re.compile(r'\bI\s+(?:looked\s+(?:down|up|back|around)\s+and\s+)?'
@@ -77,7 +80,7 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
 
 
 def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False,
-                           reported_reactions=False):
+                           reported_reactions=False, reciprocal_addresses=False):
     """Resolve a source-owned response using a named action or a confirmed name answer."""
     offsets = [start for _,start,_ in locations]
     own = [reports.get(quote['fragment']['id']) for quote in quotes]
@@ -143,6 +146,57 @@ def answers_with_witnesses(text, quotes, locations, reports, roles, block_order,
         yield from answers_after_clarification(text,quotes,locations,reports,roles,block_order,offsets)
     if reported_reactions:
         yield from reactions_with_witnesses(text,quotes,locations,reports,roles,block_order,offsets)
+    if reciprocal_addresses:
+        yield from reciprocal_address_replies(text,quotes,locations,reports,roles,block_order,offsets)
+
+
+def reciprocal_address_replies(text, quotes, locations, reports, roles, block_order, offsets):
+    """Corroborate a named actor's reply through the two printed addressees."""
+    for left,right in pairwise(quotes):
+        caller,reply = left['fragment'],right['fragment']
+        if (not caller['speaker'] or reply['speaker'] is not None or reply['id'] in reports
+                or any(len(f['parts'])!=1 or f['continued'] or f.get('narrative_use')
+                       or f.get('spoken_form') or f.get('first_person_report') for f in (caller,reply))):
+            continue
+        spoken_reply = spoken(text,right)
+        greeting = RECIPROCAL_GREETING.match(spoken_reply)
+        if not greeting or not FIRST_PERSON_REPLY.match(spoken_reply[greeting.end():].lstrip()):
+            continue
+        a,b = (bisect_right(offsets,row['start'])-1 for row in (left,right))
+        if b-a not in (1,2) or any(text[row['end']:locations[i][2]].strip()
+                                   for i,row in ((a,left),(b,right))):
+            continue
+        start = offsets[a]
+        reaction = NAMED_REACTION_ANSWER.fullmatch(text,start,left['start'])
+        laugh = LAUGHING_ACTOR.fullmatch(text,offsets[b],right['start'])
+        if not reaction or reaction['echo'] or not laugh:
+            continue
+        names = named_roles(roles,reply['scene'])
+        owners = addressed_owners(laugh['name'],names)
+        listeners = addressed_owners(reaction['actor'],names)
+        if len(owners)!=1 or listeners!={caller['speaker']} or owners==listeners:
+            continue
+        owner, = owners
+        first_sentence = re.split(r'(?<=[.!?])\s+',spoken(text,left),maxsplit=1)[0]
+        if addressed_role(first_sentence,names)!=owner:
+            continue
+        addressees = addressed_owners(greeting['name'],names)
+        short = normalize_name(greeting['name'])
+        if not addressees and len(short)>=4:
+            addressees = {role for name,role in names.items()
+                          if person_name(name) and normalize_name(name).split()[0].startswith(short)}
+        if addressees!=listeners:
+            continue
+        if b-a==2:
+            _,begin,end = locations[a+1]
+            bridge = text[begin:end]
+            if (not re.match(re.escape(reaction['actor'])+r'\b',bridge)
+                    or NEW_PARTICIPANT.search(bridge)
+                    or any(actor not in listeners and re.search(r'\b'+re.escape(name)+r'\b',bridge)
+                           for name,actor in names.items())):
+                continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,start,right['end']):
+            yield reply,owner,None,proof
 
 
 def answers_after_clarification(text, quotes, locations, reports, roles, block_order, offsets):
