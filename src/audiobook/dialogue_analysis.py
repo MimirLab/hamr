@@ -5,8 +5,9 @@ from dataclasses import dataclass, field
 from itertools import chain, pairwise
 import re
 
+from .boundaries import DAYS
 from .core import digest, key
-from .dialogue_identity import PERSON_TOKEN, TITLES
+from .dialogue_identity import PERSON_TOKEN, TITLES, person_name
 
 
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
@@ -44,6 +45,10 @@ RECEIVER_WORD = r"(?!(?:to|that|which|when|where|why|how|what|if|whether|as|and|
 REPORT_RECEIVER = (
     rf"(?:him|her|them|me|us|you|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}|"
     rf"(?:the|his|her|their|my|our|your) (?:{RECEIVER_WORD} ){{0,2}}{RECEIVER_WORD})")
+REVEALED_SPEAKER = re.compile(
+    rf'[ \t]+(?P<subject>someone|somebody|a voice)[ \t]+'
+    rf'(?P<verb>said|asked|replied|answered|called|whispered)(?:[ \t]+[a-z]+ly)?'
+    rf'[ \t]*\.[ \t]+It was[ \t]+(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[ \t]*\.')
 TERMINAL_REPORT = re.compile(r'[ \t]*\.[ \t]*(?=\n\n|\Z)')
 NAMED_DELIVERY_REPORT = re.compile(
     rf'[ \t]+(?P<verb>laughed|gushed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\b'
@@ -149,11 +154,14 @@ class QuoteScan:
     unresolved: list[dict] = field(default_factory=list)
 
 
-def split_speech_report(cues, *, addressed=False):
+def split_speech_report(cues, *, addressed=False, announcements=False):
     """Recognize a speech tag between independently bounded quotes."""
     actor = rf"(?:he|she|they|I|we|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})"
     verb = rf"(?:{cues}|snarled|growled|barked|snapped)"
     report = rf"{actor}[ \t]+{verb}|{verb}[ \t]+{actor}"
+    if announcements:
+        manner = r"(?:[ \t]+[a-z]+ly)?"
+        report += rf"|(?:{actor}[ \t]+announced|announced[ \t]+{actor}){manner}"
     quoted = r'"[^"“”\r\n]+[.!?…—–]"'
     if addressed:
         report += rf"|{actor}[ \t]+told[ \t]+{REPORT_RECEIVER}"
@@ -620,7 +628,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
                     native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
                     action_reports=False, interposed_reports=False, repeated_word_reports=False,
-                    named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False, addressed_reports=False):
+                    named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False, addressed_reports=False,
+                    announcements=False, revealed_speakers=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
     from .dialogue_titles import fold_title_wraps
@@ -633,8 +642,6 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         actor_pattern = rf'(?:{ATTRIBUTION}{POSSESSIVE_KINSHIP}|{actor_pattern})'
         relation = re.compile(rf'{ATTRIBUTION}{POSSESSIVE_KINSHIP}')
     if named_relatives:
-        from .dialogue_identity import PERSON_TOKEN, person_name
-
         title = r'(?:(?:Mr|Mrs|Ms|Miss|Dr|Sir|Lady)\.?[ \t]+)?'
         appositive_name = re.compile(rf'(?:,\s+|[ \t]+)(?P<name>{title}{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
                                      r'(?=[ \t]*[,.;:!?—–]|\s*$)')
@@ -676,8 +683,6 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                                     r'(?:elegance|dignity|solemnity|confidence))?\s*[:,]\s*$')
     if named_speech_cues:
         interjection = re.compile(rf'[ \t]*{speaker}[ \t]+(?P<verb>piped up)[ \t]*[.:][ \t]*')
-    if standalone_report or reporting_names or continued_turn_reports or named_speech_cues:
-        from .dialogue_identity import person_name
     if standalone_report:
         from .performance import ATTRIBUTION
 
@@ -721,6 +726,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     if addressed_reports:
         complete_tags.append(re.compile(rf'[ \t]+{speaker}[ \t]+(?P<verb>told)[ \t]+'
                                         rf'{REPORT_RECEIVER}(?=[ \t]*[,.;!?…]|$)'))
+    if announcements:
+        cue = r'(?P<verb>announced)'
+        complete_tags.extend(re.compile(rf'[ \t]+{tag}{adverb}(?=[ \t]*[,.;!?]|$)')
+                             for tag in (rf'{speaker}[ \t]+{cue}',rf'{cue}[ \t]+{speaker}'))
     if vocal_outcry_reports:
         cue = r'(?P<verb>screamed)\b'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{adverb}{closing}')
@@ -847,6 +856,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             quote_words = text[quote.start+1:quote.end-1].rstrip()
             attached = re.search(r'\w',quote_words) and (
                 quote_words.endswith((',', '?', '!', '…')) or suffix.lstrip().startswith(','))
+            if (revealed_speakers and attached and not (prefix_match or quote.continued_at)
+                    and (revealed := REVEALED_SPEAKER.match(suffix))
+                    and revealed['actor'] not in DAYS and person_name(revealed['actor'])):
+                suffix_match = revealed
             if (voice_origins and attached and (origin:=reporting_actor(origin_report.match(suffix)))
                     and not origin['actor'].casefold().startswith('its ')):
                 # The voice is the grammatical subject. Its printed owner is
@@ -995,6 +1008,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 last = first+end
                 first += start
         report_first = min(match.start('actor'),match.start('verb'))
+        if match.re is REVEALED_SPEAKER:
+            report_first = match.start('subject')
         if leading_reporting_manner and match.re is manner_inversion:
             report_first = match.start('manner')
         report_last = max(last,match.end())
@@ -1316,7 +1331,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         mail_quotes = {block.id:(match.start('opening'),*match.span('ending'))
                        for block,match,_,_,_ in mail_headers(document.blocks)}
     recipes,cue_pattern,_ = reporting_rules
-    split_report = split_speech_report(cue_pattern,addressed=identity_revision>=130) if identity_revision>=125 else None
+    split_report = (split_speech_report(cue_pattern,addressed=identity_revision>=130,
+                                       announcements=identity_revision>=131) if identity_revision>=125 else None)
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
         actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'
@@ -1497,7 +1513,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  repeated_word_reports=identity_revision>=109,
                                  named_speech_cues=identity_revision>=117,
                                  split_vocal_reports=identity_revision>=124, introduced_speakers=identity_revision>=127,
-                                 addressed_reports=identity_revision>=130)
+                                 addressed_reports=identity_revision>=130, announcements=identity_revision>=131,
+                                 revealed_speakers=identity_revision>=131)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:

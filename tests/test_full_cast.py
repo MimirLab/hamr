@@ -5351,3 +5351,38 @@ def test_mixed_quotes_keep_the_reporting_clause_and_following_paragraph_with_the
     assert ('“I saw it!'+closing,continuation) in reads
     assert ('The room fell silent.','Narrator') in reads
     assert ('"Wait,"','Gale') in reads
+
+
+@pytest.mark.parametrize('tag',['Mira announced.','Mira announced quietly.','announced Mira.'])
+def test_mixed_announcement_keeps_the_next_speaker_and_both_reports_separate(tag):
+    paragraphs = (
+        f'"Everyone,” {tag} “The ferry leaves at ten.”',
+        '"What about the fog?" someone asked softly. It was Nita. She leaned across the rail.',
+    )
+    doc = Document('Harbor','text','announcement-then-introduced-speaker',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    roles = {role['id']:role['label'] for role in result['full_cast']['roles']}
+    lead,resumption,answer = result['full_cast']['quotation_fragments']
+    assert [roles[row['speaker']] for row in (lead,resumption,answer)]==['Mira','Mira','Nita']
+    assert [[p['block'] for p in row['parts']] for row in (lead,resumption,answer)]==[['0'],['0'],['1']]
+    mention = answer['mention']
+    assert paragraphs[1][mention['start']:mention['end']]=='Nita'
+    assert [(row['text'],row['cast']['label']) for row in result['utterances']]==[
+        ('"Everyone,”','Mira'),(tag,'Narrator'),('“The ferry leaves at ten.”','Mira'),
+        ('"What about the fog?"','Nita'),('someone asked softly. It was Nita. She leaned across the rail.','Narrator'),
+    ]
+
+
+@pytest.mark.parametrize('paragraphs,expected',[
+    (('"Where is the ferry?" somebody asked. It was late.',), {'Narrator'}),
+    (('"Where is the ferry?" somebody asked. It was Tuesday.',), {'Narrator'}),
+    (('"Where is the ferry?" a voice called.', 'It was Nita.'), {'Narrator'}),
+    (('Nita asked: "Where is the ferry?" someone replied. It was Mira.',), {'Narrator','Nita'}),
+])
+def test_a_speaker_reveal_needs_an_adjacent_indefinite_report_without_a_conflicting_speaker(paragraphs,expected):
+    doc = Document('Harbor','text','uncorroborated-speaker-reveal',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    roles = {row['label'] for row in result['full_cast']['roles']}
+    assert roles==expected
