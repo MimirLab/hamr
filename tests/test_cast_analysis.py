@@ -3115,3 +3115,60 @@ def test_rephrased_action_request_uses_both_confirmed_voices_and_the_printed_act
         assert actor_rows(result,'He exhaled.')==['Narrator']
         assert actor_rows(result,'she said, grinning.')==['Narrator']
         assert actor_rows(result,'She gave him a look.')==['Narrator']
+
+
+@pytest.mark.parametrize('case',['repeated','changed_cue','new_participant','display','changed_actor','missing_actor'])
+def test_repeated_guidance_and_questions_after_a_display_require_printed_source_links(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    if case in ('repeated','changed_cue','new_participant'):
+        last_cue = 'Slower' if case=='changed_cue' else 'Faster'
+        bridge = 'Nora entered the workshop.' if case=='new_participant' else 'He steadied the cart.'
+        strings = (
+            '“Okay,” she said. “Then pull faster.”',
+            'His next try lifted the cart clear. She was smiling at him. “Faster!”',
+            bridge,'“Use the ramp if you want,” she said softly. So he did. The wheels turned.',
+            'He watched the ropes.',f'“{last_cue},” she called.',
+            'He groaned. “Why are you rushing it?”',
+        )
+        trusted = {'0':'mira','6':'finn'}
+        expected = {'1':['mira'],'3':['mira'],'5':['mira']}
+    else:
+        display = ('He raised his hands as if to say, look at me. He looked pleased.' if case=='changed_actor'
+                   else 'She raised her hands as if to say, look at me. She looked pleased.')
+        strings = (
+            '“Faster,” she insisted.','He blinked. “Why are you doing that?”',
+            '“…Sorry,” she said, cringing. “Let me show you. See?”',display,
+            '“Fair enough. What else can you show?”',
+            'She considered it. “How much do you want to see?”',
+        )
+        trusted = {'1':'finn'} if case=='missing_actor' else {'0':'mira','1':'finn'}
+        expected = {'2':['mira','mira'],'4':['finn'],'5':['mira']}
+    doc = Document('Workshop','text','printed-guidance-and-display',[
+        Block(str(i),line,{}) for i,line in enumerate(strings)
+    ])
+    config = {'roles':{'mira':{'label':'Mira'},'finn':{'label':'Finn'},'nora':{'label':'Nora'}}}
+    raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    context = [{'block':str(i),'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+               for i,line in enumerate(strings)]
+    decisions = {}
+    for target in cast_analysis.targets(raw):
+        part, = target['parts']
+        if owner:=trusted.get(part['block']):
+            decisions[target['id']] = {'speaker':owner,'parts':target['proof'],'request_sha256':'dialogue'}
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':decisions,'oversized':[],'runs':[{'request_sha256':'dialogue',
+                                                            'targets':list(decisions),'source':context}]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    recovered = case in ('repeated','display')
+    for block,owners in expected.items():
+        quotes = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']==block]
+        assert [q['speaker'] for q in quotes]==(owners if recovered else [None]*len(owners))
+        if recovered:
+            assert all(q['attribution_witness']['parts']==context for q in quotes)
+    if case=='display':
+        assert actor_rows(result,display)==['Narrator']
+        assert actor_rows(result,'She considered it.')==['Narrator']

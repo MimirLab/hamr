@@ -90,6 +90,32 @@ ACKNOWLEDGED_REQUEST = re.compile(r'(?:then|please) (?P<action>[a-z]+(?: [a-z-]+
 AGREES_TO_REPHRASE = re.compile(r'(?:okay|ok|fine|right|all right)(?:, (?:okay|fine|right))?[,.!]',re.I)
 REPLY_REACTION = re.compile(r'(?P<actor>He|She) (?:sighed|frowned|paused|exhaled|hesitated)\.[ \t]+')
 
+REQUEST_MODIFIER = re.compile(r"\b(harder|softer|faster|slower|lighter|higher|lower|louder|more|less)[.!]$",re.I)
+OPPOSITE_ACTOR_LEAD = re.compile(r'(He|She|His|Her)\b')
+LOOK_AT_PARTNER = re.compile(
+    r'\b(?P<actor>he|she) (?:was )?(?:grinned|grinning|smiled|smiling|looked|looking|stared|staring|glared|glaring)'
+    r'(?: [a-z]+ly)? at (?P<target>him|her)\.[ \t]*$',re.I)
+OPTIONAL_INSTRUCTION = re.compile(
+    r'(?:add|include|try|use|bring|turn|put|take|keep)\b[^.!?]{1,80} if you (?:want|like|wish|can)[,.!]',re.I)
+GUIDANCE_TAG = re.compile(
+    r'[ \t]+(?P<actor>he|she) (?:said|added|continued|purred|murmured|insisted|called)'
+    r'(?: [a-z]+ly)?\.[ \t]*')
+FOLLOWED_INSTRUCTION = re.compile(r'So (?P<actor>he|she) did\.[ \t]*')
+SHORT_REACTION = re.compile(
+    r'(?P<actor>He|She) (?:groaned|sighed|laughed|paused|frowned|grimaced|blinked)\.[ \t]+')
+APOLOGY = re.compile(r"(?:sorry|I(?:[’']m| am) sorry|my apologies)[,.!]",re.I)
+APOLOGY_TAG = re.compile(
+    r'[ \t]+(?P<actor>he|she) (?:said|added|replied)(?:, (?:cringing|blushing|flinching|smiling))?\.[ \t]+')
+DISPLAY_BEAT = re.compile(
+    r'(?P<actor>He|She) (?:spread|raised|opened|held up) (?P<possessive>his|her) (?:arms|hands) '
+    r'(?:as though|as if) to say,[ \t]+look at me(?: now)?\.(?:[ \t]+(?P=actor) looked [a-z ]{2,40}\.)?')
+ADDITIONAL_ABILITY = re.compile(
+    r'(?:fair enough|all right|okay|right|I see)[,.!] What else (?:can|could|do) you [^.!?]{1,42}\?',re.I)
+CONSIDERED_DISPLAY = re.compile(
+    r'(?P<actor>He|She) (?:thought about it|considered that|paused to think|considered it)\.[ \t]+')
+AMOUNT_TO_SHOW = re.compile(
+    r'(?:how much|what|which [a-z]+) (?:do|would) you (?:want|like) (?:to see|me to show(?: you)?)\?',re.I)
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -194,6 +220,12 @@ def _source_paragraph(group, scene, blocks, order, manual):
 def _paragraph_proof(paragraphs):
     return [{'block':row.block.id,'start':0,'end':len(row.text),
              'visible_sha256':digest(row.text.encode())} for row in paragraphs]
+
+
+def _uninterrupted_proof(blocks, manual):
+    context = [(block,_body_source(block,manual)) for block in blocks]
+    if not any(text is None or ENTRY.search(text) or VISIT_BREAK.search(text) for _,text in context):
+        return _paragraph_proof(Paragraph(block,text,()) for block,text in context)
 
 
 def witnessed_conditions(fragments, roles, blocks, order, speaker, *, manual=None):
@@ -484,9 +516,99 @@ def witnessed_rephrased_request(fragments, roles, blocks, order, speaker, *, man
                 break
             assignments.extend((q,owner) for q in row.quotes if speaker(q) is None)
         else:
-            context = [(block,_body_source(block,manual)) for block in blocks[first:last+1]]
-            if not any(text is None or ENTRY.search(text) or VISIT_BREAK.search(text) for _,text in context):
-                yield assignments,_paragraph_proof(Paragraph(block,text,()) for block,text in context)
+            if proof:=_uninterrupted_proof(blocks[first:last+1],manual):
+                yield assignments,proof
+
+
+def witnessed_repeated_instruction(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Keep repeated instructions with the established requester when both actors are witnessed."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(len(groups)-4):
+        request,first,extra,repeated,reaction = groups[i:i+5]
+        if tuple(map(len,(first,extra,repeated,reaction)))!=(1,1,1,1):
+            continue
+        requester,listener = speaker(request[-1]),speaker(reaction[0])
+        if not requester or not listener or requester==listener:
+            continue
+        scene = request[-1]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in groups[i:i+5]]
+        if any(row is None for row in rows):
+            continue
+        opening,command,added,repeat,reply = rows
+        start = order[opening.block.id]
+        if [order[row.block.id] for row in rows[1:]]!=[start+1,start+3,start+5,start+6]:
+            continue
+        actor = _attached_pronoun(opening)
+        response = SHORT_REACTION.fullmatch(reply.before)
+        if (actor not in POSSESSIVE or not response or not (mode:=REQUEST_MODIFIER.search(opening.words()))
+                or reply.after.strip() or not reply.words().endswith('?') or not SECOND_PERSON.search(reply.words())):
+            continue
+        partner = response['actor'].casefold()
+        if actor==partner or not (compatible(roles[requester],actor) and compatible(roles[listener],partner)):
+            continue
+        viewpoint = OPPOSITE_ACTOR_LEAD.match(command.before)
+        look = LOOK_AT_PARTNER.search(command.before)
+        if (not viewpoint or SUBJECT.get(viewpoint[1].casefold(),viewpoint[1].casefold())!=partner
+                or not look or look['actor'].casefold()!=actor or SUBJECT[look['target'].casefold()]!=partner
+                or command.after.strip() or command.words().rstrip(',.!?').casefold()!=mode[1].casefold()):
+            continue
+        inserted_tag = GUIDANCE_TAG.match(added.after)
+        repeated_tag = GUIDANCE_TAG.fullmatch(repeat.after)
+        if (added.before.strip() or repeat.before.strip() or not OPTIONAL_INSTRUCTION.fullmatch(added.words())
+                or not inserted_tag or inserted_tag['actor']!=actor or not repeated_tag or repeated_tag['actor']!=actor
+                or not (followed:=FOLLOWED_INSTRUCTION.match(added.after,inserted_tag.end()))
+                or followed['actor']!=partner or repeat.words().rstrip(',.!?').casefold()!=mode[1].casefold()):
+            continue
+        quotes = (*first,*extra,*repeated)
+        if any(speaker(q) not in (None,requester) or requester in q.get('excluded_speakers',()) for q in quotes):
+            continue
+        if proof:=_uninterrupted_proof(blocks[start:start+7],manual):
+            yield [(q,requester) for q in quotes if speaker(q) is None],proof
+
+
+def witnessed_question_after_display(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Identify a listener’s follow-up question after the other speaker's printed display."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(len(groups)-4):
+        lead,question,apology,followup,interest = groups[i:i+5]
+        if tuple(map(len,(lead,question,apology,followup,interest)))!=(1,1,2,1,1):
+            continue
+        demonstrator,listener = speaker(lead[0]),speaker(question[0])
+        if not demonstrator or not listener or demonstrator==listener:
+            continue
+        scene = lead[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in groups[i:i+5]]
+        if any(row is None for row in rows):
+            continue
+        opening,prompt,reply,asked,answer = rows
+        start = order[opening.block.id]
+        if [order[row.block.id] for row in rows[1:]]!=[start+1,start+2,start+4,start+5]:
+            continue
+        anchor = GUIDANCE_TAG.fullmatch(opening.after)
+        reaction = SHORT_REACTION.fullmatch(prompt.before)
+        if not anchor or not reaction or not SECOND_PERSON.search(prompt.words()) or not prompt.words().endswith('?'):
+            continue
+        actor,partner = anchor['actor'],reaction['actor'].casefold()
+        if actor==partner or not (compatible(roles[demonstrator],actor) and compatible(roles[listener],partner)):
+            continue
+        first,last = reply.parts
+        apology_tag = APOLOGY_TAG.fullmatch(reply.text,first['end'],last['start'])
+        body = _body_source(blocks[start+3],manual)
+        display = DISPLAY_BEAT.fullmatch(body) if body else None
+        thinking = CONSIDERED_DISPLAY.fullmatch(answer.before)
+        if (not apology_tag or apology_tag['actor']!=actor or not APOLOGY.fullmatch(reply.words(0).lstrip(' .…'))
+                or not re.search(r'\b(?:see(?: it)?|look(?: at me)?)\?$',reply.words(),re.I)
+                or not display or display['actor'].casefold()!=actor or display['possessive']!=POSSESSIVE[actor]
+                or not thinking or thinking['actor'].casefold()!=actor
+                or not ADDITIONAL_ABILITY.fullmatch(asked.words().lstrip(' .…'))
+                or not AMOUNT_TO_SHOW.fullmatch(answer.words()) or reply.before.strip() or asked.before.strip()
+                or any(row.after.strip() for row in (reply,asked,answer))):
+            continue
+        assignments = [(q,demonstrator) for q in (*apology,*interest)]+[(followup[0],listener)]
+        if any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',()) for q,owner in assignments):
+            continue
+        if proof:=_uninterrupted_proof(blocks[start:start+6],manual):
+            yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):
