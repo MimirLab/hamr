@@ -2,6 +2,8 @@
 
 const element = id => document.getElementById(id);
 const editor = element('editor');
+const characterOnly = window.location.hash === '#characters';
+if (characterOnly) document.body.classList.add('character-review');
 let data, selected, draft;
 let visible = 24;
 let seriesBooks = [];
@@ -92,17 +94,6 @@ function noteForm(container, fields, text, buttonText, path, payload, saved) {
   });
 }
 
-function reportSpeaker(card, speaker, occurrence) {
-  const report = add(card, 'details');
-  add(report, 'summary', 'Report wrong speaker');
-  const roles = [{id: '', label: 'Choose a speaker'},
-    ...data.roles.filter(role => role.id !== speaker).map(role => ({id: role.id, label: roleLabel(role)}))];
-  noteForm(report, {label: 'Correct speaker', options: roles, value: ''}, 'Source evidence', 'File ticket',
-    'report-speaker', (expected, reason) => ({occurrence, expected, reason}),
-    entry => 'Speaker ticket filed · ' + entry.ticket.slice(0, 12));
-  return report;
-}
-
 function reviewActor(card, role, example) {
   const review = add(card, 'details');
   add(review, 'summary', 'Review character and voice');
@@ -173,7 +164,7 @@ function castList() {
       if (role.actor_binding?.reason) add(card, 'p', role.actor_binding.reason, 'small');
     }
     reviewActor(card, role, passages.get(role.saved_example));
-    if (role.id !== 'narrator') {
+    if (!characterOnly && role.id !== 'narrator') {
       const edit = add(card, 'button', 'Edit role');
       edit.addEventListener('click', () => startEdit({role}));
       const merge = add(card, 'button', 'Merge role');
@@ -191,27 +182,6 @@ function render() {
   const speaker = element('speakers').value;
   const content = element('lines');
   content.replaceChildren();
-  if (element('view').value === 'passages') {
-    const rows = data.passages.filter(row => (!chapter || row.chapter === chapter) &&
-      (!speaker || row.speaker === speaker) && (!search || row.text.toLowerCase().includes(search)));
-    element('matches').textContent = rows.length + (rows.length === 1 ? ' passage' : ' passages');
-    element('more').hidden = rows.length <= visible;
-    for (const row of rows.slice(0, visible)) {
-      const card = add(content, 'article', undefined, 'card');
-      add(card, 'h3', row.label + ' · ' + row.chapter);
-      add(card, 'blockquote', row.text);
-      listen(card, row);
-      for (const part of row.source_ranges) {
-        const report = reportSpeaker(card, row.speaker, `${part.block}:${part.start}:${part.end}`);
-        if (row.source_ranges.length > 1) {
-          const evidence = document.createElement('blockquote');
-          evidence.textContent = part.text;
-          report.children[0].after(evidence);
-        }
-      }
-    }
-    return;
-  }
   const rows = data.occurrences.filter(row =>
     (!chapter || row.parts.some(part => part.chapter === chapter)) &&
     (!speaker || (row.speaker || 'undecided') === speaker) &&
@@ -252,7 +222,6 @@ function render() {
     }
     const edit = add(card, 'button', 'Edit speaker');
     edit.addEventListener('click', () => startEdit({line: row}));
-    if (row.utterances.length) reportSpeaker(card, row.speaker, row.id);
   }
 }
 
@@ -260,14 +229,13 @@ async function refresh() {
   data = await request('data');
   element('title').textContent = data.title;
   element('revision').textContent = 'Revision ' + data.revision;
-  const chapters = [...new Set([
-    ...data.passages.map(row => row.chapter), ...data.occurrences.flatMap(row => row.parts.map(part => part.chapter))
-  ])];
+  castList();
+  if (characterOnly) return;
+  const chapters = [...new Set(data.occurrences.flatMap(row => row.parts.map(part => part.chapter)))];
   options(element('chapters'), [{id: '', label: 'All chapters'}, ...chapters.map(name => ({id: name, label: name}))],
     element('chapters').value);
   options(element('speakers'), [{id: '', label: 'All speakers'}, {id: 'undecided', label: 'Undecided'},
     ...data.roles.map(role => ({id: role.id, label: role.label}))], element('speakers').value);
-  castList();
   render();
 }
 
@@ -413,7 +381,7 @@ element('series-book').addEventListener('change', seriesRoles);
 element('close').addEventListener('click', () => editor.close());
 element('more').addEventListener('click', () => { visible += 24; render(); });
 element('cast-filter').addEventListener('input', castList);
-for (const id of ['filter', 'chapters', 'speakers', 'view']) {
+for (const id of ['filter', 'chapters', 'speakers']) {
   element(id).addEventListener('input', () => { visible = 24; render(); });
 }
 refresh().catch(error => { element('notice').textContent = error.message; });

@@ -71,7 +71,7 @@ Replace `JOB` with the printed job ID and open the local link in a browser. Filt
 
 **Review character and voice** shows the biography, recorded casting request when available, original voice reference, and a rendered line. Save a comment about the biography, direction or voice. Each comment records the job revision and the exact voice reference digest in the local job's `cast-feedback.json`.
 
-Choose **All passages in reading order** to review narration and dialogue together. **Report wrong speaker** files an attribution ticket from the selected source range with the expected character and your evidence. Reports leave the current revision available for further listening.
+Append `#characters` to the local review URL to open the character cards and comments by themselves.
 
 ### Track speaker attribution defects
 

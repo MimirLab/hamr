@@ -200,10 +200,8 @@ def snapshot(store, job):
     inventory = [{'id':NARRATOR,'label':'Narrator'}]
     inventory.extend({'id':'cast:'+row['id'],'label':row['name']} for row in characters())
     inventory.extend({'id':name,'label':name} for name in saved)
-    blocks = block_map(job)
     rows = [{'id':unit['id'],'text':unit['text'],'speaker':unit['cast']['speaker'],
              'label':unit['cast']['label'],'chapter':unit['chapter'],
-             'source_ranges':list(source_parts(unit['cast'].get('reading_parts', ()),blocks)),
              'audio':f'audio/{job["revision"]}/{unit["id"]}.wav'}
             for unit in job['plan']['utterances']]
     disputes = list(targets(job))

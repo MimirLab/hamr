@@ -414,10 +414,6 @@ def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):
         with urlopen(url+'data',timeout=5) as response:
             refreshed = json.load(response)
         assert next(row for row in refreshed['roles'] if row['id']==ada['id'])['feedback']==[entry]
-        quote = next(row for row in data['occurrences'] if row['speaker']==ada['id'])
-        assert post('report-speaker',{'revision':data['revision'],'occurrence':quote['id'],
-                    'expected':ben['id'],'reason':'The speaker was identified in the previous paragraph.'})['ticket']
-        assert any(row['source_ranges'] for row in data['passages'])
         draft = post('preview',edit)
         assert draft['affected']==[] and draft['same_requests']==draft['total_requests']
         assert store.get(job['id'])==job
