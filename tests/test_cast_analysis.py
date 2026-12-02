@@ -2866,3 +2866,67 @@ def test_saved_ability_question_recovers_the_named_respondent_when_the_window_su
     else:
         assert chosen['speaker'] is None
         assert any(row['fragment']==chosen['id'] for row in audit['attribution_flags'])
+
+
+@pytest.mark.parametrize('case',['complete','third_voice','separate_topic','missing_witness'])
+def test_explanation_uses_confirmed_partners_before_resolving_model_conflicts(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    topic = 'My license' if case=='separate_topic' else 'My training'
+    invitation = '“Watch,” she said, smiling. “Let me demonstrate with the short rope.”'
+    strings = [
+        '“Can you carry the rack?”',
+        'She hesitated. “I can manage the smaller one.”',
+        'The rope looked frayed, he thought. Come to think of it—“How did you tie that rope?”',
+        '“I used my sailing knot. The figure eight keeps it closed.”',
+        '“Figure eight?”',
+        '“Exactly,” she replied.',
+        '“Ah,” he said. “How did you learn it?”',
+        '“I learned through my training. Practice was the important part, right?”',
+        'He had been hoping for a shortcut. “…”',
+        '“'+topic+' helped too. I needed it before I could work on the ferry.”',
+        '“Is there a difference?”',
+        '“The older method is much easier. I can—” She paused.',
+        invitation,
+        'He frowned. “Really?”',
+    ]
+    doc = Document('Workshop','text','two-voice-explanation',[
+        Block(str(i),row,{}) for i,row in enumerate(strings)
+    ])
+    config = {'roles':{name.lower():{'label':name} for name in ('Mira','Finn','Nora')}}
+    raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    context = [{'block':str(i),'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+               for i,line in enumerate(strings)]
+    trusted = {0:'finn',1:'mira',10:'finn',13:'finn'}
+    if case=='third_voice':
+        trusted[5] = 'nora'
+    roles = ('finn','mira','finn','mira','finn','mira','finn','mira',None,'mira',
+             'finn','mira','mira','finn')
+    decisions = {}
+    for target in cast_analysis.targets(raw):
+        i = int(target['parts'][0]['block'])
+        who = trusted.get(i)
+        choice = {'speaker':who,'parts':target['proof'],'request_sha256':'dialogue'}
+        if i not in trusted and roles[i]:
+            choice['attribution_review'] = {'verdict':'conflict','proposed_speaker':roles[i],
+                                            'reviewed_speaker':'nora'}
+        decisions[target['id']] = choice
+    if case=='missing_witness':
+        context = context[1:]
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':decisions,'oversized':[],'runs':[
+                   {'request_sha256':'dialogue','targets':list(decisions),'source':context}]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    quotes = result['full_cast']['quotation_fragments']
+    if case=='complete':
+        assert all(q['speaker']==roles[int(q['parts'][0]['block'])] for q in quotes)
+        assert actor_rows(result,'she replied.')==['Narrator']
+        assert actor_rows(result,'he said.')==['Narrator']
+        assert actor_rows(result,'She paused.')==['Narrator']
+        assert actor_rows(result,'she said, smiling.')==['Narrator']
+        assert actor_rows(result,'He had been hoping for a shortcut. “…”')==['Narrator']
+    else:
+        assert all(q['speaker']==trusted.get(int(q['parts'][0]['block'])) for q in quotes)

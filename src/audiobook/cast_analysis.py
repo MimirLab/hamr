@@ -1075,6 +1075,21 @@ def apply(analysis, receipt=None):
                 source_resolved.add(identifier)
                 resolved.add(identifier)
         flagged = [row for row in flagged if row['fragment'] not in resolved]
+        unavailable.difference_update(resolved)
+    if analysis.discovery['identity_revision']>=173:
+        from .dialogue_explanations import witnessed_explanations
+
+        resolved = set()
+        for assignments,proof in witnessed_explanations(
+                list(fragments.values()),analysis.roles,analysis.document.blocks,analysis.block_order,
+                attributed_name,manual=analysis.manual):
+            witness = {'kind':'exchange','parts':proof}
+            if all(supports_recovery(q['id'],speaker,witness) for q,speaker in assignments):
+                for q,speaker in assignments:
+                    verified[q['id']] = speaker,witness
+                    resolved.add(q['id'])
+        source_resolved.update(resolved)
+        flagged = [row for row in flagged if row['fragment'] not in resolved]
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier
