@@ -10,6 +10,29 @@ from .core import Error, run
 from .installation import command
 
 
+def book_work_limits(job, model):
+    """Select the checked resident batch and bound recovery for a saved Full Cast plan."""
+    from .asr_fluid import Recipe
+    from .hardware import BUDGETS, GIB
+    from .qa_cache import BATCH_SIZE, can_pair_fluid_workers
+
+    batch_takes, max_retakes = 8, 8
+    plan = job['plan']
+    if not plan.get('full_cast'):
+        return batch_takes,max_retakes
+    passages = len(plan['utterances'])
+    max_retakes *= max(1,min(4,(passages+2499)//2500))
+    backend = job.get('backend') or {}
+    profile = backend.get('profile') or ''
+    wide_batch = 4 * BATCH_SIZE
+    if (passages>=wide_batch and isinstance(model,Recipe) and profile.startswith('vulkan-')
+            and not profile.endswith('-cpu-text-encoder') and profile in BUDGETS
+            and (backend.get('settings') or {}).get('text_encoder')!='cpu'
+            and can_pair_fluid_workers(reserved_ram=BUDGETS[profile][1][1] * GIB)):
+        batch_takes = wide_batch
+    return batch_takes,max_retakes
+
+
 def check_source(source, **options):
     from .source_bundle import describe
     return describe(source,**options)
@@ -82,8 +105,9 @@ def finish_book(store, jid, *, output=None, announce=False):
               file=sys.stderr, flush=True)
         print(f'Planned audiobook: {jobs.final_path(job) / "book.m4b"}', file=sys.stderr, flush=True)
     from .pipeline import run as run_pipeline
-    return run_pipeline(store, jid, python, model, second_model, batch_takes=8, resident=True,
-                        report_progress=announce)
+    batch_takes,max_retakes = book_work_limits(job,model)
+    return run_pipeline(store, jid, python, model, second_model, batch_takes=batch_takes,
+                        max_retakes=max_retakes, resident=True, report_progress=announce)
 
 
 def record_worker_failure(store, job, error):

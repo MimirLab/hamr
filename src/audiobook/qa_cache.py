@@ -191,11 +191,15 @@ def write_observation(store,k,receipt,identity,row,provenance='fresh unprompted 
                  'observation':raw,'observation_sha256':key(raw),'provenance':provenance,'recorded':time.time()})
 
 
-def recognize_fluid_batch(recipe, requests):
+def can_pair_fluid_workers(reserved_ram=0):
     # The pinned Fluid workers use two inference threads each. Reserve room
     # for other host work and the longer passages each worker may receive.
-    if len(requests) >= BATCH_SIZE and hasattr(os, 'sched_getaffinity') and len(os.sched_getaffinity(0)) >= 8 and (
-            memory_available() or 0) >= 2 * BOOK_RAM_HEADROOM:
+    return (hasattr(os,'sched_getaffinity') and len(os.sched_getaffinity(0)) >= 8
+            and (memory_available() or 0) >= reserved_ram + 2 * BOOK_RAM_HEADROOM)
+
+
+def recognize_fluid_batch(recipe, requests):
+    if len(requests) >= BATCH_SIZE and can_pair_fluid_workers():
         try:
             with ThreadPoolExecutor(max_workers=2) as executor:
                 even = executor.submit(observe_many, recipe, requests[::2])
