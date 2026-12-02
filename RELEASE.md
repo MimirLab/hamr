@@ -8,6 +8,7 @@
 - Full Cast can keep a host's greeting and explanation of an acronym with the host who later introduces themself. Explicitly tagged replies in the exchange keep their own speakers.
 - Full Cast can carry an explicitly tagged speaker through their own action and the attached speech cue within the same paragraph. The narrator reads the action.
 - Full Cast can use the named reaction immediately after a short self-question to recover a reply in an exchange with two already tagged speakers.
+- Full Cast can use an explicitly named claimant and a separately named denial to recover the claimant’s short follow-up question when the attached narration confirms the speaker.
 - Confirmed speaker tickets also cover dialogue left with the narrator. Reporting and then correcting the same quoted occurrence reuses one ticket. A report can name the exact role ID when multiple actors share a printed label.
 - Long renders commit takes as soon as they are ready and group progress writes to the job database. Resume recovers committed recordings by their exact take receipts.
 - Long-book checkpoints use smaller SQLite records and reuse take keys when reporting progress within a batch.

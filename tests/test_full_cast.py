@@ -72,6 +72,38 @@ def test_personal_title_report_requires_an_address_and_local_identity(gaze, cont
         assert {'1','2','3','4','5'}=={part['block'] for part in parts}
 
 
+@pytest.mark.parametrize(('reply','observer','entrance','denier','linked'), [
+    ('…No?','Owen','','Lina',True),
+    ('No.','Owen','','Lina',True),
+    ('No.','Wes','','Lina',False),
+    ('Yes.','Owen','','Lina',False),
+    ('No.','Owen','Wes stepped in. ','Lina',False),
+    ('No.','Owen','','Owen',False),
+])
+def test_followup_after_denial_requires_a_distinct_reply_and_named_reflection(
+        reply,observer,entrance,denier,linked):
+    lines = [
+        '“I saw the lock,” Owen said. “So did I,” Lina said. “Wait,” Wes said.',
+        f'“You must have taken it!” croaked Owen. He didn’t understand. {entrance}'
+        '“You’ve got the only key!”',
+        f'{denier} blinked, baffled. “{reply}”',
+        f'“Then how?!” Did this visitor have a spare? But {observer} would have seen it.',
+    ]
+    doc = Document('The key','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    prior = plan(doc,{'full_cast':True},rule_revision='faithful-203')
+    current = plan(doc,{'full_cast':True})
+    quote = next(row for row in current['full_cast']['quotation_fragments']
+                 if any(part['block']=='3' for part in row['parts']))
+    roles = {row['id']:row['label'] for row in current['full_cast']['roles']}
+    assert (roles.get(quote['speaker'])=='Owen') is linked
+    assert ' '.join(row['text'] for row in current['utterances'])==(
+        ' '.join(row['text'] for row in prior['utterances']))
+    if linked:
+        assert {row['block'] for row in quote['attribution_witness']['parts']}=={'1','2','3'}
+        assert [row['cast']['label'] for row in current['utterances'] if '3' in row['sources']]==[
+            'Owen','Narrator']
+
+
 @pytest.mark.parametrize('tag',['screamed the Gryphon.','the Gryphon screamed.'])
 def test_attached_outcry_keeps_the_explicit_actor_and_narrated_report(tag):
     from audiobook.pronunciation import words

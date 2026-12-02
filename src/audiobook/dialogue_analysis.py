@@ -1821,6 +1821,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             action_replies = owned_action_replies(text,context,locations,reports,roles,block_order)
             if identity_revision>=124:
                 action_replies = chain(action_replies,played_off_replies(text,context,locations,reports,roles,block_order))
+            if identity_revision>=131:
+                from .dialogue_exchange import denied_claim_replies
+
+                action_replies = chain(action_replies,denied_claim_replies(
+                    text,context,locations,reports,roles,block_order))
             for fragment,owner,observed,evidence in action_replies:
                 turn = fragment['id']
                 if turn in self_named or turn in local_families:

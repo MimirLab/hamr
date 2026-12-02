@@ -90,6 +90,18 @@ SHORT_SELF_QUESTION = re.compile(r'(?:(?:oh|well|wait),? )?(?:did|do|had|have|wa
 PLAYS_OFF_REPLY = re.compile(
     rf'[ \t]+(?P<report>(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
     r'(?P<verb>tried|attempted) to play it off(?: [a-z]+ly)?)(?=[.!?—–])')
+DENIAL = re.compile(r'[.… ]*no[.!?…]+',re.I)
+DENIAL_FOLLOWUP = re.compile(r'then (?:how|why)\?+!?',re.I)
+EXCHANGE_NAME = rf'{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}'
+CLAIM_TAG = re.compile(
+    rf'[ \t,]*(?:said|asked|croaked|rasped|cried|shouted) (?P<actor>{EXCHANGE_NAME})\.')
+CLAIM_REACTION = re.compile(
+    r"\s*(?:(?:He|She|They) (?:didn[’']t|couldn[’']t) (?:understand|believe it|see why)\.\s*)?")
+DENIAL_ACTION = re.compile(
+    rf'\s*(?P<actor>{EXCHANGE_NAME}) (?:blinked|frowned|stared|hesitated)(?:, [a-z]+)?\.\s*')
+DENIAL_REFLECTION = re.compile(
+    rf"\s*(?:Did|Could|Was|Had) [^!?.\r\n“”\"]{{1,115}}\?[ \t]+"
+    rf"But (?P<actor>{EXCHANGE_NAME}) (?:would|could)(?:[’']ve| have) [^!?.\r\n“”\"]{{1,90}}\.")
 
 
 def exchange_witnesses(text, locations, offsets, block_order, start, end):
@@ -233,6 +245,47 @@ def played_off_replies(text, quotes, locations, reports, roles, block_order):
             yield reply,owner,{'actor':report['actor'],'verb':report['verb'],'block':block.id,
                                 'mention_start':actor['start'],'mention_end':actor['end'],
                                 'reporting_parts':[tag]},evidence
+
+
+def denied_claim_replies(text, quotes, locations, reports, roles, block_order):
+    """Follow a named claimant's question after a separate actor denies the claim."""
+    offsets = [start for _,start,_ in locations]
+    for anchor,claim,denial,reply in zip(quotes,quotes[1:],quotes[2:],quotes[3:]):
+        fragment = reply['fragment']
+        if (fragment['speaker'] or fragment['id'] in reports
+                or not DENIAL_FOLLOWUP.fullmatch(spoken(text,reply))
+                or not DENIAL.fullmatch(spoken(text,denial))
+                or not SECOND_PERSON.search(spoken(text,claim))
+                or not all(short_source_quote(row) for row in (anchor,claim,denial,reply))):
+            continue
+        position = bisect_right(offsets,reply['start'])-1
+        if position<2:
+            continue
+        (earlier,_,earlier_end),(response,response_start,response_end),(current,start,end) = locations[position-2:position+1]
+        blocks = [row['fragment']['parts'][0]['block'] for row in (anchor,claim,denial,reply)]
+        if (blocks!=[earlier.id,earlier.id,response.id,current.id]
+                or text[claim['end']:earlier_end].strip() or text[denial['end']:response_end].strip()
+                or text[start:reply['start']].strip()):
+            continue
+        tag = CLAIM_TAG.match(text,anchor['end'],claim['start'])
+        action = DENIAL_ACTION.fullmatch(text,response_start,denial['start'])
+        reflection = DENIAL_REFLECTION.match(text,reply['end'],end)
+        if (not tag or not CLAIM_REACTION.fullmatch(text,tag.end(),claim['start'])
+                or not action or not reflection
+                or normalize_name(tag['actor'])!=normalize_name(reflection['actor'])):
+            continue
+        names = named_roles(roles,fragment['scene'])
+        claimants = addressed_owners(tag['actor'],names)
+        respondents = addressed_owners(action['actor'],names)
+        if len(claimants)!=1 or len(respondents)!=1 or claimants==respondents:
+            continue
+        owner, = claimants
+        respondent, = respondents
+        if any(row['fragment']['speaker'] not in (None,expected)
+               for row,expected in ((anchor,owner),(claim,owner),(denial,respondent))):
+            continue
+        if evidence:=exchange_witnesses(text,locations,offsets,block_order,anchor['start'],reflection.end()):
+            yield fragment,owner,None,evidence
 
 
 def reciprocal_reply(text, question, reply, reports, roles, locations, offsets):

@@ -51,6 +51,8 @@ An explicitly tagged speaker can keep the next quote when the same paragraph giv
 
 In a nearby exchange between already tagged speakers, narration that immediately names who tries to play off a short self-question can identify the reply's speaker. The reaction stays with the narrator.
 
+After one actor denies a claim, the original claimant can keep a short follow-up question when the nearby prose names them again and continues their reasoning. The narration stays with the narrator.
+
 An explicit unmasking can connect an earlier description to the character's name. If the narrator says that the hooded courier removed her hood and immediately names her, the two labels can use one actor. Before the reveal, listener-facing passage labels still follow the earlier description.
 
 When the preceding narration clearly describes that same person, Hamr can carry the description into the character dossier. An age estimate stays an estimate, and an age at death stays tied to that point in the story. The dossier gives you the source wording and the name reveal that supports the link.
