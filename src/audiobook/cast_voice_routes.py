@@ -13,17 +13,17 @@ class PronunciationRoute:
 # cues and are not conditioning assets. See the Literary Voice Atlas in docs/CAST.md.
 PRONUNCIATION = {
     'pacific-northwest': PronunciationRoute(('pacific northwest', 'washington state', 'seattle'),
-        'Speak Pacific Northwest American English. Pronounce the r clearly in words such as door and chair.'),
+        'Pronounce the r clearly in words such as door and chair.'),
     'boston': PronunciationRoute(('boston', 'eastern new england'),
-        'Speak Boston-area New England English. Use a broad vowel in guard and lightly release the r in door and chair.'),
+        'Use a broad vowel in guard and lightly release the r in door and chair.'),
     'dublin': PronunciationRoute(('dublin',),
-        'Speak Dublin Irish English with gently pronounced r sounds and dental t and d for selected th sounds.'),
+        'Use gently pronounced r sounds and dental t and d for selected th sounds.'),
     'galway': PronunciationRoute(('galway', 'western irish english'),
-        'Speak western Irish English with clearly sounded r and a connected, lilting rhythm.'),
+        'Use clearly sounded r and a connected, lilting rhythm.'),
     'edinburgh': PronunciationRoute(('edinburgh',),
-        'Speak Edinburgh Scottish English. Give selected r sounds a light tap and keep lexical stresses clear.'),
+        'Give selected r sounds a light tap and keep lexical stresses clear.'),
     'hyderabad': PronunciationRoute(('hyderabad',),
-        'Speak native Hyderabad English with clearly separated syllables and deliberate consonants.'),
+        'Use clearly separated syllables and deliberate consonants.'),
 }
 
 
@@ -34,8 +34,15 @@ def pronunciation_route(text):
 
 
 BODY_DIRECTIONS = {
-    'giant-demon': 'Give the vowels a cavernous, unsettling ring and a solid voiced core. Keep consonants clear.',
-    'orc': 'Carry a large, dense vocal weight in the vowels. Let the edges sound rough and keep each word clear.',
+    'giant-demon': {'resonance':'Give the vowels a cavernous resonance and keep consonants clear.',
+                   'texture':'Give the tone an unsettling ring over a solid voiced core.'},
+    'minotaur': {'resonance':'Let the voice fill each vowel with solid weight.',
+                 'articulation':'Give the vowels broad, deliberate shapes and leave the word endings clear.'},
+    'lich': {'resonance':'Let the vowels ring in a hollow space around a clear voice.',
+             'texture':'Keep a dry, spare edge through the whole phrase.',
+             'articulation':'Place the consonants with quiet, exact precision.'},
+    'orc': {'resonance':'Carry a large, dense vocal weight in the vowels.',
+            'texture':'Let the edges sound rough and keep each word clear.'},
 }
 
 CHILD_DIRECTION = 'Use the lighter vocal weight of a child. Let vowels stay clear and pitch move freely with thought.'
@@ -44,3 +51,6 @@ WARRIOR_DIRECTION = ('Keep the voice down in a deep speaking register even under
                      'Give stressed vowels a dark solid core with controlled grain. '
                      'Use compact phrases, distinct consonants and firm downward endings.')
 DEEP_WARRIOR = re.compile(r'\b(?:deep(?:-voiced)? warrior|warrior with a deep (?:speaking )?voice)\b',re.I)
+STOIC_WARRIOR = re.compile(r'\bstoic (?:warrior|barbarian)\b',re.I)
+STOIC_PRESENCE = ('Keep a solid, centered tone and quiet authority. Put weight on the few words that matter '
+                  'and leave room for warmth and uncertainty.')

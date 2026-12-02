@@ -143,6 +143,8 @@ The candidate routes follow the *Expanded Literary Voice Casting Packet* (Novemb
 
 For a requested deep warrior, Hamr can compare a second reference seed even when the first take falls below the normal outlier threshold. Automatic replacement requires two comparable passages with a lower measured register and verified words. The decision and passage measurements are shown in the dossier.
 
+Use the edition brief `Cast a stoic warrior.` to ask for centered tone, spare emphasis, and quiet authority while leaving pitch open. A separate sentence can set the pronunciation. The minotaur, giant demon, and lich routes compile different body instructions from source-owned descriptions. An explicit source voice trait overrides the default for that trait. These reference directions are candidates for listening and qualification.
+
 Full Cast can carry a stated childhood age into the voice direction, including a named group that the narration describes together. The dossier gives the source passages for the age. A specific voice direction in the cast brief takes priority.
 
 Hamr can carry a temporary delivery change through the supported turn or scene. A source-supported recovery returns the affected parts of the delivery to the actor’s ordinary voice. Use the cast report to see which scenes were scored and the passage plan to see the effective direction. An explicit passage instruction takes priority.

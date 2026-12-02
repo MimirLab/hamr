@@ -205,7 +205,7 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
     flagged = shortlist(job,records,eligible,recipes,sparse=sparse)
     if not flagged:
         return
-    taken, probes = {}, {}
+    taken, probes, attempts = {}, {}, {}
     used = occupied_references(job,eligible)
     for effective,roles in backend_groups(flagged):
         with ExitStack() as stack:
@@ -222,12 +222,24 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
                 seed = SEEDS[1]+eligible[role].get('reference_seed_offset',0)
                 take,path = candidate(cache[role],seed,lambda: synthesize(active(),role,seed),
                                       reference_fields(eligible[role],seed))
-                if path is None or take['wav_sha256'] in used:
+                attempt = attempts[role] = {'seed':seed}
+                if path is None:
+                    attempt.update(status='signal_rejected',error=take.get('error'))
+                    continue
+                attempt['reference_sha256'] = take['wav_sha256']
+                if take['wav_sha256'] in used:
+                    attempt['status'] = 'reference_already_in_use'
                     continue
                 hz = pitch(read_take(path,take))
+                attempt['pitch_hz'] = hz
                 lower,upper = flagged[role]['candidate_range_hz']
-                if hz is None or not lower<=hz<=upper:
+                if hz is None:
+                    attempt['status'] = 'register_unmeasurable'
                     continue
+                if not lower<=hz<=upper:
+                    attempt['status'] = 'register_outside_candidate_range'
+                    continue
+                attempt['status'] = 'speech_check_pending'
                 taken[role] = take,path,hz
                 prior = records[role]['voice']
                 next_voice = {**prior,'reference':str(path),'reference_sha256':take['wav_sha256'],
@@ -255,6 +267,7 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
         row = records[role]
         original_sha = row['voice']['reference_sha256']
         alternate = taken.get(role)
+        attempt = attempts[role]
         spoken = []
         ratio = MIN_DIALOGUE_DROP.get(entry['basis'],1)
         for unit in entry['units']:
@@ -272,8 +285,9 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
         if entry['basis']=='comparable_cast':
             summary['peer_range_hz'] = entry['candidate_range_hz']
         summary.update(status='retry_selected' if replace else 'original_retained',
-                       original_reference_sha256=original_sha,actual_lines=spoken)
+                       original_reference_sha256=original_sha,actual_lines=spoken,retry_attempt=attempt)
         if alternate:
+            attempt['status'] = 'selected' if replace else 'speech_or_register_check_failed'
             summary.update(retry_reference_sha256=alternate[0]['wav_sha256'],retry_hz=alternate[2],
                            retry_observations=observe.get(role,[]))
         if replace:

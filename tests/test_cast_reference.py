@@ -325,8 +325,11 @@ def test_resume_rebuilds_a_cached_actor_take_with_the_wrong_request(tmp_path,mon
     assert recovered['cast_voices'][roles['Mira']]['origin']=='book_actor'
 
 
-@pytest.mark.parametrize('recognition',['exact','joined_name','omission','other_name'])
-@pytest.mark.parametrize(('peer_count','deep_warrior'),[(0,False),(8,False),(0,True)])
+@pytest.mark.parametrize(('peer_count','deep_warrior','recognition'),[
+    (peers,deep,recognition)
+    for peers,deep in ((0,False),(8,False),(0,True))
+    for recognition in ('exact','joined_name','omission','other_name')
+] + [(0,True,'higher_register')])
 def test_outlying_actor_retry_requires_book_speech_and_resumes(
     tmp_path,monkeypatch,capsys,recognition,peer_count,deep_warrior,
 ):
@@ -337,6 +340,7 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(
     line = '“Oh, Rowan Blake, the lamp is still burning.”'
     second_line = '“Oh, Rowan Blake, it is still burning outside.”'
     complete = recognition in ('exact','joined_name')
+    higher_register = recognition=='higher_register'
     source = tmp_path/'scene.txt'
     paragraphs = [f'{name} said, {line}' for name in names]
     if deep_warrior:
@@ -377,7 +381,8 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(
                              'other_name':text.replace('Rowan Blake','Rowanblack')}.get(recognition,text)
             else:
                 initial_hz = 110 if deep_warrior else 193
-                hz = (initial_hz if seed==42 else 96) if instruction=='Alice' else 102+3*names.index(instruction)
+                retry_hz = 126 if higher_register else 96
+                hz = (initial_hz if seed==42 else retry_hz) if instruction=='Alice' else 102+3*names.index(instruction)
                 words = text
             frames = np.arange((4 if text==second_line else 3)*RATE if voice else 5*RATE)
             pcm = (np.sin(frames*hz*2*np.pi/RATE)*12000).astype('<i2').tobytes()
@@ -411,7 +416,7 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(
         assert job['plan']['rule_revision']==original_plan_rule
     with pytest.raises(RuntimeError,match='stopped after saving'):
         cast_reference.prepare(store,job,'python','one','two',Engine)
-    calls_expected = len(names)+(5 if deep_warrior else 3)
+    calls_expected = len(names)+(1 if higher_register else (5 if deep_warrior else 3))
     assert len(calls)==calls_expected
     monkeypatch.setattr(cast_register,'fault',lambda _:None)
     recovered = store.get(jid)
@@ -423,7 +428,11 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(
     assert alice['register_comparison']['status']==('retry_selected' if complete else 'original_retained')
     proofs = alice['register_comparison']['actual_lines']
     assert [proof['text'] for proof in proofs]==([line,second_line] if deep_warrior else [line])
-    assert all(proof['lower_register'] and proof['complete_retry_reading']==complete for proof in proofs)
+    assert all(proof['lower_register']!=higher_register and proof['complete_retry_reading']==complete for proof in proofs)
+    if higher_register:
+        attempt = alice['register_comparison']['retry_attempt']
+        assert attempt['status']=='register_outside_candidate_range'
+        assert attempt['pitch_hz']>alice['register_comparison']['baseline_hz']
     basis = 'requested_deep_warrior' if deep_warrior else ('comparable_cast' if peer_count else 'low_adult_reference')
     assert alice['register_comparison']['basis']==basis
     assert all('register_comparison' not in actors[role] for name,role in roles.items() if name!='Alice')
@@ -432,6 +441,7 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(
     assert cli.main(['--home',str(store.root),'cast','dossier',jid,'--role','Alice','--json'])==0
     report, = json.loads(capsys.readouterr().out)['roles']
     assert report['reference_register_check']['status']==alice['register_comparison']['status']
+    assert report['reference_register_check']['retry_attempt']==alice['register_comparison']['retry_attempt']
     assert report['reference_request']['seed']==str(alice['take']['seed'])
 
 
