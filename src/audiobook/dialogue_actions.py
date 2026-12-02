@@ -28,6 +28,12 @@ SELF_DIRECTED_LOOK = re.compile(
     r'[ \t]*(?P<subject>He|She|They)[ \t]+(?:glared|looked|stared|glanced)[ \t]+at[ \t]+'
     r'(?P<possessive>his|her|their)[ \t]+(?:(?:own|left|right)[ \t]+)?'
     r'(?:forearms?|arms?|hands?|fists?|legs?|feet|shoulders?)\.[ \t]*')
+DIRECTED_WATCH_ASIDE = re.compile(
+    r'[ \t]+(?P<watcher>He|She|They|he|she|they)[ \t]+'
+    r'(?:(?:was|were)[ \t]+(?:eyeing|watching|studying|looking at|glancing at)|(?:eyed|watched|studied|looked at|glanced at))'
+    r'[ \t]+(?P<watched>his|her|their)[ \t]+'
+    r'(?:(?:left|right|raised|outstretched)[ \t]+)?(?:hands?|wrists?|fists?|feet|grip|stance)'
+    r'(?:[ \t]+[a-z]+ly)?\.[ \t]+')
 DEMONSTRATION_ASIDE = re.compile(
     r'[ \t]+(?P<subject>[Hh]e|[Ss]he|[Tt]hey)[ \t]+'
     r'(?:(?:flexed|raised|lifted)[ \t]+(?P<possessive>his|her|their)[ \t]+'

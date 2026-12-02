@@ -2930,3 +2930,47 @@ def test_explanation_uses_confirmed_partners_before_resolving_model_conflicts(ca
         assert actor_rows(result,'He had been hoping for a shortcut. “…”')==['Narrator']
     else:
         assert all(q['speaker']==trusted.get(int(q['parts'][0]['block'])) for q in quotes)
+
+
+@pytest.mark.parametrize('case',['consistent','wrong_possessive','different_speaker'])
+def test_conditions_remain_with_the_inviter_after_a_mixed_quote_repair(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    wait,rule,warning = '"Hold on!”','"Use only one hand."','"If I stumble, you have to catch it."'
+    glance = 'He watched his grip carefully.' if case=='wrong_possessive' else 'He watched her grip carefully.'
+    strings = ('“Let me show you how to carry it,” he said.','She blinked. “Really?”',
+               f'{wait} he added nervously. {rule} {glance} {warning}','“I’ll be careful,” she said.')
+    doc = Document('Workshop','text','carrying-the-case',[
+        Block(str(i),line,{}) for i,line in enumerate(strings)
+    ])
+    config = {'roles':{name.lower():{'label':name} for name in ('Finn','Mira','Nora')}}
+    raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    context = [{'block':str(i),'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+               for i,line in enumerate(strings)]
+    decisions = {}
+    for target in cast_analysis.targets(raw):
+        part, = target['parts']
+        if part['block'] in ('0','1','3'):
+            owner = 'finn' if part['block']=='0' else 'mira'
+        elif case=='different_speaker' and part['start']==0:
+            owner = 'nora'
+        else:
+            continue
+        decisions[target['id']] = {'speaker':owner,'parts':target['proof'],'request_sha256':'conditions'}
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':decisions,'oversized':[],'runs':[
+                   {'request_sha256':'conditions','targets':list(decisions),'source':context}]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    quotes = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='2']
+    assert [strings[2][p['start']:p['end']] for q in quotes for p in q['parts']]==[wait,rule,warning]
+    if case=='consistent':
+        assert [q['speaker'] for q in quotes]==['finn']*3
+        assert all(q['attribution_witness']['parts']==context for q in quotes)
+        assert actor_rows(result,glance)==['Narrator']
+        assert actor_rows(result,'he added nervously.')==['Narrator']
+        assert not set(q['id'] for q in quotes)&set(result['full_cast']['analysis'].get('pending_attributions',()))
+    else:
+        assert [q['speaker'] for q in quotes]==['nora' if case=='different_speaker' else None,None,None]

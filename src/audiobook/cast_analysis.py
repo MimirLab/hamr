@@ -1077,17 +1077,22 @@ def apply(analysis, receipt=None):
         flagged = [row for row in flagged if row['fragment'] not in resolved]
         unavailable.difference_update(resolved)
     if analysis.discovery['identity_revision']>=173:
-        from .dialogue_explanations import witnessed_explanations
+        from .dialogue_explanations import witnessed_conditions, witnessed_explanations
 
+        recoveries = (witnessed_explanations,)
+        if analysis.discovery['identity_revision']>=174:
+            recoveries += (witnessed_conditions,)
         resolved = set()
-        for assignments,proof in witnessed_explanations(
-                list(fragments.values()),analysis.roles,analysis.document.blocks,analysis.block_order,
-                attributed_name,manual=analysis.manual):
-            witness = {'kind':'exchange','parts':proof}
-            if all(supports_recovery(q['id'],speaker,witness) for q,speaker in assignments):
-                for q,speaker in assignments:
-                    verified[q['id']] = speaker,witness
-                    resolved.add(q['id'])
+        for recover in recoveries:
+            for assignments,proof in recover(
+                    list(fragments.values()),analysis.roles,analysis.document.blocks,analysis.block_order,
+                    attributed_name,manual=analysis.manual):
+                witness = {'kind':'exchange','parts':proof}
+                if all(supports_recovery(q['id'],speaker,witness) for q,speaker in assignments):
+                    for q,speaker in assignments:
+                        verified[q['id']] = speaker,witness
+                        resolved.add(q['id'])
+            unavailable.difference_update(resolved)
         source_resolved.update(resolved)
         flagged = [row for row in flagged if row['fragment'] not in resolved]
     for identifier,(speaker,witness) in verified.items():

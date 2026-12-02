@@ -534,3 +534,19 @@ def test_mixed_quote_ends_before_a_complete_demonstration_aside():
     ]
     for other in (speech.replace('this…','this'),speech.replace('face.','face,'),speech[:-1]):
         assert quotations(other,**options,sibling_report=after)==quotations(other,**options,sibling_report=before)
+
+
+def test_mixed_pronoun_tag_recovers_three_quotes_around_a_directed_look():
+    first,second,third = '"Hold on!”','"Use only one hand."','"If I stumble, you have to catch it."'
+    text = f'{first} he added nervously. {second} He watched her grip carefully. {third}'
+    options = {'mixed_top_level':True,'postposed_mixed_reports':True}
+    before = mixed_sibling_report('said|added',interrupted_gestures=True,balanced_siblings=True)
+    after = mixed_sibling_report('said|added',interrupted_gestures=True,balanced_siblings=True,
+                                 adverbial_pronoun_asides=True)
+    scan = quotations(text,**options,sibling_report=after)
+    assert not scan.unresolved
+    assert [(text[q.start:q.end],q.depth,q.mixed_delimiters) for q in scan.quotations]==[
+        (first,0,True),(second,0,False),(third,0,False),
+    ]
+    for other in (text.replace('watched her grip carefully.','wondered what might happen.'),text[:-1]):
+        assert quotations(other,**options,sibling_report=before)==quotations(other,**options,sibling_report=after)

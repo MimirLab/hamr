@@ -5,7 +5,8 @@ from itertools import groupby, pairwise
 import re
 
 from .core import Block, digest
-from .dialogue_analysis import visible_source
+from .dialogue_actions import DIRECTED_WATCH_ASIDE
+from .dialogue_analysis import ADVERBIAL_PRONOUN_REPORT, visible_source
 from .dialogue_context import compatible, named_roles, protected_ownership, vocative
 from .dialogue_exchange import EMBARRASSED_BEAT, NEW_PARTICIPANT, SECOND_PERSON
 
@@ -32,6 +33,11 @@ CUTOFF_REACTION = re.compile(r'[ \t]+(?P<actor>He|She) (?:stopped|paused|broke o
 DEMONSTRATIVE_INVITATION = re.compile(r"(?:let me (?:show|demonstrate)|i(?:['’]ll| will) show)\b",re.I)
 REACTION_QUESTION = re.compile(r'(?:really|truly|seriously|are you sure)\?',re.I)
 REACTION_PREFIX = re.compile(r'(?P<actor>He|She) (?:frowned|blinked|hesitated|raised an eyebrow)\.[ \t]+')
+
+CALL_TO_WAIT = re.compile(r'(?:wait(?:, wait)?|hold on|hang on|one moment)[.!?]',re.I)
+RESTRICTION = re.compile(r"\b(?:no|not|without|only|just|don['’]t|keep|unless)\b",re.I)
+CONDITIONAL_WARNING = re.compile(r'(?:if|otherwise|in case)\b',re.I)
+COMMITMENT = re.compile(r"(?:…|\.\.\.)?[ \t]*I(?:['’]ll| will)\b",re.I)
 
 
 @dataclass(frozen=True)
@@ -117,23 +123,80 @@ def _kind(row, previous_kind, previous, prior_question, actor, partner):
     return None
 
 
+def _source_paragraph(group, scene, blocks, order, manual):
+    if any(len(q['parts'])!=1 or q['scene']!=scene or q['continued']
+           or any(q.get(k) for k in ('narrative_use','spoken_form','shared_dialogue','first_person_report'))
+           for q in group):
+        return None
+    block = blocks[order[group[0]['parts'][0]['block']]]
+    text = visible_source(block)
+    part = {'block':block.id,'start':0,'end':len(text)}
+    if block.issue or block.role!='body' or protected_ownership(block,part) or manual and manual.get(block.id):
+        return None
+    return Paragraph(block,text,group)
+
+
+def _paragraph_proof(paragraphs):
+    return [{'block':row.block.id,'start':0,'end':len(row.text),
+             'visible_sha256':digest(row.text.encode())} for row in paragraphs]
+
+
+def witnessed_conditions(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Keep an invitation's conditions with the inviter through a glance at the listener."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for invitation,question,conditions,reply in zip(groups,groups[1:],groups[2:],groups[3:]):
+        if len(invitation) not in (1,2) or tuple(map(len,(question,conditions,reply)))!=(1,3,1):
+            continue
+        inviter,listener = speaker(invitation[-1]),speaker(question[0])
+        if not inviter or not listener or inviter==listener:
+            continue
+        scene = invitation[-1]['scene']
+        indexes = [order[group[0]['parts'][0]['block']] for group in (invitation,question,conditions,reply)]
+        if indexes!=list(range(indexes[0],indexes[0]+4)):
+            continue
+        paragraphs = [_source_paragraph(group,scene,blocks,order,manual)
+                      for group in (invitation,question,conditions,reply)]
+        if any(row is None for row in paragraphs):
+            continue
+        offer,query,restrictions,answer = paragraphs
+        if (not (offer_tag:=offer.tag()) or not DEMONSTRATIVE_INVITATION.match(offer.words())
+                or offer.before.strip() or len(invitation)==2 and offer.after.strip()
+                or not (reaction:=REACTION_PREFIX.fullmatch(query.before))
+                or query.after.strip() or not REACTION_QUESTION.fullmatch(query.words().lstrip(' .…'))
+                or not (answer_tag:=answer.tag()) or not COMMITMENT.match(answer.words())
+                or answer.before.strip() or restrictions.before.strip() or restrictions.after.strip()):
+            continue
+        actor,partner = offer_tag['actor'].casefold(),reaction['actor'].casefold()
+        if (actor==partner or answer_tag['actor'].casefold()!=partner
+                or not (compatible(roles[inviter],actor) and compatible(roles[listener],partner))):
+            continue
+        first,middle,last = restrictions.parts
+        tag = ADVERBIAL_PRONOUN_REPORT.fullmatch(restrictions.text,first['end'],middle['start'])
+        glance = DIRECTED_WATCH_ASIDE.fullmatch(restrictions.text,middle['end'],last['start'])
+        if (not tag or tag['report_actor'].casefold()!=actor or not glance or glance['watcher'].casefold()!=actor
+                or glance['watched']!=('his' if partner=='he' else 'her')
+                or not CALL_TO_WAIT.fullmatch(restrictions.words(0)) or not RESTRICTION.search(restrictions.words(1))
+                or not CONDITIONAL_WARNING.match(restrictions.words()) or not SECOND_PERSON.search(restrictions.words())
+                or not FIRST_PERSON.search(restrictions.words())):
+            continue
+        names = named_roles(roles,scene)
+        if (any(speaker(q) not in (None,inviter) or inviter in q.get('excluded_speakers',())
+                for q in (*invitation,*conditions))
+                or speaker(reply[0]) not in (None,listener)
+                or any(vocative(restrictions.words(i),names) not in (None,listener) for i in range(3))):
+            continue
+        yield [(q,inviter) for q in conditions if speaker(q) is None],_paragraph_proof(paragraphs)
+
+
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):
     """Use complementary speech tags and confirmed questions to constrain a local exchange."""
     rows = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
 
     def load(group, scene):
-        if any(len(q['parts'])!=1 or q['scene']!=scene or q['continued']
-               or any(q.get(k) for k in ('narrative_use','spoken_form','shared_dialogue','first_person_report'))
-               for q in group):
-            return None
-        block = blocks[order[group[0]['parts'][0]['block']]]
-        text = visible_source(block)
-        part = {'block':block.id,'start':0,'end':len(text)}
-        if block.issue or block.role!='body' or protected_ownership(block,part) or manual and manual.get(block.id):
-            return None
-        row = Paragraph(block,text,group)
-        if any(q['mixed_delimiters'] for q in group) and not (len(group)==2 and row.tag() and not row.after.strip()):
-            return None
+        row = _source_paragraph(group,scene,blocks,order,manual)
+        if row and any(q['mixed_delimiters'] for q in group):
+            if len(group)!=2 or not row.tag() or row.after.strip():
+                return None
         return row
 
     for i,(question,opening) in enumerate(pairwise(rows)):
@@ -183,8 +246,6 @@ def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=N
             if kind=='question':
                 prior_question = previous
                 if asker in chosen and tags=={actor,partner} and len(assignments)>confirmed:
-                    proof = [{'block':item.block.id,'start':0,'end':len(item.text),
-                              'visible_sha256':digest(item.text.encode())} for item in blocks_seen]
-                    yield assignments[confirmed:],proof
+                    yield assignments[confirmed:],_paragraph_proof(blocks_seen)
                     confirmed = len(assignments)
             previous_kind = kind

@@ -42,6 +42,9 @@ MIXED_QUOTE_REPORT = re.compile(
     rf"(?:man|woman|girl|boy|child))|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})"
     r"(?:[ \t]+(?:finally|[a-z]+ly)){0,2}[ \t]+"
     r"(?:got out|managed|said|asked|answered|replied|whispered)(?=[ \t]*[,.!?])")
+ADVERBIAL_PRONOUN_REPORT = re.compile(
+    r'[ \t]+(?P<report_actor>he|she|they)[ \t]+(?:said|asked|answered|replied|added|whispered)'
+    r'[ \t]+[a-z]+ly\.[ \t]+')
 POSTPOSED_MIXED_REPORT = re.compile(
     rf"[ \t]+(?:(?:said|asked|answered|replied|shouted|cried|muttered|whispered)"
     rf"[ \t]+{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}|(?:he|she|they)[ \t]+muttered)"
@@ -235,17 +238,19 @@ def split_speech_report(cues, *, addressed=False, announcements=False, gesture=F
     return re.compile(rf"[ \t]+(?:{report})[ \t]*(?P<stop>[,.;])[ \t]+(?:{quoted})")
 
 
-def mixed_sibling_report(cues, *, interrupted_gestures=False, balanced_siblings=False, demonstration_asides=False):
+def mixed_sibling_report(cues, *, interrupted_gestures=False, balanced_siblings=False, demonstration_asides=False,
+                         adverbial_pronoun_asides=False):
     """Locate a complete adjacent quotation after a speech tag or interrupted gesture."""
     actor = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
     report = (
         rf'[ \t]+(?:{actor}[ \t]+(?:{cues})|(?:{cues})[ \t]+{actor})'
         r'(?:[ \t]+[a-z]+ly)?[ \t]*[,.][ \t]+')
     mixed = r'(?:"[^"“”\r\n]+[.!?…]”|“[^"“”\r\n]+[.!?…]")'
-    balanced = r'(?:"[^"“”\r\n]+[.!?…]"|“[^"“”\r\n]+[.!?…]”)[ \t]*(?=\n\n|\Z)'
+    complete = r'(?:"[^"“”\r\n]+[.!?…]"|“[^"“”\r\n]+[.!?…]”)'
+    balanced = complete+r'[ \t]*(?=\n\n|\Z)'
     if balanced_siblings:
         mixed = rf'(?:{mixed}|{balanced})'
-    if not (interrupted_gestures or demonstration_asides):
+    if not (interrupted_gestures or demonstration_asides or adverbial_pronoun_asides):
         return re.compile(rf'{report}(?P<quote>{mixed})')
     siblings = [rf'{report}(?={mixed})']
     if interrupted_gestures:
@@ -258,6 +263,10 @@ def mixed_sibling_report(cues, *, interrupted_gestures=False, balanced_siblings=
         from .dialogue_actions import DEMONSTRATION_ASIDE
 
         siblings.append(rf'(?P<demonstration>{DEMONSTRATION_ASIDE.pattern})(?={balanced})')
+    if adverbial_pronoun_asides:
+        from .dialogue_actions import DIRECTED_WATCH_ASIDE
+
+        siblings.append(rf'{ADVERBIAL_PRONOUN_REPORT.pattern}(?={complete}{DIRECTED_WATCH_ASIDE.pattern}{balanced})')
     return re.compile(rf'(?:{"|".join(siblings)})(?P<quote>["“][^"“”\r\n]+[.!?…]["”])')
 
 
@@ -1588,7 +1597,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                       if identity_revision>=133 else None)
     sibling_report = (mixed_sibling_report(cue_pattern,interrupted_gestures=identity_revision>=151,
                                           balanced_siblings=identity_revision>=167,
-                                          demonstration_asides=identity_revision>=171)
+                                          demonstration_asides=identity_revision>=171,
+                                          adverbial_pronoun_asides=identity_revision>=174)
                       if identity_revision>=150 else None)
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
@@ -2945,15 +2955,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     if identity_revision>=173:
-        from .dialogue_explanations import witnessed_explanations
+        from .dialogue_explanations import witnessed_conditions, witnessed_explanations
 
-        for assignments,proof in witnessed_explanations(
-                list(turns.values()),roles,document.blocks,block_order,attributed_name):
-            if all(q['id'] not in reports for q,_ in assignments):
-                for fragment,speaker in assignments:
-                    attribute(fragment,speaker,'verified_cast_report')
-                    fragment.pop('candidates',None)
-                    fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+        recoveries = (witnessed_explanations,)
+        if identity_revision>=174:
+            recoveries += (witnessed_conditions,)
+        for recover in recoveries:
+            for assignments,proof in recover(list(turns.values()),roles,document.blocks,block_order,attributed_name):
+                if all(q['id'] not in reports for q,_ in assignments):
+                    for fragment,speaker in assignments:
+                        attribute(fragment,speaker,'verified_cast_report')
+                        fragment.pop('candidates',None)
+                        fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe
