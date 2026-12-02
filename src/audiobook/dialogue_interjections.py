@@ -35,6 +35,12 @@ GESTURE_BEAT = re.compile(
     r'[ \t]+(?P<subject>(?i:he|she|they))[ \t]+'
     r'(?:gestured(?:[ \t]+(?:around|round))?|looked[ \t]+(?:around|round)|'
     r'waved[ \t]+(?:a|one|his|her|their)[ \t]+hand|paused|hesitated)\.[ \t]*')
+NAMED_REACTION = re.compile(
+    rf'[ \t]+(?P<actor>{NAME})[ \t]+'
+    r'(?P<verb>fidgeted|shifted|sighed|hesitated|paused|swallowed)(?:[ \t]+[a-z]+ly)?\.[ \t]*')
+REACTION_CUTOFF = re.compile(r'(?:—|–|--|…|\.\.\.)[ \t]*$')
+REACTION_SPEECH = re.compile(r'(?i:(?:I|we)\b)[^\r\n]+[.!?][ \t]*$')
+PARAGRAPH_END = re.compile(r'[ \t]*(?=\n\n|\Z)')
 APPOSITIVE = r',[ \t]+(?:the|a|an)(?:[ \t]+[a-z]+(?:-[a-z]+)*){1,6},'
 SUBORDINATOR = r'(?i:after|although|as|because|before|if|once|since|though|unless|until|when|whenever|where|while|whilst)'
 EXCLUDED_WORDS = {'no','not','yes','well','perhaps','maybe','really','was','were','is','are','be','can','could','will','would'}
@@ -154,11 +160,27 @@ def appositive_speech(text, outer, reports, witness, cues):
                           'reporting_end':len(beat[0].rstrip())+beat.start(),'introduction_witness':proof}
 
 
-def observe(text, quotes, direct, witness, *, appositive_cues=None):
+def named_reaction_speech(text, outer, reports, witness):
+    """Attach first-person speech to a named reaction inside an interrupted paragraph."""
+    for before,quote in zip(outer,outer[1:]):
+        if (quote in reports or not plain_quote(before) or quote.continued_at
+                or text[before.start]!=text[quote.start]
+                or not REACTION_CUTOFF.search(text,before.start+1,before.end-1)
+                or not REACTION_SPEECH.fullmatch(text,quote.start+1,quote.end-1)
+                or not PARAGRAPH_END.match(text,quote.end)):
+            continue
+        if (beat:=NAMED_REACTION.fullmatch(text,before.end,quote.start)) and person_name(beat['actor']):
+            if proof:=witness(before.start,quote.end):
+                reports[quote] = {**report_from_match(quote,beat),'introduction_witness':proof}
+
+
+def observe(text, quotes, direct, witness, *, appositive_cues=None, named_reactions=False):
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
     if appositive_cues is not None:
         appositive_speech(text,outer,reports,witness,appositive_cues)
+    if named_reactions:
+        named_reaction_speech(text,outer,reports,witness)
     for index,(left,reply) in enumerate(zip(outer,outer[1:])):
         if (not plain_quote(left) or not CUTOFF.search(text,left.start+1,left.end-1)
                 or not (opening:=PARENTHETICAL_OPEN.match(text,left.end,reply.start))):

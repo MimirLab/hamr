@@ -5482,3 +5482,71 @@ def test_directed_gesture_keeps_a_nested_straight_quote_inside_the_outer_speech(
     assert [(row['text'],row['cast']['label']) for row in result['utterances']]==[
         (quote,'Dante'),('said Dante.','Narrator'),
     ]
+
+
+@pytest.mark.parametrize('ending,action,closing',[
+    ('…','fidgeted','”'),
+    ('—','hesitated briefly','"'),
+])
+def test_reaction_after_a_cutoff_anchors_only_the_following_dialogue(ending,action,closing):
+    first = f'"Wait{ending}"'
+    second = f'"I think the ferry has already left.{closing}'
+    doc = Document('Ferry','text','named-reaction-after-cutoff',[
+        Block('0','"Will we make it?" asked Dane.',{}),
+        Block('1',f'{first} Mira {action}. {second}',{}),
+        Block('2','The light changed.',{}),
+    ])
+    result = plan(doc,{'full_cast':{}})
+    roles = {row['id']:row['label'] for row in result['full_cast']['roles']}
+    preceding,head,reply = result['full_cast']['quotation_fragments']
+    assert roles[preceding['speaker']]=='Dane' and roles[reply['speaker']]=='Mira'
+    assert head.get('mention') is None
+    proof, = reply['attribution_witness']['parts']
+    assert doc.blocks[1].source[proof['start']:proof['end']]==doc.blocks[1].source
+    reads = [(row['text'],row['cast']['label']) for row in result['utterances']]
+    assert any(f'Mira {action}.' in text and owner=='Narrator' for text,owner in reads)
+    assert (second,'Mira') in reads
+
+
+@pytest.mark.parametrize('paragraphs',[
+    ('"Wait…" Mira paused.', '"I left it outside."'),
+    ('"Wait…" Mira paused. "I left it outside," said Dane.',),
+    ('"Wait…" Mira paused. "I Left It Outside!" was the title of the play.',),
+])
+def test_reaction_does_not_claim_a_new_paragraph_explicit_tag_or_quoted_title(paragraphs):
+    doc = Document('Ferry','text','named-reaction-ownership-limits',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)
+    ])
+    result = plan(doc,{'full_cast':{}})
+    assert all(row['label']!='Mira' for row in result['full_cast']['roles'])
+
+
+@pytest.mark.parametrize('display,question,follow,expected',[
+    ('Do you want to unlock this door?', 'Have you unlocked it?', 'Dane, you should do it.', 'Mira'),
+    ('Would you prefer to archive the log?', 'Have you archived it?', 'Dane, you should do it.', 'Mira'),
+    ('Do you want to unlock this door?', 'Have you copied it?', 'Dane, you should do it.', None),
+    ('Do you want to unlock this door?', 'Have you unlocked it?', 'Mira, you should do it.', None),
+    ('“Do you want to unlock this door?”', 'Have you unlocked it?', 'Dane, you should do it.', None),
+])
+def test_displayed_request_echo_uses_the_named_actor_and_verified_answer(display,question,follow,expected):
+    paragraphs = (
+        '“I can see the screen,” said Mira.',
+        'Dane said, “Open the cabinet.”',
+        'Mira did. A small screen lit up.',
+        display,
+        f'“{question}”',
+        '“We were waiting for you,” said Dane.',
+        f'“{follow}”',
+    )
+    doc = Document('Cabinet','text','reply-to-displayed-request',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    fragment, = [row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='4']
+    if expected:
+        roles = {row['id']:row['label'] for row in cast['roles']}
+        assert roles[fragment['speaker']]==expected
+        assert fragment['basis']=='verified_cast_report'
+        assert {part['block'] for part in fragment['attribution_witness']['parts']}=={'1','2','3','4','5','6'}
+    else:
+        assert fragment.get('basis')!='verified_cast_report'

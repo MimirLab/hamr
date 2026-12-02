@@ -1574,7 +1574,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 return exchange_witnesses(text,locations,offsets,source_positions,first,last)
 
             direct = observe_interjections(text,scan.quotations,direct,exchange_source,
-                                           appositive_cues=cue_pattern if identity_revision>=132 else None)
+                                           appositive_cues=cue_pattern if identity_revision>=132 else None,
+                                           named_reactions=identity_revision>=134)
         block_offsets = [start for _,start,_ in locations] if identity_revision>=19 else ()
         quote_ends = [quote.end for quote in scan.quotations if quote.depth==0] if block_offsets else ()
         open_quote = min((row['start'] for row in scan.unresolved),default=len(text))
@@ -2492,7 +2493,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             for fragment,owner,report,proof in answers_with_witnesses(
                     text,context,locations,reports,roles,block_order,repeated_questions=identity_revision>=118,
                     reported_reactions=identity_revision>=119,reciprocal_addresses=identity_revision>=121,
-                    reported_exchanges=identity_revision>=122,returning_exchanges=identity_revision>=123):
+                    reported_exchanges=identity_revision>=122,returning_exchanges=identity_revision>=123,
+                    displayed_questions=identity_revision>=134):
                 attribute(fragment,owner,'verified_cast_report',report)
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}

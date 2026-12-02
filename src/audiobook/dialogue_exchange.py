@@ -6,7 +6,7 @@ import re
 
 from .core import digest
 from .dialogue_callbacks import attested_continuation, own_report, spoken
-from .dialogue_context import (NEUTER_ACTOR, addressed_owners, addressed_role, compatible, named_roles,
+from .dialogue_context import (COMMAND, NEUTER_ACTOR, addressed_owners, addressed_role, compatible, named_roles,
                                protected_ownership)
 from .dialogue_identity import PERSON_TOKEN, name_answer, normalize_name, person_name
 from .dialogue_visits import ENTRY, OBJECT, narrative, weak_owner
@@ -16,6 +16,12 @@ from .pdf_layout import adjacent_native_lines
 OBJECTION = re.compile(r"\s*(?:but\s+)?(?:I thought|you (?:just )?said)\b", re.I)
 SECOND_PERSON = re.compile(r"\byou(?:r|rself|rs)?\b", re.I)
 ECHO = re.compile(r"\s*([^\W\d_]{4,})\?\s*")
+DISPLAYED_REQUEST = re.compile(
+    rf'[ \t]*\n\n[ \t]*(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) did(?: so)?\.'
+    r'[ \t]+(?:A|An|The) (?:[a-z-]+ ){1,5}(?:appeared|popped up|lit up|flashed|opened)\.[ \t]*\n\n'
+    r'[ \t]*(?:Would you (?:like|prefer) to|Do you (?:want|wish) to) (?P<action>[a-z]{3,})'
+    r'[^?!:"“”\r\n]{0,130}\?[ \t]*\n\n')
+SENTENCE_BREAK = re.compile(r'[.!?][ \t]+')
 TURN_BREAK = re.compile(r"\s*(?:--|[—–])?\s*")
 REFLECTION = re.compile(r"\s*(?:had\s+)?(?:meant|wanted|intended)\s+to\s+(?:say|ask)\b",re.I)
 ACKNOWLEDGED_NAME = re.compile(
@@ -104,7 +110,7 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
 
 def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False,
                            reported_reactions=False, reciprocal_addresses=False, reported_exchanges=False,
-                           returning_exchanges=False):
+                           returning_exchanges=False, displayed_questions=False):
     """Resolve a source-owned response using a named action or a confirmed name answer."""
     offsets = [start for _,start,_ in locations]
     own = [reports.get(quote['fragment']['id']) for quote in quotes]
@@ -177,6 +183,49 @@ def answers_with_witnesses(text, quotes, locations, reports, roles, block_order,
         yield from recalled_responses(text,quotes,locations,reports,roles,block_order,offsets)
     if returning_exchanges:
         yield from returning_caller_exchanges(text,quotes,locations,reports,roles,block_order,offsets)
+    if displayed_questions:
+        yield from questions_after_displayed_requests(text,quotes,locations,reports,roles,block_order,offsets)
+
+
+def questions_after_displayed_requests(text, quotes, locations, reports, roles, block_order, offsets):
+    """Identify the person who acts on an instruction and asks about its displayed result."""
+    for directive,question,answer,follow in zip(quotes,quotes[1:],quotes[2:],quotes[3:]):
+        request,target,response,objection = (row['fragment'] for row in (directive,question,answer,follow))
+        responder = response['speaker']
+        if (not responder or request['speaker']!=responder or not own_report(directive,reports)
+                or target['speaker'] is not None or target['id'] in reports or not question['bare']
+                or any(len(row['parts'])!=1 or row.get('continued') or row.get('narrative_use')
+                       or 'spoken_form' in row for row in (request,target,response,objection))
+                or not COMMAND.match(spoken(text,directive))):
+            continue
+        if not (report:=own_report(answer,reports)) or not answer['end']<=report['reporting_start']:
+            continue
+        if (text[question['end']:answer['start']]!='\n\n'
+                or text[answer['end']:report['reporting_start']].strip(' ,\t')
+                or text[report['reporting_end']:follow['start']]!='\n\n'
+                or not SECOND_PERSON.search(spoken(text,answer))):
+            continue
+        if not (display:=DISPLAYED_REQUEST.fullmatch(text,directive['end'],question['start'])):
+            continue
+        asked = spoken(text,question)
+        action = display['action']
+        forms = {action,action+'s',action+'ed',action+'ing'}
+        if action.endswith('e'):
+            forms.update((action+'d',action[:-1]+'ing'))
+        if (not asked.endswith('?') or not SECOND_PERSON.search(asked)
+                or forms.isdisjoint(re.findall(r'[a-z]+',asked.casefold()))):
+            continue
+        names = named_roles(roles,target['scene'])
+        actors = addressed_owners(display['actor'],names)
+        if len(actors)!=1 or responder in actors or objection['speaker'] not in (*actors,None):
+            continue
+        listeners = {owner for sentence in SENTENCE_BREAK.split(spoken(text,follow))
+                     if (owner:=addressed_role(sentence,names))}
+        if listeners!={responder}:
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,directive['start'],follow['end']):
+            owner, = actors
+            yield target,owner,None,proof
 
 
 def returning_caller_exchanges(text, quotes, locations, reports, roles, block_order, offsets):
