@@ -108,6 +108,22 @@ NEUTER_DEPARTURE = re.compile(
     r'[^,.!?;:"“”]{0,36},?\s+and\s+(?:left|went|ran|walked|disappeared|vanished)\b[^,.!?;:"“”]{0,72}\.')
 
 
+EXCHANGE_NAME = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+RECIPROCAL_GAZE = re.compile(
+    rf'(?P<observer>{EXCHANGE_NAME}) (?:glared|looked|stared|frowned) (?:at|toward) '
+    rf'(?:the (?P<head>girl|woman|boy|man|person|stranger|visitor)|(?P<observed>{EXCHANGE_NAME}))\. '
+    rf'(?P<responder>{EXCHANGE_NAME}) (?:stared|looked|glared) (?:right |straight )?back\. '
+    r'(?:(?P<subject>He|She|They) (?:looked|seemed|appeared) [^.!?;:"“”\r\n]{1,110}\. )?')
+QUIET_ANSWER_BEAT = re.compile(r'(?P<subject>He|She|They) (?:winked|nodded|shrugged|smiled)(?: [a-z]+ly)?\. ')
+GAZE_SUBJECT = {'girl':'She','woman':'She','boy':'He','man':'He'}
+WALKING_COMPANIONS = re.compile(
+    rf'(?:(?:By now|At last|Then|After a moment) [, ]*)?(?P<walker>{EXCHANGE_NAME}) '
+    r'[^.!?;:"“”\r\n]{0,95}\b(?:walked|walking|turned|turning|moved|moving|headed|heading) '
+    r'(?:away|off|out|on)\b[^.!?;:"“”\r\n]{0,70}\. '
+    rf'(?P<companion>{EXCHANGE_NAME}) (?:walked (?:along )?with|followed|went with|fell into step beside) '
+    r'(?P<object>him|her|them)(?:, [^.!?;:"“”\r\n]{1,65})?\.')
+
+
 def exchange_witnesses(text, locations, offsets, block_order, start, end):
     covered = locations[bisect_right(offsets,start)-1:bisect_right(offsets,end-1)]
     if any(block_order[a.id]+1!=block_order[b.id] for (a,_,_),(b,_,_) in pairwise(covered)):
@@ -120,6 +136,98 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
             return []
         evidence.append({**part,'visible_sha256':digest(text[a:b].encode())})
     return evidence
+
+
+def reciprocal_gaze_replies(scenes, reports, roles, block_order):
+    """Trace a visible response to the named person who returns the other actor's gaze."""
+    from .dialogue_actions import SPEECH_ANCHOR
+
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        ends = [row['end'] for row in quotes]
+        for i,current in enumerate(quotes):
+            reply = current['fragment']
+            if (reply['speaker'] is not None or reply['id'] in reports or len(reply['parts'])!=1
+                    or reply['continued'] or reply.get('narrative_use') or reply.get('spoken_form')
+                    or not SPEECH_ANCHOR.search(text,current['start']+1,current['end']-1)):
+                continue
+            c = bisect_right(offsets,current['start'])-1
+            _,begin,end = locations[c]
+            if (text[current['end']:end].strip()
+                    or not (gaze:=RECIPROCAL_GAZE.fullmatch(text,begin,current['start']))):
+                continue
+            names = named_roles(roles,reply['scene'])
+            responders = addressed_owners(gaze['responder'],names)
+            observers = addressed_owners(gaze['observer'],names)
+            if len(responders)!=1 or len(observers)!=1 or responders==observers:
+                continue
+            owner, = responders
+            expected_subject = GAZE_SUBJECT.get(gaze['head'])
+            subject = gaze['subject'] or expected_subject
+            if (gaze['observed'] and addressed_owners(gaze['observed'],names)!=responders
+                    or expected_subject and subject!=expected_subject
+                    or subject and not compatible(roles[owner],subject.casefold())
+                    or addressed_role(spoken(text,current),names)==owner):
+                continue
+            if proof:=exchange_witnesses(text,locations,offsets,block_order,begin,current['end']):
+                yield reply,owner,proof
+
+            if i<3 or c<3:
+                continue
+            previous,counter = quotes[i-1],quotes[i-2]
+            response = previous['fragment']
+            p,s = (bisect_right(offsets,row['start'])-1 for row in (previous,counter))
+            if ((p,s)!=(c-1,c-2) or response['speaker'] is not None or response['id'] in reports
+                    or len(response['parts'])!=1 or response['continued'] or response.get('narrative_use')
+                    or response.get('spoken_form') or counter['fragment']['speaker'] not in observers
+                    or text[previous['end']:locations[p][2]].strip()
+                    or not (beat:=QUIET_ANSWER_BEAT.fullmatch(text,offsets[p],previous['start']))
+                    or subject and beat['subject']!=subject
+                    or not SPEECH_ANCHOR.search(text,previous['start']+1,previous['end']-1)
+                    or not SECOND_PERSON.search(text,counter['start']+1,counter['end']-1)):
+                continue
+            before_counter = bisect_right(ends,offsets[s],hi=i-1)-1
+            if before_counter<0:
+                continue
+            earlier = quotes[before_counter]
+            if (earlier['fragment']['speaker']!=owner or earlier['fragment']['parts'][-1]['block']!=locations[s-1][0].id):
+                continue
+            if proof:=exchange_witnesses(text,locations,offsets,block_order,earlier['start'],current['end']):
+                yield response,owner,proof
+
+
+def companion_identity_questions(scenes, reports, roles, block_order):
+    """Confirm a name question through the newly identified speaker and the named companion."""
+    from .dialogue_identity import IDENTITY_QUESTION, NAME_QUESTION
+
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for earlier,question,answer,restatement in zip(quotes,quotes[1:],quotes[2:],quotes[3:]):
+            before,prompt,first,second = (row['fragment'] for row in (earlier,question,answer,restatement))
+            if (not question['bare'] or prompt['speaker'] is not None or prompt['id'] in reports
+                    or not first.get('identity_evidence') or first.get('basis')!='self_introduction'
+                    or second.get('basis')!='self_introduction' or not first['speaker']
+                    or any(q['speaker']!=first['speaker'] for q in (before,second))
+                    or any(len(q['parts'])!=1 or q['continued'] or q.get('spoken_form') or q.get('narrative_use')
+                           for q in (before,prompt,first,second))):
+                continue
+            query = spoken(text,question)
+            if not (IDENTITY_QUESTION.fullmatch(query) or NAME_QUESTION.fullmatch(query)):
+                continue
+            a,b,c,d = (bisect_right(offsets,row['start'])-1 for row in (earlier,question,answer,restatement))
+            if ((b,c,d)!=(a+1,a+2,a+2) or c+1>=len(locations)
+                    or text[earlier['end']:locations[a][2]].strip()
+                    or text[restatement['end']:locations[c][2]].strip()
+                    or not (motion:=WALKING_COMPANIONS.fullmatch(text,offsets[c+1],locations[c+1][2]))):
+                continue
+            names = named_roles(roles,prompt['scene'])
+            walkers = addressed_owners(motion['walker'],names)
+            if (len(walkers)!=1 or first['speaker'] in walkers
+                    or addressed_owners(motion['companion'],names)!={first['speaker']}):
+                continue
+            owner, = walkers
+            if proof:=exchange_witnesses(text,locations,offsets,block_order,offsets[a],locations[c+1][2]):
+                yield prompt,owner,proof
 
 
 def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False,

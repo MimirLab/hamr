@@ -6264,3 +6264,67 @@ def test_initial_unseen_voice_follows_the_newcomers_own_introduction(case):
                    if row['text'].startswith(('The voice','At the end','The room','The woman')))
     else:
         assert first['speaker'] is None and 'attribution_witness' not in first
+
+
+@pytest.mark.parametrize('report,expected',[
+    ('Ivo got out.','Ivo'),
+    ('Ivo got out of the boat.',None),
+])
+def test_effortful_speech_tag_and_its_following_turn(report,expected):
+    text = f'“Wait,” {report} “You should stay here.” He sounded strained.'
+    doc = Document('The pier','text','effortful-report',[Block('1',text,{})])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {row['id']:row['label'] for row in cast['roles']}
+    assert [labels.get(q['speaker']) for q in cast['quotation_fragments']]==[expected,expected]
+    if expected:
+        assert [(u['text'],u['cast']['label']) for u in result['utterances']]==[
+            ('“Wait,”','Ivo'),(report,'Narrator'),('“You should stay here.”','Ivo'),
+            ('He sounded strained.','Narrator')]
+
+
+@pytest.mark.parametrize('beat,expected',[
+    ('She winked.','Mira'),
+    ('He winked.',None),
+])
+def test_reciprocal_gaze_confirms_the_named_speaker_and_their_preceding_response(beat,expected):
+    paragraphs = [
+        '“I can open it,” said Mira.',
+        '“You should wait outside,” said Ivo.',
+        f'{beat} “I am always willing to help.”',
+        'Ivo looked at the woman. Mira looked straight back. She seemed amused. “What are you waiting for?”',
+    ]
+    doc = Document('The gate','text','reciprocal-gaze-and-reply',
+                   [Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {row['id']:row['label'] for row in cast['roles']}
+    assert [labels.get(q['speaker']) for q in cast['quotation_fragments']]==['Mira','Ivo',expected,'Mira']
+    for phrase in (beat,'Ivo looked','She seemed amused.'):
+        assert all(u['cast']['speaker']=='narrator' for u in result['utterances'] if phrase in u['text'])
+
+
+@pytest.mark.parametrize('case',['matched','conflicting_name','different_companion'])
+def test_restated_self_introduction_and_named_companion_ground_the_question_and_answer(case):
+    full = 'Tara Vale' if case=='conflicting_name' else 'Mira Vale'
+    companion = 'Nora' if case=='different_companion' else 'Mira'
+    paragraphs = [
+        '“Good,” muttered Mira. “He left.”',
+        '“… Who are you?”',
+        f'“I’m Mira,” said the woman. “{full}. I came yesterday.”',
+        f'By now Ivo started walking away toward the harbor. {companion} fell into step beside him.',
+    ]
+    doc = Document('The harbor','text','restated-name-and-companion',
+                   [Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    config = {'roles':{'ivo':{'label':'Ivo'},'nora':{'label':'Nora'}}}
+    result = plan(doc,{'full_cast':config})
+    cast = result['full_cast']
+    labels = {row['id']:row['label'] for row in cast['roles']}
+    *_,question,answer,restatement = cast['quotation_fragments']
+    assert labels.get(question['speaker'])==('Ivo' if case=='matched' else None)
+    if case=='conflicting_name':
+        assert answer['basis']!='self_introduction'
+    else:
+        assert [labels[q['speaker']] for q in (answer,restatement)]==['Mira','Mira']
+        assert all(q['basis']=='self_introduction' for q in (answer,restatement))
+        assert len(answer['attribution_witness']['parts'])==2

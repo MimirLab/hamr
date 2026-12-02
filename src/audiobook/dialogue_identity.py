@@ -41,7 +41,7 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-181':109, 'faithful-182':110, 'faithful-183':111, 'faithful-206':112,
                   'faithful-207':113, 'faithful-208':114, 'faithful-209':115, 'faithful-210':116, 'faithful-211':117,
                   'faithful-212':118, 'faithful-213':119, 'faithful-214':120, 'faithful-215':121,
-                  'faithful-216':122, 'faithful-217':123, 'faithful-218':124, 'faithful-219':125, 'faithful-220':126, 'faithful-221':127, 'faithful-222':128, 'faithful-223':129, 'faithful-224':130, 'faithful-225':131, 'faithful-226':132, 'faithful-227':133, 'faithful-228':134, 'faithful-229':135, 'faithful-230':136, 'faithful-231':137, 'faithful-232':138, 'faithful-233':139, 'faithful-234':140, 'faithful-235':141, 'faithful-236':142, 'faithful-237':143, 'faithful-238':144, 'faithful-239':145, 'faithful-240':146, 'faithful-241':147, 'faithful-242':148, 'faithful-243':149, 'faithful-244':150, 'faithful-245':151, 'faithful-246':152, 'faithful-247':153, 'faithful-248':154, 'faithful-249':155, 'faithful-250':156, 'faithful-251':157, 'faithful-252':158, 'faithful-253':159, 'faithful-254':160, 'faithful-255':161, 'faithful-256':162, 'faithful-257':163, 'faithful-258':164, 'faithful-259':165}
+                  'faithful-216':122, 'faithful-217':123, 'faithful-218':124, 'faithful-219':125, 'faithful-220':126, 'faithful-221':127, 'faithful-222':128, 'faithful-223':129, 'faithful-224':130, 'faithful-225':131, 'faithful-226':132, 'faithful-227':133, 'faithful-228':134, 'faithful-229':135, 'faithful-230':136, 'faithful-231':137, 'faithful-232':138, 'faithful-233':139, 'faithful-234':140, 'faithful-235':141, 'faithful-236':142, 'faithful-237':143, 'faithful-238':144, 'faithful-239':145, 'faithful-240':146, 'faithful-241':147, 'faithful-242':148, 'faithful-243':149, 'faithful-244':150, 'faithful-245':151, 'faithful-246':152, 'faithful-247':153, 'faithful-248':154, 'faithful-249':155, 'faithful-250':156, 'faithful-251':157, 'faithful-252':158, 'faithful-253':159, 'faithful-254':160, 'faithful-255':161, 'faithful-256':162, 'faithful-257':163, 'faithful-258':164, 'faithful-259':165, 'faithful-260':166}
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',
@@ -103,7 +103,11 @@ TO_ME = re.compile(r"\b(?:turned|looked|spoke|said|cried|replied|added|whispered
 CONTACT = re.compile(r"(?:^|(?<=[.!?\n]))\s*(?:[Hh]e|[Ss]he|[Tt]hey)\s+(?:patted|tapped|touched)\s+me"
                      r"\s+on the (?:shoulder|arm)\s*[.!?:,]\s*$")
 NAME_QUESTION = re.compile(r"(?:what(?: is|['’]s) your (?:full )?name|(?:your )?name(?:,? please)?)\s*\?",re.I)
+IDENTITY_QUESTION = re.compile(r'(?:…|\.\.\.)?\s*who are you\?',re.I)
 NAME_PREFIX = re.compile(r"^(?:I am|I['’]m)\s+",re.I)
+SHORT_SELF_NAME = re.compile(rf"(?:I am|I['’]m)[ \t]+(?P<name>{PERSON_TOKEN})[,!.]")
+RESTATED_FULL_NAME = re.compile(
+    rf'(?P<name>{PERSON_TOKEN})[ \t]+{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN})?\.(?:[ \t]|$)')
 VOICE_ASIDE = re.compile(r"(?:his|her|their) voice\s+[^.!?;:“”‘’\"\n]{1,160}[.!?]",re.I)
 GREETING = re.compile(r"^\s*(?:hey|hello|hi|oh|ah|er|well|look|listen)\s*,\s*",re.I)
 GREETING_ADDRESSEE = re.compile(
@@ -313,7 +317,41 @@ def name_answer(text, quotes, own, index):
     return label,start,start+len(answer),question['start'],question['end']
 
 
-def self_introductions(text, quotes, locations, reports, *, reassurance=False):
+def restated_name_answers(text, quotes, locations, offsets, reports, block_order):
+    """Verify a short self-introduction when the same speech continues with the full name."""
+    from .dialogue_exchange import exchange_witnesses
+
+    for question,opening,restatement in zip(quotes,quotes[1:],quotes[2:]):
+        prompt,first,last = (row['fragment'] for row in (question,opening,restatement))
+        if (not question['bare'] or any(len(q['parts'])!=1 or q['continued'] or q['mixed_delimiters']
+                or q.get('spoken_form') or q.get('narrative_use') for q in (prompt,first,last))
+                or last['id'] in reports or prompt['parts'][0]['block']==first['parts'][0]['block']
+                or first['parts'][0]['block']!=last['parts'][0]['block']
+                or not (report:=reports.get(first['id']))
+                or not nominal_reference(report['actor']) or report.get('voice_source')
+                or text[question['end']:opening['start']].strip()
+                or not opening['end']<=report['reporting_start']<report['reporting_end']<=restatement['start']
+                or text[opening['end']:report['reporting_start']].strip()
+                or text[report['reporting_end']:restatement['start']].strip()):
+            continue
+        query = text[question['start']+1:question['end']-1].strip()
+        if not (IDENTITY_QUESTION.fullmatch(query) or NAME_QUESTION.fullmatch(query)):
+            continue
+        start = opening['start']+1
+        if (not (short:=SHORT_SELF_NAME.fullmatch(text,start,opening['end']-1))
+                or not (full:=RESTATED_FULL_NAME.match(text,restatement['start']+1,restatement['end']-1))
+                or short['name']!=full['name'] or not (label:=person_name(short['name']))):
+            continue
+        proof = exchange_witnesses(text,locations,offsets,block_order,question['start'],restatement['end'])
+        source = source_at(locations,offsets,*short.span('name'))
+        if proof and source:
+            observed = {**report,'introduction_witness':proof}
+            evidence = {'kind':'spoken_self_name','source':source}
+            yield first['id'],(label,observed,evidence)
+            yield last['id'],(label,observed,evidence)
+
+
+def self_introductions(text, quotes, locations, reports, *, reassurance=False, name_restatements=None):
     """Bind a printed name to one directly reported voice in the same paragraph."""
     from .dialogue_analysis import quotations
 
@@ -368,6 +406,9 @@ def self_introductions(text, quotes, locations, reports, *, reassurance=False):
         linked[turn] = label,report,evidence
         if earlier:
             linked[earlier] = linked[turn]
+    if name_restatements is not None:
+        for identifier,evidence in restated_name_answers(text,quotes,locations,offsets,reports,name_restatements):
+            linked.setdefault(identifier,evidence)
     return linked
 
 
