@@ -2087,3 +2087,63 @@ def test_saved_speaker_identifies_either_half_of_a_shared_tag(source,owner_index
     assert fragments[0]['turn']==fragments[1]['turn']
     assert all(unit['cast']['speaker']=='narrator' for unit in result['utterances']
                if 'he said,' in unit['text'] or 'he continued,' in unit['text'])
+
+
+@pytest.mark.parametrize('case,source,expected',[
+    ('agrees','"Take this," she told them. "It will help." She nodded. "Also, I can bring another.”',True),
+    ('agrees','"Come here," he warned us. "The road is flooded." He paused. "And I can guide you."',True),
+    ('different_people','"Take this," she told them. "It will help." She nodded. "Also, I can bring another.”',False),
+    ('one_owner','"Take this," she told them. "It will help." She nodded. "Also, I can bring another.”',False),
+    ('changed_source','"Take this," she told them. "It will help." She nodded. "Also, I can bring another.”',False),
+    ('other_gesture','"Take this," she told them. "It will help." He nodded. "Also, I can bring another.”',False),
+    ('other_turn','"Take this," she told them. "It will help." She nodded. "Can you bring another?"',False),
+    ('separate_review','"Take this," she told them. "It will help." She nodded. "Also, I can bring another.”',False),
+])
+def test_two_saved_speaker_choices_support_an_additive_turn(case,source,expected):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    doc = Document('Key','text','additive-speech-after-a-gesture',[
+        Block('a','“Check the room,” said Mira.',{}),
+        Block('speech',source,{}),
+        Block('b','“Did anything move?” asked Gavin.',{}),
+    ])
+    analysis = Analysis(doc,{},shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    first,middle,tail = [row for row in cast_analysis.targets(analysis) if row['parts'][0]['block']=='speech']
+    roles = {row['label']:row['id'] for row in analysis.roles.values()}
+    actor = roles['Gavin'] if 'he warned' in source else roles['Mira']
+    chosen = [(first,actor)]
+    if case!='one_owner':
+        middle_speaker = roles['Gavin'] if case=='different_people' else actor
+        chosen.append((middle,middle_speaker))
+    if case=='separate_review':
+        chosen.append((tail,None))
+    decisions = {target['id']:{'parts':target['proof'],'request_sha256':'whole paragraph','speaker':speaker,
+                 'attribution_review':{'proposed_speaker':speaker,'reviewed_speaker':speaker,
+                                       'verdict':'tentative' if speaker else 'unclear'}}
+                 for target,speaker in chosen}
+    fingerprint = digest(('changed' if case=='changed_source' else source).encode())
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'profile':None,
+               'identity':{},'decisions':decisions,'oversized':[],
+               'runs':[{'request_sha256':'whole paragraph','targets':list(decisions),'source':[
+                   {'block':'speech','start':0,'end':len(source),'visible_sha256':fingerprint}]}]}
+    policy = {'full_cast':{'analysis':{**receipt,'sha256':key(receipt)}}}
+    before = plan(doc,policy,rule_revision='faithful-234')
+    result = plan(doc,policy)
+    original, = [row for row in before['full_cast']['quotation_fragments'] if row['id']==tail['id']]
+    assert original['speaker'] is None
+    resolved, = [row for row in result['full_cast']['quotation_fragments'] if row['id']==tail['id']]
+    audit = result['full_cast']['analysis']
+    if expected:
+        assert resolved['speaker']==actor and resolved['basis']=='cast_exchange'
+        proof, = resolved['attribution_witness']['parts']
+        assert proof=={'block':'speech','start':0,'end':len(source),'visible_sha256':digest(source.encode())}
+        assert audit['inherited_continuations']=={tail['id']:middle['id']}
+        assert tail['id'] not in audit.get('pending_attributions',[])
+        assert all(row['cast']['speaker']=='narrator' for row in result['utterances']
+                   if any(phrase in row['text'] for phrase in ('told them.', 'warned us.', 'She nodded.', 'He paused.')))
+    else:
+        assert resolved['speaker'] is None
+        assert tail['id'] not in audit.get('inherited_continuations',{})
