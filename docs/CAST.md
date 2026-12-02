@@ -182,6 +182,15 @@ hamr open "Book one.epub" --cast-file cast.json --voice cast:the-stanley-parable
 
 Repeat `--actor` to carry several characters into the same volume. You can choose a different voice for a particular volume using the ordinary cast editor. Links are selected explicitly in this development workflow.
 
+If a later book describes how the character habitually spoke, look for `register_observations` in the linked dossier. Each observation has its own ID and exact source citation. After confirming that the same register applies to the destination book, use it to design an original actor for that role.
+
+```sh
+hamr series cast-file SERIES_ID 1 --register LINK_ID=OBSERVATION_ID --json >cast.json
+hamr open "Book one.epub" --cast-file cast.json --voice cast:the-stanley-parable-narrator
+```
+
+The recipe carries a pitch direction and the observation ID. The audiobook keeps the destination's words and speaker label. Short-lived vocal changes stay with their own scenes. Choose either a saved actor or a register observation for each role.
+
 ### Review uncertain speakers locally
 
 ```sh
