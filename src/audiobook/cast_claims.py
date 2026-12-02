@@ -386,10 +386,37 @@ def action_bound(proof, evidence):
                                      part['start']:part['end']]) for part in proof)
 
 
-def witness_supports_actor(claim, proof, evidence, *, source_roles=False):
+def retrieved_portrayal_supported(claim, proof, evidence):
+    """A search hit needs an exact role anchor before it supplies portrayal facts."""
+    if claim['facet'] not in ('embodiment','speech_behavior','social_formation'):
+        return True
+    role = claim['role']
+    named = named_subject_witnesses(proof,evidence,role)
+    for part in proof:
+        row = evidence[part['evidence']]
+        if row.get('retrieval',{}).get('channel')!='semantic' or row['id'] in named:
+            continue
+        start,end = part['start'],part['end']
+        if any(mark['speaker']==role and mark['basis'] in DIRECT
+               and mark['start']<end and start<mark['end'] for mark in row['speech']):
+            continue
+        if row.get('viewpoint',{}).get('speaker')==role and VIEWPOINT_TRAIT.search(
+                witness_narration(row,start,end,[*row['speech'],*row.get('reporting',())])):
+            continue
+        if ((introduction:=row.get('narrated_introduction')) and introduction['role']==role
+                and start<introduction['end'] and introduction['start']<end):
+            continue
+        if not supported_reflection(row,role,proof,evidence):
+            return False
+    return True
+
+
+def witness_supports_actor(claim, proof, evidence, *, source_roles=False, portrayal_owner=False):
     """Check the owner and basis of the exact lines selected by the reviewer."""
     if source_roles and any(crosses_unverified_evidence(evidence[part['evidence']],part['start'],part['end'])
                             for part in proof):
+        return False
+    if portrayal_owner and not retrieved_portrayal_supported(claim,proof,evidence):
         return False
     if claim.get('scope') in ('identity','recurring_habit','narrative_phase') and action_bound(proof,evidence):
         return False
@@ -714,7 +741,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                 verdict = 'ambiguous'
             if (verdict=='supported' and packet.get('named_subject_witnesses')
                     and not witness_supports_actor({**row,'scope':scope},witnesses[row['id']],by_id,
-                                                   source_roles=source_roles)):
+                                                   source_roles=source_roles,
+                                                   portrayal_owner=packet.get('check_portrayal_owner',False))):
                 verdict = 'ambiguous'
             if verdict=='supported' and scoped:
                 grounded,witnesses[row['id']] = proof_scope(row,witnesses[row['id']],by_id,labels)
@@ -990,7 +1018,8 @@ def accepted(packets, ledger):
                     verdict = 'unsupported'
                 if (verdict=='supported' and packet.get('named_subject_witnesses')
                         and not witness_supports_actor({**claim,'scope':scope},proof,evidence,
-                                                       source_roles=packet.get('source_role_witnesses',False))):
+                                                       source_roles=packet.get('source_role_witnesses',False),
+                                                       portrayal_owner=packet.get('check_portrayal_owner',False))):
                     verdict = 'ambiguous'
                 if verdict=='supported' and packet.get('claim_scope'):
                     grounded,proof = proof_scope(claim,proof,evidence,packet['labels'])

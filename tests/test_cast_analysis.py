@@ -1987,6 +1987,35 @@ def test_characterization_retrieval_adds_contrasting_role_evidence_without_rewri
     assert current==groups(15)
 
 
+def test_semantic_portrayal_requires_a_target_anchor_in_the_retrieved_passage():
+    from audiobook.cast_claims import REVISION, accepted
+
+    description = 'The creature had pointed teeth and yellow eyes.'
+    text = f'Rowan had pointed teeth. {description}'
+    card = {'id':'candidate','source':{'text':text},'chapter':'river','scene':3,'speech':[],
+            'mentions':[{'role':'rowan','start':0,'end':5}],
+            'retrieval':{'channel':'semantic','character_link':'candidate'}}
+    reference = {'id':'separate','source':{'text':'Rowan waited.'},'chapter':'river','scene':2,'speech':[],
+                 'mentions':[{'role':'rowan','start':0,'end':5}]}
+    claim = {'role':'rowan','scope':'unclear','facet':'embodiment','statement':'Rowan had pointed teeth.',
+             'basis':'narrator_assertion','stance':'asserted','related_role':None,
+             'support':['candidate','separate']}
+    identifier = key(claim)[:24]
+    misleading = {'evidence':'candidate','start':text.index(description),'end':len(text)}
+    elsewhere = {'evidence':'separate','start':0,'end':len(reference['source']['text'])}
+    owned = {'evidence':'candidate','start':0,'end':text.index(description)-1}
+    packet = {'id':'portrayal','role':'rowan','labels':{'rowan':'Rowan'},
+              'evidence':[card,reference],'named_subject_witnesses':True,'check_portrayal_owner':True}
+    window = {'evidence':['candidate','separate'],'claims':[{**claim,'id':identifier}],
+              'verdicts':{identifier:'supported'},'witnesses':{identifier:[misleading,elsewhere]}}
+    ledger = {'revision':REVISION,'packets':{'portrayal':{'windows':{'first':window}}}}
+    dossier = accepted([packet],ledger)['rowan']
+    assert dossier['claims']=={}
+    assert dossier['unresolved'][0]['reason']=='ambiguous'
+    window['witnesses'][identifier] = [owned]
+    assert accepted([packet],ledger)['rowan']['claims'][identifier]['witnesses']==[owned]
+
+
 def test_pronoun_led_reflection_must_cite_both_named_source_anchors():
     from audiobook.cast_claims import proof_scope
     from audiobook.cast_evidence import narrative_subjects, reflection_context
