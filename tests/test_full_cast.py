@@ -5851,6 +5851,30 @@ def test_recovered_cutoff_leaves_later_paragraphs_outside_the_quote():
         assert [u['cast']['speaker'] for u in plan_after['utterances'] if text in u['text']]==['narrator']
 
 
+@pytest.mark.parametrize('narration,quote,expected',[
+    ('Mara studied him. Then she sighed,','"What did you see?”','Mara'),
+    ('Ivo considered them, as though he was weighing his options. He shrugged,',
+     '“Where should we begin?”','Ivo'),
+    ('Mara studied him. Then he sighed,','"What did you see?”',None),
+    ('Mara considered him, like he was wondering what to do. Then she sighed,',
+     '"Where should we begin?”',None),
+    ('Mara studied him. Then she sighed,','"The train will leave soon.”',None),
+    ('Mara studied him. Then she sighed,','"What did you see?" asked Ivo.','Ivo'),
+])
+def test_thought_followed_by_a_gesture_can_introduce_the_same_actors_question(narration,quote,expected):
+    text = f'{narration} {quote}'
+    doc = Document('The station','text','question-after-deliberation',[Block('line',text,{})])
+    result = plan(doc,{'full_cast':True})
+    cast = result['full_cast']
+    labels = {r['id']:r['label'] for r in cast['roles']}
+    fragment, = cast['quotation_fragments']
+    assert labels.get(fragment['speaker'])==expected
+    assert fragment['parts'][0]['start']==len(narration)+1
+    assert [u['cast']['speaker'] for u in result['utterances'] if narration in u['text']]==['narrator']
+    if expected:
+        assert fragment['basis']=='explicit_reporting_clause'
+
+
 def test_recovered_mixed_quote_distinguishes_an_unnamed_group_member_from_its_owner():
     sources = {
         'earlier':'"Please stay," said Maya.',

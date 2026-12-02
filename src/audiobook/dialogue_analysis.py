@@ -75,6 +75,13 @@ HESITANT_QUESTION = re.compile(
     r'felt (?:[a-z]+ ){0,3}(?:bad|awkward|uncomfortable|uneasy|guilty|nervous))'
     r'[ \t]+(?P<verb>ask(?:ing)?)(?:[ \t]+[^,.!?;:“”"\r\n—]{1,48})?'
     r'(?:,[ \t]+[^,.!?;:“”"\r\n—]{1,48})?,[ \t]+but[ \t]*(?:—|--)[ \t]*')
+DELIBERATIVE_QUESTION = re.compile(
+    rf'[ \t]*(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[ \t]+'
+    r'(?:considered|studied|regarded|eyed|looked at)[ \t]+(?P<object>him|her|them|it)'
+    r'(?:,[ \t]+then[ \t]+(?P<other>him|her|them|it))?'
+    r'(?:,[ \t]+(?:as if|as though|like)[ \t]+(?P<thought>he|she)[ \t]+'
+    r'(?:was wondering|was deciding|was weighing|could not decide)[ \t]+[^.!?;:“”"\r\n]{1,85})?\.'
+    r'[ \t]+(?:Then[ \t]+)?(?P<subject>he|she|He|She)[ \t]+(?P<verb>shrugged|sighed|smiled|nodded),[ \t]*')
 NAMED_DELIVERY_REPORT = re.compile(
     rf'[ \t]+(?P<verb>laughed|gushed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\b'
     r'(?=[ \t]*\.)')
@@ -713,7 +720,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     action_reports=False, interposed_reports=False, repeated_word_reports=False,
                     named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False, addressed_reports=False,
                     announcements=False, revealed_speakers=False, strained_reports=False, croaked_reports=False,
-                    hesitant_questions=False,grumbled_reports=False,vocal_effort_reports=False):
+                    hesitant_questions=False,grumbled_reports=False,vocal_effort_reports=False,
+                    deliberative_questions=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -925,6 +933,15 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 and (candidate:=HESITANT_QUESTION.fullmatch(prefix)) and person_name(candidate['actor'])
                 and not OTHER_SUBJECT.search(prefix,candidate.end('verb'))
                 and not REPORTING_HANDOFF.search(prefix,candidate.end('verb'))):
+            prefix_match = candidate
+        if (prefix_match is None and deliberative_questions and not quote.continued_at
+                and '?' in text[quote.end-3:quote.end-1]
+                and (candidate:=DELIBERATIVE_QUESTION.fullmatch(prefix)) and person_name(candidate['actor'])
+                and (candidate['thought']==(pronoun:=candidate['subject'].casefold())
+                     or candidate['thought'] is None
+                     and ('him' if pronoun=='he' else 'her') not in (candidate['object'],candidate['other']))
+                and not OTHER_SUBJECT.search(prefix,candidate.end('actor'),candidate.start('subject'))
+                and not REPORTING_HANDOFF.search(prefix,candidate.end('actor'),candidate.start('subject'))):
             prefix_match = candidate
         if (prefix_match is None and wrapped_before and len(paragraphs)>1
                 and WRAPPED_REPORT_ONSET.fullmatch(prefix)
@@ -1156,6 +1173,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       **introduced,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
                       **({'hesitant_question':True} if match.re is HESITANT_QUESTION else {}),
+                      **({'deliberative_question':True} if match.re is DELIBERATIVE_QUESTION else {}),
                       **({'rejoinder':True} if match.re in rejoinder_patterns else {}),
                       **({'wrapped_reporting_manner':True} if wrapped_manner else {}),
                       **({'standalone_report':True} if prior_paragraph else {}),
@@ -1621,7 +1639,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  addressed_reports=identity_revision>=130, announcements=identity_revision>=131,
                                  revealed_speakers=identity_revision>=131,strained_reports=identity_revision>=137,
                                  croaked_reports=identity_revision>=140, hesitant_questions=identity_revision>=143,
-                                 grumbled_reports=identity_revision>=145,vocal_effort_reports=identity_revision>=146)
+                                 grumbled_reports=identity_revision>=145,vocal_effort_reports=identity_revision>=146,
+                                 deliberative_questions=identity_revision>=149)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -1696,7 +1715,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         {**part,'visible_sha256':digest(visible[part['block']][part['start']:part['end']].encode())}
                         for part in source_parts(start,end)])
             quote = observed['quote']
-            if observed.get('hesitant_question') and len(bridge_blocks(observed['reporting_start'],quote.end))!=1:
+            if ((observed.get('hesitant_question') or observed.get('deliberative_question'))
+                    and len(bridge_blocks(observed['reporting_start'],quote.end))!=1):
                 continue
             parts = source_parts(quote.start,quote.end)
             mention_start,mention_end = observed['mention_start'],observed['mention_end']
