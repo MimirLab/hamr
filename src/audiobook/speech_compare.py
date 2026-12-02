@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observatio
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v86-directed-speech'
+POLICY='bounded-english-composed-scale-typed-v87-directed-notation'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -26,8 +26,10 @@ HEADING_PART = re.compile(
 RANK_PART = re.compile(rf"\b(?i:tier|phase|stage)[ \t]+{ROMAN_PART}"
                        r"(?=[ \t]*(?:[.,;:—–!?]|$)|[ \t]+Powers[ \t]*:)")
 ABILITY_PART = re.compile(rf"\b{ROMAN_PART}(?=[ \t]+\((?:Active|Passive)\)[ \t]+\[[A-Z][a-z]+\])")
-RARITY_PART = re.compile(rf"\b(?:[A-Z][a-z]+[ \t]+){{2,5}}{ROMAN_PART}"
-                         r"(?=[ \t]+\((?:Common|Uncommon|Rare|Epic|Legendary)\)(?:[.,;:!?]|$))")
+ABILITY_RARITY = r'(?:Common|Uncommon|Rare|Epic|Legendary)'
+RARITY_PART = re.compile(rf"\b(?:[A-Z][a-z]+(?:['’]s)?[ \t]+){{2,5}}{ROMAN_PART}"
+                         rf"(?=[ \t]+(?:\({ABILITY_RARITY}\)(?:[.,;:!?]|$)"
+                         rf"|\[{ABILITY_RARITY}\]|Tier:[ \t]*{ABILITY_RARITY}\b))")
 PART_NUMBERS = {**{word:value for word,value in SMALL_VALUES.items() if 0<value<20},
                 'twenty':20,**{str(value):value for value in range(1,21)}}
 OBSERVED_PART = re.compile(r"(?<![\w.'’])(?<![0-9][.,])(?:"
@@ -104,6 +106,8 @@ COMPOUND_SPELLINGS={'dustbowl':('dust','bowl'),'mathml':('math','ml'),'dtbook':(
                     'sandpit':('sand','pit'),'gatehouse':('gate','house')}
 ORDINALS={word:i for i,word in enumerate(['zeroth','first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth','thirteenth','fourteenth','fifteenth','sixteenth','seventeenth','eighteenth','nineteenth','twentieth'])}
 ORDINALS.update(thirtieth=30,fortieth=40,fiftieth=50,sixtieth=60,seventieth=70,eightieth=80,ninetieth=90)
+OBSERVED_ORDINAL_PART=re.compile(
+    r'\b(?:the[ \t]+)?('+'|'.join(word for word,n in ORDINALS.items() if 1<=n<=20)+r')\b',re.I)
 SCALES={'thousand':1000,'million':10**6,'billion':10**9}
 UNPARSED_SCALES={'hundred',*SCALES,'trillion','quadrillion','quintillion','sextillion','septillion','octillion','nonillion','decillion'}
 FRACTIONS={'half','halves','quarter','quarters',*(word for word in ORDINALS if 3<=ORDINALS[word]<=20),*(word+'s' for word in ORDINALS if 3<=ORDINALS[word]<=20)}
@@ -131,6 +135,10 @@ YEAR_DECADES=('twenties','thirties','forties','fifties','sixties','seventies','e
 LEVEL_DECADES={word:10*index for index,word in enumerate(YEAR_DECADES,2)}
 SPOKEN_LEVEL_DECADE=re.compile(
     rf"(?P<prefix>\blevels?[ \t]+)(?P<decade>{'|'.join(LEVEL_DECADES)})(?![\w'’\-])",re.I)
+PRINTED_DECADE=re.compile(r"(?<![\w.])([2-9]0)['’]?s\b",re.I)
+DECADE_CONTEXT=re.compile(r"\b(?:levels?|his|her|their|my|our|early|mid|late|top)[ \t-]+"
+                          r"(?:[2-9]0['’]?s[ \t]+(?:and|or)[ \t]+)?$",re.I)
+OBSERVED_DECADE=re.compile(r'\b('+'|'.join(LEVEL_DECADES)+r')(?![\w\'’])',re.I)
 YEAR_ONES='|'.join(SMALL[1:10])
 YEAR_TAIL='|'.join(SMALL[10:20])+r'|(?:'+ '|'.join(YEAR_TENS)+r')(?:[ -]+(?:'+YEAR_ONES+r'))?|oh[ -]+(?:'+YEAR_ONES+r')'
 SPOKEN_YEAR=re.compile(r'\b('+YEAR_PREFIX+r')[ -]+('+ '|'.join(YEAR_DECADES)+r'|'+YEAR_TAIL+r')\b',re.I)
@@ -208,7 +216,27 @@ def roman_part_observation(expected,observed):
         forms = intended.get((value,word_context(observed,*match.span())),())
         return next(iter(forms)) if len(forms)==1 else match[0]
 
-    return OBSERVED_PART.sub(part,observed)
+    observed = OBSERVED_PART.sub(part,observed)
+    if heading and (value:=roman(heading['roman'])):
+        context = word_context(expected,*heading.span('roman'))
+        for alternate in OBSERVED_ORDINAL_PART.finditer(observed):
+            if ORDINALS[alternate[1].lower()]!=value or word_context(observed,*alternate.span())!=context:
+                continue
+            candidate = observed[:alternate.start()]+heading['roman']+observed[alternate.end():]
+            if comparison_tokens(candidate)==comparison_tokens(expected):
+                return candidate
+    return observed
+
+
+def contextual_decade_observation(expected,observed):
+    """Match a spoken decade to its printed age or level range."""
+    intended = {(int(match[1]),word_context(expected,*match.span())):match[0]
+                for match in PRINTED_DECADE.finditer(expected)
+                if DECADE_CONTEXT.search(expected[max(0,match.start()-60):match.start()])}
+    if not intended:
+        return observed
+    return OBSERVED_DECADE.sub(lambda match:intended.get(
+        (LEVEL_DECADES[match[1].lower()],word_context(observed,*match.span())),match[0]),observed)
 
 
 def saint_place_observation(expected,observed):
@@ -550,6 +578,7 @@ def notation_observation(expected, observed, *, name_roles=None):
     observed=compound_observation(expected,observed)
     observed=saint_place_observation(expected,observed)
     observed=roman_part_observation(expected,observed)
+    observed=contextual_decade_observation(expected,observed)
     observed=contextual_masked_years(expected,observed)
     observed=contextual_years(expected,observed)
     observed=domain_notation(expected,observed)

@@ -57,6 +57,39 @@ def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
     assert compare('I (Common).','One common.') == 'One common.'
 
 
+def test_numbered_parts_accept_a_matching_ordinal_and_printed_rarity_label():
+    from audiobook.speech_compare import notation_observation as compare
+
+    expected = 'Number twenty seven, Above the Falls (II)'
+    assert c(compare(expected,'Number 27. Above the Falls the second.'))==c(expected)
+    for observed in ('Number 27. Above the Falls the third.',
+                     'Number 27. Above the Falls the second today.',
+                     'Number 27. Above the River the second.'):
+        assert c(compare(expected,observed))!=c(expected)
+    for label in ('[Rare]','Tier: Rare'):
+        expected = f'Falcon Flight II {label} Reach improves.'
+        observed = f'Falcon flight 2 {label} reach improves.'
+        assert c(compare(expected,observed))==c(expected)
+        for altered in (observed.replace('2','3'),observed.replace('Rare','Common')):
+            assert c(compare(expected,altered))!=c(expected)
+
+
+def test_spoken_age_and_linked_level_decades_need_the_exact_number_and_neighbors():
+    from audiobook.speech_compare import notation_observation as compare
+
+    cases = [
+        ('She was in her mid-20s then.','She was in her mid twenties then.'),
+        ('They were all level 40s and 50s, outside the city.',
+         'They were all level forties and fifties, outside the city.'),
+    ]
+    for expected,observed in cases:
+        assert c(compare(expected,observed))==c(expected)
+        assert c(compare(expected,observed.replace('twenties','thirties').replace('fifties','sixties')))!=c(expected)
+    assert compare('It took 30s to finish.','It took thirties to finish.')=='It took thirties to finish.'
+    assert compare('She was in her mid-20s then.','She was in her mid twenties yesterday.')==(
+        'She was in her mid twenties yesterday.')
+
+
 def test_saint_place_and_attested_compound_keep_surrounding_words():
     from audiobook.speech_compare import notation_observation as compare
 
