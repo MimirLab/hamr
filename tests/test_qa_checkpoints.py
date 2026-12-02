@@ -397,20 +397,26 @@ def test_recheck_rescores_original_observations_without_a_checker(case, monkeypa
     assert len(calls) == 1 and valid_clip(s, clip) == receipt
 
 
-@pytest.mark.parametrize(('challenger', 'challenger_end', 'clears'), [
-    ('Careful crews guide heavy wagons over winding roads today.', 2.8, True),
-    ('Careful crews guide heavy wagons over narrow roads today.', 2.8, True),
-    ('Careful crews guide empty wagons over narrow roads today.', 2.8, False),
-    ('Careful crews do not guide heavy wagons over narrow roads today.', 2.8, False),
-    ('Careful crews guide heavy wagons over narrow roads.', 2.8, False),
-    ('Careful crews guide heavy wagons over winding roads today.', 30, False),
+@pytest.mark.parametrize(('challenger', 'challenger_end', 'retaken', 'clears'), [
+    ('Careful crews guide heavy wagons over winding roads today.', 2.8, False, True),
+    ('Careful crews guide heavy wagons over narrow roads today.', 2.8, False, True),
+    ('Careful crews guide empty wagons over narrow roads today.', 2.8, False, False),
+    ('Careful crews do not guide heavy wagons over narrow roads today.', 2.8, False, False),
+    ('Careful crews guide heavy wagons over narrow roads.', 2.8, False, False),
+    ('Careful crews guide heavy wagons over winding roads today.', 30, False, False),
+    ('Careful crews guide heavy wagons over narrow roads today.', 2.8, True, False),
 ])
 def test_independent_word_site_checks_preserve_both_transcripts_and_recheck(
-        case, monkeypatch, challenger, challenger_end, clears):
+        case, monkeypatch, challenger, challenger_end, retaken, clears):
     store, jid, primary, calls, _, clips = case
     job = store.get(jid)
     unit = job['plan']['utterances'][0]
     unit['text'] = 'Careful crews guide heavy wagons over narrow roads today.'
+    if retaken:
+        from audiobook.jobs import take_selection
+
+        job['automatic_retakes'] = [{'identity':take_selection(unit), 'seed':unit.get('seed',42),
+                                    'reasons':['opening_loss']}]
     store.save(job)
     clips()
     primary_text = 'Careful crews guide empty wagons over narrow roads today.'
