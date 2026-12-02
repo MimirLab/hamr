@@ -964,6 +964,8 @@ def test_surname_scope_declines_an_invalid_candidate_name(tmp_path):
 
 
 def test_both_wrong_model_guesses_yield_to_a_named_clarification_exchange(tmp_path,local_model,monkeypatch):
+    from audiobook import cast_tickets
+
     source = tmp_path/'exchange.txt'
     source.write_text(
         '“We do not have the seal,” said Jon, as Mira met his gaze.\n\n'
@@ -983,14 +985,20 @@ def test_both_wrong_model_guesses_yield_to_a_named_clarification_exchange(tmp_pa
         return {slot:roles[role] for slot,role in zip(payload['requested'],picks,strict=True)},{}
 
     monkeypatch.setattr(local_text.LocalTextRuntime,'decide',repeat_the_wrong_guesses)
-    doc = inspect_source(source)
-    policy = cast_analysis.prepare(Store(tmp_path/'store'),doc,{'full_cast':True},'auto')
-    result = plan(doc,policy)
+    store = Store(tmp_path/'store')
+    job_id = jobs.create(store,source,'cast:james-burke',{'full_cast':True},cast_analysis='auto')['job']
+    result = store.get(job_id)['plan']
     assert actor_rows(result,'“You what?”')==['Mira']
     assert actor_rows(result,'“We only opened yesterday.”')==['Jon']
-    decisions = policy['full_cast']['analysis']['decisions'].values()
+    decisions = result['policy']['full_cast']['analysis']['decisions'].values()
     assert all(row['attribution_review']['verdict']=='recovered' for row in decisions)
     assert sum(q.get('basis')=='cast_exchange' for q in result['full_cast']['quotation_fragments'])==2
+    tickets = cast_tickets.inspect(store,job_id)['tickets']
+    assert [(row['observed']['label'],row['expected']['label']) for row in tickets]==[('Jon','Mira'),('Mira','Jon')]
+    assert [row['parts'][0]['text'] for row in tickets]==['“You what?”','“We only opened yesterday.”']
+    assert all(row['witnesses'] and row['origin']=='source_review' for row in tickets)
+    assert cast_tickets.scan(store,job_id)['tickets']==[row['id'] for row in tickets]
+    assert cast_tickets.inspect(store,job_id)['tickets']==tickets
 
 
 @pytest.mark.parametrize('gap', ['', 'A long silence passed.\n\n'])

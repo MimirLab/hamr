@@ -100,6 +100,8 @@ def create(store,source,voice=None,policy=None,output=None,aliases=None,label=No
 
 
 def finalize_intake(store,job,doc,policy,aliases,context_reviewer,rule_revision=RULES):
+    from .cast_tickets import recovered_speakers
+
     p = plan(doc,policy,aliases,rule_revision=rule_revision,context_reviewer=context_reviewer)
     if p.get('document_title'):
         doc.title = p['document_title']
@@ -108,7 +110,10 @@ def finalize_intake(store,job,doc,policy,aliases,context_reviewer,rule_revision=
     performance.bind(p,job['backend'],job['voice'],voices=job.get('cast_voices'))
     quote_timing.bind(store,job)
     writejson(store.path(job)/'plan.json',p)
-    store.save(job)
+    if tickets := recovered_speakers(job):
+        store.save(job,cast_tickets=tickets)
+    else:
+        store.save(job)
 
 
 def needs_preparation(job):
@@ -1216,7 +1221,7 @@ def automatic_take_selections(job):
                 or 'seed' not in entry and (automatic_only or entry.get('revision')==job['revision']))}
 
 
-def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None,cast_preview=False,expected_cast_preview=None,_dossier_refresh_from=None):
+def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None,cast_preview=False,expected_cast_preview=None,cast_operation=None,_dossier_refresh_from=None):
     with store.lock():
         from .core import check_revision
         j=store.get(jid)
@@ -1518,6 +1523,13 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             if checked['preview_sha256']!=expected_cast_preview:
                 raise Error('cast_preview_changed','The cast or its speech requests changed after this preview.',
                             'Reload the saved cast and preview your change again.')
+        tickets = []
+        if cast_operation is not None and expected_cast_preview is not None:
+            from .cast_tickets import confirmed_edit
+            tickets.extend(confirmed_edit(cast_before,j,cast_operation))
+        if _dossier_refresh_from is not None or upgrade_rules:
+            from .cast_tickets import recovered_speakers
+            tickets.extend(recovered_speakers(j))
         if _dossier_refresh_from is None:
             j['revision']+=1
         j['status']='queued'; j['error']=None
@@ -1533,7 +1545,15 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         j['clips']={}  # content keys recover all unaffected takes without positional coupling
         j.pop('progress',None)  # A repaired plan must not display the prior run as complete.
         j.pop('failed_take',None)  # Position IDs from the former plan are stale.
-        writejson(store.path(j)/'plan.json',j['plan']); store.save(j); return summary(store,j)
+        writejson(store.path(j)/'plan.json',j['plan'])
+        if tickets:
+            store.save(j,cast_tickets=tickets)
+        else:
+            store.save(j)
+        result = summary(store,j)
+        if tickets:
+            result['cast_tickets'] = list(dict.fromkeys(row['id'] for row in tickets))
+        return result
 
 
 def bind_verified_readings(policy,repairs,source_sha256,current):

@@ -32,7 +32,9 @@ def saved_cast(tmp_path):
         yield store,store.get(queued['job'])
 
 
-def test_reassignment_preserves_distinct_identical_lines_and_requires_exact_preview(saved_cast):
+def test_reassignment_preserves_distinct_identical_lines_and_requires_exact_preview(saved_cast, monkeypatch):
+    from audiobook import cast_tickets
+
     store,job = saved_cast
     roles = {r['label']:r['id'] for r in job['plan']['full_cast']['roles']}
     rows = list(cast_review.targets(job))
@@ -52,13 +54,49 @@ def test_reassignment_preserves_distinct_identical_lines_and_requires_exact_prev
     with pytest.raises(Error,match='changed after this preview'):
         cast_review.apply(store,job['id'],1,{**operation,'reason':'A different edit.'},draft['preview_sha256'])
     assert store.get(job['id'])==job
-    assert cast_review.apply(store,job['id'],1,operation,draft['preview_sha256'])['revision']==2
+    assert cast_tickets.inspect(store)['tickets']==[]
+    def fail_ticket_write(db, tickets):
+        raise OSError('ticket write interrupted')
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(cast_tickets, 'save', fail_ticket_write)
+        with pytest.raises(OSError, match='ticket write interrupted'):
+            cast_review.apply(store,job['id'],1,operation,draft['preview_sha256'])
+    assert store.get(job['id'])==job
+    assert cast_tickets.inspect(store)['tickets']==[]
+    saved = cast_review.apply(store,job['id'],1,operation,draft['preview_sha256'])
+    assert saved['revision']==2
+    issue, = cast_tickets.inspect(store)['tickets']
+    assert saved['cast_tickets']==[issue['id']]
+    assert issue['expected']=={'id':roles['Ben'],'label':'Ben'}
+    assert issue['observed']=={'id':roles['Ada'],'label':'Ada'}
+    assert issue['parts']==matches[0]['parts']
+    assert issue['reason']==operation['reason']
+    assert issue['plan_sha256']==job['plan']['plan_sha256']
     after = store.get(job['id'])
     assert len(after['plan']['policy']['full_cast']['spans'])==1
     assert [r['speaker'] for r in cast_review.targets(after) if r['parts'][0]['text']=='“Yes,”']==[roles['Ben']]*2
     assert [u['id'] for u in after['plan']['utterances'] if clip_key(u,after)!=before[u['id']]]==[matches[0]['utterances'][0]]
     with pytest.raises(Error):
         cast_review.apply(store,job['id'],1,operation,draft['preview_sha256'])
+    assert cast_tickets.inspect(store)['tickets']==[issue]
+
+
+def test_speaker_ticket_can_be_reported_without_editing_the_book(saved_cast, capsys):
+    store,job = saved_cast
+    occurrence = next(row for row in cast_review.targets(job) if row['parts'][0]['text']=='“Yes,”')
+    base = ['--home',str(store.root),'cast']
+    arguments = [*base,'report',job['id'],occurrence['id'],'--expect-revision','1','--expected','Ben',
+                 '--reason','The following line establishes who answered.']
+    assert main(arguments)==0
+    report = json.loads(capsys.readouterr().out)
+    assert main(arguments)==0
+    assert json.loads(capsys.readouterr().out)==report
+    assert main([*base,'tickets','--job',job['id'],'--json'])==0
+    issue, = json.loads(capsys.readouterr().out)['tickets']
+    assert issue['id']==report['ticket'] and issue['origin']=='operator_report'
+    assert issue['parts']==occurrence['parts']
+    assert store.get(job['id'])==job
 
 
 def test_exported_role_settings_restore_two_identically_named_scoped_speakers(tmp_path):

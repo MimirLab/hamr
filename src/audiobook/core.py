@@ -127,12 +127,16 @@ class Store:
         with self.db:
             self.db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,status TEXT NOT NULL,payload TEXT NOT NULL,updated REAL NOT NULL)')
             self.db.execute('CREATE TABLE IF NOT EXISTS events (job TEXT,kind TEXT,at REAL)')
+            self.db.execute('CREATE TABLE IF NOT EXISTS cast_tickets (id TEXT PRIMARY KEY, job TEXT NOT NULL, payload TEXT NOT NULL)')
             self.db.execute(f'PRAGMA user_version={SCHEMA}')
-    def save(self,j):
+    def save(self,j,*,cast_tickets=()):
         j['updated']=time.time()
         with self.db:
             self.db.execute('INSERT INTO jobs VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,payload=excluded.payload,updated=excluded.updated',(j['id'],j['status'],dumps(j),j['updated']))
             self.db.execute('INSERT INTO events VALUES (?,?,?)',(j['id'],j['status'],j['updated']))
+            if cast_tickets:
+                from .cast_tickets import save
+                save(self.db,cast_tickets)
     def save_if_current(self,j,expected_updated):
         stamp=time.time(); payload={**j,'updated':stamp}
         with self.db:
