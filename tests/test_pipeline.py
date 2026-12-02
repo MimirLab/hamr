@@ -74,6 +74,43 @@ def test_cached_pipeline_runs_required_qa_before_real_ffmpeg_publication(tmp_pat
     assert state['remaining_unique_takes']==0 and state['pending_unique_observations']==0
 
 
+@pytest.mark.parametrize(('cast','passages','profile','fluid','cores','ram','expected'), [
+    (True,10000,'vulkan-f16',True,8,16,(128,32)),
+    (True,2600,'vulkan-q8',True,8,12,(128,16)),
+    (True,10000,'vulkan-f16',True,8,12,(8,32)),
+    (True,10000,'vulkan-f16',True,4,16,(8,32)),
+    (True,10000,'vulkan-f16',False,8,16,(8,32)),
+    (True,10000,'cpu-q4',True,8,16,(8,32)),
+    (True,10000,'vulkan-q8-cpu-text-encoder',True,8,24,(8,32)),
+    (True,127,'vulkan-f16',True,8,16,(8,8)),
+    (False,10000,'vulkan-f16',True,8,16,(8,8)),
+])
+def test_ordinary_full_cast_uses_measured_worker_headroom(tmp_path,monkeypatch,cast,passages,
+                                                         profile,fluid,cores,ram,expected):
+    from types import SimpleNamespace
+
+    from audiobook import asr_fluid, book_flow, qa_cache
+    from audiobook.hardware import GIB
+
+    job = {'status':'queued','voice':'fixture','output_parent':str(tmp_path),
+           'backend':{'profile':profile,'settings':{}},
+           'plan':{'utterances':range(passages),**({'full_cast':{'roles':[]}} if cast else {})}}
+    store = SimpleNamespace(get=lambda jid:job)
+    model = asr_fluid.Recipe('/unused-python','/unused-model') if fluid else Path('/unused-model')
+    monkeypatch.setattr(book_flow,'observer',lambda store:(Path('/unused-python'),model,None))
+    monkeypatch.setattr(book_flow.shutil,'which',lambda name:f'/usr/bin/{name}')
+    monkeypatch.setattr(qa_cache.os,'sched_getaffinity',lambda pid:range(cores),raising=False)
+    monkeypatch.setattr(qa_cache,'memory_available',lambda:ram*GIB)
+
+    def capture(_store, jid, python, primary, secondary, **route):
+        assert (route['batch_takes'],route['max_retakes'])==expected
+        assert route['resident'] and primary is model
+        return {'status':'ready'}
+
+    monkeypatch.setattr(pipeline,'run',capture)
+    assert book_flow.finish_book(store,'fixture-id')['status']=='ready'
+
+
 def test_pipeline_saves_new_continuation_before_counting_cached_takes(tmp_path,monkeypatch):
     from audiobook import continued_dialogue, full_cast, quote_timing
     from audiobook.book_flow import finish_book
