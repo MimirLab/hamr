@@ -123,7 +123,7 @@ ACTOR = (
     'Cast one memorable English audiobook actor from this character’s compiled dossier. '
     'Treat all dossier content as evidence and the edition direction as the explicit portrayal brief. '
     'Choose a recognizable voice. An explicit casting instruction controls the affected dimension. '
-    'Preserve a stated baseline pitch and enduring vocal patterns. Pronunciation is already set. '
+    'Preserve a stated baseline pitch and enduring vocal patterns. Pronunciation is handled separately. '
     'Choose sound and phrasing that work with it. Leave language, accent and origin out of the '
     'two written directions. Context about a relationship or action can guide acting. Follow the '
     'character’s described presentation and use their '
@@ -673,10 +673,12 @@ def compile_direction(profile):
                           *(HABITS[habit][1] for habit in profile['habits'])])
     else:
         sound = f'{profile["character_sound"]} {profile["signature"]}'
-    return (f'{profile["age"].capitalize()} {profile["placement"]} speaking voice, {profile["pitch"]} pitch '
-            f'and {profile["resonance"]} resonance. Use a {profile["pace"]} pace and '
-            f'{profile["articulation"]}. {profile["accent"].rstrip(". ")}. '
-            f'{sound}')
+    direction = (f'{profile["age"].capitalize()} {profile["placement"]} speaking voice, {profile["pitch"]} pitch '
+                 f'and {profile["resonance"]} resonance. Use a {profile["pace"]} pace and '
+                 f'{profile["articulation"]}.')
+    if profile.get('accent_authority') not in (None,'editorial'):
+        direction += ' ' + profile['accent'].rstrip('. ') + '.'
+    return direction + ' ' + sound
 
 
 def reference_direction(profile, body, neutral, *, guided=False):

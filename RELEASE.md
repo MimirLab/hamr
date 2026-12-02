@@ -3,6 +3,7 @@
 - In development, `hamr series` keeps ordered source editions, links roles after editorial review, and shows the per-volume biographies and citations together. Append a volume and use `series link --extends` to add an appearance while preserving the earlier dossier. Export a cast recipe to reuse a linked actor's exact reference while naming the role as it appears in the destination book.
 - A linked dossier can reopen an exact, source-verified cast record from an earlier development branch through its saved digest.
 - Full Cast retrieves turning points and relationship evidence for character portraits and carries the supported character concept into voice design.
+- Automatic Full Cast leaves accent open when the source and casting brief give no pronunciation direction.
 - The local cast review shows character biographies, casting instructions, saved voice references, and rendered examples together. The character-only view saves feedback against the selected cast revision.
 - Full Cast can recover a straight opening quote with a malformed curly closing mark. A reversed mark on an interrupted line requires an adjacent printed speech report. Paragraph narration and later speakers keep their own ranges.
 - When a malformed cutoff is followed by a printed reaction and the speech resumes, the reaction keeps its narration range.
@@ -13,6 +14,8 @@
 - A cast register retry can use two matching readings that differ from the printed line only by spacing inside one name.
 - Speech review can clear isolated interior word disagreements when each unprompted observer recovers the printed word and its adjacent context at every site disputed by the other. The report keeps both observations bound to the same saved take.
 - Speech comparison recognizes matching spoken forms of numbered parts, ranks, place names and English spelling variants. It preserves changed numeric values and distinct cast names.
+- Full Cast can retake a short actor reply when two speech checkers corroborate the same missing opening word. Both checkers must recover the complete replacement reading.
+- The automatic retake pass checks source-loss candidates first and stops ordinary second-observer batches when enough eligible readings fill the remaining budget. The publication check still evaluates the entire reading.
 
 ## hamr 0.4.9.dev162
 

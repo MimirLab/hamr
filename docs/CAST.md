@@ -37,6 +37,8 @@ hamr open 'My book.epub' --full-cast \
 
 Full-cast planning reads the whole source before selecting chapters. It preserves authored speaker ownership and recognizes reporting subjects in prose. For some untagged replies and pronouns it compares nearby speakers, action beats and names used in direct address. `hamr cast inspect JOB --json` includes the ranked cues for inferred speakers. When the evidence cannot support a speaker, the narrator reads the passage. Reporting words stay with the narrator, including the tag between two parts of a whispered quotation. Pauses distinguish names, reporting clauses, dialogue, narration and chapter breaks, counting quiet already present in a recording.
 
+Automatic casting includes a pronunciation instruction when the story establishes it or a casting brief directs it. When that evidence is absent, the voice request leaves accent open.
+
 When the prose says that a character reads a letter aloud or recites a verse, that character performs the quoted words. The surrounding prose stays with the narrator. The cast report includes the source cue and keeps the borrowed words separate from the reader’s own testimony.
 
 A heading such as “Chapter Two · Thom” can identify the character behind a first-person dialogue tag. So can the narrator's answer to “What’s your name?” when it is clear who answers. Repeated forms of address can confirm the identity across chapters of the same story. The configured narrator reads the prose and tags. The character voices their quoted dialogue and supported reactions. Inspect `viewpoints` in the cast report for the source evidence. Listener-facing captions can show “Viewpoint speaker” until the name appears in the source.
