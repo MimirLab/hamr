@@ -413,11 +413,14 @@ def test_established_regional_background_routes_before_the_model(origin,route,cu
 
 def test_an_explicit_regional_choice_overrides_a_different_speech_history():
     role,biography = character()
-    role['brief'] = 'Use a Boston English accent.'
+    role['brief'] = 'Cast a deep warrior. Use a Boston English accent.'
     projection,_ = cast_actor.project(role,biography)
     accent,history = cast_actor.pronunciation(None,projection)
     assert accent['accent_authority']=='edition_direction' and not accent['accent_claims']
-    assert history[0]['pronunciation_route']=='boston'
+    assert history==[{'source_witness':'Use a Boston English accent.','pronunciation_route':'boston'}]
+    role['brief'] += ' Use French influence when speaking English.'
+    projection,_ = cast_actor.project(role,biography)
+    assert cast_actor.routed_pronunciation(projection) is None
 
 
 @pytest.mark.parametrize('statement',[

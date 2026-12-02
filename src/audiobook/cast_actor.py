@@ -4,6 +4,7 @@ from itertools import pairwise
 import json
 import re
 
+from .boundaries import sentence_spans
 from .cast_age import AGE_VALUES, grounded_ages
 from .cast_claims import enumeration
 from .cast_embodiment import PROFILES as BODY_PROFILES, actor_body
@@ -556,9 +557,12 @@ def validate(reply, projection):
 def routed_pronunciation(projection):
     edition = projection['edition_direction']
     if EDITION_PRONUNCIATION.search(edition):
-        if (route:=pronunciation_route(edition)) and not NEGATED.search(edition) and direction_text(edition,CUE_TEXT,17):
-            return {'accent':edition,'accent_authority':'edition_direction','accent_claims':[]},[
-                {'source_witness':edition,'pronunciation_route':route}]
+        cues = [row['text'] for row in sentence_spans(edition) if EDITION_PRONUNCIATION.search(row['text'])]
+        if len(cues)==1:
+            cue, = cues
+            if (route:=pronunciation_route(cue)) and not NEGATED.search(cue) and direction_text(cue,CUE_TEXT,17):
+                return {'accent':cue,'accent_authority':'edition_direction','accent_claims':[]},[
+                    {'source_witness':cue,'pronunciation_route':route}]
         return None
     regional = []
     subject = re.compile(rf'\s*(?:{re.escape(projection["character"])}|he|she|they)'
