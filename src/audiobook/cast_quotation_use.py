@@ -36,10 +36,21 @@ QUOTED_ALTERNATIVE = re.compile(r'\s*[,;]?\s+or\s+(?:(?:only|just|simply)\s+|'+U
 INDIRECT_REPORT = re.compile(
     rf'\b{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}[ \t]+(?:said|wrote|explained|remarked)[ \t]+'
     r'(?:that[ \t]+)?(?:he|she|they)[ \t]*$')
+REFLECTIVE_LEAD = re.compile(
+    r'(?:^|(?<=[.!?])[ \t]+)(?P<subject>He|She|They)[ \t]+'
+    r'(?:(?:had[ \t]+)?(?:thought|knew|remembered|wondered|felt|doubted|realized|realised|believed)'
+    r'|(?:was|were|had been)[ \t]+(?:(?:[a-z]+ly|never|not|always)[ \t]+){0,3}'
+    r'(?:concerned|worried|sure|afraid|certain|convinced|curious|uncertain|bothered|resigned))'
+    r'\b[^.!?;:“”"\r\n]{0,110}\.[ \t]*$')
+CITED_AFTERTHOUGHT = re.compile(
+    r'[ \t]*,?[ \t]+(?:and (?:all that|so on|the like)|as the (?:saying|proverb|adage) (?:goes|went))\.'
+    r'[ \t]+(?P<subject>He|She|They)[ \t]+'
+    r'(?:(?:just|still|only|always|never|[a-z]+ly)[ \t]+){0,3}'
+    r'(?:wanted|thought|knew|remembered|wondered|felt|hoped|decided|doubted|believed|wished)\b')
 
 
-def witness(text, start, end, *, reported_phrases=False):
-    """Return the local clause that makes a quote a mention, comparison or name."""
+def witness(text, start, end, *, reported_phrases=False, recalled_sayings=False):
+    """Return the printed context that identifies a quotation as part of the prose."""
     left = text[max(0,start-120):start].rsplit('\n\n',1)[-1]
     right = text[end:min(len(text),end+65)].split('\n\n',1)[0]
     words = text[start+1:end-1]
@@ -47,6 +58,11 @@ def witness(text, start, end, *, reported_phrases=False):
         return None
     if comparison := COMPARISON.search(left):
         return 'comparison', start-len(left)+comparison.start(), end
+    if (recalled_sayings and (text[start],text[end-1]) in (("'", "'"),('‘','’'))
+            and words.lstrip()[:1].isupper() and len(words.split())>=4
+            and (frame:=REFLECTIVE_LEAD.search(left)) and (aside:=CITED_AFTERTHOUGHT.match(right))
+            and frame['subject']==aside['subject'] and not VOCAL.search(frame[0])):
+        return 'recalled_saying',start-len(left)+frame.start('subject'),end+aside.end()
     if (reported_phrases and (indirect:=INDIRECT_REPORT.search(left)) and words[0].islower()
             and not re.search(r'[.!?:;…]',words) and re.match(r'[ \t]*[.,;!?]',right)):
         return 'reported_phrase',start-len(left)+indirect.start(),end

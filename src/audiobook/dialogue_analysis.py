@@ -1779,7 +1779,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if (fragment['id'] in group_turns or (first,last) in spoken or len(fragment['parts'])!=1
                         or fragment.get('narrative_use')):
                     continue
-                if use := witness(text,first,last,reported_phrases=identity_revision>=120):
+                if use := witness(text,first,last,reported_phrases=identity_revision>=120,
+                                  recalled_sayings=identity_revision>=159):
                     kind,start,end = use
                     parts = source_parts(start,end)
                     if len(parts)==1:

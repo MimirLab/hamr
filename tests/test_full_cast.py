@@ -5173,6 +5173,51 @@ def test_quoted_fragment_inside_reported_prose_keeps_the_narrator():
     assert cited['id'] not in {row['id'] for row in cast_analysis.targets(analysis)}
 
 
+@pytest.mark.parametrize('case',['afterthought','proverb','different_subject','reported_aloud','double_quotes'])
+def test_a_recalled_saying_stays_with_the_surrounding_reflection(case):
+    from audiobook import cast_analysis
+    from audiobook.core import key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+
+    saying = '‘The road is shorter with good company,’'
+    if case=='double_quotes':
+        saying = '“The road is shorter with good company,”'
+    tail = {
+        'afterthought':'and so on. She still hoped the others would come.',
+        'proverb':'as the proverb goes. She hoped the others would come.',
+        'different_subject':'and so on. He still hoped the others would come.',
+        'reported_aloud':'said Lena. She still hoped the others would come.',
+        'double_quotes':'and so on. She still hoped the others would come.',
+    }[case]
+    source = f'She was not unduly worried about the journey. {saying} {tail}'
+    doc = Document('The road','text','recalled-saying',[Block('body',source,{})])
+    config = {'roles':{'lena':{'label':'Lena'}}}
+    result = plan(doc,{'full_cast':config})
+    cited, = result['full_cast']['quotation_fragments']
+    if case=='reported_aloud':
+        assert cited['speaker']=='lena' and cited['basis']=='explicit_reporting_clause'
+    elif case in ('afterthought','proverb'):
+        use = cited['narrative_use']
+        assert cited['speaker'] is None and use['kind']=='recalled_saying'
+        assert saying in source[use['source']['start']:use['source']['end']]
+        before = Analysis(doc,config,shared_speech=True,identity_revision=for_rules('faithful-252'))
+        target, = cast_analysis.targets(before)
+        assert target['id']==cited['id']
+        proof = {'block':'body','start':0,'end':len(source),'visible_sha256':digest(source.encode())}
+        receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+                   'decisions':{target['id']:{'parts':target['proof'],'speaker':'lena','request_sha256':'saying'}},
+                   'oversized':[],'runs':[{'request_sha256':'saying','targets':[target['id']],'source':[proof]}]}
+        policy = {'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}}
+        assert plan(doc,policy,rule_revision='faithful-252')['full_cast']['quotation_fragments'][0]['speaker']=='lena'
+        replay = plan(doc,policy)
+        assert replay['full_cast']['quotation_fragments'][0]['narrative_use']==use
+        assert replay['full_cast']['analysis']['stale']==[target['id']]
+        assert [u['cast']['speaker'] for u in replay['utterances'] if saying in u['text']]==['narrator']
+    else:
+        assert 'narrative_use' not in cited
+
+
 @pytest.mark.parametrize(('greeting','bridge','other','expected'), [
     ('Sonia','Sonia had a fair point.','Mira','Bram'),
     ('Soni','Sonia had a fair point.','Mira','Bram'),
