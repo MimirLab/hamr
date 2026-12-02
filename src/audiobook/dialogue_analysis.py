@@ -202,11 +202,20 @@ def split_speech_report(cues, *, addressed=False, announcements=False, gesture=F
     return re.compile(rf"[ \t]+(?:{report}){attachment}[ \t]*(?P<stop>[,.;])[ \t]+(?:{quoted})")
 
 
+def mixed_sibling_report(cues):
+    """Locate a named speech tag followed by a complete mixed quotation."""
+    actor = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+    return re.compile(
+        rf'[ \t]+(?:{actor}[ \t]+(?:{cues})|(?:{cues})[ \t]+{actor})'
+        r'(?:[ \t]+[a-z]+ly)?[ \t]*[,.][ \t]+'
+        r'(?P<quote>"[^"“”\r\n]+[.!?…]”|“[^"“”\r\n]+[.!?…]")')
+
+
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
                mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
                narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
                gesture_report=None, named_cutoff_beats=False, supplemental_mixed_reports=False,
-               vocal_effort_reports=False):
+               vocal_effort_reports=False,sibling_report=None):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -218,7 +227,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report,
                            gesture_report=gesture_report,named_cutoff_beats=named_cutoff_beats,
                            supplemental_mixed_reports=supplemental_mixed_reports,
-                           vocal_effort_reports=vocal_effort_reports)
+                           vocal_effort_reports=vocal_effort_reports,sibling_report=sibling_report)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -232,7 +241,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report,
                                 gesture_report=gesture_report,named_cutoff_beats=named_cutoff_beats,
                                 supplemental_mixed_reports=supplemental_mixed_reports,
-                                vocal_effort_reports=vocal_effort_reports)
+                                vocal_effort_reports=vocal_effort_reports,sibling_report=sibling_report)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -322,9 +331,10 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
                     narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
                     gesture_report=None,named_cutoff_beats=False,supplemental_mixed_reports=False,
-                    vocal_effort_reports=False):
+                    vocal_effort_reports=False,sibling_report=None):
     result = QuoteScan()
     stack = []
+    sibling_ends = {}
     line_has_text = False
     backslashes = 0
     for position, character in enumerate(text):
@@ -365,6 +375,17 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                 and (before in '.!?,;:—–…' or text.endswith('--',0,position))):
             # The parent closes at the following mark. This repeated opener
             # closes the child while its printed glyph and offsets stay intact.
+            closes = mixed = True
+        elif len(stack)==1 and sibling_ends.get(stack[-1]['start'])==position:
+            mixed = character!=stack[-1]['closing']
+            closes = True
+        elif (sibling_report and len(stack)==1 and before in ',.!?…—–'
+              and (stack[-1]['opening'],character) in (('"','”'),('“','"'))
+              and '\n' not in text[stack[-1]['start']:position]
+              and (sibling:=sibling_report.match(text,position+1))):
+            # The adjacent quote supplies a second verified boundary. Its
+            # speaker remains independent of this punctuation recovery.
+            sibling_ends[sibling.start('quote')] = sibling.end('quote')-1
             closes = mixed = True
         elif stack and character == '"' and stack[-1]['closing'] == '”' and before in '.!?,;:':
             paragraph_end = text.find('\n\n', position)
@@ -1454,6 +1475,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                        announcements=identity_revision>=131) if identity_revision>=125 else None)
     gesture_report = (split_speech_report(cue_pattern,addressed=True,announcements=True,gesture=True)
                       if identity_revision>=133 else None)
+    sibling_report = mixed_sibling_report(cue_pattern) if identity_revision>=150 else None
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
         actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'
@@ -1532,7 +1554,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           adverbial_mixed_reports=identity_revision>=120,
                           split_report=split_report,gesture_report=gesture_report,
                           named_cutoff_beats=identity_revision>=144,supplemental_mixed_reports=identity_revision>=145,
-                          vocal_effort_reports=identity_revision>=146)
+                          vocal_effort_reports=identity_revision>=146,sibling_report=sibling_report)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines

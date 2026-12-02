@@ -5875,6 +5875,20 @@ def test_thought_followed_by_a_gesture_can_introduce_the_same_actors_question(na
         assert fragment['basis']=='explicit_reporting_clause'
 
 
+def test_mixed_sibling_boundaries_keep_independent_speakers_and_reporting_prose():
+    text = '“The bell just rang," said Mara. "Where did it come from?” asked Ivo. The hall went quiet.'
+    doc = Document('The bell','text','independent-mixed-sibling-speakers',[Block('line',text,{})])
+    reading = plan(doc,{'full_cast':True})
+    labels = {role['id']:role['label'] for role in reading['full_cast']['roles']}
+    quotes = reading['full_cast']['quotation_fragments']
+    assert [labels[row['speaker']] for row in quotes]==['Mara','Ivo']
+    assert [text[p['start']:p['end']] for q in quotes for p in q['parts']]==[
+        '“The bell just rang,"','"Where did it come from?”',
+    ]
+    for phrase in ('said Mara.','asked Ivo.','The hall went quiet.'):
+        assert [row['cast']['speaker'] for row in reading['utterances'] if phrase in row['text']]==['narrator']
+
+
 def test_recovered_mixed_quote_distinguishes_an_unnamed_group_member_from_its_owner():
     sources = {
         'earlier':'"Please stay," said Maya.',

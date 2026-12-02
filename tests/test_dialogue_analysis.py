@@ -1,4 +1,4 @@
-from audiobook.dialogue_analysis import quotations
+from audiobook.dialogue_analysis import mixed_sibling_report, quotations
 
 
 def outer(text):
@@ -121,6 +121,28 @@ def test_adverbial_mixed_quote_recovery_is_limited_to_the_paragraph_ending_tag()
     prior = quotations(source,mixed_top_level=True,postposed_mixed_reports=True)
     scan = quotations(source,mixed_top_level=True,postposed_mixed_reports=True,adverbial_mixed_reports=True)
     assert scan == prior
+
+
+def test_mixed_siblings_close_independently_at_a_named_report():
+    text = ('"What did you hear?” asked Dara quietly. “I mean at the gate." The hall fell quiet.\n\n'
+            '“I heard the bell," said Rowan. "It rang twice.” He pointed upstairs.\n\n'
+            '“Tell us more,” said Dara.')
+    options = {'mixed_top_level':True,'postposed_mixed_reports':True}
+    sibling = mixed_sibling_report('said|asked')
+    scan = quotations(text,**options,sibling_report=sibling)
+    assert not scan.unresolved
+    assert [(text[q.start:q.end],q.depth,q.mixed_delimiters) for q in scan.quotations] == [
+        ('"What did you hear?”',0,True),('“I mean at the gate."',0,True),
+        ('“I heard the bell,"',0,True),('"It rang twice.”',0,True),('“Tell us more,”',0,False),
+    ]
+    nested = '"She said “Wait!” and closed the door," said Rowan.'
+    incomplete = '"Ready?” asked Dara quietly. “The door is open'
+    regular_sibling = '“The bell rang," said Dara. “Let me check the clock.”'
+    interrupted_sibling = '"Can we talk?” asked Dara softly. “The bell might—"'
+    assert quotations(nested,**options,sibling_report=sibling)==quotations(nested,**options)
+    assert quotations(incomplete,**options,sibling_report=sibling)==quotations(incomplete,**options)
+    assert quotations(regular_sibling,**options,sibling_report=sibling)==quotations(regular_sibling,**options)
+    assert quotations(interrupted_sibling,**options,sibling_report=sibling)==quotations(interrupted_sibling,**options)
 
 
 def test_reported_multi_paragraph_quote_has_a_mixed_terminal_closer():
