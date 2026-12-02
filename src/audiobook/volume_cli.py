@@ -35,6 +35,7 @@ def add_commands(sub):
     selection.add_argument('--from-job', metavar='JOB', help='Reuse a saved whole-volume Full Cast plan')
     link.add_argument('members', nargs='+', metavar='VOLUME:ROLE')
     link.add_argument('--cite', action='append', default=[], metavar='VOLUME:BLOCK:START:END')
+    link.add_argument('--extends', metavar='LINK', help='Keep an earlier identity and add the specified roles')
     dossier.add_argument('link')
     actor_file.add_argument('volume', type=int)
     actor_file.add_argument('--actor', action='append', required=True, metavar='LINK_ID=JOB')
@@ -67,7 +68,7 @@ def execute(store, args):
         from . import volume_dossier
 
         if args.series_command == 'link':
-            return volume_dossier.link(store, series, args.cast_analysis, args.members, args.cite)
+            return volume_dossier.link(store, series, args.cast_analysis, args.members, args.cite, extends=args.extends)
         if args.series_command == 'cast-file':
             return volume_dossier.actor_file(store, series, args.cast_analysis, args.volume, args.actor)
         return volume_dossier.dossier(store, series, args.cast_analysis, args.link)
