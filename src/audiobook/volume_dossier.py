@@ -271,27 +271,42 @@ def register_observations(appearance):
     return list(unique.values())
 
 
-def dossier(store, series, mode, identifier):
+def dossier(store, series, mode, identifier, *, number=None):
     identity, revision = read_link(store, series, mode, identifier)
     pins = {item['id']: item['record_sha256'] for item in identity['members']}
+    local_evidence = []
+    if number is not None:
+        volume_cast.selection(series, (number,))
+        pins = {address: checksum for address, checksum in pins.items() if address.startswith(f'{number}:')}
+        local_evidence = [item for item in identity['evidence'] if item['volume'] == number]
+        if not pins and not local_evidence:
+            raise Error('series_link_volume', f'The identity link has no appearance or citation in volume {number}.')
     members = list(resolve_members(store, series, mode, pins, pinned=pins))
-    sources = edition_blocks(store, series, {volume['number'] for volume, _, _ in members})
+    numbers = {number} if number is not None else {volume['number'] for volume, _, _ in members}
+    sources = edition_blocks(store, series, numbers)
     appearances = []
     for volume, record, role in members:
-        number = volume['number']
+        local_number = volume['number']
         local = record['dossiers'].get(role['id'], {})
-        row = {'volume': number, 'title': volume['title'], 'id': f'{number}:{role["id"]}',
+        row = {'volume': local_number, 'title': volume['title'], 'id': f'{local_number}:{role["id"]}',
                'label': role['label'], 'source_sha256': volume['source_sha256']}
         if biography := local.get('biography'):
-            row['biography'] = cited_biography(*sources[number], biography)
+            row['biography'] = cited_biography(*sources[local_number], biography)
         if descriptions := local.get('voice_descriptions'):
-            row['voice_descriptions'] = [{**description, 'source': citation(*sources[number], description['source'])}
+            row['voice_descriptions'] = [{**description, 'source': citation(*sources[local_number], description['source'])}
                                          for description in descriptions]
         if observations := register_observations(row):
             row['register_observations'] = observations
         appearances.append(row)
-    return {'schema_version': SCHEMA, 'series': series['id'], 'revision': revision,
-            'identity': identity, 'appearances': appearances}
+    result = {'schema_version': SCHEMA, 'series': series['id'], 'revision': revision}
+    if number is None:
+        return {**result, 'identity': identity, 'appearances': appearances}
+    volume, blocks = sources[number]
+    if any(item['volume_id'] != volume['id'] or item['source_sha256'] != volume['source_sha256']
+           for item in local_evidence):
+        raise Error('series_evidence_changed', f'An identity citation is unavailable in volume {number}.')
+    return {**result, 'identity_link': identifier, 'volume': number, 'appearances': appearances,
+            'evidence': [citation(volume, blocks, item) for item in local_evidence]}
 
 
 def actor_file(store, series, mode, number, choices, registers=()):

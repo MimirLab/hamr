@@ -74,7 +74,17 @@ def test_series_link_keeps_later_source_and_an_earlier_role_label(tmp_path, caps
     assert main([*base, 'dossier', series['id'], identity['id'], '--cast-analysis', 'code']) == 0
     dossier = json.loads(capsys.readouterr().out)
     assert [item['label'] for item in dossier['appearances']] == [envoy['label'], 'Mara Vale']
+    assert dossier['identity'] == identity
     assert dossier['appearances'][1]['voice_descriptions'][0]['source']['volume'] == 2
+    assert main([*base, 'dossier', series['id'], identity['id'], '--cast-analysis', 'code', '--volume', '1']) == 0
+    earlier_only = json.loads(capsys.readouterr().out)
+    assert earlier_only['appearances'] == dossier['appearances'][:1]
+    assert earlier_only['identity_link'] == identity['id'] and earlier_only['volume'] == 1
+    assert earlier_only['evidence'] == [] and 'Mara Vale' not in json.dumps(earlier_only)
+    assert main([*base, 'dossier', series['id'], identity['id'], '--cast-analysis', 'code', '--volume', '2']) == 0
+    later_only = json.loads(capsys.readouterr().out)
+    assert later_only['appearances'] == dossier['appearances'][1:]
+    assert later_only['evidence'] == identity['evidence']
 
     mara_id = mara['id'].partition(':')[2]
     origin = store.get(create(store, second, voice='cast:james-burke',
@@ -333,6 +343,8 @@ def test_dossier_reopens_an_exact_pin_from_another_planner_branch(tmp_path, caps
     writejson(foreign, {**row, 'sha256': checksum, 'issues': 42})
     with pytest.raises(Error, match='saved Full Cast record'):
         volume_dossier.dossier(store, series, 'code', identity)
+    later = volume_dossier.dossier(store, series, 'code', identity, number=2)
+    assert later['appearances'] == before['appearances'][1:]
 
 
 def test_adopting_a_revised_job_keeps_the_old_link_and_uses_the_corrected_cast(tmp_path, monkeypatch):
@@ -395,6 +407,7 @@ def test_series_dossier_can_extend_a_published_identity_after_appending_a_volume
     current = volumes.append(store, original['id'], [third], expect_revision=1)
     assert volume_dossier.dossier(store, current, 'code', old_id) == before
     assert volume_dossier.dossier(store, current, 'code', saved['id'])['revision'] == 1
+    assert volume_dossier.dossier(store, current, 'code', old_id, number=1)['revision'] == 1
     later = list(volumes.documents(store, current))[2][1].blocks[0]
     proof = f'3:{later.id}:0:{len(later.source)}'
     assert main([*base, 'link', original['id'], '--extends', old_id, '--cite', proof, '--cast-analysis', 'code']) == 0
@@ -403,6 +416,10 @@ def test_series_dossier_can_extend_a_published_identity_after_appending_a_volume
     assert with_evidence['evidence'][1]['text'] == 'Mara Vale was the commander.'
     assert volume_dossier.dossier(store, current, 'code', with_evidence['id'])['appearances'] == before['appearances']
     assert volume_cast.catalog(store, current, 'code')['volumes'][2]['status'] == 'pending'
+    local = volume_dossier.dossier(store, current, 'code', with_evidence['id'], number=3)
+    assert local['appearances'] == [] and local['evidence'] == with_evidence['evidence'][1:]
+    with pytest.raises(Error, match='no appearance or citation in volume 3'):
+        volume_dossier.dossier(store, current, 'code', old_id, number=3)
 
     catalog = volume_cast.prepare(store, current, 'code', [3])
     commander = catalog['volumes'][2]['roles'][0]['id']

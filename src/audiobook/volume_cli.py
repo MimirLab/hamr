@@ -43,6 +43,7 @@ def add_commands(sub):
     link.add_argument('--cite', action='append', default=[], metavar='VOLUME:BLOCK:START:END')
     link.add_argument('--extends', metavar='LINK', help='Keep an earlier identity and add roles or citations')
     dossier.add_argument('link')
+    dossier.add_argument('--volume', type=int, help='Show the appearance and evidence in one source edition')
     actor_file.add_argument('volume', type=int)
     actor_file.add_argument('--actor', action='append', default=[], metavar='LINK_ID=JOB')
     actor_file.add_argument('--register', action='append', default=[], metavar='LINK_ID=OBSERVATION_ID',
@@ -82,5 +83,5 @@ def execute(store, args):
             return volume_dossier.link(store, series, args.cast_analysis, args.members, args.cite, extends=args.extends)
         if args.series_command == 'cast-file':
             return volume_dossier.actor_file(store, series, args.cast_analysis, args.volume, args.actor, args.register)
-        return volume_dossier.dossier(store, series, args.cast_analysis, args.link)
+        return volume_dossier.dossier(store, series, args.cast_analysis, args.link, number=args.volume)
     return volumes.inspect(store, args.series, revision=args.revision, content=args.content)

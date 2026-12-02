@@ -194,6 +194,12 @@ hamr series dossier SERIES_ID LINK_ID --json
 
 The dossier is for production review and can contain spoilers. It gives each appearance its local name and cites claims in the book where the evidence appears. A scene-bound change keeps its original scope. Adding books makes a new series revision. Earlier links remain usable and keep their original cast, even after you prepare newer books or update the narration rules.
 
+Use `--volume NUMBER` to review the linked character in one book. The view includes that volume's local appearance and source citations. A book that reveals the identity without a speaking appearance can show its citations on their own.
+
+```sh
+hamr series dossier SERIES_ID LINK_ID --volume 1 --json
+```
+
 To find a later title or description for a known character, give `series evidence` one prepared role and a literal phrase. The searched volume only needs a verified source edition. If a previously linked role was prepared by an older planner, pass `--link` to search with the cast record pinned by that identity link. Search results include both mention ranges and a citation you can copy.
 
 ```sh
