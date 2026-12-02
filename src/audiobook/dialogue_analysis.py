@@ -2562,7 +2562,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     text,context,locations,reports,roles,block_order,repeated_questions=identity_revision>=118,
                     reported_reactions=identity_revision>=119,reciprocal_addresses=identity_revision>=121,
                     reported_exchanges=identity_revision>=122,returning_exchanges=identity_revision>=123,
-                    displayed_questions=identity_revision>=134,silent_resumptions=identity_revision>=135):
+                    displayed_questions=identity_revision>=134,silent_resumptions=identity_revision>=135,
+                    group_questions=identity_revision>=139):
                 attribute(fragment,owner,'verified_cast_report',report)
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}

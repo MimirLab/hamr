@@ -4,7 +4,7 @@ from .abbreviations import EMAIL_LOCAL
 from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=232
+RULE_NUMBER=233
 RULES=f'faithful-{RULE_NUMBER}'
 # A separate development branch used 184 through 205 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,RULE_NUMBER+1))

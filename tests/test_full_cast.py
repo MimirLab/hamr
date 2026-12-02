@@ -5734,3 +5734,36 @@ def test_ordinary_action_before_an_ascii_ellipsis_keeps_its_existing_speaker():
     anchor,reply = result['full_cast']['quotation_fragments']
     assert anchor['speaker']==reply['speaker']
     assert reply['basis']=='cast_exchange'
+
+
+@pytest.mark.parametrize('beat,question,response,verified',[
+    ('Mira turned toward the crowd, smiling.','“Could you hear the bell?”','They all nodded.',True),
+    ('Mira faced the others.','“Are you all ready?”','Everyone nodded.',True),
+    ('Mira faced the others.','“Did you hear it?”','Oren laughed.',False),
+    ('Mira faced the others.','“Mira, did you hear it?”','They all nodded.',False),
+    ('Mira faced the others.','“Did you hear it?” asked Oren.','They all nodded.',False),
+    ('Mira faced the others.','“Did the bell ring?”','They all nodded.',False),
+])
+def test_group_acknowledgment_verifies_the_named_questioner(beat,question,response,verified):
+    paragraphs = (
+        '“Wait,” said Mira.',
+        f'{beat} {question}',
+        f'{response} “That was loud,” said Oren.',
+    )
+    doc = Document('Hall','text','named-question-and-group-acknowledgment',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    q, = [row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='1']
+    if verified:
+        owners = {row['id']:row['label'] for row in cast['roles']}
+        assert owners[q['speaker']]=='Mira' and q['basis']=='verified_cast_report'
+        before,after = q['attribution_witness']['parts']
+        assert before=={'block':'1','start':0,'end':len(paragraphs[1]),
+                        'visible_sha256':digest(paragraphs[1].encode())}
+        assert after=={'block':'2','start':0,'end':len(response),'visible_sha256':digest(response.encode())}
+        reads = [(row['text'],row['cast']['label']) for row in result['utterances']]
+        assert (beat,'Narrator') in reads and (question,'Mira') in reads
+        assert (response,'Narrator') in reads
+    else:
+        assert q.get('basis')!='verified_cast_report'

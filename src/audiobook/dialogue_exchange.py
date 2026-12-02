@@ -26,6 +26,15 @@ NO_REPLY = re.compile(
 RESUME_OTHERWISE = re.compile(r'(?:all right|alright|okay|fine|very well|well then)(?:, fine| then)?[,!.…]?',re.I)
 RESUME_REPORT = re.compile(
     r'(?P<actor>he|she|they)[ \t]+(?:said|added|continued|murmured|muttered)\.[ \t]*',re.I)
+TURN_TO_GROUP = re.compile(
+    rf'[ \t]*(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[ \t]+'
+    r'(?:(?:turned|looked)(?: back)? (?:to|towards?)|faced) '
+    r'(?:the (?:rest of them|others|group|crowd)|everyone|everybody|'
+    r'(?:his|her|their) (?:friends|companions))'
+    r'(?:,[ \t]+[a-z]+ing)?\.[ \t]*')
+GROUP_ACKNOWLEDGMENT = re.compile(
+    r'[ \t]*(?:They(?: all)?|The (?:others|group|crowd)|Everyone|Everybody)[ \t]+'
+    r'(?:nodded|shook (?:their|his|her) heads?|murmured in agreement)\.')
 SENTENCE_BREAK = re.compile(r'[.!?][ \t]+')
 TURN_BREAK = re.compile(r"\s*(?:--|[—–])?\s*")
 REFLECTION = re.compile(r"\s*(?:had\s+)?(?:meant|wanted|intended)\s+to\s+(?:say|ask)\b",re.I)
@@ -115,7 +124,8 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
 
 def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False,
                            reported_reactions=False, reciprocal_addresses=False, reported_exchanges=False,
-                           returning_exchanges=False, displayed_questions=False, silent_resumptions=False):
+                           returning_exchanges=False, displayed_questions=False, silent_resumptions=False,
+                           group_questions=False):
     """Resolve a source-owned response using a named action or a confirmed name answer."""
     offsets = [start for _,start,_ in locations]
     own = [reports.get(quote['fragment']['id']) for quote in quotes]
@@ -192,6 +202,39 @@ def answers_with_witnesses(text, quotes, locations, reports, roles, block_order,
         yield from questions_after_displayed_requests(text,quotes,locations,reports,roles,block_order,offsets)
     if silent_resumptions:
         yield from resumes_after_silence(text,quotes,locations,reports,roles,block_order,offsets)
+    if group_questions:
+        yield from addressed_group_questions(text,quotes,locations,reports,roles,block_order,offsets)
+
+
+def addressed_group_questions(text, quotes, locations, reports, roles, block_order, offsets):
+    """Link a turn toward a group to its question and the group's immediate response."""
+    for quote in quotes:
+        fragment = quote['fragment']
+        if (fragment.get('basis') not in (None,'contextual_speaker') or fragment['id'] in reports
+                or len(fragment['parts'])!=1 or fragment.get('continued') or fragment.get('narrative_use')
+                or fragment.get('spoken_form')):
+            continue
+        line = spoken(text,quote)
+        if not line.endswith('?') or not SECOND_PERSON.search(line):
+            continue
+        i = bisect_right(offsets,quote['start'])-1
+        if i+1==len(locations):
+            continue
+        _,start,end = locations[i]
+        _,reply_start,reply_end = locations[i+1]
+        if (text[quote['end']:end].strip() or text[end:reply_start]!='\n\n'
+                or not (turn:=TURN_TO_GROUP.fullmatch(text,start,quote['start']))
+                or not (response:=GROUP_ACKNOWLEDGMENT.match(text,reply_start,reply_end))):
+            continue
+        names = named_roles(roles,fragment['scene'])
+        actors = addressed_owners(turn['actor'],names)
+        if len(actors)!=1:
+            continue
+        owner, = actors
+        if fragment['speaker'] not in (None,owner) or addressed_role(line,names)==owner:
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,turn.start(),response.end()):
+            yield fragment,owner,None,proof
 
 
 def question_anchor(text, quote, reports, locations, offsets, names, owner):
