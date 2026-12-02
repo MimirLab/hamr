@@ -26,6 +26,7 @@
 - When both speech observers corroborate a supported mistaken negation, Hamr can expand the contraction in a bounded replacement request. Both observers check the full replacement against the printed passage. The speech comparator also checks spoken and written rank decades by the same numeric value.
 - Speech comparison can recognize the matching number for a Roman-numeral book part or a labeled tier. It also recognizes “St.” for a printed “Saint” in a matching place name such as Mount Saint Helens.
 - Speech comparison recognizes matching Roman-numeral values in stage-power headings and in named abilities with a printed rarity. The number and its neighboring words still have to agree.
+- When only a few automatic retakes remain, the final speech check can stop collecting new second-observer readings once it has enough corroborated replacements. It checks possible source losses and reactions first, and all unresolved passages stay in review.
 - Full Cast spells out a source-owned opening chapter number and pauses between a complete printed title and its following prose in the synthesis request.
 - Short actor replies in TEI use the same automatic opening-word check as replies whose speaker was inferred from prose. Authored speaker identities and quote boundaries are preserved.
 

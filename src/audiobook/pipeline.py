@@ -276,6 +276,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
 
             nonlocal confirming_observer
             byid={u['id']:u for u in j['plan']['utterances']};candidates=[]
+            priority = set()
             source=j['document']['source_sha256']
             open_findings=[r for r in j.get('listening_findings',[]) if r['status']=='open']
             listening={r['clip_key'] for r in open_findings}
@@ -297,6 +298,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     # never take retake budget from source-word faults.
                     if final and comparison_tokens(first):
                         candidates.append((row,None,False,(),False,None))
+                        priority.add(u['id'])
                     continue
                 if len(state['retakes'])>=max_retakes:
                     continue
@@ -340,6 +342,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             extra_ending = extra_final_words(comparison_tokens(u['text']),comparison_tokens(first))
                 if mismatch or alignment or residual or extra_ending or short_opening:
                     candidates.append((row,alignment,residual,extra_ending,short_opening,None))
+                    if not mismatch.isdisjoint(SOURCE_LOSSES) or short_opening:
+                        priority.add(u['id'])
             confirmed=[]
             endings=[]
             if second_model and candidates:
@@ -356,19 +360,50 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         confirming_observer=False
                         state['second_observer_status']='unavailable'
                 if not confirming_observer:return confirmed
-                progress('second_observer',candidates=len(candidates))
-                try:
-                    others,observed_identity=observe([byid[row['utterance']] for row,*_ in candidates],second_model)
-                except (FileNotFoundError,Error) as exc:
-                    if isinstance(exc,Error) and exc.code not in ('asr_environment','asr_failed','asr_contract'):raise
-                    confirming_observer=False
-                    state['second_observer_status']='unavailable'
-                    return confirmed
-                if observed_identity!=confirming_observer:
-                    confirming_observer=False
-                    state['second_observer_status']='changed_model'
-                    return confirmed
-                for (row,alignment,residual,extra_ending,short_opening,expanded_position),other in zip(candidates,others):
+                available = max_retakes - len(state['retakes'])
+                bounded = final and available > 0 and len(candidates) > qa_cache.BATCH_SIZE
+                eligible = set()
+
+                def confirm(unit,reasons,witness):
+                    confirmed.append((unit,reasons,witness))
+                    # A priority candidate may corroborate a lesser difference.
+                    # Earlier ordinary candidates still outrank those differences.
+                    if bounded and not unit.get('reaction') and (
+                        unit['id'] not in priority or not reasons.isdisjoint(SOURCE_LOSSES)
+                    ):
+                        identity = jobs.take_selection(unit)
+                        expansion = jobs.negation_retake_index(j,unit,reasons,witness) is not None
+                        if jobs.automatic_retake_allowed(state['retakes'],identity,expansion=expansion):
+                            eligible.add(identity)
+
+                def observation_pairs():
+                    nonlocal confirming_observer
+                    batches = [candidates]
+                    if bounded:
+                        first = [item for item in candidates if item[0]['utterance'] in priority]
+                        ordinary = [item for item in candidates if item[0]['utterance'] not in priority]
+                        size = qa_cache.BATCH_SIZE
+                        batches = ([first] if first else []) + [ordinary[i:i+size] for i in range(0,len(ordinary),size)]
+                    checked = 0
+                    for batch in batches:
+                        if bounded and len(eligible) >= available:
+                            break
+                        progress('second_observer',candidates=len(candidates),candidates_checked=checked)
+                        try:
+                            others,observed_identity=observe([byid[row['utterance']] for row,*_ in batch],second_model)
+                        except (FileNotFoundError,Error) as exc:
+                            if isinstance(exc,Error) and exc.code not in ('asr_environment','asr_failed','asr_contract'):raise
+                            confirming_observer=False
+                            state['second_observer_status']='unavailable'
+                            return
+                        if observed_identity!=confirming_observer:
+                            confirming_observer=False
+                            state['second_observer_status']='changed_model'
+                            return
+                        yield from zip(batch,others)
+                        checked += len(batch)
+
+                for (row,alignment,residual,extra_ending,short_opening,expanded_position),other in observation_pairs():
                     u=byid[row['utterance']]
                     if other['utterance']!=row['utterance'] or other['pcm_sha256']!=row['pcm_sha256']:
                         raise Error('qa_clip_changed','Speech changed between independent observations.',
@@ -376,19 +411,19 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     first,second=row['comparison_text'],spoken_observation(other,u)
                     if u.get('reaction'):
                         if words:=shared_speech(first,second):
-                            confirmed.append((u,{'reaction_spoken_words'},
-                                              {'pcm_sha256':row['pcm_sha256'],'observer_sha256':[key(observer),key(confirming_observer)],
-                                               'matched_words':words}))
+                            confirm(u,{'reaction_spoken_words'},
+                                    {'pcm_sha256':row['pcm_sha256'],'observer_sha256':[key(observer),key(confirming_observer)],
+                                     'matched_words':words})
                         continue
                     if expanded_position is not None:
                         expected = comparison_tokens(u['text'])
                         heard = [comparison_tokens(first),comparison_tokens(second)]
                         if (any(words != expected for words in heard)
                                 and qa_cache.reading(u,other,other,{},confirming_observer)['timing_valid']):
-                            confirmed.append((u,{'negation_expansion_disagreement'},
-                                              {'pcm_sha256':row['pcm_sha256'],
-                                               'observer_sha256':[key(observer),key(confirming_observer)],
-                                               'negation_token_index':expanded_position}))
+                            confirm(u,{'negation_expansion_disagreement'},
+                                    {'pcm_sha256':row['pcm_sha256'],
+                                     'observer_sha256':[key(observer),key(confirming_observer)],
+                                     'negation_token_index':expanded_position})
                         continue
                     shared=corroborated(u['text'],first,second,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
                     if u.get('performance'):
@@ -459,7 +494,13 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             witness['terminal_endings']=terminal_endings
                         if negation_index is not None:
                             witness['negation_token_index'] = negation_index
-                    if shared:confirmed.append((u,shared,witness))
+                    if shared:confirm(u,shared,witness)
+                if not confirming_observer:
+                    return []
+                if bounded:
+                    order = {row['utterance']:index for index,(row,*_) in enumerate(candidates)}
+                    confirmed.sort(key=lambda item:order[item[0]['id']])
+                    endings.sort(key=lambda item:order[item[0]['id']])
             if endings and len(confirmed)+len(state['retakes'])<max_retakes:
                 progress('checking_disputed_endings',candidates=len(endings))
                 try:

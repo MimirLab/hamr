@@ -249,6 +249,75 @@ def test_bounded_pipeline_resumes_cached_work_and_observations_without_resetting
     assert state['observed_unique_takes']==state['historical_observed_unique_takes']==2
 
 
+@pytest.mark.parametrize('case',['first batch','second batch','later source loss'])
+def test_final_secondary_observations_stop_after_filling_the_retake_budget(tmp_path,monkeypatch,case):
+    from audiobook import qa_cache
+
+    passages = [f'The {color} flag remained clear in the daylight.' for color in
+                ('red','pink','white','green','blue')]
+    if case == 'later source loss':
+        passages[-1] = 'At sunrise Nora drew a line in the ledger.'
+    source = tmp_path/'book.md'
+    source.write_text('\n\n'.join(passages))
+    store,job = prepared(tmp_path,source)
+    primary, secondary = Path('/primary'), Path('/secondary')
+    calls = []
+    generated = []
+    earlier = {unit['id'] for unit in job['plan']['utterances'][:2]}
+
+    def identity(python,model,worker):
+        return {'model_files':{'model.bin':model.name}}
+
+    def observe(store,job,units,python,model):
+        if model == secondary:
+            calls.append([unit['id'] for unit in units])
+        rows = []
+        for unit in units:
+            receipt = jobs.valid_take(store,job,unit,jobs.clip_key(unit,job))
+            heard = unit['text']
+            agrees_with_source = case == 'second batch' and model == secondary and unit['id'] in earlier
+            if unit.get('seed',42) == 42 and not agrees_with_source:
+                heard = heard.removeprefix('At sunrise ').replace('remained','looked')
+            rows.append({'utterance':unit['id'],'text':heard,'pcm_sha256':receipt['sha256'],
+                         'audio_seconds':receipt['seconds'],'audio_samples':receipt['samples'],
+                         'segments':[{'start':0,'end':receipt['seconds'],'text':heard}]})
+        return rows,identity(python,model,None),{}
+
+    def confirm_replacements(store,job,targets,python,model,excluded,**options):
+        return identity(python,model,None),{unit['id']:row for unit,row in targets}
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,text,voice,seed=42):
+            generated.append(text)
+            pcm = (np.sin(np.arange(RATE)*2*np.pi*330/RATE)*10000).astype('<i2').tobytes()
+            return validate_pcm(pcm)
+
+    monkeypatch.setattr(qa_cache,'BATCH_SIZE',2)
+    monkeypatch.setattr(qa_cache,'observer_identity',identity)
+    monkeypatch.setattr(qa_cache,'observe',observe)
+    monkeypatch.setattr(qa_cache,'observe_subset',confirm_replacements)
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    result = pipeline.run(store,job['id'],Path('/unused'),primary,secondary,max_retakes=1)
+    units = job['plan']['utterances']
+    if case == 'later source loss':
+        selected = units[-1]
+        expected_calls = [[selected['id']]]
+    else:
+        selected = units[2] if case == 'second batch' else units[0]
+        expected_calls = [[unit['id'] for unit in units[:2]]]
+        if case == 'second batch':
+            expected_calls.append([unit['id'] for unit in units[2:4]])
+    assert generated == [selected['text']]
+    assert calls == expected_calls
+    assert result['status']=='needs_review'
+    saved = store.get(job['id'])
+    assert len(saved['audio_review'])==len(units)-1 and not saved.get('audio_acceptances')
+    assert saved['automatic_retakes'][0]['identity']==jobs.take_selection(selected)
+
+
 @pytest.mark.parametrize('prepare_clear',[False,True])
 def test_incomplete_source_never_publishes_even_after_clear_work_is_prepared(tmp_path,monkeypatch,prepare_clear):
     source=tmp_path/'book.md';source.write_text('Clear source text.')
