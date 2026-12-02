@@ -40,6 +40,15 @@ NAMED_REACTION = re.compile(
     r'(?P<verb>fidgeted|shifted|sighed|hesitated|paused|swallowed)(?:[ \t]+[a-z]+ly)?\.[ \t]*')
 REACTION_CUTOFF = re.compile(r'(?:—|–|--|…|\.\.\.)[ \t]*$')
 REACTION_SPEECH = re.compile(r'(?i:(?:I|we)\b)[^\r\n]+[.!?][ \t]*$')
+STARTLED_ONSET = re.compile(
+    rf'[ \t]*(?P<actor>{NAME})[ \t]+(?P<verb>choked|sputtered|gasped)\.[ \t]*')
+STARTLED_QUESTION = re.compile(r'(?i:what|why|how|where|when|who)\b')
+FOLLOWUP_QUESTION = re.compile(r'\?[!]*[ \t]+(?i:what|why|how|where|when|who)\b')
+ADDRESSES_LISTENER = re.compile(r'\b(?:you|your|yours|yourself)\b',re.I)
+REACTION_CONTINUES = re.compile(
+    r"[ \t]+(?:He|She)[ \t]+(?:couldn['’]t (?:seem to )?stop|kept|was still)[ \t]+"
+    r"(?:trembling|shaking|shivering|gasping|stammering)\.[ \t]*")
+STRAINED_VOICE = frozenset(('croaked','gasped','choked','stammered','gritted out'))
 PARAGRAPH_END = re.compile(r'[ \t]*(?=\n\n|\Z)')
 APPOSITIVE = r',[ \t]+(?:the|a|an)(?:[ \t]+[a-z]+(?:-[a-z]+)*){1,6},'
 SUBORDINATOR = r'(?i:after|although|as|because|before|if|once|since|though|unless|until|when|whenever|where|while|whilst)'
@@ -174,13 +183,51 @@ def named_reaction_speech(text, outer, reports, witness):
                 reports[quote] = {**report_from_match(quote,beat),'introduction_witness':proof}
 
 
-def observe(text, quotes, direct, witness, *, appositive_cues=None, named_reactions=False):
+def startled_questions(text, outer, reports, witness):
+    """Associate short, consecutive questions with a printed reaction or speech tag."""
+    for index,quote in enumerate(outer):
+        if quote in reports or quote.continued_at or not PARAGRAPH_END.match(text,quote.end):
+            continue
+        words = text[quote.start+1:quote.end-1].strip()
+        if not (question:=STARTLED_QUESTION.match(words)) or '?' not in words[-2:]:
+            continue
+        if '\n\n' in words or ADDRESSES_LISTENER.search(words):
+            continue
+        previous = outer[index-1] if index else None
+        before = previous.end if previous else 0
+        seam = text.rfind('\n\n',before,quote.start)
+        if (beat:=STARTLED_ONSET.fullmatch(text,seam+2 if seam>=0 else before,quote.start)):
+            if person_name(beat['actor']) and FOLLOWUP_QUESTION.search(words):
+                if proof:=witness(beat.start(),quote.end):
+                    reports[quote] = {**report_from_match(quote,beat),'introduction_witness':proof}
+            continue
+        if not previous or not plain_quote(previous) or text[previous.start]!=text[quote.start]:
+            continue
+        lead = reports.get(previous)
+        if (not named_report(lead) or lead['verb'] not in STRAINED_VOICE
+                or not previous.end<=lead['reporting_start']<lead['reporting_end']<=quote.start
+                or text[previous.end:lead['reporting_start']].strip(' \t')
+                or '\n' in text[previous.end:quote.start]):
+            continue
+        earlier = text[previous.start+1:previous.end-1].strip()
+        if (earlier.rstrip('?!').casefold()!=question[0].casefold()
+                or '?' not in earlier[-2:] or not (reaction:=REACTION_CONTINUES.fullmatch(
+                    text,lead['reporting_end'],quote.start))):
+            continue
+        if proof:=witness(previous.start,quote.end):
+            reports[quote] = {**lead,'quote':quote,'reporting_end':reaction.end(),
+                              'introduction_witness':proof}
+
+
+def observe(text, quotes, direct, witness, *, appositive_cues=None, named_reactions=False, startled=False):
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
     if appositive_cues is not None:
         appositive_speech(text,outer,reports,witness,appositive_cues)
     if named_reactions:
         named_reaction_speech(text,outer,reports,witness)
+    if startled:
+        startled_questions(text,outer,reports,witness)
     for index,(left,reply) in enumerate(zip(outer,outer[1:])):
         if (not plain_quote(left) or not CUTOFF.search(text,left.start+1,left.end-1)
                 or not (opening:=PARENTHETICAL_OPEN.match(text,left.end,reply.start))):

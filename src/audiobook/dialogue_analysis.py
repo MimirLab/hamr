@@ -670,7 +670,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
                     action_reports=False, interposed_reports=False, repeated_word_reports=False,
                     named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False, addressed_reports=False,
-                    announcements=False, revealed_speakers=False, strained_reports=False):
+                    announcements=False, revealed_speakers=False, strained_reports=False, croaked_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
     from .dialogue_titles import fold_title_wraps
@@ -772,7 +772,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         complete_tags.extend(re.compile(rf'[ \t]+{tag}{adverb}(?=[ \t]*[,.;!?]|$)')
                              for tag in (rf'{speaker}[ \t]+{cue}',rf'{cue}[ \t]+{speaker}'))
     if strained_reports:
-        cue = r'(?P<verb>gritted[ \t]+out|growled|snarled)'
+        extra = '|croaked' if croaked_reports else ''
+        cue = rf'(?P<verb>gritted[ \t]+out|growled|snarled{extra})'
         subject = rf'(?P<actor>he|she|they|I|we|{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
         complete_tags.extend(re.compile(rf'[ \t]+{tag}{adverb}{closing}')
                              for tag in (rf'{subject}[ \t]+{cue}',rf'{cue}[ \t]+{subject}'))
@@ -1562,7 +1563,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  named_speech_cues=identity_revision>=117,
                                  split_vocal_reports=identity_revision>=124, introduced_speakers=identity_revision>=127,
                                  addressed_reports=identity_revision>=130, announcements=identity_revision>=131,
-                                 revealed_speakers=identity_revision>=131,strained_reports=identity_revision>=137)
+                                 revealed_speakers=identity_revision>=131,strained_reports=identity_revision>=137,
+                                 croaked_reports=identity_revision>=140)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -1598,7 +1600,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             direct = observe_interjections(text,scan.quotations,direct,exchange_source,
                                            appositive_cues=cue_pattern if identity_revision>=132 else None,
-                                           named_reactions=identity_revision>=134)
+                                           named_reactions=identity_revision>=134,startled=identity_revision>=140)
         if identity_revision>=136:
             from .dialogue_anonymous import observations as described_speakers
 

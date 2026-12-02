@@ -5767,3 +5767,62 @@ def test_group_acknowledgment_verifies_the_named_questioner(beat,question,respon
         assert (response,'Narrator') in reads
     else:
         assert q.get('basis')!='verified_cast_report'
+
+
+@pytest.mark.parametrize('beat,quote,expected',[
+    ('Mira gasped.','“Why did the light go out? Where did it go?!”','Mira'),
+    ('Mira choked.','"How did it come loose? What was that?"','Mira'),
+    ('Mira gasped.','“Why did it stop? Can you tell?”',None),
+    ('Mira choked.','“How are you? What happened?”',None),
+    ('Mira choked on her drink.','“Why did the light go out? Where did it go?”',None),
+])
+def test_two_startled_questions_follow_the_named_reaction(beat,quote,expected):
+    text = f'{beat} {quote}'
+    doc = Document('Night','text','named-startled-questions',[Block('1',text,{})])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {row['id']:row['label'] for row in cast['roles']}
+    q, = cast['quotation_fragments']
+    assert labels.get(q['speaker'])==expected
+    if expected:
+        assert [(row['text'],row['cast']['label']) for row in result['utterances']]==[
+            (beat,'Narrator'),(quote,expected),
+        ]
+        witness, = q['attribution_witness']['parts']
+        assert witness['visible_sha256']==digest(text.encode())
+
+
+@pytest.mark.parametrize('bridge,tail,expected',[
+    ('He kept shivering.','"What was that?!”','Oren'),
+    ('He couldn’t stop shaking.','"What was that?!"','Oren'),
+    ('Mira turned to him.','"What was that?!"',None),
+    ('He kept shivering.','"Where are you going?"',None),
+    ('He kept shivering.','"What was that?!" asked Mira.','Mira'),
+])
+def test_croaked_question_continues_across_the_same_persons_reaction(bridge,tail,expected):
+    text = f'"What?!" Oren croaked. {bridge} {tail}'
+    doc = Document('Night','text','croaked-dialogue-and-continuation',[Block('1',text,{})])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {row['id']:row['label'] for row in cast['roles']}
+    head,reaction = cast['quotation_fragments']
+    assert labels[head['speaker']]=='Oren'
+    if expected:
+        assert labels[reaction['speaker']]==expected
+    else:
+        assert not reaction.get('attribution_witness')
+    assert any(bridge in row['text'] and row['cast']['label']=='Narrator' for row in result['utterances'])
+    if expected=='Oren':
+        proof, = reaction['attribution_witness']['parts']
+        assert digest(text[proof['start']:proof['end']].encode())==proof['visible_sha256']
+
+
+def test_startled_onset_does_not_capture_a_quote_that_spans_separate_paragraphs():
+    doc = Document('Night','text','startled-onset-with-unverified-boundary',[
+        Block('1','Mira gasped. "Where did it go? How could it move?',{}),
+        Block('2','The street was empty.',{}),
+        Block('3','Would the watch arrive?"',{}),
+    ])
+    result = plan(doc,{'full_cast':{}})
+    q, = result['full_cast']['quotation_fragments']
+    assert len(q['parts'])==3 and q['speaker'] is None
