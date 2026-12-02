@@ -4979,6 +4979,38 @@ def test_named_reaction_can_own_an_answer_to_the_immediately_preceding_question(
         assert answer['basis']=='verified_cast_report'
 
 
+@pytest.mark.parametrize(('restatement','expected'), [
+    ('“Your parcel. What did you bring?”', 'Rowan'),
+    ('“Your parcel. Where did you get it?”', None),
+    ('“What did you bring?”', None),
+    ('Mira stepped between them. “Your parcel. What did you bring?”', None),
+    ('“Your parcel. What did you bring?” asked Mira.', None),
+])
+def test_named_listener_answers_a_corroborated_restatement(restatement, expected):
+    lines = (
+        '"What did you bring?" asked Ada.',
+        'Rowan frowned. “What?”',
+        restatement,
+        '"It is a spare key. I put it here for you.”',
+        '“Walk this way,” said Rowan.',
+    )
+    document = Document('A question','text','clarified-question',[
+        Block(str(index),text,{}) for index,text in enumerate(lines)
+    ])
+    older = plan(document,{'full_cast':True},rule_revision='faithful-211')
+    result = plan(document,{'full_cast':True})
+    reading, = [row for row in result['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='3']
+    previous, = [row for row in older['full_cast']['quotation_fragments'] if row['id']==reading['id']]
+    assert previous['speaker'] is None
+    labels = {role['id']:role['label'] for role in result['full_cast']['roles']}
+    assert labels.get(reading['speaker']) == expected
+    if expected:
+        assert reading['basis']=='verified_cast_report'
+        assert [part['visible_sha256'] for part in reading['attribution_witness']['parts']]==[
+            digest(line.encode()) for line in lines[:4]]
+        assert any(row['text']==lines[3] and row['cast']['label']==expected for row in result['utterances'])
+
+
 def test_reversed_cutoff_before_narrated_restart_preserves_later_ownership():
     paragraphs = (
         '"I was going to say—“',

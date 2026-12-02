@@ -9,6 +9,7 @@
 - Full Cast recognizes a named speaker who pipes up before a quotation or whose printed tag says they laughed or gushed.
 - A self-introduction immediately after a reported reassurance can identify the speaker of both lines.
 - Full Cast can assign a short name reply when another speaker immediately confirms the same name. It can also use a named reaction in the next paragraph to identify an answer to the preceding question.
+- A named listener's request for clarification can identify the answer when the original speaker restates the same question with more detail.
 - Long renders checkpoint their committed takes and reuse verified take receipts. Fluid speech checks reuse verified hashes for unchanged model files.
 - A cast register retry can use two matching readings that differ from the printed line only by spacing inside one name.
 

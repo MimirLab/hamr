@@ -2344,7 +2344,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         from .dialogue_exchange import answers_with_witnesses
 
         for _,text,context,locations in scenes:
-            for fragment,owner,report,proof in answers_with_witnesses(text,context,locations,reports,roles,block_order):
+            for fragment,owner,report,proof in answers_with_witnesses(
+                    text,context,locations,reports,roles,block_order,repeated_questions=identity_revision>=118):
                 attribute(fragment,owner,'verified_cast_report',report)
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}

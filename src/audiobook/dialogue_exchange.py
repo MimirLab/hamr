@@ -5,7 +5,7 @@ from itertools import pairwise
 import re
 
 from .core import digest
-from .dialogue_callbacks import attested_continuation, spoken
+from .dialogue_callbacks import attested_continuation, own_report, spoken
 from .dialogue_context import NEUTER_ACTOR, addressed_owners, compatible, named_roles, protected_ownership
 from .dialogue_identity import PERSON_TOKEN, name_answer, normalize_name, person_name
 from .dialogue_visits import ENTRY, OBJECT, narrative, weak_owner
@@ -26,6 +26,8 @@ NAMED_REACTION_ANSWER = re.compile(
     r"(?:frowned|blinked|flinched|hesitated|paused)"
     r"(?:;[ \t]+(?:he|she) [^.?!:\r\n“”\"]{1,110})?\.[ \t]*")
 AFFIRMATIVE_ANSWER = re.compile(r"(?:yes|no)[.!?,]", re.I)
+CLARIFYING_QUESTION = re.compile(r"(?:what|what do you mean)\?",re.I)
+FIRST_PERSON_REPLY = re.compile(r"\bI\b")
 NEW_PARTICIPANT = re.compile(
     r"\b(?:another\s+(?!to\b)[a-z-]+|someone|somebody|stranger|arrived|entered|came in|joined)\b",re.I)
 SEES_VISITOR = re.compile(r'\bI\s+(?:looked\s+(?:down|up|back|around)\s+and\s+)?'
@@ -68,7 +70,7 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
     return evidence
 
 
-def answers_with_witnesses(text, quotes, locations, reports, roles, block_order):
+def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False):
     """Resolve a source-owned response using a named action or a confirmed name answer."""
     offsets = [start for _,start,_ in locations]
     own = [reports.get(quote['fragment']['id']) for quote in quotes]
@@ -130,6 +132,53 @@ def answers_with_witnesses(text, quotes, locations, reports, roles, block_order)
             owner, = owners
             if proof:=exchange_witnesses(text,locations,offsets,block_order,question['start'],reply['end']):
                 yield fragment,owner,None,proof
+    if repeated_questions:
+        yield from answers_after_clarification(text,quotes,locations,reports,roles,block_order,offsets)
+
+
+def answers_after_clarification(text, quotes, locations, reports, roles, block_order, offsets):
+    """Tie an answer to the named listener after the caller restates a question."""
+    for i in range(len(quotes)-3):
+        question,clarification,repeated,answer = quotes[i:i+4]
+        caller,listener,restatement,reply = (row['fragment'] for row in (question,clarification,repeated,answer))
+        if (reply['speaker'] is not None or not caller['speaker'] or not repeated['bare'] or not answer['bare']
+                or any(row['id'] in reports for row in (listener,restatement,reply))
+                or any(len(row['parts'])!=1 or row['continued'] or row.get('narrative_use')
+                       or row.get('spoken_form') or row.get('first_person_report')
+                       for row in (caller,listener,restatement,reply))):
+            continue
+        report = own_report(question,reports)
+        asked = spoken(text,question).casefold()
+        restated = spoken(text,repeated).casefold()
+        answered = spoken(text,answer)
+        if (not report or not asked.endswith('?') or not SECOND_PERSON.search(asked)
+                or not CLARIFYING_QUESTION.fullmatch(spoken(text,clarification))
+                or not restated.endswith(asked) or not FIRST_PERSON_REPLY.search(answered)
+                or not SECOND_PERSON.search(answered)):
+            continue
+        extra = restated[:-len(asked)].rstrip()
+        if not extra.endswith(('.', '?', '!', '…')) or not SECOND_PERSON.search(extra):
+            continue
+        reaction_start = clarification['start']-listener['parts'][0]['start']
+        if (not question['end']<=report['reporting_start']<report['reporting_end']<=reaction_start
+                or text[question['end']:report['reporting_start']].strip(' ,\t')
+                or text[report['reporting_end']:reaction_start]!='\n\n'
+                or text[clarification['end']:repeated['start']]!='\n\n'
+                or text[repeated['end']:answer['start']]!='\n\n'):
+            continue
+        reaction = NAMED_REACTION_ANSWER.fullmatch(text,reaction_start,clarification['start'])
+        if not reaction or reaction['echo']:
+            continue
+        owners = addressed_owners(reaction['actor'],named_roles(roles,reply['scene']))
+        if len(owners)!=1 or caller['speaker'] in owners or restatement['speaker'] not in (None,caller['speaker']):
+            continue
+        owner, = owners
+        if listener['speaker'] not in (None,owner):
+            continue
+        proof = exchange_witnesses(text,locations,offsets,block_order,question['start'],answer['end'])
+        if [part['block'] for part in proof] == [
+                row['parts'][0]['block'] for row in (caller,listener,restatement,reply)]:
+            yield reply,owner,None,proof
 
 
 def witnessed_visit_speech(scene,reports,roles,role,narrator,pronoun,bounds,source,block_order,*,arrival):
