@@ -36,6 +36,8 @@ Use `series prepare ID` to run the usual local cast analysis for each source, or
 
 To design an original actor using a habitual register disclosed in another volume, check the dossier's `register_observations` and confirm that the observation applies to the destination book. Pass `--register LINK=OBSERVATION` to `series cast-file` for that role.
 
+If a later book gives evidence about a linked character without adding a speaking role, use `series link ID --extends LINK --cite VOLUME:BLOCK:START:END` to add the evidence to the dossier.
+
 For local custom voice preparation, use `hamr setup --wash-only` and the ordinary `hamr voice clone` command. Read `voice_preparation` in `hamr doctor --json` for hardware fit. The clone result reports the selected preparation and points to the receipt for the exact original, transcript, and reusable reference.
 
 For a speech hold, use `hamr review JOB --json` for grouped reasons, exact take hashes, source, intended readings, verifier transcripts, and commands. Open `hamr review JOB --serve` for a user's listening review. Pass `--expect-revision` and `--expect-pcm` when recording a specific checked take. Use `--flag ID --kind planned_reading` when the planned words need correction. Run `hamr qa JOB --recheck` to rescore saved transcripts after a comparison update. It requires complete exact-take observations. If they are missing, run `hamr qa JOB --all --require-review` on the saved recordings.
