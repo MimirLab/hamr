@@ -250,6 +250,23 @@ def negation_retake(job,unit,voice=None):
     return None
 
 
+def automatic_retake_allowed(history, identity, *, expansion=False):
+    attempts = [row for row in history if row['identity'] == identity]
+    if expansion:
+        return not any(row.get('expanded_negation') for row in attempts)
+    return len(attempts) < 2
+
+
+def negation_retake_index(job, unit, reasons, witness):
+    if not witness or set(reasons) != {'negation'} or len(set(witness.get('observer_sha256',()))) != 2:
+        return None
+    position = witness.get('negation_token_index')
+    if (type(position) is int and not continued_dialogue.selection(job,unit) and not quote_timing.active(job,unit)
+            and any(speech_text.negation_expansion_index(unit,site) == position for site in witness.get('sites',()))):
+        return position
+    return None
+
+
 def planned_request(job,unit,voice):
     text,options = performance.request(unit)
     if text==unit['text']:
@@ -1418,10 +1435,12 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                 if reimport:rebased_takes[identity]=seed
             if automatic is not None:
                 history=j.setdefault('automatic_retakes',[])
-                if len(history)>=automatic['limit'] or sum(r['identity']==identity for r in history)>=2:
+                witness = automatic.get('word_disagreement')
+                position = negation_retake_index(j,target,automatic['reasons'],witness)
+                if (len(history)>=automatic['limit']
+                        or not automatic_retake_allowed(history,identity,expansion=position is not None)):
                     raise Error('automatic_retake_budget','The saved automatic retake budget has been used.')
                 original = {}
-                witness = automatic.get('word_disagreement')
                 if reaction_witness:=automatic.get('reaction_disagreement'):
                     previous_key,receipt=verified_reaction_disagreement(store,j,target,reaction_witness)
                     original = {'previous_clip':previous_key,'previous_pcm_sha256':receipt['sha256'],
@@ -1450,16 +1469,11 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                     if not any(row['identity']==identity and row.get(field) for row in history):
                         voice = full_cast.effective_voice(j,target)
                         retake_record[field] = key(full_cast.voice_identity(voice))
-                if witness and set(automatic['reasons']) == {'negation'}:
-                    position = witness.get('negation_token_index')
-                    if (type(position) is int
-                            and any(speech_text.negation_expansion_index(target,site) == position
-                                    for site in witness.get('sites',()))
-                            and not continued_dialogue.selection(j,target) and not quote_timing.active(j,target)):
-                        voice = full_cast.effective_voice(j,target)
-                        bound = full_cast.voice_identity(voice) if 'cast' in target else voice
-                        retake_record['expanded_negation'] = {
-                            'token_index':position,'voice_sha256':key(bound)}
+                if position is not None:
+                    voice = full_cast.effective_voice(j,target)
+                    bound = full_cast.voice_identity(voice) if 'cast' in target else voice
+                    retake_record['expanded_negation'] = {
+                        'token_index':position,'voice_sha256':key(bound)}
                 history.append(retake_record)
             j['repairs'].append({'kind':'retake','utterance':retake,'seed':seed})
             if seed_only:

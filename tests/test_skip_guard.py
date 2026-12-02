@@ -386,6 +386,40 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
         assert not state.get('audio_gate_approved_takes')
 
 
+def test_a_corroborated_expansion_can_follow_two_seed_only_attempts(tmp_path):
+    from audiobook.core import Error, atomic, writejson
+
+    source = tmp_path/'scene.txt'
+    source.write_text("The room hadn’t emptied when we left.", encoding='utf-8')
+    store, job = prepared(tmp_path,source)
+    unit, = job['plan']['utterances']
+    plain = {'limit':8,'reasons':['negation']}
+    clip = jobs.clip_key(unit,job)
+    original = jobs.valid_clip(store,clip)
+    pcm = (store.root/'clips'/clip/'audio.pcm').read_bytes()
+    for _ in range(2):
+        jobs.repair(store,job['id'],retake=unit['id'],expect_revision=job['revision'],automatic=plain)
+        job = store.get(job['id'])
+        unit, = job['plan']['utterances']
+    clip = jobs.clip_key(unit,job)
+    atomic(store.root/'clips'/clip/'audio.pcm',pcm)
+    writejson(store.root/'clips'/clip/'receipt.json',{**original,'key':clip})
+    flags = {'pcm_sha256':original['sha256'],'observer_sha256':['primary','secondary'],
+             'sites':[[2,4,['and']]],'negation_token_index':3}
+    no_corroboration = {**plain,'word_disagreement':{**flags,'observer_sha256':['primary','primary']}}
+    for attempt in (plain,no_corroboration):
+        with pytest.raises(Error,match='automatic retake budget'):
+            jobs.repair(store,job['id'],retake=unit['id'],expect_revision=job['revision'],automatic=attempt)
+    verified = {**plain,'word_disagreement':flags}
+    jobs.repair(store,job['id'],retake=unit['id'],expect_revision=job['revision'],automatic=verified)
+    after = store.get(job['id'])
+    replacement, = after['plan']['utterances']
+    assert jobs.negation_retake(after,replacement)[1] == "The room had not emptied when we left."
+    assert len(after['automatic_retakes']) == 3
+    with pytest.raises(Error,match='automatic retake budget'):
+        jobs.repair(store,job['id'],retake=unit['id'],expect_revision=after['revision'],automatic=verified)
+
+
 @pytest.mark.parametrize('first,second,padded,retry',[
     (' he','',' I','unstable_ending_observation'),
     (' he','','','unstable_ending_observation'),

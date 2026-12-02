@@ -298,13 +298,19 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     if final and comparison_tokens(first):
                         candidates.append((row,None,False,(),False))
                     continue
-                if len(state['retakes'])>=max_retakes or sum(t['identity']==identity for t in state['retakes'])>=2:
+                if len(state['retakes'])>=max_retakes:
                     continue
                 mismatch=critical(u['text'],first,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
                 if not final or qa.OPENING_REVIEW not in row.get('flags',()) or row.get('observation_warnings'):
                     mismatch.discard('opening_loss')
                 if directed:
                     mismatch &= SOURCE_LOSSES
+                if (not jobs.automatic_retake_allowed(state['retakes'],identity)
+                        and not (mismatch == {'negation'}
+                                 and jobs.automatic_retake_allowed(state['retakes'],identity,expansion=True)
+                                 and any(speech_text.negation_expansion_index(u,site) is not None
+                                         for site in shared_residual_sites(u['text'],first,first)))):
+                    continue
                 # The tested recovery pairs Fluid with a different model.
                 # Two Whisper checkpoints agreed on a muted short opening.
                 short_opening = (final and isinstance(model,Recipe) and not row.get('observation_warnings')
@@ -474,11 +480,13 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
 
             for u,reasons,witness in sorted(confirmed,key=priority):
                 identity=jobs.take_selection(u)
-                if len(state['retakes'])>=limit or sum(r['identity']==identity for r in state['retakes'])>=2:
+                before=current()
+                expansion = jobs.negation_retake_index(before,u,reasons,witness) is not None
+                if (len(state['retakes'])>=limit
+                        or not jobs.automatic_retake_allowed(state['retakes'],identity,expansion=expansion)):
                     if u.get('reaction'):
                         omitted.append((u['id'],witness))
                     continue
-                before=current()
                 evidence = 'reaction_disagreement' if u.get('reaction') else 'word_disagreement'
                 wait_writer(lambda:jobs.repair(store,jid,retake=u['id'],expect_revision=before['revision'],
                                                automatic={'limit':max_retakes,'reasons':sorted(reasons),
