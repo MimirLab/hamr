@@ -1325,6 +1325,36 @@ def test_an_acronym_answer_keeps_the_host_who_introduces_themself(change,expecte
         assert not any(row['label']=='Rowan' for row in cast['roles'])
 
 
+@pytest.mark.parametrize(('bridge','same_speaker'), [
+    (' She lowered her lantern and whispered, ',True),
+    (' He raised his hand and murmured, ',True),
+    (' She lowered his lantern and whispered, ',False),
+    (' She lowered her lantern and the clerk whispered, ',False),
+    (' She lowered her lantern. ',False),
+    ('\n\nShe lowered her lantern and whispered, ',False),
+])
+def test_same_paragraph_action_and_speech_continue_an_explicitly_tagged_actor(bridge,same_speaker):
+    text = '“Take the stairs,” the north guard said.'+bridge+'“Keep to the wall.”'
+    document = Document('Night watch','text','owned-action',[
+        Block(str(index),paragraph,{}) for index,paragraph in enumerate(text.split('\n\n'))
+    ])
+    old = plan(document,{'full_cast':True},rule_revision='faithful-195')
+    current = plan(document,{'full_cast':True})
+    earlier = old['full_cast']['quotation_fragments']
+    opening,reply = quotes = current['full_cast']['quotation_fragments']
+    assert [row['parts'] for row in quotes]==[row['parts'] for row in earlier]
+    assert ' '.join(row['text'] for row in current['utterances'])==' '.join(text.split())
+    if same_speaker:
+        assert earlier[1]['speaker'] is None
+        assert opening['speaker']==reply['speaker'] and reply['basis']=='cast_exchange'
+        assert reply['attribution_witness']['kind']=='exchange'
+        assert all(row['cast']['speaker']=='narrator' for row in current['utterances']
+                   if 'lowered' in row['text'] or 'raised' in row['text'])
+    else:
+        assert reply['speaker']==earlier[1]['speaker']
+        assert reply.get('attribution_witness')==earlier[1].get('attribution_witness')
+
+
 def test_reporting_description_respects_a_source_bound_cast_assignment():
     source = '“Stay back,” cried a tanned, muscular woman.'
     document = Document('A meeting','text','edition',[Block('scene',source,{})])

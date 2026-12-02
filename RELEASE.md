@@ -6,6 +6,7 @@
 - Full Cast can close a straight-opening quotation with a printed curly closing mark at a paragraph ending. The next paragraph keeps its own dialogue boundaries.
 - A self-introduction immediately after a reassurance can identify both lines in the same paragraph. The reporting clause stays with the narrator.
 - Full Cast can keep a host's greeting and explanation of an acronym with the host who later introduces themself. Explicitly tagged replies in the exchange keep their own speakers.
+- Full Cast can carry an explicitly tagged speaker through their own action and the attached speech cue within the same paragraph. The narrator reads the action.
 - Long renders commit takes as soon as they are ready and group progress writes to the job database. Resume recovers committed recordings by their exact take receipts.
 - Long-book checkpoints use smaller SQLite records and reuse take keys when reporting progress within a batch.
 - Rendering reuses the verification result for unchanged PCM and receipt files within the same process. Publication rechecks the recorded bytes.

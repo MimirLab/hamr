@@ -1549,7 +1549,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for label,_,_ in introductions.values():
             names.setdefault((label.casefold(),None),label)
     if identity_revision>=122:
-        from .dialogue_exchange import acronym_introductions
+        from .dialogue_exchange import acronym_introductions, owned_action_replies
 
         for _,text,context,locations in scenes:
             named_exchanges.extend(acronym_introductions(text,context,locations,identity_reports,source_positions))
@@ -1755,6 +1755,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     source_blocks = {block.id:block for block in document.blocks} if identity_revision>=63 else None
     for scene in scenes:
         frame,text,context,locations = scene
+        if identity_revision>=123:
+            for fragment,owner,observed,evidence in owned_action_replies(
+                    text,context,locations,reports,roles,block_order):
+                turn = fragment['id']
+                if turn in self_named or turn in local_families:
+                    continue
+                attribute(fragment,owner,'cast_exchange',observed)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':evidence}
+                narrated_subjects[turn] = owner
+                antecedents.add(turn)
         if ordered_references:
             for fragment,owner,evidence in ordered_reporting_subjects(
                     text,context,locations,roles,reports,ordered_references):

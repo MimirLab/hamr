@@ -81,6 +81,11 @@ VISITOR_ASSENT = re.compile(r'(?:^|[.!?]\s+)(?:yes|certainly|of course)[,.!]?$',
 HOST_INTRODUCTION = re.compile(
     rf"(?:Great|Excellent|Wonderful|Perfect|Welcome|Very well)[!.]\s+"
     rf"(?:I['’]m|I am|My name is)\s+(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})[.!](?:\s|$)")
+OWNED_ACTION_REPORT = re.compile(
+    r'[ \t]*\.[ \t]*(?P<report>(?P<actor>He|She) '
+    r'(?:lowered|raised|lifted|put down|picked up) (?P<possessive>his|her) '
+    r'(?:lantern|torch|lamp|hand|head|cup) and '
+    r'(?P<verb>said|added|continued|whispered|murmured)(?: [a-z]+ly)?[,:])[ \t]*')
 
 
 def exchange_witnesses(text, locations, offsets, block_order, start, end):
@@ -153,6 +158,38 @@ def short_source_quote(quote):
     fragment = quote['fragment']
     return (len(fragment['parts'])==1 and not any(fragment.get(field) for field in
             ('continued','mixed_delimiters','narrative_use','spoken_form')))
+
+
+def owned_action_replies(text, quotes, locations, reports, roles, block_order):
+    """Keep a tagged speaker through their immediately attached action and next speech cue."""
+    offsets = [start for _,start,_ in locations]
+    for left,right in pairwise(quotes):
+        earlier,reply = left['fragment'],right['fragment']
+        if (reply['speaker'] is not None or reply['id'] in reports
+                or not all(short_source_quote(row) for row in (left,right))
+                or not (owner:=earlier['speaker']) or owner not in roles
+                or not (prior:=own_report(left,reports))):
+            continue
+        block,start,_ = locations[bisect_right(offsets,left['start'])-1]
+        if (prior['block']!=block.id or reply['parts'][0]['block']!=block.id
+                or text[start:left['start']].strip() or prior['reporting_start']<left['end']
+                or not prior['reporting_start']<prior['reporting_end']<=right['start']):
+            continue
+        start = prior['reporting_end']
+        if text[start-1]=='.':
+            start -= 1
+        if not (report:=OWNED_ACTION_REPORT.fullmatch(text,start,right['start'])):
+            continue
+        pronoun = report['actor'].casefold()
+        if POSSESSIVE[pronoun]!=report['possessive'] or not compatible(roles[owner],pronoun):
+            continue
+        evidence = exchange_witnesses(text,locations,offsets,block_order,left['start'],right['end'])
+        tag = source_at(locations,offsets,*report.span('report'))
+        subject = source_at(locations,offsets,*report.span('actor'))
+        if evidence and tag and subject:
+            yield reply,owner,{'actor':report['actor'],'verb':report['verb'],'block':block.id,
+                                'mention_start':subject['start'],'mention_end':subject['end'],
+                                'reporting_parts':[tag]},evidence
 
 
 def reciprocal_reply(text, question, reply, reports, roles, locations, offsets):
