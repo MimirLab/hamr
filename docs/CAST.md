@@ -49,6 +49,8 @@ When someone introduces themselves by name, Hamr can connect the introduction to
 
 A named character can keep their cast voice when the story introduces them from another character’s viewpoint. In a continued encounter, Hamr can connect a visitor to a later printed name when the same visitor resumes a unique earlier request for directions. The cast report cites the request, the continuation, and the narrated name. Other appearances of the same description keep their own local speaker.
 
+When an assurance leads into an echoed question and the same exchange identifies both speakers, Hamr can give the two halves of the assurance to one actor and the question to the other. The narrator reads the intervening reporting words and actions.
+
 When the preceding narration clearly describes that same person, Hamr can carry the description into the character dossier. An age estimate stays an estimate, and an age at death stays tied to that point in the story. The dossier gives you the source wording and the name reveal that supports the link.
 
 When a narrated sentence clearly names who laughs, that actor can give the reaction after the complete sentence. Hamr keeps all the original words. If two available speech checkers hear extra words in the reaction, Hamr retries it within the book’s retake budget. If the attempts run out, Hamr keeps the narrated sentence and lists the omitted sound under `reaction_omissions` in `companion.json`. Use the recorded utterance ID with `hamr repair JOB --retake ID`, then `hamr resume JOB`, to try that sound again.

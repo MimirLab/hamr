@@ -42,7 +42,7 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-207':113, 'faithful-208':114, 'faithful-209':115, 'faithful-210':116, 'faithful-211':117,
                   'faithful-212':118, 'faithful-213':119, 'faithful-214':120, 'faithful-215':121,
                   'faithful-216':122, 'faithful-217':123, 'faithful-218':124, 'faithful-219':125, 'faithful-220':126,
-                  'faithful-300':117, 'faithful-301':127, 'faithful-302':130}
+                  'faithful-300':117, 'faithful-301':127, 'faithful-302':130, 'faithful-303':131}
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',
@@ -83,7 +83,7 @@ FAMILY_TITLE = re.compile(r"\b(?P<title>Mr|Mrs|Ms|Miss)\.?[ \t]+"
 SELF_NAME = re.compile(r'(?<!\w)[Mm]y name (?:is|was)\s+(?P<name>[^.!?;:\n]+?)(?=[.!?;,:\n]|$)')
 SELF_NAME_REASSURANCE = re.compile(
     r'[ \t]*(?P<report>(?P<actor>he|she|they)[ \t]+'
-    r'(?P<verb>(?:re)?assur(?:ed|es))[ \t]+(?:her|him|them|me|us)\.)[ \t]*',re.I
+    r'(?P<verb>(?:re)?assur(?:ed|es))[ \t]+(?P<listener>her|him|them|me|us)\.)[ \t]*',re.I
 )
 PERSON_TOKEN = r"[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*"
 # Keep the honorific and surname together in an explicit report, even when

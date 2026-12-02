@@ -4,7 +4,7 @@ from .abbreviations import EMAIL_LOCAL
 from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=302
+RULE_NUMBER=303
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate attribution branches use the omitted revision numbers.
 RULE_NUMBERS=(*range(1,184),*range(206,221),*range(300,RULE_NUMBER+1))

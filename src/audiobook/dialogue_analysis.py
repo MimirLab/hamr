@@ -2448,6 +2448,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     attribute(fragment,prior['speaker'],'verified_cast_report')
                     fragment.pop('candidates',None)
                     fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=131:
+        from .dialogue_exchange import echoed_assurances
+
+        for _,text,context,locations in scenes:
+            for first,last,question,speaker,recipient,report,proof in echoed_assurances(
+                    text,context,locations,reports,roles,block_order):
+                for fragment,owner,observed in ((first,speaker,report),(last,speaker,None),(question,recipient,None)):
+                    attribute(fragment,owner,'verified_cast_report',observed)
+                    fragment.pop('candidates',None)
+                    fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                last['repeated_report_anchor'] = first['id']
+                narrated_subjects[first['id']] = speaker
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

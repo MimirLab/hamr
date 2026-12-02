@@ -2827,6 +2827,48 @@ def test_direction_callback_names_a_visitor_only_inside_the_continued_encounter(
     assert owners['“I have the keys,”']['speaker']!=named['id']
 
 
+@pytest.mark.parametrize('case',['match','different_echo','different_lead','wrong_pronoun','new_arrival'])
+def test_echoed_assurance_preserves_both_speakers_and_the_report(case):
+    opening,closing = '“Hush, hush,”','“I’m here with you.”'
+    question = '“Honest?”' if case=='different_echo' else '“Really?”'
+    lead = 'Chester' if case=='different_lead' else 'Jonah'
+    action = 'He rubbed his eyes.' if case=='wrong_pronoun' else 'She rubbed her eyes.'
+    middle = 'Another visitor walked in.' if case=='new_arrival' else 'She grew quieter. He waited while the rain fell.'
+    story = [
+        '“Have you found the doctor?” asked Lina.',
+        f'“No. I came alone,” said {lead}.',
+        f'She looked like she might cry again. {opening} he said, kneeling, speaking softly. {closing}',
+        f'{action} {question}',
+        '“Really,” he assured her. “My name is Jonah. I can help.”',
+        middle,
+        '“What’s your name?”',
+        '“Lina,” she said.',
+        '“Okay, Lina,” he answered.',
+    ]
+    document = Document('The Doctor','text','edition',[Block(str(i),line,{}) for i,line in enumerate(story)])
+    original = plan(document,{'full_cast':{}},rule_revision='faithful-302')
+    current = plan(document,{'full_cast':{}})
+    old,new = (result['full_cast']['quotation_fragments'] for result in (original,current))
+    assert [row['parts'] for row in old]==[row['parts'] for row in new]
+    assert re.findall(r'\w+', ' '.join(row['text'] for row in original['utterances'])) == re.findall(
+        r'\w+', ' '.join(row['text'] for row in current['utterances']))
+    roles = {row['id']:row['label'] for row in current['full_cast']['roles']}
+    owners = {''.join(story[int(part['block'])][part['start']:part['end']] for part in row['parts']):row
+              for row in new}
+    found = [roles.get(owners[text]['speaker']) for text in (opening,closing,question)]
+    if case=='match':
+        assert found==['Jonah','Jonah','Lina']
+        assert owners[opening]['turn']==owners[closing]['turn']!=owners[question]['turn']
+        proof = owners[question]['attribution_witness']['parts']
+        assert {'1','2','3','4','7'}<={part['block'] for part in proof}
+        assert all(digest(story[int(part['block'])][part['start']:part['end']].encode())==part['visible_sha256']
+                   for part in proof)
+        assert any('he said, kneeling' in row['text'] and row['cast']['speaker']=='narrator'
+                   for row in current['utterances'])
+    else:
+        assert found==[None,None,None]
+
+
 @pytest.mark.parametrize('case',['confirmed','same_title','different_caller','different_request',
                                 'refusal','different_paragraph','ambiguous','distinct','one_gloss','explicit',
                                 'pdf_wrap','pdf_report_column','pdf_gloss_column'])

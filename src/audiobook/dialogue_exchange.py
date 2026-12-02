@@ -8,7 +8,7 @@ from .core import digest
 from .dialogue_callbacks import attested_continuation, own_report, spoken
 from .dialogue_context import (NEUTER_ACTOR, addressed_owners, addressed_role, compatible, named_roles,
                                protected_ownership)
-from .dialogue_identity import PERSON_TOKEN, name_answer, normalize_name, person_name
+from .dialogue_identity import PERSON_TOKEN, SELF_NAME_REASSURANCE, name_answer, normalize_name, person_name
 from .dialogue_visits import ENTRY, OBJECT, narrative, weak_owner
 from .pdf_layout import adjacent_native_lines
 
@@ -16,6 +16,13 @@ from .pdf_layout import adjacent_native_lines
 OBJECTION = re.compile(r"\s*(?:but\s+)?(?:I thought|you (?:just )?said)\b", re.I)
 SECOND_PERSON = re.compile(r"\byou(?:r|rself|rs)?\b", re.I)
 ECHO = re.compile(r"\s*([^\W\d_]{4,})\?\s*")
+ASSURING_ACTION = re.compile(
+    r"(?:, (?:crouching|kneeling|stooping|bending|leaning closer|nodding))?"
+    r"(?:, speaking (?:[a-z]+ly|as [a-z]+ly as (?P<actor>he|she) could))?\.[ \t]*",re.I)
+LISTENER_ACTION = re.compile(
+    r"\s*(?P<actor>he|she) (?:wiped(?: at)?|rubbed|lowered|raised|lifted|shook) "
+    r"(?P<possessive>his|her) (?:face|eyes?|head|hands?)\.[ \t]*",re.I)
+CONFIRMED_TURN = {'authored','direct_attribution','explicit_reporting_clause','verified_cast_report'}
 TURN_BREAK = re.compile(r"\s*(?:--|[—–])?\s*")
 REFLECTION = re.compile(r"\s*(?:had\s+)?(?:meant|wanted|intended)\s+to\s+(?:say|ask)\b",re.I)
 ACKNOWLEDGED_NAME = re.compile(
@@ -100,6 +107,59 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
             return []
         evidence.append({**part,'visible_sha256':digest(text[a:b].encode())})
     return evidence
+
+
+def echoed_assurances(text, quotes, locations, reports, roles, block_order):
+    """Recover a split assurance and a listener's echoed question between two names."""
+    offsets = [start for _,start,_ in locations]
+    own = [reports.get(quote['fragment']['id']) for quote in quotes]
+    for index in range(len(quotes)-7):
+        lead,first,last,question,echo,intro,ask,reply = quotes[index:index+8]
+        earlier,opening,closing,asked,answer,named,_,listener = [
+            quote['fragment'] for quote in (lead,first,last,question,echo,intro,ask,reply)]
+        speaker,recipient = named['speaker'],listener['speaker']
+        if (speaker not in roles or recipient not in roles or speaker==recipient
+                or earlier['speaker']!=speaker or earlier.get('basis') not in CONFIRMED_TURN
+                or answer['speaker']!=speaker or answer.get('basis')!='self_introduction'
+                or named.get('basis')!='self_introduction' or listener.get('basis') not in CONFIRMED_TURN
+                or any(row['speaker'] is not None or len(row['parts'])!=1 or row['continued']
+                       or row.get('narrative_use') or row.get('spoken_form') for row in (opening,closing,asked))):
+            continue
+        repetition = ECHO.fullmatch(spoken(text,question))
+        reassurance = SELF_NAME_REASSURANCE.fullmatch(text,echo['end'],intro['start'])
+        identity = name_answer(text,quotes,own,index+7)
+        if (not repetition or repetition[1].casefold()!=spoken(text,echo).rstrip(',.!').casefold()
+                or not reassurance or not identity or addressed_owners(
+                    identity[0],named_roles(roles,listener['scene']))!={recipient}
+                or not SECOND_PERSON.search(spoken(text,last))):
+            continue
+        report,subject = own[index+1],own[index+7]
+        listener_action = LISTENER_ACTION.fullmatch(text,last['end'],question['start'])
+        if not (report and subject and listener_action):
+            continue
+        pronoun,other = report['actor'].casefold(),subject['actor'].casefold()
+        if ({pronoun,other}!={'he','she'} or listener_action['actor'].casefold()!=other
+                or listener_action['possessive'].casefold()!=('his' if other=='he' else 'her')
+                or reassurance['actor'].casefold()!=pronoun
+                or reassurance['listener'].casefold()!=OBJECT[other]
+                or not compatible(roles[speaker],pronoun) or not compatible(roles[recipient],other)
+                or report['verb']!='said' or subject['verb'] not in ('said','replied','answered')
+                or report.get('voice_source') or subject.get('voice_source')
+                or own[index+2] or own[index+3] or not first['end']<=report['reporting_start']<report['reporting_end']<=last['start']
+                or opening['parts'][0]['block']!=closing['parts'][0]['block']
+                or text[first['end']:report['reporting_start']].strip()):
+            continue
+        end = report['reporting_end']
+        gap = text[end-1 if text[end-1]==',' else end:last['start']]
+        action = ASSURING_ACTION.fullmatch(gap)
+        if gap.strip(' ,\t') and (not action or action['actor'] and action['actor'].casefold()!=pronoun):
+            continue
+        # A new participant between the printed witnesses breaks the local inference.
+        prose = narrative(text,quotes[index:index+8],lead['end'],subject['reporting_end'])
+        if NEW_PARTICIPANT.search(prose):
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,lead['start'],subject['reporting_end']):
+            yield opening,closing,asked,speaker,recipient,report,proof
 
 
 def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False,
