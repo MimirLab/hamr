@@ -113,23 +113,60 @@ def scan(store, job_id):
     return {'schema_version': 1, 'job': job_id, 'tickets': [row['id'] for row in tickets]}
 
 
+def source_target(job, occurrence):
+    from .cast_review import block_map, source_parts
+    from .source_projection import SpanProjection
+
+    try:
+        block_id, start, end = occurrence.rsplit(':', 2)
+        start, end = int(start), int(end)
+        blocks = block_map(job)
+        block = blocks[block_id]
+    except (KeyError, ValueError):
+        return None
+    decision = next((row for row in job['plan']['decisions'] if row['block'] == block_id), None)
+    if not decision or not decision['spoken']:
+        return None
+    span = SpanProjection(block['source'], decision['spoken']).span(start, end)
+    if span is None:
+        return None
+    offset = len(decision.get('spoken_prefix', ''))
+    left, right = (offset + point for point in span)
+    speakers = set()
+    for unit in job['plan']['utterances']:
+        cast = unit.get('cast', {})
+        if any(part['block'] == block_id and part['start'] <= left < right <= part['end']
+               for part in cast.get('reading_parts', ())):
+            speakers.add(cast['speaker'])
+    if len(speakers) != 1:
+        return None
+    parts = list(source_parts([{'block':block_id, 'start':start, 'end':end}], blocks))
+    return {'speaker':speakers.pop(), 'parts':parts}
+
+
 def report(store, job_id, revision, occurrence, expected, reason):
     from .cast_review import targets
 
     job = store.get(job_id)
     check_revision(job, revision)
-    row = next((row for row in targets(job) if row['id'] == occurrence), None)
+    row = (source_target(job, occurrence) if ':' in occurrence
+           else next((row for row in targets(job) if row['id'] == occurrence), None))
     role_labels = labels(job)
     prior = observed_speaker(job,row) if row else None
     if (prior not in role_labels or not isinstance(expected, str) or not expected.strip()
             or not isinstance(reason, str) or not reason.strip()):
         raise Error('cast_ticket', 'Choose an occurrence with a saved reading, the expected speaker, and a reason.')
     expected = expected.strip()
-    if expected.casefold() == role_labels[prior].casefold():
+    if expected in role_labels:
+        expected_id, expected_label = expected, role_labels[expected]
+    else:
+        expected_label = expected
+        matches = [role for role, label in role_labels.items() if label.casefold() == expected.casefold()]
+        expected_id = matches[0] if len(matches) == 1 else None
+    if prior == expected_id or (expected_id is None and expected_label.casefold() == role_labels[prior].casefold()):
         raise Error('cast_ticket', 'The expected speaker matches the saved speaker label.')
-    matches = [role for role, label in role_labels.items() if label.casefold() == expected.casefold()]
     issue = ticket(job, row['parts'], {'id': prior, 'label': role_labels[prior]},
-                   {'id': matches[0] if len(matches) == 1 else None, 'label': expected},
+                   {'id': expected_id, 'label': expected_label},
                    reason.strip(), origin='operator_report')
     with store.db:
         save(store.db, [issue])

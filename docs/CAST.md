@@ -79,7 +79,7 @@ hamr cast tickets --scan JOB --json
 hamr cast report JOB OCCURRENCE --expect-revision N --expected 'Mara' --reason 'The next sentence names Mara as the speaker.'
 ```
 
-Use `--scan` to recover tickets from a previously saved cast analysis. Use `cast report` to file a confirmed error while leaving the saved cast as it is. This includes dialogue assigned to the narrator when Hamr could not identify the speaker. Get the occurrence ID from `hamr cast review JOB --json`. Tickets stay in local state and can contain source excerpts and spoilers.
+Use `--scan` to recover tickets from a previously saved cast analysis. Use `cast report` to file a confirmed error while leaving the saved cast as it is. Get the occurrence ID from `hamr cast review JOB --json`. Use `BLOCK:START:END` with the original source offsets when the dialogue is missing from that review. If two actors share a label, pass the intended role ID to `--expected`. Tickets stay in local state and can contain source excerpts and spoilers.
 
 When the same character has two entries, choose **Merge role** on the entry you want to absorb and select the role whose voice you want to keep. Preview the change before applying it. The printed dialogue and reporting words stay with their source passages. The combined dossier can use the speech from both entries. Hamr asks you to correct the source assignment first if the two roles share a line as distinct speakers.
 
