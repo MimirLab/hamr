@@ -2147,3 +2147,74 @@ def test_two_saved_speaker_choices_support_an_additive_turn(case,source,expected
     else:
         assert resolved['speaker'] is None
         assert tail['id'] not in audit.get('inherited_continuations',{})
+
+
+@pytest.mark.parametrize('case',[
+    'unwitnessed_conflict','reverse_pronouns','unreviewed','same_pronoun','no_refusal',
+    'changed_context','witnessed_conflict','different_contender',
+])
+def test_tagged_answer_can_resolve_a_refusal_followup(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    reverse = case=='reverse_pronouns'
+    pronoun = 'she' if reverse else 'he'
+    listener = 'he' if reverse or case=='same_pronoun' else 'she'
+    denial = 'But I cannot stay.' if case!='no_refusal' else 'The weather has cleared.'
+    sources = {
+        'opening':'“Drive carefully,” said Jonah. “Thanks,” replied Mina.',
+        'refusal':f'"I appreciate it," {pronoun} said. "{denial}"',
+        'question':f'"Why not?" {listener.capitalize()} looked puzzled.',
+        'reply':f'To be honest, {pronoun} said, “I have to collect the keys.”',
+        'closing':'“Remember the gate,” said Leena.',
+    }
+    doc = Document('Key','text','refusal-followup',[
+        Block(identifier,source,{}) for identifier,source in sources.items()
+    ])
+    analysis = Analysis(doc,{},shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    roles = {role['label']:role['id'] for role in analysis.roles.values()}
+    speaker,questioner = (roles['Mina'],roles['Jonah']) if reverse else (roles['Jonah'],roles['Mina'])
+    first,refusal,question,reply = [row for row in cast_analysis.targets(analysis)
+                                  if row['parts'][0]['block'] in ('refusal','question','reply')]
+    conflict = {'proposed_speaker':speaker,'reviewed_speaker':questioner,'verdict':'conflict'}
+    source = [{'block':identifier,'start':0,'end':len(sources[identifier]),
+               'visible_sha256':digest(sources[identifier].encode())}
+              for identifier in ('refusal','question','reply')]
+    decisions = {row['id']:{'parts':row['proof'],'request_sha256':'opening','speaker':actor}
+                 for row,actor in ((first,speaker),(refusal,speaker),(question,questioner))}
+    runs = [{'request_sha256':'opening','targets':list(decisions),'source':source[:2]}]
+    if case!='unreviewed':
+        if case=='witnessed_conflict':
+            conflict['witness'] = source[1]
+        if case=='different_contender':
+            conflict['reviewed_speaker'] = roles['Leena']
+        decisions[reply['id']] = {'parts':reply['proof'],'request_sha256':'answer','speaker':None,
+                                  'attribution_review':conflict}
+        answer_source = source[-1]
+        if case=='changed_context':
+            answer_source = {**answer_source,'visible_sha256':digest(b'changed')}
+        runs.append({'request_sha256':'answer','targets':[reply['id']],'source':[answer_source]})
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'profile':None,
+               'identity':{},'decisions':decisions,'oversized':[],'runs':runs}
+    policy = {'full_cast':{'analysis':{**receipt,'sha256':key(receipt)}}}
+    before = plan(doc,policy,rule_revision='faithful-235')
+    after = plan(doc,policy)
+    prior,current = (next(row for row in result['full_cast']['quotation_fragments'] if row['id']==reply['id'])
+                     for result in (before,after))
+    assert prior['speaker'] is None
+    audit = after['full_cast']['analysis']
+    if case in ('unwitnessed_conflict','reverse_pronouns','unreviewed'):
+        assert current['speaker']==speaker and current['basis']=='cast_exchange'
+        assert audit['inherited_continuations']=={reply['id']:refusal['id']}
+        assert not any(row['fragment']==reply['id'] for row in audit.get('attribution_flags',[]))
+        assert [part['block'] for part in current['attribution_witness']['parts']]==[
+            'refusal','question','reply']
+        assert all(cast_analysis.valid_attribution_part(analysis,part)
+                   for part in current['attribution_witness']['parts'])
+        assert actor_rows(after,'“I have to collect the keys.”')==['Mina' if reverse else 'Jonah']
+        assert actor_rows(after,f'To be honest, {pronoun} said,')==['Narrator']
+    else:
+        assert current['speaker'] is None
+        assert reply['id'] not in audit.get('inherited_continuations',{})

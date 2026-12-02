@@ -29,6 +29,12 @@ ADDRESSED_REPORT = re.compile(
 CONTINUING_GESTURE = re.compile(
     r'[ \t]+(?P<subject>he|she|they)[ \t]+(?:shrugged|nodded|sighed|paused|hesitated)\.[ \t]*',re.I)
 ADDITIVE_SPEECH = re.compile(r'[ \t]*(?:oh,[ \t]+)?(?:and|also),?[ \t]+(?:I|we)\b',re.I)
+REFUSAL = re.compile(r"\b(?:no|not|never|cannot)\b|n['’]t\b",re.I)
+REFUSAL_QUESTION = re.compile(r'“(?:but )?why not\?”|"(?:but )?why not\?"',re.I)
+QUESTION_REACTION = re.compile(
+    r'\s*(?P<subject>he|she)\s+(?:asked|(?:looked|seemed|sounded)\s+[^\W\d_]+)\.\s*',re.I)
+REPLY_PURPOSE = re.compile(r'\s*(?:To be [^\W\d_]+(?: [^\W\d_]+)?,\s+)?',re.I)
+FIRST_PERSON_REPLY = re.compile(r'[“"](?:I|we)\b',re.I)
 
 PROGRESS_PHASES = {
     'source_retrieval': 'Finding character evidence',
@@ -251,17 +257,63 @@ def additive_report_part(analysis, first, middle, tail):
     return {**part,'visible_sha256':digest(text[a:z].encode())}
 
 
+def refusal_reply_parts(analysis, first, refusal, question, reply):
+    """Trace a tagged answer to the actor whose refusal prompted the question."""
+    from .dialogue_context import protected_ownership
+
+    rows = first,refusal,question,reply
+    if any(len(row['parts'])!=1 or row['scene']!=reply['scene'] or row['continued']
+           or row.get('spoken_form') or row.get('narrative_use') or row.get('first_person_report')
+           or row.get('mixed_delimiters')
+           for row in rows):
+        return None
+    lead,negative,ask,answer = (row['parts'][0] for row in rows)
+    source_ids = lead['block'],ask['block'],answer['block']
+    order = analysis.block_order
+    origin = order[source_ids[0]]
+    if (negative['block']!=source_ids[0]
+            or tuple(order[block] for block in source_ids)!=(origin,origin+1,origin+2)):
+        return None
+    opening,prompt,ending = (visible_source(analysis.blocks[block]) for block in source_ids)
+    reports = reply.get('reporting_parts',())
+    if (len(reports)!=1 or reports[0]['block']!=answer['block'] or reports[0]['end']!=answer['start']
+            or opening[negative['end']:].strip() or prompt[:ask['start']].strip()
+            or ending[answer['end']:].strip() or not REPLY_PURPOSE.fullmatch(ending,0,reports[0]['start'])
+            or not REFUSAL.search(opening,negative['start']+1,negative['end']-1)
+            or not REFUSAL_QUESTION.fullmatch(prompt,ask['start'],ask['end'])
+            or not FIRST_PERSON_REPLY.match(ending,answer['start'],answer['end'])):
+        return None
+    prior = PRONOUN_TAG.fullmatch(opening[lead['end']:negative['start']].strip().removesuffix('.'))
+    follow = PRONOUN_TAG.fullmatch(ending[reports[0]['start']:answer['start']].strip().removesuffix(','))
+    reaction = QUESTION_REACTION.fullmatch(prompt,ask['end'])
+    if not (prior and follow and reaction):
+        return None
+    pronoun = (prior['before'] or prior['after']).casefold()
+    if pronoun!=(follow['before'] or follow['after']).casefold() or pronoun==reaction['subject'].casefold():
+        return None
+    parts = [{'block':block,'start':start,'end':len(text)}
+             for block,start,text in zip(source_ids,(lead['start'],0,0),(opening,prompt,ending),strict=True)]
+    for part in parts:
+        block = part['block']
+        if protected_ownership(analysis.blocks[block],part) or any(
+                part['start']<row['end'] and row['start']<part['end'] for row in analysis.manual.get(block,())):
+            return None
+    return [{**part,'visible_sha256':digest(text[part['start']:].encode())}
+            for part,text in zip(parts,(opening,prompt,ending),strict=True)]
+
+
 def inherit_reported_continuations(analysis, eligible, fragments, dialogue, resolved_parts, paragraph_turns,
-                                  reviewed, accepted):
+                                  reviewed, accepted, conflicts):
     """Carry accepted actors through source-linked continuations."""
     linked = set().union(*(group.keys() for group in paragraph_turns.values()))
     inherited = {}
-    bidirectional = analysis.discovery['identity_revision']>=129
+    revision = analysis.discovery['identity_revision']
+    bidirectional = revision>=129
 
-    def inherit(recipient, donor, proof, *, paragraph_anchor=None):
+    def inherit(recipient, donor, *proof, paragraph_anchor=None):
         identifier = recipient['id']
         speaker,basis = donor['speaker'],donor['basis']
-        witness = {'kind':'exchange','parts':[proof]}
+        witness = {'kind':'exchange','parts':list(proof)}
         if paragraph_anchor:
             witness['paragraph_anchor'] = paragraph_anchor
         else:
@@ -270,7 +322,7 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
         part, = recipient['parts']
         block,start,end = (part[key] for key in ('block','start','end'))
         resolved_parts.add((block,start,end))
-        analysis.discovery['spans'][block].append({**part,'speaker':speaker,'basis':basis,
+        analysis.discovery['spans'].setdefault(block,[]).append({**part,'speaker':speaker,'basis':basis,
                             'delivery':recipient.get('delivery'),'fragment':identifier,'turn':identifier})
         dialogue[identifier] = {'id':identifier,'speaker':speaker,'scene':recipient['scene'],
                                 'parts':recipient['parts'],'fragments':[identifier]}
@@ -295,8 +347,8 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
         inherit(recipient,donor,proof,paragraph_anchor=anchor)
         paragraph_turns[anchor] = {lead['id']:lead,tail['id']:tail}
         linked.update((lead['id'],tail['id']))
-    if analysis.discovery['identity_revision']>=141:
-        ordered = tuple(fragments.values())
+    ordered = tuple(fragments.values()) if revision>=141 else ()
+    if revision>=141:
         for first,middle,tail in zip(ordered,ordered[1:],ordered[2:]):
             identifier = tail['id']
             speaker = middle['speaker']
@@ -306,6 +358,17 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
                 continue
             if proof:=additive_report_part(analysis,first,middle,tail):
                 inherit(tail,middle,proof)
+    if revision>=142:
+        for first,refusal,question,reply in zip(ordered,ordered[1:],ordered[2:],ordered[3:]):
+            identifier = reply['id']
+            speaker,listener = refusal['speaker'],question['speaker']
+            if (identifier not in eligible or reply['speaker'] is not None
+                    or speaker not in eligible[identifier]['roles'] or speaker==listener
+                    or not {first['id'],refusal['id'],question['id']}<=accepted or first['speaker']!=speaker
+                    or identifier in reviewed and conflicts.get(identifier)!=(speaker,listener)):
+                continue
+            if proof:=refusal_reply_parts(analysis,first,refusal,question,reply):
+                inherit(reply,refusal,*proof)
     return inherited
 
 
@@ -352,6 +415,7 @@ def apply(analysis, receipt=None):
     stale = []
     context_changed = []
     flagged = []
+    conflicts = {}
     resolved_parts = set()
     paragraph_turns = {}
     for identifier,choice in choices.items():
@@ -373,6 +437,9 @@ def apply(analysis, receipt=None):
                 flagged.append({'fragment':identifier,'parts':target['proof'],'verdict':'witness_changed'})
                 speaker = None
             witness = review.get('witness')
+            if (speaker is None and review['verdict']=='conflict' and not witness and not review.get('reason')
+                    and choice['request_sha256'] not in altered_windows):
+                conflicts[identifier] = review.get('proposed_speaker'),review.get('reviewed_speaker')
             if witness:
                 proof = witness['parts'] if witness.get('kind')=='exchange' else [witness]
                 if any(not valid_attribution_part(analysis,part) for part in proof):
@@ -426,7 +493,8 @@ def apply(analysis, receipt=None):
     inherited = {}
     if analysis.discovery['identity_revision']>=126:
         inherited = inherit_reported_continuations(analysis,eligible,fragments,dialogue,resolved_parts,
-                                                   paragraph_turns,choices,set(applied)-set(context_changed))
+                                                   paragraph_turns,choices,set(applied)-set(context_changed),conflicts)
+        flagged = [row for row in flagged if row['fragment'] not in inherited]
     for anchor,group in paragraph_turns.items():
         if len(group)!=2 or anchor not in group:
             continue
