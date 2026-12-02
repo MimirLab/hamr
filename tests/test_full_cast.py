@@ -6409,3 +6409,37 @@ def test_explicit_clarification_can_confirm_the_previous_warning_and_who_answers
     assert [roles[q['speaker']] for q in cast['quotation_fragments']]==['Mira','Ivo','Mira','Mira']
     assert any(row['text']=='Mira clarified.' and row['cast']['speaker']=='narrator'
                for row in result['utterances'])
+
+
+@pytest.mark.parametrize('case',['named_turn','pronoun_turn','different_guide','competing_instruction','mismatched_pronoun'])
+def test_follow_me_is_attributed_when_the_named_guide_leads_and_another_person_follows(case):
+    directive = '“Here, follow me. The bank is slippery.”'
+    if case=='named_turn':
+        paragraphs = ['Mira turned to go.',directive,'Mira set off along the creek.','Ivo followed her.']
+        target_block = '1'
+    else:
+        other = '“Follow me instead.”' if case=='competing_instruction' else '“I think so.”'
+        walker = 'Nora' if case=='different_guide' else 'Mira'
+        pronoun = 'him' if case=='mismatched_pronoun' else 'her'
+        paragraphs = [
+            'Mira grinned crookedly. “I know this part of the path.”',
+            'She turned.',directive,'“Is it safe?”',other,'“…”',
+            f'{walker} started walking along the creek.',
+            'She stopped and turned back. Ivo hadn’t moved. “You coming?”',
+            f'Reluctantly Ivo followed {pronoun}.',
+        ]
+        target_block = '2'
+    doc = Document('Along the creek','text','guide-follows-through',
+                   [Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    config = {'roles':{name.casefold():{'label':name} for name in ('Mira','Ivo','Nora')}}
+    result = plan(doc,{'full_cast':config})
+    fragment, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']==target_block]
+    if case in ('named_turn','pronoun_turn'):
+        assert fragment['speaker']=='mira' and fragment['basis']=='verified_cast_report'
+        witness = fragment['attribution_witness']['parts']
+        assert [part['block'] for part in witness]==[str(i) for i in range(len(paragraphs))]
+        narration = [u for u in result['utterances'] if any(
+            part['block']==str(len(paragraphs)-1) for part in u['cast']['reading_parts'])]
+        assert narration and all(u['cast']['speaker']=='narrator' for u in narration)
+    else:
+        assert 'attribution_witness' not in fragment

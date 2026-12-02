@@ -2890,6 +2890,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 attribute(fragment,speaker,'verified_cast_report')
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=168:
+        from .dialogue_exchange import followed_guidance
+
+        for fragment,speaker,proof in followed_guidance(scenes,reports,roles,block_order):
+            if speaker not in fragment.get('excluded_speakers',()):
+                attribute(fragment,speaker,'verified_cast_report')
+                fragment.pop('candidates',None)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

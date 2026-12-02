@@ -143,6 +143,22 @@ IGNORED_WARNING = re.compile(
     r'(?P<subject>He|She|They) turned (?:around|back)(?:, [^.!?;:"“”\r\n]{1,45})?\. ')
 CORRECTION_QUESTION = re.compile(r'(?:(?:…|\.\.\.)\s*)?did you just\b[^.!?]{1,65}\bme\?',re.I)
 REAFFIRMED_WARNING = re.compile(r"(?:and )?I(?:['’]m| am) serious\.",re.I)
+GUIDE_DIRECTIVE = re.compile(
+    r'(?:here[,!]|come on[,!]|now,)?\s*(?:follow|come with) me(?:\b[^.!?;:"“”\r\n]{0,65})?[.!]',re.I)
+TURN_TO_LEAD = re.compile(
+    rf'(?P<actor>He|She|They|{EXCHANGE_NAME}) turned(?: around| away| back| to go)?\.')
+NAMED_REACTION_CUE = re.compile(
+    rf'(?P<actor>{EXCHANGE_NAME}) (?:grinned|smiled|nodded|looked up|laughed)(?: [a-z]+ly)?\.[ \t]*')
+NAMED_LEADING_MOVEMENT = re.compile(
+    rf'(?P<actor>{EXCHANGE_NAME}) (?:walked|stepped ahead|set off|took the lead|led the way|'
+    r'(?:started|began) (?:walking|moving|heading|leading the way))\b[^.!?;:"“”\r\n]{0,135}\.')
+NAMED_FOLLOWER = re.compile(
+    rf'(?:Feeling [^,.!?;:"“”\r\n]{{1,50}}, |(?:Then|Reluctantly|Finally) )?'
+    rf'(?P<actor>{EXCHANGE_NAME}) followed (?P<guide>him|her|them)(?: [^.!?;:"“”\r\n]{{1,55}})?\.')
+LEADER_RECHECK = re.compile(
+    rf'(?P<subject>He|She|They) (?:stopped and turned back|turned back|paused and looked back)\. '
+    rf"(?:(?P<listener>{EXCHANGE_NAME}) (?:hadn['’]t moved|had not moved|was still standing there)\. )?"
+    r'["“](?i:(?:are )?you coming)\?["”]')
 
 
 def exchange_witnesses(text, locations, offsets, block_order, start, end):
@@ -372,6 +388,77 @@ def reaffirmed_direction_warnings(scenes, reports, roles, block_order):
             if proof:=exchange_witnesses(text,locations,offsets,block_order,warning['start'],reaffirmed['end']):
                 yield first,owner,proof
                 yield second,listener,proof
+
+
+def followed_guidance(scenes, reports, roles, block_order):
+    """Identify the guide when an invitation to follow is carried out in the narration."""
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for i,row in enumerate(quotes):
+            fragment = row['fragment']
+            if (not row['bare'] or fragment['speaker'] is not None or fragment['id'] in reports
+                    or len(fragment['parts'])!=1 or fragment['continued'] or fragment.get('spoken_form')
+                    or fragment.get('narrative_use') or fragment.get('shared_dialogue')
+                    or not GUIDE_DIRECTIVE.match(spoken(text,row))):
+                continue
+            index = bisect_right(offsets,row['start'])-1
+            if not index:
+                continue
+            _,turn_start,turn_end = locations[index-1]
+            if not (turn:=TURN_TO_LEAD.fullmatch(text,turn_start,turn_end)):
+                continue
+            names = named_roles(roles,fragment['scene'])
+            pronoun = turn['actor'].casefold()
+            start = turn_start
+            if pronoun in OBJECT:
+                if not i or index<2:
+                    continue
+                previous = quotes[i-1]
+                earlier = previous['fragment']
+                block,start,end = locations[index-2]
+                guide = earlier['speaker']
+                if (not guide or len(earlier['parts'])!=1 or earlier['parts'][0]['block']!=block.id
+                        or earlier.get('narrative_use') or earlier.get('spoken_form')):
+                    continue
+                if earlier.get('basis')!='explicit_reporting_clause':
+                    cue = NAMED_REACTION_CUE.fullmatch(text,start,previous['start'])
+                    if (not cue or text[previous['end']:end].strip()
+                            or addressed_owners(cue['actor'],names)!={guide}):
+                        continue
+            else:
+                candidates = addressed_owners(turn['actor'],names)
+                if len(candidates)!=1:
+                    continue
+                guide, = candidates
+            for lead_index in range(index+1,min(index+5,len(locations)-1)):
+                _,lead_start,lead_end = locations[lead_index]
+                between = [q for q in quotes[i+1:i+5] if q['start']<lead_start]
+                if (any(not q['bare'] or GUIDE_DIRECTIVE.match(spoken(text,q)) for q in between)
+                        or narrative(text,between,row['end'],lead_start).strip()):
+                    break
+                if not (movement:=NAMED_LEADING_MOVEMENT.fullmatch(text,lead_start,lead_end)):
+                    continue
+                if addressed_owners(movement['actor'],names)!={guide}:
+                    break
+                for follower_index in range(lead_index+1,min(lead_index+3,len(locations))):
+                    _,follow_start,follow_end = locations[follower_index]
+                    if not (follow:=NAMED_FOLLOWER.fullmatch(text,follow_start,follow_end)):
+                        continue
+                    followers = addressed_owners(follow['actor'],names)
+                    subject = next(subject for subject,obj in OBJECT.items() if obj==follow['guide'])
+                    if (len(followers)!=1 or guide in followers or not compatible(roles[guide],subject)
+                            or pronoun in OBJECT and pronoun!=subject):
+                        continue
+                    if follower_index!=lead_index+1:
+                        _,check_start,check_end = locations[lead_index+1]
+                        check = LEADER_RECHECK.fullmatch(text,check_start,check_end)
+                        if (not check or check['subject'].casefold()!=subject
+                                or check['listener'] and addressed_owners(check['listener'],names)!=followers):
+                            continue
+                    if proof:=exchange_witnesses(text,locations,offsets,block_order,start,follow_end):
+                        yield fragment,guide,proof
+                    break
+                break
 
 
 def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False,
