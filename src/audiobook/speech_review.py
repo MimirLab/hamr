@@ -173,7 +173,8 @@ def snapshot(store, job):
             pattern = name_patterns.setdefault(printed.casefold(),printed)
         comparison = name.get('second_observation') or {}
         second = (comparison or row.get('replacement_opening_confirmation')
-                  or row.get('replacement_ending_confirmation') or {}).get('text')
+                  or row.get('replacement_ending_confirmation')
+                  or row.get('replacement_negation_confirmation') or {}).get('text')
         if second is None:
             second = (row.get('challenger_observation') or {}).get('text')
         if second is None and row and secondary and clip_key(u,job)==clip:

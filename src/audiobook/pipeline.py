@@ -217,6 +217,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             nonlocal confirming_observer
             byid={u['id']:u for u in j['plan']['utterances']};candidates=[]
             priority = set()
+            confirmed = []
             source=j['document']['source_sha256']
             open_findings=[r for r in j.get('listening_findings',[]) if r['status']=='open']
             listening={r['clip_key'] for r in open_findings}
@@ -242,11 +243,23 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     continue
                 if len(state['retakes'])>=max_retakes or sum(t['identity']==identity for t in state['retakes'])>=2:
                     continue
+                if (final and directed and row.get('flags')==[qa.RETAKEN_NEGATION_REVIEW]
+                        and not row.get('observation_warnings')
+                        and (check:=row.get('replacement_negation_confirmation'))
+                        and check['timing_valid'] and not check['matches_reading']
+                        and check['observer_sha256']!=key(observer)):
+                    confirmed.append((u,{qa.DIRECTED_NEGATION_RETRY},{
+                        'pcm_sha256':row['pcm_sha256'],
+                        'observer_sha256':[key(observer),check['observer_sha256']],
+                        'replacement_observation':check}))
+                    continue
                 mismatch=critical(u['text'],first,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
                 if not final or qa.OPENING_REVIEW not in row.get('flags',()) or row.get('observation_warnings'):
                     mismatch.discard('opening_loss')
                 if directed:
-                    mismatch &= SOURCE_LOSSES
+                    allowed = SOURCE_LOSSES | qa.DIRECTED_NEGATION if final and not row.get(
+                        'observation_warnings') else SOURCE_LOSSES
+                    mismatch &= allowed
                 # The tested recovery pairs Fluid with a different model.
                 # Two Whisper checkpoints agreed on a muted short opening.
                 short_opening = (final and isinstance(model,Recipe) and not row.get('observation_warnings')
@@ -273,7 +286,6 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     candidates.append((row,alignment,residual,extra_ending,short_opening))
                     if not mismatch.isdisjoint(SOURCE_LOSSES) or short_opening:
                         priority.add(u['id'])
-            confirmed=[]
             endings=[]
             if second_model and candidates:
                 if confirming_observer is None:
@@ -289,7 +301,9 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         confirming_observer=False
                         state['second_observer_status']='unavailable'
                 if not confirming_observer:return confirmed
-                available = max_retakes - len(state['retakes'])
+                available = max_retakes-len(state['retakes'])-len(confirmed)
+                if available<=0:
+                    return confirmed
                 bounded = final and available > 0 and len(candidates) > qa_cache.BATCH_SIZE
                 eligible = set()
 
@@ -333,8 +347,12 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                                                'matched_words':words}))
                         continue
                     shared=corroborated(u['text'],first,second,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
+                    directed_negation = False
                     if u.get('performance'):
-                        shared &= SOURCE_LOSSES
+                        directed_negation = (final and not shared.isdisjoint(qa.DIRECTED_NEGATION)
+                            and not row.get('observation_warnings')
+                            and qa_cache.reading(u,row,other,{},confirming_observer)['timing_valid'])
+                        shared &= SOURCE_LOSSES | qa.DIRECTED_NEGATION if directed_negation else SOURCE_LOSSES
                     sites = shared_residual_sites(u['text'],first,second) if residual else set()
                     if sites:
                         shared.add('residual_word_disagreement')
@@ -385,13 +403,15 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             terminal_endings={'expected_token_index':len(expected),
                                               'primary':list(extra_ending),'secondary':list(suffix)}
                     witness = None
-                    if sites or terminal_endings:
+                    if sites or terminal_endings or directed_negation:
                         witness = {'pcm_sha256':row['pcm_sha256'],
                                    'observer_sha256':[key(observer),key(confirming_observer)]}
                         if sites:
                             witness['sites']=[[start,end,list(words)] for start,end,words in sorted(sites)]
                         if terminal_endings:
                             witness['terminal_endings']=terminal_endings
+                        if directed_negation:
+                            witness['negation_observations']={'primary':first,'secondary':second}
                     if shared:
                         confirmed.append((u,shared,witness))
                         # A primary source-loss lead can corroborate only an ordinary word error.
@@ -402,7 +422,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     return []
                 if bounded:
                     order = {row['utterance']:index for index,(row,*_) in enumerate(candidates)}
-                    confirmed.sort(key=lambda item:order[item[0]['id']])
+                    confirmed.sort(key=lambda item:order.get(item[0]['id'],-1))
                     endings.sort(key=lambda item:order[item[0]['id']])
             if endings and len(confirmed)+len(state['retakes'])<max_retakes:
                 progress('checking_disputed_endings',candidates=len(endings))

@@ -3,6 +3,8 @@
 - Full Cast combines the reviewed quotation and speaker-recovery rules with the source-grounded character story and casting stages. Saved plans keep their original reader revision.
 - The development voice catalog turns established regional pronunciation, child speaking age, selected fantasy bodies, and an edition-requested deep warrior into distinct candidate actor references.
 - Character dossiers check for a competing recipient before using a nearby name to resolve narrated actions.
+- Speech QA corroborates isolated word disagreements in directed passages when the delivery instruction keeps the planned words intact.
+- When two speech checkers agree on a negation error in directed dialogue, Hamr can retry with the same words and delivery. Both checkers must confirm the replacement before publication.
 
 - Mixed quotation marks preserve adjacent narration when a printed vocal report or a clear interruption separates two lines of speech.
 - In development, `hamr series` keeps ordered source editions, links roles after editorial review, and shows the per-volume biographies and citations together. Append a volume and use `series link --extends` to add an appearance while preserving the earlier dossier. Export a cast recipe to reuse a linked actor's exact reference while naming the role as it appears in the destination book.

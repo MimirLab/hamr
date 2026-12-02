@@ -16,6 +16,96 @@ def observer(monkeypatch):
     monkeypatch.setattr('audiobook.qa_cache.observer_identity',lambda *a:{'model_files':{'control':'Substitute ASR control only'}})
 
 
+@pytest.mark.parametrize(('second_reads_original','verify_replacement','expected_seeds','status'),[
+    ('Not.',True,[42,43,44],'ready'),
+    ('That.',True,[42],'needs_review'),
+    ('Not.',False,[42,43],'needs_review'),
+])
+def test_directed_negation_retake_keeps_words_and_checks_each_replacement(
+    tmp_path,monkeypatch,second_reads_original,verify_replacement,expected_seeds,status,
+):
+    from audiobook import qa, qa_cache
+    from audiobook.core import digest, filehash, key, loadjson
+
+    source = tmp_path/'passage.md'
+    source.write_text('That.',encoding='utf-8')
+    store, job = prepared(tmp_path,source)
+    [unit] = job['plan']['utterances']
+    direction = {'synthesis':unit['text'],'instruction':'Give the words stronger projection.','cfg_scale':1}
+    unit['performance'] = direction
+    job['plan']['performance']['bound'] = True
+    job['plan']['plan_sha256'] = key({k:v for k,v in job['plan'].items() if k!='plan_sha256'})
+    store.save(job)
+    primary,secondary = Path('/fixture-primary'),Path('/fixture-secondary')
+    requests = []
+    seeds_by_pcm = {}
+
+    def identity(_python,model,_worker):
+        return {'model_files':{'model.bin':model.name}}
+
+    def reading(seed,model,seconds):
+        if seed==42:
+            heard = 'Not.' if model==primary else second_reads_original
+        elif seed==43 and model==secondary:
+            heard = ''
+        else:
+            heard = 'That.'
+        return {'text':heard,'seconds':seconds,
+                'segments':[{'start':0,'end':seconds,'text':heard,'avg_logprob':0}] if heard else []}
+
+    def observe(state,current,units,python,model):
+        rows = []
+        for item in units:
+            receipt = jobs.valid_take(state,current,item,jobs.clip_key(item,current))
+            raw = reading(seeds_by_pcm[receipt['sha256']],model,receipt['seconds'])
+            rows.append({**raw,'utterance':item['id'],'pcm_sha256':receipt['sha256'],
+                         'audio_seconds':receipt['seconds'],'audio_samples':receipt['samples']})
+        return rows,identity(python,model,None),{}
+
+    def recognize(_python,model,clips):
+        rows = []
+        for clip in clips:
+            pcm = Path(clip['path'])
+            seed = seeds_by_pcm[filehash(pcm)]
+            if seed!=42 and not verify_replacement:
+                raise Error('asr_failed','No independent replacement observation.')
+            rows.append(reading(seed,model,pcm.stat().st_size/(2*RATE)))
+        return rows
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,text,voice,seed=42,instruction=None,cfg_scale=1):
+            requests.append((text,seed,instruction))
+            pcm = (10000*np.sin(np.arange(RATE)*2*np.pi*(220+seed)/RATE)).astype('<i2').tobytes()
+            seeds_by_pcm[digest(pcm)] = seed
+            return validate_pcm(pcm)
+
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    monkeypatch.setattr(qa_cache,'observer_identity',identity)
+    monkeypatch.setattr(qa_cache,'observe',observe)
+    monkeypatch.setattr(qa_cache,'recognize',recognize)
+    result = pipeline.run(store,job['id'],Path('/fixture'),primary,secondary,max_retakes=2)
+    saved = store.get(job['id'])
+    assert result['status']==status
+    assert requests==[('That.',seed,direction['instruction']) for seed in expected_seeds]
+    assert saved['plan']['utterances'][0]['text']==unit['text']
+    assert saved['plan']['utterances'][0]['performance']==direction
+    assert not saved.get('audio_acceptances')
+    if len(expected_seeds)>1:
+        original = saved['automatic_retakes'][0]
+        assert original['reasons']==['negation'] and original['previous_pcm_sha256']
+        report = loadjson(store.path(saved)/f'qa-r{saved["revision"]}.json')
+        [reviewed] = report['rows']
+        if status=='ready':
+            assert saved['automatic_retakes'][1]['reasons']==[qa.DIRECTED_NEGATION_RETRY]
+            assert reviewed['replacement_negation_confirmation']['matches_reading']
+            assert jobs.verify_publication(jobs.final_path(saved),saved)
+        else:
+            assert reviewed['flags']==[qa.RETAKEN_NEGATION_REVIEW]
+
+
 def test_opening_loss_requires_two_matching_observations_of_the_complete_remaining_text():
     source = 'At sunrise Nora drew a line in the ledger.'
     shortened = 'Nora drew a line in the ledger.'
