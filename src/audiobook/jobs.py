@@ -1,7 +1,8 @@
 from __future__ import annotations
-import ctypes,errno,html,json,os,re,shutil,signal,subprocess,time,uuid
+import ctypes,errno,html,json,os,re,shutil,signal,stat,subprocess,time,uuid
 from concurrent.futures import ThreadPoolExecutor,wait,FIRST_COMPLETED
 from contextlib import closing,nullcontext
+from copy import deepcopy
 from dataclasses import asdict
 from itertools import groupby
 from pathlib import Path
@@ -343,26 +344,52 @@ def speak(engine,unit,voice,job=None):
     text,options=planned_request(job or {},unit,voice)
     return speak_text(engine,job or {},text,voice,options)
 
-def valid_clip(store,k,*,voice_sha256=None):
+MAX_CACHED_CLIP_RECEIPTS = 16_384
+
+
+def clip_file_stamp(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError('A take must use regular PCM and receipt files.')
+    return info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns
+
+
+def valid_clip(store,k,*,voice_sha256=None,fresh=False):
     p=store.root/'clips'/k
-    if p.is_symlink(): return None
+    if p.is_symlink() or (os.name=='nt' and p.is_junction()): return None
+    receipt_path, pcm = p/'receipt.json', p/'audio.pcm'
+    cache = getattr(store,'clip_receipt_cache',None)
     try:
-        r=loadjson(p/'receipt.json'); pcm=p/'audio.pcm'
+        stamp = clip_file_stamp(receipt_path), clip_file_stamp(pcm)
+        if cache is not None and not fresh:
+            cached = cache.get(k)
+            if cached and cached[0]==stamp:
+                receipt = cached[1]
+                return deepcopy(receipt) if voice_sha256 is None or receipt.get('voice_sha256')==voice_sha256 else None
+        if cache is not None:
+            cache.pop(k,None)
+        r=loadjson(receipt_path)
         if not isinstance(r,dict):return None
         if voice_sha256 is not None and r.get('voice_sha256')!=voice_sha256:return None
         import math
         if type(r.get('samples')) is not int or not 0<r['samples']<=RATE*125 or type(r.get('sample_rate')) is not int or r['sample_rate']!=RATE:return None
         if type(r.get('seconds')) not in (float,int) or not math.isfinite(r['seconds']) or abs(r['seconds']-r['samples']/RATE)>.001:return None
-        if pcm.is_symlink() or pcm.stat().st_size!=r['samples']*2 or filehash(pcm)!=r['sha256'] or r['key']!=k: return None
+        if pcm.stat().st_size!=r['samples']*2 or filehash(pcm)!=r['sha256'] or r['key']!=k: return None
+        if stamp!=(clip_file_stamp(receipt_path),clip_file_stamp(pcm)): return None
+        if cache is not None:
+            # This is only a hint for repeated scans in the same process.
+            if len(cache)>=MAX_CACHED_CLIP_RECEIPTS:
+                cache.pop(next(iter(cache)))
+            cache[k] = stamp,deepcopy(r)
         return r
     except (OSError,ValueError,KeyError): return None
 
 
-def valid_take(store,job,unit,clip):
+def valid_take(store,job,unit,clip,*,fresh=False):
     """Validate a current take against the cast voice required by the render plan."""
     fingerprint = (key(full_cast.voice_identity(full_cast.effective_voice(job,unit)))
                    if 'cast' in unit else None)
-    return valid_clip(store,clip,voice_sha256=fingerprint)
+    return valid_clip(store,clip,voice_sha256=fingerprint,fresh=fresh)
 
 
 def take_receipt_signature(receipts):
@@ -900,7 +927,7 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
         for p in stage.iterdir(): p.unlink()
         stage.rmdir()
     stage.mkdir(mode=0o700); writejson(stage/'owner.json',{'job':j['id'],'revision':j['revision']})
-    receipts=[valid_take(store,j,u,j['clips'][u['id']]) for u in j['plan']['utterances']]
+    receipts=[valid_take(store,j,u,j['clips'][u['id']],fresh=True) for u in j['plan']['utterances']]
     if not receipts or any(r is None for r in receipts): raise Error('clips_missing','Verified clips are missing.','Resume to rerender missing takes.')
     from .installation import command
     from .media import tag_publication,verify_container,verify_audio_decode,packet_hash

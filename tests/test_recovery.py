@@ -18,6 +18,42 @@ def job(tmp_path):
 def test_snapshot_path_replacement(job):
     s,j,source=job; source.write_text('Replaced source at same path'); assert Path(j['snapshot']).read_text().startswith('# First')
 
+def test_repeated_clip_checks_reuse_only_the_same_verified_files(job, monkeypatch):
+    import audiobook.jobs as module
+    from audiobook.core import filehash, loadjson
+
+    store, saved, _ = job
+    clip = clip_key(saved['plan']['utterances'][0],saved)
+    directory = store.root/'clips'/clip
+    receipt_path, pcm = directory/'receipt.json', directory/'audio.pcm'
+    receipt = {**loadjson(receipt_path),'voice_sha256':'voice-a','metadata':{'checked':True}}
+    writejson(receipt_path,receipt)
+    hashed = []
+
+    def record_hash(path):
+        hashed.append(path)
+        return filehash(path)
+
+    monkeypatch.setattr(module,'filehash',record_hash)
+    first = valid_clip(store,clip,voice_sha256='voice-a')
+    assert first==receipt
+    first['metadata']['checked'] = False
+    assert valid_clip(store,clip,voice_sha256='voice-a')==receipt
+    assert valid_clip(store,clip,voice_sha256='voice-b') is None
+    assert hashed==[pcm]
+    assert valid_clip(store,clip,fresh=True)==receipt
+    assert hashed==[pcm,pcm]
+
+    writejson(receipt_path,{**receipt,'voice_sha256':'voice-b'})
+    assert valid_clip(store,clip,voice_sha256='voice-a') is None
+    assert valid_clip(store,clip,voice_sha256='voice-b')['voice_sha256']=='voice-b'
+    stamp = pcm.stat()
+    with pcm.open('r+b') as audio:
+        audio.write(b'\xff\xff')
+    os.utime(pcm,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
+    assert valid_clip(store,clip,voice_sha256='voice-b') is None
+
+
 def test_equivalent_state_path_reuses_existing_job_and_pinned_asset_root(job):
     original, saved, _ = job
     reopened = Store(original.root/'runtime'/'..')

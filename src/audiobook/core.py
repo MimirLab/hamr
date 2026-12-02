@@ -113,6 +113,7 @@ class Store:
             raise Error('unsafe_path','App state root cannot be a symlink or junction.')
         requested.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.root = requested.resolve()
+        self.clip_receipt_cache = {}
         if not (self.root/'.audiobook-owned').exists():
             if any(self.root.iterdir()): raise Error('unowned_directory','State directory is not empty and has no ownership marker.')
             atomic(self.root/'.audiobook-owned',b'audiobook v1\n')
