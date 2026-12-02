@@ -86,9 +86,11 @@ def read(store, identifier, revision=None):
     return row
 
 
-def documents(store, series):
+def documents(store, series, numbers=None):
     root = directory(store, series['id'])
     for volume in series['volumes']:
+        if numbers is not None and volume['number'] not in numbers:
+            continue
         payload = checked_json(relative_file(root, volume['document']))
         if key(payload) != volume['document_sha256'] or payload.get('source_sha256') != volume['source_sha256']:
             raise Error('series_source_changed', f'Volume {volume["number"]} has different normalized source.')
@@ -240,7 +242,7 @@ def source_span(store, identifier, revision, volume_number, block, start, end, e
     series = read(store, identifier, revision)
     if type(volume_number) is not int or not 1 <= volume_number <= len(series['volumes']):
         raise Error('series_volume', 'Choose an existing volume number.')
-    volume, doc = next(pair for pair in documents(store, series) if pair[0]['number'] == volume_number)
+    volume, doc = next(documents(store, series, {volume_number}))
     selected = next((item for item in doc.blocks if item.id == block), None)
     if (selected is None or type(start) is not int or type(end) is not int
             or not 0 <= start < end <= len(selected.source)
