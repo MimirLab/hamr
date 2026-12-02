@@ -276,6 +276,10 @@ element('apply').addEventListener('click', async () => {
     editor.close();
     await refresh();
     element('notice').textContent = 'Saved revision ' + result.revision + '.';
+    if (result.cast_tickets?.length) {
+      const count = result.cast_tickets.length;
+      element('notice').textContent += ' Recorded ' + count + (count === 1 ? ' speaker ticket.' : ' speaker tickets.');
+    }
     if (result.cast_dossier_refresh) {
       element('notice').textContent += ' Resume to refresh character evidence and finish the book.';
     }
