@@ -2441,6 +2441,34 @@ def test_portrait_keeps_an_unbroken_narrated_subject_through_one_intervening_sen
     assert bool(accepted([packet],ledger)[role]['claims']) is expected
 
 
+@pytest.mark.parametrize(('prior','supported'),[
+    ("It didn't matter what Neil threw at him.",False),
+    ('It did not matter what Neil said to him.',False),
+    ('It hardly mattered that Neil took the first blow.',True),
+    ('Neil wiped the blood from his face.',True),
+])
+def test_a_pronoun_after_an_impersonal_clause_can_refer_to_its_recipient(prior,supported):
+    from audiobook.cast_claims import REVISION, accepted
+
+    action = 'He held his ground and returned the blow.'
+    source = f'{prior} {action}'
+    start = source.index('Neil')
+    role = 'neil'
+    row = {'id':'yard','source':{'text':source},'speech':[],'chapter':'The yard','scene':1,
+           'mentions':[{'role':role,'start':start,'end':start+len('Neil')}]}
+    packet = {'id':'portrait','role':role,'labels':{role:'Neil'},'evidence':[row],'claim_scope':True}
+    fields = {'facet':'relationships','scope':'event','basis':'narrator_assertion','stance':'asserted',
+              'role':role,'related_role':None,'statement':'Neil held his ground and returned the blow.',
+              'support':[row['id']]}
+    claim = {**fields,'id':key(fields)[:24]}
+    proof = [{'evidence':row['id'],'start':0,'end':len(prior)},
+             {'evidence':row['id'],'start':len(prior)+1,'end':len(source)}]
+    window = {'claims':[claim],'evidence':[row['id']],'verdicts':{claim['id']:'supported'},
+              'witnesses':{claim['id']:proof}}
+    ledger = {'revision':REVISION,'packets':{packet['id']:{'windows':{'one':window}}}}
+    assert bool(accepted([packet],ledger)[role]['claims']) is supported
+
+
 def test_narrated_continuity_keeps_an_enduring_quality_through_a_separate_change():
     from audiobook.cast_claims import REVISION, accepted, continued_qualities, review
 

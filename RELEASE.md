@@ -1,6 +1,7 @@
 # hamr development
 
 - Full Cast combines the reviewed quotation and speaker-recovery rules with the source-grounded character story and casting stages. Saved plans keep their original reader revision.
+- Character dossiers check for a competing recipient before using a nearby name to resolve narrated actions.
 
 - Mixed quotation marks preserve adjacent narration when a printed vocal report or a clear interruption separates two lines of speech.
 - In development, `hamr series` keeps ordered source editions, links roles after editorial review, and shows the per-volume biographies and citations together. Append a volume and use `series link --extends` to add an appearance while preserving the earlier dossier. Export a cast recipe to reuse a linked actor's exact reference while naming the role as it appears in the destination book.

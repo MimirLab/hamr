@@ -42,6 +42,9 @@ COMPARISON_CLAIM = re.compile(
     r'(?:looks?|looked|sounds?|sounded)\s+like|similar to)\b',re.I)
 CONTINUING_SUBJECT = re.compile(r'^\W*(?:she|he|they|the (?:woman|man|lady|boy|girl))\b',re.I)
 PRONOUN_SUBJECT = re.compile(r'^\W*(?:then\s+)?(?P<pronoun>he|she|they|his|her|their)\b',re.I)
+IMPERSONAL_ACTION_RECIPIENT = re.compile(
+    r"^it\s+(?:(?:did(?:\s+not|n['’]t)?|does(?:\s+not|n['’]t)?)\s+)?matter(?:s|ed)?\s+"
+    r"(?:what|how)\b.+\b(?:at|to|against)\s+(?P<recipient>him|her|them)[.!?]?\s*$",re.I)
 NARRATED_COPULAR_SUBJECT = re.compile(
     r'^(?P<pronoun>he|she)\s+(?:was|is|had been|has been)\b',re.I)
 NARRATED_SUBJECT_SWITCH = re.compile(r'\b(?P<pronoun>he|she|they)\s+(?=[a-z])',re.I)
@@ -515,6 +518,10 @@ def pronoun_anchor(row, start, pronoun, labels):
         return None
     first,last = previous[-1]['start'],previous[-1]['end']
     if crosses_unverified_evidence(row,first,last):
+        return None
+    recipient = IMPERSONAL_ACTION_RECIPIENT.fullmatch(previous[-1]['text'])
+    if recipient and recipient['recipient'].casefold()=={'he':'him','she':'her','they':'them'}.get(pronoun):
+        # A recipient in this construction can remain the subject of the surrounding action.
         return None
     people = {mark['role'] for mark in row['mentions']
               if first<=mark['start']<mark['end']<=last and mark['role'] in labels
