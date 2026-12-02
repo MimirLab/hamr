@@ -1,6 +1,7 @@
 """Prepare existing Full Cast dossiers against individual series source editions."""
 from collections import defaultdict
 from contextlib import nullcontext
+import re
 import sys
 
 from . import volumes
@@ -9,6 +10,7 @@ from .core import Error, key, writejson
 
 SCHEMA = 1
 MODES = ('code', 'enhanced')
+SHA256 = re.compile(r'[a-f0-9]{64}')
 
 
 def record_path(store, series, volume, mode, rule_revision=None):
@@ -24,21 +26,39 @@ def record_path(store, series, volume, mode, rule_revision=None):
     return owned / f'cast-{rule_revision}-{mode}.json'
 
 
-def saved_record(store, series, volume, mode, rule_revision=None):
-    from .planner import RULES
+def read_record(path, volume, mode, *, rule_revision=None, expected_sha=None):
+    from .planner import KNOWN_RULES
 
-    rule_revision = rule_revision or RULES
-    path = record_path(store, series, volume, mode, rule_revision)
     if not (path.exists() or path.is_symlink()):
         return None
     row = volumes.checked_json(path)
     if (not isinstance(row, dict) or row.get('schema_version') != SCHEMA
             or row.get('volume_id') != volume['id'] or row.get('mode') != mode
             or row.get('source_sha256') != volume['source_sha256']
-            or row.get('rule_revision') != rule_revision
+            or row.get('rule_revision') not in KNOWN_RULES
+            or rule_revision is not None and row['rule_revision'] != rule_revision
+            or expected_sha is not None and row.get('sha256') != expected_sha
             or row.get('sha256') != key({name: value for name, value in row.items() if name != 'sha256'})):
         raise Error('series_cast_changed', f'The saved Full Cast record for volume {volume["number"]} has changed.')
     return row
+
+
+def saved_record(store, series, volume, mode, rule_revision=None):
+    from .planner import RULES
+
+    rules = rule_revision or RULES
+    return read_record(record_path(store, series, volume, mode, rules), volume, mode, rule_revision=rules)
+
+
+def history_path(directory, checksum, *, create=False):
+    if not isinstance(checksum, str) or not SHA256.fullmatch(checksum):
+        raise Error('series_cast_changed', 'The saved series cast digest is invalid.')
+    folder = directory / 'cast-history'
+    if folder.exists() or folder.is_symlink() or folder.is_junction():
+        volumes.owned_folder(directory, 'cast-history')
+    elif create:
+        folder.mkdir(mode=0o700, exist_ok=True)
+    return folder / f'{checksum}.json'
 
 
 def find_record(store, series, volume, mode, *, expected_sha=None):
@@ -53,6 +73,8 @@ def find_record(store, series, volume, mode, *, expected_sha=None):
         row = saved_record(store, series, volume, mode, rules)
         if row and (expected_sha is None or row['sha256'] == expected_sha):
             return row
+    if expected_sha is not None:
+        return read_record(history_path(directory, expected_sha), volume, mode, expected_sha=expected_sha)
     return None
 
 
@@ -63,7 +85,7 @@ def selection(series, numbers):
     return set(numbers) or all_numbers
 
 
-def save_record(path, volume, mode, plan, job=None):
+def cast_record(volume, mode, plan, job=None):
     cast = plan['full_cast']
     row = {'schema_version': SCHEMA, 'volume_id': volume['id'], 'mode': mode,
            'source_sha256': volume['source_sha256'], 'rule_revision': plan['rule_revision'],
@@ -72,7 +94,7 @@ def save_record(path, volume, mode, plan, job=None):
            'passages': len(plan['utterances']), 'issues': len(plan.get('issues', []))}
     if job is not None:
         row['job'] = {'id': job['id'], 'revision': job['revision']}
-    writejson(path, {**row, 'sha256': key(row)})
+    return {**row, 'sha256': key(row)}
 
 
 def adopt(store, series, mode, job_id):
@@ -92,10 +114,17 @@ def adopt(store, series, mode, job_id):
     volume = next((item for item in series['volumes'] if item['source_sha256'] == source), None)
     if volume is None or cast.get('source_sha256') != source:
         raise Error('series_cast_job', 'The saved job does not match a source edition in this series.')
+    candidate = cast_record(volume, mode, plan, job)
     with store.lock('series-cast'):
-        if saved_record(store, series, volume, mode, rule_revision) is None:
-            path = record_path(store, series, volume, mode, rule_revision)
-            save_record(path, volume, mode, plan, job)
+        path = record_path(store, series, volume, mode, rule_revision)
+        current = read_record(path, volume, mode, rule_revision=rule_revision)
+        if current != candidate:
+            if current is not None:
+                checksum = current['sha256']
+                archive = history_path(path.parent, checksum, create=True)
+                if read_record(archive, volume, mode, expected_sha=checksum) is None:
+                    writejson(archive, current)
+            writejson(path, candidate)
     return catalog(store, series, mode)
 
 
@@ -117,7 +146,7 @@ def prepare(store, series, mode, numbers=()):
                 if mode == 'enhanced':
                     policy = cast_analysis.prepare(store, doc, policy, mode, checkpoint, planner.RULES)
                 plan = planner.plan(doc, policy)
-            save_record(path, volume, mode, plan)
+            writejson(path, cast_record(volume, mode, plan))
     return catalog(store, series, mode)
 
 

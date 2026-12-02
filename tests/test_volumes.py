@@ -209,6 +209,43 @@ def test_dossier_links_survive_new_planner_rules_and_reuse_an_older_job(tmp_path
     assert volume_dossier.dossier(store, series, 'code', saved['id']) == before
 
 
+def test_adopting_a_revised_job_keeps_the_old_link_and_uses_the_corrected_cast(tmp_path, monkeypatch):
+    from audiobook import cast_review, jobs, volume_cast, volume_dossier
+
+    first, second = (tmp_path / name for name in ('first.txt', 'second.txt'))
+    first.write_text('“Open the gate,” said Ada.\n\n“Close the gate,” said Ben.', encoding='utf-8')
+    second.write_text('“I will return,” said Mara Vale.', encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', [first, second])
+    initial = volume_cast.prepare(store, series, 'code')
+    ada, ben = (next(role['id'] for role in initial['volumes'][0]['roles'] if role['label'] == name)
+                for name in ('Ada', 'Ben'))
+    saved = volume_dossier.link(store, series, 'code', [ada, initial['volumes'][1]['roles'][0]['id']], [])
+    before = volume_dossier.dossier(store, series, 'code', saved['id'])
+    job_id = jobs.create(store, first, policy={'full_cast': {}})['job']
+    operation = {'action': 'merge', 'role': ada.partition(':')[2], 'into': ben.partition(':')[2]}
+    draft = cast_review.preview(store, job_id, 1, operation)
+    assert cast_review.apply(store, job_id, 1, operation, draft['preview_sha256'])['revision'] == 2
+
+    head = volume_cast.record_path(store, series, series['volumes'][0], 'code')
+
+    def interrupt(path, value):
+        if path == head:
+            raise OSError('interrupted cast update')
+        writejson(path, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(volume_cast, 'writejson', interrupt)
+        with pytest.raises(OSError, match='interrupted cast update'):
+            volume_cast.adopt(store, series, 'code', job_id)
+    assert volume_cast.catalog(store, series, 'code') == initial
+    assert volume_dossier.dossier(store, series, 'code', saved['id']) == before
+    updated = volume_cast.adopt(store, series, 'code', job_id)
+    assert updated['volumes'][0]['roles'] == [{'id': ben, 'label': 'Ben'}]
+    assert volume_cast.adopt(store, series, 'code', job_id) == updated
+    assert volume_dossier.dossier(store, series, 'code', saved['id']) == before
+
+
 def test_series_dossier_can_extend_a_published_identity_after_appending_a_volume(tmp_path, capsys):
     from audiobook import volume_cast, volume_dossier
 
