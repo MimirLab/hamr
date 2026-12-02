@@ -43,7 +43,8 @@ RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':
                   'faithful-189':116, 'faithful-190':117, 'faithful-191':118, 'faithful-192':119,
                   'faithful-193':120, 'faithful-194':121, 'faithful-195':122, 'faithful-196':123,
                   'faithful-197':124, 'faithful-198':125, 'faithful-199':126, 'faithful-200':127,
-                  'faithful-201':128, 'faithful-202':129, 'faithful-203':130, 'faithful-204':131}
+                  'faithful-201':128, 'faithful-202':129, 'faithful-203':130, 'faithful-204':131,
+                  'faithful-205':131}
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',

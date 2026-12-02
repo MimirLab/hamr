@@ -406,6 +406,8 @@ Add `--resident --batch-takes 1 --batch-rest-seconds 10` to retain one owned mod
 
 Source locations, planned speech and committed takes remain inspectable through `show --content`, `excerpt` and offline `qa`. Source review and speech review are separate publication gates.
 
+When Full Cast renders a printed chapter number and complete title in one passage with the following prose, Hamr speaks the number as a word and adds a pause at the title boundary. The companion retains the printed chapter number, title and prose.
+
 The default planner keeps complete paragraphs and sentences together within its input budget. It separates an unfinished tail from preceding complete sentences and holds unfinished sentences at known source gaps. A single complete sentence can use up to 160 words and 1,000 UTF-8 bytes. A 136-word control passed speech and playback checks. Longer inputs use recorded clause or forced boundaries. Saved plans retain their rules until explicitly upgraded. Verified document policies can defer a photograph caption until its interrupted paragraph finishes, with a spoken “Illustration caption” cue, or give a synopsis a standalone boundary.
 
 ## Audio mastering

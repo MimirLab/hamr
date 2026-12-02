@@ -8,7 +8,7 @@ from itertools import groupby
 from pathlib import Path
 from .core import Block,Document,Error,RATE,Store,atomic,digest,dumps,fault,filehash,key,loadjson,regular_file_stamp,syncdir,syncfile,writejson
 from .importers import inspect,cached_inspect,IMPORT_REVISION
-from .planner import plan,RULES
+from .planner import plan,RULES,rules_since
 from .source_bundle import capture, copy_snapshot, original_name
 from .installation import command
 from .backend import Engine,validate_pcm,validate_request
@@ -17,6 +17,7 @@ from . import cast_mix,continued_dialogue,full_cast,mastering,mastering_continui
 
 
 MAX_NEGATION_EXPANSIONS = 4
+NUMBERED_CHAPTER_SPEECH_RULES = rules_since(205)
 
 
 def rename_new(src,dst):
@@ -286,6 +287,9 @@ def planned_request(job,unit,voice):
             text = note
         elif attempt:=negation_retake(job,unit,voice) or quote_retake(job,unit,voice):
             _,text = attempt
+        elif (job.get('plan',{}).get('rule_revision') in NUMBERED_CHAPTER_SPEECH_RULES
+              and not options.get('quote_guidance') and (chapter:=speech_text.numbered_chapter(unit))):
+            text = chapter
     return text,options
 
 

@@ -12,12 +12,39 @@ PUNCTUATION_LAYOUT = re.compile(r'(?<![\ufeff\u2060 \u200a])[\ufeff\u2060 \u200a
 DROP_JOINERS = str.maketrans('', '', WORD_JOINERS)
 NEGATIVE_CONTRACTION = re.compile(r"\b(?P<auxiliary>was|had)n['’]t\b",re.I)
 THOUGHT_OPENING = re.compile(r"(?P<word>[^\W\d_]+)…[ \t]+(?P<pronoun>he|she|they)\b")
+NUMBERED_HEADING = re.compile(r"(?P<number>[1-9][0-9]{0,2})\.[ \t]+(?=\S)")
 
 
 def clean(job, text):
     if job.get('speech_text_revision') not in (1,2,3) or not any(mark in text for mark in WORD_JOINERS):
         return text
     return PUNCTUATION_LAYOUT.sub(lambda match: match[0].translate(DROP_JOINERS), text)
+
+
+def numbered_chapter(unit):
+    """Read the opening number and separate a whole printed title from its prose."""
+    chapter = unit.get('chapter')
+    cast = unit.get('cast') or {}
+    sources = unit.get('sources',())
+    parts = cast.get('reading_parts',())
+    if (not chapter or not unit.get('chapter_id') or len(sources)<2 or len(parts)<2
+            or cast.get('speaker')!='narrator' or cast.get('kind')!='narration'
+            or unit.get('language','').casefold().split('-')[0]!='en'
+            or unit.get('performance') or unit.get('quote_timing') or unit.get('fragment_echo')):
+        return None
+    text = unit['text']
+    if (not (number:=NUMBERED_HEADING.match(chapter)) or not text.startswith(chapter+' ')
+            or parts[0] != {'block':sources[0],'start':0,'end':len(chapter)}
+            or parts[1]['block']!=sources[1] or parts[1]['start']!=0):
+        return None
+    from .speech_compare import comparison_tokens
+    from .typed_readings import decimal
+
+    label = decimal(number['number']).capitalize()+'. '+chapter[number.end():]
+    if not label.endswith(('.', '!', '?', '…')):
+        label += '.'
+    reading = label+' '+text[len(chapter):].lstrip()
+    return reading if comparison_tokens(reading)==comparison_tokens(text) else None
 
 
 def actor_quote(unit):

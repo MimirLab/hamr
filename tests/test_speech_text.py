@@ -6,6 +6,27 @@ from audiobook.planner import plan
 CURRENT = {'speech_text_revision': speech_text.REVISION}
 
 
+def test_numbered_chapter_opening_uses_exact_whole_title_and_synthesis_only():
+    chapter = '6. Through the Pass'
+    cast = {'speaker':'narrator','kind':'narration','reading_parts':[
+        {'block':'heading','start':0,'end':len(chapter)}, {'block':'body','start':0,'end':13}]}
+    unit = {'text':chapter+' Good weather.', 'chapter':chapter,'chapter_id':'chapter-6','language':'en',
+            'sources':['heading','body'],'cast':cast}
+    old = {'plan':{'rule_revision':'faithful-204'}}
+    new = {'plan':{'rule_revision':'faithful-205'}}
+    text, options = jobs.planned_request(new,unit,None)
+    assert text == 'Six. Through the Pass. Good weather.'
+    assert options == jobs.planned_request(old,unit,None)[1]
+    assert jobs.planned_request(old,unit,None)[0] == unit['text']
+    assert unit['text'] == '6. Through the Pass Good weather.'
+    for changed in ({'chapter_id':None},{'language':'fr'},{'sources':['heading']},
+                    {'chapter':'7. A Different Pass'},{'quote_timing':{'spoken':True}},
+                    {'cast':{**cast,'reading_parts':[{'block':'heading','start':2,'end':len(chapter)},
+                                                    cast['reading_parts'][1]]}},
+                    {'cast':{**cast,'speaker':'character:1'}}):
+        assert speech_text.numbered_chapter({**unit,**changed}) is None
+
+
 def test_narrated_repeat_requires_a_complete_neutral_report():
     cast = {'speaker':'narrator','kind':'narration'}
     unit = {'cast':cast,'text':'He repeated his words, "We’re beat."'}
