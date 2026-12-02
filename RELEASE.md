@@ -20,6 +20,7 @@
 - Reporting clauses can recover a mixed closing quotation mark within a paragraph while preserving the printed glyphs and the following dialogue turn. A tag such as “Mira confirmed” can attribute the adjacent quote.
 - Full Cast recognizes mixed nested quote endings, vocal manner tags after mixed closers, and unclosed elisions such as “’cause.” Consecutive numbered chapter parts can preserve one actor when the title and nearby prose establish continuity.
 - Upgrading narration rules rechecks newly recognized, unresolved quotes in enhanced Full Cast. It saves speaker proposals as it works and refreshes the dossiers affected by new decisions.
+- Full Cast can recover a named actor from a personal title using an earlier direct identification and corroborating narration beside the dialogue.
 - When both speech observers corroborate a supported mistaken negation, Hamr can expand the contraction in a bounded replacement request. Both observers check the full replacement against the printed passage. The speech comparator also checks spoken and written rank decades by the same numeric value.
 - Short actor replies in TEI use the same automatic opening-word check as replies whose speaker was inferred from prose. Authored speaker identities and quote boundaries are preserved.
 

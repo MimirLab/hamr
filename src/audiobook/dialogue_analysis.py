@@ -1949,6 +1949,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         titled,redirected,local_titles = reconcile_titles(scenes,reports,bindings,roles,fixed,distinct=distinct,
                                              origin_roles=origin_roles,bracketed_names=identity_revision>=104)
         approved.extend(titled)
+        if identity_revision>=130:
+            from .dialogue_titles import personal_title_reports
+
+            local_titles = chain(local_titles,personal_title_reports(
+                scenes,identity_reports,bindings,roles,work_frames,block_order,distinct=distinct))
         for report,owner,evidence in local_titles:
             fragment = turns[report['turn']]
             old = fragment['speaker']

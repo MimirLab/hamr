@@ -163,7 +163,7 @@ Without text analysis, a clear description of the character's voice, presentatio
 
 A directly attributed designation such as “the young woman”, a printed honorific, or an unambiguous named action can also guide a sparse character’s voice. Hamr records the supporting wording and chooses resonance and phrasing to help distinguish speakers in nearby dialogue. A reporting manner such as “moodily” remains with the narrator and the character keeps their original role.
 
-A character can keep one actor when the text switches between a name and a title. Hamr keeps a title like “the captain” tied to the scene that identifies its speaker. The plan retains the printed labels, and `hamr cast inspect JOB --json` includes the source evidence for each link.
+A character can keep one actor when the text switches between a name and a title. Hamr keeps a title like “the captain” tied to the scene that identifies its speaker. A direct identification can also help resolve a later title when nearby narration confirms the same person. The plan retains the printed labels, and `hamr cast inspect JOB --json` includes the source evidence for each link.
 
 A character can also identify themselves by name or be named in reply when they ask another character to recognize them. Hamr can use that exchange to keep one actor for the short and full names, including on the source-only path.
 

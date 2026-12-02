@@ -38,6 +38,40 @@ def test_cast_keeps_caption_and_parenthetical_punctuation_with_speech():
         assert texts[int(part['block'])][part['start']:part['end']]==unit['text']
 
 
+@pytest.mark.parametrize(('gaze','contrast','separate','introduction','expected'), [
+    ('Mara','Mara Quinn','', False,'Mara'),
+    ('Mara','Mara Quinn','', True,'Mara'),
+    ('Vera','Mara Quinn','', False,'the Glass Warden'),
+    ('Mara','Vera','', False,'the Glass Warden'),
+    ('Mara','Mara Quinn','Mara Quinn turned to the Glass Warden. ',False,'the Glass Warden'),
+])
+def test_personal_title_report_requires_an_address_and_local_identity(gaze, contrast, separate,
+                                                                     introduction, expected):
+    cue = 'rasped Owen' if introduction else 'said Owen'
+    opening = 'The name’s Owen.' if introduction else 'I came to see you.'
+    lines = [
+        '“Welcome,” said Mara. “There is space,” said Vera. “I’m ready,” said Owen.',
+        f'“I was told,” {cue}. He stood, and looked at {gaze} with a smile. '
+        f'“{opening} You’re the one they call Glass Warden.”',
+        '“The gate is open,” said Noel. Did this Glass Warden have a key?',
+        f'But {contrast} seemed startled. Nothing made sense.',
+        f'Unless this Glass Warden had come to help. {separate}',
+        '“Shall we go?” said the Glass Warden.',
+    ]
+    doc = Document('The gate','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    current = plan(doc,{'full_cast':True})
+    prior = plan(doc,{'full_cast':True},rule_revision='faithful-202')
+    report = next(row for row in current['full_cast']['quotation_fragments']
+                  if any(part['block']=='5' for part in row['parts']))
+    roles = {row['id']:row['label'] for row in current['full_cast']['roles']}
+    assert roles[report['speaker']]==expected
+    assert [unit['text'] for unit in prior['utterances']]==[unit['text'] for unit in current['utterances']]
+    if expected=='Mara':
+        assert report['basis']=='verified_cast_report'
+        parts = report['attribution_witness']['parts']
+        assert {'1','2','3','4','5'}=={part['block'] for part in parts}
+
+
 @pytest.mark.parametrize('tag',['screamed the Gryphon.','the Gryphon screamed.'])
 def test_attached_outcry_keeps_the_explicit_actor_and_narrated_report(tag):
     from audiobook.pronunciation import words
