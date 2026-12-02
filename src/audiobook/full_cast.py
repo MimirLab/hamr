@@ -476,6 +476,14 @@ class Analysis:
         if block.source[cursor:].strip():
             spans.append({'start':cursor,'end':len(block.source),'speaker':NARRATOR,'basis':'reporting_clause',
                           'reported_turns':[parent]})
+        if self.discovery['identity_revision']>=130:
+            # The fallback uses a local quote matcher. It cannot erase a
+            # separately parsed speech or reporting boundary in this block.
+            known = [row for row in self.discovery['spans'].get(block.id,()) if row['basis'] in (
+                'explicit_reporting_clause','reporting_clause','verified_cast_report')]
+            if any(row['speaker']!=span['speaker'] and row['start']<span['end']
+                   and span['start']<row['end'] for span in spans for row in known):
+                return []
         return spans
 
     def same_boundary_voice(self, left, right):

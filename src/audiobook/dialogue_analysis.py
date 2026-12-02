@@ -40,6 +40,10 @@ POSTPOSED_MIXED_REPORT = re.compile(
     rf"[ \t]+(?:(?:said|asked|answered|replied|shouted|cried|muttered|whispered)"
     rf"[ \t]+{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}|(?:he|she|they)[ \t]+muttered)"
     r"(?:[ \t]+(?P<manner>[a-z]+ly))?(?=[ \t]*[,.!?])")
+RECEIVER_WORD = r"(?!(?:to|that|which|when|where|why|how|what|if|whether|as|and|but|or|while)\b)[a-z-]+"
+REPORT_RECEIVER = (
+    rf"(?:him|her|them|me|us|you|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}|"
+    rf"(?:the|his|her|their|my|our|your) (?:{RECEIVER_WORD} ){{0,2}}{RECEIVER_WORD})")
 TERMINAL_REPORT = re.compile(r'[ \t]*\.[ \t]*(?=\n\n|\Z)')
 NAMED_DELIVERY_REPORT = re.compile(
     rf'[ \t]+(?P<verb>laughed|gushed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\b'
@@ -145,12 +149,16 @@ class QuoteScan:
     unresolved: list[dict] = field(default_factory=list)
 
 
-def split_speech_report(cues):
-    """Recognize a speech tag followed by a separately closed straight quote."""
+def split_speech_report(cues, *, addressed=False):
+    """Recognize a speech tag between independently bounded quotes."""
     actor = rf"(?:he|she|they|I|we|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})"
     verb = rf"(?:{cues}|snarled|growled|barked|snapped)"
-    return re.compile(rf"[ \t]+(?:{actor}[ \t]+{verb}|{verb}[ \t]+{actor})[ \t]*[,.;][ \t]+"
-                      r'"[^"“”\r\n]+[.!?…—–]"')
+    report = rf"{actor}[ \t]+{verb}|{verb}[ \t]+{actor}"
+    quoted = r'"[^"“”\r\n]+[.!?…—–]"'
+    if addressed:
+        report += rf"|{actor}[ \t]+told[ \t]+{REPORT_RECEIVER}"
+        quoted += r'|“[^"“”\r\n]+[.!?…—–](?:”|"(?=[^"“”\r\n]*(?:\r?\n|\Z)))'
+    return re.compile(rf"[ \t]+(?:{report})[ \t]*[,.;][ \t]+(?:{quoted})")
 
 
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
@@ -612,7 +620,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
                     native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
                     action_reports=False, interposed_reports=False, repeated_word_reports=False,
-                    named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False):
+                    named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False, addressed_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
     from .dialogue_titles import fold_title_wraps
@@ -710,6 +718,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         cue = r'(?P<verb>promised|vowed)'
         complete_tags.extend(re.compile(rf'[ \t]+{tag}{adverb}(?=[ \t]*[,.;!?]|$)')
                              for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
+    if addressed_reports:
+        complete_tags.append(re.compile(rf'[ \t]+{speaker}[ \t]+(?P<verb>told)[ \t]+'
+                                        rf'{REPORT_RECEIVER}(?=[ \t]*[,.;!?…]|$)'))
     if vocal_outcry_reports:
         cue = r'(?P<verb>screamed)\b'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{adverb}{closing}')
@@ -1066,7 +1077,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             following = reports.get(second['id'])
             viewpoint = (viewpoint_asides and first.get('basis')=='first_person_viewpoint'
                          and report and report['actor']=='I')
-            mixed_head = (split_report and first['mixed_delimiters'] and not second['mixed_delimiters']
+            mixed_head = (split_report and first['mixed_delimiters']
                           and len(first['parts'])==len(second['parts'])==1
                           and first['parts'][0]['block']==second['parts'][0]['block'] and not following
                           and text[left['start']]=='"' and text[left['end']-1]=='”'
@@ -1079,7 +1090,8 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     or second['speaker'] is not None
                     or not report or report.get('voice_source') or report.get('kinship_report')
                     or second.get('narrative_use') or 'spoken_form' in second
-                    or first['mixed_delimiters'] and not mixed_head or second['mixed_delimiters'] and not mixed_tail
+                    or first['mixed_delimiters'] and not mixed_head
+                    or second['mixed_delimiters'] and not (mixed_head or mixed_tail)
                     or first['continued'] or second['continued']):
                 continue
             resumed = resumed_asides and narrated and (
@@ -1154,7 +1166,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             if (not left['end']<=report['reporting_start']<stop<=right['start']
                     or '\n\n' in bridge and not (native_resume or same_subject_action or before_note)
                     or not (gesture or aside or resumed_aside or same_subject_action) and gap.strip()
-                    or text[left['start']]!=text[right['start']]
+                    or not mixed_head and text[left['start']]!=text[right['start']]
                     or not words or (words[-1] not in '.!?' and not before_note and not (
                         (resumed or ordered_aside) and words.endswith(('—','–','--','…'))))
                     or not (mixed_head or gesture or ordered_aside or (aside or same_subject_action or punctuation=='.') and words[0].isupper()
@@ -1304,7 +1316,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         mail_quotes = {block.id:(match.start('opening'),*match.span('ending'))
                        for block,match,_,_,_ in mail_headers(document.blocks)}
     recipes,cue_pattern,_ = reporting_rules
-    split_report = split_speech_report(cue_pattern) if identity_revision>=125 else None
+    split_report = split_speech_report(cue_pattern,addressed=identity_revision>=130) if identity_revision>=125 else None
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
         actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'
@@ -1484,7 +1496,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  action_reports=identity_revision>=107,interposed_reports=identity_revision>=108,
                                  repeated_word_reports=identity_revision>=109,
                                  named_speech_cues=identity_revision>=117,
-                                 split_vocal_reports=identity_revision>=124, introduced_speakers=identity_revision>=127)
+                                 split_vocal_reports=identity_revision>=124, introduced_speakers=identity_revision>=127,
+                                 addressed_reports=identity_revision>=130)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:

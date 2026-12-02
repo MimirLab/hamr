@@ -5327,3 +5327,27 @@ def test_narrated_introduction_can_register_a_new_speaker(intro,continuation,tag
             (f'{tag}. The hall fell quiet.','Narrator')]
     else:
         assert set(labels.values())=={'Narrator'}
+
+
+@pytest.mark.parametrize('closing,second_report,continuation',[
+    ('”','','Nita'),
+    ('"','','Nita'),
+    ('"',' said Aria.','Aria'),
+])
+def test_mixed_quotes_keep_the_reporting_clause_and_following_paragraph_with_the_narrator(
+        closing,second_report,continuation):
+    first = '"Look,” Nita told her friend. “I saw it!'+closing+second_report
+    paragraphs = (first,'The room fell silent.','"Wait," said Gale.')
+    document = Document('Light','text',digest(first.encode()),[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(document,{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    assert [labels[q['speaker']] for q in cast['quotation_fragments']]==['Nita',continuation,'Gale']
+    assert [[part['block'] for part in q['parts']] for q in cast['quotation_fragments']]==[['0'],['0'],['2']]
+    reads = [(u['text'],u['cast']['label']) for u in result['utterances']]
+    assert ('"Look,”','Nita') in reads
+    assert ('Nita told her friend.','Narrator') in reads
+    assert ('“I saw it!'+closing,continuation) in reads
+    assert ('The room fell silent.','Narrator') in reads
+    assert ('"Wait,"','Gale') in reads
