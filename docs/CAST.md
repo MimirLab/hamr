@@ -123,6 +123,8 @@ Use `hamr cast dossier JOB --role 'Mara Reed'` to see which lines and voice desc
 
 With local analysis configured, Hamr builds a cited biography to guide casting. The voice designer uses it to choose a recognizable actor, and the scene stage uses verified observations to track temporary changes in delivery. Hamr checks claims against the book and keeps accusations and guesses attached to the person who said them. The dossier JSON includes the scene, claim scope, reviewed source and unresolved contradictions. It may reveal plot developments outside the current render.
 
+Semantic retrieval gives more room to characters with owned dialogue or narrated mentions in more distinct scenes. Repeated lines in one scene count once. The analysis model’s context still limits how many additional passages enter each request. A narrated quality can stay part of the portrayal when the same sentence shows that something else has changed.
+
 With local cast analysis set up, Hamr designs a voice for each speaking role with a supported actor profile. Verified scenes show the range that voice needs. Hamr uses them to choose a reusable texture and phrasing gesture, with moments like a gasp or whispered aside handled in their own scenes. A documented lasting speech habit can carry across the actor’s ordinary lines.
 
 An edition can specify a pronunciation. Otherwise Hamr looks for the character's own accent or formative language. When the book establishes a regional or cultural background, Hamr can use it to choose a representative accent. The dossier JSON shows the supporting claim and wording for source-based choices.

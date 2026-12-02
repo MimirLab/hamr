@@ -635,6 +635,9 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
     prior_actors = saved.get('receipt',{}).get('actors',{})
     prior_scenes = saved.get('receipt',{}).get('scenes',{})
     prior_evidence = saved.get('receipt',{}).get('role_evidence_revision',0)
+    prior_retrieval = saved.get('receipt',{}).get('retrieval')
+    refresh_completed_retrieval = (embedding and prior_retrieval
+                                   and prior_retrieval.get('rank_revision')!=cast_embeddings.RANK_REVISION)
     refresh_completed_evidence = 17<=prior_evidence<cast_evidence.ROLE_EVIDENCE_REVISION
     if prior_scenes.get('revision') in (4,5):
         # These revisions change projection. Existing verified witnesses
@@ -643,7 +646,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         upgraded = {**saved['receipt'],'scenes':prior_scenes}
         saved = {**saved,'receipt':upgraded,'sha256':key(upgraded)}
         writejson(checkpoint,saved)
-    finished = (saved.get('complete') and not refresh_completed_evidence
+    finished = (saved.get('complete') and not refresh_completed_evidence and not refresh_completed_retrieval
                 and prior_dossier.get('revision')==cast_claims.REVISION
                 and prior_dossier.get('persona_revision')==cast_persona.REVISION
                 and prior_actors.get('revision')==cast_actor.REVISION and prior_actors.get('complete')
@@ -727,17 +730,21 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         staged_retrieval = identity_revision>=38
         if embedding and current:
             retrieval = partial.get('retrieval')
-            if retrieval and (evidence_revision<13 or retrieval.get('portrayal_queries')):
+            if (retrieval and retrieval.get('rank_revision')==cast_embeddings.RANK_REVISION
+                    and (evidence_revision<13 or retrieval.get('portrayal_queries'))):
                 receipt['retrieval'] = retrieval
-            elif not staged_retrieval:
-                progress('source_retrieval')
-                # The encoder stage also queries printed viewpoint clues. Its
-                # candidates are usable only after the text stage proves the link.
-                seed = (Analysis(doc,config,identity={},shared_speech=shared_speech,
-                                 identity_revision=identity_revision,source_voice_fit=source_voice_fit)
-                        if identity else analysis)
-                receipt['retrieval'] = cast_embeddings.collect(store,seed,embedding,checkpoint)
-                save('after_cast_embedding')
+            else:
+                if retrieval:
+                    ledger['complete'] = actors['complete'] = scenes['complete'] = False
+                if not staged_retrieval:
+                    progress('source_retrieval')
+                    # The encoder stage also queries printed viewpoint clues. Its
+                    # candidates are usable only after the text stage proves the link.
+                    seed = (Analysis(doc,config,identity={},shared_speech=shared_speech,
+                                     identity_revision=identity_revision,source_voice_fit=source_voice_fit)
+                            if identity else analysis)
+                    receipt['retrieval'] = cast_embeddings.collect(store,seed,embedding,checkpoint)
+                    save('after_cast_embedding')
         first_pass = 'proposals' if source_identification else 'decisions'
         done = set(receipt[first_pass])|set(receipt['oversized'])
         recipe = None

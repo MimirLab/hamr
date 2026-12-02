@@ -3,6 +3,7 @@ from collections import defaultdict
 from contextlib import closing
 import heapq
 import json
+from math import isqrt
 import sqlite3
 
 import numpy as np
@@ -15,8 +16,20 @@ from .local_text import ContextLimit, LocalTextRuntime
 
 REVISION = 3
 INDEX_REVISION = 1
+RANK_REVISION = 1
 BATCH = 12
 PER_CHANNEL = 3
+
+
+def retrieval_budgets(linked):
+    """Spend more retrieval slots on roles established across more scenes."""
+    budgets = {}
+    for role,entries in linked.items():
+        distinct = {(row['chapter'],row['scene']) for row,weight in entries.values() if weight>=2}
+        additional = isqrt(max(0,len(distinct)-1))
+        budgets[role] = {'scenes':len(distinct),'linked':min(20,PER_CHANNEL+additional),
+                         'open':min(12,PER_CHANNEL+additional//2)}
+    return budgets
 
 
 def role_forms(role):
@@ -110,10 +123,12 @@ def embed_windows(db,runtime,row,corpus,keys,title,head):
             fault('after_cast_embedding_batch')
 
 
-def rank(db, corpus, linked, vectors, queries, frames):
+def rank(db, corpus, linked, vectors, queries, frames, budgets):
     # Read a few hundred vectors at a time. More chapters affect disk space and
     # duration while the scoring workspace stays bounded.
     heaps = [[[],[]] for _ in queries]
+    limits = [(entry['linked'],entry['open']) if (entry:=budgets.get(role))
+              else (PER_CHANNEL,PER_CHANNEL) for role,*_ in queries]
     cursor = db.execute('SELECT position,occurrence,vector FROM windows WHERE vector IS NOT NULL ORDER BY position')
     while rows:=cursor.fetchmany(256):
         matrix = np.stack([np.frombuffer(blob,dtype='<f4') for _,_,blob in rows])
@@ -130,7 +145,7 @@ def rank(db, corpus, linked, vectors, queries, frames):
                 channel = 0 if source['id'] in linked.get(role,{}) else 1
                 heap = heaps[query_no][channel]
                 candidate = (float(row_scores[query_no]),-position,occurrence)
-                if len(heap)<PER_CHANNEL:
+                if len(heap)<limits[query_no][channel]:
                     heapq.heappush(heap,candidate)
                 else:
                     heapq.heappushpop(heap,candidate)
@@ -142,7 +157,7 @@ def rank(db, corpus, linked, vectors, queries, frames):
     return results
 
 
-def query_batches(db, runtime, row, corpus, linked, queries, head, binding, frames):
+def query_batches(db, runtime, row, corpus, linked, queries, head, binding, frames, budgets):
     for start in range(0,len(queries),BATCH):
         batch = queries[start:start+BATCH]
         query_key = key([binding,batch])
@@ -151,7 +166,7 @@ def query_batches(db, runtime, row, corpus, linked, queries, head, binding, fram
             found = json.loads(cached[0])
         else:
             vectors,_ = embedding_setup.embed(runtime,row,[item[2] for item in batch],query=True,head=head)
-            found = rank(db,corpus,linked,vectors,batch,frames)
+            found = rank(db,corpus,linked,vectors,batch,frames,budgets)
             with db:
                 db.execute('INSERT INTO query_batches VALUES (?,?)',(query_key,json.dumps(found)))
             fault('after_cast_embedding_queries')
@@ -167,6 +182,7 @@ def collect(store,analysis,record,checkpoint,*,discovery=False):
         # Adjacency alone is a search lead, not an already established link.
         linked = {role:{identifier:entry for identifier,entry in entries.items() if entry[1]}
                   for role,entries in linked.items()}
+    budgets = retrieval_budgets(linked)
     keys = [cast_evidence.occurrence_id(entry) for entry in corpus]
     edition = analysis.document
     binding = key([INDEX_REVISION,record['identity'],edition.json()])
@@ -197,13 +213,15 @@ def collect(store,analysis,record,checkpoint,*,discovery=False):
                     embed_windows(db,runtime,row,corpus,keys,edition.title,head)
                     # Speaker overrides can change rank eligibility without
                     # changing the vectors for this edition.
-                    query_binding = key([REVISION,binding,[entry['id'] for entry in corpus],
+                    query_binding = key([REVISION,RANK_REVISION,binding,[entry['id'] for entry in corpus],
                                          {role:sorted(entries) for role,entries in linked.items()},
+                                         budgets,
                                          *(['discovery'] if discovery else [])])
                     for (role,group,_,_,_),hits in query_batches(
-                        db,runtime,row,corpus,linked,queries,head,query_binding,analysis.discovery['frames_by_scene']
+                        db,runtime,row,corpus,linked,queries,head,query_binding,analysis.discovery['frames_by_scene'],budgets
                     ):
-                        entry = results.setdefault(role,{**roles[role],'groups':{}})
+                        entry = results.setdefault(role,{**roles[role],'groups':{},
+                            'retrieval_budget':budgets.get(role,{'scenes':0,'linked':PER_CHANNEL,'open':PER_CHANNEL})})
                         entry['groups'][group] = hits
             for block in edition.blocks:
                 chapter = block.locator.get('chapter_id') or block.chapter
@@ -215,6 +233,6 @@ def collect(store,analysis,record,checkpoint,*,discovery=False):
     except (sqlite3.Error, json.JSONDecodeError) as error:
         raise Error('embedding_index','The saved character evidence index could not be read or committed.',
                     'Check free space and the job state before resuming.') from error
-    return {'revision':REVISION,'profile':row['profile'],'binding':binding,'portrayal_queries':True,
+    return {'revision':REVISION,'rank_revision':RANK_REVISION,'profile':row['profile'],'binding':binding,'portrayal_queries':True,
             **({'purpose':'additional_evidence'} if discovery else {}),
             'source_sha256':edition.source_sha256,'chapters':dict(coverage),'roles':list(results.values())}

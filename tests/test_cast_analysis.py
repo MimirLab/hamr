@@ -333,6 +333,7 @@ def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_
         assert analysis.roles[verified['speaker']]['label']=='Mira'
         calls.append('embedding')
         return {'profile':'fixture-encoder','purpose':'additional_evidence',
+                'rank_revision':cast_embeddings.RANK_REVISION,
                 'portrayal_queries':True,'roles':[],'chapters':{}}
 
     if with_embedding:
@@ -2317,3 +2318,80 @@ def test_saved_pronoun_bridge_keeps_its_named_participant():
     assert not accepted([{**packet,'keep_pronoun_bridges':False}],ledger)[role]['claims']
     window['witnesses'][claim['id']].append(source_lines[0])
     assert not accepted([packet],ledger)[role]['claims']
+
+
+@pytest.mark.parametrize(('middle','break_before','expected'),[
+    ('She was glad to see him—she wanted to show him the sail.',' ',True),
+    ('She was glad to see him—he wanted to show her the sail.',' ',False),
+    ('She was glad to see Mira.',' ',False),
+    ('She was glad to see him.','\n\n',False),
+])
+def test_portrait_keeps_an_unbroken_narrated_subject_through_one_intervening_sentence(
+    middle,break_before,expected,
+):
+    from audiobook.cast_claims import REVISION, accepted, narrated_followthrough_needed, proof_scope
+
+    trait = 'She was still bold, but now she could handle the boat alone.'
+    text = 'He watched the river. He met Elin by the harbor. '+middle+break_before+trait
+    role = 'elin'
+    labels = {role:'Elin','mira':'Mira'}
+    row = {'id':'harbor','source':{'text':text},'speech':[],'chapter':'Open water','scene':1,
+           'mentions':[{'role':actor,'start':match.start(),'end':match.end()}
+                       for actor,name in labels.items() for match in re.finditer(name,text)]}
+    evidence = {row['id']:row}
+    packet = {'id':'portrait','role':role,'labels':labels,'evidence':[row],'claim_scope':True,
+              'keep_pronoun_bridges':True,'follow_narrated_subject':True}
+    fields = {'facet':'narrative_change','scope':'narrative_phase','basis':'narrator_assertion',
+              'stance':'asserted','role':role,'related_role':None,
+              'statement':'Elin is still bold here.','support':[row['id']]}
+    claim = {**fields,'id':key(fields)[:24]}
+    proof = [{'evidence':row['id'],'start':text.index(trait),'end':len(text)}]
+    assert narrated_followthrough_needed(row,role,labels) is expected
+    assert not proof_scope(claim,proof,evidence,labels,keep_pronoun_bridges=True)[0]
+    supported,expanded = proof_scope(
+        claim,proof,evidence,labels,keep_pronoun_bridges=True,follow_subject=True)
+    assert supported is expected
+    if expected:
+        assert len(expanded)==3
+    window = {'claims':[claim],'evidence':[row['id']],'verdicts':{claim['id']:'supported'},
+              'witnesses':{claim['id']:expanded}}
+    ledger = {'revision':REVISION,'packets':{packet['id']:{'windows':{'one':window}}}}
+    assert bool(accepted([packet],ledger)[role]['claims']) is expected
+
+
+def test_narrated_continuity_keeps_an_enduring_quality_through_a_separate_change():
+    from audiobook.cast_claims import REVISION, accepted, continued_qualities, review
+
+    line = 'She was still the youngest sailor and still bold, but now she was also a captain.'
+    text = 'He met Elin by the harbor. '+line
+    role = 'elin'
+    labels = {role:'Elin'}
+    offset = text.index('Elin')
+    row = {'id':'harbor','source':{'text':text},'speech':[],'chapter':'Open water','scene':1,
+           'mentions':[{'role':role,'start':offset,'end':offset+4}]}
+    cues = list(continued_qualities(row,role,labels))
+    assert [cue['quality'] for cue in cues]==['bold']
+    packet = {'id':'portrait','role':role,'labels':labels,'evidence':[row],
+              'continued_qualities':{row['id']:cues}}
+    claims = {}
+    for statement in ('Elin changed from a bold young sailor to a captain.','Elin became a captain.'):
+        fields = {'facet':'narrative_change','scope':'narrative_phase','basis':'narrator_assertion',
+                  'stance':'asserted','role':role,'related_role':None,'statement':statement,'support':[row['id']]}
+        claims[statement] = {**fields,'id':key(fields)[:24]}
+
+    class Reviewer:
+        def decide(self,messages,schema,limit):
+            return {slot:{'verdict':'supported','scope':'narrative_phase','witnesses':['l2']}
+                    for slot in ('c1','c2')},{}
+
+    wrong,right = claims.values()
+    verdicts,scopes,proof,_ = review(Reviewer,packet,[row],[wrong,right])
+    assert verdicts=={wrong['id']:'contradicted',right['id']:'supported'}
+    window = {'claims':list(claims.values()),'evidence':[row['id']],
+              'verdicts':dict.fromkeys((wrong['id'],right['id']),'supported'),'witnesses':proof,'validity':scopes}
+    ledger = {'revision':REVISION,'packets':{packet['id']:{'windows':{'one':window}}}}
+    observed = accepted([packet],ledger)[role]['claims']
+    assert set(card['statement'] for card in observed.values())=={
+        right['statement'],'Elin is described as still bold here.'}
+    assert all(cue['witnesses'][-1] in card['witnesses']
+               for card in observed.values() for cue in cues)

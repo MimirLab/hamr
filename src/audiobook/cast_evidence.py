@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 20
+ROLE_EVIDENCE_REVISION = 22
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -120,6 +120,16 @@ CHARACTERIZATION_SIGNALS = (
     r'whimper\w*|flinch\w*|backed down|shrunk|stiffen\w*|relent\w*)\b',
     r'\b(?:casual\w*|composure|confiden\w*|indignan\w*|eager\w*|genuinely|'
     r'(?:couldn[’\']t|could not) hide|overplayed|overestimated)\b',
+)
+CONTINUITY_SIGNALS = (
+    r'\b(?:is|was|were|are) still\b[^.!?\r\n]{1,125}\b(?:but (?:now|this time)|as ever)\b',
+    r'\b(?:overjoyed|lit up|brightened|came alive|wouldn[’\']t back down)\b',
+)
+CONTINUITY_QUESTION = (
+    ' Preserve an explicit lasting trait when the narrator contrasts what stayed the same with '
+    'what changed. Include the character’s own reaction or choice if it shows that trait in this '
+    'scene. Record what they were eager or reluctant to do when the source says so. '
+    'Give those details priority over ranks, physical changes, or routine events.'
 )
 
 
@@ -613,14 +623,19 @@ def named_windows(analysis, role, group, descriptions):
 
 
 def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
-    from .cast_claims import claim_scope_needed, motive_ownership_needed, narrated_subject_needed, pronoun_bridge_needed
+    from .cast_claims import (claim_scope_needed, continued_qualities, motive_ownership_needed, narrated_followthrough_needed,
+                              narrated_subject_needed, pronoun_bridge_needed)
     from .dialogue_identity import in_scene, scene_scope
 
     questions = PORTRAYAL_QUESTIONS if role_evidence_revision>=13 else QUESTIONS
     if role_evidence_revision>=16:
         facets,question = CHARACTERIZATION
+        characterization_signals = (CHARACTERIZATION_SIGNALS+CONTINUITY_SIGNALS
+                                    if role_evidence_revision>=21 else CHARACTERIZATION_SIGNALS)
+        if role_evidence_revision>=21:
+            question += CONTINUITY_QUESTION
         questions = {**questions,'characterization':(facets,None,question)}
-        characterization_cue = re.compile('|'.join(CHARACTERIZATION_SIGNALS),re.I)
+        characterization_cue = re.compile('|'.join(characterization_signals),re.I)
     general_facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
     labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
     # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
@@ -673,7 +688,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             if group=='characterization':
                 candidates = [(row,weight) for row,weight in rows
                               if weight>=2 and characterization_cue.search(row['source']['text'])]
-                signals = CHARACTERIZATION_SIGNALS
+                signals = characterization_signals
             if group in ('relationships','turning_points') and role in contexts:
                 additions = dict(contexts[role])
                 candidates = [entry for entry in rows if entry[0]['id'] not in additions]
@@ -695,7 +710,10 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     if identifier not in existing:
                         evidence.append(context_cards[identifier])
                         existing.add(identifier)
+            remaining = max(3,context//768)
             for hit in hits_by_group.get(group,()):
+                if semantic and semantic.get('rank_revision') and remaining==0:
+                    break
                 row = catalog.get(hit['id'])
                 if row is None or row['id'] in existing:
                     continue
@@ -705,6 +723,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                         or role not in (named|spoken) and (named|spoken)-{'narrator'}):
                     continue
                 existing.add(row['id'])
+                remaining -= 1
                 evidence.append({**row,'retrieval':{
                     'channel':'semantic','rank':hit['rank'],
                     'character_link':'attached' if row['id'] in entries else 'candidate'}})
@@ -772,6 +791,19 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
                     previous.pop('formation_prior_packet',None)
                     boundary['keep_pronoun_bridges'] = True
+                if (role_evidence_revision>=21 and group in ('characterization','character')
+                        and boundary.get('claim_scope')
+                        and any(narrated_followthrough_needed(row,role,labels) for row in evidence)):
+                    previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                    previous.pop('formation_prior_packet',None)
+                    boundary.update(follow_narrated_subject=True,keep_pronoun_bridges=True)
+                if role_evidence_revision>=22 and group in ('characterization','character'):
+                    continuity = {row['id']:cues for row in evidence
+                                  if (cues:=list(continued_qualities(row,role,labels)))}
+                    if continuity:
+                        previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                        previous.pop('formation_prior_packet',None)
+                        boundary['continued_qualities'] = continuity
                 yield {'id':key([*packet_binding,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
                        'labels':labels,**boundary,**previous,

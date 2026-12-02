@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+import sqlite3
 
 import numpy as np
 import pytest
@@ -27,6 +28,38 @@ def test_already_owned_embedding_hit_does_not_expand_a_minor_roles_dossier():
     report = {'purpose':'additional_evidence','roles':[{'role':role,'scene_scope':None,'forms':['mira'],
                                                         'groups':{'formation':[hit]}}]}
     assert list(cast_evidence.packets(analysis,2048,report))==list(cast_evidence.packets(analysis,2048))
+
+
+def test_retrieval_expands_for_roles_in_many_scenes_and_keeps_foreign_matches_out():
+    def card(identifier,scene,role=None):
+        return {'id':identifier,'scene':scene,'chapter':'book','speech':[],
+                'mentions':[{'role':role}] if role else []}
+
+    major = [card(f'lead-{index}',index,'lead') for index in range(26)]
+    minor = [card(f'once-{index}',30,'once') for index in range(26)]
+    open_cards = [card(f'open-{index}',31+index) for index in range(12)]
+    linked = {'lead':{row['id']:(row,2) for row in major},
+              'once':{row['id']:(row,2) for row in minor}}
+    budgets = cast_embeddings.retrieval_budgets(linked)
+    assert budgets['lead']=={'scenes':26,'linked':8,'open':5}
+    assert budgets['once']=={'scenes':1,'linked':3,'open':3}
+    corpus = [*major,*minor,*open_cards]
+    db = sqlite3.connect(':memory:')
+    try:
+        db.execute('CREATE TABLE windows (position INTEGER, occurrence TEXT, vector BLOB)')
+        db.executemany('INSERT INTO windows VALUES (?,?,?)',[
+            (index,row['id'],np.asarray([1,index],dtype='<f4').tobytes())
+            for index,row in enumerate(corpus)])
+        queries = [(role,'characterization','question',None,None) for role in ('lead','once')]
+        vectors = np.asarray([(0,1),(0,1)],dtype='<f4')
+        first,last = cast_embeddings.rank(db,corpus,linked,vectors,queries,{},budgets)
+    finally:
+        db.close()
+    assert [hit['id'] for hit in first if hit['channel']=='linked']==[row['id'] for row in major[-1:-9:-1]]
+    assert [hit['id'] for hit in last if hit['channel']=='linked']==[row['id'] for row in minor[-1:-4:-1]]
+    assert sum(hit['channel']=='open' for hit in first)==5
+    assert sum(hit['channel']=='open' for hit in last)==3
+    assert all(not hit['id'].startswith('once-') for hit in first)
 
 
 def test_embedding_transport_rejects_truncation_and_keeps_input_order(tmp_path,monkeypatch):

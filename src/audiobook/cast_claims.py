@@ -42,6 +42,17 @@ COMPARISON_CLAIM = re.compile(
     r'(?:looks?|looked|sounds?|sounded)\s+like|similar to)\b',re.I)
 CONTINUING_SUBJECT = re.compile(r'^\W*(?:she|he|they|the (?:woman|man|lady|boy|girl))\b',re.I)
 PRONOUN_SUBJECT = re.compile(r'^\W*(?:then\s+)?(?P<pronoun>he|she|they|his|her|their)\b',re.I)
+NARRATED_COPULAR_SUBJECT = re.compile(
+    r'^(?P<pronoun>he|she)\s+(?:was|is|had been|has been)\b',re.I)
+NARRATED_SUBJECT_SWITCH = re.compile(r'\b(?P<pronoun>he|she|they)\s+(?=[a-z])',re.I)
+CONTINUED_QUALITY = re.compile(
+    NARRATED_COPULAR_SUBJECT.pattern +
+    r'\s+still\s+(?:(?:a|an|the)\s+(?:[^\W\d_]+\s+){1,4}and\s+still\s+)?'
+    r'(?P<quality>(?!a\b|an\b|the\b)[^\W\d_]+(?:[- ][^\W\d_]+){0,2})\s*,\s*'
+    r'(?:but|though)\s+now\s+(?P=pronoun)\b',re.I)
+TRAIT_REPLACEMENT = re.compile(
+    r'\b(?:changes?|changed|went|transforms?|transformed|turns?|turned|grew)\s+from\s+'
+    r'(?P<before>[^.!?]{1,100}?)\s+to\s+(?P<after>[^.!?]+)',re.I)
 COPULA = re.compile(r'\s+(?:had been|was|were|is|are)\s+',re.I)
 TRAIT_CONTINUATION = re.compile(
     r'(?:^\W*|\b(?:before|when|while)\s+)(?P<pronoun>he|she)'+COPULA.pattern,re.I)
@@ -517,6 +528,38 @@ def leading_pronoun(text):
     return None
 
 
+def narrated_pronoun_anchors(row, start, text, labels, *, follow_subject=False):
+    pronoun = leading_pronoun(text)
+    if direct:=pronoun_anchor(row,start,pronoun,labels):
+        role,span = direct
+        return role,[span]
+    if not follow_subject or not NARRATED_COPULAR_SUBJECT.match(text.strip()):
+        return None
+    # Permit a single intervening sentence that repeats the same subject.
+    # A different subject, dialogue, or paragraph requires its own witness.
+    source = row['source']['text']
+    previous = list(sentence_spans(source[:start]))
+    if not previous:
+        return None
+    lead = previous[-1]
+    first,last = lead['start'],lead['end']
+    if ('\n\n' in source[first:last] or lead['text'].startswith(('"','“'))
+            or any(mark['start']<last and first<mark['end'] for mark in row['speech'])
+            or crosses_unverified_evidence(row,first,last)
+            or any(mark['start']<last and first<mark['end'] for mark in row['mentions'])):
+        return None
+    subject = NARRATED_COPULAR_SUBJECT.match(lead['text'])
+    if (not subject or subject['pronoun'].casefold()!=pronoun
+            or any(mark['pronoun'].casefold()!=pronoun for mark in NARRATED_SUBJECT_SWITCH.finditer(lead['text']))):
+        return None
+    if anchor:=pronoun_anchor(row,first,pronoun,labels):
+        role,span = anchor
+        if ('\n\n' not in source[span['start']:start]
+                and not any(mark['start']<start and span['start']<mark['end'] for mark in row['speech'])):
+            return role,[span,{'evidence':row['id'],'start':first,'end':last}]
+    return None
+
+
 def claim_scope_needed(row, role):
     source = row['source']['text']
     return (bool(row.get('unresolved_reports'))
@@ -525,6 +568,45 @@ def claim_scope_needed(row, role):
                 SPOKEN_INTENTION.match(sentence['text'])
                 for sentence in sentence_spans(source[mark['start']:mark['end']])
             )) for mark in row['speech']))
+
+
+def narrated_followthrough_needed(row,role,labels):
+    for start,end in witness_spans(row,source_roles=True):
+        text = witness_narration(row,start,end,row['speech'])
+        if not NARRATED_COPULAR_SUBJECT.match(text.strip()):
+            continue
+        linked = narrated_pronoun_anchors(row,start,text,labels,follow_subject=True)
+        if linked and linked[0]==role and len(linked[1])==2:
+            return True
+    return False
+
+
+def continued_qualities(row,role,labels):
+    """Keep the exact clause that establishes continuity through a change."""
+    source = row['source']['text']
+    for start,end in witness_spans(row,source_roles=True):
+        text = source[start:end]
+        if (not (cue:=CONTINUED_QUALITY.match(text)) or crosses_unverified_evidence(row,start,end)
+                or any(mark['start']<end and start<mark['end'] for mark in row['speech'])):
+            continue
+        linked = narrated_pronoun_anchors(row,start,text,labels,follow_subject=True)
+        if linked and linked[0]==role:
+            yield {'quality':cue['quality'],'witnesses':[
+                *linked[1],{'evidence':row['id'],'start':start,'end':end}]}
+
+
+def replaces_continued_quality(claim,proof,packet):
+    if claim['facet']!='narrative_change' or not (change:=TRAIT_REPLACEMENT.search(claim['statement'])):
+        return False
+    for part in proof:
+        for record in packet.get('continued_qualities',{}).get(part['evidence'],()):
+            witness = record['witnesses'][-1]
+            quality = r'\b'+re.escape(record['quality'])+r'\b'
+            if (part['start']<witness['end'] and witness['start']<part['end']
+                    and re.search(quality,change['before'],re.I)
+                    and not re.search(quality,change['after'],re.I)):
+                return True
+    return False
 
 
 def supported_reflection(row, role, proof, evidence):
@@ -536,7 +618,7 @@ def supported_reflection(row, role, proof, evidence):
     return set(link['anchors'])<=named
 
 
-def proof_scope(claim, proof, evidence, labels, *, keep_pronoun_bridges=False):
+def proof_scope(claim, proof, evidence, labels, *, keep_pronoun_bridges=False, follow_subject=False):
     """Retain the exact support for a pronoun, and check what a speech act proves."""
     anchors = []
     participant = False
@@ -562,12 +644,12 @@ def proof_scope(claim, proof, evidence, labels, *, keep_pronoun_bridges=False):
         if not (pronoun:=leading_pronoun(text)) or active:
             continue
         pronoun_witness = True
-        if linked:=pronoun_anchor(row,start,pronoun,labels):
-            who,anchor = linked
-            anchors.append(anchor)
+        if linked:=narrated_pronoun_anchors(row,start,text,labels,follow_subject=follow_subject):
+            who,linked_spans = linked
+            anchors.extend(linked_spans)
             participant |= who==role
             if who==role:
-                subject_bridges.append(anchor)
+                subject_bridges.extend(linked_spans)
         elif supported_reflection(row,role,proof,evidence):
             participant = True
         elif keep_pronoun_bridges:
@@ -585,7 +667,11 @@ def proof_scope(claim, proof, evidence, labels, *, keep_pronoun_bridges=False):
         if (lines and all(SPOKEN_INTENTION.match(line) for line in lines)
                 and claim['stance']=='asserted' and not FRAMED_SPEECH.search(claim['statement'])):
             return False,proof
-    return True,[*proof,*(part for part in anchors if part not in proof)]
+    complete = list(proof)
+    for anchor in anchors:
+        if anchor not in complete:
+            complete.append(anchor)
+    return True,complete
 
 
 def pronoun_bridge_needed(row,role,labels):
@@ -806,10 +892,13 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             for start,end in witness_spans(row,source_roles=source_roles):
                 if source_roles and crosses_unverified_evidence(row,start,end):
                     continue
-                if scoped and (pronoun:=leading_pronoun(witness_narration(row,start,end,row['speech']))) and not any(
+                text = witness_narration(row,start,end,row['speech'])
+                if scoped and leading_pronoun(text) and not any(
                     mark['basis'] in DIRECT and mark['speaker'] and mark['start']<end and start<mark['end']
                     for mark in row['speech']
-                ) and pronoun_anchor(row,start,pronoun,labels) is None:
+                ) and narrated_pronoun_anchors(
+                    row,start,text,labels,
+                    follow_subject=packet.get('follow_narrated_subject',False)) is None:
                     continue
                 label = f'l{len(lines)+1}'
                 lines[label] = {'evidence':row['id'],'start':start,'end':end}
@@ -886,7 +975,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                 verdict = 'ambiguous'
             if verdict=='supported' and scoped:
                 grounded,witnesses[row['id']] = proof_scope(
-                    row,witnesses[row['id']],by_id,labels,keep_pronoun_bridges=packet.get('keep_pronoun_bridges',False))
+                    row,witnesses[row['id']],by_id,labels,keep_pronoun_bridges=packet.get('keep_pronoun_bridges',False),
+                    follow_subject=packet.get('follow_narrated_subject',False))
                 if not grounded:
                     verdict = 'ambiguous'
                     if (packet.get('repair_subject_witnesses') and not subject_repair
@@ -900,6 +990,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             if (verdict=='supported' and packet.get('check_narrated_subject')
                     and not narrated_subject_supported({**row,'scope':scope},witnesses[row['id']],by_id,labels)):
                 verdict = 'ambiguous'
+            if verdict=='supported' and replaces_continued_quality(row,witnesses[row['id']],packet):
+                verdict = 'contradicted'
             verdicts[row['id']] = verdict
         if unanchored:
             retried = [row for row in eligible.values() if row['id'] in unanchored]
@@ -1149,6 +1241,21 @@ def retain_reported_formation(packet, dossier):
             dossier['evidence'][evidence] = row
 
 
+def retain_continued_qualities(packet,dossier):
+    if not (qualities:=packet.get('continued_qualities')):
+        return
+    for row in packet['evidence']:
+        identifier = row['id']
+        for cue in qualities.get(identifier,()):
+            role = packet['role']
+            claim = {'role':role,'facet':'narrative_change','scope':'narrative_phase','basis':'narrator_assertion',
+                     'stance':'asserted','statement':f"{packet['labels'][role]} is described as still {cue['quality']} here.",
+                     'support':[identifier],'related_role':None}
+            claim_id = key(claim)[:24]
+            dossier['claims'][claim_id] = {**claim,'id':claim_id,'witnesses':cue['witnesses']}
+            dossier['evidence'][identifier] = row
+
+
 def accepted(packets, ledger):
     """Replay only judgments whose exact packet, stance and proof still match the source."""
     results = defaultdict(lambda:{'claims':{},'evidence':{},'review':{},'unresolved':[]})
@@ -1158,6 +1265,7 @@ def accepted(packets, ledger):
         named_portrayals(packet,dossier)
         retain_actions(packet,dossier)
         retain_reported_formation(packet,dossier)
+        retain_continued_qualities(packet,dossier)
         entry = ledger['packets'].get(packet['id'])
         if not entry:
             dossier['unresolved'].append({'packet':packet['id'],'reason':'evidence_changed'})
@@ -1196,7 +1304,8 @@ def accepted(packets, ledger):
                     verdict = 'ambiguous'
                 if verdict=='supported' and packet.get('claim_scope'):
                     grounded,proof = proof_scope(
-                        claim,proof,evidence,packet['labels'],keep_pronoun_bridges=packet.get('keep_pronoun_bridges',False))
+                        claim,proof,evidence,packet['labels'],keep_pronoun_bridges=packet.get('keep_pronoun_bridges',False),
+                        follow_subject=packet.get('follow_narrated_subject',False))
                     if not grounded:
                         verdict = 'ambiguous'
                 if verdict=='supported' and packet.get('check_viewpoint_subject'):
@@ -1206,6 +1315,8 @@ def accepted(packets, ledger):
                 if (verdict=='supported' and packet.get('check_narrated_subject')
                         and not narrated_subject_supported({**claim,'scope':scope},proof,evidence,packet['labels'])):
                     verdict = 'ambiguous'
+                if verdict=='supported' and replaces_continued_quality(claim,proof,packet):
+                    verdict = 'contradicted'
                 if verdict in ('supported','ambiguous','contradicted'):
                     dossier['evidence'].update((item,evidence[item]) for item in claim['support'])
                 if verdict=='supported':
