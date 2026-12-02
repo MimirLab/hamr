@@ -173,6 +173,8 @@ hamr series prepare SERIES_ID --volume 3 --json
 hamr series link SERIES_ID 3:ROLE_THREE --extends LINK_ID --cite 3:BLOCK:START:END --json
 ```
 
+When a later book reveals something about the character without giving them a speaking role, use `hamr series link SERIES_ID --extends LINK_ID --cite 3:BLOCK:START:END --json` to add the passage alone.
+
 Once a linked role has a saved actor, choose its source job and export a cast file for another volume. The generated recipe reuses the checked reference and transcript. Listener-facing audio metadata uses the destination volume's local speaker label.
 
 ```sh

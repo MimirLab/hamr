@@ -312,11 +312,19 @@ def test_series_dossier_can_extend_a_published_identity_after_appending_a_volume
     current = volumes.append(store, original['id'], [third], expect_revision=1)
     assert volume_dossier.dossier(store, current, 'code', old_id) == before
     assert volume_dossier.dossier(store, current, 'code', saved['id'])['revision'] == 1
+    later = list(volumes.documents(store, current))[2][1].blocks[0]
+    proof = f'3:{later.id}:0:{len(later.source)}'
+    assert main([*base, 'link', original['id'], '--extends', old_id, '--cite', proof, '--cast-analysis', 'code']) == 0
+    with_evidence = json.loads(capsys.readouterr().out)
+    assert with_evidence['members'] == old_row['members']
+    assert with_evidence['evidence'][1]['text'] == 'Mara Vale was the commander.'
+    assert volume_dossier.dossier(store, current, 'code', with_evidence['id'])['appearances'] == before['appearances']
+    assert volume_cast.catalog(store, current, 'code')['volumes'][2]['status'] == 'pending'
+
     catalog = volume_cast.prepare(store, current, 'code', [3])
     commander = catalog['volumes'][2]['roles'][0]['id']
-    later = list(volumes.documents(store, current))[2][1].blocks[0]
     arguments = [*base, 'link', original['id'], commander, '--extends', old_id, '--cast-analysis', 'code',
-                 '--cite', f'3:{later.id}:0:{len(later.source)}']
+                 '--cite', proof]
     assert main(arguments) == 0
     extended = json.loads(capsys.readouterr().out)
     assert extended['extends'] == old_id
