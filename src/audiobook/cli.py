@@ -444,7 +444,7 @@ def parser():
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     z=cast_commands.add_parser('report',help='File a speaker attribution defect without editing the cast')
     z.add_argument('job')
-    z.add_argument('occurrence',help='Exact occurrence ID from cast review')
+    z.add_argument('occurrence',help='Exact cast review occurrence ID or printed BLOCK:START:END')
     z.add_argument('--expect-revision',type=int,required=True)
     z.add_argument('--expected',required=True,help='Correct speaker label')
     z.add_argument('--reason',required=True,help='Source evidence that establishes the correction')

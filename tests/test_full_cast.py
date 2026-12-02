@@ -1244,6 +1244,59 @@ def test_a_paragraph_final_mixed_quote_keeps_the_next_dialogue_turns_separate():
     assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
 
 
+def test_a_named_report_closes_mixed_dialogue_without_using_the_next_paragraph():
+    lines = ['"I found the map,” said Mira quietly.', '"Are you sure?” asked Jon.',
+             '“Yes,” Mira replied.']
+    document = Document('The map','text','edition',[
+        Block(str(index), line, {}) for index,line in enumerate(lines)
+    ])
+    old = plan(document,{'full_cast':True},rule_revision='faithful-197')
+    current = plan(document,{'full_cast':True})
+    voices = {role['id']:role['label'] for role in current['full_cast']['roles']}
+    fragments = current['full_cast']['quotation_fragments']
+    assert [(row['parts'][0]['block'], voices[row['speaker']]) for row in fragments] == [
+        ('0','Mira'), ('1','Jon'), ('2','Mira')]
+    assert all(row['mixed_delimiters'] for row in fragments[:2])
+    assert not fragments[2]['mixed_delimiters']
+    assert any(unit['cast']['speaker']=='narrator' and 'I found the map' in unit['text']
+               for unit in old['utterances'])
+    assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
+
+
+def test_a_mixed_single_quote_does_not_absorb_the_next_explicit_speaker():
+    lines = ['“Look at this,” Jon said.', "'This,” he said. 'The map points to the old bridge.'",
+             '"Yes," Mira confirmed. "It does."']
+    document = Document('The bridge','text','edition',[
+        Block(str(index), line, {}) for index,line in enumerate(lines)
+    ])
+    old = plan(document,{'full_cast':True},rule_revision='faithful-197')
+    current = plan(document,{'full_cast':True})
+    voices = {role['id']:role['label'] for role in current['full_cast']['roles']}
+    target, = [row for row in current['full_cast']['quotation_fragments']
+               if row['parts'] == [{'block':'2','start':0,'end':6}]]
+    assert voices[target['speaker']] == 'Mira'
+    assert not any(row['parts'] == target['parts'] for row in old['full_cast']['quotation_fragments'])
+    assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
+
+
+@pytest.mark.parametrize('cutoff', ['"Go on, you can do it—“', '“Wait, I was trying to—"'])
+def test_a_mixed_interruption_at_paragraph_end_does_not_absorb_the_next_tag(cutoff):
+    lines = [cutoff, '"Please stop," said Mira.']
+    document = Document('An interruption','text','edition',[
+        Block(str(index), line, {}) for index,line in enumerate(lines)
+    ])
+    old = plan(document,{'full_cast':True},rule_revision='faithful-197')
+    current = plan(document,{'full_cast':True})
+    voices = {role['id']:role['label'] for role in current['full_cast']['roles']}
+    interrupted, reply = current['full_cast']['quotation_fragments']
+    assert interrupted['parts'] == [{'block':'0','start':0,'end':len(cutoff)}]
+    assert interrupted['mixed_delimiters']
+    assert reply['parts'] == [{'block':'1','start':0,'end':len('"Please stop,"')}]
+    assert voices[reply['speaker']] == 'Mira'
+    assert not any(row['parts'] == reply['parts'] for row in old['full_cast']['quotation_fragments'])
+    assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
+
+
 @pytest.mark.parametrize(('paragraphs','expected'), [
     (['"You are safe," he assured her. "My name is Rowan."'], True),
     (['"I will help," she reassured him. "My name is Rowan."'], True),

@@ -113,12 +113,44 @@ def scan(store, job_id):
     return {'schema_version': 1, 'job': job_id, 'tickets': [row['id'] for row in tickets]}
 
 
+def source_target(job, occurrence):
+    from .cast_review import block_map, source_parts
+    from .source_projection import SpanProjection
+
+    try:
+        block_id, start, end = occurrence.rsplit(':', 2)
+        start, end = int(start), int(end)
+        blocks = block_map(job)
+        block = blocks[block_id]
+    except (KeyError, ValueError):
+        return None
+    decision = next((row for row in job['plan']['decisions'] if row['block'] == block_id), None)
+    if not decision or not decision['spoken']:
+        return None
+    span = SpanProjection(block['source'], decision['spoken']).span(start, end)
+    if span is None:
+        return None
+    offset = len(decision.get('spoken_prefix', ''))
+    left, right = (offset + point for point in span)
+    speakers = set()
+    for unit in job['plan']['utterances']:
+        cast = unit.get('cast', {})
+        if any(part['block'] == block_id and part['start'] <= left < right <= part['end']
+               for part in cast.get('reading_parts', ())):
+            speakers.add(cast['speaker'])
+    if len(speakers) != 1:
+        return None
+    parts = list(source_parts([{'block':block_id, 'start':start, 'end':end}], blocks))
+    return {'speaker':speakers.pop(), 'parts':parts}
+
+
 def report(store, job_id, revision, occurrence, expected, reason):
     from .cast_review import targets
 
     job = store.get(job_id)
     check_revision(job, revision)
-    row = next((row for row in targets(job) if row['id'] == occurrence), None)
+    row = (source_target(job, occurrence) if ':' in occurrence
+           else next((row for row in targets(job) if row['id'] == occurrence), None))
     role_labels = labels(job)
     prior = observed_speaker(job,row) if row else None
     if (prior not in role_labels or not isinstance(expected, str) or not expected.strip()

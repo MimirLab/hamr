@@ -10,6 +10,7 @@ from .dialogue_identity import PERSON_TOKEN, TITLES
 
 
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
+MIXED_CUTOFF_CLOSERS = {'"': '“”', '“': '"'}
 SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
 LEADING_CONTRACTION = re.compile(
     r"'(?:t(?:is|was|were|will|would|had)(?:n['’]t)?\b|em\b|change\b|at-a-boy\b|a(?=\s+(?:course|did)\b))",re.I)
@@ -121,14 +122,15 @@ class QuoteScan:
 
 
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
-               paragraph_mixed_closer=False):
+               paragraph_mixed_closer=False, mixed_reporting_clause=None):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
     represents dialogue, a cited title, a term, or somebody quoting earlier words.
     """
     scan = scan_quotations(text,elided_recipients,repeated_nested_closer,
-                           paragraph_mixed_closer=paragraph_mixed_closer)
+                           paragraph_mixed_closer=paragraph_mixed_closer,
+                           mixed_reporting_clause=mixed_reporting_clause)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -137,7 +139,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     # A straight apostrophe at the start of 'tis can be a printed quote.
     # Only revisit openings that never acquired a closing mark.
     recovered = scan_quotations(text,elided_recipients,repeated_nested_closer,contractions,
-                                paragraph_mixed_closer=paragraph_mixed_closer)
+                                paragraph_mixed_closer=paragraph_mixed_closer,
+                                mixed_reporting_clause=mixed_reporting_clause)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -150,7 +153,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
 
 
 def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=(), *,
-                    paragraph_mixed_closer=False):
+                    paragraph_mixed_closer=False, mixed_reporting_clause=None):
     result = QuoteScan()
     stack = []
     line_has_text = False
@@ -200,6 +203,17 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             # A real closing curly quote distinguishes a nested straight quote.
             mixed = text.find('”', position+1, paragraph_end) < 0
             closes = closes or mixed
+        elif (mixed_reporting_clause is not None and len(stack) == 1 and before in '—–'
+              and character in MIXED_CUTOFF_CLOSERS.get(stack[-1]['opening'], ())):
+            paragraph_end = text.find('\n\n', position+1)
+            paragraph_end = len(text) if paragraph_end < 0 else paragraph_end
+            if not text[position+1:paragraph_end].strip():
+                closes = mixed = True
+        elif (mixed_reporting_clause is not None and len(stack) == 1 and character == '”'
+                and stack[-1]['closing'] in ('"', "'") and before in ',.!?…'
+                and '\n' not in text[stack[-1]['start']:position]
+                and mixed_reporting_clause.match(text, position+1)):
+            closes = mixed = True
         elif (paragraph_mixed_closer and stack and character == '”' and stack[-1]['closing'] == '"'
                 and before in '.!?…' and (not after or after.isspace())):
             paragraph_end = text.find('\n\n',position+1)
@@ -1174,6 +1188,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         mail_quotes = {block.id:(match.start('opening'),*match.span('ending'))
                        for block,match,_,_,_ in mail_headers(document.blocks)}
     recipes,cue_pattern,_ = reporting_rules
+    mixed_reporting_clause = None
+    if identity_revision>=125:
+        cue_pattern += '|confirmed'
+        named = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+        speaker = rf'(?:{named}|he|she|they|we|I)'
+        cue = rf'(?:{cue_pattern}|cried|exclaimed|responded)(?!\w)'
+        mixed_reporting_clause = re.compile(rf'[ \t]+(?:{cue}[ \t]+{speaker}|{speaker}[ \t]+{cue})'
+                                            r'(?:[ \t]+[a-z]+ly)?[ \t]*(?:[.!?]|$|(?=\n))')
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
         actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'
@@ -1248,7 +1270,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         scan = quotations(text,elided_recipients=identity_revision>=47,
                           repeated_nested_closer=identity_revision>=96,
                           recover_orphan_apostrophes=identity_revision>=104,
-                          paragraph_mixed_closer=identity_revision>=120)
+                          paragraph_mixed_closer=identity_revision>=120,
+                          mixed_reporting_clause=mixed_reporting_clause)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines

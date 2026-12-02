@@ -121,6 +121,32 @@ def test_report_and_edit_reuse_the_ticket_for_dialogue_read_by_the_narrator(save
     assert applied['cast_tickets']==[reported] and cast_tickets.inspect(store)['tickets']==[issue]
 
 
+def test_report_source_span_files_dialogue_missing_from_cast_review(tmp_path, capsys):
+    from audiobook import cast_tickets
+
+    source = tmp_path/'scene.txt'
+    printed = '"Can you hear me?”'
+    source.write_text(f'“Are you ready?” asked Ben.\n\n{printed} asked Ben.', encoding='utf-8')
+    store = Store(tmp_path/'state')
+    with closing(store.db):
+        queued = create(store,source,voice='cast:james-burke',policy={'full_cast':{}})
+        job = store.get(queued['job'])
+        document = inspect_source(source)
+        job['plan'] = plan(document,{'full_cast':{}},rule_revision='faithful-197')
+        store.save(job)
+        block = next(row.id for row in document.blocks if row.source.startswith(printed))
+        assert not any(row['parts'][0]['block']==block for row in cast_review.targets(job))
+        arguments = ['--home',str(store.root),'cast','report',job['id'],f'{block}:0:{len(printed)}',
+                     '--expect-revision','1','--expected','Ben','--reason','The printed tag names Ben.']
+        assert main(arguments)==0
+        saved = json.loads(capsys.readouterr().out)
+        issue, = cast_tickets.inspect(store)['tickets']
+        assert issue['id']==saved['ticket']
+        assert issue['parts'][0]['text']==printed
+        assert issue['observed']=={'id':'narrator','label':'Narrator'}
+        assert store.get(job['id'])==job
+
+
 def test_exported_role_settings_restore_two_identically_named_scoped_speakers(tmp_path):
     from audiobook.full_cast import export_assignments
 

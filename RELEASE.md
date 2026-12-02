@@ -15,6 +15,7 @@
 - The Fluid speech checker reuses a model's verified hashes within one run when its files stay unchanged. A changed file is checked against the pinned hash again.
 - The resident pipeline can keep Breeze loaded across actor reference attempts, CPU voice checks and book synthesis when the host has enough system memory.
 - With enough free RAM, a resident Vulkan batch of at least 64 new takes can start CPU Fluid transcription on the first 32 saved takes while synthesis continues. The speech review uses the same verification and publication rules.
+- Reporting clauses can recover a mixed closing quotation mark within a paragraph while preserving the printed glyphs and the following dialogue turn. A tag such as “Mira confirmed” can attribute the adjacent quote.
 - Short actor replies in TEI use the same automatic opening-word check as replies whose speaker was inferred from prose. Authored speaker identities and quote boundaries are preserved.
 
 ## hamr 0.4.9.dev172
