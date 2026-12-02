@@ -52,6 +52,11 @@ NARRATED_QUOTE_RESTART = re.compile(
 REPORTED_QUOTE_RESTART = re.compile(
     rf'[ \t]*\n\n[ \t]*"[^"“”\n]+[,.!?…—–]"[ \t]+(?:said|asked|replied|answered)[ \t]+'
     rf'{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}(?=[ \t]*[,.!?])')
+INTRODUCED_ACTOR = re.compile(
+    rf'[ \t]*(?:Then came|Next came|There was) (?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})'
+    r',[ \t]+(?:a|an|the)\b')
+INTRODUCTION_SUBJECT = re.compile(
+    r'(?:(?:At|In|On|By) [^.!?;:,\r\n“”"]{1,65},[ \t]+)?(?P<subject>He|She|he|she)[ \t]+')
 REPORTING_CONNECTIVE = re.compile(r'(?:And|But|Now|Presently|Then)[ \t]+')
 FRONTED_REPORT_SUBJECT = re.compile(r'(?:this|that)[ \t]+(?P<subject>he|she|they|i|we)',re.I)
 REPORTING_NAME_END = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
@@ -568,6 +573,31 @@ def attached_report_continuations(text, quotes, observed, recipes, bridge_blocks
     return sorted(reports.values(),key=lambda row:row['quote'].start)
 
 
+def introduced_subject(text, quote_start, previous_quote_end, pronoun):
+    """Find the named subject of an introduction followed by same-subject prose."""
+    from .boundaries import sentence_spans
+    from .dialogue_context import OTHER_SUBJECT
+    from .dialogue_identity import person_name
+
+    boundary = text.rfind('\n\n',0,quote_start)
+    start = boundary+2 if boundary>=0 else 0
+    if previous_quote_end>start or quote_start-start>700:
+        return None
+    prose = text[start:quote_start].rstrip()
+    if not prose.endswith('.') or not (intro:=INTRODUCED_ACTOR.match(prose)) or not person_name(intro['name']):
+        return None
+    sentences = list(sentence_spans(prose))
+    if len(sentences)<2:
+        return None
+    for sentence in sentences[1:]:
+        words = prose[sentence['start']:sentence['end']].lstrip()
+        subject = INTRODUCTION_SUBJECT.match(words)
+        if (not subject or subject['subject'].casefold()!=pronoun
+                or any(change['subject'].casefold()!=pronoun for change in OTHER_SUBJECT.finditer(words,subject.end()))):
+            return None
+    return intro['name'],start+intro.start('name'),start+intro.end('name'),start
+
+
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
@@ -582,7 +612,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
                     native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
                     action_reports=False, interposed_reports=False, repeated_word_reports=False,
-                    named_speech_cues=False, split_vocal_reports=False):
+                    named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
     from .dialogue_titles import fold_title_wraps
@@ -675,6 +705,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     if complete_reporting:
         cue = r'(?P<verb>demanded|intimated)'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{closing}')
+                             for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
+    if introduced_speakers:
+        cue = r'(?P<verb>promised|vowed)'
+        complete_tags.extend(re.compile(rf'[ \t]+{tag}{adverb}(?=[ \t]*[,.;!?]|$)')
                              for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
     if vocal_outcry_reports:
         cue = r'(?P<verb>screamed)\b'
@@ -984,9 +1018,16 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 report_last += len(re.match(r'\s*[,.;:!?—–]*',suffix[report_last:])[0])
             if voice_source:
                 report_last = len(suffix[:report_last].rstrip())
+        introduced = {}
+        if (introduced_speakers and suffix_match and not voice_source and not speaking_form
+                and actor.casefold() in ('he','she') and not quote.continued_at
+                and not quote.mixed_delimiters and text[quote.end:offset+report_first].strip(' ,\t')==''
+                and (subject:=introduced_subject(text,quote.start,previous,actor.casefold()))):
+            introduced = {'introduced_subject':subject}
         found.append({'quote':quote, 'actor':actor, 'verb':' '.join(match['verb'].split()),
                       'mention_start':offset+first, 'mention_end':offset+last,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
+                      **introduced,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
                       **({'rejoinder':True} if match.re in rejoinder_patterns else {}),
                       **({'wrapped_reporting_manner':True} if wrapped_manner else {}),
@@ -1443,7 +1484,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  action_reports=identity_revision>=107,interposed_reports=identity_revision>=108,
                                  repeated_word_reports=identity_revision>=109,
                                  named_speech_cues=identity_revision>=117,
-                                 split_vocal_reports=identity_revision>=124)
+                                 split_vocal_reports=identity_revision>=124, introduced_speakers=identity_revision>=127)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -1502,6 +1543,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         fragment['narrative_use'] = {'kind':kind,'source':parts[0],
                                                      'visible_sha256':digest(text[start:end].encode())}
         for observed in direct:
+            if intro:=observed.pop('introduced_subject',None):
+                label,mention_start,mention_end,start = intro
+                end = observed['reporting_end']
+                if bridge_blocks(start,end):
+                    observed.update(actor=label,mention_start=mention_start,mention_end=mention_end,
+                                    introduction_witness=[
+                        {**part,'visible_sha256':digest(visible[part['block']][part['start']:part['end']].encode())}
+                        for part in source_parts(start,end)])
             quote = observed['quote']
             parts = source_parts(quote.start,quote.end)
             mention_start,mention_end = observed['mention_start'],observed['mention_end']
@@ -1731,6 +1780,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         fragment.update(surface_label=observed.get('surface_actor',observed['actor']),mention=mention)
         if observed.get('relative_speech_report'):
             fragment['relative_speech_report'] = True
+        if proof:=observed.get('introduction_witness'):
+            fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
         if lines:=observed.get('attached_report_blocks'):
             fragment['native_continuation_blocks'] = lines
             fragment['wrapped_reporting_attachment'] = True

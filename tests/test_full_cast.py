@@ -5300,3 +5300,30 @@ def test_mixed_closing_before_a_speech_tag_cannot_capture_later_paragraphs(tag,t
     if expected=='Mina':
         assert ('Mina gasped,','Narrator') in reads
         assert ('She pointed past the pier.','Narrator') in reads
+
+
+@pytest.mark.parametrize('intro,continuation,tag,expected', [
+    ('Next came Amira, a doctor who knew Max.',
+     'At the hospital, she was calm. She spoke softly, but she had steady hands.', 'she promised', 'Amira'),
+    ('Then came Oren, a sailor.', 'He seemed nervous.', 'he said', 'Oren'),
+    ('There was Robin, a nurse.', 'Mira came forward. She seemed relieved.', 'she vowed', None),
+    ('Then came Oren, a sailor.', 'She was ready.', 'he said', None),
+    ('Next came Amira, a doctor.', 'She was nervous, but Lidia opened the door.', 'she promised', None),
+])
+def test_narrated_introduction_can_register_a_new_speaker(intro,continuation,tag,expected):
+    source = f'{intro} {continuation} “I will keep watch,” {tag}. The hall fell quiet.'
+    doc = Document('Watch','text','introduced-speaker',[Block('p',source,{})])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    fragment, = cast['quotation_fragments']
+    assert labels.get(fragment['speaker'])==expected
+    if expected:
+        assert source[fragment['mention']['start']:fragment['mention']['end']]==expected
+        part, = fragment['attribution_witness']['parts']
+        assert part['visible_sha256']==digest(source[part['start']:part['end']].encode())
+        assert [(row['text'],row['cast']['label']) for row in result['utterances']]==[
+            (f'{intro} {continuation}','Narrator'),('“I will keep watch,”',expected),
+            (f'{tag}. The hall fell quiet.','Narrator')]
+    else:
+        assert set(labels.values())=={'Narrator'}
