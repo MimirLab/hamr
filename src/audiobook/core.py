@@ -21,6 +21,10 @@ def regular_file_stamp(path):
         raise OSError('Expected a regular file.')
     return info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns
 def dumps(x): return json.dumps(x,ensure_ascii=False,indent=2)+'\n'
+
+def job_payload(job):
+    return json.dumps(job,ensure_ascii=False,separators=(',',':'))
+
 def syncdir(p:Path):
     if os.name != 'nt':
         fd=os.open(p,os.O_DIRECTORY)
@@ -138,7 +142,7 @@ class Store:
     def save(self,j,*,cast_tickets=()):
         j['updated']=time.time()
         with self.db:
-            self.db.execute('INSERT INTO jobs VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,payload=excluded.payload,updated=excluded.updated',(j['id'],j['status'],dumps(j),j['updated']))
+            self.db.execute('INSERT INTO jobs VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,payload=excluded.payload,updated=excluded.updated',(j['id'],j['status'],job_payload(j),j['updated']))
             self.db.execute('INSERT INTO events VALUES (?,?,?)',(j['id'],j['status'],j['updated']))
             if cast_tickets:
                 from .cast_tickets import save
@@ -146,7 +150,7 @@ class Store:
     def save_if_current(self,j,expected_updated):
         stamp=time.time(); payload={**j,'updated':stamp}
         with self.db:
-            changed=self.db.execute('UPDATE jobs SET status=?,payload=?,updated=? WHERE id=? AND updated=?',(payload['status'],dumps(payload),stamp,j['id'],expected_updated)).rowcount
+            changed=self.db.execute('UPDATE jobs SET status=?,payload=?,updated=? WHERE id=? AND updated=?',(payload['status'],job_payload(payload),stamp,j['id'],expected_updated)).rowcount
             if changed: self.db.execute('INSERT INTO events VALUES (?,?,?)',(j['id'],j['status'],stamp))
         if changed: j['updated']=stamp
         return bool(changed)

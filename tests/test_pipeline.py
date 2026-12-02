@@ -186,6 +186,8 @@ def test_bounded_pipeline_resumes_cached_work_and_observations_without_resetting
     first=pipeline.run(s,j['id'],Path('/unused'),Path('/unused'),max_new_takes=1)
     assert first['status']=='paused' and len(calls)==1 and not jobs.final_path(s.get(j['id'])).exists()
     assert first['metrics']['clips_rendered']==1 and first['metrics']['clips_reused']==0
+    progress = first['pipeline_progress']
+    assert (progress['total_unique_takes'],progress['remaining_unique_takes'],progress['observed_unique_takes'])==(2,1,1)
     first_pcm={k:jobs.valid_clip(s,k)['sha256'] for k in s.get(j['id'])['clips'].values()}
     second=pipeline.run(s,j['id'],Path('/unused'),Path('/unused'),max_new_takes=1)
     assert second['status']=='ready' and len(calls)==2
@@ -196,6 +198,7 @@ def test_bounded_pipeline_resumes_cached_work_and_observations_without_resetting
     assert all(jobs.valid_clip(s,k)['sha256']==sha for k,sha in first_pcm.items())
     state=json.loads((s.path(j)/'pipeline.json').read_text())
     assert len(state['runs'])==2 and state['remaining_unique_takes']==0
+    assert state['observed_unique_takes']==state['historical_observed_unique_takes']==2
 
 
 @pytest.mark.parametrize('prepare_clear',[False,True])

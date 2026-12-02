@@ -27,6 +27,13 @@ def binding(job):
                 **({'quote_timing_models':job['quote_timing_models']} if 'quote_timing_models' in job else {})})
 
 
+def planned_takes(job):
+    takes = {}
+    for unit in job['plan']['utterances']:
+        takes.setdefault(jobs.clip_key(unit,job),unit)
+    return takes
+
+
 def critical(expected,observed,protected=None,reference=None):
     observed=notation_observation(expected,observed)
     ref=comparison_tokens(expected);hyp=comparison_tokens(observed);result=set()
@@ -146,7 +153,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
         state.update(binding=owner,job=jid,plan_sha256=job['plan']['plan_sha256'],phase='starting',error=None,resident_model=resident)
         state['runs'].append({'revision':job['revision'],'started':time.time(),'batch_takes':batch_takes,'max_retakes':max_retakes,'prepare_clear':prepare_clear,'resident':resident,'batch_rest_seconds':batch_rest_seconds,'overlap_batch_rest':overlap_batch_rest})
         last_phase = None
-        def progress(phase,**fields):
+        def progress(phase,*,take_keys=None,**fields):
             nonlocal last_phase
             labels = {'observing': 'Checking rendered speech', 'required_QA': 'Checking the full narration',
                       'checking_disputed_endings': 'Checking disputed passage endings',
@@ -159,9 +166,9 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             state.update(phase=phase,updated=time.time(),elapsed_seconds_this_run=time.monotonic()-started,
                          new_takes_this_run=generated,**fields)
             if engine_session is not None:state['resident_engine_starts']=engine_session.starts
-            progress_job=store.get(jid)
-            current_keys={jobs.clip_key(u,progress_job) for u in progress_job['plan']['utterances']}
-            state['observed_unique_takes']=len(current_keys&state['observed_pcm'].keys())
+            if take_keys is None:
+                take_keys = planned_takes(store.get(jid)).keys()
+            state['observed_unique_takes']=len(take_keys&state['observed_pcm'].keys())
             state['historical_observed_unique_takes']=len(state['observed_pcm'])
             writejson(path,state)
         def wait_writer(operation):
@@ -463,16 +470,18 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 batch_completed=None
                 j=current()
                 if j['plan']['issues'] and not prepare_clear:return source_hold()
-                required={jobs.clip_key(u,j):u for u in j['plan']['utterances']}
+                required=planned_takes(j)
                 missing={k for k,u in required.items() if not jobs.valid_take(store,j,u,k)}
                 if existing_clips is None:
                     existing_clips = required.keys() - missing
-                progress('rendering' if missing else 'observing',total_unique_takes=len(required),remaining_unique_takes=len(missing))
+                progress('rendering' if missing else 'observing',take_keys=required.keys(),
+                         total_unique_takes=len(required),remaining_unique_takes=len(missing))
                 if missing:
                     budget=batch_takes if max_new_takes is None else min(batch_takes,max_new_takes-generated)
                     if budget<=0:
-                        progress('paused_at_run_limit');return finish_without_publication()
-                    result=wait_writer(lambda:jobs.render(store,jid,max_new_takes=budget,**({'engine_session':engine_session} if resident else {})))
+                        progress('paused_at_run_limit',take_keys=required.keys());return finish_without_publication()
+                    result=wait_writer(lambda:jobs.render(store,jid,max_new_takes=budget,engine_session=engine_session,
+                                                           include_batch_summary=False))
                     # Rendering has returned only after all this batch's streams
                     # finished and their complete PCM was durably committed.
                     batch_completed=time.monotonic()
@@ -480,27 +489,27 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     generated += batch_metrics.get('clips_rendered',0)
                     retries += batch_metrics.get('retries',0)
                     j=current()
-                selected=[];seen=set();unrendered=False
-                for u in j['plan']['utterances']:
-                    k=jobs.clip_key(u,j)
-                    if k in seen:continue
-                    seen.add(k);receipt=jobs.valid_take(store,j,u,k)
+                    required=planned_takes(j)
+                selected=[];unrendered=False
+                for k,u in required.items():
+                    receipt=jobs.valid_take(store,j,u,k)
                     if not receipt:unrendered=True
                     if receipt and state['observed_pcm'].get(k)!=receipt['sha256']:selected.append(u)
                 if isinstance(model,Recipe) and engine_session is not None:
                     if not unrendered:
                         engine_session.release()
                     elif selected and (memory_available() or 0)<BOOK_RAM_HEADROOM:
-                        progress('speech_check_deferred',reason='Waiting for synthesis to release system memory.')
+                        progress('speech_check_deferred',take_keys=required.keys(),
+                                 reason='Waiting for synthesis to release system memory.')
                         selected=[]
                 if selected:
-                    progress('observing',pending_unique_observations=len(selected))
+                    progress('observing',take_keys=required.keys(),pending_unique_observations=len(selected))
                     rows,observed_identity=observe(selected,model)
                     if qa_cache.model_fingerprint(observer) and observed_identity!=observer:
                         raise Error('asr_environment_changed','The primary speech checker changed during the job.',
                                     f'Run hamr resume {jid} with the current checker.')
                     for u,row in zip(selected,rows):state['observed_pcm'][jobs.clip_key(u,j)]=row['pcm_sha256']
-                    progress('observations_checkpointed',observed_unique_takes=len(state['observed_pcm']),pending_unique_observations=0)
+                    progress('observations_checkpointed',take_keys=required.keys(),pending_unique_observations=0)
                     # Catch critical omissions in clear work now, rather than
                     # waiting for every remaining chapter to finish. This is
                     # still partial evidence and never publication approval.
@@ -511,17 +520,17 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         confirmed=retake_candidates(early,current(),incomplete=unrendered)
                         recover(confirmed,incomplete=unrendered)
                 j=current()
-                required={jobs.clip_key(u,j):u for u in j['plan']['utterances']}
+                required=planned_takes(j)
                 remaining=[k for k,u in required.items() if not jobs.valid_take(store,j,u,k)]
-                progress(state['phase'],remaining_unique_takes=len(remaining))
+                progress(state['phase'],take_keys=required.keys(),remaining_unique_takes=len(remaining))
                 if remaining:
                     if max_new_takes is not None and generated>=max_new_takes:
-                        progress('paused_at_run_limit',remaining_unique_takes=len(remaining));return finish_without_publication()
+                        progress('paused_at_run_limit',take_keys=required.keys(),remaining_unique_takes=len(remaining));return finish_without_publication()
                     if resident and batch_rest_seconds:
                         now=time.monotonic()
                         credit=min(batch_rest_seconds,max(0,now-batch_completed)) if overlap_batch_rest and batch_completed is not None else 0
                         deadline=now+batch_rest_seconds-credit
-                        progress('resident_rest',batch_rest_seconds=batch_rest_seconds,overlap_batch_rest=overlap_batch_rest,
+                        progress('resident_rest',take_keys=required.keys(),batch_rest_seconds=batch_rest_seconds,overlap_batch_rest=overlap_batch_rest,
                                  post_render_seconds_counted_as_rest=credit,additional_rest_seconds=max(0,deadline-now))
                         checked_token=None
                         while time.monotonic()<deadline:
@@ -535,7 +544,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         current()  # A fresh full check before the next iteration.
                     continue
                 if j['plan']['issues']:return source_hold()
-                progress('required_QA')
+                progress('required_QA',take_keys=required.keys())
                 wait_writer(lambda:qa.check(store,jid,python,model,all_clips=True,require_review=True,
                                             second_model=second_model));j=current()
                 if not j.get('audio_review'):

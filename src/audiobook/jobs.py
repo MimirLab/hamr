@@ -727,7 +727,7 @@ RENDER_PROGRESS_INTERVAL = 10
 
 
 def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_session=None,
-           *, record_run_metrics=None):
+           *, record_run_metrics=None, include_batch_summary=True):
     if max_new_takes is not None and (type(max_new_takes) is not int or not 1<=max_new_takes<=4096):
         raise Error('render_budget','Choose one to4096 new takes per render batch.')
     if needs_preparation(store.get(jid)):
@@ -775,6 +775,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
             j['progress']={'completed_utterances':reused,'total_utterances':len(j['plan']['utterances']),'unique_takes_rendered_this_run':0,'reused_utterances':reused,'elapsed_seconds':time.monotonic()-started,'eta_seconds':None if todo else 0,'parallel':parallel}
             store.save(j)
             next_checkpoint = time.monotonic() - started + RENDER_PROGRESS_INTERVAL
+            completed = reused
             if todo:
                 if not allow_synthesis:
                     retry = command(store.root, 'resume', jid)
@@ -804,7 +805,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                         for uid in occurrences[k]: j['clips'][uid]=k
                         j.pop('failed_take',None); rendered+=1
                         elapsed=time.monotonic()-started
-                        completed=sum(uid in j['clips'] for uid in (u['id'] for u in j['plan']['utterances']))
+                        completed += len(occurrences[k])
                         j['progress']={'completed_utterances':completed,'total_utterances':len(j['plan']['utterances']),'unique_takes_rendered_this_run':rendered,'reused_utterances':reused,'elapsed_seconds':elapsed,'eta_seconds':elapsed/max(1,completed-reused)*(len(j['plan']['utterances'])-completed),'parallel':parallel}
                         # The PCM and receipt are durable after the rename. Resume
                         # reattaches them from the exact take key even if this UI
@@ -818,7 +819,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                 j['status']='paused';j['error']={'code':'render_batch_complete','message':'The selected speech batch is complete; verified takes are retained.','action':command(store.root,'resume',jid,'--max-new-takes',str(max_new_takes))}
                 store.save(j)
                 if scratch.exists():store.safe_remove(scratch)
-                return summary(store,j)
+                return summary(store,j) if include_batch_summary else {'status':j['status'],'metrics':j['metrics']}
             from .speech_compare import POLICY as comparison_policy
             current_comparison=j.get('speech_contract',1)<2 or j.get('audio_gate_approved_comparison_policy')==comparison_policy
             if j.get('audio_gate'):

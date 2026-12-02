@@ -479,9 +479,17 @@ def test_changed_review_cannot_be_accepted_without_new_qa(job):
 
 @pytest.mark.parametrize('previous_schema',range(1,13))
 def test_prerelease_schemas_migrate_without_changing_payload(job,previous_schema):
-    from audiobook.core import SCHEMA
-    s,j,_=job; original=s.db.execute('SELECT payload FROM jobs WHERE id=?',(j['id'],)).fetchone()[0]; s.db.execute(f'PRAGMA user_version={previous_schema}');s.db.commit();s.db.close()
-    migrated=Store(s.root);assert migrated.db.execute('PRAGMA user_version').fetchone()[0]==SCHEMA;assert migrated.db.execute('SELECT payload FROM jobs WHERE id=?',(j['id'],)).fetchone()[0]==original
+    from audiobook.core import SCHEMA, dumps
+    s,j,_=job
+    original=dumps(j)
+    with s.db:
+        s.db.execute('UPDATE jobs SET payload=? WHERE id=?',(original,j['id']))
+        s.db.execute(f'PRAGMA user_version={previous_schema}')
+    s.db.close()
+    migrated=Store(s.root)
+    assert migrated.db.execute('PRAGMA user_version').fetchone()[0]==SCHEMA
+    assert migrated.db.execute('SELECT payload FROM jobs WHERE id=?',(j['id'],)).fetchone()[0]==original
+    assert migrated.get(j['id'])==j
 
 def test_accepting_unchanged_old_review_cannot_approve_a_changed_other_take(job):
     from audiobook.qa import accept
