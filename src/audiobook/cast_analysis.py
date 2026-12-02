@@ -1,5 +1,6 @@
 """Resolve uncertain dialogue against exact source occurrences in a local model."""
 from bisect import bisect_right
+from collections import defaultdict
 from contextlib import contextmanager, ExitStack
 from itertools import groupby, pairwise
 import json
@@ -12,7 +13,7 @@ from .cast_attribution import (ADDRESSEE_GUIDANCE, AMBIGUOUS_ADDRESSEE_GUIDANCE,
                                reported_addressees, speaker_context)
 from .core import Error, digest, fault, key, loadjson, writejson
 from .dialogue_analysis import REPORT_RECEIVER, source_turn_id, visible_source
-from .dialogue_identity import PERSON_TOKEN
+from .dialogue_identity import PERSON_TOKEN, person_name
 
 REVISION = 1
 UNCERTAIN = {'adjacent_action','local_reporting_subject','local_reported_turn','nearby_name',
@@ -33,6 +34,12 @@ CONTINUING_GESTURE = re.compile(
 ADDITIVE_SPEECH = re.compile(r'[ \t]*(?:oh,[ \t]+)?(?:and|also),?[ \t]+(?:I|we)\b',re.I)
 REFUSAL = re.compile(r"\b(?:no|not|never|cannot)\b|n['’]t\b",re.I)
 BRIEF_REPLY = re.compile(r'(?:no|yes|not now|of course|all right|very well)',re.I)
+COLLOQUIAL_ASSENT = re.compile(r'y(?:eah|ep|up)',re.I)
+MUTTERED_PRONOUN_TAG = re.compile(r'(?:(?P<before>he|she) muttered|muttered (?P<after>he|she))',re.I)
+QUESTIONER_ACTION = re.compile(
+    r"[ \t]*(?:,[ \t]+[a-z]+ing|[ \t]+[a-z]+ly)?\.[ \t]+(?P<subject>He|She)(?:['’]d)?"
+    r'[ \t]+[^.!?;:"“”\r\n]{1,95}\.[ \t]*')
+QUESTIONER_INTERJECTION = re.compile(r'(?:ah|oh|hm|hmm|mm)?(?:[.!?…]+)',re.I)
 ACKNOWLEDGMENT = re.compile(r'(?:yes|fine|okay|of course|all right|very well)',re.I)
 REPLY_GESTURE = re.compile(
     r'[ \t]*(?:crossing|folding) (?P<possessive>his|her) arms\.[ \t]*|'
@@ -316,7 +323,7 @@ def interrupted_gesture_part(analysis, lead, tail):
     return {**part,'visible_sha256':digest(text[start:end].encode())}
 
 
-def mixed_brief_reply_part(analysis, lead, tail):
+def mixed_brief_reply_part(analysis, lead, tail, *, colloquial=False):
     """Link a brief opening reply to the accepted speaker after its interposed tag."""
     from .dialogue_context import protected_ownership
 
@@ -340,18 +347,65 @@ def mixed_brief_reply_part(analysis, lead, tail):
                 or text[opening['end']:end].strip(' \t') not in ('',',')):
             return None
     tag = text[start:end].strip()
+    words = text[a+1:b-2].strip()
+    report_words = tag[:-1].rstrip()
     if (not a<b<=start<end<=c<d or text[a] not in '"“' or text[c] not in '"“'
             or text[b-2]!=',' or text[d-2] not in '.!?'
-            or not BRIEF_REPLY.fullmatch(text[a+1:b-2].strip())
+            or not (BRIEF_REPLY.fullmatch(words) or colloquial and COLLOQUIAL_ASSENT.fullmatch(words))
             or not text[c+1:d-1].lstrip()[:1].isupper()
             or text[b:start].strip(' \t') or text[end:c].strip(' \t')
-            or not tag.endswith(',') or not PRONOUN_TAG.fullmatch(tag[:-1].rstrip())):
+            or not tag.endswith(',') or not (PRONOUN_TAG.fullmatch(report_words)
+                                             or colloquial and MUTTERED_PRONOUN_TAG.fullmatch(report_words))):
         return None
     part = {'block':block.id,'start':a,'end':d}
     if protected_ownership(block,part) or any(
             a<row['end'] and row['start']<d for row in analysis.manual.get(block.id,())):
         return None
     return {**part,'visible_sha256':digest(text[a:d].encode())}
+
+
+def different_named_questioner(analysis, lead, tail, preceding, other):
+    """Distinguish a conflicted reply from the explicitly named person who asked."""
+    from .dialogue_context import protected_ownership
+
+    index = analysis.block_order[lead['parts'][0]['block']]
+    if not index:
+        return None
+    block = analysis.document.blocks[index-1]
+    local = preceding.get(block.id,())
+    if not local or len(local)>2 or block.issue or block.role!='body' or analysis.manual.get(block.id):
+        return None
+    question,*aside = local
+    if (question['scene']!=lead['scene'] or question['speaker']!=other
+            or question.get('basis')!='explicit_reporting_clause' or question.get('narrative_use')
+            or question.get('spoken_form') or question['continued'] or not (name:=question.get('mention'))
+            or name['block']!=block.id):
+        return None
+    quote, = question['parts']
+    text = visible_source(block)
+    if (text[:quote['start']].strip() or text[quote['end']-2]!='?' or quote['end']>name['start']
+            or not person_name(text[name['start']:name['end']])):
+        return None
+    stop = len(text)
+    if aside:
+        interjection, = aside
+        note, = interjection['parts']
+        stop = note['start']
+        if (interjection['speaker'] not in (None,other) or interjection.get('reporting_parts')
+                or interjection.get('narrative_use') or 'spoken_form' in interjection
+                or not QUESTIONER_INTERJECTION.fullmatch(text[stop+1:note['end']-1].strip())
+                or text[note['end']:].strip()):
+            return None
+    action = QUESTIONER_ACTION.fullmatch(text,name['end'],stop)
+    report, = tail['reporting_parts']
+    reply_text = visible_source(analysis.blocks[report['block']])
+    words = reply_text[report['start']:report['end']].strip().removesuffix(',').rstrip()
+    reply = PRONOUN_TAG.fullmatch(words) or MUTTERED_PRONOUN_TAG.fullmatch(words)
+    if not action or not reply or action['subject'].casefold()==(reply['before'] or reply['after']).casefold():
+        return None
+    part = {'block':block.id,'start':quote['start'],'end':len(text)}
+    if not protected_ownership(block,part):
+        return {**part,'visible_sha256':digest(text[part['start']:].encode())}
 
 
 def confirmed_instruction_parts(analysis, lead, plan, answer):
@@ -661,12 +715,17 @@ def acknowledged_remark_parts(analysis, earlier, listener, remark, resumed):
 
 
 def inherit_reported_continuations(analysis, eligible, fragments, dialogue, resolved_parts, paragraph_turns,
-                                  reviewed, accepted, conflicts, agreed_abstentions):
+                                  reviewed, accepted, conflicts, agreed_abstentions, window_sources):
     """Carry accepted actors through source-linked continuations."""
     linked = set().union(*(group.keys() for group in paragraph_turns.values()))
     inherited = {}
     revision = analysis.discovery['identity_revision']
     bidirectional = revision>=129
+    preceding = defaultdict(list)
+    if revision>=170:
+        for fragment in fragments.values():
+            if len(fragment['parts'])==1:
+                preceding[fragment['parts'][0]['block']].append(fragment)
 
     def inherit(recipient, donor, *proof, paragraph_anchor=None):
         identifier = recipient['id']
@@ -710,13 +769,23 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
             proof = unattached_shared_report_part(analysis,lead,tail)
             if not proof and revision>=151:
                 proof = interrupted_gesture_part(analysis,lead,tail)
-        if (not proof and revision>=156 and donor is tail
-                and (identifier not in reviewed or agreed_abstentions.get(identifier)==donor['speaker'])):
-            proof = mixed_brief_reply_part(analysis,lead,tail)
+        questioner = None
+        if not proof and revision>=156 and donor is tail:
+            if identifier not in reviewed or agreed_abstentions.get(identifier)==donor['speaker']:
+                proof = mixed_brief_reply_part(analysis,lead,tail,colloquial=revision>=170)
+            elif revision>=170 and (contenders:=conflicts.get(identifier)) and donor['speaker'] in contenders:
+                others = set(contenders)-{donor['speaker'],None}
+                mixed = mixed_brief_reply_part(analysis,lead,tail,colloquial=True)
+                if len(others)==1 and mixed and (questioner:=different_named_questioner(
+                        analysis,lead,tail,preceding,next(iter(others)))):
+                    window = window_sources[reviewed[identifier]['request_sha256']]
+                    if covers_attribution_witness(window,{'parts':[questioner,mixed]}):
+                        proof = mixed
         if not proof:
             continue
         anchor = lead['id']
-        inherit(recipient,donor,proof,paragraph_anchor=anchor)
+        evidence = (questioner,proof) if questioner else (proof,)
+        inherit(recipient,donor,*evidence,paragraph_anchor=anchor)
         paragraph_turns[anchor] = {lead['id']:lead,tail['id']:tail}
         linked.update((lead['id'],tail['id']))
     ordered = tuple(fragments.values()) if revision>=141 else ()
@@ -1010,7 +1079,7 @@ def apply(analysis, receipt=None):
     if analysis.discovery['identity_revision']>=126:
         inherited = inherit_reported_continuations(analysis,eligible,fragments,dialogue,resolved_parts,
                                                    paragraph_turns,choices,set(applied)-set(context_changed),conflicts,
-                                                   agreed_abstentions)
+                                                   agreed_abstentions,window_sources)
         flagged = [row for row in flagged if row['fragment'] not in inherited]
     for anchor,group in paragraph_turns.items():
         if len(group)!=2 or anchor not in group:

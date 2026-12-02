@@ -2738,3 +2738,49 @@ def test_permission_exchange_can_ground_both_conflicted_speaker_choices(case):
         assert [p['block'] for p in appeal['attribution_witness']['parts']]==list(paragraphs)
     else:
         assert [q['speaker'] for q in (appeal,relief)]==[None,None]
+
+
+@pytest.mark.parametrize('case',[
+    'confirmed','same_pronoun','different_questioner','window_without_question','unreviewed','substantive_afterthought',
+])
+def test_named_questioner_and_shared_muttered_tag_can_resolve_a_colloquial_reply(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    pronoun = 'He' if case=='same_pronoun' else 'She'
+    interjection = 'I feel much better already.' if case=='substantive_afterthought' else 'Ah…'
+    paragraphs = {
+        'question':f'“Does the water feel warm?” said Mira, grinning. {pronoun} stepped closer. “{interjection}”',
+        'response':'"Yeah," he muttered, “You can feel it right away."',
+    }
+    doc = Document('The pool','text','colloquial-reply-to-a-named-question',
+                   [Block(block,text,{}) for block,text in paragraphs.items()])
+    config = {'roles':{name.casefold():{'label':name} for name in ('Mira','Ivo','Nora')}}
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    first,last = [q for q in cast_analysis.targets(analysis) if q['parts'][0]['block']=='response']
+    proof = {block:{'block':block,'start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+             for block,text in paragraphs.items()}
+    choices = {last['id']:{'parts':last['proof'],'speaker':'ivo','request_sha256':'continuation'}}
+    runs = [{'request_sha256':'continuation','targets':[last['id']],'source':list(proof.values())}]
+    if case!='unreviewed':
+        other = 'nora' if case=='different_questioner' else 'mira'
+        choices[first['id']] = {'parts':first['proof'],'speaker':None,'request_sha256':'reply',
+            'attribution_review':{'proposed_speaker':'ivo','reviewed_speaker':other,'verdict':'conflict'}}
+        window = [proof['response']] if case=='window_without_question' else list(proof.values())
+        runs.append({'request_sha256':'reply','targets':[first['id']],'source':window})
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':choices,'runs':runs,'oversized':[]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    *_,lead,tail = result['full_cast']['quotation_fragments']
+    assert tail['speaker']=='ivo'
+    tag, = [u for u in result['utterances'] if 'he muttered' in u['text']]
+    assert tag['cast']['speaker']=='narrator'
+    if case in ('confirmed','unreviewed'):
+        assert lead['speaker']=='ivo' and lead['turn']==tail['turn']
+        assert result['full_cast']['analysis']['inherited_continuations']=={first['id']:last['id']}
+        parts = list(proof.values()) if case=='confirmed' else [proof['response']]
+        assert lead['attribution_witness']['parts']==parts
+    else:
+        assert lead['speaker'] is None
