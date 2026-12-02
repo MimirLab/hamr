@@ -5879,6 +5879,34 @@ def test_croaked_question_continues_across_the_same_persons_reaction(bridge,tail
         assert digest(text[proof['start']:proof['end']].encode())==proof['visible_sha256']
 
 
+@pytest.mark.parametrize('onset,action,question,expected',[
+    ('Mira gasped.','She stared at her hands.','“…Why?!”',('Mira','Mira')),
+    ('Mira groaned.','She glanced at her left hand.','“What was that?!”',('Mira','Mira')),
+    ('Mira gasped.','She stared at his hands.','“…Why?!”',(None,None)),
+    ('Mira gasped.','Nora stared at her hands.','“…Why?!”',(None,None)),
+    ('Mira gasped.','She stared at her hands.','“Why?!” asked Nora.',(None,'Nora')),
+    ('Mira gasped.','She stared at her hands.','“What did you do?!”',(None,None)),
+])
+def test_voiced_exclamation_and_self_directed_reaction_keep_the_named_speaker(onset,action,question,expected):
+    text = f'{onset} “Oh!” {action} {question}'
+    doc = Document('Night','text','voiced-reaction-and-followup',[
+        Block('1','“The room is empty,” said Mira.',{}),
+        Block('2','“The hall is empty,” said Nora.',{}),
+        Block('3',text,{}),
+    ])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {row['id']:row['label'] for row in cast['roles']}
+    first,second = [q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='3']
+    assert (labels.get(first['speaker']),labels.get(second['speaker']))==expected
+    if expected==('Mira','Mira'):
+        proof = {'kind':'exchange','parts':[
+            {'block':'3','start':0,'end':len(text),'visible_sha256':digest(text.encode())}]}
+        assert first['attribution_witness']==second['attribution_witness']==proof
+        assert [(row['text'],row['cast']['label']) for row in result['utterances']][-4:]==[
+            (onset,'Narrator'),('“Oh!”','Mira'),(action,'Narrator'),(question,'Mira')]
+
+
 def test_startled_onset_does_not_capture_a_quote_that_spans_separate_paragraphs():
     doc = Document('Night','text','startled-onset-with-unverified-boundary',[
         Block('1','Mira gasped. "Where did it go? How could it move?',{}),

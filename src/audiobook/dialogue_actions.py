@@ -17,6 +17,15 @@ LAUGH_BEFORE_SPEECH = re.compile(
     r'[ \t]+(?:(?:began|started) to (?:laugh|giggle|chuckle)|laughed|giggled|chuckled)'
     r'(?:[ \t]+[a-z]+ly|,[ \t]+to (?:his|her|their|my) surprise)?\.'
     r'(?:[ \t]+(?:Laughter|Giggles|Chuckles)[ \t]+[a-z ,\t–—-]{1,100}\.)?[ \t]*')
+VOCAL_REACTION = re.compile(
+    rf'[ \t]*(?:Then[ \t]+)?(?P<actor>(?:(?:The|the)[ \t]+)?{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+    r'[ \t]+(?:hissed|gasped|groaned|grunted|snarled|cried out)\.[ \t]*')
+SELF_DIRECTED_LOOK = re.compile(
+    r'[ \t]*(?P<subject>He|She|They)[ \t]+(?:glared|looked|stared|glanced)[ \t]+at[ \t]+'
+    r'(?P<possessive>his|her|their)[ \t]+(?:(?:own|left|right)[ \t]+)?'
+    r'(?:forearms?|arms?|hands?|fists?|legs?|feet|shoulders?)\.[ \t]*')
+REACTION_QUESTION = re.compile(
+    r'(?:…|\.\.\.)?[ \t]*(?:what|why|how|where|when|who)\b[^.!?\r\n]{0,45}(?:\?!|!\?)', re.I)
 RECIPIENT_ACTION = re.compile(
     r'(?:turning(?:\s+with\s+(?:a|an)\s+(?:[a-z-]+\s+){1,4}(?:air|expression))?\s+(?:to|towards?)'
     r'|looking\s+(?:at|towards?)|pointing\s+(?:at|to)|calling\s+to|addressing)\s+(?P<target>.+?)'
@@ -349,6 +358,50 @@ def reaction_continuations(scenes, reports, roles, order):
             if any(protected_ownership(blocks[part['block']],part) for part in proof):
                 continue
             yield first,second,source_parts(text,lines,(beat,right['start'])),proof
+
+
+def voiced_reaction_pairs(scenes, reports, roles):
+    """Keep a startled follow-up with the named voice through a self-directed look."""
+    from .dialogue_callbacks import source_parts
+    from .dialogue_interjections import ADDRESSES_LISTENER, SUBJECT
+
+    for _,text,quotes,locations in scenes:
+        positions = {block.id:(block,start,end) for block,start,end in locations}
+        names = None
+        for left,right in pairwise(quotes):
+            first,second = left['fragment'],right['fragment']
+            if any(q['speaker'] is not None or q['id'] in reports or len(q['parts'])!=1
+                   or q['mixed_delimiters'] or q['continued'] or q.get('narrative_use')
+                   or q.get('shared_dialogue') or q.get('ambiguous_name') or 'spoken_form' in q
+                   for q in (first,second)):
+                continue
+            block,start,end = positions[first['parts'][0]['block']]
+            if (second['parts'][0]['block']!=block.id or block.issue or text[right['end']:end].strip()
+                    or text[left['start']] not in ('"', '“') or text[right['start']]!=text[left['start']]):
+                continue
+            exclamation = text[left['start']+1:left['end']-1].rstrip()
+            question = text[right['start']+1:right['end']-1].rstrip()
+            if (not exclamation.endswith('!') or len(exclamation.split())>4
+                    or not REACTION_QUESTION.fullmatch(question)
+                    or any(ADDRESSES_LISTENER.search(line) for line in (exclamation,question))
+                    or not (onset:=VOCAL_REACTION.fullmatch(text,start,left['start']))
+                    or not (look:=SELF_DIRECTED_LOOK.fullmatch(text,left['end'],right['start']))):
+                continue
+            if names is None:
+                names = named_roles(roles,first['scene'])
+            owners = addressed_owners(onset['actor'],names)
+            if len(owners)!=1:
+                continue
+            owner, = owners
+            subject = look['subject'].casefold()
+            if (subject!=SUBJECT[look['possessive']] or not compatible(roles[owner],subject)
+                    or any(owner in q.get('excluded_speakers',()) for q in (first,second))
+                    or any(vocative(line,names) for line in (exclamation,question))):
+                continue
+            proof, = source_parts(text,((block,start,end),),(start,right['end']))
+            if not protected_ownership(block,proof):
+                proof['visible_sha256'] = proof.pop('sha256')
+                yield first,second,owner,proof
 
 
 def interrupted_gesture(clause, reference, tail, followers, reports, text, names):

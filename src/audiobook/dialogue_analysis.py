@@ -2755,6 +2755,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     attribute(fragment,prior['speaker'],'verified_cast_report')
                     fragment.pop('candidates',None)
                     fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=161:
+        from .dialogue_actions import voiced_reaction_pairs
+
+        for first,second,speaker,proof in voiced_reaction_pairs(scenes,reports,roles):
+            for fragment in (first,second):
+                attribute(fragment,speaker,'verified_cast_report')
+                fragment.pop('candidates',None)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':[proof]}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe
