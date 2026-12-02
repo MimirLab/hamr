@@ -331,7 +331,8 @@ def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_
         verified, = [row for row in analysis.discovery['quotation_fragments'] if row.get('basis')=='verified_cast_report']
         assert analysis.roles[verified['speaker']]['label']=='Mira'
         calls.append('embedding')
-        return {'profile':'fixture-encoder','purpose':'additional_evidence','roles':[],'chapters':{}}
+        return {'profile':'fixture-encoder','purpose':'additional_evidence',
+                'portrayal_queries':True,'roles':[],'chapters':{}}
 
     if with_embedding:
         monkeypatch.setattr(embedding_setup,'active',lambda _: {'identity':{'profile':'fixture-encoder'}})
@@ -1934,3 +1935,195 @@ def test_pause_during_analysis_keeps_saved_intake(source,tmp_path,monkeypatch):
     assert job['intake']['state']=='pending' and job['plan']['utterances']==[]
     monkeypatch.setattr(cast_analysis,'prepare',lambda *args:args[2])
     assert jobs.finish_intake(store,job['id'])['status']=='queued'
+
+
+def test_portrayal_retrieval_prefers_change_and_stakes_over_an_isolated_keyword():
+    from audiobook.cast_evidence import PORTRAYAL_SIGNALS, retrieve
+
+    text = (
+        'Mara greeted the porter.',
+        'Mara heard a story about family.',
+        'Mara had always been afraid of losing her pupils. For the first time she recognized '
+        'that she had to trust them to lead.',
+        'Mara wondered about a new house.',
+        'Mara went to sleep.',
+    )
+    rows = [({'source':{'text':line},'chapter':str(i),'scene':i},2) for i,line in enumerate(text)]
+    [chosen] = retrieve(rows,r'family',1,signals=PORTRAYAL_SIGNALS['turning_points'])
+    assert chosen['source']['text']==text[2]
+
+
+def test_characterization_retrieval_adds_contrasting_role_evidence_without_rewriting_saved_packets(tmp_path):
+    from audiobook.cast_evidence import ROLE_EVIDENCE_REVISION, packets
+    from audiobook.full_cast import Analysis
+
+    mask = 'Rowan tried to sound casual, but his hand would not stop shaking.'
+    pressure = 'Rowan flinched when Nessa turned back and called his bluff.'
+    other = 'Nessa usually kept her composure.'
+    source = tmp_path/'river.md'
+    source.write_text('\n\n'.join([
+        '“The boats are ready,” said Rowan.',
+        '“I have the keys,” said Nessa.',
+        '“I will bring the lantern,” said Rowan.',
+        mask,
+        '“The current is slow,” said Rowan.',
+        other,
+        '“We have enough rope,” said Rowan.',
+        pressure,
+        '“The ferry can wait,” said Rowan.',
+    ]),encoding='utf-8')
+    graph = Analysis(inspect_source(source),{})
+    role = next(role for role,row in graph.roles.items() if row['label']=='Rowan')
+
+    def groups(revision):
+        return {row['group']:row for row in packets(graph,4096,role_evidence_revision=revision)
+                if row['role']==role}
+
+    current = groups(ROLE_EVIDENCE_REVISION)
+    character = current.pop('characterization')
+    selected = {row['source']['text'].strip() for row in character['evidence']}
+    assert {mask,pressure}<=selected
+    assert other not in selected
+    assert current==groups(15)
+
+
+def test_semantic_portrayal_requires_a_target_anchor_in_the_retrieved_passage():
+    from audiobook.cast_claims import REVISION, accepted
+
+    description = 'The creature had pointed teeth and yellow eyes.'
+    text = f'Rowan had pointed teeth. {description}'
+    card = {'id':'candidate','source':{'text':text},'chapter':'river','scene':3,'speech':[],
+            'mentions':[{'role':'rowan','start':0,'end':5}],
+            'retrieval':{'channel':'semantic','character_link':'candidate'}}
+    reference = {'id':'separate','source':{'text':'Rowan waited.'},'chapter':'river','scene':2,'speech':[],
+                 'mentions':[{'role':'rowan','start':0,'end':5}]}
+    claim = {'role':'rowan','scope':'unclear','facet':'embodiment','statement':'Rowan had pointed teeth.',
+             'basis':'narrator_assertion','stance':'asserted','related_role':None,
+             'support':['candidate','separate']}
+    identifier = key(claim)[:24]
+    misleading = {'evidence':'candidate','start':text.index(description),'end':len(text)}
+    elsewhere = {'evidence':'separate','start':0,'end':len(reference['source']['text'])}
+    owned = {'evidence':'candidate','start':0,'end':text.index(description)-1}
+    packet = {'id':'portrayal','role':'rowan','labels':{'rowan':'Rowan'},
+              'evidence':[card,reference],'named_subject_witnesses':True,'check_portrayal_owner':True}
+    window = {'evidence':['candidate','separate'],'claims':[{**claim,'id':identifier}],
+              'verdicts':{identifier:'supported'},'witnesses':{identifier:[misleading,elsewhere]}}
+    ledger = {'revision':REVISION,'packets':{'portrayal':{'windows':{'first':window}}}}
+    dossier = accepted([packet],ledger)['rowan']
+    assert dossier['claims']=={}
+    assert dossier['unresolved'][0]['reason']=='ambiguous'
+    window['witnesses'][identifier] = [owned]
+    assert accepted([packet],ledger)['rowan']['claims'][identifier]['witnesses']==[owned]
+
+
+def test_pronoun_led_reflection_must_cite_both_named_source_anchors():
+    from audiobook.cast_claims import proof_scope
+    from audiobook.cast_evidence import narrative_subjects, reflection_context
+
+    def card(identifier, text, *, mark=None, scene=4):
+        names = [] if mark is None else [
+            {'role':mark.lower(),'start':text.index(mark),'end':text.index(mark)+len(mark)}]
+        return {'id':identifier,'source':{'block':identifier,'text':text},'chapter':'first',
+                'scene':scene,'mentions':names,'speech':[]}
+
+    before = card('a','Mara waited by the river.',mark='Mara')
+    thought = card('b','She knew for the first time how much she would miss her students.')
+    after = card('c','Before today, Mara had refused to imagine leaving them.',mark='Mara')
+    order = {'a':0,'b':1,'c':2}
+    links = reflection_context([before,thought,after],order)
+    _, linked = links['mara'][0]
+    assert linked['narrative_link']=={'role':'mara','anchors':['a','c']}
+    evidence = {row['id']:row for row in (before,linked,after)}
+    claim = {'role':'mara','statement':'Mara realizes she will miss her students.','stance':'asserted'}
+    witnesses = [{'evidence':row['id'],'start':0,'end':len(row['source']['text'])}
+                 for row in (before,linked,after)]
+    assert proof_scope(claim,witnesses,evidence,{'mara':'Mara'}) == (True,witnesses)
+    assert not proof_scope(claim,witnesses[:2],evidence,{'mara':'Mara'})[0]
+    assert not reflection_context([before,thought,card('c','Leda closed the door.',mark='Leda')],order)
+    assert not reflection_context([before,thought,{**after,'scene':5}],order)
+    assert not narrative_subjects(card('d','And Leda, once.',mark='Leda'))
+
+
+@pytest.mark.parametrize(('repair_enabled','added_witness','expected_calls','expected_verdict'), [
+    (True, 'target paragraph', 2, 'supported'),
+    (True, 'separate paragraph', 2, 'ambiguous'),
+    (True, 'none', 2, 'ambiguous'),
+    (False, 'target paragraph', 1, 'ambiguous'),
+])
+def test_subject_scope_retry_requires_the_new_name_and_original_action_in_one_paragraph(
+    repair_enabled, added_witness, expected_calls, expected_verdict,
+):
+    from audiobook.cast_claims import review
+
+    labels = {'mara': 'Mara', 'rowan': 'Rowan'}
+
+    def passage(identifier, text):
+        mentions = [{'role': role, 'start': text.index(name), 'end': text.index(name)+len(name)}
+                    for role,name in labels.items() if name in text]
+        return {'id': identifier, 'source': {'text': text}, 'mentions': mentions,
+                'speech': [], 'chapter': 'opening', 'scene': 1}
+
+    body = ('As he crossed the yard, he met Mara. Since Rowan had joined the crew, she joined too. '
+            'She wanted a steady job, she said.')
+    evidence = [passage('body',body), passage('different','Mara owned a red scarf.')]
+    packet = {'role':'mara', 'labels':labels, 'claim_scope':True, 'named_subject_witnesses':True,
+              'repair_subject_witnesses':repair_enabled}
+    claim = {'id':'claim', 'role':'mara', 'facet':'wants_and_costs', 'scope':'event',
+             'basis':'narrator_assertion', 'stance':'inferred', 'related_role':None,
+             'statement':'Mara joined the crew to find a steady job.', 'support':['body','different']}
+    calls = []
+
+    class Model:
+        def decide(self, messages, schema, limit):
+            data = json.loads(messages[1]['content'])
+            calls.append(messages[0]['content'])
+            lines = {text.strip(): identifier for evidence in data['evidence'].values()
+                     for identifier,text in evidence['lines'].items()}
+            chosen = [lines['Since Rowan had joined the crew, she joined too.'],
+                      lines['She wanted a steady job, she said.']]
+            if len(calls)==2 and added_witness != 'none':
+                asserted = data['claims']['c1']
+                assert asserted['original_witness_choices'] == chosen
+                assert asserted['subject_witness_choices'] == [lines['As he crossed the yard, he met Mara.']]
+                name = ('As he crossed the yard, he met Mara.' if added_witness == 'target paragraph'
+                        else 'Mara owned a red scarf.')
+                chosen.append(lines[name])
+            return {'c1': {'verdict':'supported', 'scope':'event', 'witnesses':chosen}},{}
+
+    result,_,witnesses,observed = review(Model,packet,evidence,[claim])
+    assert result == {'claim':expected_verdict}
+    assert len(calls) == expected_calls
+    if expected_calls == 2:
+        assert 'same paragraph' in calls[1]
+        assert observed['subject_scope_retry']['attempted'] == ['claim']
+    if expected_verdict == 'supported':
+        proof = witnesses['claim']
+        assert any(row['start']==0 and row['evidence']=='body' for row in proof)
+        assert all(row['evidence']=='body' for row in proof)
+
+
+def test_an_example_does_not_inherit_the_named_characters_motive():
+    from audiobook.cast_claims import REVISION, accepted, review
+    from audiobook.core import key
+
+    text = 'Mara wanted to become as good a sailor as Rowan.'
+    names = {'mara':'Mara','rowan':'Rowan'}
+    row = {'id':'choice','source':{'text':text},'speech':[],'chapter':'Open water','scene':1,
+           'mentions':[{'role':role,'start':text.index(label),'end':text.index(label)+len(label)}
+                       for role,label in names.items()]}
+    fields = {'facet':'wants_and_costs','scope':'event','basis':'narrator_assertion','stance':'asserted',
+              'related_role':None,'statement':text,'support':['choice']}
+    wrong = {**fields,'role':'rowan'}
+    wrong['id'] = key(wrong)[:24]
+    packet = {'id':'sailing','role':'rowan','labels':names,'evidence':[row],'check_motive_owner':True}
+    verdict,*_ = review(lambda: pytest.fail('This names a different motive owner.'),packet,[row],[wrong])
+    assert verdict == {wrong['id']:'unsupported'}
+
+    right = {**fields,'role':'mara'}
+    right['id'] = key(right)[:24]
+    proof = {'evidence':'choice','start':0,'end':len(text)}
+    for claim,expected in ((right,True),(wrong,False)):
+        staged = {'claims':[claim],'verdicts':{claim['id']:'supported'},'witnesses':{claim['id']:[proof]}}
+        ledger = {'revision':REVISION,'packets':{'sailing':{'windows':{'scope':staged}}}}
+        incoming = {**packet,'role':claim['role']}
+        assert bool(accepted([incoming],ledger)[claim['role']]['claims']) is expected

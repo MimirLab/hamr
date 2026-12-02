@@ -226,7 +226,7 @@ def test_a_later_habitual_register_can_direct_an_earlier_actor(tmp_path, capsys)
 
 def test_dossier_links_survive_new_planner_rules_and_reuse_an_older_job(tmp_path):
     from audiobook import jobs, volume_cast, volume_dossier
-    from audiobook.planner import RULE_NUMBER, RULES
+    from audiobook.planner import KNOWN_RULES, RULES
 
     first = tmp_path / 'first.txt'
     second = tmp_path / 'second.txt'
@@ -234,7 +234,7 @@ def test_dossier_links_survive_new_planner_rules_and_reuse_an_older_job(tmp_path
     second.write_text('“I will return,” said Mara Vale.', encoding='utf-8')
     store = Store(tmp_path / 'state')
     series = volumes.create(store, 'The Envoy', [first, second])
-    older_rules = f'faithful-{RULE_NUMBER - 1}'
+    older_rules = KNOWN_RULES[-2]
     for source, (_, document) in zip((first, second), volumes.documents(store, series), strict=True):
         queued = jobs.create(store, source, policy={'full_cast': {}})
         job = store.get(queued['job'])

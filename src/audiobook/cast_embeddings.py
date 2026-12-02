@@ -191,7 +191,7 @@ def collect(store,analysis,record,checkpoint,*,discovery=False):
             roles = {entry['role']:entry for entry,_ in seeds}
             queries = [(entry['role'],group,f'In the story, evidence about {character}. {question}',
                         entry['scene_scope'],entry['viewpoint'][0] if 'viewpoint' in entry else None)
-                       for entry,character in seeds for group,(_,_,question) in cast_evidence.QUESTIONS.items()]
+                       for entry,character in seeds for group,(_,_,question) in cast_evidence.PORTRAYAL_QUESTIONS.items()]
             if corpus:
                 with LocalTextRuntime(recipe,store.root/'runtime') as runtime:
                     embed_windows(db,runtime,row,corpus,keys,edition.title,head)
@@ -215,6 +215,6 @@ def collect(store,analysis,record,checkpoint,*,discovery=False):
     except (sqlite3.Error, json.JSONDecodeError) as error:
         raise Error('embedding_index','The saved character evidence index could not be read or committed.',
                     'Check free space and the job state before resuming.') from error
-    return {'revision':REVISION,'profile':row['profile'],'binding':binding,
+    return {'revision':REVISION,'profile':row['profile'],'binding':binding,'portrayal_queries':True,
             **({'purpose':'additional_evidence'} if discovery else {}),
             'source_sha256':edition.source_sha256,'chapters':dict(coverage),'roles':list(results.values())}

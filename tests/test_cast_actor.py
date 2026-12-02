@@ -251,6 +251,33 @@ def test_an_edited_speech_span_cannot_inherit_a_younger_actors_age():
     assert any(unit['text']==later and unit['cast']['speaker']==role for unit in result['utterances'])
 
 
+@pytest.mark.parametrize(('introduction','age'), [
+    ('“I heard you!” It was Rhea, the little girl he had rescued.', 'child'),
+    ('It was Rhea, the little girl he had rescued decades ago.', None),
+    ('“It was Rhea, the little girl he had rescued,” said Martin.', None),
+])
+def test_named_child_introduction_locks_only_the_supported_speaking_age(tmp_path, introduction, age):
+    from audiobook.intake import inspect_source
+    from audiobook.planner import plan
+
+    source = tmp_path/'chapter.txt'
+    source.write_text(f'{introduction}\n\n“Please pass the book,” said Rhea.')
+    document = inspect_source(source)
+    old, new = (plan(document, {'full_cast': {}}, rule_revision=rule)
+                for rule in ('faithful-211', 'faithful-300'))
+    for result, expected in ((old, None), (new, age)):
+        cast = result['full_cast']
+        role, = [r['id'] for r in cast['roles'] if r['label'] == 'Rhea']
+        dossier = cast['dossiers'][role]
+        assert dossier.get('actor_proposal', {}).get('profile', {}).get('age') == expected
+        if expected:
+            witness, = [row['source']['text'] for row in dossier['voice_fit_evidence']
+                        if row['dimension'] == 'age']
+            assert witness == 'It was Rhea, the little girl'
+    assert [(u['text'], u['cast']['speaker']) for u in old['utterances']] == [
+        (u['text'], u['cast']['speaker']) for u in new['utterances']]
+
+
 def test_source_age_retains_an_independently_supported_portrayal():
     age = {'scope':'named_narration','dimension':'age','value':'child','description':'a child',
            'source':{'block':'b1','start':0,'end':16,'text':'Omar was a child'}}
@@ -484,6 +511,38 @@ def test_biography_selects_verified_card_text_without_asking_the_model_to_rewrit
     assert cast_persona.write(model,*arguments)[0]==[]
 
 
+def test_ordinary_anatomy_needs_a_portrayal_relevance_check_even_when_copied_exactly():
+    from audiobook import cast_persona
+
+    _, biography = character()
+    ordinary = {**biography['claims'][0], 'id': 'arms', 'facet': 'embodiment',
+                'statement': 'Bea has arms.'}
+    section = {'topic': 'identity_and_formation', 'text': ordinary['statement'], 'claims': ['arms']}
+    model = Model([{'s1': 'unsettled'}])
+    verdicts, _ = cast_persona.verify(lambda: model, [section], {'arms': ordinary})
+    assert verdicts == ['unsettled']
+    assert model.calls[0]['state']['s1']['topic'] == 'identity_and_formation'
+    assert 'relevant' in model.calls[0]['questions']['s1']['question']
+
+
+def test_portrait_review_includes_uncited_motives_from_the_same_character():
+    from audiobook import cast_persona
+
+    base = {'basis': 'narrator_assertion', 'stance': 'asserted', 'scope': 'event'}
+    claims = {
+        'model': {**base, 'facet': 'relationships', 'statement': 'Iona admires her instructor.'},
+        'goal': {**base, 'facet': 'wants_and_costs', 'statement': 'Iona trains so she can sail alone.'},
+        'noise': {**base, 'facet': 'embodiment', 'statement': 'Iona wears a shirt.'},
+    }
+    section = {'topic': 'archetype', 'text': 'Iona gives up independence to please her teacher.',
+               'claims': ['model']}
+    model = Model([{'s1': 'unsettled'}])
+    verdicts, _ = cast_persona.verify(lambda: model, [section], claims)
+    assert verdicts == ['unsettled']
+    evidence = model.calls[0]['state']['other_character_evidence']
+    assert [card['statement'] for card in evidence] == [claims['goal']['statement']]
+
+
 @pytest.mark.parametrize('authority',('explicit_voice','speech_history','cultural_default'))
 def test_unnamed_english_teachers_do_not_establish_a_regional_accent(authority):
     role,biography = character()
@@ -676,3 +735,92 @@ def test_general_choice_keeps_literal_formative_language_on_its_own_axis(stateme
         assert 'Polish' in profile['accent']
         assert profile['accent_claims']==['origin']
         assert history[-1]['source_resolution']=='formative_language'
+
+
+def test_a_supported_character_concept_reaches_casting_with_a_small_context():
+    from audiobook import cast_persona
+
+    base = {'basis':'narrator_assertion','stance':'asserted','scope':'event','observed_at':[]}
+    claims = {
+        'declines':{**base,'id':'declines','facet':'wants_and_costs','support':['council'],
+                    'statement':'Iona refuses the captaincy because she values her independence.'},
+        'protects':{**base,'id':'protects','facet':'relationships','support':['flood'],
+                    'statement':'Iona takes command when her students are trapped across the river.'},
+        'routine':{**base,'id':'routine','facet':'speech_behavior','support':['council'],
+                   'statement':'Iona coughs once during the meeting.'},
+    }
+    evidence = {'council':{'chapter':'first','scene':1},'flood':{'chapter':'third','scene':9}}
+    concept = 'Iona is a reluctant guardian who prizes independence and takes command when her students need her.'
+    model = Model([{'sections':[
+        {'topic':'identity_and_formation','text':'','claims':['c3']},
+        {'topic':'speech_behavior','text':'','claims':['c3']},
+        {'topic':'archetype','text':'Iona is a gruff veteran.','claims':['c1']},
+        {'topic':'archetype','text':concept,'claims':['c1','c2']},
+    ]}])
+    sections,_ = cast_persona.write(model,{'iona':'Iona'},'iona',claims,evidence)
+    assert sections == [{'topic':'archetype','text':concept,'claims':['declines','protects']}]
+    verdicts,_ = cast_persona.verify(lambda:Model([{'s1':'supported'}]),sections,claims)
+    assert verdicts == ['supported']
+    biography = {'claims':list(claims.values()),'sections':sections,'persona_revision':cast_persona.REVISION}
+    projection,_ = cast_actor.project({'id':'iona','label':'Iona'},biography)
+    assert not projection['durable_facts']
+    assert projection['portrayal']==sections
+    actor = Model([acoustic_reply()])
+    cast_actor.request(actor,projection,compact=True)
+    assert actor.calls[0]['portrayal']==[{'topic':'archetype','text':concept}]
+
+
+def test_a_cited_concept_needs_independent_scenes_or_a_durable_claim():
+    from audiobook import cast_persona
+
+    first={'facet':'relationships','scope':'event','support':['first'],
+           'basis':'narrator_assertion','stance':'asserted'}
+    second={'facet':'public_mask','scope':'event','support':['second']}
+    with_one_scene = dict.fromkeys(('first','second'),{'chapter':'bridge','scene':5})
+    assert not cast_persona.relevant_topic('archetype',[first,second],with_one_scene)
+    assert cast_persona.relevant_topic('archetype',[{**first,'scope':'recurring_habit'}],with_one_scene)
+    assert not cast_persona.relevant_topic('archetype',[{**first,'scope':'recurring_habit',
+                                                        'basis':'third_party_report'}],with_one_scene)
+    separate_scenes = {**with_one_scene,'second':{'chapter':'field','scene':8}}
+    formation = {**first,'facet':'social_formation','scope':'identity'}
+    assert not cast_persona.relevant_topic('archetype',[formation],separate_scenes)
+    assert cast_persona.relevant_topic('archetype',[formation,second],separate_scenes)
+
+
+def test_an_unselected_passage_does_not_make_an_event_a_recurring_character_trait():
+    from audiobook import cast_persona
+
+    first = {'id':'dock','chapter':'first','scene':2,'source':{'block':'dock','start':0,'text':'She snapped.'}}
+    later = {'id':'yard','chapter':'later','scene':4,'source':{'block':'yard','start':0,'text':'She waited.'}}
+    evidence = {row['id']:row for row in (first,later)}
+    claim = {'id':'claim','facet':'speech_behavior','scope':'event',
+             'basis':'narrator_assertion','stance':'asserted','statement':'She snapped at the porter.',
+             'support':['dock','yard'],'witnesses':[{'evidence':'dock','start':0,'end':12}]}
+    archetype = {'topic':'archetype','text':'She is habitually impatient.','claims':['c1']}
+    model = Model([{'sections':[archetype]}])
+    assert cast_persona.write(model,{'role':'Mara'},'role',{'claim':claim},evidence)[0]==[]
+    assert model.calls[0]['accepted_claims']['c1']['scenes']==[{'chapter':'first','scene':2}]
+    results = {'role':{'claims':{'claim':claim},'evidence':evidence,'unresolved':[],'review':{}}}
+    ledger = {'personas':{},'persona_revision':cast_persona.REVISION}
+    biography = dict(cast_persona.biographies(results,ledger))['role']
+    fact, = biography['claims']
+    assert fact['observed_at']==[{'chapter':'first','scene':2,'evidence':'dock'}]
+    assert fact['support']==['dock','yard']
+
+
+def test_a_reported_speech_pattern_can_shape_casting_after_character_review():
+    from audiobook import cast_persona
+
+    statement = 'Bea habitually answers praise with a joke.'
+    claim = {'id':'habit','facet':'speech_behavior','scope':'recurring_habit','basis':'narrator_assertion',
+             'stance':'asserted','support':['first'],'statement':statement,'observed_at':[]}
+    section = {'topic':'archetype','text':statement,'claims':['habit']}
+    reviewer = Model([{'s1':'supported'}])
+    assert cast_persona.verify(lambda:reviewer,[section],{'habit':claim})[0]==['supported']
+    assert 'distinctive disposition' in reviewer.calls[0]['questions']['s1']['question']
+    role = {'id':'bea','label':'Bea'}
+    biography = {'claims':[claim],'sections':[section]}
+    old,_ = cast_actor.project(role,{**biography,'persona_revision':5})
+    new,_ = cast_actor.project(role,{**biography,'persona_revision':cast_persona.REVISION})
+    assert old['portrayal']==[]
+    assert new['portrayal']==[section]

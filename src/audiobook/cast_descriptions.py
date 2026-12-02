@@ -40,6 +40,11 @@ LIMITED = re.compile(
     r'at (?:the )?age of|(?:only )?pretend\w*|appeared? to be|or so|as (?:we|I) thought)\b',re.I)
 RETRACTED = re.compile(r'\bor so (?:I|we) (?:thought|believed|were told)\b',re.I)
 COORDINATED_CLAUSE = re.compile(r',\s*(?:and|but|yet)\s+',re.I)
+IDENTIFIED_PERSON = re.compile(r'\s*(?P<intro>it\s+(?:is|was)\s+)', re.I)
+CHILD_APPOSITIVE = re.compile(
+    r',\s*(?P<description>(?:the|a)\s+little\s+(?:girl|boy))'
+    r'(?=\s*(?:[,.;!?]|$|\b(?:who|whom|that|he|she|they|we|i)\b))', re.I)
+RECALLED_AGE = re.compile(r'\b(?:years?|decades?|long)\s+ago\b|\b(?:as a child|back then)\b', re.I)
 GROUP_AGE = re.compile(r'\s+(?:are|were)\s+(?:all\s+)?(?:still\s+)?children(?=\s*[.!?]|\s*$)',re.I)
 GROUP_REFERENCE = re.compile(r'\s*(?:but\s+|and\s+|however,\s+)?the children themselves\b',re.I)
 GROUP_SUBJECT = re.compile(r'\s+(?:are|were|will|would|had|have|did|shall|should|could|can|must)\b',re.I)
@@ -128,7 +133,9 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
                      (COORDINATED_CLAUSE.finditer(text,line['start'],line['end']) if ages else ()))))
         for start,end,initial in spans:
             prefix = AGE_BEFORE_NAME.match(text,start,end) if numerical_ages else None
-            subject = name_pattern.match(text,prefix.end() if prefix else start,end)
+            introduced = IDENTIFIED_PERSON.match(text,start,end) if ages and analysis.source_voice_fit>=18 else None
+            head = prefix or introduced
+            subject = name_pattern.match(text,head.end() if head else start,end)
             if not subject:
                 continue
             name = ' '.join(subject['name'].casefold().split())
@@ -141,6 +148,11 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
                 match = numeric if not prefix else subject
                 dimension,value = 'age_years',years_old(numeric)
                 scope = 'numeric_narration'
+            elif introduced:
+                match = CHILD_APPOSITIVE.match(text,subject.end(),end)
+                if not match or RECALLED_AGE.search(text,match.end(),end):
+                    continue
+                dimension,value = 'age','child'
             elif ages and (match:=AGE_DESCRIPTION.match(text,subject.end(),end)):
                 dimension,value = 'age',AGES[match['noun'].casefold()]
             elif not initial:
@@ -161,7 +173,10 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
                 dimension,value = 'presentation','feminine' if possessive.casefold()=='her' else 'masculine'
             else:
                 continue
-            first,last = prefix.start('years') if prefix else subject.start('name'),match.end()
+            first = prefix.start('years') if prefix else subject.start('name')
+            if introduced:
+                first = introduced.start('intro')
+            last = match.end()
             if scene in unclosed and (analysis.block_order[block.id],last)>unclosed[scene]:
                 continue
             if (text[first:last]!=block.source[first:last] or LIMITED.match(text,last,end)

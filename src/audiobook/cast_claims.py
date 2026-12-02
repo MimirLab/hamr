@@ -117,6 +117,13 @@ VIEWPOINT_GUIDANCE = (
     'as a participant, or include the line that establishes who a pronoun refers to. '
     'The storyteller’s own acts, thoughts and perspective do not describe the dossier character.'
 )
+SUBJECT_WITNESS_GUIDANCE = (
+    ' An earlier check could not establish the actor of a pronoun-led sentence. '
+    'For a supported claim, select an original witness and a subject witness from the listed '
+    'choices in the same paragraph. A name in a subordinate clause or a comparison '
+    'does not by itself identify who performs the action. Keep the exact stance and scope. '
+    'If the paragraph leaves the subject unsettled, choose ambiguous.'
+)
 VIEWPOINT_PRONOUN = re.compile(r'\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b',re.I)
 VIEWPOINT_ASSERTION = re.compile(
     r'\s+(?:(?:is|was) (?:(?:a|the) )?(?:first[- ]person )?(?:narrator|storyteller)\b|'
@@ -124,6 +131,9 @@ VIEWPOINT_ASSERTION = re.compile(
     r'(?:story|narration|account|passages?|scene)\b|'
     r'describes?\b[^.!?;]*\bfrom (?:his|her|their)(?: own)? perspective\b)',re.I)
 NARRATOR_FRAME = re.compile(r'^the narrator (?:asserts|notes|states|explains) (?:that )?',re.I)
+MOTIVE_VERB = (r'\s+(?:(?:had|has|have|still|only|really|always|also|never|did not)\s+){0,3}'
+              r'(?:want(?:ed|s)?|wish(?:ed|es)?|cho(?:se|oses?)|refus(?:ed|es?)|'
+              r'decid(?:ed|es?)|intend(?:ed|s)?|hop(?:ed|es?)|would rather)\b')
 VOICE_BEHIND = re.compile(r'\bvoice\s+from behind me[.!?]\s*$',re.I)
 TURN_TO_VOICE = re.compile(
     r'^\s*I turned(?: around)?,? and (?:saw|found) (?:an?|the) (?:[\w-]+ ){0,4}'
@@ -138,6 +148,7 @@ def evidence_state(packet, evidence):
     labels = packet['labels']
     slots = {f'e{index+1}':row for index,row in enumerate(evidence)}
     excerpts = {}
+    names_by_id = {row['id']:slot for slot,row in slots.items()}
     for slot,row in slots.items():
         source = row['source']['text']
         uncertain = [mark for mark in row['speech'] if mark['basis']=='unverified_dialogue']
@@ -178,6 +189,12 @@ def evidence_state(packet, evidence):
             excerpts[slot]['narrative_viewpoint'] = {
                 'character':labels[viewpoint['speaker']],
                 'scope':'This character tells the unquoted first-person narration.'}
+        if link := row.get('narrative_link'):
+            excerpts[slot]['character_link'] = {
+                'character':labels.get(link['role']),
+                'nearby_named_lines':[names_by_id[item] for item in link['anchors'] if item in names_by_id],
+                'scope':'Cite the named lines on both sides to support the role in this reflection.',
+            }
         if row.get('retrieval',{}).get('character_link')=='candidate':
             excerpts[slot]['character_link'] = ('Unverified semantic match. Cite this only if the text '
                 'and linked continuity establish this person as the actual subject. Similarity alone proves nothing.')
@@ -369,10 +386,37 @@ def action_bound(proof, evidence):
                                      part['start']:part['end']]) for part in proof)
 
 
-def witness_supports_actor(claim, proof, evidence, *, source_roles=False):
+def retrieved_portrayal_supported(claim, proof, evidence):
+    """A search hit needs an exact role anchor before it supplies portrayal facts."""
+    if claim['facet'] not in ('embodiment','speech_behavior','social_formation'):
+        return True
+    role = claim['role']
+    named = named_subject_witnesses(proof,evidence,role)
+    for part in proof:
+        row = evidence[part['evidence']]
+        if row.get('retrieval',{}).get('channel')!='semantic' or row['id'] in named:
+            continue
+        start,end = part['start'],part['end']
+        if any(mark['speaker']==role and mark['basis'] in DIRECT
+               and mark['start']<end and start<mark['end'] for mark in row['speech']):
+            continue
+        if row.get('viewpoint',{}).get('speaker')==role and VIEWPOINT_TRAIT.search(
+                witness_narration(row,start,end,[*row['speech'],*row.get('reporting',())])):
+            continue
+        if ((introduction:=row.get('narrated_introduction')) and introduction['role']==role
+                and start<introduction['end'] and introduction['start']<end):
+            continue
+        if not supported_reflection(row,role,proof,evidence):
+            return False
+    return True
+
+
+def witness_supports_actor(claim, proof, evidence, *, source_roles=False, portrayal_owner=False):
     """Check the owner and basis of the exact lines selected by the reviewer."""
     if source_roles and any(crosses_unverified_evidence(evidence[part['evidence']],part['start'],part['end'])
                             for part in proof):
+        return False
+    if portrayal_owner and not retrieved_portrayal_supported(claim,proof,evidence):
         return False
     if claim.get('scope') in ('identity','recurring_habit','narrative_phase') and action_bound(proof,evidence):
         return False
@@ -471,6 +515,15 @@ def claim_scope_needed(row, role):
             )) for mark in row['speech']))
 
 
+def supported_reflection(row, role, proof, evidence):
+    link = row.get('narrative_link')
+    if not link or link['role']!=role or len(set(link['anchors']))!=2:
+        return False
+    named = {part['evidence'] for part in proof for mark in evidence[part['evidence']]['mentions']
+             if mark['role']==role and part['start']<=mark['start']<mark['end']<=part['end']}
+    return set(link['anchors'])<=named
+
+
 def proof_scope(claim, proof, evidence, labels):
     """Retain the exact support for a pronoun, and check what a speech act proves."""
     anchors = []
@@ -495,11 +548,14 @@ def proof_scope(claim, proof, evidence, labels):
         if not (pronoun:=leading_pronoun(text)) or active:
             continue
         pronoun_witness = True
-        if not (linked:=pronoun_anchor(row,start,pronoun,labels)):
+        if linked:=pronoun_anchor(row,start,pronoun,labels):
+            who,anchor = linked
+            anchors.append(anchor)
+            participant |= who==role
+        elif supported_reflection(row,role,proof,evidence):
+            participant = True
+        else:
             return False,proof
-        who,anchor = linked
-        anchors.append(anchor)
-        participant |= who==role
     if pronoun_witness and not participant:
         return False,proof
     if spoken and not narrative:
@@ -553,17 +609,54 @@ def viewpoint_scope(claim, proof, evidence, labels):
     return not first_person,proof
 
 
-def review(acquire, packet, evidence, claims, *, cache_prompt=False):
+def named_subject_witnesses(proof, evidence, role):
+    return {part['evidence'] for part in proof for mark in evidence[part['evidence']]['mentions']
+            if mark['role']==role and part['start']<=mark['start']<mark['end']<=part['end']}
+
+
+def unanchored_prose_roles(proof, evidence, role):
+    """Find exact prose cards with a locally printed subject left out of the proof."""
+    cards = set()
+    for part in proof:
+        row = evidence[part['evidence']]
+        if (not row['speech'] and not row.get('unresolved_reports')
+                and leading_pronoun(row['source']['text'][part['start']:part['end']])
+                and any(mark['role']==role for mark in row['mentions'])):
+            cards.add(part['evidence'])
+    return cards-named_subject_witnesses(proof,evidence,role)
+
+
+def another_characters_motive(claim, packet):
+    """Keep a comparison or beneficiary from inheriting someone else's stated goal."""
+    if not packet.get('check_motive_owner') or claim['facet']!='wants_and_costs':
+        return False
+    labels = packet['labels']
+    target = labels[claim['role']].casefold()
+    statement = NARRATOR_FRAME.sub('',claim['statement'])
+    return any(label.casefold()!=target and re.match(re.escape(label)+MOTIVE_VERB,statement,re.I)
+               for label in labels.values())
+
+
+def motive_ownership_needed(row, role):
+    """Only change the receipt when a passage can mix the motives of named people."""
+    return (any(mark['role']!=role for mark in row['mentions'])
+            and re.search(MOTIVE_VERB,row['source']['text'],re.I))
+
+
+def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_repair=None):
     state,slots,_ = evidence_state(packet,evidence)
     source_roles = packet.get('source_role_witnesses',False)
     scoped = packet.get('claim_scope',False)
     to_slot = {row['id']:slot for slot,row in slots.items()}
     labels = packet['labels']
-    eligible = {f'c{idx+1}':row for idx,row in enumerate(claims) if 'rejection' not in row}
-    verdicts = {row['id']:'unsupported' for row in claims if 'rejection' in row}
+    eligible = {f'c{idx+1}':row for idx,row in enumerate(claims)
+                if 'rejection' not in row and not another_characters_motive(row,packet)}
+    admitted = {row['id'] for row in eligible.values()}
+    verdicts = {row['id']:'unsupported' for row in claims if row['id'] not in admitted}
     validity = {}
     witnesses = {}
     observed = None
+    unanchored = {}
     if eligible:
         by_id = {row['id']:row for row in evidence}
         lines = {}
@@ -598,6 +691,14 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False):
         state['claims'] = {slot:{'statement':row['statement'],'basis':row['basis'],'stance':row['stance'],
                                  'scope':row['scope'],'references':[to_slot[item] for item in row['support']],
                                  'concerns':labels.get(row['related_role'])} for slot,row in eligible.items()}
+        if subject_repair:
+            for slot,row in eligible.items():
+                cards,prior = subject_repair[row['id']]
+                state['claims'][slot].update(
+                    original_witness_choices=[label for label in choices[slot] if lines[label] in prior],
+                    subject_witness_choices=[label for label in choices[slot]
+                        if lines[label]['evidence'] in cards
+                        and named_subject_witnesses([lines[label]],by_id,row['role'])])
         scopes = {**VALIDITY,'other_character':'Another person’s background, action or trait.'}
         shape = {slot:{'verdict':enumeration(VERDICTS),'scope':enumeration(scopes),
                        'witnesses':{'type':'array','maxItems':6,'items':enumeration(choices[slot])}}
@@ -610,6 +711,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False):
             instruction += FORMATION_GUIDANCE
         if any(row.get('narrated_actions') for row in evidence):
             instruction += ACTION_GUIDANCE
+        if subject_repair:
+            instruction += SUBJECT_WITNESS_GUIDANCE
         messages = [{'role':'system','content':instruction},{'role':'user','content':json.dumps(
             {**state,'verdict_definitions':VERDICTS,'scope_definitions':scopes},ensure_ascii=False)}]
         options = {'cache_prompt':True} if cache_prompt else {}
@@ -638,17 +741,51 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False):
                 verdict = 'ambiguous'
             if (verdict=='supported' and packet.get('named_subject_witnesses')
                     and not witness_supports_actor({**row,'scope':scope},witnesses[row['id']],by_id,
-                                                   source_roles=source_roles)):
+                                                   source_roles=source_roles,
+                                                   portrayal_owner=packet.get('check_portrayal_owner',False))):
                 verdict = 'ambiguous'
             if verdict=='supported' and scoped:
                 grounded,witnesses[row['id']] = proof_scope(row,witnesses[row['id']],by_id,labels)
                 if not grounded:
                     verdict = 'ambiguous'
+                    if (packet.get('repair_subject_witnesses') and not subject_repair
+                            and row['facet'] in ('wants_and_costs','relationships','narrative_change')
+                            and (cards:=unanchored_prose_roles(witnesses[row['id']],by_id,row['role']))):
+                        unanchored[row['id']] = cards
             if verdict=='supported' and packet.get('check_viewpoint_subject'):
                 grounded,witnesses[row['id']] = viewpoint_scope(row,witnesses[row['id']],by_id,labels)
                 if not grounded:
                     verdict = 'ambiguous'
             verdicts[row['id']] = verdict
+        if unanchored:
+            retried = [row for row in eligible.values() if row['id'] in unanchored]
+            accepted = []
+            reconsidered = {}
+            try:
+                reconsidered,scopes,proof,measurement = review(
+                    acquire,packet,evidence,retried,subject_repair={
+                        identifier:(cards,witnesses[identifier]) for identifier,cards in unanchored.items()})
+            except ContextLimit:
+                measurement = {'error':'context_limit'}
+            except Error as error:
+                if error.code!='local_text_reply':
+                    raise
+                measurement = {'error':error.code}
+            else:
+                for row in retried:
+                    identifier = row['id']
+                    old = witnesses[identifier]
+                    new = proof.get(identifier,[])
+                    anchored = named_subject_witnesses(new,by_id,row['role'])
+                    retained = {part['evidence'] for part in old if part in new}
+                    if reconsidered[identifier]=='supported' and anchored & retained & unanchored[identifier]:
+                        verdicts[identifier] = 'supported'
+                        validity[identifier] = scopes[identifier]
+                        witnesses[identifier] = new
+                        accepted.append(identifier)
+            observed = {**(observed or {}),'subject_scope_retry':{
+                'attempted':list(unanchored),'accepted':accepted,'verdicts':reconsidered,
+                'observation':measurement}}
     return verdicts,validity,witnesses,observed
 
 
@@ -678,7 +815,7 @@ def complete_packets(acquire, packets, ledger, checkpoint, *, reuse_review_prefi
             if not reuse or error.code!='local_text_reply':
                 raise
             result = review(acquire,packet,evidence,claims)
-        primed = full_window and result[-1] is not None
+        primed = full_window and result[-1] is not None and 'subject_scope_retry' not in result[-1]
         return result
 
     for _,group in groupby(packets,itemgetter('role')):
@@ -877,9 +1014,12 @@ def accepted(packets, ledger):
                         or ledger['revision']==REVISION and verdict=='supported' and not proof
                         or any(not valid_witness(part,claim['support'],evidence) for part in proof)):
                     raise Error('cast_analysis_receipt','A saved character judgment lacks its exact source lines.')
+                if verdict=='supported' and another_characters_motive(claim,packet):
+                    verdict = 'unsupported'
                 if (verdict=='supported' and packet.get('named_subject_witnesses')
                         and not witness_supports_actor({**claim,'scope':scope},proof,evidence,
-                                                       source_roles=packet.get('source_role_witnesses',False))):
+                                                       source_roles=packet.get('source_role_witnesses',False),
+                                                       portrayal_owner=packet.get('check_portrayal_owner',False))):
                     verdict = 'ambiguous'
                 if verdict=='supported' and packet.get('claim_scope'):
                     grounded,proof = proof_scope(claim,proof,evidence,packet['labels'])
