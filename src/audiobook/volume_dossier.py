@@ -57,20 +57,73 @@ def edition_blocks(store, series, numbers):
             for volume, doc in volumes.documents(store, series, numbers)}
 
 
-def find_evidence(store, series, mode, addresses, numbers=()):
-    """Find exact co-mentions for editorial review without assigning an identity."""
-    members = list(resolve_members(store, series, mode, addresses))
-    patterns = {}
-    for volume, _, role in members:
-        address = f'{volume["number"]}:{role["id"]}'
-        forms = {tuple(name.split()) for name in (role['label'], *role.get('aliases', ())) if name.strip()}
-        expressions = [r'\s+'.join(map(re.escape, words))
-                       for words in sorted(forms, key=lambda words: (-len(' '.join(words)), words))]
-        patterns[address] = re.compile(r'(?<![\w’\'-])(?:' + '|'.join(expressions) + r')(?![\w’\'-])', re.I)
-    if len(patterns) < 2 or len(patterns) != len(members):
-        raise Error('series_evidence_members', 'Choose at least two distinct prepared roles.')
+def mention_pattern(names):
+    forms = {tuple(name.split()) for name in names if name.strip()}
+    expressions = [r'\s+'.join(map(re.escape, words))
+                   for words in sorted(forms, key=lambda words: (-len(' '.join(words)), words))]
+    return re.compile(r'(?<![\w’\'-])(?:' + '|'.join(expressions) + r')(?![\w’\'-])', re.I)
+
+
+def term_passages(volume, document, roles, terms):
+    """Find a role and a literal clue in the same source block."""
+    for block in document.blocks:
+        names = {address: list(pattern.finditer(block.source)) for address, pattern in roles.items()}
+        if not any(names.values()):
+            continue
+        for term, pattern in terms.items():
+            clues = list(pattern.finditer(block.source))
+            for address, mentions in names.items():
+                nearest = None
+                for mention in mentions:
+                    for clue in clues:
+                        if mention.end() <= clue.start():
+                            distance = clue.start() - mention.end()
+                        elif clue.end() <= mention.start():
+                            distance = mention.start() - clue.end()
+                        else:
+                            continue
+                        pair = (distance, mention.span(), clue.span())
+                        if nearest is None or pair < nearest:
+                            nearest = pair
+                if nearest is None:
+                    continue
+                distance, mention_span, clue_span = nearest
+                anchor = {'block': block.id, 'start': 0, 'end': len(block.source)}
+                spans = [('role', mention_span), ('term', clue_span)]
+                yield {'cite': f'{volume["number"]}:{block.id}:0:{len(block.source)}',
+                       'source': citation(volume, {block.id: block}, anchor), 'members': [address],
+                       'term': term, 'distance': distance, 'mentions': [
+                           {'kind': kind, 'start': first, 'end': last}
+                           for kind, (first, last) in sorted(spans, key=lambda item: item[1])]}
+
+
+def find_evidence(store, series, mode, addresses, numbers=(), *, terms=(), link_id=None):
+    """Find exact source clues for editorial review without assigning an identity."""
+    addresses, terms = tuple(addresses), tuple(terms)
+    pins = None
+    if link_id is not None:
+        identity, _ = read_link(store, series, mode, link_id)
+        pins = {member['id']:member['record_sha256'] for member in identity['members']}
+        if any(address not in pins for address in addresses):
+            raise Error('series_cast_member', 'Choose a role belonging to the saved identity link.')
+    members = list(resolve_members(store, series, mode, addresses, pinned=pins))
+    patterns = {f'{volume["number"]}:{role["id"]}':
+                mention_pattern((role['label'], *role.get('aliases', ())))
+                for volume, _, role in members}
+    if not patterns or len(patterns) != len(members) or (not terms and len(patterns) < 2):
+        raise Error('series_evidence_members', 'Choose distinct prepared roles, or a role and a search term.')
+    normalized_terms = {}
+    for text in terms:
+        term = ' '.join(text.split())
+        if not term:
+            raise Error('series_evidence_term', 'Enter a nonempty source phrase to find alongside the role.')
+        normalized_terms.setdefault(term.casefold(), term)
+    term_patterns = {term: mention_pattern((term,)) for term in normalized_terms.values()}
     passages = []
     for volume, document in volumes.documents(store, series, volume_cast.selection(series, numbers)):
+        if term_patterns:
+            passages.extend(term_passages(volume, document, patterns, term_patterns))
+            continue
         for block in document.blocks:
             hits = [(match.start(), match.end(), address, ' '.join(match[0].casefold().split()))
                     for address, pattern in patterns.items()
@@ -93,6 +146,8 @@ def find_evidence(store, series, mode, addresses, numbers=()):
                                  'mentions': [{'start': first, 'end': left_end},
                                               {'start': right_start, 'end': end}]})
     return {'schema_version': SCHEMA, 'series': series['id'], 'revision': series['revision'], 'mode': mode,
+            **({'identity_link': link_id} if link_id is not None else {}),
+            **({'terms': list(term_patterns)} if term_patterns else {}),
             'matches': sorted(passages, key=lambda row: row['distance'])}
 
 

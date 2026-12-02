@@ -181,6 +181,38 @@ def test_series_evidence_returns_exact_copyable_spans_without_joining_roles(tmp_
     assert volume_dossier.find_evidence(store, series, 'code', [mara, later_mara])['matches'] == []
 
 
+def test_series_evidence_finds_a_title_in_an_unprepared_volume(tmp_path, capsys):
+    first, later = (tmp_path / name for name in ('first.txt', 'later.txt'))
+    first.write_text('“I will return,” said Iris.', encoding='utf-8')
+    later.write_text('The Glass Weaver was Iris.\n\nIris, the Glass Weaver, took off her mask.\n\n'
+                     'Iris met the Glass Weavers.\n\nIris crossed the bridge.\n\n'
+                     'The Glass Weaver disappeared.\n', encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', [first, later])
+    base = ['--home', str(store.root), 'series']
+    assert main([*base, 'prepare', series['id'], '--cast-analysis', 'code', '--volume', '1']) == 0
+    prepared = json.loads(capsys.readouterr().out)
+    assert prepared['volumes'][1]['status'] == 'pending'
+    role = next(row['id'] for row in prepared['volumes'][0]['roles'] if row['label']=='Iris')
+    assert main([*base, 'evidence', series['id'], role, '--volume', '2', '--cast-analysis', 'code',
+                 '--term', 'Glass  Weaver', '--term', 'glass weaver']) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['terms'] == ['Glass Weaver']
+    matches = result['matches']
+    assert {row['source']['text'] for row in matches} == {
+        'The Glass Weaver was Iris.', 'Iris, the Glass Weaver, took off her mask.'}
+    assert len(matches)==2
+    for match in matches:
+        assert match['members']==[role] and match['term']=='Glass Weaver'
+        assert match['source']['source_sha256']==series['volumes'][1]['source_sha256']
+        assert match['source']['volume_id']==series['volumes'][1]['id']
+        assert {span['kind']:match['source']['text'][span['start']:span['end']]
+                for span in match['mentions']} == {'role':'Iris','term':'Glass Weaver'}
+        assert match['cite']==f"2:{match['source']['block']}:0:{len(match['source']['text'])}"
+    assert not (volumes.directory(store, series['id']) / 'cast-links').exists()
+
+
+
 def test_a_later_habitual_register_can_direct_an_earlier_actor(tmp_path, capsys):
     from audiobook import volume_cast, volume_dossier
     from audiobook.planner import plan
@@ -252,13 +284,13 @@ def test_dossier_links_survive_new_planner_rules_and_reuse_an_older_job(tmp_path
     assert volume_dossier.dossier(store, series, 'code', saved['id']) == before
 
 
-def test_dossier_reopens_an_exact_pin_from_another_planner_branch(tmp_path):
+def test_dossier_reopens_an_exact_pin_from_another_planner_branch(tmp_path, capsys):
     from audiobook import volume_cast, volume_dossier
     from audiobook.planner import KNOWN_RULES
 
     first, second = (tmp_path / name for name in ('first.txt', 'second.txt'))
     first.write_text('“Open the gate,” said the envoy.', encoding='utf-8')
-    second.write_text('“I will return,” said Mara Vale.', encoding='utf-8')
+    second.write_text('The envoy was Mara Vale.\n\n“I will return,” said Mara Vale.', encoding='utf-8')
     store = Store(tmp_path / 'state')
     series = volumes.create(store, 'The Envoy', [first, second])
     catalog = volume_cast.prepare(store, series, 'code')
@@ -285,6 +317,17 @@ def test_dossier_reopens_an_exact_pin_from_another_planner_branch(tmp_path):
     reopened = volume_dossier.dossier(store, series, 'code', identity)
     assert reopened['appearances'] == before['appearances']
     assert volume_cast.catalog(store, series, 'code')['volumes'][0]['status'] == 'pending'
+    with pytest.raises(Error, match='Prepare Full Cast for volume 1'):
+        volume_dossier.find_evidence(store,series,'code',[addresses[0]],(2,),terms=['Mara Vale'])
+    base = ['--home',str(store.root),'series']
+    assert main([*base,'evidence',series['id'],addresses[0],'--cast-analysis','code',
+                 '--link',identity,'--volume','2','--term','Mara Vale']) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['identity_link'] == identity
+    match, = result['matches']
+    assert match['source']['text']=='The envoy was Mara Vale.'
+    with pytest.raises(Error, match='belonging to the saved identity'):
+        volume_dossier.find_evidence(store,series,'code',['1:other'],(2,),terms=['Mara Vale'],link_id=identity)
     with pytest.raises(Error, match='supports the saved series cast rules'):
         volume_cast.record_path(store, series, volume, 'code', rules)
     writejson(foreign, {**row, 'sha256': checksum, 'issues': 42})
