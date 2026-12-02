@@ -6443,3 +6443,23 @@ def test_follow_me_is_attributed_when_the_named_guide_leads_and_another_person_f
         assert narration and all(u['cast']['speaker']=='narrator' for u in narration)
     else:
         assert 'attribution_witness' not in fragment
+
+
+def test_permission_and_same_subject_reaction_keep_both_turns_with_the_offer():
+    paragraphs = [
+        '“I can help,” said Mira.',
+        'She rolled her eyes. “You always get in your own way—”',
+        '“Fine, you can come along,” said Ivo hastily.',
+        'She beamed. “Great!”',
+    ]
+    doc = Document('The gate','text','offer-with-named-permission',
+                   [Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {row['id']:row['label'] for row in cast['roles']}
+    _,appeal,permission,relief = cast['quotation_fragments']
+    assert [labels[q['speaker']] for q in (appeal,permission,relief)]==['Mira','Ivo','Mira']
+    assert appeal['attribution_witness']==relief['attribution_witness']
+    assert [p['block'] for p in appeal['attribution_witness']['parts']]==list('0123')
+    assert all(u['cast']['speaker']=='narrator' for u in result['utterances']
+               if u['text'].startswith(('She rolled','said Ivo','She beamed')))

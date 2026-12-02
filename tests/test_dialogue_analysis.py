@@ -65,6 +65,20 @@ def test_mixed_single_closer_keeps_the_reporting_clause_and_later_turns_outside(
     assert quotations(unsupported,mixed_single_siblings=True)==quotations(unsupported)
 
 
+def test_mixed_cutoff_can_close_before_a_named_report_with_a_manner_adverb():
+    first = '“Could you just—"'
+    second = '"Fine, you can come along,"'
+    last = '"Great!"'
+    source = f'{first}\n\n{second} said Ivo hastily.\n\nShe beamed. {last}'
+    flags = {'interrupted_quote_beats':True,'paragraph_cutoff_restarts':True,'adverbial_cutoff_restarts':True}
+    scan = quotations(source,**flags)
+    assert not scan.unresolved
+    assert [(source[q.start:q.end],q.depth,q.mixed_delimiters) for q in scan.quotations]==[
+        (first,0,True),(second,0,False),(last,0,False)]
+    unsupported = source.replace('said Ivo hastily.','Ivo left hastily.')
+    assert quotations(unsupported,**flags).unresolved
+
+
 def test_malformed_cutoffs_preserve_printed_actions_and_the_following_quote():
     source = ('“I can reach—“\n\nBram visibly flinched.\n\n“—but I will wait,” said Alva.\n\n'
               '“This is my—" He caught himself. "We need to agree!"')

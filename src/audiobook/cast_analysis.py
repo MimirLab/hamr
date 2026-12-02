@@ -956,6 +956,27 @@ def apply(analysis, receipt=None):
             identifier = fragment['id']
             if identifier in eligible and identifier not in unavailable and identifier not in verified:
                 verified[identifier] = speaker,{'kind':'exchange','parts':proof}
+    if analysis.discovery['identity_revision']>=169:
+        from .dialogue_exchange import accepted_offers
+
+        def supports_offer(identifier, speaker, witness):
+            if identifier not in eligible or identifier in verified or speaker not in eligible[identifier]['roles']:
+                return False
+            if contenders:=conflicts.get(identifier):
+                return speaker in contenders and covers_attribution_witness(
+                    window_sources[choices[identifier]['request_sha256']],witness)
+            return identifier not in unavailable
+
+        resolved = set()
+        for pair,speaker,proof in accepted_offers(
+                list(fragments.values()),analysis.roles,analysis.document.blocks,analysis.block_order,
+                attributed_name,manual=analysis.manual):
+            witness = {'kind':'exchange','parts':proof}
+            identifiers = [fragment['id'] for fragment in pair]
+            if all(supports_offer(identifier,speaker,witness) for identifier in identifiers):
+                verified.update((identifier,(speaker,witness)) for identifier in identifiers)
+                resolved.update(identifiers)
+        flagged = [row for row in flagged if row['fragment'] not in resolved]
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier

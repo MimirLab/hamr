@@ -2691,3 +2691,50 @@ def test_reviewed_turns_ground_the_definite_description_in_a_continuation(case):
         assert quote['basis']=='cast_exchange'
         assert [part['block'] for part in quote['attribution_witness']['parts']]==list(paragraphs)
         assert [u['cast']['speaker'] for u in result['utterances'] if 'the man continued.' in u['text']]==['narrator']
+
+
+@pytest.mark.parametrize('case',['confirmed','different_reaction','review_window_ends_early'])
+def test_permission_exchange_can_ground_both_conflicted_speaker_choices(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    pronoun = 'He' if case=='different_reaction' else 'She'
+    paragraphs = {
+        'offer':'“I’m offering my help.”',
+        'consideration':'“…” He wondered whether she could carry the load—',
+        'appeal':'She rolled her eyes. “Are you going to carry it all yourself—"',
+        'permission':'"Okay, you can come along," said Ivo hastily.',
+        'relief':f'{pronoun} beamed. "Great!"',
+    }
+    doc = Document('The camp','text','permission-after-frozen-decision',
+                   [Block(block,text,{}) for block,text in paragraphs.items()])
+    config = {'roles':{name.casefold():{'label':name} for name in ('Mira','Ivo','Nora')}}
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    choices = {}
+    for q in cast_analysis.targets(analysis):
+        block = q['parts'][0]['block']
+        if block=='consideration':
+            continue
+        offered = block=='offer'
+        choices[q['id']] = {'parts':q['proof'],'speaker':'mira' if offered else None,'request_sha256':'review',
+            'attribution_review':{'proposed_speaker':'mira','reviewed_speaker':'mira' if offered else 'nora',
+                                  'verdict':'tentative' if offered else 'conflict'}}
+    assert len(choices)==3
+    source = [{'block':b.id,'start':0,'end':len(b.source),'visible_sha256':digest(b.source.encode())}
+              for b in doc.blocks]
+    if case=='review_window_ends_early':
+        source.pop()
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'profile':None,
+               'decisions':choices,'runs':[{'request_sha256':'review','source':source,'targets':list(choices)}],
+               'oversized':[]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    _,consideration,appeal,permission,relief = result['full_cast']['quotation_fragments']
+    assert consideration['speaker'] is None and permission['speaker']=='ivo'
+    if case=='confirmed':
+        assert [q['speaker'] for q in (appeal,relief)]==['mira','mira']
+        assert appeal['attribution_witness']==relief['attribution_witness']
+        assert [p['block'] for p in appeal['attribution_witness']['parts']]==list(paragraphs)
+    else:
+        assert [q['speaker'] for q in (appeal,relief)]==[None,None]

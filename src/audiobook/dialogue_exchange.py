@@ -159,6 +159,21 @@ LEADER_RECHECK = re.compile(
     rf'(?P<subject>He|She|They) (?:stopped and turned back|turned back|paused and looked back)\. '
     rf"(?:(?P<listener>{EXCHANGE_NAME}) (?:hadn['’]t moved|had not moved|was still standing there)\. )?"
     r'["“](?i:(?:are )?you coming)\?["”]')
+OFFER_OF_HELP = re.compile(
+    r"\b(?:I(?:['’]m| am) offering (?:you )?(?:my )?(?:help|services)|"
+    r"I (?:can|could|will|want to) (?:help|join (?:you|in)|come (?:with you|along)|tag along|lend a hand))\b",re.I)
+INTERRUPTED_APPEAL_BEAT = re.compile(
+    r'(?P<subject>He|She|They) (?:rolled (?P<possessive>his|her|their) eyes|sighed|frowned|grimaced)\.[ \t]*')
+PERMISSION_TO_JOIN = re.compile(
+    r'(?:(?:ok(?:ay)?|fine|well|all right)[,!.][ \t]*){0,3}you (?:can|may) '
+    r'(?:come(?: along| with (?:me|us))?|tag along|join (?:me|us)|help)[,!.]',re.I)
+PERMISSION_REPORT = re.compile(
+    rf'[ \t]+(?:said|replied|agreed|answered) (?P<actor>{EXCHANGE_NAME})(?: [a-z]+ly)?\.[ \t]*')
+RELIEF_BEAT = re.compile(r'(?P<subject>He|She|They) (?:beamed|brightened|smiled|grinned)\.[ \t]*')
+HAPPY_RESPONSE = re.compile(r'(?:awesome|great|excellent|wonderful|fantastic|perfect|thanks|thank you|hooray)!',re.I)
+SILENT_CONSIDERATION = re.compile(
+    r'[ \t]*(?:(?:He|She|They) (?:thought|supposed|wondered|considered|hesitated)\b[^.!?;:"“”\r\n]{0,125}'
+    r'[.!?…—–])?[ \t]*')
 
 
 def exchange_witnesses(text, locations, offsets, block_order, start, end):
@@ -459,6 +474,92 @@ def followed_guidance(scenes, reports, roles, block_order):
                         yield fragment,guide,proof
                     break
                 break
+
+
+def accepted_offers(fragments, roles, blocks, order, attributed_name, *, manual=None):
+    """Keep an interrupted appeal and its celebration with the person who offered to help."""
+    from .dialogue_analysis import visible_source
+    from .dialogue_interjections import SUBJECT
+
+    source = {}
+    for i,(appeal,permission,relief) in enumerate(zip(fragments,fragments[1:],fragments[2:])):
+        listener = permission['speaker']
+        if (not i or not listener or permission.get('basis')!='explicit_reporting_clause'
+                or not person_name(roles[listener]['label'])
+                or any(q['speaker'] is not None for q in (appeal,relief))
+                or any(len(q['parts'])!=1 or q['continued'] or q['scene']!=appeal['scene']
+                       or q.get('narrative_use') or q.get('spoken_form') or q.get('shared_dialogue')
+                       for q in (appeal,permission,relief))):
+            continue
+        appeal_part,permission_part,relief_part = (q['parts'][0] for q in (appeal,permission,relief))
+        a,b,c = (order[p['block']] for p in (appeal_part,permission_part,relief_part))
+        if (b,c)!=(a+1,a+2):
+            continue
+        for index in (a,b,c):
+            if index not in source:
+                source[index] = visible_source(blocks[index])
+        appeal_text,permission_text,relief_text = (source[index] for index in (a,b,c))
+        appeal_words = appeal_text[appeal_part['start']+1:appeal_part['end']-1].strip()
+        permission_words = permission_text[permission_part['start']+1:permission_part['end']-1].strip()
+        relief_words = relief_text[relief_part['start']+1:relief_part['end']-1].strip()
+        if (appeal_text[appeal_part['end']:].strip() or relief_text[relief_part['end']:].strip()
+                or permission_text[:permission_part['start']].strip()
+                or not (named_report:=PERMISSION_REPORT.fullmatch(permission_text,permission_part['end']))
+                or not appeal_words.endswith(('—','–','--')) or not SECOND_PERSON.search(appeal_words)
+                or not PERMISSION_TO_JOIN.fullmatch(permission_words) or not HAPPY_RESPONSE.fullmatch(relief_words)
+                or not (requester:=INTERRUPTED_APPEAL_BEAT.fullmatch(appeal_text,0,appeal_part['start']))
+                or not (reaction:=RELIEF_BEAT.fullmatch(relief_text,0,relief_part['start']))
+                or requester['subject']!=reaction['subject']):
+            continue
+        pronoun = requester['subject'].casefold()
+        if requester['possessive'] and SUBJECT[requester['possessive']]!=pronoun:
+            continue
+        earlier = fragments[i-1]
+        if (len(earlier['parts'])!=1 or earlier['scene']!=appeal['scene'] or earlier['continued']
+                or earlier.get('narrative_use') or earlier.get('spoken_form')):
+            continue
+        pre = earlier['parts'][0]
+        start_index = order[pre['block']]
+        if start_index not in source:
+            source[start_index] = visible_source(blocks[start_index])
+        prior = source[start_index]
+        if start_index==a-1 and prior[pre['start']+1:pre['end']-1].strip() in ('…','...'):
+            if (i<2 or prior[:pre['start']].strip()
+                    or not SILENT_CONSIDERATION.fullmatch(prior,pre['end'])):
+                continue
+            earlier = fragments[i-2]
+            if len(earlier['parts'])!=1 or earlier['scene']!=appeal['scene'] or earlier['continued']:
+                continue
+            pre = earlier['parts'][0]
+            start_index = order[pre['block']]
+            if start_index!=a-2:
+                continue
+            if start_index not in source:
+                source[start_index] = visible_source(blocks[start_index])
+            prior = source[start_index]
+        elif start_index!=a-1:
+            continue
+        offered = attributed_name(earlier)
+        names = named_roles(roles,appeal['scene'])
+        if (not offered or offered==listener or not person_name(roles[offered]['label'])
+                or addressed_owners(named_report['actor'],names)!={listener}
+                or earlier.get('narrative_use') or earlier.get('spoken_form')
+                or not compatible(roles[offered],pronoun)
+                or not OFFER_OF_HELP.search(prior,pre['start']+1,pre['end']-1)
+                or prior[pre['end']:].strip() and earlier.get('basis')!='explicit_reporting_clause'):
+            continue
+        proof = []
+        for index in range(start_index,c+1):
+            block = blocks[index]
+            value = source[index]
+            start = pre['start'] if index==start_index else 0
+            part = {'block':block.id,'start':start,'end':len(value)}
+            if (block.issue or block.role!='body' or protected_ownership(block,part)
+                    or manual and manual.get(block.id)):
+                break
+            proof.append({**part,'visible_sha256':digest(value[start:].encode())})
+        else:
+            yield (appeal,relief),offered,proof
 
 
 def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False,
