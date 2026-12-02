@@ -5200,3 +5200,40 @@ def test_reciprocal_addresses_ground_a_reply_after_named_laughter(greeting, brid
         assert next(row for row in result['utterances'] if row['text']=='Bram laughed nervously.')['cast']['label']=='Narrator'
     else:
         assert answer.get('basis')!='verified_cast_report'
+
+
+@pytest.mark.parametrize(('address','expected'), [('boss','Ellis'),('captain',None)])
+def test_tagged_summons_and_repeated_address_identify_the_reply(address, expected):
+    lines = (
+        '“I am listening,” said Bram.',
+        '"Boss...?" said Ellis hesitantly.',
+        'Bram whirled on him so fast that his coat swayed. "What do you want?"',
+        f'"We need more rope, {address}.”',
+    )
+    doc = Document('Rope','text','summons',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    result = plan(doc,{'full_cast':True})
+    quote, = [f for f in result['full_cast']['quotation_fragments'] if f['parts'][0]['block']=='3']
+    if expected:
+        roles = {r['id']:r['label'] for r in result['full_cast']['roles']}
+        assert roles[quote['speaker']]==expected and quote['basis']=='verified_cast_report'
+        assert [p['block'] for p in quote['attribution_witness']['parts']]==['1','2','3']
+    else:
+        assert quote.get('basis')!='verified_cast_report'
+
+
+@pytest.mark.parametrize('alternate',['Or Ellis saying they should close the windows;',
+                                     'Or Ellis closing the windows;'])
+def test_recalled_speech_uses_printed_reports_and_keeps_a_missing_role_open(alternate):
+    recalled = ('First, it was Rowan questioning his plan—“Could we wait?” '+alternate+
+                ' “Is it getting cold?” Bram had had enough by then. He’d exploded—“I want this finished!”')
+    lines = ('“I am here,” said Bram.','“Hello,” said Ellis.',recalled)
+    doc = Document('Memory','text','recalled-speech',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    result = plan(doc,{'full_cast':True})
+    earlier,middle,last = [f for f in result['full_cast']['quotation_fragments'] if f['parts'][0]['block']=='2']
+    assert earlier['speaker'] is None
+    if 'saying' in alternate:
+        roles = {r['id']:r['label'] for r in result['full_cast']['roles']}
+        assert [roles[f['speaker']] for f in (middle,last)]==['Ellis','Bram']
+        assert all(f['basis']=='verified_cast_report' for f in (middle,last))
+    else:
+        assert not any(f.get('basis')=='verified_cast_report' for f in (middle,last))

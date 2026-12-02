@@ -13,6 +13,7 @@
 - Full Cast can keep a proven actor through an attached laugh or a narrated self-correction. A named introduction can establish the speaker of a following pronoun-tagged gasp and reply.
 - A named speech tag at the end of a paragraph can corroborate a mixed closing quotation mark when the tag includes an adverb. A quoted phrase within a named speaker's indirect report stays with the narrator.
 - Full Cast can identify the reply after a named actor laughs when the two characters explicitly address each other in consecutive turns.
+- Full Cast can use a tagged call and repeated address to identify the caller's reply. Named reports can also identify the speakers of a recalled exchange.
 - Long renders checkpoint their committed takes and reuse verified take receipts. Fluid speech checks reuse verified hashes for unchanged model files.
 - A cast register retry can use two matching readings that differ from the printed line only by spacing inside one name.
 

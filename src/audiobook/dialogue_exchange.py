@@ -37,6 +37,21 @@ RELATION_REVEAL = re.compile(
 RELATION_RECOLLECTION = re.compile(r"\s*They(?:['’]d| had)? met\b")
 LAUGHING_ACTOR = re.compile(rf"(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) laughed [a-z]+ly\.[ \t]*")
 RECIPROCAL_GREETING = re.compile(rf"(?i:hey|hi|hello)[ \t]+(?P<name>{PERSON_TOKEN})[ \t]*,")
+BOSS_CALL = re.compile(r"boss[.…]*[?!]",re.I)
+BOSS_REPLY = re.compile(r",\s*boss[.!?…]+$",re.I)
+TURN_TO_CALLER = re.compile(
+    rf"(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?:whirled|turned) (?:on|toward|to) "
+    r"(?:him|her)(?: [^.!?\r\n“”\"]{1,100})?\.[ \t]*")
+ASKING_PURPOSE = re.compile(r"what (?:do you (?:want|need)|is it)\?",re.I)
+RECALLED_FIRST = re.compile(
+    rf"(?:^|(?<=\n\n)|(?<=[.!?]))[ \t]*First, it was {PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}} "
+    r"questioning [^.!?;:\r\n“”\"—]{1,95}[—–][ \t]*$")
+RECALLED_ALTERNATIVE = re.compile(
+    rf"[ \t]+Or (?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?:saying|asking) "
+    r"[^.!?;:\r\n“”\"]{1,140};[ \t]*")
+RECALLED_OUTBURST = re.compile(
+    rf"[ \t]+(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) had had enough(?: by then)?\. "
+    r"(?P<subject>He|She)(?:['’]d| had) exploded[—–][ \t]*")
 NEW_PARTICIPANT = re.compile(
     r"\b(?:another\s+(?!to\b)[a-z-]+|someone|somebody|stranger|arrived|entered|came in|joined)\b",re.I)
 SEES_VISITOR = re.compile(r'\bI\s+(?:looked\s+(?:down|up|back|around)\s+and\s+)?'
@@ -80,7 +95,7 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
 
 
 def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False,
-                           reported_reactions=False, reciprocal_addresses=False):
+                           reported_reactions=False, reciprocal_addresses=False, reported_exchanges=False):
     """Resolve a source-owned response using a named action or a confirmed name answer."""
     offsets = [start for _,start,_ in locations]
     own = [reports.get(quote['fragment']['id']) for quote in quotes]
@@ -148,6 +163,67 @@ def answers_with_witnesses(text, quotes, locations, reports, roles, block_order,
         yield from reactions_with_witnesses(text,quotes,locations,reports,roles,block_order,offsets)
     if reciprocal_addresses:
         yield from reciprocal_address_replies(text,quotes,locations,reports,roles,block_order,offsets)
+    if reported_exchanges:
+        yield from answered_summons(text,quotes,locations,reports,roles,block_order,offsets)
+        yield from recalled_responses(text,quotes,locations,reports,roles,block_order,offsets)
+
+
+def answered_summons(text, quotes, locations, reports, roles, block_order, offsets):
+    """Follow an explicitly tagged call and a named reaction into the caller's reply."""
+    for call,challenge,answer in zip(quotes,quotes[1:],quotes[2:]):
+        first,middle,last = (row['fragment'] for row in (call,challenge,answer))
+        if (not first['speaker'] or last['speaker'] is not None or last['id'] in reports
+                or not answer['bare'] or any(len(f['parts'])!=1 or f['continued'] or f.get('narrative_use')
+                                           or f.get('spoken_form') for f in (first,middle,last))):
+            continue
+        tag = own_report(call,reports)
+        if (not tag or not BOSS_CALL.fullmatch(spoken(text,call))
+                or not ASKING_PURPOSE.fullmatch(spoken(text,challenge)) or not BOSS_REPLY.search(spoken(text,answer))):
+            continue
+        start = challenge['start']-middle['parts'][0]['start']
+        turn = TURN_TO_CALLER.fullmatch(text,start,challenge['start'])
+        if (not turn or not call['end']<=tag['reporting_start']<tag['reporting_end']<=start
+                or text[call['end']:tag['reporting_start']].strip(' ,\t')
+                or text[tag['reporting_end']:start]!='\n\n' or text[challenge['end']:answer['start']]!='\n\n'):
+            continue
+        names = named_roles(roles,last['scene'])
+        owners = addressed_owners(turn['name'],names)
+        if (len(owners)!=1 or first['speaker'] in owners or middle['speaker'] is not None and middle['speaker'] not in owners
+                or NEW_PARTICIPANT.search(turn[0])
+                or any(role not in owners and re.search(r'\b'+re.escape(name)+r'\b',turn[0])
+                       for name,role in names.items())):
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,call['start'],answer['end']):
+            yield last,first['speaker'],None,proof
+
+
+def recalled_responses(text, quotes, locations, reports, roles, block_order, offsets):
+    """Link quoted past speech to its named report and the following named outburst."""
+    for first,middle,last in zip(quotes,quotes[1:],quotes[2:]):
+        fragments = [row['fragment'] for row in (first,middle,last)]
+        if (any(len(row['parts'])!=1 or row['continued'] or row.get('narrative_use')
+                or row.get('spoken_form') for row in fragments)
+                or len({row['parts'][0]['block'] for row in fragments})!=1
+                or any(row['speaker'] is not None or row['id'] in reports for row in fragments[1:])):
+            continue
+        start = first['start']-fragments[0]['parts'][0]['start']
+        recall = RECALLED_FIRST.search(text,start,first['start'])
+        reported = RECALLED_ALTERNATIVE.fullmatch(text,first['end'],middle['start'])
+        outburst = RECALLED_OUTBURST.fullmatch(text,middle['end'],last['start'])
+        if (not recall or not reported or not outburst or not spoken(text,middle).endswith('?')
+                or not FIRST_PERSON_REPLY.search(spoken(text,last))):
+            continue
+        names = named_roles(roles,fragments[-1]['scene'])
+        owners = [addressed_owners(match['name'],names) for match in (reported,outburst)]
+        if any(len(group)!=1 for group in owners) or owners[0]==owners[1]:
+            continue
+        outburst_owner, = owners[1]
+        if not compatible(roles[outburst_owner],outburst['subject'].casefold()):
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,recall.start(),last['end']):
+            for fragment,group in zip(fragments[1:],owners,strict=True):
+                owner, = group
+                yield fragment,owner,None,proof
 
 
 def reciprocal_address_replies(text, quotes, locations, reports, roles, block_order, offsets):

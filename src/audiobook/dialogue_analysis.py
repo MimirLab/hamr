@@ -2353,7 +2353,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for _,text,context,locations in scenes:
             for fragment,owner,report,proof in answers_with_witnesses(
                     text,context,locations,reports,roles,block_order,repeated_questions=identity_revision>=118,
-                    reported_reactions=identity_revision>=119,reciprocal_addresses=identity_revision>=121):
+                    reported_reactions=identity_revision>=119,reciprocal_addresses=identity_revision>=121,
+                    reported_exchanges=identity_revision>=122):
                 attribute(fragment,owner,'verified_cast_report',report)
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
