@@ -22,15 +22,42 @@ VOICE = r'(?P<verb>said|asked|replied|answered|added|mumbled|murmured|whispered|
 DISTINCT = rf'(?P<actor>(?:another|a different)[ \t]+(?P<group>{GROUP}))'
 OTHER_REPORTS = tuple(re.compile(rf'[ \t]+{clause}[ \t]*\.')
                       for clause in (rf'{VOICE}[ \t]+{DISTINCT}',rf'{DISTINCT}[ \t]+{VOICE}'))
+ANONYMOUS_REPLY = re.compile(rf'[ \t]+{VOICE}[ \t]+(?P<actor>another)\.[ \t]*(?=\n\n|\Z)')
+ONE_REPORT = re.compile(r'[ \t]+(?:said|asked|answered|cried|choked|murmured|whispered) one\.[ \t]*')
 
 
-def observations(text, quotes, direct, witness):
+def earlier_anonymous_turn(text, outer, index, reports):
+    if not index:
+        return None
+    previous,reply = outer[index-1:index+1]
+    if previous in reports:
+        return None
+    if ((tag:=ONE_REPORT.match(text,previous.end,reply.start))
+            and NEXT_PARAGRAPH.fullmatch(text,tag.end(),reply.start)):
+        return (previous,)
+    if index>=2 and NEXT_PARAGRAPH.fullmatch(text,previous.end,reply.start):
+        first = outer[index-2]
+        if first not in reports and ONE_REPORT.fullmatch(text,first.end,previous.start):
+            return first,previous
+    return None
+
+
+def observations(text, quotes, direct, witness, *, anonymous_replies=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
     introduced = {}
     for index,quote in enumerate(outer):
-        if quote in reports or not plain_quote(quote) or text[quote.end-2] not in ',?!…':
+        if quote in reports or text[quote.end-2] not in ',?!…':
+            continue
+        if (anonymous_replies and not quote.continued_at
+                and (match:=ANONYMOUS_REPLY.match(text,quote.end))
+                and (earlier:=earlier_anonymous_turn(text,outer,index,reports))
+                and (proof:=witness(earlier[0].start,match.end()))):
+            reports[quote] = {**report_from_match(quote,match),'source_scoped_role':True,
+                              'introduction_witness':proof,'distinct_from':earlier}
+            continue
+        if not plain_quote(quote):
             continue
         following = outer[index+1] if index+1<len(outer) else None
         limit = following.start if following else len(text)

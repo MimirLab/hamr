@@ -170,6 +170,7 @@ def targets(analysis):
                         if analysis.discovery['identity_revision']>=29 else None)
             roles = [role_id for role_id,role in analysis.roles.items() if role_id!=NARRATOR
                      and in_scene(scene_scope(role),fragment['scene'])
+                     and role_id not in fragment.get('excluded_speakers',())
                      and not (contrast and role_id==contrast['speaker'])]
             if roles:
                 yield {**fragment,'roles':sorted(roles),**({'viewpoint_contrast':contrast} if contrast else {}),'proof':[

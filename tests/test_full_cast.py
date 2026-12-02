@@ -5934,6 +5934,35 @@ def test_the_reported_speaker_can_resume_after_interpreting_the_listeners_reacti
             assert roles[resumed['speaker']]=='Mira'
 
 
+@pytest.mark.parametrize('tag',['choked one.','the door opened.'])
+def test_another_is_excluded_from_the_preceding_unnamed_turn(tag):
+    from audiobook import cast_analysis
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    doc = Document('The hall','text','anonymous-reply',[
+        Block('first',f'"I yield," {tag} "Please, let me go!”',{}),
+        Block('reply','"It was her idea!” cried another.',{}),
+        Block('action','The guards stood still.',{}),
+    ])
+    config = {'roles':{'guard':{'label':'Nadia'}}}
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    plea,resumed,reply = analysis.discovery['quotation_fragments']
+    assert plea['speaker'] is None and resumed['speaker'] is None
+    assert reply['parts']==[{'block':'reply','start':0,'end':18}]
+    if tag=='choked one.':
+        role = reply['speaker']
+        assert analysis.roles[role]['label']=='another'
+        assert all(q['excluded_speakers']==[role] for q in (plea,resumed))
+        targets = {q['id']:q['roles'] for q in cast_analysis.targets(analysis)}
+        assert all(targets[q['id']]==['guard'] for q in (plea,resumed))
+        reading = plan(doc,{'full_cast':True})
+        assert [u['cast']['speaker'] for u in reading['utterances'] if 'cried another.' in u['text']]==['narrator']
+    else:
+        assert reply['speaker'] is None and 'excluded_speakers' not in plea
+
+
 def test_recovered_mixed_quote_distinguishes_an_unnamed_group_member_from_its_owner():
     sources = {
         'earlier':'"Please stay," said Maya.',
