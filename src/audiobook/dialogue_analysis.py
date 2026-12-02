@@ -209,7 +209,7 @@ CUTOFF_ACTION = (r'[A-Z][\w’-]*[ \t]+(?:[a-z]+ly[ \t]+)?'
 PARAGRAPH_CUTOFF_ACTION = re.compile(r'[ \t]*\n\n[ \t]*'+CUTOFF_ACTION+r'[ \t]*\n\n[ \t]*["“][—–]')
 INLINE_CUTOFF_ACTION = re.compile(r'[ \t]+'+CUTOFF_ACTION+r'[ \t]+["“]')
 INLINE_CUTOFF_REACTION = re.compile(
-    r'[ \t]+(?:He|She|They) (?:had )?got (?:too )?carried away'
+    r'[ \t]+(?P<subject>He|She|They) (?:had )?got (?:too )?carried away'
     r'(?:;[^"“”\n]{1,240})?\.[ \t]+“')
 
 
@@ -2345,7 +2345,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         for _,text,context,locations in scenes:
             for fragment,owner,report,proof in answers_with_witnesses(
-                    text,context,locations,reports,roles,block_order,repeated_questions=identity_revision>=118):
+                    text,context,locations,reports,roles,block_order,repeated_questions=identity_revision>=118,
+                    reported_reactions=identity_revision>=119):
                 attribute(fragment,owner,'verified_cast_report',report)
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
