@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observatio
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v80'
+POLICY='bounded-english-composed-scale-typed-v81'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -112,6 +112,9 @@ YEAR_TEXT=re.compile(r'(?<!\w)(?:1[1-9]|20)\d{2}s?(?!\w)',re.I)
 YEAR_PREFIX='|'.join(SMALL[11:20]+['twenty'])
 YEAR_TENS=('twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety')
 YEAR_DECADES=('twenties','thirties','forties','fifties','sixties','seventies','eighties','nineties')
+LEVEL_DECADES={word:10*index for index,word in enumerate(YEAR_DECADES,2)}
+SPOKEN_LEVEL_DECADE=re.compile(
+    rf"(?P<prefix>\blevels?[ \t]+)(?P<decade>{'|'.join(LEVEL_DECADES)})(?![\w'’\-])",re.I)
 YEAR_ONES='|'.join(SMALL[1:10])
 YEAR_TAIL='|'.join(SMALL[10:20])+r'|(?:'+ '|'.join(YEAR_TENS)+r')(?:[ -]+(?:'+YEAR_ONES+r'))?|oh[ -]+(?:'+YEAR_ONES+r')'
 SPOKEN_YEAR=re.compile(r'\b('+YEAR_PREFIX+r')[ -]+('+ '|'.join(YEAR_DECADES)+r'|'+YEAR_TAIL+r')\b',re.I)
@@ -782,6 +785,7 @@ def comparison_tokens(text):
         return match[1]+str(value) if value is not None else match[0]
 
     text=LEGACY_POSSESSIVE.sub("'",text)
+    text=SPOKEN_LEVEL_DECADE.sub(lambda match:f"{match['prefix']}{LEVEL_DECADES[match['decade'].casefold()]}s",text)
     text=AMENDMENT_LABEL.sub(amendment,text)
     text=EBOOK.sub('ebook',text)
     text=comparison_text(LITERAL_DIGIT_RUN.sub(literal_digit_run,isbn_notation(text)))

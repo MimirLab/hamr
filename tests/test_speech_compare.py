@@ -26,6 +26,15 @@ def test_observed_year_pairs_need_the_same_value_and_surrounding_words():
     assert notation_observation('in 1957 the total fell','she called nineteen fifty seven then')=='she called nineteen fifty seven then'
 
 
+def test_rank_decades_retain_their_number_and_plural_scope():
+    expected = 'A few level 30’s and a level 50 entered the hall.'
+    assert c(expected) == c('A few level thirties and a level fifty entered the hall.')
+    assert quantities(c(expected)) == ['30','50']
+    assert c(expected) != c('A few level forties and a level fifty entered the hall.')
+    assert c('They used levels 20s and level 90s.') == c('They used levels twenties and level nineties.')
+    assert c('It took 30s to descend one level.') != c('It took thirties to descend one level.')
+
+
 def test_book_identifier_formatting_preserves_each_digit_and_distinct_counts():
     assert c('ISBN: 9781122334455')==c('ISBN 978-1122-334455')
     assert quantities(c('ISBN: 9781122334455'))!=quantities(c('ISBN 978-1122-3344550'))
