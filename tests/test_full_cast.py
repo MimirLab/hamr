@@ -4977,3 +4977,80 @@ def test_named_reaction_can_own_an_answer_to_the_immediately_preceding_question(
     assert names.get(answer['speaker'])==expected
     if expected:
         assert answer['basis']=='verified_cast_report'
+
+
+def test_reversed_cutoff_before_narrated_restart_preserves_later_ownership():
+    paragraphs = (
+        '"I was going to say—“',
+        'Elsa leaned against the window. "Ow—"',
+        '"Take your time," said Marco.',
+        'He sighed.',
+        '"I am fine," said Elsa.',
+    )
+    document = Document('Restart', 'epub', 'a'*64, [
+        Block(str(i), text, {'format':'epub', 'occurrence':1}) for i, text in enumerate(paragraphs)
+    ])
+    result = plan(document, {'full_cast':{}})
+    quotes = result['full_cast']['quotation_fragments']
+    assert [[part['block'] for part in row['parts']] for row in quotes] == [['0'],['1'],['2'],['4']]
+    assert quotes[0]['mixed_delimiters']
+    owners = {
+        (part['block'], u['cast']['label'])
+        for u in result['utterances'] for part in u['cast'].get('reading_parts', ())
+    }
+    assert ('2', 'Marco') in owners
+    assert ('4', 'Elsa') in owners
+    assert {owner for block,owner in owners if block=='3'} == {'Narrator'}
+
+
+@pytest.mark.parametrize(('source','expected'), [
+    ('Mina piped up. "I saw the lantern.”', 'Mina'),
+    ('After Mina piped up, “The Lantern” remained the title of the story.', None),
+])
+def test_named_interjection_owns_only_the_attached_speech(source, expected):
+    document = Document('Lantern', 'text', 'lantern', [Block('body', source, {})])
+    before = plan(document, {'full_cast':{}}, rule_revision='faithful-210')
+    result = plan(document, {'full_cast':{}})
+    previous, = before['full_cast']['quotation_fragments']
+    quote, = result['full_cast']['quotation_fragments']
+    assert previous['speaker'] is None
+    names = {role['id']:role['label'] for role in result['full_cast']['roles']}
+    assert names.get(quote['speaker']) == expected
+    assert [u['cast']['label'] for u in result['utterances']] == (
+        ['Narrator', expected] if expected else ['Narrator'])
+
+
+def test_narrated_reaction_after_cutoff_keeps_later_reporting_tags_local():
+    paragraphs = (
+        '“It was a joke,” laughed Bram. “We were just—" He got too carried away; he saw her face. “I’m sorry.”',
+        'Ada shook her head.',
+        '"Do you mean it?" said Ada.',
+        '"I do," said Bram.',
+    )
+    document = Document('Apology','text','apology',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)
+    ])
+    result = plan(document, {'full_cast':{}})
+    quotes = result['full_cast']['quotation_fragments']
+    assert [[p['block'] for p in q['parts']] for q in quotes] == [['0'],['0'],['0'],['2'],['3']]
+    assert quotes[1]['mixed_delimiters']
+    assert 'carried away' not in paragraphs[0][quotes[1]['parts'][0]['start']:quotes[1]['parts'][0]['end']]
+    assert any(u['cast']['label']=='Bram' and 'It was a joke' in u['text'] for u in result['utterances'])
+    assert any(u['cast']['label']=='Narrator' and 'carried away' in u['text'] for u in result['utterances'])
+    assert any(u['cast']['label']=='Ada' and 'Do you mean it?' in u['text'] for u in result['utterances'])
+
+
+def test_reversed_cutoff_does_not_swallow_the_next_explicit_speaker():
+    paragraphs = (
+        '"How lucky you came,” gushed Ada. "We could use your help. I—“',
+        '"Hold on," said Bram. He waited. "We can do this ourselves."',
+    )
+    document = Document('Help','text','help',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)
+    ])
+    result = plan(document, {'full_cast':{}})
+    quotes = result['full_cast']['quotation_fragments']
+    assert [[p['block'] for p in q['parts']] for q in quotes] == [['0'],['0'],['1'],['1']]
+    assert [q['mixed_delimiters'] for q in quotes] == [True, True, False, False]
+    assert any(u['cast']['label']=='Ada' and 'How lucky' in u['text'] for u in result['utterances'])
+    assert any(u['cast']['label']=='Bram' and 'Hold on' in u['text'] for u in result['utterances'])
