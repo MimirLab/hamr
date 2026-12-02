@@ -71,6 +71,21 @@ def quote_variant(job,unit):
     return None
 
 
+def short_opening_variant(job, unit, observed):
+    """Match a missing first word in an otherwise exact, short actor quote."""
+    from .speech_compare import comparison_tokens
+
+    if not unit.get('cast',{}).get('speaker','').startswith('character:') or unit.get('performance'):
+        return None
+    if not (variant:=quote_variant(job,unit)) or variant[0]!=QUOTE_RETAKE_FIELDS[0]:
+        return None
+    planned = comparison_tokens(unit['text'])
+    if (2<=len(planned)<=6 and planned[0]!=planned[1] and planned[0].isalpha()
+            and comparison_tokens(variant[1])==planned and comparison_tokens(observed)==planned[1:]):
+        return variant
+    return None
+
+
 def request(job, text, options):
     cleaned = clean(job, text)
     scopes = options.get('quote_guidance')

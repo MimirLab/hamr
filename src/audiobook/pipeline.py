@@ -4,7 +4,7 @@ from contextlib import contextmanager,ExitStack
 from difflib import SequenceMatcher
 import math,time
 from .core import Error,key,writejson,loadjson,filehash,fault
-from . import jobs,performance,qa,qa_cache
+from . import jobs,performance,qa,qa_cache,speech_text
 from .asr_fluid import BOOK_RAM_HEADROOM, Recipe, memory_available
 from .speech_compare import (aligned_substitutions, comparison_tokens, extra_final_words, isolated_substitutions,
                              mathematical_markers, negations, notation_observation, quantities,
@@ -14,7 +14,7 @@ from .speech_compare import (aligned_substitutions, comparison_tokens, extra_fin
 from .full_cast import effective_voice
 
 
-SOURCE_LOSSES = {'tail','internal_gap','measurement_instruction','opening_loss'}
+SOURCE_LOSSES = {'tail','internal_gap','measurement_instruction','opening_loss','short_opening_loss'}
 EARLY_RETAKES = SOURCE_LOSSES | {'negation','negation_scope','reference_leakage'}
 
 
@@ -216,6 +216,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
 
             nonlocal confirming_observer
             byid={u['id']:u for u in j['plan']['utterances']};candidates=[]
+            priority = set()
             source=j['document']['source_sha256']
             open_findings=[r for r in j.get('listening_findings',[]) if r['status']=='open']
             listening={r['clip_key'] for r in open_findings}
@@ -236,7 +237,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     # Check optional sounds after complete speech QA so they
                     # never take retake budget from source-word faults.
                     if final and comparison_tokens(first):
-                        candidates.append((row,None,False,()))
+                        candidates.append((row,None,False,(),False))
+                        priority.add(u['id'])
                     continue
                 if len(state['retakes'])>=max_retakes or sum(t['identity']==identity for t in state['retakes'])>=2:
                     continue
@@ -245,6 +247,12 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     mismatch.discard('opening_loss')
                 if directed:
                     mismatch &= SOURCE_LOSSES
+                # The tested recovery pairs Fluid with a different model.
+                # Two Whisper checkpoints agreed on a muted short opening.
+                short_opening = (final and isinstance(model,Recipe) and not row.get('observation_warnings')
+                                 and speech_text.short_opening_variant(j,u,first)
+                                 and not any(t['identity']==identity and 'short_opening_loss' in t.get('reasons',())
+                                             for t in state['retakes']))
                 if incomplete and mismatch.isdisjoint(EARLY_RETAKES):
                     continue
                 alignment = None
@@ -261,8 +269,10 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             alignment = aligned_substitutions(u['text'],first)
                         if final and not row.get('observation_warnings') and not u.get('fragment_echo'):
                             extra_ending = extra_final_words(comparison_tokens(u['text']),comparison_tokens(first))
-                if mismatch or alignment or residual or extra_ending:
-                    candidates.append((row,alignment,residual,extra_ending))
+                if mismatch or alignment or residual or extra_ending or short_opening:
+                    candidates.append((row,alignment,residual,extra_ending,short_opening))
+                    if not mismatch.isdisjoint(SOURCE_LOSSES) or short_opening:
+                        priority.add(u['id'])
             confirmed=[]
             endings=[]
             if second_model and candidates:
@@ -279,19 +289,38 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         confirming_observer=False
                         state['second_observer_status']='unavailable'
                 if not confirming_observer:return confirmed
-                progress('second_observer',candidates=len(candidates))
-                try:
-                    others,observed_identity=observe([byid[row['utterance']] for row,_,_,_ in candidates],second_model)
-                except (FileNotFoundError,Error) as exc:
-                    if isinstance(exc,Error) and exc.code not in ('asr_environment','asr_failed','asr_contract'):raise
-                    confirming_observer=False
-                    state['second_observer_status']='unavailable'
-                    return confirmed
-                if observed_identity!=confirming_observer:
-                    confirming_observer=False
-                    state['second_observer_status']='changed_model'
-                    return confirmed
-                for (row,alignment,residual,extra_ending),other in zip(candidates,others):
+                available = max_retakes - len(state['retakes'])
+                bounded = final and available > 0 and len(candidates) > qa_cache.BATCH_SIZE
+                eligible = set()
+
+                def observation_pairs():
+                    nonlocal confirming_observer
+                    batches = [candidates]
+                    if bounded:
+                        first = [item for item in candidates if item[0]['utterance'] in priority]
+                        ordinary = [item for item in candidates if item[0]['utterance'] not in priority]
+                        size = qa_cache.BATCH_SIZE
+                        batches = ([first] if first else []) + [ordinary[i:i+size] for i in range(0,len(ordinary),size)]
+                    checked = 0
+                    for batch in batches:
+                        if bounded and len(eligible) >= available:
+                            return
+                        progress('second_observer',candidates=len(candidates),candidates_checked=checked)
+                        try:
+                            others,observed_identity=observe([byid[row['utterance']] for row,*_ in batch],second_model)
+                        except (FileNotFoundError,Error) as exc:
+                            if isinstance(exc,Error) and exc.code not in ('asr_environment','asr_failed','asr_contract'):raise
+                            confirming_observer=False
+                            state['second_observer_status']='unavailable'
+                            return
+                        if observed_identity!=confirming_observer:
+                            confirming_observer=False
+                            state['second_observer_status']='changed_model'
+                            return
+                        yield from zip(batch,others,strict=True)
+                        checked += len(batch)
+
+                for (row,alignment,residual,extra_ending,short_opening),other in observation_pairs():
                     u=byid[row['utterance']]
                     if other['utterance']!=row['utterance'] or other['pcm_sha256']!=row['pcm_sha256']:
                         raise Error('qa_clip_changed','Speech changed between independent observations.',
@@ -323,6 +352,10 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             ref = comparison_tokens(u['text'])
                             heard = comparison_tokens(notation_observation(u['text'],first))
                             sites.add((0,len(ref)-len(heard),()))
+                    if (short_opening and speech_text.short_opening_variant(j,u,second)
+                            and qa_cache.reading(u,row,other,{},confirming_observer)['timing_valid']):
+                        shared.add('short_opening_loss')
+                        sites.add((0,1,()))
                     if alignment and not sites and (confirmation:=aligned_substitutions(u['text'],second)):
                         if not residual and isolated_substitutions(alignment) & isolated_substitutions(confirmation):
                             shared.add('word_substitution')
@@ -359,7 +392,18 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             witness['sites']=[[start,end,list(words)] for start,end,words in sorted(sites)]
                         if terminal_endings:
                             witness['terminal_endings']=terminal_endings
-                    if shared:confirmed.append((u,shared,witness))
+                    if shared:
+                        confirmed.append((u,shared,witness))
+                        # A primary source-loss lead can corroborate only an ordinary word error.
+                        # That lead may not outrank an earlier ordinary candidate.
+                        if bounded and (u['id'] not in priority or not shared.isdisjoint(SOURCE_LOSSES)):
+                            eligible.add(jobs.take_selection(u))
+                if not confirming_observer:
+                    return []
+                if bounded:
+                    order = {row['utterance']:index for index,(row,*_) in enumerate(candidates)}
+                    confirmed.sort(key=lambda item:order[item[0]['id']])
+                    endings.sort(key=lambda item:order[item[0]['id']])
             if endings and len(confirmed)+len(state['retakes'])<max_retakes:
                 progress('checking_disputed_endings',candidates=len(endings))
                 try:

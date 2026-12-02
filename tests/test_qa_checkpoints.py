@@ -283,6 +283,42 @@ def test_repeat_qa_reuses_only_raw_observations_and_rescores(case):
     assert set(loadjson(stored)['observation'])=={'text','segments','seconds'}
     cleanup(s,apply=True);assert stored.exists()
 
+
+def test_review_prioritizes_an_exact_missing_opening_without_accepting_saved_audio(case, capsys):
+    from audiobook.cli import main
+    from audiobook.core import filehash
+
+    store, jid, observer, calls, _, add_clips = case
+    job = store.get(jid)
+    readings = (
+        ('“All right,”', 'Right.'),
+        ('The last boat turned for home.', 'Last boat turned for home.'),
+        ('She took one long breath.', 'She took one breath.'),
+        ('There were two choices.', 'Were two choices.'),
+    )
+    template = job['plan']['utterances'][0]
+    units = [{**template, 'id':f'u{i:05d}', 'text':written} for i,(written,_) in enumerate(readings,1)]
+    job['plan']['utterances'] = units
+    job['plan']['plan_sha256'] = key(job['plan'])
+    store.save(job)
+    add_clips()
+    for unit, (_, heard) in zip(units,readings,strict=True):
+        clip = clip_key(unit,job)
+        cache.write_observation(store,clip,valid_clip(store,clip),observer,
+                                {'text':heard,'segments':[],'seconds':0.1,'timing_kind':'unavailable'})
+    assert qa(case,require_review=True)['flagged_passages'] == len(readings)
+    saved = store.get(jid)
+    report = store.path(saved)/'qa-r1.json'
+    before = filehash(report)
+    assert main(['--home',str(store.root),'review',jid,'--json']) == 0
+    data = json.loads(capsys.readouterr().out)
+    omission, other = data['groups']
+    assert omission['reason']=='omission' and other['reason']=='words'
+    assert [row['listen_for'] for row in omission['passages']]==[['all'],['the'],['there']]
+    assert other['passages'][0]['listen_for']==['long']
+    assert data['status']=='needs_review' and data['count']==4
+    assert store.get(jid)==saved and filehash(report)==before and not calls
+
 def test_interrupted_batch_resumes_completed_observations(case,monkeypatch):
     s,jid,profile,calls,run,_=case;monkeypatch.setattr(cache,'BATCH_SIZE',1)
     count=0

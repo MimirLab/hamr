@@ -27,6 +27,99 @@ def test_opening_loss_requires_two_matching_observations_of_the_complete_remaini
     assert 'opening_loss' not in pipeline.critical('The sky is clear. The ship is home.', 'The ship is home.')
 
 
+def test_short_opening_variant_keeps_speaker_source_and_delivery_constraints():
+    from audiobook import speech_text
+
+    job = {'speech_text_revision':speech_text.REVISION}
+    part = {'block':'dialogue','start':0,'end':12}
+    cast = {'speaker':'character:reader','kind':'dialogue','reading_parts':[part],
+            'evidence':[{**part,'turn':'quoted-turn'}]}
+    unit = {'text':'“All right,”','cast':cast}
+    assert speech_text.short_opening_variant(job,unit,'Right.') == (
+        'unwrapped_quote_voice_sha256','All right,')
+    for heard in ('All right.', 'Wrong.', 'I am right.'):
+        assert speech_text.short_opening_variant(job,unit,heard) is None
+    assert speech_text.short_opening_variant(job,{**unit,'cast':{**cast,'speaker':'narrator'}},'Right.') is None
+    assert speech_text.short_opening_variant(job,{**unit,'performance':{'style':'whisper'}},'Right.') is None
+    assert speech_text.short_opening_variant(job,{**unit,'text':'“Me—me!”'},'Me.') is None
+
+
+@pytest.mark.parametrize('corroborates',[False,True])
+def test_short_actor_opening_runs_through_retake_and_required_publication_checks(tmp_path,monkeypatch,corroborates):
+    from audiobook import qa_cache
+    from audiobook.asr_fluid import Recipe
+    from audiobook.cast_name_qa import name_roles
+    from audiobook.core import Store, loadjson
+    from audiobook.intake import inspect_source
+    from audiobook.planner import plan
+
+    source = tmp_path/'scene.txt'
+    source.write_text('“Hold fast,” said Mira.',encoding='utf-8')
+    draft = plan(inspect_source(source),{'full_cast':{}})
+    role = next(row['id'] for row in draft['full_cast']['roles'] if row['id']!='narrator')
+    store = Store(tmp_path/'state')
+    output = tmp_path/'books'
+    output.mkdir()
+    jid = jobs.create(store,source,voice='cast:james-burke',output=output,
+                      policy={'full_cast':{'roles':{role:'cast:cave-johnson'}}})['job']
+    job = store.get(jid)
+    assert name_roles(job)['mira']=={role}
+    job['backend'] = {'fixture':'transport-only control'}
+    store.save(job)
+    before = {unit['id']:unit['text'] for unit in job['plan']['utterances']}
+    reply = next(unit['id'] for unit in job['plan']['utterances'] if unit['cast']['speaker']==role)
+    primary = Recipe('/unused','/fixture-model')
+    secondary = Path('/fixture-secondary')
+    requests = []
+
+    def identity(_python,model,_worker):
+        return ({'profile':'fluid-int8','model_files':{'model.bin':'primary'}} if model==primary
+                else {'model_files':{'model.bin':'secondary'}})
+
+    def observe(store,current,units,python,model):
+        rows = []
+        for unit in units:
+            receipt = jobs.valid_take(store,current,unit,jobs.clip_key(unit,current))
+            omitted = (unit['id']==reply and unit.get('seed',42)==42 and (model==primary or corroborates))
+            heard = 'Fast.' if omitted else unit['text']
+            rows.append({'utterance':unit['id'],'text':heard,'pcm_sha256':receipt['sha256'],
+                         'audio_seconds':receipt['seconds'],'audio_samples':receipt['samples'],
+                         'segments':[{'start':0,'end':receipt['seconds'],'text':heard}]})
+        return rows,identity(python,model,None),{}
+
+    def verify_subset(store,current,targets,python,model,_excluded,**options):
+        rows,checker,_ = observe(store,current,[unit for unit,_ in targets],python,model)
+        return checker,{row['utterance']:row for row in rows}
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,text,voice,seed=42):
+            requests.append((text,seed))
+            pcm = (10000*np.sin(np.arange(RATE)*2*np.pi*(220+seed)/RATE)).astype('<i2').tobytes()
+            return validate_pcm(pcm)
+
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    monkeypatch.setattr(qa_cache,'observer_identity',identity)
+    monkeypatch.setattr(qa_cache,'observe',observe)
+    monkeypatch.setattr(qa_cache,'observe_subset',verify_subset)
+    result = pipeline.run(store,jid,Path('/unused'),primary,secondary,max_retakes=1)
+    saved = store.get(jid)
+    assert {unit['id']:unit['text'] for unit in saved['plan']['utterances']}==before
+    assert not saved.get('audio_acceptances')
+    if corroborates:
+        assert result['status']=='ready' and jobs.verify_publication(jobs.final_path(saved),saved)
+        assert [request for request in requests if request[1]!=42]==[('Hold fast,',43)]
+        [retake] = saved['automatic_retakes']
+        assert retake['reasons']==['short_opening_loss']
+        report = loadjson(store.path(saved)/f'qa-r{saved["revision"]}.json')
+        row = next(row for row in report['rows'] if row['utterance']==reply)
+        assert row['replacement_opening_confirmation']['matches_reading']
+    else:
+        assert result['status']=='needs_review' and not saved['automatic_retakes']
+
+
 def test_cached_pipeline_runs_required_qa_before_real_ffmpeg_publication(tmp_path,monkeypatch):
     source=tmp_path/'book.md';source.write_text('First complete source sentence.\n\nLast complete source sentence.')
     s,j=prepared(tmp_path,source);observer(monkeypatch)
@@ -177,6 +270,81 @@ def test_bounded_pipeline_resumes_cached_work_and_observations_without_resetting
     assert all(jobs.valid_clip(s,k)['sha256']==sha for k,sha in first_pcm.items())
     state=json.loads((s.path(j)/'pipeline.json').read_text())
     assert len(state['runs'])==2 and state['remaining_unique_takes']==0
+
+
+@pytest.mark.parametrize('case',['first batch','second batch','later source loss','unconfirmed priority'])
+def test_final_secondary_observations_stop_after_filling_the_retake_budget(tmp_path,monkeypatch,case):
+    from audiobook import qa_cache
+
+    passages = [f'The {color} flag remained clear in the daylight.' for color in
+                ('red','pink','white','green','blue')]
+    if case in ('later source loss','unconfirmed priority'):
+        passages[-1] = 'At sunrise Nora drew a line in the ledger.'
+    source = tmp_path/'book.md'
+    source.write_text('\n\n'.join(passages))
+    store,job = prepared(tmp_path,source)
+    primary, secondary = Path('/primary'), Path('/secondary')
+    calls = []
+    generated = []
+    earlier = {unit['id'] for unit in job['plan']['utterances'][:2]}
+    last = job['plan']['utterances'][-1]['id']
+
+    def identity(python,model,worker):
+        return {'model_files':{'model.bin':model.name}}
+
+    def observe(store,job,units,python,model):
+        if model == secondary:
+            calls.append([unit['id'] for unit in units])
+        rows = []
+        for unit in units:
+            receipt = jobs.valid_take(store,job,unit,jobs.clip_key(unit,job))
+            heard = unit['text']
+            agrees_with_source = model == secondary and (
+                (case=='second batch' and unit['id'] in earlier) or (case=='unconfirmed priority' and unit['id']==last))
+            if unit.get('seed',42) == 42 and not agrees_with_source:
+                heard = heard.removeprefix('At sunrise ').replace('remained','looked')
+            rows.append({'utterance':unit['id'],'text':heard,'pcm_sha256':receipt['sha256'],
+                         'audio_seconds':receipt['seconds'],'audio_samples':receipt['samples'],
+                         'segments':[{'start':0,'end':receipt['seconds'],'text':heard}]})
+        return rows,identity(python,model,None),{}
+
+    def confirm_replacements(store,job,targets,python,model,excluded,**options):
+        return identity(python,model,None),{unit['id']:row for unit,row in targets}
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,text,voice,seed=42):
+            generated.append(text)
+            pcm = (np.sin(np.arange(RATE)*2*np.pi*330/RATE)*10000).astype('<i2').tobytes()
+            return validate_pcm(pcm)
+
+    monkeypatch.setattr(qa_cache,'BATCH_SIZE',2)
+    monkeypatch.setattr(qa_cache,'observer_identity',identity)
+    monkeypatch.setattr(qa_cache,'observe',observe)
+    monkeypatch.setattr(qa_cache,'observe_subset',confirm_replacements)
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    result = pipeline.run(store,job['id'],Path('/unused'),primary,secondary,max_retakes=1)
+    units = job['plan']['utterances']
+    if case == 'later source loss':
+        selected = units[-1]
+        expected_calls = [[selected['id']]]
+    else:
+        selected = units[2] if case == 'second batch' else units[0]
+        expected_calls = [[unit['id'] for unit in units[:2]]]
+        if case == 'second batch':
+            expected_calls.append([unit['id'] for unit in units[2:4]])
+        if case == 'unconfirmed priority':
+            # The loss-only scan is followed by the full candidate scan. The
+            # real observer reuses the exact saved observation on the second call.
+            expected_calls[:0] = [[last], [last]]
+    assert generated == [selected['text']]
+    assert calls == expected_calls
+    assert result['status']=='needs_review'
+    saved = store.get(job['id'])
+    assert len(saved['audio_review'])==len(units)-1 and not saved.get('audio_acceptances')
+    assert saved['automatic_retakes'][0]['identity']==jobs.take_selection(selected)
 
 
 @pytest.mark.parametrize('prepare_clear',[False,True])
