@@ -12,8 +12,9 @@ from .dialogue_identity import PERSON_TOKEN, TITLES, person_name
 
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
 SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
-LEADING_CONTRACTION = re.compile(
-    r"'(?:t(?:is|was|were|will|would|had)(?:n['’]t)?\b|em\b|change\b|at-a-boy\b|a(?=\s+(?:course|did)\b))",re.I)
+LEADING_ELISION = r"(?:t(?:is|was|were|will|would|had)(?:n['’]t)?\b|em\b|change\b|at-a-boy\b|a(?=\s+(?:course|did)\b))"
+LEADING_CONTRACTION = re.compile("'"+LEADING_ELISION,re.I)
+CURLY_CONTRACTION = re.compile("‘"+LEADING_ELISION,re.I)
 RECIPIENT_PREFIX = re.compile(r'\bto[ \t]+$',re.I)
 ELIDED_RECIPIENT = re.compile(r"[A-Z][^\W\d_]*(?:-[A-Z][^\W\d_]*)*(?=[.!?]+(?![.!?'’]))")
 CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
@@ -235,7 +236,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
                narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
                gesture_report=None, named_cutoff_beats=False, supplemental_mixed_reports=False,
-               vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False):
+               vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False,
+               mixed_elision_closers=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -248,7 +250,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            gesture_report=gesture_report,named_cutoff_beats=named_cutoff_beats,
                            supplemental_mixed_reports=supplemental_mixed_reports,
                            vocal_effort_reports=vocal_effort_reports,sibling_report=sibling_report,
-                           paragraph_cutoff_restarts=paragraph_cutoff_restarts)
+                           paragraph_cutoff_restarts=paragraph_cutoff_restarts,
+                           mixed_elision_closers=mixed_elision_closers)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -263,7 +266,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 gesture_report=gesture_report,named_cutoff_beats=named_cutoff_beats,
                                 supplemental_mixed_reports=supplemental_mixed_reports,
                                 vocal_effort_reports=vocal_effort_reports,sibling_report=sibling_report,
-                                paragraph_cutoff_restarts=paragraph_cutoff_restarts)
+                                paragraph_cutoff_restarts=paragraph_cutoff_restarts,
+                                mixed_elision_closers=mixed_elision_closers)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -358,7 +362,8 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
                     narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
                     gesture_report=None,named_cutoff_beats=False,supplemental_mixed_reports=False,
-                    vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False):
+                    vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False,
+                    mixed_elision_closers=False):
     result = QuoteScan()
     stack = []
     sibling_ends = {}
@@ -390,6 +395,14 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
         # Close its enclosing double quotation at the real printed delimiter.
         if (len(stack) >= 2 and stack[-1]['opening'] in ("'", '‘') and not after.isalnum()
                 and character in ('"', '”') and character == stack[-2]['closing']):
+            stack.pop()
+        elif (mixed_elision_closers and len(stack)==2 and stack[-2]['opening']=='“'
+              and character=='"' and before in '.!?'
+              and CURLY_CONTRACTION.match(text,stack[-1]['start'])
+              and '\n' not in text[stack[-2]['start']:position]
+              and PARAGRAPH_TAIL.match(text,position+1)):
+            # The unpaired single mark starts a lexical elision. The complete
+            # sentence and paragraph edge corroborate the outer closing mark.
             stack.pop()
         if (stack and at_line_start and character == stack[-1]['opening']
                 and (character not in ('"', "'") or after and not after.isspace())):
@@ -1593,7 +1606,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           split_report=split_report,gesture_report=gesture_report,
                           named_cutoff_beats=identity_revision>=144,supplemental_mixed_reports=identity_revision>=145,
                           vocal_effort_reports=identity_revision>=146,sibling_report=sibling_report,
-                          paragraph_cutoff_restarts=identity_revision>=152)
+                          paragraph_cutoff_restarts=identity_revision>=152,
+                          mixed_elision_closers=identity_revision>=154)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines

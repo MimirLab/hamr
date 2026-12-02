@@ -211,6 +211,19 @@ def test_dialect_apostrophes_do_not_swallow_later_double_quotes():
     assert not quotations(source).unresolved
 
 
+def test_a_curly_elision_does_not_hide_a_mixed_paragraph_closer():
+    interrupted = '“Call ‘em back!"'
+    later = '“Wait,” Ada said.'
+    source = interrupted+'\n\nThe guard stayed still.\n\n'+later
+    options = {'mixed_elision_closers':True}
+    scan = quotations(source,**options)
+    assert not scan.unresolved
+    assert [(source[q.start:q.end],q.depth,q.mixed_delimiters) for q in scan.quotations]==[
+        (interrupted,0,True),('“Wait,”',0,False)]
+    for other in ('“The word was ‘em’, I believe!"', '“Call ‘Ada back!"', '“Call ‘em back"'):
+        assert quotations(other,**options)==quotations(other)
+
+
 def test_orphan_contraction_releases_later_dialogue_and_keeps_its_nested_quote():
     source = "'Tis you alone.\n\n"+'Ordinary prose without any opening marks.\n\n'*3000+(
         '“She said ‘wait,’ and I stayed,” Ada said.')
