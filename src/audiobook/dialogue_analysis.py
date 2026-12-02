@@ -2642,10 +2642,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     'start':part['start'],'end':part['end'],'speaker':'narrator','basis':'reporting_clause',
                     'reported_turns':[first['id']]})
     if identity_revision>=93:
-        from .dialogue_actions import continuations
+        from .dialogue_actions import continuations, reaction_continuations
 
-        for first,second,aside,proof in continuations(
-                scenes,reports,roles,block_order,parenthetical_notes=identity_revision>=108):
+        linked_asides = continuations(scenes,reports,roles,block_order,parenthetical_notes=identity_revision>=108)
+        if identity_revision>=153:
+            linked_asides = chain(linked_asides,reaction_continuations(scenes,reports,roles,block_order))
+        for first,second,aside,proof in linked_asides:
             if second['speaker'] is None:
                 attribute(second,first['speaker'],'verified_cast_report')
                 second.pop('candidates',None)

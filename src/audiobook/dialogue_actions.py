@@ -6,7 +6,7 @@ import re
 
 from .boundaries import sentence_spans
 from .dialogue_context import (HANDOFF, REPORTING_HANDOFF, addressed_owners, compatible,
-                               continues_native_paragraph, named_roles, protected_ownership)
+                               continues_native_paragraph, named_roles, protected_ownership, vocative)
 from .dialogue_identity import KINSHIP_HEADS, PERSON_TOKEN, TITLES, normalize_name, person_name
 from .pdf_layout import adjacent_native_lines
 
@@ -69,6 +69,14 @@ DURATION_PICKUP = re.compile(r'(?:for\s+)?(?:about\s+|nearly\s+|almost\s+)?'
 
 REPORT_TITLE = r'(?:[A-Z]\.|(?:'+'|'.join(sorted(title.capitalize() for title in TITLES))+r')\.?)\s+'
 REPORT_NAME = rf'(?:{REPORT_TITLE})?{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}}'
+INTERPRETING_REACTION = re.compile(
+    r"[ \t]*(?P<subject>He|She|They) (?:(?:must|might|may|could) have |had |apparently )?"
+    r"(?:taken|took|mistaken|mistook|interpreted|read|understood) "
+    rf"(?P<listener>{REPORT_NAME})['’]s "
+    r"(?:words|reply|answer|silence|tone|calmness|hesitation|remark|expression|reaction)"
+    r"(?:, (?:his|her|their) (?:[a-z-]+ ){0,2}[a-z-]+,)? (?:as|for) (?:[a-z-]+ ){0,5}[a-z-]+\.[ \t]+"
+    r"(?P<possessive>His|Her|Their) (?:smile|grin|smirk|expression|face|eyes) "
+    r"(?:grew|widened|brightened|darkened|softened|hardened|changed|faded)(?: [a-z-]+){0,4}\.[ \t]*")
 REPORT_WORD = r"[^\W\d_]+(?:[-'’][^\W\d_]+)*"
 REPORT_PHRASE = rf'(?:{REPORT_TITLE}{PERSON_TOKEN}|{REPORT_WORD}|\d+)'
 PAST_ACTION = r'(?:[a-z]{2,}ed|came|gave|got|had|held|let|put|rose|sat|shook|stood|took|went)'
@@ -285,6 +293,57 @@ def continuations(scenes, reports, roles, order, *, parenthetical_notes=False):
                 continue
             proof = source_parts(text,lines,(left['start'],right['end']))
             yield first,second,aside,proof
+
+
+def reaction_continuations(scenes, reports, roles, order):
+    """Follow a named turn through its reaction to the independently named listener."""
+    from .dialogue_callbacks import source_parts
+
+    for scene,text,quotes,locations in scenes:
+        positions = {block.id:(block,start,end) for block,start,end in locations}
+        names = None
+        for left,right,reply in zip(quotes,quotes[1:],quotes[2:]):
+            first,second,answer = (row['fragment'] for row in (left,right,reply))
+            report,answer_report = (reports.get(q['id']) for q in (first,answer))
+            speaker,listener = first['speaker'],answer['speaker']
+            if (speaker not in roles or listener not in roles or listener==speaker or not report or not answer_report
+                    or not first.get('mention')
+                    or any(q.get('basis')!='explicit_reporting_clause' for q in (first,answer))
+                    or second['speaker'] not in (None,speaker) or second['id'] in reports
+                    or any(len(q['parts'])!=1 or q['continued'] or q.get('narrative_use')
+                           or q.get('shared_dialogue') or q.get('ambiguous_name') or 'spoken_form' in q
+                           for q in (first,second,answer))
+                    or any(q.get('voice_source') or q.get('kinship_report') or not person_name(q['actor'])
+                           for q in (report,answer_report))):
+                continue
+            block,start,end = positions[first['parts'][0]['block']]
+            answer_block,answer_start,answer_end = positions[answer['parts'][0]['block']]
+            beat = report['reporting_end']
+            if (second['parts'][0]['block']!=block.id or order[answer_block.id]!=order[block.id]+1
+                    or not left['end']<=report['reporting_start']<beat<right['start']<right['end']<=end
+                    or not reply['end']<=answer_report['reporting_start']<answer_report['reporting_end']<=answer_end
+                    or text[beat-1]!='.' or text[right['end']:end].strip() or text[answer_start:reply['start']].strip()
+                    or text[left['start']] not in ('"', '“') or text[right['start']] not in ('"', '“')
+                    or text[right['end']-2] not in '.!?'
+                    or not (reaction:=INTERPRETING_REACTION.fullmatch(text,beat,right['start']))):
+                continue
+            pronoun = reaction['subject'].casefold()
+            if (reaction['possessive'].casefold()!={'he':'his','she':'her','they':'their'}[pronoun]
+                    or not compatible(roles[speaker],pronoun)
+                    or HANDOFF.search(reaction[0]) or REPORTING_HANDOFF.search(reaction[0])):
+                continue
+            if names is None:
+                names = named_roles(roles,first['scene'])
+            if (addressed_owners(reaction['listener'],names)!={listener}
+                    or vocative(text[right['start']+1:right['end']-1],names)==speaker):
+                continue
+            lines = ((block,start,end),(answer_block,answer_start,answer_end))
+            proof = source_parts(text,lines,(left['start'],right['end']),
+                                 (reply['start'],answer_report['reporting_end']))
+            blocks = {block.id:block,answer_block.id:answer_block}
+            if any(protected_ownership(blocks[part['block']],part) for part in proof):
+                continue
+            yield first,second,source_parts(text,lines,(beat,right['start'])),proof
 
 
 def interrupted_gesture(clause, reference, tail, followers, reports, text, names):

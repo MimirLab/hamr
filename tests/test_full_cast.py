@@ -5909,6 +5909,31 @@ def test_a_named_taunt_keeps_both_quotes_separate_from_the_reporting_clause():
     assert not any(role['label']=='Mira' for role in reading['full_cast']['roles'])
 
 
+@pytest.mark.parametrize('case',['matching_listener','other_listener','different_possessive','independent_report'])
+def test_the_reported_speaker_can_resume_after_interpreting_the_listeners_reaction(case):
+    possessive = 'His' if case=='different_possessive' else 'Her'
+    reply = 'Ivo' if case=='other_listener' else 'Mira'
+    text = ('“I’ll stay,” said Nora. She had interpreted Mira’s silence as assent. '
+            f'{possessive} face softened. "Perhaps we can settle this.”')
+    if case=='independent_report':
+        text = text.replace('this.”','this,” said Mira.')
+    doc = Document('The agreement','text','reaction-to-listener',[
+        Block('proposal',text,{}),Block('answer',f'“Perhaps,” said {reply}.',{}),
+    ])
+    reading = plan(doc,{'full_cast':True})
+    roles = {role['id']:role['label'] for role in reading['full_cast']['roles']}
+    first,resumed,answer = reading['full_cast']['quotation_fragments']
+    assert roles[first['speaker']]=='Nora' and roles[answer['speaker']]==reply
+    if case=='matching_listener':
+        assert roles[resumed['speaker']]=='Nora' and resumed['basis']=='verified_cast_report'
+        assert {part['block'] for part in resumed['attribution_witness']['parts']}=={'proposal','answer'}
+        assert [u['cast']['speaker'] for u in reading['utterances'] if 'face softened' in u['text']]==['narrator']
+    else:
+        assert 'attribution_witness' not in resumed
+        if case=='independent_report':
+            assert roles[resumed['speaker']]=='Mira'
+
+
 def test_recovered_mixed_quote_distinguishes_an_unnamed_group_member_from_its_owner():
     sources = {
         'earlier':'"Please stay," said Maya.',
