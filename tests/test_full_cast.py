@@ -4823,6 +4823,18 @@ def test_interrupted_turn_groups_quotes_without_stealing_the_reporting_words():
     assert ' '.join(u['text'] for u in result['utterances'])==source
 
 
+def test_glyph_mismatch_in_reported_multi_paragraph_speech_keeps_the_printed_speaker():
+    paragraphs = ['"Of course," said Mara, the tall witness. "The offer has conditions.',
+                  '"Here is the second part.”','The clerk wrote it down.']
+    doc = Document('The offer','text','edition',[Block(str(i),line,{}) for i,line in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    first, continued = result['full_cast']['quotation_fragments']
+    assert first['speaker'] == continued['speaker']
+    assert continued['continued'] and continued['basis']=='verified_cast_report'
+    assert any(u['cast']['label']=='Mara' and 'second part' in u['text'] for u in result['utterances'])
+    assert all(u['cast']['speaker']=='narrator' for u in result['utterances'] if 'clerk' in u['text'])
+
+
 def test_cli_exports_an_editable_cast_recipe_and_a_working_guarded_action(tmp_path,capsys):
     import shlex
     from audiobook.core import loadjson
