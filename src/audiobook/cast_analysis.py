@@ -48,6 +48,14 @@ FIRST_PERSON_REPLY = re.compile(r'[“"](?:I|we)\b',re.I)
 FIRST_PERSON_PLAN = re.compile(
     r"""[“"](?P<person>I|we)(?:['’](?:m|re|ll)|[ \t]+(?:am|are|will|shall|must|need to|have to))\b""",re.I)
 PLAN_GESTURE = re.compile(r'[ \t]*(?P<subject>he|she)[ \t]+(?:gestured|nodded|pointed|motioned)\.[ \t]*',re.I)
+FACIAL_REACTION = re.compile(
+    r'(?i:An? (?:flash|flicker|look|shadow|trace|expression|hint) of '
+    r'(?:disappointment|worry|fear|alarm|concern|surprise|confusion|doubt|hurt|sadness) '
+    r'(?:crossed|spread across|passed over|appeared on|came over) (?P<possessive>his|her|their) (?:face|features)\.)')
+CHECK_IN_QUESTION = re.compile(
+    r"(?:what (?:is|was) (?:it|wrong|the matter)|what['’]s (?:wrong|the matter)|"
+    r"is (?:anything|something) wrong|are you (?:okay|all right|alright))\?",re.I)
+DISMISSES_CONCERN = re.compile(r'nothing(?: at all)?,',re.I)
 
 PROGRESS_PHASES = {
     'source_retrieval': 'Finding character evidence',
@@ -501,6 +509,78 @@ def reported_pronoun(analysis, paragraph):
     return next(iter(pronouns)) if len(pronouns)==1 else None
 
 
+def reaction_question_witnesses(analysis, eligible, fragments, verified, unavailable):
+    """Return the question to the person addressing the character who reacts and answers."""
+    from .dialogue_context import named_roles, protected_ownership, vocative
+    from .dialogue_interjections import SUBJECT
+
+    def speaker(row):
+        if row['id'] in unavailable:
+            return None
+        chosen = verified.get(row['id'])
+        if chosen:
+            return chosen[0]
+        return row['speaker'] if row.get('basis') in ('explicit_reporting_clause','verified_cast_report','cast_exchange') else None
+
+    def bounds(row):
+        part, = row['parts']
+        return part['start'],part['end']
+
+    paragraphs = [tuple(group) for _,group in groupby(fragments.values(),key=lambda q:q['parts'][0]['block'])]
+    for previous,prompt,answer,follow in zip(paragraphs,paragraphs[1:],paragraphs[2:],paragraphs[3:]):
+        if len(prompt)!=1 or len(follow)!=2:
+            continue
+        question, = prompt
+        reply = answer[0]
+        lead = previous[-1]
+        returning,address = follow
+        identifier = question['id']
+        if identifier not in eligible or identifier in unavailable or question.get('reporting_parts'):
+            continue
+        rows = lead,question,reply,returning,address
+        if any(len(q['parts'])!=1 or q['continued'] or q['mixed_delimiters'] or q['scene']!=question['scene']
+               or any(q.get(k) for k in ('narrative_use','spoken_form','shared_dialogue','first_person_report'))
+               for q in rows):
+            continue
+        caller,listener = speaker(returning),speaker(reply)
+        former,witness = verified.get(identifier,(None,None))
+        if (not caller or not listener or caller==listener or former not in (None,listener)
+                or witness or speaker(lead)!=caller or speaker(address)!=caller or caller not in eligible[identifier]['roles']):
+            continue
+        indices = [analysis.block_order[q['parts'][0]['block']] for q in rows[:-1]]
+        a,b,c,d = indices
+        if (b,c,d)!=(a+2,a+3,a+4):
+            continue
+        blocks = analysis.document.blocks[a:d+1]
+        before,beat,query,answer_text,after = texts = [visible_source(block) for block in blocks]
+        start,end = bounds(question)
+        reply_start,reply_end = bounds(reply)
+        return_start,_ = bounds(returning)
+        address_start,address_end = bounds(address)
+        if (before[bounds(lead)[1]:].strip() or query[:start].strip() or query[end:].strip()
+                or answer_text[:reply_start].strip() or after[:return_start].strip() or after[address_end:].strip()
+                or query[start] not in ('"','“') or not CHECK_IN_QUESTION.fullmatch(query[start+1:end-1])
+                or not DISMISSES_CONCERN.fullmatch(answer_text[reply_start+1:reply_end-1])
+                or not (reaction:=FACIAL_REACTION.fullmatch(beat.strip()))):
+            continue
+        subject = SUBJECT[reaction['possessive'].casefold()]
+        other = reported_pronoun(analysis,(returning,))
+        names = named_roles(analysis.roles,question['scene'])
+        if (not other or other==subject or reported_pronoun(analysis,(reply,))!=subject
+                or vocative(after[address_start+1:address_end-1],names)!=listener):
+            continue
+        starts = (bounds(lead)[0],0,0,0,0)
+        proof = []
+        for block,text,start in zip(blocks,texts,starts,strict=True):
+            part = {'block':block.id,'start':start,'end':len(text)}
+            if (block.issue or block.role!='body' or protected_ownership(block,part)
+                    or analysis.manual.get(block.id)):
+                break
+            proof.append({**part,'visible_sha256':digest(text[start:].encode())})
+        else:
+            yield identifier,caller,{'kind':'exchange','parts':proof}
+
+
 def pronoun_reply_parts(analysis, first, intervening, reply):
     """Confirm a brief reply by tracing the printed pronouns through two adjacent turns."""
     from .dialogue_context import protected_ownership
@@ -773,7 +853,7 @@ def apply(analysis, receipt=None):
     agreed_abstentions = {}
     resolved_parts = set()
     paragraph_turns = {}
-    verified = []
+    verified = {}
     for identifier,choice in choices.items():
         target = eligible.get(identifier)
         if (target is None or not isinstance(choice,dict) or 'speaker' not in choice
@@ -825,7 +905,7 @@ def apply(analysis, receipt=None):
         # actor at an exact unchanged quote, and report the changed context.
         if choice['request_sha256'] in altered_windows:
             context_changed.append(identifier)
-        verified.append((identifier,speaker,witness))
+        verified[identifier] = speaker,witness
     if analysis.discovery['identity_revision']>=162 and conflicts:
         recovered = set()
         for lead,tail in pairwise(fragments.values()):
@@ -839,10 +919,18 @@ def apply(analysis, receipt=None):
             match = interrupted_laughter_witness(analysis,lead,tail)
             if (match and match[0]==reviewer and all(covers_attribution_witness(
                     window_sources[choices[q]['request_sha256']],match[2]) for q in (first,last))):
-                verified.extend((q,reviewer,match[2]) for q in (first,last))
+                verified.update((q,(reviewer,match[2])) for q in (first,last))
                 recovered.update((first,last))
         flagged = [row for row in flagged if row['fragment'] not in recovered]
-    for identifier,speaker,witness in verified:
+    if analysis.discovery['identity_revision']>=163:
+        unavailable = set(stale)|set(context_changed)|{
+            row['fragment'] for row in flagged if row['verdict']!='tentative' or row.get('reason')}
+        sourced = set()
+        for identifier,speaker,witness in reaction_question_witnesses(analysis,eligible,fragments,verified,unavailable):
+            verified[identifier] = speaker,witness
+            sourced.add(identifier)
+        flagged = [row for row in flagged if row['fragment'] not in sourced]
+    for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier
         basis = ('performed_text' if analysis.discovery['identity_revision']>=6 and 'spoken_form' in original

@@ -2596,3 +2596,54 @@ def test_repeated_cutoff_and_named_laughter_can_support_the_text_review(case):
         assert [row['cast']['speaker'] for row in result['utterances'] if 'He chuckled.' in row['text']]==['narrator']
     else:
         assert [q['speaker'] for q in quotes]==[None,None]
+
+
+@pytest.mark.parametrize('case',['matched','wrong_reaction','wrong_addressee','different_prior_speaker','stale_reply'])
+def test_reaction_question_uses_the_observer_and_leaves_the_answer_with_the_listener(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    possessive = 'his' if case=='wrong_reaction' else 'her'
+    addressee = 'Ada' if case=='wrong_addressee' else 'Mira'
+    paragraphs = {
+        'prior':'“We can take the path.”',
+        'reaction':f'A flicker of worry passed over {possessive} face.',
+        'question':'“What is it?”',
+        'answer':'“Nothing,” she said quietly. “That trail is narrow.”',
+        'follow':f'“I have walked it before,” he said. “I’ll stay close, {addressee}.”',
+    }
+    doc = Document('The trail','text','reaction-question-witness',
+                   [Block(block,text,{}) for block,text in paragraphs.items()])
+    config = {'roles':{'mira':{'label':'Mira'},'eli':{'label':'Eli'},'ada':{'label':'Ada'}}}
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    owners = {'prior':'mira' if case=='different_prior_speaker' else 'eli',
+              'question':'mira','answer':'mira','follow':'eli'}
+    choices = {}
+    runs = []
+    for q in cast_analysis.targets(analysis):
+        block = q['parts'][0]['block']
+        role = owners[block]
+        identifier = q['id']
+        source = {'block':block,'start':0,'end':len(paragraphs[block]),
+                  'visible_sha256':digest(paragraphs[block].encode())}
+        if case=='stale_reply' and block=='answer':
+            source['visible_sha256'] = digest(b'stale context')
+        runs.append({'request_sha256':identifier,'source':[source],'targets':[identifier]})
+        choices[identifier] = {'parts':q['proof'],'speaker':role,'request_sha256':identifier,
+                              'attribution_review':{'proposed_speaker':role,'reviewed_speaker':role,
+                                                    'verdict':'tentative'}}
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'profile':None,
+               'decisions':choices,'runs':runs,'oversized':[]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    fragments = result['full_cast']['quotation_fragments']
+    question, = [q for q in fragments if q['parts'][0]['block']=='question']
+    assert question['speaker']==('eli' if case=='matched' else 'mira')
+    if case=='matched':
+        assert question['basis']=='cast_exchange'
+        assert [p['block'] for p in question['attribution_witness']['parts']]==list(paragraphs)
+        assert [q['speaker'] for q in fragments if q['parts'][0]['block']=='answer']==['mira','mira']
+        assert [u['cast']['speaker'] for u in result['utterances'] if 'flicker' in u['text']]==['narrator']
+    else:
+        assert not question.get('attribution_witness')

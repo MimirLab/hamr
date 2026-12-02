@@ -52,6 +52,19 @@ def test_straight_opener_and_curly_closer_end_at_their_printed_paragraph():
         '"Are there others here?”','"Look up there."']
 
 
+def test_mixed_single_closer_keeps_the_reporting_clause_and_later_turns_outside():
+    first = "'Wait,”"
+    sibling = "'I don't see the bridge.'"
+    next_turn = '“Can we use the path?”'
+    source = f'{first} she said. {sibling}\n\nA light flashed.\n\n{next_turn}'
+    scan = quotations(source,mixed_single_siblings=True)
+    assert not scan.unresolved
+    assert [(source[q.start:q.end],q.depth,q.mixed_delimiters) for q in scan.quotations]==[
+        (first,0,True),(sibling,0,False),(next_turn,0,False)]
+    unsupported = source.replace('she said.','the crowd stared.')
+    assert quotations(unsupported,mixed_single_siblings=True)==quotations(unsupported)
+
+
 def test_malformed_cutoffs_preserve_printed_actions_and_the_following_quote():
     source = ('“I can reach—“\n\nBram visibly flinched.\n\n“—but I will wait,” said Alva.\n\n'
               '“This is my—" He caught himself. "We need to agree!"')

@@ -197,6 +197,13 @@ class QuoteScan:
     unresolved: list[dict] = field(default_factory=list)
 
 
+SINGLE_SPEECH_SIBLING = re.compile(
+    rf'[ \t]+(?:he|she|they|{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[ \t]+'
+    r'(?:said|asked|answered|replied|continued|added)(?:[ \t]+[a-z]+ly)?\.[ \t]+'
+    r"(?P<quote>'(?:[^'\r\n“”\"]|(?<=\w)'(?=\w))+[.!?…]')"
+    r'[ \t]*(?=\n\n|\Z)')
+
+
 def split_speech_report(cues, *, addressed=False, announcements=False, gesture=False, derisive_reports=False):
     """Recognize a speech tag between independently bounded quotes."""
     actor = rf"(?:he|she|they|I|we|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})"
@@ -238,7 +245,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
                gesture_report=None, named_cutoff_beats=False, supplemental_mixed_reports=False,
                vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False,
-               mixed_elision_closers=False,anonymous_replies=False):
+               mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -252,7 +259,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            supplemental_mixed_reports=supplemental_mixed_reports,
                            vocal_effort_reports=vocal_effort_reports,sibling_report=sibling_report,
                            paragraph_cutoff_restarts=paragraph_cutoff_restarts,
-                           mixed_elision_closers=mixed_elision_closers,anonymous_replies=anonymous_replies)
+                           mixed_elision_closers=mixed_elision_closers,anonymous_replies=anonymous_replies,
+                           mixed_single_siblings=mixed_single_siblings)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -268,7 +276,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 supplemental_mixed_reports=supplemental_mixed_reports,
                                 vocal_effort_reports=vocal_effort_reports,sibling_report=sibling_report,
                                 paragraph_cutoff_restarts=paragraph_cutoff_restarts,
-                                mixed_elision_closers=mixed_elision_closers,anonymous_replies=anonymous_replies)
+                                mixed_elision_closers=mixed_elision_closers,anonymous_replies=anonymous_replies,
+                                mixed_single_siblings=mixed_single_siblings)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -367,7 +376,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
                     gesture_report=None,named_cutoff_beats=False,supplemental_mixed_reports=False,
                     vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False,
-                    mixed_elision_closers=False,anonymous_replies=False):
+                    mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False):
     result = QuoteScan()
     stack = []
     sibling_ends = {}
@@ -423,6 +432,12 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
         elif len(stack)==1 and sibling_ends.get(stack[-1]['start'])==position:
             mixed = character!=stack[-1]['closing']
             closes = True
+        elif (mixed_single_siblings and len(stack)==1 and stack[-1]['opening']=="'" and character=='”'
+              and before in ',!?…' and '\n' not in text[stack[-1]['start']:position]
+              and not stack[-1]['continued_at']
+              and (sibling:=SINGLE_SPEECH_SIBLING.match(text,position+1))):
+            sibling_ends[sibling.start('quote')] = sibling.end('quote')-1
+            closes = mixed = True
         elif (sibling_report and len(stack)==1 and before in ',.!?…—–'
               and (stack[-1]['opening'],character) in (('"','”'),('“','"'))
               and '\n' not in text[stack[-1]['start']:position]
@@ -1611,7 +1626,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           named_cutoff_beats=identity_revision>=144,supplemental_mixed_reports=identity_revision>=145,
                           vocal_effort_reports=identity_revision>=146,sibling_report=sibling_report,
                           paragraph_cutoff_restarts=identity_revision>=152,
-                          mixed_elision_closers=identity_revision>=154,anonymous_replies=identity_revision>=155)
+                          mixed_elision_closers=identity_revision>=154,anonymous_replies=identity_revision>=155,
+                          mixed_single_siblings=identity_revision>=163)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
