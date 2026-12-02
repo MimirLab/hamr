@@ -140,9 +140,17 @@ class QuoteScan:
     unresolved: list[dict] = field(default_factory=list)
 
 
+def split_speech_report(cues):
+    """Recognize a speech tag followed by a separately closed straight quote."""
+    actor = rf"(?:he|she|they|I|we|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})"
+    verb = rf"(?:{cues}|snarled|growled|barked|snapped)"
+    return re.compile(rf"[ \t]+(?:{actor}[ \t]+{verb}|{verb}[ \t]+{actor})[ \t]*[,.;][ \t]+"
+                      r'"[^"“”\r\n]+[.!?…—–]"')
+
+
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
                mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
-               narrated_quote_restarts=False, adverbial_mixed_reports=False):
+               narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -151,7 +159,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     scan = scan_quotations(text,elided_recipients,repeated_nested_closer,mixed_top_level=mixed_top_level,
                            interrupted_quote_beats=interrupted_quote_beats,postposed_mixed_reports=postposed_mixed_reports,
                            narrated_quote_restarts=narrated_quote_restarts,
-                           adverbial_mixed_reports=adverbial_mixed_reports)
+                           adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -162,7 +170,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     recovered = scan_quotations(text,elided_recipients,repeated_nested_closer,contractions,
                                 mixed_top_level=mixed_top_level,interrupted_quote_beats=interrupted_quote_beats,
                                 postposed_mixed_reports=postposed_mixed_reports,narrated_quote_restarts=narrated_quote_restarts,
-                                adverbial_mixed_reports=adverbial_mixed_reports)
+                                adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -175,13 +183,16 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
 
 
 def mixed_double_closer(text, character, position, quote, before, *, postposed_mixed_reports=False,
-                        narrated_quote_restarts=False, adverbial_mixed_reports=False):
+                        narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None):
     if character not in ('“', '”'):
         return False
     opening = quote['start']
     spanning = '\n' in text[opening:position]
     if spanning and (not postposed_mixed_reports or character!='”' or not quote['continued_at']):
         return False
+    if (split_report and not spanning and character=='”' and before in ',.!?…—–'
+            and split_report.match(text,position+1)):
+        return True
     report = MIXED_QUOTE_REPORT.match(text,position+1)
     if character == '“':
         # A reversed mark can end interrupted speech. A separate next quote
@@ -230,7 +241,7 @@ def closes_before_action(text, position, opening, *, narrated_quote_restarts=Fal
 
 def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=(), *,
                     mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
-                    narrated_quote_restarts=False, adverbial_mixed_reports=False):
+                    narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None):
     result = QuoteScan()
     stack = []
     line_has_text = False
@@ -284,7 +295,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
               and mixed_double_closer(text,character,position,stack[-1],before,
                                       postposed_mixed_reports=postposed_mixed_reports,
                                       narrated_quote_restarts=narrated_quote_restarts,
-                                      adverbial_mixed_reports=adverbial_mixed_reports)):
+                                      adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report)):
             closes = mixed = True
         elif (interrupted_quote_beats and len(stack) == 1 and stack[-1]['opening'] == '“'
               and character in ('"', '“') and closes_before_action(text,position,stack[-1]['start'],
@@ -998,7 +1009,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
 def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False,
                            gestural_continuations=False, native_order=None, viewpoint_asides=False,
                            resumed_asides=False, action_continuations=False, participial_continuations=False,
-                           parenthetical_roles=None, mixed_closing=False):
+                           parenthetical_roles=None, mixed_closing=False, split_report=None):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     from .dialogue_context import HANDOFF, REPORTING_HANDOFF, continues_native_paragraph, protected_ownership
     from .dialogue_callbacks import attested_continuation
@@ -1014,6 +1025,11 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             following = reports.get(second['id'])
             viewpoint = (viewpoint_asides and first.get('basis')=='first_person_viewpoint'
                          and report and report['actor']=='I')
+            mixed_head = (split_report and first['mixed_delimiters'] and not second['mixed_delimiters']
+                          and len(first['parts'])==len(second['parts'])==1
+                          and first['parts'][0]['block']==second['parts'][0]['block'] and not following
+                          and text[left['start']]=='"' and text[left['end']-1]=='”'
+                          and (boundary:=split_report.match(text,left['end'])) and boundary.end()==right['end'])
             mixed_tail = (mixed_closing and second['mixed_delimiters'] and not first['mixed_delimiters']
                           and first['parts'][-1]['block']==second['parts'][0]['block']
                           and text[right['start']]=='"' and text[right['end']-1]=='”'
@@ -1022,7 +1038,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     or second['speaker'] is not None
                     or not report or report.get('voice_source') or report.get('kinship_report')
                     or second.get('narrative_use') or 'spoken_form' in second
-                    or first['mixed_delimiters'] or second['mixed_delimiters'] and not mixed_tail
+                    or first['mixed_delimiters'] and not mixed_head or second['mixed_delimiters'] and not mixed_tail
                     or first['continued'] or second['continued']):
                 continue
             resumed = resumed_asides and narrated and (
@@ -1100,12 +1116,12 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     or text[left['start']]!=text[right['start']]
                     or not words or (words[-1] not in '.!?' and not before_note and not (
                         (resumed or ordered_aside) and words.endswith(('—','–','--','…'))))
-                    or not (gesture or ordered_aside or (aside or same_subject_action or punctuation=='.') and words[0].isupper()
+                    or not (mixed_head or gesture or ordered_aside or (aside or same_subject_action or punctuation=='.') and words[0].isupper()
                             or same_subject_action and action is ATTACHED_REPORT_ACTION
                             or native_title and native_resume
                             or narrated and punctuation==',' and words[0].islower()
                             or semicolon_continuations and punctuation==';' and words[0].islower())
-                    or not before_note and tail not in ('','.','!','?')):
+                    or not (before_note or mixed_head) and tail not in ('','.','!','?')):
                 continue
             if any(protected_ownership(blocks[part['block']],part) for part in second['parts']):
                 continue
@@ -1247,6 +1263,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         mail_quotes = {block.id:(match.start('opening'),*match.span('ending'))
                        for block,match,_,_,_ in mail_headers(document.blocks)}
     recipes,cue_pattern,_ = reporting_rules
+    split_report = split_speech_report(cue_pattern) if identity_revision>=125 else None
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
         actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'
@@ -1322,7 +1339,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           recover_orphan_apostrophes=identity_revision>=104,
                           mixed_top_level=identity_revision>=112,interrupted_quote_beats=identity_revision>=115,
                           postposed_mixed_reports=identity_revision>=116,narrated_quote_restarts=identity_revision>=117,
-                          adverbial_mixed_reports=identity_revision>=120)
+                          adverbial_mixed_reports=identity_revision>=120,
+                          split_report=split_report)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -2236,7 +2254,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             action_continuations=identity_revision>=78,
             participial_continuations=identity_revision>=83,
             parenthetical_roles=roles if identity_revision>=108 else None,
-            mixed_closing=identity_revision>=124,
+            mixed_closing=identity_revision>=124,split_report=split_report,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if report.get('titled_epithet'):

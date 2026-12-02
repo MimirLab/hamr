@@ -5270,3 +5270,33 @@ def test_named_split_report_tolerates_a_mixed_closing_mark(tag,expected):
     fragments = full_cast['quotation_fragments']
     assert [labels[quote['speaker']] for quote in fragments]==['Felix',expected]
     assert fragments[1]['mixed_delimiters']
+
+
+@pytest.mark.parametrize('tag,tail,expected', [
+    ('Mina gasped,',' She pointed past the pier.','Mina'),
+    ('she gasped,',' She pointed past the pier.','Narrator'),
+    ('Mina gasped.',' said Felix.','Felix'),
+])
+def test_mixed_closing_before_a_speech_tag_cannot_capture_later_paragraphs(tag,tail,expected):
+    paragraphs = (
+        f'"Here,” {tag} "The boat is this way!"{tail}',
+        'The watchers waited. Nobody moved.',
+        '"I see it," said Felix.',
+    )
+    doc = Document('Quay','text','mixed-opening-report',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)
+    ])
+    result = plan(doc,{'full_cast':True})
+    quotes = result['full_cast']['quotation_fragments']
+    assert len(quotes)==3 and all(len(q['parts'])==1 for q in quotes)
+    expected_texts = ['"Here,”','"The boat is this way!"','"I see it,"']
+    assert [paragraphs[int(part['block'])][part['start']:part['end']]
+            for quote in quotes for part in quote['parts']]==expected_texts
+    assert [q['mixed_delimiters'] for q in quotes]==[True,False,False]
+    reads = [(row['text'],row['cast']['label']) for row in result['utterances']]
+    assert ('"I see it,"','Felix') in reads
+    assert ('The watchers waited. Nobody moved.','Narrator') in reads
+    assert all(owner==expected for text,owner in reads if 'The boat is this way!' in text)
+    if expected=='Mina':
+        assert ('Mina gasped,','Narrator') in reads
+        assert ('She pointed past the pier.','Narrator') in reads
