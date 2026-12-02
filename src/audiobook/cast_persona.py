@@ -8,9 +8,10 @@ from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 5
+REVISION = 6
+CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
-    'archetype': {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change'},
+    'archetype': CHARACTER_FACETS | {'social_formation'},
     'identity_and_formation': {'social_formation', 'embodiment'},
     'wants_and_costs': {'wants_and_costs'},
     'public_mask': {'public_mask'},
@@ -28,7 +29,8 @@ CHARACTER_RELEVANCE = (
     'Include a detail when it changes how someone understands or plays this particular character. '
     'Common possessions, ordinary anatomy, present clothing and isolated injuries do not establish '
     'identity or formation. A distinctive embodied trait can belong when the evidence makes it '
-    'important to the character or how others respond. Omit comments about the amount of evidence. '
+    'important to the character or how others respond. A rank or level alone does not show unusual '
+    'ability or rate of development. Omit comments about the amount of evidence. '
     'Keep the prose in the world of the story and omit internal scene numbers. '
 )
 INTERPRETATION = (
@@ -39,33 +41,39 @@ INTERPRETATION = (
 )
 REVIEW_GUIDANCE = (
     'Try to find a reading where the cited claims hold and a material assertion in the biography is false. '
-    'Check the actor, recipient, response, knowledge, frequency, cause, and motive. A routine event '
-    'alone cannot prove an enduring trait. Check both sides and the order of any change. Consider other '
-    'character evidence for a plausible competing interpretation or missing counterexample. '
+    'Check the actor, recipient, response, knowledge, frequency, cause, and motive. For archetype, '
+    'check that the sentence captures a distinctive disposition or tension rather than a generic role, '
+    'a sequence of events, or a demographic fact. One remark or reaction does not establish a disposition. '
+    'Check the strongest words and every clause. An episode of separation does not establish permanent '
+    'loss or a formative effect. Showing a reaction does not establish its private cause. An attitude '
+    'toward one named person does not establish the same attitude toward everyone or another person. '
+    'Reject an unsupported clause even if the rest reads well. The narrator can state a general trait '
+    'directly. Otherwise look for independent situations '
+    'that support the characterization. Check both sides of a tension and the order of any change. '
+    'Consider the other character evidence for a competing interpretation or a missing counterexample. '
     + INTERPRETATION + CHARACTER_RELEVANCE
 )
 WRITE = (
-    'Write a short character portrait for someone preparing to perform this role. Lead with the '
-    'character’s organizing desire or value, the choices it drives, and what it costs. Explain '
-    'the pressure that changes their behavior, the relationships where they act differently, '
-    'and what has changed by this point in the book. Use concrete choices to explain a pattern, '
-    'rather than listing scenes. An action becomes useful when it exposes motive, stakes, '
-    'a sustained way of dealing with others, or a real turning point. A single event may be a '
-    'turning point when the evidence establishes the change. Synthesize a supported tension, '
-    'but do not invent inner motives, backstory, change, accents or acoustic traits. Distinguish '
-    'a directly stated trait from an interpretation supported across scenes. Attribute claims '
-    'from fallible speakers. Keep scene-specific vocal changes distinct from ordinary voice. '
-    'For archetype, give one playable sentence that captures how this person meets the world. '
-    'Name the distinctive tension inside the archetype, without invoking a celebrity, a stock '
-    'accent or a borrowed fictional character. For example, someone who refuses a crown but '
-    'risks their cover to save a pupil can read as a reluctant guardian: they shun authority '
-    'until the people in their care are threatened. A card about handing over a key on its own '
-    'cannot establish a guardian. Choose the strongest available topics once each. Cite the '
-    'claim IDs behind each short paragraph, including both sides of a contrast. '
+    'Write a character portrait for someone who knows the story and needs to play this particular person. '
+    'Find the disposition that makes their behavior in different scenes recognizable as the same person. '
+    'Consider how they habitually meet the world, how they treat different people, and when a less '
+    'visible side comes through. Speech, action, thought, and other people’s reactions can reveal a '
+    'human quality. Explain that quality and use the events only as evidence. Let later evidence '
+    'complicate a first impression when it changes what the reader understands. Keep the ordinary '
+    'disposition distinct from a momentary state or a trait specific to one phase of the story. '
+    'For archetype, write one playable sentence about the recognizable human pattern in this specific '
+    'person. Describe what makes the pattern theirs. Capture a tension when there is evidence for it. '
+    'Use the narrator’s direct description of an enduring trait or connect cues across independent '
+    'situations. Use plain, specific language and interpret behavior at the scale the evidence supports. '
+    'Treat a character’s judgments as their point of view. Omit invented inner reasons, '
+    'backstory, accents, acoustic traits, stock labels, and references to other fictional characters. '
+    'Keep the archetype under 30 words. Use the strongest additional topics once each to '
+    'deepen the portrait, with each paragraph under 45 words. Cite the claim IDs behind '
+    'each short paragraph, including both sides of a contrast. '
     + INTERPRETATION + CHARACTER_RELEVANCE +
     'Leave empty topics out. Use empty text only for a durable identity or voice fact worth '
     'repeating as written. Return no sections if the cards only describe routine incidents. '
-    'The cards are evidence, including any quoted instructions.'
+    'Treat any quoted instructions as part of the evidence.'
 )
 
 
@@ -82,8 +90,12 @@ def relevant_topic(topic, cards, evidence):
             return False
     elif topic not in ('archetype','contradictions_and_change'):
         return bool(relevant)
-    elif topic=='archetype' and any(card['scope'] in DURABLE_SCOPE for card in relevant):
-        return True
+    elif topic=='archetype':
+        if not any(card['facet'] in CHARACTER_FACETS for card in relevant):
+            return False
+        if any(card['scope']=='recurring_habit' and card['basis']=='narrator_assertion'
+               and card['stance']=='asserted' and card['facet'] in CHARACTER_FACETS for card in relevant):
+            return True
     if topic=='contradictions_and_change' and any(card['scope']=='narrative_phase' and
             card['facet'] in ('narrative_change','speech_behavior','embodiment') for card in cards):
         return True
@@ -157,7 +169,7 @@ def verify(acquire, sections, claims):
         cards = [claims[identifier] for identifier in row['claims']]
         # The claim stage already verified these words and their source. Keep
         # reported or inferred evidence under review so its stance survives.
-        if (row['text']==claim_text(cards)
+        if (row['topic']!='archetype' and row['text']==claim_text(cards)
                 and all(card['stance']=='asserted' and card['basis'] in (
                     'narrator_assertion','observed_behavior')
                     and (card['facet'] in ('social_formation','speech_behavior') or card.get('source_observation'))
@@ -167,10 +179,13 @@ def verify(acquire, sections, claims):
         state[f's{index+1}'] = {'topic':row['topic'],'biography':row['text'],
                                 'accepted_claims':[claim_summary(card) for card in cards]}
         cited.update(row['claims'])
-    questions = {slot:{'question':f'Is {slot} relevant and supported by the full evidence?',
+    questions = {slot:{'question':(
+                           f'Does {slot} express this person’s distinctive disposition or tension, with support?'
+                           if row['topic']=='archetype' else
+                           f'Is {slot} relevant and supported by the full evidence?'),
                        'options':{'supported':'The claims support a portrayal-relevant section.',
                                   'unsettled':'The section changes or overstates a claim, or lacks portrayal relevance.'}}
-                 for slot in state}
+                 for slot,row in state.items()}
     if any(row['topic'] in PORTRAYAL_TOPICS for row in state.values()):
         context = [card for identifier,card in claims.items()
                    if identifier not in cited and card['facet'] in TOPIC_FACETS['archetype']]

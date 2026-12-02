@@ -1953,6 +1953,40 @@ def test_portrayal_retrieval_prefers_change_and_stakes_over_an_isolated_keyword(
     assert chosen['source']['text']==text[2]
 
 
+def test_characterization_retrieval_adds_contrasting_role_evidence_without_rewriting_saved_packets(tmp_path):
+    from audiobook.cast_evidence import ROLE_EVIDENCE_REVISION, packets
+    from audiobook.full_cast import Analysis
+
+    mask = 'Rowan tried to sound casual, but his hand would not stop shaking.'
+    pressure = 'Rowan flinched when Nessa turned back and called his bluff.'
+    other = 'Nessa usually kept her composure.'
+    source = tmp_path/'river.md'
+    source.write_text('\n\n'.join([
+        '“The boats are ready,” said Rowan.',
+        '“I have the keys,” said Nessa.',
+        '“I will bring the lantern,” said Rowan.',
+        mask,
+        '“The current is slow,” said Rowan.',
+        other,
+        '“We have enough rope,” said Rowan.',
+        pressure,
+        '“The ferry can wait,” said Rowan.',
+    ]),encoding='utf-8')
+    graph = Analysis(inspect_source(source),{})
+    role = next(role for role,row in graph.roles.items() if row['label']=='Rowan')
+
+    def groups(revision):
+        return {row['group']:row for row in packets(graph,4096,role_evidence_revision=revision)
+                if row['role']==role}
+
+    current = groups(ROLE_EVIDENCE_REVISION)
+    character = current.pop('characterization')
+    selected = {row['source']['text'].strip() for row in character['evidence']}
+    assert {mask,pressure}<=selected
+    assert other not in selected
+    assert current==groups(15)
+
+
 def test_pronoun_led_reflection_must_cite_both_named_source_anchors():
     from audiobook.cast_claims import proof_scope
     from audiobook.cast_evidence import narrative_subjects, reflection_context

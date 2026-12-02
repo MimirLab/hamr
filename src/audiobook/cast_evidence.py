@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 15
+ROLE_EVIDENCE_REVISION = 16
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -94,6 +94,26 @@ PORTRAYAL_QUESTIONS = {
         'Find a before and after or the source that establishes both. Distinguish an enduring '
         'change, an earlier fact revealed late, and an emotion confined to one scene.'),
 }
+
+
+CHARACTERIZATION = (
+    ('public_mask', 'relationships', 'speech_behavior', 'narrative_change'),
+    'What makes this person recognizable across different situations? Find explicit descriptions '
+    'of a habitual disposition, outward behavior that differs from what the narrator reveals, '
+    'and interactions that show how the person changes with the listener or under pressure. '
+    'Prefer independent episodes, especially where a later cue complicates an earlier impression. '
+    'Use at most one claim about the same incident unless two sides of a contrast appear there. '
+    'Describe the observed behavior and attribute any other character’s opinion to its speaker.'
+)
+CHARACTERIZATION_SIGNALS = (
+    r'\b(?:usually|habitually|always been|kind of (?:person|man|woman)|used to|every time|never before)\b',
+    r'\b(?:tried to (?:sound|look|act)|pretend\w*|played .{1,18} off|forced (?:a|the) (?:smile|laugh)|'
+    r'as (?:though|if)|really felt|deep down)\b',
+    r'\b(?:scoff\w*|mock\w*|glared?|smirk\w*|dismiss\w*|sulk\w*|fuming|bristl\w*|'
+    r'whimper\w*|flinch\w*|backed down|shrunk|stiffen\w*|relent\w*)\b',
+    r'\b(?:casual\w*|composure|confiden\w*|indignan\w*|eager\w*|genuinely|'
+    r'(?:couldn[’\']t|could not) hide|overplayed|overestimated)\b',
+)
 
 
 # Several kinds of evidence in a paragraph make it a stronger reading
@@ -563,6 +583,10 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     from .dialogue_identity import in_scene, scene_scope
 
     questions = PORTRAYAL_QUESTIONS if role_evidence_revision>=13 else QUESTIONS
+    if role_evidence_revision>=16:
+        facets,question = CHARACTERIZATION
+        questions = {**questions,'characterization':(facets,None,question)}
+        characterization_cue = re.compile('|'.join(CHARACTERIZATION_SIGNALS),re.I)
     general_facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
     labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
     # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
@@ -611,6 +635,11 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             introduction = None
         for group,(wanted,cue,prompt) in groups.items():
             candidates = rows
+            signals = PORTRAYAL_SIGNALS.get(group,()) if role_evidence_revision>=13 else ()
+            if group=='characterization':
+                candidates = [(row,weight) for row,weight in rows
+                              if weight>=2 and characterization_cue.search(row['source']['text'])]
+                signals = CHARACTERIZATION_SIGNALS
             if group in ('relationships','turning_points') and role in contexts:
                 additions = dict(contexts[role])
                 candidates = [entry for entry in rows if entry[0]['id'] not in additions]
@@ -622,7 +651,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                                 prefer_owned=named_subjects and group in ('formation','voice_and_phases'),
                                 formation_role=role if role_evidence_revision>=11
                                 and group in ('formation','character') else None,
-                                signals=PORTRAYAL_SIGNALS.get(group,()) if role_evidence_revision>=13 else ())
+                                signals=signals)
             existing = {row['id'] for row in evidence}
             for row in evidence[:]:
                 for identifier in row.get('narrative_link',{}).get('anchors',()):

@@ -7,6 +7,7 @@ import re
 from .cast_age import AGE_VALUES, grounded_ages
 from .cast_claims import enumeration
 from .cast_embodiment import PROFILES as BODY_PROFILES, actor_body
+from .cast_persona import CHARACTER_FACETS
 from .core import Error, key
 from .local_text import ContextLimit
 
@@ -345,7 +346,9 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
     synthesized = biography.get('persona_revision',0)>=2
     context = [section for section in biography['sections'] if (
         synthesized and section['topic'] in SYNTHESIZED_PORTRAYAL
-        and any(claims[identifier]['facet'] in PORTRAYAL | {'narrative_change'}
+        and any(claims[identifier]['facet'] in (
+                    CHARACTER_FACETS if section['topic']=='archetype' and biography['persona_revision']>=6
+                    else PORTRAYAL | {'narrative_change'})
                 for identifier in section['claims'])
         or section['topic'] in PORTRAYAL and not any(temporary(identifier) for identifier in section['claims']))]
     if synthesized:
@@ -361,6 +364,8 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
               'identity':identity,
               'durable_facts':{identifier:durable[identifier] for identifier in priority},
               'portrayal':[{name:section[name] for name in ('topic','text','claims')} for section in context]}
+    if biography.get('persona_revision',0)>=6 and any(section['topic']=='archetype' for section in context):
+        result['persona_revision'] = biography['persona_revision']
     scene = [{'claim':identifier,**{name:row[name] for name in ('statement','scope','observed_at')}}
              for identifier,row in changes.items()]
     if revision>=4:
@@ -631,7 +636,13 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
     observed = None
     for attempt in range(2):
         guidance = NEUTRAL_ACTOR if typed else ACTOR
-        if any(card['topic']=='archetype' for card in state['portrayal']):
+        if projection.get('persona_revision',0)>=6:
+            guidance += (
+                ' Build from the character’s ordinary way of meeting people. Choose one specific '
+                'gesture in phrasing, onset or resonance that makes that disposition audible in neutral '
+                'speech. Carry the same voice across situations and leave room for delivery to change '
+                'with the listener or pressure. Preserve every established vocal fact.')
+        elif any(card['topic']=='archetype' for card in state['portrayal']):
             guidance += (
                 ' Build from the archetype and its defining tension. Choose one specific audible '
                 'gesture the listener can recognize across scenes. Turn the character’s way of '
