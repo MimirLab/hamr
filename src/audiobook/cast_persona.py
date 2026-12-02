@@ -8,7 +8,7 @@ from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 7
+REVISION = 8
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -81,6 +81,13 @@ def claim_text(cards):
     return ' '.join(' '.join(card['statement'].split()) for card in cards)
 
 
+def witnessed_evidence(claim):
+    # Earlier claim receipts could carry only the supporting evidence IDs.
+    if witnesses := claim.get('witnesses'):
+        return dict.fromkeys(span['evidence'] for span in witnesses)
+    return claim.get('support',())
+
+
 def relevant_topic(topic, cards, evidence):
     relevant = [card for card in cards if card['facet'] in TOPIC_FACETS[topic]]
     if topic in ('identity_and_formation', 'speech_behavior'):
@@ -99,7 +106,7 @@ def relevant_topic(topic, cards, evidence):
     if topic=='contradictions_and_change' and any(card['scope']=='narrative_phase' and
             card['facet'] in ('narrative_change','speech_behavior','embodiment') for card in cards):
         return True
-    sites = {(row['chapter'],row['scene']) for card in relevant for identifier in card.get('support',())
+    sites = {(row['chapter'],row['scene']) for card in relevant for identifier in witnessed_evidence(card)
              if (row:=evidence.get(identifier))}
     return len(sites)>=2
 
@@ -111,7 +118,7 @@ def write(runtime, labels, role, claims, evidence=None):
     for slot,identifier in ids.items():
         claim = claims[identifier]
         card = {name:claim[name] for name in ('facet','basis','stance','scope','statement')}
-        sites = list(dict.fromkeys((row['chapter'],row['scene']) for item in claim.get('support',())
+        sites = list(dict.fromkeys((row['chapter'],row['scene']) for item in witnessed_evidence(claim)
                                    if (row:=evidence.get(item))))
         if sites:
             card['scenes'] = [dict(chapter=chapter,scene=scene) for chapter,scene in sites]
@@ -269,7 +276,8 @@ def biographies(results, ledger):
         # leaves out a fact. Scope uses the reading order of exact occurrences.
         observations = []
         for claim in claims.values():
-            parts = [row['evidence'][identifier] for identifier in claim['support']]
+            observed = witnessed_evidence(claim) if ledger.get('persona_revision',0)>=8 else claim['support']
+            parts = [row['evidence'][identifier] for identifier in observed]
             witnesses = []
             for span in claim.get('witnesses',()):
                 source = row['evidence'][span['evidence']]['source']
