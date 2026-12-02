@@ -1046,6 +1046,21 @@ def apply(analysis, receipt=None):
                 verified.update((identifier,(speaker,witness)) for identifier in identifiers)
                 resolved.update(identifiers)
         flagged = [row for row in flagged if row['fragment'] not in resolved]
+    demonstrated = set()
+    if analysis.discovery['identity_revision']>=171:
+        from .dialogue_actions import demonstrated_continuations
+
+        for pair,speaker,proof in demonstrated_continuations(
+                list(fragments.values()),analysis.roles,analysis.document.blocks,analysis.block_order,
+                attributed_name,manual=analysis.manual):
+            if any(q['id'] in unavailable or q['id'] in choices and q['id'] not in verified for q in pair):
+                continue
+            for fragment in pair:
+                identifier = fragment['id']
+                if (identifier in eligible and identifier not in verified
+                        and speaker in eligible[identifier]['roles']):
+                    verified[identifier] = speaker,{'kind':'exchange','parts':proof}
+                    demonstrated.add(identifier)
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier
@@ -1115,7 +1130,7 @@ def apply(analysis, receipt=None):
     pending = []
     if analysis.discovery['identity_revision']>=128:
         reviewed = choices.keys()-set(stale)
-        pending = sorted(eligible.keys()-reviewed-set(receipt['oversized'])-inherited.keys())
+        pending = sorted(eligible.keys()-reviewed-set(receipt['oversized'])-inherited.keys()-demonstrated)
     return {'profile':receipt['profile'],'receipt_sha256':receipt['sha256'],
             'reviewed':len(choices),'applied':applied,'stale':stale,
             **({'pending_attributions':pending} if pending else {}),

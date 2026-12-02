@@ -2784,3 +2784,40 @@ def test_named_questioner_and_shared_muttered_tag_can_resolve_a_colloquial_reply
         assert lead['attribution_witness']['parts']==parts
     else:
         assert lead['speaker'] is None
+
+
+@pytest.mark.parametrize('case',['same_actor','different_gesture','witnessed_competing_speaker'])
+def test_verified_report_can_anchor_new_exact_quotes_around_a_demonstration(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    gesture = 'he raised his fists.' if case=='different_gesture' else 'she raised her fists.'
+    pickup = '"Grr! … that is the idea?"'
+    text = f'"I can show you," she explained, “Like this…" {gesture} {pickup}'
+    doc = Document('Story','text','reviewed-demonstration',[Block('speech',text,{})])
+    config = {'roles':{'mira':{'label':'Mira'},'nora':{'label':'Nora'}}}
+    raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    lead,broken,tail = cast_analysis.targets(raw)
+    source = {'block':'speech','start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+    decisions = {lead['id']:{'parts':lead['proof'],'speaker':'mira','request_sha256':'speech'}}
+    if case=='witnessed_competing_speaker':
+        decisions[tail['id']] = {'parts':tail['proof'],'speaker':'nora','request_sha256':'speech',
+                                 'attribution_review':{'verdict':'supported','proposed_speaker':'nora',
+                                                       'reviewed_speaker':'nora','witness':source}}
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':decisions,'oversized':[],'runs':[
+                   {'request_sha256':'speech','targets':list(decisions),'source':[source]}]}
+    after = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    first,middle,last = after['full_cast']['quotation_fragments']
+    assert first['speaker']=='mira'
+    if case=='same_actor':
+        for q,target in ((middle,broken),(last,tail)):
+            assert q['speaker']=='mira' and q['attribution_witness']['parts']==[source]
+            assert target['id'] not in after['full_cast']['analysis'].get('pending_attributions',())
+        assert actor_rows(after,gesture)==['Narrator']
+        assert actor_rows(after,pickup)==['Mira']
+    else:
+        assert middle['speaker'] is None
+        assert last['speaker']==('nora' if case=='witnessed_competing_speaker' else None)

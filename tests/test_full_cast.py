@@ -6463,3 +6463,17 @@ def test_permission_and_same_subject_reaction_keep_both_turns_with_the_offer():
     assert [p['block'] for p in appeal['attribution_witness']['parts']]==list('0123')
     assert all(u['cast']['speaker']=='narrator' for u in result['utterances']
                if u['text'].startswith(('She rolled','said Ivo','She beamed')))
+
+
+def test_named_demonstration_routes_its_action_to_the_narrator():
+    source = '"I can show you," Mira explained, “Like this…" she flexed her arms. "Grr! … something like that?"'
+    doc = Document('Story','text','named-demonstration',[Block('speech',source,{})])
+    result = plan(doc,{'full_cast':{'roles':{'mira':{'label':'Mira'}}}})
+    assert [(u['text'],u['cast']['speaker']) for u in result['utterances']]==[
+        ('"I can show you,"','mira'),('Mira explained,','narrator'),('“Like this…"','mira'),
+        ('she flexed her arms.','narrator'),('"Grr! … something like that?"','mira'),
+    ]
+    *_,pickup = result['full_cast']['quotation_fragments']
+    assert pickup['basis']=='verified_cast_report'
+    assert pickup['attribution_witness']['parts']==[
+        {'block':'speech','start':0,'end':len(source),'visible_sha256':digest(source.encode())}]

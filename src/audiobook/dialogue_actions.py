@@ -28,6 +28,13 @@ SELF_DIRECTED_LOOK = re.compile(
     r'[ \t]*(?P<subject>He|She|They)[ \t]+(?:glared|looked|stared|glanced)[ \t]+at[ \t]+'
     r'(?P<possessive>his|her|their)[ \t]+(?:(?:own|left|right)[ \t]+)?'
     r'(?:forearms?|arms?|hands?|fists?|legs?|feet|shoulders?)\.[ \t]*')
+DEMONSTRATION_ASIDE = re.compile(
+    r'[ \t]+(?P<subject>[Hh]e|[Ss]he|[Tt]hey)[ \t]+'
+    r'(?:(?:flexed|raised|lifted)[ \t]+(?P<possessive>his|her|their)[ \t]+'
+    r'(?:[a-z-]+[ \t]+){0,2}(?:muscles|arms?|hands?|fists?)'
+    r'(?:[ \t]+and[ \t]+(?:made a face|grinned|grimaced))?|(?:made|pulled) a face)'
+    r'\.[ \t]+')
+DEMONSTRATION_PICKUP = re.compile(r'["“][A-Z][a-z]{1,18}![ \t]+(?:…|\.\.\.)[ \t]+[a-z]')
 REACTION_QUESTION = re.compile(
     r'(?:…|\.\.\.)?[ \t]*(?:what|why|how|where|when|who)\b[^.!?\r\n]{0,45}(?:\?!|!\?)', re.I)
 PHYSICAL_FOLLOW_THROUGH = re.compile(
@@ -95,6 +102,9 @@ DURATION_PICKUP = re.compile(r'(?:for\s+)?(?:about\s+|nearly\s+|almost\s+)?'
 
 REPORT_TITLE = r'(?:[A-Z]\.|(?:'+'|'.join(sorted(title.capitalize() for title in TITLES))+r')\.?)\s+'
 REPORT_NAME = rf'(?:{REPORT_TITLE})?{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}}'
+DEMONSTRATION_REPORT = re.compile(
+    rf'[ \t]+(?P<actor>[Hh]e|[Ss]he|[Tt]hey|{REPORT_NAME})[ \t]+'
+    r'(?:said|explained|answered|added|continued|went on|replied|muttered),[ \t]+')
 INTERPRETING_REACTION = re.compile(
     r"[ \t]*(?P<subject>He|She|They) (?:(?:must|might|may|could) have |had |apparently )?"
     r"(?:taken|took|mistaken|mistook|interpreted|read|understood) "
@@ -467,6 +477,53 @@ def isolated_outcries(scenes, reports, roles, order):
             for part in proof:
                 part['visible_sha256'] = part.pop('sha256')
             yield fragment,owner,proof
+
+
+def demonstrated_continuations(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Continue a reported turn through a mimed action and its voiced pickup."""
+    from .dialogue_analysis import visible_source
+
+    cached = {}
+    for lead,middle,tail in zip(fragments,fragments[1:],fragments[2:]):
+        if not middle['mixed_delimiters'] or tail['mixed_delimiters'] or tail.get('reporting_parts'):
+            continue
+        if any(len(q['parts'])!=1 or q['scene']!=lead['scene'] or q['continued']
+               or q.get('narrative_use') or q.get('spoken_form') or q.get('shared_dialogue')
+               or q.get('first_person_report') for q in (lead,middle,tail)):
+            continue
+        first,second,last = (q['parts'][0] for q in (lead,middle,tail))
+        block_id = first['block']
+        if second['block']!=block_id or last['block']!=block_id or not (owner:=speaker(lead)):
+            continue
+        block = blocks[order[block_id]]
+        part = {**first,'end':last['end']}
+        if block.role!='body' or block.issue or protected_ownership(block,part) or manual and manual.get(block_id):
+            continue
+        if block_id not in cached:
+            cached[block_id] = visible_source(block)
+        text = cached[block_id]
+        start,end = first['end'],second['start']
+        if (text[start-2]!=',' or not (tag:=DEMONSTRATION_REPORT.fullmatch(text,start,end))
+                or not text.endswith(('…','...'),end,second['end']-1)
+                or not (gesture:=DEMONSTRATION_ASIDE.fullmatch(text,second['end'],last['start']))
+                or not DEMONSTRATION_PICKUP.match(text,last['start'],last['end'])
+                or text[last['end']:].strip()):
+            continue
+        pronoun = gesture['subject'].casefold()
+        actor = tag['actor']
+        if (not compatible(roles[owner],pronoun)
+                or gesture['possessive'] not in (None,{'he':'his','she':'her','they':'their'}[pronoun])
+                or any(not start<=p['start']<p['end']<=end or p['block']!=block_id
+                       for p in middle.get('reporting_parts',()))
+                or any(owner in q.get('excluded_speakers',()) or speaker(q) not in (None,owner)
+                       for q in (middle,tail))):
+            continue
+        if actor.casefold() in ('he','she','they'):
+            if actor.casefold()!=pronoun:
+                continue
+        elif addressed_owners(actor,named_roles(roles,lead['scene']))!={owner}:
+            continue
+        yield (middle,tail),owner,[{**part,'visible_sha256':digest(text[part['start']:part['end']].encode())}]
 
 
 def possessive_reaction_followups(fragments, roles, blocks, order, speaker, *, manual=None):

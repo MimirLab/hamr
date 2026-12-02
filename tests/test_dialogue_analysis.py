@@ -519,3 +519,18 @@ def test_questioned_reporting_continues_across_verified_pdf_line_wrap():
                 use = quote['narrative_use']
                 assert use['kind']=='unconfirmed_report' and quote['speaker'] is None
                 assert [part['block'] for part in use['parts']]==['b0','b1']
+
+
+def test_mixed_quote_ends_before_a_complete_demonstration_aside():
+    speech = '“Like this…" she flexed her arms and made a face. "Grr! … something like that?"'
+    options = {'mixed_top_level':True,'postposed_mixed_reports':True}
+    before = mixed_sibling_report('said|asked',interrupted_gestures=True,balanced_siblings=True)
+    after = mixed_sibling_report('said|asked',interrupted_gestures=True,balanced_siblings=True,
+                                 demonstration_asides=True)
+    scan = quotations(speech,**options,sibling_report=after)
+    assert not scan.unresolved
+    assert [(speech[q.start:q.end],q.depth,q.mixed_delimiters) for q in scan.quotations]==[
+        ('“Like this…"',0,True),('"Grr! … something like that?"',0,False),
+    ]
+    for other in (speech.replace('this…','this'),speech.replace('face.','face,'),speech[:-1]):
+        assert quotations(other,**options,sibling_report=after)==quotations(other,**options,sibling_report=before)

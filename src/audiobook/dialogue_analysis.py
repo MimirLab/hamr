@@ -235,23 +235,30 @@ def split_speech_report(cues, *, addressed=False, announcements=False, gesture=F
     return re.compile(rf"[ \t]+(?:{report})[ \t]*(?P<stop>[,.;])[ \t]+(?:{quoted})")
 
 
-def mixed_sibling_report(cues, *, interrupted_gestures=False, balanced_siblings=False):
+def mixed_sibling_report(cues, *, interrupted_gestures=False, balanced_siblings=False, demonstration_asides=False):
     """Locate a complete adjacent quotation after a speech tag or interrupted gesture."""
     actor = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
     report = (
         rf'[ \t]+(?:{actor}[ \t]+(?:{cues})|(?:{cues})[ \t]+{actor})'
         r'(?:[ \t]+[a-z]+ly)?[ \t]*[,.][ \t]+')
     mixed = r'(?:"[^"“”\r\n]+[.!?…]”|“[^"“”\r\n]+[.!?…]")'
+    balanced = r'(?:"[^"“”\r\n]+[.!?…]"|“[^"“”\r\n]+[.!?…]”)[ \t]*(?=\n\n|\Z)'
     if balanced_siblings:
-        balanced = r'(?:"[^"“”\r\n]+[.!?…]"|“[^"“”\r\n]+[.!?…]”)[ \t]*(?=\n\n|\Z)'
         mixed = rf'(?:{mixed}|{balanced})'
-    if not interrupted_gestures:
+    if not (interrupted_gestures or demonstration_asides):
         return re.compile(rf'{report}(?P<quote>{mixed})')
-    gesture = (
-        r'[ \t]+(?P<gesture>he|she|they)[ \t]+(?:gestured|pointed|nodded)[ \t]+'
-        r'(?:at|to|towards?)[ \t]+(?:him|her|them|us|me),[ \t]+')
-    pickup = r'["“](?:\.\.\.|…)[^"“”\r\n]+[.!?…]["”]'
-    return re.compile(rf'(?:{report}(?={mixed})|{gesture}(?={pickup}))(?P<quote>["“][^"“”\r\n]+[.!?…]["”])')
+    siblings = [rf'{report}(?={mixed})']
+    if interrupted_gestures:
+        gesture = (
+            r'[ \t]+(?P<gesture>he|she|they)[ \t]+(?:gestured|pointed|nodded)[ \t]+'
+            r'(?:at|to|towards?)[ \t]+(?:him|her|them|us|me),[ \t]+')
+        pickup = r'["“](?:\.\.\.|…)[^"“”\r\n]+[.!?…]["”]'
+        siblings.append(rf'{gesture}(?={pickup})')
+    if demonstration_asides:
+        from .dialogue_actions import DEMONSTRATION_ASIDE
+
+        siblings.append(rf'(?P<demonstration>{DEMONSTRATION_ASIDE.pattern})(?={balanced})')
+    return re.compile(rf'(?:{"|".join(siblings)})(?P<quote>["“][^"“”\r\n]+[.!?…]["”])')
 
 
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
@@ -461,7 +468,8 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
               and (stack[-1]['opening'],character) in (('"','”'),('“','"'))
               and '\n' not in text[stack[-1]['start']:position]
               and (sibling:=sibling_report.match(text,position+1))
-              and (not sibling.groupdict().get('gesture') or text.endswith(('...','…'),0,position))):
+              and (not (sibling.groupdict().get('gesture') or sibling.groupdict().get('demonstration'))
+                   or text.endswith(('...','…'),0,position))):
             # The adjacent quote supplies a second verified boundary. Its
             # speaker remains independent of this punctuation recovery.
             sibling_ends[sibling.start('quote')] = sibling.end('quote')-1
@@ -1579,7 +1587,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                            derisive_reports=identity_revision>=152)
                       if identity_revision>=133 else None)
     sibling_report = (mixed_sibling_report(cue_pattern,interrupted_gestures=identity_revision>=151,
-                                          balanced_siblings=identity_revision>=167)
+                                          balanced_siblings=identity_revision>=167,
+                                          demonstration_asides=identity_revision>=171)
                       if identity_revision>=150 else None)
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
@@ -2913,6 +2922,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for fragments,speaker,proof in accepted_offers(list(turns.values()),roles,document.blocks,block_order,attributed_name):
             for fragment in fragments:
                 if fragment['id'] not in reports and speaker not in fragment.get('excluded_speakers',()):
+                    attribute(fragment,speaker,'verified_cast_report')
+                    fragment.pop('candidates',None)
+                    fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=171:
+        from .dialogue_actions import demonstrated_continuations
+
+        for pair,speaker,proof in demonstrated_continuations(
+                list(turns.values()),roles,document.blocks,block_order,attributed_name):
+            for fragment in pair:
+                if attributed_name(fragment) is None:
                     attribute(fragment,speaker,'verified_cast_report')
                     fragment.pop('candidates',None)
                     fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
