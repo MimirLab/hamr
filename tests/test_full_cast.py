@@ -1152,6 +1152,47 @@ def test_full_cast_reporting_manner_stays_out_of_nominal_identity():
         assert printed == fragment['surface_label']
 
 
+@pytest.mark.parametrize(('source','previous','speaker','narration'), [
+    ('“Stay back,” cried a tanned, muscular woman.', 'a tanned',
+     'a tanned, muscular woman', 'cried a tanned, muscular woman.'),
+    ('“Try again,” said a tall, fork-bearded elder.', 'a tall',
+     'a tall, fork-bearded elder', 'said a tall, fork-bearded elder.'),
+    ('“Yes,” said the freak slowly, “I know.”', 'the freak slowly',
+     'the freak', 'said the freak slowly,'),
+    ('“Wait,” said the guard, watching the young woman.', 'the guard',
+     'the guard', 'said the guard, watching the young woman.'),
+    ('“Stop,” said the guard, a young woman.', 'the guard',
+     'the guard', 'said the guard, a young woman.'),
+])
+def test_reporting_description_keeps_the_printed_person_and_narration(source, previous, speaker, narration):
+    document = Document('A meeting','text','edition',[Block('scene',source,{})])
+    old = plan(document,{'full_cast':True},rule_revision='faithful-190')
+    current = plan(document,{'full_cast':True})
+    old_fragments = old['full_cast']['quotation_fragments']
+    fragments = current['full_cast']['quotation_fragments']
+    assert old_fragments[0]['surface_label'] == previous
+    assert [row['parts'] for row in fragments] == [row['parts'] for row in old_fragments]
+    assert [row['surface_label'] for row in fragments] == [speaker] * len(fragments)
+    assert len({row['speaker'] for row in fragments}) == 1
+    for row in fragments:
+        mention = row['mention']
+        assert mention['block'] == 'scene'
+        assert source[mention['start']:mention['end']] == speaker
+    assert [row['text'] for row in current['utterances'] if row['cast']['speaker'] == 'narrator'] == [narration]
+    assert ' '.join(row['text'] for row in current['utterances']) == source
+
+
+def test_reporting_description_respects_a_source_bound_cast_assignment():
+    source = '“Stay back,” cried a tanned, muscular woman.'
+    document = Document('A meeting','text','edition',[Block('scene',source,{})])
+    old = plan(document,{'full_cast':True},rule_revision='faithful-190')
+    role = old['full_cast']['quotation_fragments'][0]['speaker']
+    recipe = {'source_sha256':document.source_sha256,'roles':{role:'cast:david-attenborough'}}
+    current = plan(document,{'full_cast':recipe})['full_cast']
+    assert current['quotation_fragments'][0]['speaker'] == role
+    assert next(row['voice'] for row in current['roles'] if row['id'] == role) == 'cast:david-attenborough'
+
+
 def test_household_and_station_roles_leave_the_manner_in_the_reporting_clause():
     lines = [
         '“Come,” said her mistress kindly, “You must tell me.”',

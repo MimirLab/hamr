@@ -52,6 +52,7 @@ REPORTING_HEAD = re.compile(
     r'father|mother|brother|sister|son|daughter|husband|wife|servant|maid|porter|clerk|detective|'
     r'guard|soldier|priest|officer|nurse|teacher|tutor|croupier|chaplain|innkeeper|landlord|'
     r'waiter|speaker|voice|baroness|count|countess|duke|duchess|prince|princess)$',re.I)
+ADDITIONAL_NOMINAL_REPORT_HEADS = frozenset({'elder', 'freak'})
 REPORTING_GESTURE = re.compile(
     r'\s+(?:fingering|stroking|twirling|smoothing|touching)\s+(?:the|his|her|their)\s+'
     r'(?:(?:little|long|short|black|white|gr[ae]y|brown|curled)\s+){0,3}'
@@ -257,7 +258,7 @@ def reporting_actor(match):
     return match
 
 
-def nominal_report_end(actor, *, household_roles=False, established=frozenset()):
+def nominal_report_end(actor, *, household_roles=False, established=frozenset(), additional_heads=False):
     from .dialogue_identity import person_name
     from .dialogue_titles import OFFICES
     from .performance import ROLE_DETERMINER
@@ -273,6 +274,7 @@ def nominal_report_end(actor, *, household_roles=False, established=frozenset())
                      and ' '.join(subject.casefold().split()) in established
                      and person_name(subject[determiner.end():]))
     if (distinct_name or REPORTING_HEAD.search(subject) or head in OFFICES
+            or additional_heads and head in ADDITIONAL_NOMINAL_REPORT_HEADS
             or household_roles and head.rsplit('-',1)[-1] in ('master','mistress')):
         return adverb.start()
     return len(actor)
@@ -303,12 +305,14 @@ def reporting_subject(actor, inverted):
 
 
 def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, fixed, source_sha,
-                             *, household_roles=False, known_forms=False, manner_phrases=False):
+                             *, household_roles=False, known_forms=False, manner_phrases=False,
+                             additional_heads=False):
     """Correct the name of an owned role without changing who owns a quotation."""
     from .dialogue_identity import bind_names
 
     def subject_end(text, established):
-        end = nominal_report_end(text,household_roles=household_roles,established=established)
+        end = nominal_report_end(text,household_roles=household_roles,established=established,
+                                 additional_heads=additional_heads)
         if manner_phrases and (phrase:=REPORTING_MANNER_PHRASE.search(text[:end])):
             return phrase.start()
         return end
@@ -462,6 +466,27 @@ def attached_report_continuations(text, quotes, observed, recipes, bridge_blocks
     return sorted(reports.values(),key=lambda row:row['quote'].start)
 
 
+def extend_descriptive_report(actor, suffix, end):
+    """Finish a comma-separated modifier list at its printed human noun."""
+    from .dialogue_titles import OFFICES
+    from .performance import ROLE_DETERMINER, ROLE_WORD
+
+    # A complete subject can be followed by a vocative, apposition, or action.
+    # Only extend an incomplete determiner phrase with lower-case modifiers.
+    modifier = rf'(?=[a-z])(?![a-z-]*ing\b){ROLE_WORD}'
+    if (not re.fullmatch(rf'{ROLE_DETERMINER}[ \t]+{modifier}(?:[ \t]+{modifier}){{0,2}}', actor)
+            or REPORTING_HEAD.search(actor)
+            or actor.split()[-1] in OFFICES | ADDITIONAL_NOMINAL_REPORT_HEADS | REPORTING_SUBJECT_HEADS):
+        return end
+    phrase = re.compile(
+        rf'(?:,[ \t]+{modifier}){{1,3}}[ \t]+'
+        r'(?:man|woman|boy|girl|child|person|fellow|bloke|stranger|elder)'
+        r'(?=[ \t]*(?:[,.;:!?…—–]|$))'
+    )
+    match = phrase.match(suffix, end)
+    return match.end() if match else end
+
+
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
@@ -475,7 +500,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False,
                     wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
                     native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
-                    action_reports=False, interposed_reports=False, repeated_word_reports=False):
+                    action_reports=False, interposed_reports=False, repeated_word_reports=False,
+                    descriptive_subjects=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
     from .dialogue_titles import fold_title_wraps
@@ -798,6 +824,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         actor_field = 'described' if titled_name and match['descriptor'] in TITLE_QUALIFIERS else 'actor'
         first,last = match.span(actor_field)
         actor = match[actor_field]
+        if (descriptive_subjects and suffix_match and not titled_name
+                and match.start('verb') < first and last == match.end()
+                and (keep_reporting_subject is None or not keep_reporting_subject(actor))):
+            last = extend_descriptive_report(actor, suffix, last)
+            actor = suffix[first:last]
         if (action_reports and not suffix_match
                 and (complement := REPORTING_COMPLEMENT_SUBJECT.fullmatch(actor))):
             first += complement.start('subject')
@@ -1314,7 +1345,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  titled_epithets=identity_revision>=99,native_title_wraps=native_title_wraps,
                                  wrapped_preposed_reports=identity_revision>=101,inline_title_wraps=identity_revision>=105,
                                  action_reports=identity_revision>=107,interposed_reports=identity_revision>=108,
-                                 repeated_word_reports=identity_revision>=109)
+                                 repeated_word_reports=identity_revision>=109,
+                                 descriptive_subjects=identity_revision>=118)
         if narrative_uses:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in narrative_uses]
         if identity_revision>=100:
@@ -2218,7 +2250,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         separate_reporting_manner(turns,roles,spans,mentions,bindings,blocks,
                                   set(initial_roles)|replaced_roles,document.source_sha256,
                                   household_roles=identity_revision>=49,known_forms=identity_revision>=51,
-                                  manner_phrases=identity_revision>=90)
+                                  manner_phrases=identity_revision>=90,additional_heads=identity_revision>=118)
     if identity_revision>=75:
         from .dialogue_exchange import bodily_replies, echoed_neuter_exchanges
 
