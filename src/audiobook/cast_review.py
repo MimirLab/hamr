@@ -283,4 +283,5 @@ def apply(store, jid, revision, operation, approval):
     job = store.get(jid)
     check_revision(job,revision)
     recipe = edited_recipe(job,operation,store=store)
-    return repair(store,jid,cast_policy=recipe,expect_revision=revision,expected_cast_preview=approval)
+    return repair(store,jid,cast_policy=recipe,expect_revision=revision,expected_cast_preview=approval,
+                  cast_operation=operation)

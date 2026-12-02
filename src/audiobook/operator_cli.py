@@ -100,6 +100,8 @@ def capabilities(parser):
                           'review_data':'hamr cast review JOB --json',
                           'preview_edit':'hamr cast review JOB --edit FILE --json',
                           'apply_edit':'hamr cast review JOB --edit FILE --apply --json',
+                          'tickets':'hamr cast tickets --json',
+                          'report':'hamr cast report JOB OCCURRENCE --expect-revision N --expected SPEAKER --reason EVIDENCE',
                           'repair':'hamr repair JOB --cast-file FILE --expect-revision REVISION',
                           'voice_choices':['built-in cast','saved reference','narrator'],
                           'details':'plan.full_cast; plan.utterances[].cast'},
