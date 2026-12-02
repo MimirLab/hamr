@@ -2762,6 +2762,71 @@ def test_witnessed_visit_preserves_narrator_and_visitor_speech(case):
     assert owners[prior]==owners[repeat]==(None if case=='unmatched_repeat' else actor)
 
 
+@pytest.mark.parametrize('case',['continued','two_requests','new_chapter','different_topic','new_subject','intervening','fixed'])
+def test_direction_callback_names_a_visitor_only_inside_the_continued_encounter(case):
+    request = '“I came down from the hills,” said the visitor. He held up his lantern. “Do you know where the north path is?”'
+    answer = '“Well,” he said gently. “I’ll tell the lookout what happened.”'
+    resume = 'And he would send Maeve a note. Just in case. “But first. About those directions—”'
+    if case=='different_topic':
+        resume = resume.replace('those directions','the lantern')
+    if case=='new_subject':
+        resume = resume.replace('And he','And she')
+    story = [
+        '“I brought a lantern,” said Niall.',
+        '***',
+        'The visitor waited by the bridge.',
+        '“Who are you?” asked Vera.',
+        request,
+        '“You must tell the lookout the river has risen,” said Vera.',
+        'Chapter II' if case=='new_chapter' else '***',
+        'It was a lot to take in. He wondered how serious the flood was.',
+        answer,
+        resume,
+        'Just then, a messenger burst from the bushes. “Fire!” he shouted.',
+        'Niall heard bells on the ridge.',
+        '***',
+        '“I have the keys,” said the visitor.',
+    ]
+    if case=='two_requests':
+        story.insert(5,'“Do you know where the bridge is?” asked Vera.')
+    if case=='intervening':
+        story.insert(9,'Niall joined the people standing by the bridge.')
+    document = Document('The Flood','text','edition',[Block(str(i),line,{}) for i,line in enumerate(story)])
+    baseline = plan(document,{'full_cast':{}},rule_revision='faithful-301')
+    settings = {}
+    if case=='fixed':
+        role = next(fragment['speaker'] for fragment in baseline['full_cast']['quotation_fragments']
+                    if fragment['parts'][0]['block']=='4')
+        settings = {'roles':{role:{'label':'the visitor','voice':'narrator'}},'source_sha256':'edition'}
+    current = plan(document,{'full_cast':settings})
+    old,new = (result['full_cast']['quotation_fragments'] for result in (baseline,current))
+    assert [row['parts'] for row in old]==[row['parts'] for row in new]
+    if case!='fixed':
+        assert re.findall(r'\w+', ' '.join(row['text'] for row in baseline['utterances'])) == re.findall(
+            r'\w+', ' '.join(row['text'] for row in current['utterances']))
+    named, = [row for row in current['full_cast']['roles'] if row['label']=='Niall']
+    assert 'the visitor' not in named.get('aliases',())
+    links = [row for row in current['full_cast'].get('identity_links',())
+             if row.get('basis')=='resumed_direction_request']
+    owners = {''.join(story[int(part['block'])][part['start']:part['end']] for part in row['parts']):row
+              for row in new}
+    clues = ['“I came down from the hills,”','“Do you know where the north path is?”',
+             '“Well,”','“I’ll tell the lookout what happened.”','“But first. About those directions—”']
+    if case=='continued':
+        link, = links
+        assert link['role']==named['id']
+        for part in link['evidence']:
+            assert digest(story[int(part['block'])][part['start']:part['end']].encode())==part['sha256']
+        assert all(owners[text]['speaker']==named['id'] for text in clues)
+        assert owners['“Fire!”']['speaker']!=named['id']
+        assert any(row['cast']['speaker']=='narrator' and 'Niall heard bells' in row['text']
+                   for row in current['utterances'])
+    else:
+        assert not links
+        assert owners[clues[0]]['speaker']!=named['id']
+    assert owners['“I have the keys,”']['speaker']!=named['id']
+
+
 @pytest.mark.parametrize('case',['confirmed','same_title','different_caller','different_request',
                                 'refusal','different_paragraph','ambiguous','distinct','one_gloss','explicit',
                                 'pdf_wrap','pdf_report_column','pdf_gloss_column'])

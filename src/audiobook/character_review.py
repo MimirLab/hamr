@@ -96,7 +96,7 @@ def witness(locations, offsets, text, start, end):
 
 
 def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, redirected=None, scope=None,
-                distinct=None, preferred_scope=None, join_scopes=False):
+                distinct=None, preferred_scope=None, join_scopes=False, retain_forms=True):
     a,b = bindings[short,preferred_scope],bindings[long,scope]
     if b in fixed:
         a,b = b,a
@@ -106,7 +106,8 @@ def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, re
     if join_scopes:
         roles[a]['scope_scenes'] = sorted({scene for role in (a,b)
             for scene in roles[role].get('scope_scenes',[roles[role]['scope_scene']])})
-    roles[a]['aliases'] = list(dict.fromkeys([*roles[a].get('aliases',[]),*roles[b].get('aliases',[])]))
+    if retain_forms:
+        roles[a]['aliases'] = list(dict.fromkeys([*roles[a].get('aliases',[]),*roles[b].get('aliases',[])]))
     for form in bindings:
         if bindings[form]==b:
             bindings[form] = a

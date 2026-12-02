@@ -2085,6 +2085,28 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     role['scope_scenes'] = sorted({arrival,*role['scope_scenes']})
                     approved.append({**link,'scenes':sorted({arrival,earlier,later})})
                     recognized.append((arrival,later,link['role'],visit,evidence))
+        if identity_revision>=130:
+            from .dialogue_callbacks import resumed_direction_requests
+
+            for name,descriptor,scope,evidence,fragments,report in resumed_direction_requests(
+                    scenes,reports,bindings,roles,block_order):
+                if bindings[descriptor,scope] in fixed:
+                    continue
+                link = merge_alias(bindings,roles,fixed,name,descriptor,evidence,
+                                   basis='resumed_direction_request',redirected=redirected,
+                                   scope=scope,distinct=distinct,retain_forms=False)
+                if not link:
+                    continue
+                approved.append({**link,'scene':scope})
+                for fragment,observed in zip(fragments,(report,None,None),strict=True):
+                    attribute(fragment,link['role'],'verified_cast_report',observed)
+                    fragment.pop('candidates',None)
+                    fragment['attribution_witness'] = {'kind':'exchange','parts':[
+                        {'block':part['block'],'start':part['start'],'end':part['end'],
+                         'visible_sha256':part['sha256']} for part in evidence]}
+                reported = fragments[0]['id']
+                antecedents.add(reported)
+                narrated_subjects[reported] = link['role']
         visits = []
         if identity_revision>=18:
             from .dialogue_visits import exchanges, reconcile

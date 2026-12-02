@@ -1,7 +1,8 @@
-"""Follow a quoted agreement when the same named caller is reminded of it."""
+"""Follow exchanges that explicitly refer back to an earlier utterance."""
 
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import pairwise
 import re
 
 from .core import digest
@@ -27,6 +28,18 @@ RECALL_RESULT = re.compile(r"\band you(?:'ve| have) (?:got|received) it[.!]$",re
 REQUESTER_SURPRISE = re.compile(r"i (?:didn't|did not) know (?:it|that)[,.!]",re.I)
 RECIPIENT_SURPRISE = re.compile(r"(?:oh,\s+)?(?:have|did) (?:we|i)\?",re.I)
 FORGOTTEN = re.compile(r"(?:so[, ]+)?you(?:'ve| have) forgotten\?",re.I)
+DIRECTIONS_QUESTION = re.compile(
+    r"\b(?:where (?:is|are) [^.!?]{3,96}|where [^.!?]{3,92} (?:is|are)"
+    r"|how (?:can|do) (?:i|we) get to [^.!?]{3,96})\?",re.I)
+RESUMED_DIRECTIONS = re.compile(r"(?:^|[.!?]\s+)about those directions[—–-]+$",re.I)
+RESUMED_THOUGHT = re.compile(
+    r"\s*(?:and\s+)?(?P<pronoun>he|she|they)\s+(?:would|could|should|wondered|thought)\b",re.I)
+INTERRUPTION = re.compile(
+    r"\s*(?:just\s+)?then,?\s+(?:a|an|the)\s+(?:[a-z-]+\s+){1,4}"
+    r"(?:burst|ran|rushed|stumbled|came|called|cried|shouted|broke)\b[^.!?\n]{0,120}[.!?]?\s*",re.I)
+PERCEIVER = re.compile(
+    rf"\s*(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})\s+"
+    r"(?i:heard|saw|felt|noticed)\b")
 
 
 @dataclass(frozen=True)
@@ -108,6 +121,74 @@ def source_parts(text, locations, *ranges):
     return [{'block':block.id,'start':max(start,a)-start,'end':min(end,b)-start,
              'sha256':digest(text[max(start,a):min(end,b)].encode())}
             for a,b in ranges for block,start,end in locations if start<b and a<end]
+
+
+def resumed_direction_requests(scenes, reports, bindings, roles, block_order):
+    """Link a scoped visitor when their interrupted request resumes in the same encounter."""
+    from .character_review import descriptor_multiplicity
+    from .dialogue_context import compatible
+    from .dialogue_visits import narrative
+
+    for earlier,later in pairwise(scenes):
+        frame,prior,previous,locations = earlier
+        next_frame,text,quotes,following = later
+        if frame!=next_frame or len(quotes)<4:
+            continue
+        first,answer,pickup,interrupt = quotes[:4]
+        scope = previous[0]['fragment']['scene']
+        if pickup['fragment']['scene']!=scope+1 or not RESUMED_DIRECTIONS.search(spoken(text,pickup)):
+            continue
+        offers = [index for index,row in enumerate(previous) if DIRECTIONS_QUESTION.search(spoken(prior,row))]
+        if len(offers)!=1 or offers[0]==0:
+            continue
+        index, = offers
+        lead,question = previous[index-1:index+1]
+        if not (anchor:=own_report(lead,reports)):
+            continue
+        descriptor = normalize_name(anchor['actor'])
+        visitor = lead['fragment']['speaker']
+        if (not descriptor.startswith('the ') or roles.get(visitor,{}).get('scope_scene')!=scope
+                or bindings.get((descriptor,scope))!=visitor or question['fragment']['speaker']!=visitor
+                or len({part['block'] for row in (lead,question) for part in row['fragment']['parts']})!=1
+                or descriptor_multiplicity((descriptor,)).search(narrative(prior,previous,0,len(prior)))):
+            continue
+        report = reports.get(first['fragment']['id'])
+        if (not report or report.get('voice_source') or reports.get(answer['fragment']['id'])
+                or reports.get(pickup['fragment']['id'])
+                or not first['end']<=report['reporting_start']<report['reporting_end']<=answer['start']
+                or text[report['reporting_end']:answer['start']].strip()
+                or any(row['fragment']['speaker'] is not None or row['fragment']['continued']
+                       or row['fragment'].get('narrative_use') for row in (first,answer,pickup))):
+            continue
+        thought = RESUMED_THOUGHT.match(text[answer['end']:pickup['start']])
+        entrance = INTERRUPTION.fullmatch(text[pickup['end']:interrupt['start']])
+        if not (thought and thought['pronoun'].casefold()==report['actor'].casefold() and entrance):
+            continue
+        entered = next((i for i,(_,start,end) in enumerate(following)
+                        if start<=interrupt['start']<end),None)
+        if entered is None or entered+1>=len(following):
+            continue
+        interrupt_block,interrupt_start,interrupt_end = following[entered]
+        named_block,start,end = following[entered+1]
+        answer_block = answer['fragment']['parts'][-1]['block']
+        pickup_block = pickup['fragment']['parts'][0]['block']
+        if (block_order[named_block.id]!=block_order[interrupt_block.id]+1
+                or block_order[pickup_block]!=block_order[answer_block]+1
+                or pickup['end']>interrupt_start
+                or not (named:=PERCEIVER.match(narrative(text,quotes,start,end)))):
+            continue
+        name = normalize_name(named['name'])
+        owner = bindings.get((name,None))
+        if (owner not in roles or not compatible(roles[owner],thought['pronoun'].casefold())
+                or any(row['fragment']['speaker']==owner for row in previous)
+                or interrupt['fragment']['speaker']==owner
+                or len({part['block'] for row in (first,answer) for part in row['fragment']['parts']})!=1):
+            continue
+        evidence = [
+            *source_parts(prior,locations,(lead['start'],question['end'])),
+            *source_parts(text,following,(first['start'],pickup['end']),
+                          (interrupt_start,interrupt_end),(start,start+named.end()))]
+        yield name,descriptor,scope,evidence,(first['fragment'],answer['fragment'],pickup['fragment']),report
 
 
 def exchanges(scenes, reports, bindings, roles, order):
