@@ -1224,6 +1224,26 @@ def test_a_narrated_unmasking_shares_one_actor_and_keeps_the_printed_names(revea
     assert all(row.get('basis')!='narrated_disguise_reveal' for row in fixed_plan.get('identity_links',()))
 
 
+def test_a_paragraph_final_mixed_quote_keeps_the_next_dialogue_turns_separate():
+    lines = ['Mara called, "Can you hear me?”', 'Rhea looked up. "Really?"',
+             '"Really," said Mara. "I saw the lantern."']
+    document = Document('The lantern','text','edition',[
+        Block(str(index), line, {}) for index,line in enumerate(lines)
+    ])
+    prior = plan(document,{'full_cast':True},rule_revision='faithful-192')
+    current = plan(document,{'full_cast':True})
+
+    def printed(book):
+        return [''.join(lines[int(part['block'])][part['start']:part['end']] for part in fragment['parts'])
+                for fragment in book['full_cast']['quotation_fragments']]
+
+    assert '"Really?"' not in printed(prior)
+    assert printed(current) == ['"Can you hear me?”','"Really?"','"Really,"','"I saw the lantern."']
+    parts = current['full_cast']['quotation_fragments'][2]['parts']
+    assert parts == [{'block':'2','start':0,'end':9}]
+    assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
+
+
 def test_reporting_description_respects_a_source_bound_cast_assignment():
     source = '“Stay back,” cried a tanned, muscular woman.'
     document = Document('A meeting','text','edition',[Block('scene',source,{})])

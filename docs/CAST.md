@@ -141,6 +141,8 @@ Full Cast recognizes single quotes and guillemets as well as double quotes aroun
 
 When the enclosing closing mark makes a malformed nested quote boundary clear, Hamr can recover later speakers. The companion keeps the edition’s punctuation.
 
+When a straight-opening quotation ends a paragraph with a curly closing mark, Hamr can keep the following paragraph's dialogue in its own quotation. The companion retains both printed marks.
+
 A complete reporting clause such as “screamed the Gryphon” can identify the character who speaks the quote. The narrator still reads the printed clause.
 
 Choose a built-in clone or a saved voice with `--voice VOICE` for the narrator, or assign it to a specific character in `roles` in a cast recipe. Use `cast:NAME` for a built-in or the saved voice ID for your own reference. Automatic cast roles use original designs from the book. Hamr reports shared conditioning and narrated roles under `voice_allocation` in `hamr cast inspect JOB --json`.

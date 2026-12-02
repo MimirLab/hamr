@@ -120,13 +120,15 @@ class QuoteScan:
     unresolved: list[dict] = field(default_factory=list)
 
 
-def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False):
+def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
+               paragraph_mixed_closer=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
     represents dialogue, a cited title, a term, or somebody quoting earlier words.
     """
-    scan = scan_quotations(text,elided_recipients,repeated_nested_closer)
+    scan = scan_quotations(text,elided_recipients,repeated_nested_closer,
+                           paragraph_mixed_closer=paragraph_mixed_closer)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -134,7 +136,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
         return scan
     # A straight apostrophe at the start of 'tis can be a printed quote.
     # Only revisit openings that never acquired a closing mark.
-    recovered = scan_quotations(text,elided_recipients,repeated_nested_closer,contractions)
+    recovered = scan_quotations(text,elided_recipients,repeated_nested_closer,contractions,
+                                paragraph_mixed_closer=paragraph_mixed_closer)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -146,7 +149,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     return recovered
 
 
-def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=()):
+def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=(), *,
+                    paragraph_mixed_closer=False):
     result = QuoteScan()
     stack = []
     line_has_text = False
@@ -196,6 +200,14 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             # A real closing curly quote distinguishes a nested straight quote.
             mixed = text.find('”', position+1, paragraph_end) < 0
             closes = closes or mixed
+        elif (paragraph_mixed_closer and stack and character == '”' and stack[-1]['closing'] == '"'
+                and before in '.!?…' and (not after or after.isspace())):
+            paragraph_end = text.find('\n\n',position+1)
+            paragraph_end = len(text) if paragraph_end < 0 else paragraph_end
+            # Close the malformed pair at a printed paragraph ending so the
+            # next paragraph's opening mark stays with its own dialogue.
+            if not text[position+1:paragraph_end].strip():
+                closes = mixed = True
         if closes:
             opening = stack.pop()
             result.quotations.append(Quotation(
@@ -1235,7 +1247,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             position += len(block.source)+2
         scan = quotations(text,elided_recipients=identity_revision>=47,
                           repeated_nested_closer=identity_revision>=96,
-                          recover_orphan_apostrophes=identity_revision>=104)
+                          recover_orphan_apostrophes=identity_revision>=104,
+                          paragraph_mixed_closer=identity_revision>=120)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
