@@ -55,6 +55,15 @@ COMMAND = re.compile(
     r'(?:please\s+)?(?:line up|stay|wait|stand|come|sit|keep|follow|listen|take|tell|bring|go|'
     r'get|hold|put|look|open|close|move|run|turn)(?:\s|[.!…]|$)',re.I)
 INWARD_REACTION = re.compile(r'[ \t]+(?:felt|thought|wondered|remembered|realized)\b')
+INSPECTS_OWN_OBJECT = re.compile(
+    r'[ \t]+(?:(?:had to|needed to|stopped to)[ \t]+)?'
+    r'(?:(?:double-)?check(?:ed)?|look(?:ed)? at|examin(?:e|ed)|inspect(?:ed)?|'
+    r'glanc(?:e|ed) at|(?:re)?read|stud(?:y|ied))[ \t]+(?P<possessive>his|her)\b')
+ELLIPTICAL_OBSERVATION = re.compile(
+    r'[ \t]*(?P<summary>(?:[\w’\x27-]+[ \t]+){0,4}[\w’\x27-]+),[ \t]*'
+    r'(?:(?:but|and)[ \t]+)?(?:with|without|except for)[ \t]+[^.!?;:…\r\n“”"]{1,90}'
+    r'(?:…|\.{3})[ \t]*')
+QUIET_REACTION_VERBS = frozenset(('muttered','murmured','whispered','breathed'))
 IMPERSONAL_REFLECTION = re.compile(r'[ \t]*(?:It was|It seemed|It felt)\b')
 REFLECTION_HANDOFF = re.compile(r'\b(?:he|she|they|his|her|their)\b',re.I)
 NARRATION_LEAD = re.compile(r'\s*(?:(?:After|Before|For|At|In) (?:[a-z-]+[ \t]+){0,6}[a-z-]+,\s*)?')
@@ -754,12 +763,17 @@ def reported_account_subjects(text, quotes, locations, roles, reports, block_ord
 
 def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,
                                 communicative_report=False, continued_speech=False, neuter_context=False,
-                                neuter_reactions=False, neuter_self_actions=False, reflected_subject=False):
+                                neuter_reactions=False, neuter_self_actions=False, reflected_subject=False,
+                                observed_reactions=False):
     """Find an attached pronoun tag whose preceding prose keeps one subject."""
     from .boundaries import sentence_spans
     from .core import digest
     from .dialogue_identity import person_name
 
+    if observed_reactions:
+        from .dialogue_actions import PAST_ACTION
+
+        note_action = re.compile(rf'\b{PAST_ACTION}\b')
     scene_names = named_roles(roles,quotes[0]['fragment']['scene'])
     labels = defaultdict(set)
     for label,speaker in scene_names.items():
@@ -785,7 +799,7 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
             continue
         pronoun = report['actor'].casefold()
         block_index = bisect_left(offsets,first+1)-1
-        block,start,_ = locations[block_index]
+        block,start,block_end = locations[block_index]
         end = first
         if not text[start:first].strip() and block_index:
             previous,start,end = locations[block_index-1]
@@ -796,9 +810,15 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
         block_start = start
         lower = quotes[index-1]['end'] if index else 0
         start = max(start,lower)
-        if end<=start or end-start>900 or not text[start:end].rstrip().endswith('.'):
+        if end<=start or end-start>900:
             continue
         prose = text[start:end]
+        observation = (observed_reactions and end==first and pronoun in ('he','she')
+                       and report['reporting_end']<=block_end and len(fragment['parts'])==1
+                       and report['verb'] in QUIET_REACTION_VERBS and prose.rstrip().endswith(('…','...')))
+        finished = prose.rstrip().endswith('.')
+        if not observation and not finished:
+            continue
         if pronoun=='it':
             anchor = NEUTER_REFUSAL.search(prose)
             if anchor is None and neuter_reactions:
@@ -849,6 +869,20 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
                     and not REPORTING_HANDOFF.search(prose,first_name.end())
                     and not REFLECTION_HANDOFF.search(prose,sentence['start'],sentence['end'])):
                 supported = first_name,opening['start']
+        if observation and len(sentences)==2:
+            opening = sentences[0]
+            observer = names.match(prose,opening['start'],opening['end'])
+            note = ELLIPTICAL_OBSERVATION.fullmatch(prose,sentence['start'],sentence['end'])
+            if (note and not note_action.search(note['summary']) and observer
+                    and (inspection:=INSPECTS_OWN_OBJECT.match(prose,observer.end(),opening['end']))
+                    and inspection['possessive']==('his' if pronoun=='he' else 'her')
+                    and not names.search(prose,observer.end()) and not REPORTING_HANDOFF.search(prose,observer.end())
+                    and not SUBJECT_CHANGE.search(prose,inspection.end())
+                    and not REFLECTION_HANDOFF.search(prose,sentence['start'],sentence['end'])
+                    and not protected_ownership(block,{'start':start-block_start,'end':report['reporting_end']-block_start})):
+                supported = observer,opening['start']
+        if not supported and not finished:
+            continue
         if supported:
             mention,witness_start = supported
         else:

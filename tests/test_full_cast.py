@@ -5690,3 +5690,47 @@ def test_scoped_names_and_reflected_subjects_require_their_printed_link(paragrap
             assert 'Mira' not in role['aliases']
     if len(paragraphs)==2 and 'gritted out' in paragraphs[1]:
         assert result['full_cast']['quotation_fragments'][-1].get('basis')!='cast_exchange'
+
+
+@pytest.mark.parametrize('paragraph,closer,tag,expected',[
+    ('Mira checked her chart. A single line, but with the wrong number…','”','she muttered.','Mira'),
+    ('Oren had to read his receipt again. Two charges, with an extra fee at the end...',
+     '"','he murmured.','Oren'),
+    ('Mira checked her chart. A single line, but with the wrong number…','”','he muttered.',None),
+    ('Mira checked her chart and Oren shrugged. A single line, but with the wrong number…',
+     '”','she muttered.',None),
+    ('Mira checked her chart. Oren came over, with a new receipt…','”','she muttered.',None),
+    ('Mira checked her chart. A guard stepped forward, with a lantern…','”','she muttered.',None),
+])
+def test_observer_owns_a_quiet_reaction_after_an_elliptical_note(paragraph,closer,tag,expected):
+    quote = f'"What happened?{closer}'
+    source = f'{paragraph} {quote} {tag}'
+    doc = Document('Receipt','text','elliptical-observation-before-a-report',[
+        Block('m','"I am ready," said Mira.',{}),
+        Block('o','"So am I," said Oren.',{}),
+        Block('p',source,{})])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    roles = {r['id']:r['label'] for r in cast['roles']}
+    observed, = [row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='p']
+    if expected:
+        assert roles[observed['speaker']]==expected
+        assert observed['basis']=='cast_exchange'
+        proof = observed['attribution_witness']['parts']
+        assert proof[0]['start']==0 and source[:proof[0]['end']].rstrip()==paragraph
+        assert all(digest(source[p['start']:p['end']].encode())==p['visible_sha256'] for p in proof)
+        assert [(u['text'],u['cast']['label']) for u in result['utterances'][-3:]]==[
+            (paragraph,'Narrator'),(quote,expected),(tag,'Narrator')]
+    else:
+        assert observed.get('basis')!='cast_exchange'
+
+
+def test_ordinary_action_before_an_ascii_ellipsis_keeps_its_existing_speaker():
+    doc = Document('Receipt','text','actor-before-an-ascii-pause',[
+        Block('m','"I am ready," said Mira.',{}),
+        Block('p','Mira rubbed her hands... "What happened?" she muttered.',{}),
+    ])
+    result = plan(doc,{'full_cast':{}})
+    anchor,reply = result['full_cast']['quotation_fragments']
+    assert anchor['speaker']==reply['speaker']
+    assert reply['basis']=='cast_exchange'

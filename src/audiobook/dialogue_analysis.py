@@ -2022,7 +2022,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         text,context,locations,context_roles,context_reports,block_order,
                         communicative_report=identity_revision>=32,continued_speech=identity_revision>=33,
                         neuter_context=identity_revision>=50,neuter_reactions=identity_revision>=51,
-                        neuter_self_actions=identity_revision>=57,reflected_subject=identity_revision>=137)
+                        neuter_self_actions=identity_revision>=57,reflected_subject=identity_revision>=137,
+                        observed_reactions=identity_revision>=138)
             if identity_revision>=30:
                 subjects = chain(subjects,interrupted_reporting_subjects(
                     text,context,locations,context_roles,context_reports))
