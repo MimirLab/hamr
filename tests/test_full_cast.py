@@ -5259,3 +5259,14 @@ def test_returning_callers_report_and_repeat_preserve_the_two_actors(confirmed):
                    for r in recovered)
     else:
         assert not recovered
+
+
+@pytest.mark.parametrize('tag,expected', [('', 'Felix'), (' said Tamar.', 'Tamar')])
+def test_named_split_report_tolerates_a_mixed_closing_mark(tag,expected):
+    source = '"Leave the lamp," Felix snapped. "I can see from here!”'+tag
+    document = Document('Lamp','text','split-report',[Block('p',source,{})])
+    full_cast = plan(document,{'full_cast':True})['full_cast']
+    labels = {role['id']:role['label'] for role in full_cast['roles']}
+    fragments = full_cast['quotation_fragments']
+    assert [labels[quote['speaker']] for quote in fragments]==['Felix',expected]
+    assert fragments[1]['mixed_delimiters']

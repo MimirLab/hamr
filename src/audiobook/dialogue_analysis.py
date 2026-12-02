@@ -571,7 +571,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
                     native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
                     action_reports=False, interposed_reports=False, repeated_word_reports=False,
-                    named_speech_cues=False):
+                    named_speech_cues=False, split_vocal_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import account_aside
     from .dialogue_titles import fold_title_wraps
@@ -608,6 +608,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         action_report = preposed_reporting_pattern(verb,adverb)
     forward = rf'{speaker}\s+{aux}{verb}{adverb}'
     reverse = rf'{verb}\s+{speaker}{adverb}'
+    split_vocal = re.compile(
+        rf'[ \t]+{speaker}[ \t]+(?P<verb>snarled|growled|barked|huffed|snapped)(?=[.,][ \t]*$)')
     before = re.compile(rf'(?<!\w){forward}\s*[:,]\s*$')
     wrapped_before = (re.compile(before.pattern.replace(r'\ ',r'\s+')) if wrapped_preposed_reports else None)
     before_inverted = re.compile(rf'(?<!\w){reverse}\s*[:,]\s*$')
@@ -798,6 +800,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             elif suffix_match and suffix_match['verb']=='hissed':
                 if not attached or CAPITALIZED_DETERMINER.match(suffix_match['actor']):
                     suffix_match = None
+            if (suffix_match is None and attached and split_vocal_reports and seam==following
+                    and index+1<len(outer) and text[quote.start]==text[following]):
+                suffix_match = reporting_actor(split_vocal.match(suffix))
             if suffix_match is None and attached:
                 suffix_match = next((candidate for pattern in complete_tags
                                      if (candidate:=reporting_actor(pattern.match(suffix)))),None)
@@ -993,7 +998,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
 def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False,
                            gestural_continuations=False, native_order=None, viewpoint_asides=False,
                            resumed_asides=False, action_continuations=False, participial_continuations=False,
-                           parenthetical_roles=None):
+                           parenthetical_roles=None, mixed_closing=False):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     from .dialogue_context import HANDOFF, REPORTING_HANDOFF, continues_native_paragraph, protected_ownership
     from .dialogue_callbacks import attested_continuation
@@ -1009,11 +1014,16 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             following = reports.get(second['id'])
             viewpoint = (viewpoint_asides and first.get('basis')=='first_person_viewpoint'
                          and report and report['actor']=='I')
+            mixed_tail = (mixed_closing and second['mixed_delimiters'] and not first['mixed_delimiters']
+                          and first['parts'][-1]['block']==second['parts'][0]['block']
+                          and text[right['start']]=='"' and text[right['end']-1]=='”'
+                          and len(second['parts'])==1 and not following)
             if (not (first.get('basis')=='explicit_reporting_clause' or narrated or viewpoint)
                     or second['speaker'] is not None
                     or not report or report.get('voice_source') or report.get('kinship_report')
                     or second.get('narrative_use') or 'spoken_form' in second
-                    or any(f['continued'] or f['mixed_delimiters'] for f in (first,second))):
+                    or first['mixed_delimiters'] or second['mixed_delimiters'] and not mixed_tail
+                    or first['continued'] or second['continued']):
                 continue
             resumed = resumed_asides and narrated and (
                 report['verb'] in ('continued','resumed') or report.get('account_resumption'))
@@ -1414,7 +1424,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  wrapped_preposed_reports=identity_revision>=101,inline_title_wraps=identity_revision>=105,
                                  action_reports=identity_revision>=107,interposed_reports=identity_revision>=108,
                                  repeated_word_reports=identity_revision>=109,
-                                 named_speech_cues=identity_revision>=117)
+                                 named_speech_cues=identity_revision>=117,
+                                 split_vocal_reports=identity_revision>=124)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -2225,6 +2236,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             action_continuations=identity_revision>=78,
             participial_continuations=identity_revision>=83,
             parenthetical_roles=roles if identity_revision>=108 else None,
+            mixed_closing=identity_revision>=124,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if report.get('titled_epithet'):
