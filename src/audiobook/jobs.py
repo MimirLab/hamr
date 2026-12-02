@@ -1453,15 +1453,18 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
 
                 reference_refresh = discard_edited_references(j,prior_cast)
             full_cast.bind(store,j,preserve_choices=cast_policy is None or _dossier_refresh_from is not None)
-            if cast_policy is not None or upgrade_rules or j.get('cast_dossier_refresh'):
-                from .cast_dossier_repair import pending_roles
+            from .cast_dossier_repair import pending_attributions, pending_roles
 
-                if roles:=pending_roles(j['plan']):
-                    j['cast_dossier_refresh'] = {'state':'pending','roles':roles}
+            attributions = pending_attributions(j['plan'])
+            if cast_policy is not None or upgrade_rules or j.get('cast_dossier_refresh') or attributions:
+                roles = pending_roles(j['plan'])
+                if roles or attributions:
+                    j['cast_dossier_refresh'] = {'state':'pending','roles':roles,
+                                               **({'attributions':attributions} if attributions else {})}
                 else:
                     j.pop('cast_dossier_refresh',None)
-                if roles and _dossier_refresh_from is not None:
-                    raise Error('cast_dossier_changed','The repaired character evidence differs from the planned source.')
+                if (roles or attributions) and _dossier_refresh_from is not None:
+                    raise Error('cast_dossier_changed','The updated cast still has source evidence awaiting review.')
             if cast_policy is not None and voice is None and not upgrade_rules:
                 candidates = {u['performance_candidate']['id']:u for u in j['plan']['utterances']
                               if 'performance_candidate' in u}

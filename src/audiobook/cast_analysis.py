@@ -387,8 +387,13 @@ def apply(analysis, receipt=None):
     analysis.discovery['unresolved'] = [part for part in analysis.discovery['unresolved']
         if part['reason']!='unresolved_reporting_mention'
         or (part['block'],part['start'],part['end']) not in resolved_parts]
+    pending = []
+    if analysis.discovery['identity_revision']>=128:
+        reviewed = choices.keys()-set(stale)
+        pending = sorted(eligible.keys()-reviewed-set(receipt['oversized'])-inherited.keys())
     return {'profile':receipt['profile'],'receipt_sha256':receipt['sha256'],
             'reviewed':len(choices),'applied':applied,'stale':stale,
+            **({'pending_attributions':pending} if pending else {}),
             'context_changed':context_changed,
             **({'inherited_continuations':inherited} if inherited else {}),
             **({'attribution_flags':flagged} if flagged else {}),
@@ -533,6 +538,39 @@ class Passages:
                   for a,b,block in self.blocks[max(0,bisect_right(self.edges,start)-1):bisect_right(self.edges,end)]
                   if a<b and a<end and start<b]
         return messages,schema,requested,roles,source
+
+
+def propose_attributions(runtime,passages,batch,padding,context):
+    """Request and bind decisions to the exact eligible source occurrences."""
+    messages,schema,requested,roles,source = passages.request(batch,padding,context)
+    budget = 16*len(batch)+16
+    reply,observed = runtime.decide(messages,schema,budget,retry_timeout=len(batch)==1)
+    if reply.keys()!=requested.keys() or any(
+            reply[slot] not in schema['properties'][slot]['enum'] for slot in requested):
+        raise Error('cast_analysis_reply','Local cast analysis returned an invalid speaker or quotation ID.')
+    identifiers = [target['id'] for target in batch]
+    document = passages.analysis.document
+    run = {'request_sha256':key([document.source_sha256,identifiers,messages,schema,source]),
+           'reply_sha256':key(reply),'source':source,'observed':observed,'targets':identifiers}
+    choices = {target['id']:{'parts':target['proof'],'speaker':roles.get(reply[slot]) if reply[slot]!='viewpoint' else None,
+                            **({'viewpoint_fallback':True} if reply[slot]=='viewpoint' else {}),
+                            'request_sha256':run['request_sha256']}
+               for slot,target in requested.items()}
+    return run,choices
+
+
+def verify_attributions(runtime,passages,batch,context,receipt):
+    reviews,audit = identify(runtime,passages,batch,context)
+    receipt.setdefault('attribution_runs',[]).extend(audit)
+    for identifier,review in reviews.items():
+        choice = receipt['proposals'][identifier]
+        verdict = review['verdict']
+        speaker = choice['speaker']
+        if verdict in ('supported','recovered','family_context'):
+            speaker = review['reviewed_speaker']
+        elif verdict in ('prose','conflict') or review.get('reason'):
+            speaker = None
+        receipt['decisions'][identifier] = {**choice,'speaker':speaker,'attribution_review':review}
 
 
 def dossier_packets(analysis, receipt):
@@ -796,10 +834,9 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                         return
                     # Split by the native tokenizer's actual budget, keeping
                     # each target quote intact and context on both sides.
+                    budget = 16*len(batch)+16
                     try:
-                        messages,schema,requested,roles,source = passages.request(batch,padding,recipe.context)
-                        budget = 16*len(batch)+16
-                        reply,observed = runtime.decide(messages,schema,budget,retry_timeout=len(batch)==1)
+                        run,choices = propose_attributions(runtime,passages,batch,padding,recipe.context)
                     except ContextLimit:
                         if len(batch)>1:
                             split()
@@ -820,21 +857,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                             raise
                         split()
                         return
-                    if reply.keys()!=requested.keys() or any(
-                        reply[slot] not in schema['properties'][slot]['enum'] for slot in requested
-                    ):
-                        raise Error('cast_analysis_reply','Local cast analysis returned an invalid speaker or quotation ID.')
-                    provenance = {'request_sha256':key([doc.source_sha256,identifiers,messages,schema,source]),
-                                  'reply_sha256':key(reply),'source':source,'observed':observed,
-                                  'targets':identifiers}
-                    receipt['runs'].append(provenance)
-                    for slot,target in requested.items():
-                        choice = reply[slot]
-                        speaker = roles.get(choice) if choice!='viewpoint' else None
-                        receipt[first_pass][target['id']] = {
-                            'parts':target['proof'],'speaker':speaker,
-                            **({'viewpoint_fallback':True} if choice=='viewpoint' else {}),
-                            'request_sha256':provenance['request_sha256']}
+                    receipt['runs'].append(run)
+                    receipt[first_pass].update(choices)
                     save()
                     fault('after_cast_analysis_batch')
 
@@ -854,18 +878,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                                  if target['id'] not in receipt['decisions']]
                         if not batch:
                             continue
-                        verified,audit = identify(acquire(),passages,batch,recipe.context)
-                        receipt['attribution_runs'].extend(audit)
-                        for identifier,verification in verified.items():
-                            choice = proposals[identifier]
-                            verdict = verification['verdict']
-                            speaker = choice['speaker']
-                            if verdict in ('supported','recovered','family_context'):
-                                speaker = verification['reviewed_speaker']
-                            elif verdict in ('prose','conflict') or verification.get('reason'):
-                                speaker = None
-                            receipt['decisions'][identifier] = {**choice,'speaker':speaker,
-                                                                'attribution_review':verification}
+                        verify_attributions(acquire(),passages,batch,recipe.context,receipt)
                         save('after_cast_source_identification')
 
             if not actors.get('complete') or not scenes.get('complete'):

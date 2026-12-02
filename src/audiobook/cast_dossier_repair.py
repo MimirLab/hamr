@@ -1,4 +1,4 @@
-"""Refresh source-bound character dossiers after an ownership edit."""
+"""Refresh source-bound dialogue attribution and character dossiers after a replan."""
 from contextlib import contextmanager, ExitStack
 from copy import deepcopy
 
@@ -16,6 +16,10 @@ def pending_roles(plan):
         issue['reason']=='evidence_changed' for issue in row.get('biography',{}).get('unresolved',())))
 
 
+def pending_attributions(plan):
+    return plan.get('full_cast',{}).get('analysis',{}).get('pending_attributions',[])
+
+
 def checkpoint_binding(doc, config, rules, profile):
     return key([doc,rules,config,profile])
 
@@ -28,22 +32,73 @@ def saved_progress(store, job):
     binding = checkpoint_binding(job['document'],plan['policy']['full_cast'],plan['rule_revision'],profile)
     progress = cast_analysis.saved_progress(store.path(job)/'cast-dossier-repair.json',
                                             job['document']['source_sha256'],binding=binding)
-    progress['roles_to_refresh'] = len(job['cast_dossier_refresh']['roles'])
+    repair = job['cast_dossier_refresh']
+    progress['roles_to_refresh'] = len(repair['roles'])
+    if repair.get('attributions'):
+        progress['attributions_to_refresh'] = len(repair['attributions'])
     return progress
 
 
+def review_pending(runtime,analysis,pending,receipt,context,save,progress):
+    """Review only the occurrences not covered by the saved analysis."""
+    from .local_text import ContextLimit, DecisionTimeout
+
+    pending = set(pending)
+    targets = [row for row in cast_analysis.targets(analysis) if row['id'] in pending]
+    if {row['id'] for row in targets}!=pending:
+        raise Error('cast_analysis_receipt','The eligible speaker targets changed during cast repair.')
+    cast_analysis.apply(analysis,{**receipt,'sha256':key(receipt)})
+    passages = cast_analysis.Passages(analysis)
+    proposals = receipt.setdefault('proposals',{})
+    done = set(proposals)|set(receipt['oversized'])
+    def propose(batch,padding=1800):
+        try:
+            run,choices = cast_analysis.propose_attributions(runtime,passages,batch,padding,context)
+        except (ContextLimit,DecisionTimeout) as error:
+            if isinstance(error,DecisionTimeout) and (len(batch)==1 or runtime.exhausted):
+                raise
+            if len(batch)>1:
+                middle = len(batch)//2
+                propose(batch[:middle],padding)
+                propose(batch[middle:],padding)
+            elif padding:
+                propose(batch,0)
+            else:
+                receipt['oversized'].append(batch[0]['id'])
+                save('after_cast_repair_proposal')
+            return
+        receipt['runs'].append(run)
+        proposals.update(choices)
+        save('after_cast_repair_proposal')
+
+    missing = [row for row in targets if row['id'] not in done]
+    if missing:
+        progress('proposals',len(proposals)+len(receipt['oversized'])+len(missing))
+        width = min(48,max(1,context//128))
+        for start in range(0,len(missing),width):
+            propose(missing[start:start+width])
+    unchecked = [(row,proposals[row['id']]['speaker']) for row in targets
+                 if row['id'] in proposals and row['id'] not in receipt['decisions']]
+    if unchecked:
+        progress('verification',len(receipt['decisions'])+len(unchecked))
+        for start in range(0,len(unchecked),6):
+            cast_analysis.verify_attributions(runtime,passages,unchecked[start:start+6],context,receipt)
+            save('after_cast_repair_verification')
+
+
 def refresh(store, doc, config, rules, checkpoint):
-    """Reuse exact approved attribution and all unchanged evidence packets."""
+    """Reuse unchanged speaker decisions and character evidence packets."""
     from .cast_setup import active, verified_recipe, verify_cache
     from .local_text import LocalTextRuntime
 
     original = config['analysis']
-    analysis = Analysis(doc,config,identity_revision=for_rules(rules),
-                        shared_speech=rules in SHARED_SPEECH_RULES,
-                        source_voice_fit=CAST_SOURCE_VOICE_FIT.get(rules,0))
+    options = {'identity_revision':for_rules(rules),'shared_speech':rules in SHARED_SPEECH_RULES,
+               'source_voice_fit':CAST_SOURCE_VOICE_FIT.get(rules,0)}
+    analysis = Analysis(doc,config,**options)
+    pending = (analysis.enhanced or {}).get('pending_attributions',[])
     packets = list(cast_analysis.dossier_packets(analysis,original))
     changed = cast_analysis.missing_dossier_roles(packets,original)
-    if not changed:
+    if not (changed or pending):
         return config
     profile = (active(store) or {}).get('identity')
     binding = checkpoint_binding(doc.json(),config,rules,profile)
@@ -56,14 +111,18 @@ def refresh(store, doc, config, rules, checkpoint):
     if (isinstance(saved,dict) and saved.get('binding')==binding
             and isinstance(saved.get('receipt'),dict) and saved.get('sha256')==key(saved['receipt'])):
         receipt = saved['receipt']
-        changed = cast_analysis.missing_dossier_roles(packets,receipt)
-        if saved.get('complete') and not changed:
-            return {**config,'analysis':{**receipt,'sha256':saved['sha256']}}
+        if saved.get('complete'):
+            if pending:
+                analysis = Analysis(doc,{**config,'analysis':{**receipt,'sha256':saved['sha256']}},**options)
+                packets = list(cast_analysis.dossier_packets(analysis,receipt))
+            changed = cast_analysis.missing_dossier_roles(packets,receipt)
+            if not changed and not (analysis.enhanced or {}).get('pending_attributions'):
+                return {**config,'analysis':{**receipt,'sha256':saved['sha256']}}
     else:
         receipt = deepcopy({name:value for name,value in original.items() if name!='sha256'})
-    cast_analysis.refresh_dossier_work(packets,receipt,changed)
-    prior = receipt.get('last_dossier_repair',{}).get('roles',())
-    receipt['last_dossier_repair'] = {'roles':sorted(changed|set(prior)),'profile':profile}
+        for identifier in pending:
+            receipt['decisions'].pop(identifier,None)
+            receipt.get('proposals',{}).pop(identifier,None)
 
     progress_state = {}
 
@@ -77,8 +136,11 @@ def refresh(store, doc, config, rules, checkpoint):
         progress_state.update(phase=phase,total=total)
         save()
 
+    recipe = None
+
     @contextmanager
     def open_runtime():
+        nonlocal recipe
         recipe,selected = verified_recipe(store)
         if selected!=profile:
             raise Error('cast_analysis_profile_changed','The local text profile changed during cast repair.')
@@ -95,7 +157,22 @@ def refresh(store, doc, config, rules, checkpoint):
             runtime.start()
             return runtime
 
-        cast_analysis.complete_dossiers(acquire,analysis,packets,receipt,save,profile=profile,progress=progress)
+        if pending:
+            if set(pending)-receipt['decisions'].keys()-set(receipt['oversized']):
+                discovery = Analysis(doc,{k:v for k,v in config.items() if k!='analysis'},
+                                     identity=original.get('identity'),defer_role_merges=True,**options)
+                receipt['last_attribution_repair'] = {'targets':pending,'profile':profile}
+                acquire()
+                review_pending(runtime,discovery,pending,receipt,recipe.context,save,progress)
+            analysis = Analysis(doc,{**config,'analysis':{**receipt,'sha256':key(receipt)}},**options)
+            packets = list(cast_analysis.dossier_packets(analysis,receipt))
+        changed = cast_analysis.missing_dossier_roles(packets,receipt)
+        if changed:
+            cast_analysis.refresh_dossier_work(packets,receipt,changed)
+            prior = receipt.get('last_dossier_repair',{}).get('roles',())
+            receipt['last_dossier_repair'] = {'roles':sorted(changed|set(prior)),'profile':profile}
+        if changed or not (receipt['actors'].get('complete') and receipt['scenes'].get('complete')):
+            cast_analysis.complete_dossiers(acquire,analysis,packets,receipt,save,profile=profile,progress=progress)
     save(complete=True)
     fault('after_cast_dossier_repair')
     return {**config,'analysis':{**receipt,'sha256':key(receipt)}}

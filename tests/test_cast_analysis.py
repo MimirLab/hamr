@@ -1977,3 +1977,76 @@ def test_saved_speaker_can_continue_through_one_shared_printed_tag(case):
     else:
         assert quoted[1]['speaker'] is None
         assert 'inherited_continuations' not in result['full_cast']['analysis']
+
+
+def test_rule_upgrade_reviews_missing_attribution_and_resumes_from_saved_proposal(tmp_path,local_model,monkeypatch):
+    from copy import deepcopy
+
+    from audiobook import cast_dossier_repair
+    from audiobook.core import key
+
+    source = tmp_path/'upgraded-cast.txt'
+    source.write_text('“Take this,” said Mira.\n\n“Thank you,” said Jon.\n\n'
+                      'The bell rang.\n\n“The delivery is for me.”\n\n'
+                      'The room fell silent.\n\n“I can wait.”',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    with monkeypatch.context() as old:
+        old.setattr(jobs,'RULES','faithful-221')
+        jid = jobs.create(store,source,'cast:james-burke',{'full_cast':{}},cast_analysis='auto')['job']
+    current = store.get(jid)
+    config = deepcopy(current['plan']['policy']['full_cast'])
+    receipt = config['analysis']
+    quotes = current['plan']['full_cast']['quotation_fragments']
+    target, = [row['id'] for row in quotes if row['parts'][0]['block'] ==
+               next(b['id'] for b in current['document']['blocks'] if b['source']=='“I can wait.”')]
+    removed = receipt['decisions'].pop(target)
+    receipt['proposals'].pop(target)
+    for section in ('runs','attribution_runs'):
+        for run in receipt[section]:
+            run['targets'] = [identifier for identifier in run['targets'] if identifier!=target]
+        receipt[section] = [run for run in receipt[section] if run['targets']]
+    receipt['sha256'] = key({name:value for name,value in receipt.items() if name!='sha256'})
+    approved = deepcopy(receipt['decisions'])
+    assert approved
+    jobs.repair(store,jid,cast_policy=config)
+    jobs.repair(store,jid,upgrade_rules=True)
+    draft = store.get(jid)
+    assert draft['cast_dossier_refresh']['attributions']==[target]
+    assert draft['plan']['full_cast']['analysis']['pending_attributions']==[target]
+    assert jobs.needs_preparation(draft)
+
+    original = local_text.LocalTextRuntime.decide
+    requests = []
+
+    def trace(self,messages,schema,max_tokens,**options):
+        payload = json.loads(messages[1]['content'])
+        if 'requested' in payload:
+            assert payload['requested']==['q1'] and '<q1>“I can wait.”</q1>' in payload['source']
+            verify = payload.get('task')=='identify_with_source'
+            requests.append('verification' if verify else 'proposal')
+            slot = next(slot for slot,value in payload['roles'].items() if value['name']=='Mira')
+            reply = {'speaker':slot,'witness':'none'} if verify else slot
+            return {'q1':reply},{}
+        return original(self,messages,schema,max_tokens,**options)
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',trace)
+
+    def interrupt(point):
+        if point=='after_cast_repair_proposal':
+            raise InterruptedError
+
+    with monkeypatch.context() as broken:
+        broken.setattr(cast_dossier_repair,'fault',interrupt)
+        with pytest.raises(InterruptedError):
+            jobs.finish_intake(store,jid)
+    assert store.get(jid)==draft and requests==['proposal']
+
+    jobs.finish_intake(store,jid)
+    finished = store.get(jid)
+    assert finished['revision']==draft['revision'] and not jobs.needs_preparation(finished)
+    assert 'pending_attributions' not in finished['plan']['full_cast']['analysis']
+    assert requests==['proposal','verification']
+    after = finished['plan']['policy']['full_cast']['analysis']
+    assert {identifier:row for identifier,row in after['decisions'].items() if identifier!=target}==approved
+    assert after['decisions'][target]['parts']==removed['parts']
+    assert actor_rows(finished['plan'],'“I can wait.”')==['Mira']
