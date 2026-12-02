@@ -17,15 +17,12 @@
 body { margin: 0; background: var(--page); color: var(--ink); }
 header { border-bottom: 1px solid var(--line); padding: 1.25rem 0; background: var(--panel); }
 .shell { max-width: 76rem; padding: 0 1.4rem; margin: 0 auto; }
-.kicker { font-size: .76rem; font-weight: 760; letter-spacing: .12em; color: var(--accent); margin: 0; }
 h1 { font: 600 clamp(1.9rem, 4vw, 3rem)/1.14 Georgia, serif; margin: .35rem 0; }
 h2 { margin: .5rem 0; font-size: 1.25rem; }
 h3 { margin: 0; font-size: 1rem; }
 p { margin: .45rem 0; }
+a { color: var(--accent); }
 .layout { display: grid; grid-template-columns: minmax(13rem, 1fr) minmax(0, 3fr); gap: 1.4rem; }
-.character-review main.shell { max-width: 52rem; }
-.character-review .layout { display: block; }
-.character-review .layout > section { display: none; }
 .small, #revision { color: var(--muted); font-size: .9rem; }
 .card, #editor { border: 1px solid var(--line); background: var(--panel); border-radius: .55rem; }
 .card { padding: .85rem 1rem; margin: .6rem 0; }
@@ -48,3 +45,19 @@ audio { display: block; max-width: 100%; margin-top: .25rem; }
 #impact { max-height: 35vh; overflow: auto; }
 [hidden] { display: none !important; }
 @media (max-width: 46rem) { .layout { grid-template-columns: 1fr; } }
+.character-review main.shell { padding-top: .65rem; }
+.character-review .layout { grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr); align-items: start; }
+.character-review aside { position: sticky; top: 1rem; }
+.character-review #roles { max-height: 72vh; overflow: auto; }
+.role-choice { display: block; text-align: left; width: 100%; margin: .25rem 0; }
+.role-choice span { display: block; }
+.role-choice[aria-current] { border-color: var(--accent); font-weight: 680; }
+#character { background: var(--panel); border: 1px solid var(--line); border-radius: .55rem; padding: 1rem 1.35rem; }
+#character h2 { font-size: 1.55rem; }
+.recording h4, .feedback h4 { margin-bottom: .35rem; }
+.feedback { margin-top: 1.2rem; border-top: 1px solid var(--line); }
+@media (max-width: 46rem) {
+  .character-review .layout { grid-template-columns: 1fr; }
+  .character-review aside { position: static; }
+  .character-review #roles { max-height: 13rem; }
+}

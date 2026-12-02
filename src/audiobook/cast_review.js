@@ -3,10 +3,19 @@
 const element = id => document.getElementById(id);
 const editor = element('editor');
 const characterOnly = window.location.hash === '#characters';
-if (characterOnly) document.body.classList.add('character-review');
+if (characterOnly) {
+  document.body.classList.add('character-review');
+  element('auditions-link').hidden = true;
+  element('dialogue').hidden = true;
+  element('character').hidden = false;
+}
+window.addEventListener('hashchange', () => {
+  if ((window.location.hash === '#characters') !== characterOnly) window.location.reload();
+});
 let data, selected, draft;
 let visible = 24;
 let seriesBooks = [];
+let selectedRole;
 
 function add(parent, tag, text, className) {
   const child = document.createElement(tag);
@@ -95,8 +104,25 @@ function noteForm(container, fields, text, buttonText, path, payload, saved) {
 }
 
 function reviewActor(card, role, example) {
-  const review = add(card, 'details');
-  add(review, 'summary', 'Review character and voice');
+  const review = characterOnly ? card : add(card, 'details');
+  if (!characterOnly) add(review, 'summary', 'Review character and voice');
+
+  const recording = add(review, 'div', undefined, 'recording');
+  add(recording, 'h4', 'Cast voice');
+  if (role.saved_voice) {
+    add(recording, 'p', role.saved_voice.name, 'small');
+    listen(recording, role.saved_voice);
+  } else {
+    add(recording, 'p', 'A voice reference has yet to be saved for this role.', 'small');
+  }
+  if (example) {
+    add(recording, 'h4', 'Rendered sample · ' + example.chapter);
+    add(recording, 'blockquote', example.text);
+    listen(recording, example);
+  } else if (characterOnly) {
+    add(recording, 'p', 'A rendered sample is unavailable for this revision.', 'small');
+  }
+
   add(review, 'h4', 'Biography');
   const biography = role.biography;
   const paragraphs = biography?.sections?.map(row => row.text) || [];
@@ -105,7 +131,12 @@ function reviewActor(card, role, example) {
     if (remaining.has(claim.id)) paragraphs.push(claim.statement);
   }
   for (const text of paragraphs) add(review, 'p', text);
-  if (!paragraphs.length) add(review, 'p', 'No biography is available for this role.', 'small');
+  if (!paragraphs.length) {
+    const chapter = role.examples?.[0]?.chapter;
+    const description = role.id === 'narrator' ? 'Narrates the book.' :
+      'A biography has yet to be saved for this role.' + (chapter ? ' Appears in ' + chapter + '.' : '');
+    add(review, 'p', description, 'small');
+  }
   add(review, 'h4', 'Casting instructions');
   const recorded = role.reference_request?.instruction;
   const direction = role.actor_proposal?.reference_direction;
@@ -119,30 +150,60 @@ function reviewActor(card, role, example) {
     add(review, 'p', instruction);
   }
   for (const source of role.voice_descriptions || []) add(review, 'p', source.source.text, 'small');
-  if (role.saved_voice) {
-    add(review, 'h4', 'Voice reference · ' + role.saved_voice.name);
-    listen(review, role.saved_voice);
-  }
-  if (example) {
-    add(review, 'h4', 'Rendered line · ' + example.chapter);
-    add(review, 'blockquote', example.text);
-    listen(review, example);
-  }
-  const comments = add(review, 'div');
+  const comments = add(review, 'div', undefined, 'feedback');
+  add(comments, 'h4', 'Comments');
+  const history = add(comments, 'div');
   const show = entry => {
     const label = feedbackAreas.find(area => area.id === entry.area).label;
-    add(comments, 'p', label + ' · Revision ' + entry.revision, 'small');
-    add(comments, 'p', entry.comment);
+    add(history, 'p', label + ' · Revision ' + entry.revision, 'small');
+    add(history, 'p', entry.comment);
   };
   for (const entry of role.feedback) show(entry);
-  noteForm(review, {label: 'Review area', options: feedbackAreas, value: 'voice'}, 'Comment', 'Save comment',
+  noteForm(comments, {label: 'Review area', options: feedbackAreas, value: 'voice'}, 'Comment', 'Save comment',
     'comment', (area, comment) => ({role: role.id, area, comment}), entry => {
       if (!role.feedback.some(row => row.id === entry.id)) {
         role.feedback.push(entry);
         show(entry);
+        if (characterOnly) characterList();
       }
       return 'Comment saved for this cast revision.';
     });
+}
+
+function openCharacter(role) {
+  selectedRole = role;
+  characterList();
+  const panel = element('character');
+  panel.replaceChildren();
+  add(panel, 'h2', roleLabel(role));
+  reviewActor(panel, role, role.rendered_sample);
+}
+
+function characterList() {
+  const panel = element('roles');
+  const search = element('cast-filter').value.trim().toLowerCase();
+  const scroll = panel.scrollTop;
+  panel.replaceChildren();
+  for (const role of data.roles) {
+    const label = roleLabel(role);
+    const names = [label, ...(role.aliases || [])];
+    if (search && !names.some(name => name.toLowerCase().includes(search))) continue;
+    const choice = add(panel, 'button', label, 'role-choice');
+    choice.type = 'button';
+    if (role === selectedRole) choice.setAttribute('aria-current', 'true');
+    if (role.feedback.length) {
+      const count = role.feedback.length;
+      add(choice, 'span', count + (count === 1 ? ' comment' : ' comments'), 'small');
+    }
+    choice.addEventListener('click', () => {
+      openCharacter(role);
+      const heading = element('character').querySelector('h2');
+      heading.tabIndex = -1;
+      heading.focus();
+    });
+  }
+  if (!panel.children.length) add(panel, 'p', 'No matching characters.', 'small');
+  panel.scrollTop = scroll;
 }
 
 function castList() {
@@ -164,7 +225,7 @@ function castList() {
       if (role.actor_binding?.reason) add(card, 'p', role.actor_binding.reason, 'small');
     }
     reviewActor(card, role, passages.get(role.saved_example));
-    if (!characterOnly && role.id !== 'narrator') {
+    if (role.id !== 'narrator') {
       const edit = add(card, 'button', 'Edit role');
       edit.addEventListener('click', () => startEdit({role}));
       const merge = add(card, 'button', 'Merge role');
@@ -226,11 +287,14 @@ function render() {
 }
 
 async function refresh() {
-  data = await request('data');
+  data = await request(characterOnly ? 'characters' : 'data');
   element('title').textContent = data.title;
-  element('revision').textContent = 'Revision ' + data.revision;
+  element('revision').textContent = (characterOnly ? 'Cast review · ' : '') + 'Revision ' + data.revision;
+  if (characterOnly) {
+    if (data.roles.length) openCharacter(data.roles[0]);
+    return;
+  }
   castList();
-  if (characterOnly) return;
   const chapters = [...new Set(data.occurrences.flatMap(row => row.parts.map(part => part.chapter)))];
   options(element('chapters'), [{id: '', label: 'All chapters'}, ...chapters.map(name => ({id: name, label: name}))],
     element('chapters').value);
@@ -380,7 +444,9 @@ element('edit').addEventListener('input', changesToFields);
 element('series-book').addEventListener('change', seriesRoles);
 element('close').addEventListener('click', () => editor.close());
 element('more').addEventListener('click', () => { visible += 24; render(); });
-element('cast-filter').addEventListener('input', castList);
+element('cast-filter').addEventListener('input', () => {
+  if (data) (characterOnly ? characterList : castList)();
+});
 for (const id of ['filter', 'chapters', 'speakers']) {
   element(id).addEventListener('input', () => { visible = 24; render(); });
 }
