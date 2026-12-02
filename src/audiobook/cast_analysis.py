@@ -1028,7 +1028,7 @@ def apply(analysis, receipt=None):
     if analysis.discovery['identity_revision']>=169:
         from .dialogue_exchange import accepted_offers
 
-        def supports_offer(identifier, speaker, witness):
+        def supports_recovery(identifier, speaker, witness):
             if identifier not in eligible or identifier in verified or speaker not in eligible[identifier]['roles']:
                 return False
             if contenders:=conflicts.get(identifier):
@@ -1042,11 +1042,11 @@ def apply(analysis, receipt=None):
                 attributed_name,manual=analysis.manual):
             witness = {'kind':'exchange','parts':proof}
             identifiers = [fragment['id'] for fragment in pair]
-            if all(supports_offer(identifier,speaker,witness) for identifier in identifiers):
+            if all(supports_recovery(identifier,speaker,witness) for identifier in identifiers):
                 verified.update((identifier,(speaker,witness)) for identifier in identifiers)
                 resolved.update(identifiers)
         flagged = [row for row in flagged if row['fragment'] not in resolved]
-    demonstrated = set()
+    source_resolved = set()
     if analysis.discovery['identity_revision']>=171:
         from .dialogue_actions import demonstrated_continuations
 
@@ -1060,7 +1060,21 @@ def apply(analysis, receipt=None):
                 if (identifier in eligible and identifier not in verified
                         and speaker in eligible[identifier]['roles']):
                     verified[identifier] = speaker,{'kind':'exchange','parts':proof}
-                    demonstrated.add(identifier)
+                    source_resolved.add(identifier)
+    if analysis.discovery['identity_revision']>=172:
+        from .dialogue_exchange import contrasted_ability_replies
+
+        resolved = set()
+        for fragment,speaker,proof in contrasted_ability_replies(
+                list(fragments.values()),analysis.roles,analysis.document.blocks,analysis.block_order,
+                attributed_name,manual=analysis.manual):
+            identifier = fragment['id']
+            witness = {'kind':'exchange','parts':proof}
+            if supports_recovery(identifier,speaker,witness):
+                verified[identifier] = speaker,witness
+                source_resolved.add(identifier)
+                resolved.add(identifier)
+        flagged = [row for row in flagged if row['fragment'] not in resolved]
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier
@@ -1130,7 +1144,7 @@ def apply(analysis, receipt=None):
     pending = []
     if analysis.discovery['identity_revision']>=128:
         reviewed = choices.keys()-set(stale)
-        pending = sorted(eligible.keys()-reviewed-set(receipt['oversized'])-inherited.keys()-demonstrated)
+        pending = sorted(eligible.keys()-reviewed-set(receipt['oversized'])-inherited.keys()-source_resolved)
     return {'profile':receipt['profile'],'receipt_sha256':receipt['sha256'],
             'reviewed':len(choices),'applied':applied,'stale':stale,
             **({'pending_attributions':pending} if pending else {}),

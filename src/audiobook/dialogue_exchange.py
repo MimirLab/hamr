@@ -16,6 +16,21 @@ from .pdf_layout import adjacent_native_lines
 OBJECTION = re.compile(r"\s*(?:but\s+)?(?:I thought|you (?:just )?said)\b", re.I)
 SECOND_PERSON = re.compile(r"\byou(?:r|rself|rs)?\b", re.I)
 ECHO = re.compile(r"\s*([^\W\d_]{4,})\?\s*")
+NAMED_REACTION_TO_PARTNER = re.compile(
+    rf'(?:^|(?<=[.!?]))[ \t]*(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
+    r'(?:was|looked|seemed) (?:amused|delighted|glad|impressed|pleased|relieved|surprised) '
+    r'(?:when|whenever) (?P<partner>he|she) (?:did|helped|tried|agreed|volunteered)[—–][ \t]*$')
+ABILITY_QUESTION = re.compile(
+    r"(?:[ \t]*(?:…|\.\.\.))?[ \t]*(?:"
+    r"you (?:can(?:['’]t| not)|could(?:n['’]t| not))|(?:can(?:['’]t)?|could(?:n['’]t)?) you)"
+    r" [^.!?:“”\"\r\n]{2,115}\?",re.I)
+EMBARRASSED_BEAT = re.compile(
+    r'(?P<subject>He|She) (?:blushed|flinched|hesitated|squirmed|winced)'
+    r'(?: (?:a little|slightly|briefly|for a moment))?\.[ \t]+')
+CONTRASTED_ABILITY = re.compile(
+    r"\b(?:isn['’]t|is not|wasn['’]t|was not) my (?:forte|strength|specialty|speciality|job|thing)\."
+    r"[ \t]+(?:That['’]s|That is|It['’]s|It is) "
+    r"(?:yours|your (?:forte|strength|specialty|speciality|job|thing))[.!?]",re.I)
 DISPLAYED_REQUEST = re.compile(
     rf'[ \t]*\n\n[ \t]*(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) did(?: so)?\.'
     r'[ \t]+(?:A|An|The) (?:[a-z-]+ ){1,5}(?:appeared|popped up|lit up|flashed|opened)\.[ \t]*\n\n'
@@ -474,6 +489,53 @@ def followed_guidance(scenes, reports, roles, block_order):
                         yield fragment,guide,proof
                     break
                 break
+
+
+def contrasted_ability_replies(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Trace a reply that contrasts the abilities of two established interlocutors."""
+    from .dialogue_analysis import visible_source
+    from .dialogue_context import vocative
+
+    for lead,question,reply in zip(fragments,fragments[1:],fragments[2:]):
+        if reply.get('reporting_parts') or not (asker:=speaker(question)):
+            continue
+        if any(len(row['parts'])!=1 or row['scene']!=reply['scene'] or row['continued'] or row['mixed_delimiters']
+               or any(row.get(k) for k in ('narrative_use','spoken_form','shared_dialogue','first_person_report'))
+               for row in (lead,question,reply)):
+            continue
+        first,asked,answered = (row['parts'][0] for row in (lead,question,reply))
+        a,b,c = (order[part['block']] for part in (first,asked,answered))
+        if (b,c)!=(a+1,a+2):
+            continue
+        prior,prompt,answer = texts = [visible_source(block) for block in blocks[a:c+1]]
+        start,end = first['start'],first['end']
+        reply_start,reply_end = answered['start'],answered['end']
+        if (prior[end:].strip() or not (anchor:=NAMED_REACTION_TO_PARTNER.search(prior[:start]))
+                or not FIRST_PERSON_REPLY.search(prior,start+1,end-1)
+                or not ABILITY_QUESTION.fullmatch(prompt,asked['start']+1,asked['end']-1)
+                or answer[reply_end:].strip() or not (reaction:=EMBARRASSED_BEAT.fullmatch(answer,0,reply_start))
+                or not CONTRASTED_ABILITY.search(answer,reply_start+1,reply_end-1)):
+            continue
+        beat = reaction['subject'].casefold()
+        partner = anchor['partner']
+        names = named_roles(roles,reply['scene'])
+        owners = addressed_owners(anchor['actor'],names)
+        if len(owners)!=1 or beat==partner or not compatible(roles[asker],partner):
+            continue
+        owner, = owners
+        if (owner==asker or speaker(lead) not in (None,owner) or speaker(reply) not in (None,owner)
+                or not compatible(roles[owner],beat) or owner in reply.get('excluded_speakers',())
+                or vocative(answer[reply_start+1:reply_end-1],names)==owner):
+            continue
+        proof = []
+        for block,text,left,right in zip(blocks[a:c+1],texts,(anchor.start('actor'),0,0),
+                                         (end,len(prompt),reply_end),strict=True):
+            part = {'block':block.id,'start':left,'end':right}
+            if block.issue or block.role!='body' or protected_ownership(block,part) or manual and manual.get(block.id):
+                break
+            proof.append({**part,'visible_sha256':digest(text[left:right].encode())})
+        else:
+            yield reply,owner,proof
 
 
 def accepted_offers(fragments, roles, blocks, order, attributed_name, *, manual=None):

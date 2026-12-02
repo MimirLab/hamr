@@ -2821,3 +2821,48 @@ def test_verified_report_can_anchor_new_exact_quotes_around_a_demonstration(case
     else:
         assert middle['speaker'] is None
         assert last['speaker']==('nora' if case=='witnessed_competing_speaker' else None)
+
+
+@pytest.mark.parametrize('case',['covered_conflict','missing_context','no_matching_contender'])
+def test_saved_ability_question_recovers_the_named_respondent_when_the_window_supports_it(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    lead = 'Mira was amused when he tried—“I already packed the other one.”'
+    question = '“Could you open the latch?”'
+    spoken = '“No, I tried. Picking locks is not my specialty. That is yours.”'
+    reply = f'She hesitated. {spoken}'
+    strings = (lead,question,reply)
+    doc = Document('Story','text','reviewed-ability-contrast',[Block(str(i),row,{}) for i,row in enumerate(strings)])
+    config = {'roles':{name.lower():{'label':name} for name in ('Mira','Finn','Nora')}}
+    raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    anchor,ask,target = cast_analysis.targets(raw)
+    context = [{'block':str(i),'start':0,'end':len(row),'visible_sha256':digest(row.encode())}
+               for i,row in enumerate(strings)]
+    proposed = 'finn' if case=='no_matching_contender' else 'mira'
+    decisions = {
+        anchor['id']:{'parts':anchor['proof'],'speaker':'mira','request_sha256':'context'},
+        ask['id']:{'parts':ask['proof'],'speaker':'finn','request_sha256':'context'},
+        target['id']:{'parts':target['proof'],'speaker':None,'request_sha256':'target',
+                      'attribution_review':{'verdict':'conflict','proposed_speaker':proposed,
+                                            'reviewed_speaker':'nora'}},
+    }
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':decisions,'oversized':[],'runs':[
+                   {'request_sha256':'context','targets':[anchor['id'],ask['id']],'source':context},
+                   {'request_sha256':'target','targets':[target['id']],
+                    'source':context[1:] if case=='missing_context' else context}]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    *_,chosen = result['full_cast']['quotation_fragments']
+    audit = result['full_cast']['analysis']
+    if case=='covered_conflict':
+        assert chosen['speaker']=='mira' and chosen['basis']=='cast_exchange'
+        assert chosen['attribution_witness']['parts']==context
+        assert actor_rows(result,spoken)==['Mira']
+        assert actor_rows(result,'She hesitated.')==['Narrator']
+        assert not any(row['fragment']==chosen['id'] for row in audit.get('attribution_flags',()))
+    else:
+        assert chosen['speaker'] is None
+        assert any(row['fragment']==chosen['id'] for row in audit['attribution_flags'])

@@ -2935,6 +2935,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     attribute(fragment,speaker,'verified_cast_report')
                     fragment.pop('candidates',None)
                     fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=172:
+        from .dialogue_exchange import contrasted_ability_replies
+
+        for fragment,speaker,proof in contrasted_ability_replies(
+                list(turns.values()),roles,document.blocks,block_order,attributed_name):
+            if attributed_name(fragment) is None and fragment['id'] not in reports:
+                attribute(fragment,speaker,'verified_cast_report')
+                fragment.pop('candidates',None)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

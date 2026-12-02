@@ -6477,3 +6477,20 @@ def test_named_demonstration_routes_its_action_to_the_narrator():
     assert pickup['basis']=='verified_cast_report'
     assert pickup['attribution_witness']['parts']==[
         {'block':'speech','start':0,'end':len(source),'visible_sha256':digest(source.encode())}]
+
+
+@pytest.mark.parametrize('beat,owner',[('She winced briefly.','mira'),('He winced briefly.',None)])
+def test_an_ability_question_can_anchor_a_contrasting_reply(beat,owner):
+    lead = 'Mira was relieved when he helped—“I’ve tried in every other room.”'
+    question = '“Can’t you even lift the trapdoor?” asked Finn.'
+    spoken = '“Well, I tried. Lifting weights is not my strength. That is your specialty.”'
+    texts = (lead,question,f'{beat} {spoken}')
+    doc = Document('Story','text','ability-contrast',[Block(str(i),row,{}) for i,row in enumerate(texts)])
+    result = plan(doc,{'full_cast':{'roles':{'mira':{'label':'Mira'},'finn':{'label':'Finn'}}}})
+    _,_,reply = result['full_cast']['quotation_fragments']
+    assert reply['speaker']==owner
+    if owner:
+        assert reply['basis']=='verified_cast_report'
+        assert [(u['text'],u['cast']['speaker']) for u in result['utterances'][-2:]]==[
+            (beat,'narrator'),(spoken,'mira'),
+        ]
