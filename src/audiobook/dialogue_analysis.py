@@ -2800,6 +2800,38 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             attribute(fragment,speaker,'verified_cast_report',report)
             fragment.pop('candidates',None)
             fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=165:
+        from .dialogue_actions import possessive_reaction_followups
+        from .dialogue_anonymous import introduced_voice_exchanges
+        from .dialogue_identity import in_scene, scene_scope
+
+        for fragment,speaker,proof in possessive_reaction_followups(
+                list(turns.values()),roles,document.blocks,block_order,attributed_name):
+            if fragment['id'] not in reports:
+                attribute(fragment,speaker,'verified_cast_report')
+                fragment.pop('candidates',None)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+        for first,second,label,source,proof in introduced_voice_exchanges(scenes,reports,block_order):
+            form = normalize_name(label)
+            owners = {identifier for identifier,role in roles.items()
+                      if identifier!='narrator' and in_scene(scene_scope(role),first['scene'])
+                      and any(normalize_name(name)==form for name in (role['label'],*role.get('aliases',())))}
+            if not owners:
+                added,_ = bind_names({(label.casefold(),None):label},roles,document.source_sha256)
+                if speaker:=added.get((label.casefold(),None)):
+                    roles[speaker]['discovery'] = 'spoken_self_name'
+                    owners.add(speaker)
+            if len(owners)!=1:
+                continue
+            speaker, = owners
+            if any(speaker in fragment.get('excluded_speakers',()) for fragment in (first,second)):
+                continue
+            for fragment in (first,second):
+                attribute(fragment,speaker,'verified_cast_report')
+                fragment.pop('candidates',None)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+            second['identity_evidence'] = {'kind':'spoken_self_name','source':source}
+            mentions.append({**source,'entity':speaker})
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

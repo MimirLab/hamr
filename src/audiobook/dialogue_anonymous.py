@@ -43,6 +43,23 @@ NAMED_TURN_BOUNDARY = re.compile(
 SILENT_LISTENER_BEAT = re.compile(
     rf'[ \t]*(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
     r'(?:shrugged|nodded|blinked|flinched|frowned)(?: [a-z]+ly)?\.')
+LOCATED_VOICE = re.compile(
+    r'(?:The|A) voice(?:[^".!?\r\n]{1,80}\.(?: [^".!?\r\n]{1,100}\.){0,2} It)? '
+    r'(?:came|floated|drifted|carried|rang|called) (?:out |over |in )?from '
+    r'(?:the )?(?:right|left|behind|above|below|ahead|overhead|outside|inside|'
+    r'doorway|entrance|hallway|trees?|window|door|stairwell|landing)\.')
+NEWCOMER_HEAD = r'girl|woman|boy|man|child|person|stranger|visitor|figure'
+NEWCOMER_POSTURE = r'(?:sat|stood|crouched|perched|waited|leaned|was)'
+NEWCOMER_REVEAL = re.compile(
+    rf'(?:(?:On|At|In|Above|Beside|Near|By|Behind|Beyond) [^.!?;:"“”\r\n]{{1,175}}? '
+    rf'{NEWCOMER_POSTURE} (?:a|an) (?:[a-z-]+ ){{0,2}}(?P<inverted>{NEWCOMER_HEAD})\b|'
+    rf'(?:A|An) (?:[a-z-]+ ){{0,2}}(?P<ordinary>{NEWCOMER_HEAD}) {NEWCOMER_POSTURE}\b)')
+NEWCOMER_INTRO = re.compile(
+    rf'(?:^|(?<=[.!?]))[ \t]*(?:(?:Hi|Hello|Hey),[ \t]+)?'
+    rf'(?:My name is|I am|I[\'’]m)[ \t]+(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[.!]')
+NEW_VOICE_COMPETITION = re.compile(r'\b(?:another|a different|a second|a new) voice\b',re.I)
+VOICE_SCENE_BREAK = re.compile(
+    r'\b(?:much later|hours later|the next day|(?:she|he|they) (?:walked away|vanished|disappeared|went away))\b',re.I)
 
 
 def continuing_descriptions(fragments, roles, document_blocks, block_order, speaker, *, fixed=(), manual=None):
@@ -109,6 +126,53 @@ def continuing_descriptions(fragments, roles, document_blocks, block_order, spea
                 proof.append({**part,'visible_sha256':digest(reading[begin:].encode())})
             else:
                 yield lead,owner,proof
+
+
+def introduced_voice_exchanges(scenes, reports, block_order):
+    """Follow a newly located voice to the same person's printed self-introduction."""
+    from .dialogue_analysis import quotations
+    from .dialogue_exchange import exchange_witnesses
+    from .dialogue_identity import source_at
+
+    for _,text,quotes,locations in scenes:
+        positions = {block.id:i for i,(block,_,_) in enumerate(locations)}
+        offsets = [start for _,start,_ in locations]
+        for left,right in zip(quotes,quotes[1:]):
+            first,second = left['fragment'],right['fragment']
+            if (not left['bare'] or not left['end']<right['start']<=left['end']+1850
+                    or any(q['speaker'] is not None or q['id'] in reports or len(q['parts'])!=1
+                           or q['continued'] or q['mixed_delimiters']
+                           or any(q.get(k) for k in ('narrative_use','spoken_form','shared_dialogue','first_person_report'))
+                           for q in (first,second))):
+                continue
+            a,b = (positions[q['parts'][0]['block']] for q in (first,second))
+            if not 3<=b-a<=15:
+                continue
+            _,voice_start,voice_end = locations[a+1]
+            _,body_start,body_end = locations[a+2]
+            _,intro_start,_ = locations[b]
+            if (not LOCATED_VOICE.fullmatch(text[voice_start:voice_end].strip())
+                    or not (reveal:=NEWCOMER_REVEAL.match(text,body_start,body_end))
+                    or not PERSONAL_WORD.search(text,left['start']+1,left['end']-1)):
+                continue
+            head = reveal['inverted'] or reveal['ordinary']
+            arrival = re.compile(
+                rf'The {head} (?:approached|came|walked|stepped|strolled|strode|drew nearer|moved closer)'
+                r'\b[^.!?;:"“”\r\n]{0,95}\.[ \t]*')
+            competing = re.compile(
+                rf'\b(?:(?:a|an|another) (?:[a-z-]+ ){{0,2}}|the (?:other|second|new) ){head}\b',re.I)
+            between = text[reveal.end():intro_start]
+            line = text[right['start']+1:right['end']-1]
+            matches = list(NEWCOMER_INTRO.finditer(line))
+            if (not arrival.fullmatch(text,intro_start,right['start'])
+                    or competing.search(between) or NEW_VOICE_COMPETITION.search(between) or VOICE_SCENE_BREAK.search(between)
+                    or len(matches)!=1 or quotations(line).quotations
+                    or not (label:=person_name(matches[0]['name']))):
+                continue
+            proof = exchange_witnesses(text,locations,offsets,block_order,left['start'],right['end'])
+            at = right['start']+1
+            if proof and (source:=source_at(locations,offsets,at+matches[0].start('name'),at+matches[0].end('name'))):
+                yield first,second,label,source,proof
 
 
 def earlier_anonymous_turn(text, outer, index, reports):

@@ -5,6 +5,7 @@ from itertools import pairwise
 import re
 
 from .boundaries import sentence_spans
+from .core import digest
 from .dialogue_context import (HANDOFF, REPORTING_HANDOFF, SUBJECT_CHANGE, addressed_owners, compatible,
                                continues_native_paragraph, named_roles, protected_ownership, vocative)
 from .dialogue_identity import KINSHIP_HEADS, PERSON_TOKEN, TITLES, normalize_name, person_name
@@ -33,6 +34,10 @@ PHYSICAL_FOLLOW_THROUGH = re.compile(
     r"(?P<subject>He|She|They)[ \t]+(?:slapped|swatted|brushed|wiped|grabbed|clutched|pressed|rubbed)\b"
     r"[^.!?\r\n]{1,70}?\b(?P<possessive>his|her|their)[ \t]+"
     r"(?:own[ \t]+)?(?:forearms?|arms?|hands?|legs?|feet|face|head|chest|shoulders?)\b")
+POSSESSIVE_REACTION = re.compile(
+    rf'[ \t]*{NAMED_VOICE}[\'’]s[ \t]+(?:nostrils|eyes|jaw|mouth|lips|brows|eyebrows|face|expression)'
+    r'[ \t]+(?:flared|narrowed|widened|tightened|twitched|hardened|softened)'
+    r'(?:[ \t]+[a-z]+ly)?\.[ \t]*')
 RECIPIENT_ACTION = re.compile(
     r'(?:turning(?:\s+with\s+(?:a|an)\s+(?:[a-z-]+\s+){1,4}(?:air|expression))?\s+(?:to|towards?)'
     r'|looking\s+(?:at|towards?)|pointing\s+(?:at|to)|calling\s+to|addressing)\s+(?P<target>.+?)'
@@ -462,6 +467,43 @@ def isolated_outcries(scenes, reports, roles, order):
             for part in proof:
                 part['visible_sha256'] = part.pop('sha256')
             yield fragment,owner,proof
+
+
+def possessive_reaction_followups(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Continue direct address after the already speaking character's printed reaction."""
+    from .dialogue_analysis import visible_source
+    from .dialogue_exchange import SECOND_PERSON
+
+    for previous,current in pairwise(fragments):
+        owner = speaker(previous)
+        if (not owner or current['speaker'] is not None or current.get('reporting_parts')
+                or current['scene']!=previous['scene']
+                or any(len(q['parts'])!=1 or q['continued'] or q.get('narrative_use') or q.get('spoken_form')
+                       or q.get('shared_dialogue') or q.get('first_person_report') for q in (previous,current))):
+            continue
+        left,right = previous['parts'][0],current['parts'][0]
+        a,b = order[left['block']],order[right['block']]
+        if b!=a+1:
+            continue
+        prior,follow = blocks[a:b+1]
+        before,after = visible_source(prior),visible_source(follow)
+        if (before[left['end']:].strip() or after[right['end']:].strip()
+                or after[right['start']] not in ('"','“')
+                or not SECOND_PERSON.search(before,left['start']+1,left['end']-1)
+                or not SECOND_PERSON.search(after,right['start']+1,right['end']-1)
+                or not (reaction:=POSSESSIVE_REACTION.fullmatch(after,0,right['start']))):
+            continue
+        names = named_roles(roles,current['scene'])
+        if (addressed_owners(reaction['actor'],names)!={owner} or owner in current.get('excluded_speakers',())
+                or vocative(after[right['start']+1:right['end']-1],names)==owner):
+            continue
+        proof = []
+        for block,part,text in ((prior,left,before),(follow,{**right,'start':0},after)):
+            if block.role!='body' or block.issue or protected_ownership(block,part) or manual and manual.get(block.id):
+                break
+            proof.append({**part,'visible_sha256':digest(text[part['start']:part['end']].encode())})
+        else:
+            yield current,owner,proof
 
 
 def interrupted_gesture(clause, reference, tail, followers, reports, text, names):

@@ -6207,3 +6207,60 @@ def test_named_question_can_continue_through_the_listeners_repeated_nod(case):
     for passage in (acknowledgment,voice,reply):
         narrators = [u['cast']['speaker'] for u in after['utterances'] if passage in u['text']]
         assert narrators==['narrator']
+
+
+@pytest.mark.parametrize('actor,follow,expected',[
+    ('Ivo','You should get back.', 'Ivo'),
+    ('Nora','You should get back.', None),
+    ('Ivo','The ground was cracked.', None),
+])
+def test_named_possessive_reaction_can_continue_the_same_characters_direct_address(actor,follow,expected):
+    previous = 'Ivo said, “You are standing on thin ice.”'
+    reaction = f"{actor}'s eyes narrowed."
+    dialogue = f'"{follow}”'
+    doc = Document('The pond','text','continued-direct-address-after-reaction',[
+        Block('1',previous,{}),Block('2',f'{reaction} {dialogue}',{}),
+    ])
+    result = plan(doc,{'full_cast':{'roles':{'nora':{'label':'Nora'}}}})
+    cast = result['full_cast']
+    labels = {r['id']:r['label'] for r in cast['roles']}
+    before,after = cast['quotation_fragments']
+    assert labels[before['speaker']]=='Ivo'
+    assert labels.get(after['speaker'])==expected
+    if expected:
+        assert after['basis']=='verified_cast_report'
+        assert [p['block'] for p in after['attribution_witness']['parts']]==['1','2']
+        assert [(u['text'],u['cast']['label']) for u in result['utterances']][-2:]==[
+            (reaction,'Narrator'),(dialogue,'Ivo')]
+
+
+@pytest.mark.parametrize('case',['matched','second_voice','second_person','departure','not_self_identified'])
+def test_initial_unseen_voice_follows_the_newcomers_own_introduction(case):
+    bridge = {
+        'second_voice':'Another voice called from the stairs.',
+        'second_person':'A second woman was waiting there.',
+        'departure':'She walked away. Hours later, footsteps returned.',
+    }.get(case,'The room went still.')
+    spoken_name = 'I’m not Mira.' if case=='not_self_identified' else 'I’m Mira.'
+    paragraphs = [
+        '“Hi! Am I too late?”',
+        'The voice was quiet. It came from the doorway.',
+        'At the end of the corridor stood a woman in a blue coat.',
+        bridge,
+        f'The woman stepped toward them. “Hello, {spoken_name} I can help.”',
+    ]
+    doc = Document('The hall','text','newcomer-located-and-introduced',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    first,last = cast['quotation_fragments']
+    labels = {r['id']:r['label'] for r in cast['roles']}
+    if case=='matched':
+        assert [labels[q['speaker']] for q in (first,last)]==['Mira','Mira']
+        assert first['attribution_witness']==last['attribution_witness']
+        assert [p['block'] for p in first['attribution_witness']['parts']]==list('01234')
+        assert last['identity_evidence']['kind']=='spoken_self_name'
+        assert all(row['cast']['speaker']=='narrator' for row in result['utterances']
+                   if row['text'].startswith(('The voice','At the end','The room','The woman')))
+    else:
+        assert first['speaker'] is None and 'attribution_witness' not in first

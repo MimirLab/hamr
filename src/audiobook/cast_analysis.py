@@ -947,6 +947,15 @@ def apply(analysis, receipt=None):
             identifier = fragment['id']
             if identifier not in unavailable and dialogue[fragment['turn']]['fragments']==[identifier]:
                 verified[identifier] = speaker,{'kind':'exchange','parts':proof}
+    if analysis.discovery['identity_revision']>=165:
+        from .dialogue_actions import possessive_reaction_followups
+
+        for fragment,speaker,proof in possessive_reaction_followups(
+                list(fragments.values()),analysis.roles,analysis.document.blocks,analysis.block_order,
+                attributed_name,manual=analysis.manual):
+            identifier = fragment['id']
+            if identifier in eligible and identifier not in unavailable and identifier not in verified:
+                verified[identifier] = speaker,{'kind':'exchange','parts':proof}
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier
