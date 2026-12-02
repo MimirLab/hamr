@@ -164,7 +164,7 @@ def observe_dialogue(store, python, model, second_model, probes, expected):
 
 
 def qualify(store, job, records, eligible, cache, recipes, engine_factory, backend_groups, synthesize,
-            python, model, second_model, guard, *, sparse=False):
+            python, model, second_model, guard, *, sparse=False, before_observation=None):
     from .cast_reference import (SCRIPT, SEEDS, candidate, occupied_references, owned_dir, read_take, reference_observations,
                                  reference_fields, verified_transcript)
 
@@ -212,6 +212,8 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
                             folder,options['seed'],lambda: active().speech(text,voice=voice,**options),
                             expected,reference_sha256=voice['reference_sha256'],minimum=.2)
     guard()
+    if before_observation is not None:
+        before_observation()
     observe = reference_observations(store,python,model,second_model,{role:item[:2] for role,item in taken.items()})
     expected = {(role,unit['id']):comparison_tokens(unit['text'])
                 for role,entry in flagged.items() for unit in entry['units']}

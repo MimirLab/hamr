@@ -123,6 +123,57 @@ def fake_transport(monkeypatch, heard=None):
     return events,Engine
 
 
+@pytest.mark.parametrize('available',[0,8*1024**3])
+def test_a_resident_actor_engine_reuses_loads_when_cpu_checks_fit(tmp_path,monkeypatch,available):
+    from audiobook import asr_fluid
+    from audiobook.backend import ResidentEngineSession
+
+    store,job,roles = prepared(tmp_path)
+    events,factory = fake_transport(monkeypatch)
+    monkeypatch.setattr(asr_fluid,'memory_available',lambda:available)
+    rounds = []
+
+    def recognize(python,model,clips):
+        rounds.append(events.count('start')-events.count('stop'))
+        heard = 'The opening is incomplete.' if len(rounds)==1 else cast_reference.SCRIPT
+        return [{'text':heard,'timing_kind':'unavailable'} for _ in clips]
+
+    monkeypatch.setattr(cast_reference.qa_cache,'recognize',recognize)
+    with ResidentEngineSession(store,factory) as session:
+        assert cast_reference.prepare(store,job,'python','asr',None,factory,engine_session=session)
+        assert rounds==[int(bool(available))]*2
+        assert {row['take']['seed'] for row in job['actor_references'].values()}=={43}
+        assert {role for role,row in job['actor_references'].items() if row['status']=='verified'}==set(roles.values())
+        with session.use(job['backend']):
+            assert session.starts==(1 if available else 3)
+    assert events.count('start')==events.count('stop')==(1 if available else 3)
+
+
+def test_pipeline_rejects_a_job_revision_saved_during_actor_preparation(tmp_path,monkeypatch):
+    from contextlib import closing
+    from audiobook import pipeline
+    from audiobook.core import Error
+
+    store,job,_ = prepared(tmp_path)
+
+    def prepare(*args,guard,**kwargs):
+        guard()
+        other = Store(store.root)
+        with closing(other.db):
+            changed = other.get(job['id'])
+            changed['revision'] += 1
+            other.save(changed)
+        guard()
+        pytest.fail('Actor preparation continued after the saved job changed.')
+
+    monkeypatch.setattr(cast_reference,'prepare',prepare)
+    with pytest.raises(Error) as fault:
+        pipeline.run(store,job['id'],Path('/unused'),Path('/unused'),resident=True)
+    assert fault.value.code=='pipeline_plan_changed'
+    saved = store.get(job['id'])
+    assert saved['revision']==job['revision']+1 and not saved.get('actor_references')
+
+
 def test_checkpoint_reuses_native_takes_and_verified_references(tmp_path,monkeypatch,capsys):
     store,job,roles=prepared(tmp_path)
     events,factory=fake_transport(monkeypatch)
@@ -644,7 +695,12 @@ def test_consensus_repairs_a_reference_determiner_only(tmp_path,monkeypatch):
     assert all(reused['actor_references'][role]['voice']['transcript']==text for role in roles.values())
 
 
-def test_stronger_reference_guidance_keeps_parallel_book_and_plain_reference_recipe(tmp_path,monkeypatch):
+@pytest.mark.parametrize('resident',[False,True])
+def test_stronger_reference_guidance_keeps_parallel_book_and_plain_reference_recipe(tmp_path,monkeypatch,resident):
+    from contextlib import nullcontext
+    from audiobook import asr_fluid
+    from audiobook.backend import ResidentEngineSession
+
     store,job,roles = prepared(tmp_path)
     guided,plain = roles['Mira'],roles['Jon']
     job['backend']['settings'] = {'parallel':2}
@@ -655,7 +711,12 @@ def test_stronger_reference_guidance_keeps_parallel_book_and_plain_reference_rec
                       proposal['reference_direction'],cast_reference.SCRIPT])
     store.save(job)
     events,factory = fake_transport(monkeypatch)
-    assert cast_reference.prepare(store,job,'python','primary','secondary',factory)
+    monkeypatch.setattr(asr_fluid,'memory_available',lambda:8*1024**3)
+    lifecycle = ResidentEngineSession(store,factory) if resident else nullcontext()
+    with lifecycle as session:
+        assert cast_reference.prepare(store,job,'python','primary','secondary',factory,engine_session=session)
+        if session is not None:
+            assert session.engine is None
     assert [event[3:] for event in events if isinstance(event,tuple) and event[0]=='take']==[(1,2),(3,1)]
     assert events.count('start')==events.count('stop')==2
     assert job['backend']['settings']['parallel']==2

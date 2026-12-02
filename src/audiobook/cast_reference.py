@@ -413,7 +413,7 @@ def saved_progress(store, job):
     return None
 
 
-def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard=None):
+def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard=None,engine_session=None):
     """Commit exact takes to job scratch while the caller owns the model lane."""
     designs = pending(job,only)
     if not designs:
@@ -446,6 +446,21 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
         return [(backend,[role for role in roles if role not in reference_settings]),
                 (serial,[role for role in roles if role in reference_settings])]
 
+    def open_engine(store,effective):
+        if engine_session is None:
+            return engine_factory(store,effective)
+        if effective == backend:
+            return engine_session.use(effective)
+        engine_session.release()
+        return engine_factory(store,effective)
+
+    def prepare_observation():
+        if engine_session is not None:
+            from .asr_fluid import BOOK_RAM_HEADROOM, memory_available
+
+            if (memory_available() or 0)<BOOK_RAM_HEADROOM:
+                engine_session.release()
+
     def synthesize(engine, role, take_seed):
         style = eligible[role]['reference_direction']
         controls = {'cfg_scale':reference_settings[role]['cfg_scale']} if role in reference_settings else {}
@@ -464,7 +479,7 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
                 def generate(role, take_seed):
                     nonlocal engine
                     if engine is None:
-                        engine=stack.enter_context(engine_factory(store,effective))
+                        engine=stack.enter_context(open_engine(store,effective))
                     return synthesize(engine,role,take_seed)
                 for role in roles:
                     guard()
@@ -472,7 +487,7 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
                     takes[role]=candidate(cache[role],take_seed,lambda: generate(role,take_seed),
                                           reference_fields(designs[role],take_seed))
         guard()
-        # The engine is closed while the independent speech workers hold memory.
+        prepare_observation()
         distinct = {role:take for role,take in takes.items() if take[1] and take[0]['wav_sha256'] not in used}
         observations = reference_observations(store,python,model,second_model,distinct)
         guard()
@@ -510,8 +525,9 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
     if CAST_SOURCE_VOICE_FIT.get(rules,0)>=15:
         from . import cast_register
 
-        cast_register.qualify(store,job,records,eligible,cache,recipes,engine_factory,backend_groups,synthesize,
-                              python,model,second_model,guard,sparse=rules in SPARSE_REGISTER_SCREEN_RULES)
+        cast_register.qualify(store,job,records,eligible,cache,recipes,open_engine,backend_groups,synthesize,
+                              python,model,second_model,guard,sparse=rules in SPARSE_REGISTER_SCREEN_RULES,
+                              before_observation=prepare_observation)
     return True
 
 

@@ -125,8 +125,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             from . import cast_reference
 
             def reference_progress():
-                latest=store.get(jid)
-                if latest['updated']!=starting_update:
+                stamp = store.db.execute('SELECT updated FROM jobs WHERE id=?',(jid,)).fetchone()
+                if stamp!=(starting_update,):
                     raise Error('pipeline_plan_changed','The saved job changed during actor preparation.',
                                 'The completed voice references are retained for the next resume.')
 
@@ -135,7 +135,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     import sys
                     print(f'{jid}: preparing voices for the book’s characters',file=sys.stderr,flush=True)
                 actors_prepared=cast_reference.prepare(
-                    store,job,python,model,second_model,jobs.Engine,guard=reference_progress)
+                    store,job,python,model,second_model,jobs.Engine,guard=reference_progress,
+                    engine_session=engine_session)
                 if actors_prepared:
                     jobs.bind_speech(store,job)
         owner=binding(job)
