@@ -1,13 +1,13 @@
 """Resolve uncertain dialogue against exact source occurrences in a local model."""
 from bisect import bisect_right
 from contextlib import contextmanager, ExitStack
-from itertools import pairwise
+from itertools import groupby, pairwise
 import json
 import os
 import re
 
 from .cast_attribution import (ADDRESSEE_GUIDANCE, AMBIGUOUS_ADDRESSEE_GUIDANCE, ATTRIBUTION_GUIDANCE,
-                               CONTRAST_GUIDANCE, PRONOUN_TAG, contrasted_viewpoint, family_report, identify,
+                               CONTRAST_GUIDANCE, PRONOUN_TAG, SHORT_REPORT_TAIL, contrasted_viewpoint, family_report, identify,
                                reported_addressees, speaker_context)
 from .core import Error, digest, fault, key, loadjson, writejson
 from .dialogue_analysis import REPORT_RECEIVER, source_turn_id, visible_source
@@ -31,6 +31,10 @@ CONTINUING_GESTURE = re.compile(
 ADDITIVE_SPEECH = re.compile(r'[ \t]*(?:oh,[ \t]+)?(?:and|also),?[ \t]+(?:I|we)\b',re.I)
 REFUSAL = re.compile(r"\b(?:no|not|never|cannot)\b|n['’]t\b",re.I)
 BRIEF_REPLY = re.compile(r'(?:no|yes|not now|of course|all right|very well)',re.I)
+ACKNOWLEDGMENT = re.compile(r'(?:yes|fine|okay|of course|all right|very well)',re.I)
+REPLY_GESTURE = re.compile(
+    r'[ \t]*(?:crossing|folding) (?P<possessive>his|her) arms\.[ \t]*|'
+    r'[ \t]*(?:shaking|lowering|raising) (?P<head_possessive>his|her) head\.[ \t]*',re.I)
 REFUSAL_QUESTION = re.compile(r'“(?:but )?why not\?”|"(?:but )?why not\?"',re.I)
 QUESTION_REACTION = re.compile(
     r'\s*(?P<subject>he|she)\s+(?:asked|(?:looked|seemed|sounded)\s+[^\W\d_]+)\.\s*',re.I)
@@ -477,6 +481,62 @@ def refusal_reply_parts(analysis, first, refusal, question, reply):
             for part,text in zip(parts,(opening,prompt,ending),strict=True)]
 
 
+def reported_pronoun(analysis, paragraph):
+    """Read a single consistent pronoun from the paragraph's attached speech reports."""
+    pronouns = set()
+    for fragment in paragraph:
+        for part in fragment.get('reporting_parts',()):
+            if part['block']!=fragment['parts'][0]['block']:
+                return None
+            wording = visible_source(analysis.blocks[part['block']])[part['start']:part['end']].strip()
+            tag = PRONOUN_TAG.match(wording)
+            if not tag or not SHORT_REPORT_TAIL.fullmatch(wording[tag.end():]):
+                return None
+            pronouns.add((tag['before'] or tag['after']).casefold())
+    return next(iter(pronouns)) if len(pronouns)==1 else None
+
+
+def pronoun_reply_parts(analysis, first, intervening, reply):
+    """Confirm a brief reply by tracing the printed pronouns through two adjacent turns."""
+    from .dialogue_context import protected_ownership
+
+    if any(len(row['parts'])!=1 or row['scene']!=reply['scene'] or row['continued']
+           or row.get('spoken_form') or row.get('narrative_use') or row.get('first_person_report')
+           for row in (*first,*intervening,reply)):
+        return None
+    source_ids = [row['parts'][0]['block'] for row in (first[0],intervening[0],reply)]
+    order = analysis.block_order
+    origin = order[source_ids[0]]
+    if [order[block] for block in source_ids]!=[origin,origin+1,origin+2]:
+        return None
+    pronoun = reported_pronoun(analysis,first)
+    other = reported_pronoun(analysis,intervening)
+    if not pronoun or not other or other==pronoun or reported_pronoun(analysis,(reply,))!=pronoun:
+        return None
+    parts = [reply['parts'][0],*reply.get('reporting_parts',())]
+    if len(parts)!=2:
+        return None
+    quote,report = parts
+    text = visible_source(analysis.blocks[quote['block']])
+    start,end = quote['start'],quote['end']
+    if (text[:start].strip() or text[start] not in '"“' or text[end-2]!=','
+            or not ACKNOWLEDGMENT.fullmatch(text[start+1:end-2].strip())
+            or not end<=report['start']<report['end'] or text[end:report['start']].strip()
+            or not text[report['start']:report['end']].rstrip().endswith(',')
+            or not (gesture:=REPLY_GESTURE.fullmatch(text,report['end']))
+            or (gesture['possessive'] or gesture['head_possessive']).casefold()!=('her' if pronoun=='she' else 'his')):
+        return None
+    proof = []
+    for identifier in source_ids:
+        block = analysis.blocks[identifier]
+        source = visible_source(block)
+        part = {'block':identifier,'start':0,'end':len(source)}
+        if protected_ownership(block,part) or analysis.manual.get(identifier):
+            return None
+        proof.append({**part,'visible_sha256':digest(source.encode())})
+    return proof
+
+
 def inherit_reported_continuations(analysis, eligible, fragments, dialogue, resolved_parts, paragraph_turns,
                                   reviewed, accepted, conflicts, agreed_abstentions):
     """Carry accepted actors through source-linked continuations."""
@@ -590,6 +650,22 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
                     linked.update((identifier,plan['id']))
                 if following in pending:
                     inherit(following,lead,*proof)
+    if revision>=157 and conflicts:
+        paragraphs = [tuple(group) for _,group in groupby(ordered,key=lambda row:row['parts'][0]['block'])]
+        for first,intervening,current in zip(paragraphs,paragraphs[1:],paragraphs[2:]):
+            if len(current)!=1:
+                continue
+            reply, = current
+            identifier = reply['id']
+            speaker,other = first[0]['speaker'],intervening[0]['speaker']
+            if (reply['speaker'] is not None or identifier not in eligible or speaker not in eligible[identifier]['roles']
+                    or not other or speaker==other
+                    or set(conflicts.get(identifier,()))!={speaker,other}
+                    or any(row['id'] not in accepted or row['speaker']!=speaker for row in first)
+                    or any(row['id'] not in accepted or row['speaker']!=other for row in intervening)):
+                continue
+            if proof:=pronoun_reply_parts(analysis,first,intervening,reply):
+                inherit(reply,first[-1],*proof)
     return inherited
 
 

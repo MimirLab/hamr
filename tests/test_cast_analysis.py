@@ -2444,3 +2444,49 @@ def test_the_accepted_continuation_can_recover_a_brief_mixed_quote_reply(case):
     else:
         assert lead['speaker']==('mina' if case=='accepted_other_speaker' else None)
         assert first['id'] not in inherited
+
+
+@pytest.mark.parametrize('case',['matched','possessive_mismatch','same_pronoun','stale_first','pending_reply','accepted_reply'])
+def test_a_reported_acknowledgment_follows_the_verified_pronoun_turns(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    pronoun = 'she' if case=='same_pronoun' else 'he'
+    possessive = 'his' if case=='possessive_mismatch' else 'her'
+    paragraphs = (
+        ('first','“I will keep watch,” she said quietly.'),
+        ('intervening',f'“Keep the key nearby,” {pronoun} said.'),
+        ('reply',f'“Okay,” she said, folding {possessive} arms.'),
+    )
+    doc = Document('The gate','text','pronoun-acknowledgment',
+                   [Block(block,text,{}) for block,text in paragraphs])
+    config = {'roles':{'nora':{'label':'Nora'},'ivo':{'label':'Ivo'}}}
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    first,middle,reply = cast_analysis.targets(analysis)
+    proof = [{'block':block,'start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+             for block,text in paragraphs]
+    choices = {q['id']:{'parts':q['proof'],'speaker':speaker,'request_sha256':q['parts'][0]['block']}
+               for q,speaker in ((first,'nora'),(middle,'ivo'),(reply,None))}
+    choices[reply['id']]['attribution_review'] = {
+        'proposed_speaker':'nora','reviewed_speaker':'ivo','verdict':'conflict'}
+    if case=='accepted_reply':
+        choices[reply['id']]['speaker'] = 'ivo'
+        choices[reply['id']].pop('attribution_review')
+    runs = [{'request_sha256':part['block'],'targets':[q['id']],'source':[
+        {**part,'visible_sha256':digest(b'stale') if case=='stale_first' and q is first else part['visible_sha256']}
+    ]} for q,part in zip((first,middle,reply),proof,strict=True)]
+    if case=='pending_reply':
+        del choices[reply['id']]
+        runs.pop()
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':choices,'oversized':[],'runs':runs}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    closing = result['full_cast']['quotation_fragments'][-1]
+    assert [u['cast']['speaker'] for u in result['utterances'] if 'folding' in u['text']]==['narrator']
+    if case=='matched':
+        assert closing['speaker']=='nora' and closing['basis']=='cast_exchange'
+        assert closing['attribution_witness']['parts']==proof
+    else:
+        assert closing['speaker']==('ivo' if case=='accepted_reply' else None)
