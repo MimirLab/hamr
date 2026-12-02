@@ -475,11 +475,21 @@ def test_stoic_warrior_keeps_pitch_open_and_preserves_the_regional_route():
     model = Model([{**acoustic_reply(),'age':'adult','pitch':'mid','gesture':'compact turns'}])
     profile,_ = cast_actor.request(model,projection,accent=accent)
     assert profile['pitch']=='mid'
-    candidate = cast_actor.reference_direction(profile,None,cast_actor.compile_direction(profile),brief=role['brief'])
+    ledger = {'revision':cast_actor.REVISION,'profiles':{'bea':{'input_sha256':key(projection),'design':profile}}}
+    candidate = cast_actor.inspect(role,biography,ledger)
     assert candidate['voice_routes']=={'archetype':'stoic-warrior','pronunciation':'pacific-northwest'}
     assert 'quiet authority' in candidate['reference_direction']
     assert candidate['reference_direction'].count('Pacific Northwest American English')==1
-    assert 'deep speaking register' not in candidate['reference_direction']
+    assert 'pitch' not in candidate['reference_direction']
+    assert candidate['reference_pitch_open']
+
+    role['brief'] += ' Use a high speaking voice.'
+    projection,_ = cast_actor.project(role,biography)
+    profile['pitch'] = 'high'
+    ledger['profiles']['bea']['input_sha256'] = key(projection)
+    explicit = cast_actor.inspect(role,biography,ledger)
+    assert 'high pitch' in explicit['reference_direction']
+    assert not explicit.get('reference_pitch_open')
 
 
 @pytest.mark.parametrize(('embodiment','expected','detail'),[
