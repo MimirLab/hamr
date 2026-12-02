@@ -376,3 +376,26 @@ def test_questioned_reporting_continues_across_verified_pdf_line_wrap():
                 use = quote['narrative_use']
                 assert use['kind']=='unconfirmed_report' and quote['speaker'] is None
                 assert [part['block'] for part in use['parts']]==['b0','b1']
+
+
+def test_vocal_report_resumption_keeps_two_distinct_quotes():
+    source = ('"Wait,” she gasped, "stay near the door!" She reached for the latch.\n\n'
+              'The visitors moved back.\n\n"May I enter?” mocked Mara. "I have my own key."')
+    scan = quotations(source,mixed_top_level=True,postposed_mixed_reports=True,mixed_quote_bridges=True)
+    assert not scan.unresolved
+    assert [source[q.start:q.end] for q in scan.quotations] == [
+        '"Wait,”', '"stay near the door!"', '"May I enter?”', '"I have my own key."']
+    assert not any(q.depth or q.continued_at for q in scan.quotations)
+    nested = '"She called “Wait!” then ran," said Mara.'
+    assert quotations(nested,mixed_top_level=True,mixed_quote_bridges=True) == quotations(nested)
+
+
+def test_mixed_interruption_requires_a_closed_resumption_before_reading_the_action_as_prose():
+    source = '“When I took the—" He got too carried away; the room went quiet. “I meant the small one,”'
+    scan = quotations(source,interrupted_quote_beats=True,mixed_quote_bridges=True)
+    assert not scan.unresolved
+    assert [source[q.start:q.end] for q in scan.quotations] == [
+        '“When I took the—"', '“I meant the small one,”']
+    incomplete = source.removesuffix('”')
+    assert not any(q.mixed_delimiters for q in
+                   quotations(incomplete,interrupted_quote_beats=True,mixed_quote_bridges=True).quotations)
