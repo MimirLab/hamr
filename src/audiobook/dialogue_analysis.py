@@ -202,13 +202,20 @@ def split_speech_report(cues, *, addressed=False, announcements=False, gesture=F
     return re.compile(rf"[ \t]+(?:{report}){attachment}[ \t]*(?P<stop>[,.;])[ \t]+(?:{quoted})")
 
 
-def mixed_sibling_report(cues):
-    """Locate a named speech tag followed by a complete mixed quotation."""
+def mixed_sibling_report(cues, *, interrupted_gestures=False):
+    """Locate a complete adjacent quotation after a speech tag or interrupted gesture."""
     actor = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
-    return re.compile(
+    report = (
         rf'[ \t]+(?:{actor}[ \t]+(?:{cues})|(?:{cues})[ \t]+{actor})'
-        r'(?:[ \t]+[a-z]+ly)?[ \t]*[,.][ \t]+'
-        r'(?P<quote>"[^"“”\r\n]+[.!?…]”|“[^"“”\r\n]+[.!?…]")')
+        r'(?:[ \t]+[a-z]+ly)?[ \t]*[,.][ \t]+')
+    mixed = r'(?:"[^"“”\r\n]+[.!?…]”|“[^"“”\r\n]+[.!?…]")'
+    if not interrupted_gestures:
+        return re.compile(rf'{report}(?P<quote>{mixed})')
+    gesture = (
+        r'[ \t]+(?P<gesture>he|she|they)[ \t]+(?:gestured|pointed|nodded)[ \t]+'
+        r'(?:at|to|towards?)[ \t]+(?:him|her|them|us|me),[ \t]+')
+    pickup = r'["“](?:\.\.\.|…)[^"“”\r\n]+[.!?…]["”]'
+    return re.compile(rf'(?:{report}(?={mixed})|{gesture}(?={pickup}))(?P<quote>["“][^"“”\r\n]+[.!?…]["”])')
 
 
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
@@ -382,7 +389,8 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
         elif (sibling_report and len(stack)==1 and before in ',.!?…—–'
               and (stack[-1]['opening'],character) in (('"','”'),('“','"'))
               and '\n' not in text[stack[-1]['start']:position]
-              and (sibling:=sibling_report.match(text,position+1))):
+              and (sibling:=sibling_report.match(text,position+1))
+              and (not sibling.groupdict().get('gesture') or text.endswith(('...','…'),0,position))):
             # The adjacent quote supplies a second verified boundary. Its
             # speaker remains independent of this punctuation recovery.
             sibling_ends[sibling.start('quote')] = sibling.end('quote')-1
@@ -1475,7 +1483,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                        announcements=identity_revision>=131) if identity_revision>=125 else None)
     gesture_report = (split_speech_report(cue_pattern,addressed=True,announcements=True,gesture=True)
                       if identity_revision>=133 else None)
-    sibling_report = mixed_sibling_report(cue_pattern) if identity_revision>=150 else None
+    sibling_report = (mixed_sibling_report(cue_pattern,interrupted_gestures=identity_revision>=151)
+                      if identity_revision>=150 else None)
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
         actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'

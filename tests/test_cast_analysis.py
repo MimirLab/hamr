@@ -2367,3 +2367,37 @@ def test_plan_can_continue_after_the_same_speakers_pronoun_gesture(case):
     else:
         assert middle['speaker'] is None
         assert last['speaker']==('mina' if case=='separate_speaker' else None)
+
+
+@pytest.mark.parametrize('case',['same_subject','different_subject','accepted_other_speaker'])
+def test_gesture_between_ellipses_can_carry_an_accepted_speaker(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    action = 'he pointed at him,' if case=='different_subject' else 'she pointed at him,'
+    text = f'She asked, “Did you find it..." {action} “…before dawn?”'
+    doc = Document('The gate','text','interrupted-question',[Block('line',text,{})])
+    config = {'roles':{'nora':{'label':'Nora'},'mina':{'label':'Mina'}}}
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    first,last = cast_analysis.targets(analysis)
+    proof = {'block':'line','start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+    choices = {first['id']:{'parts':first['proof'],'speaker':'nora','request_sha256':'line'}}
+    if case=='accepted_other_speaker':
+        choices[last['id']] = {'parts':last['proof'],'speaker':'mina','request_sha256':'line'}
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':choices,'oversized':[],'runs':[
+                   {'request_sha256':'line','targets':list(choices),'source':[proof]}]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    lead,tail = result['full_cast']['quotation_fragments']
+    assert lead['speaker']=='nora'
+    assert [u['cast']['speaker'] for u in result['utterances'] if action in u['text']]==['narrator']
+    if case=='same_subject':
+        assert tail['speaker']=='nora' and tail['turn']==lead['turn']
+        assert result['full_cast']['analysis']['inherited_continuations']=={last['id']:first['id']}
+        assert all(cast_analysis.valid_attribution_part(analysis,part)
+                   for part in tail['attribution_witness']['parts'])
+    else:
+        assert tail['speaker']==('mina' if case=='accepted_other_speaker' else None)
+        assert last['id'] not in result['full_cast']['analysis'].get('inherited_continuations',{})

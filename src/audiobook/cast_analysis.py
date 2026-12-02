@@ -264,6 +264,39 @@ def unattached_shared_report_part(analysis, lead, tail, *, completed_report=Fals
     return {**part,'visible_sha256':digest(text[a:d].encode())}
 
 
+def interrupted_gesture_part(analysis, lead, tail):
+    """Connect a resumed sentence to its first speaker across their printed action."""
+    from .dialogue_analysis import mixed_sibling_report
+    from .dialogue_context import protected_ownership
+
+    if (not lead['mixed_delimiters'] or len(lead.get('reporting_parts',()))!=1 or tail.get('reporting_parts')
+            or any(len(row['parts'])!=1 or row['scene']!=lead['scene'] or row['continued']
+                   or row.get('spoken_form') or row.get('narrative_use') for row in (lead,tail))):
+        return None
+    first,second = lead['parts'][0],tail['parts'][0]
+    report, = lead['reporting_parts']
+    block = analysis.blocks[first['block']]
+    if any(part['block']!=block.id for part in (report,second)) or report['end']>first['start']:
+        return None
+    text = visible_source(block)
+    start,end = report['start'],second['end']
+    closer = first['end']-1
+    if text[report['end']:first['start']].strip() or not text.endswith(('...','…'),0,closer):
+        return None
+    tag = PRONOUN_TAG.fullmatch(text[start:report['end']].strip().removesuffix(','))
+    _,cue_pattern,_ = analysis.reporting_rules
+    continuation = mixed_sibling_report(cue_pattern,interrupted_gestures=True).match(text,first['end'])
+    if (not tag or not continuation or not continuation['gesture']
+            or continuation.span('quote')!=(second['start'],end)
+            or (tag['before'] or tag['after']).casefold()!=continuation['gesture']):
+        return None
+    part = {'block':block.id,'start':start,'end':end}
+    if protected_ownership(block,part) or any(
+            start<row['end'] and row['start']<end for row in analysis.manual.get(block.id,())):
+        return None
+    return {**part,'visible_sha256':digest(text[start:end].encode())}
+
+
 def confirmed_instruction_parts(analysis, lead, plan, answer):
     """Link an opening remark to an accepted instruction with a named answer."""
     from .dialogue_context import protected_ownership
@@ -452,6 +485,8 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
         if (not proof and revision>=146 and donor is lead
                 and (identifier not in reviewed or donor['speaker'] in conflicts.get(identifier,()))):
             proof = unattached_shared_report_part(analysis,lead,tail)
+            if not proof and revision>=151:
+                proof = interrupted_gesture_part(analysis,lead,tail)
         if not proof:
             continue
         anchor = lead['id']

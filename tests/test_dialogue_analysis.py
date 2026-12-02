@@ -145,6 +145,20 @@ def test_mixed_siblings_close_independently_at_a_named_report():
     assert quotations(interrupted_sibling,**options,sibling_report=sibling)==quotations(interrupted_sibling,**options)
 
 
+def test_a_printed_gesture_can_separate_the_halves_of_a_mixed_quote():
+    text = ('She asked, “Did you find it..." she pointed at him, “…before dawn?”\n\n'
+            'Milo looked up. "I only just got here."')
+    options = {'mixed_top_level':True,'postposed_mixed_reports':True}
+    sibling = mixed_sibling_report('said|asked',interrupted_gestures=True)
+    scan = quotations(text,**options,sibling_report=sibling)
+    assert not scan.unresolved
+    assert [(text[q.start:q.end],q.depth,q.mixed_delimiters) for q in scan.quotations] == [
+        ('“Did you find it..."',0,True),('“…before dawn?”',0,False),('"I only just got here."',0,False),
+    ]
+    for other in (text.replace('it...', 'it.'),text.replace('“…before','“Before')):
+        assert quotations(other,**options,sibling_report=sibling)==quotations(other,**options)
+
+
 def test_reported_multi_paragraph_quote_has_a_mixed_terminal_closer():
     spoken = '"The offer has conditions.\n\n"Here is the second part.”'
     framed = '"Of course," said Mara, the tall witness. '+spoken+'\n\nThe clerk wrote it down.'
