@@ -52,6 +52,18 @@ def test_straight_opener_and_curly_closer_end_at_their_printed_paragraph():
         '"Are there others here?”','"Look up there."']
 
 
+def test_malformed_cutoffs_preserve_printed_actions_and_the_following_quote():
+    source = ('“I can reach—“\n\nBram visibly flinched.\n\n“—but I will wait,” said Alva.\n\n'
+              '“This is my—" He caught himself. "We need to agree!"')
+    scan = quotations(source,mixed_top_level=True,interrupted_quote_beats=True)
+    assert not scan.unresolved
+    assert [source[q.start:q.end] for q in scan.quotations] == [
+        '“I can reach—“', '“—but I will wait,”', '“This is my—"', '"We need to agree!"']
+    assert [q.mixed_delimiters for q in scan.quotations] == [True, False, True, False]
+    ordinary = '“I heard—“Wait until dusk,” she said. “You know what to do.” Then the door closed,” said Alva.'
+    assert quotations(ordinary,interrupted_quote_beats=True) == quotations(ordinary)
+
+
 def test_continuing_curly_paragraphs_share_one_source_turn():
     source = 'Anna said, “First, the road was empty.\n\n“Then the rain came.”\n\nBen shut the window.'
     scan = quotations(source)

@@ -4,9 +4,11 @@
 - A linked dossier can reopen an exact, source-verified cast record from an earlier development branch through its saved digest.
 - The local cast review shows character biographies, casting instructions, saved voice references, and rendered examples together. The character-only view saves feedback against the selected cast revision.
 - Full Cast can recover a straight opening quote with a malformed curly closing mark. A reversed mark on an interrupted line requires an adjacent printed speech report. Paragraph narration and later speakers keep their own ranges.
+- When a malformed cutoff is followed by a printed reaction and the speech resumes, the reaction keeps its narration range.
 - A self-introduction immediately after a reported reassurance can identify the speaker of both lines.
 - Full Cast can assign a short name reply when another speaker immediately confirms the same name. It can also use a named reaction in the next paragraph to identify an answer to the preceding question.
 - Long renders checkpoint their committed takes and reuse verified take receipts. Fluid speech checks reuse verified hashes for unchanged model files.
+- A cast register retry can use two matching readings that differ from the printed line only by spacing inside one name.
 
 ## hamr 0.4.9.dev162
 

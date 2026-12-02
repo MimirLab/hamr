@@ -125,13 +125,14 @@ class QuoteScan:
 
 
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
-               mixed_top_level=False):
+               mixed_top_level=False, interrupted_quote_beats=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
     represents dialogue, a cited title, a term, or somebody quoting earlier words.
     """
-    scan = scan_quotations(text,elided_recipients,repeated_nested_closer,mixed_top_level=mixed_top_level)
+    scan = scan_quotations(text,elided_recipients,repeated_nested_closer,mixed_top_level=mixed_top_level,
+                           interrupted_quote_beats=interrupted_quote_beats)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -140,7 +141,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     # A straight apostrophe at the start of 'tis can be a printed quote.
     # Only revisit openings that never acquired a closing mark.
     recovered = scan_quotations(text,elided_recipients,repeated_nested_closer,contractions,
-                                mixed_top_level=mixed_top_level)
+                                mixed_top_level=mixed_top_level,interrupted_quote_beats=interrupted_quote_beats)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -169,8 +170,23 @@ def mixed_double_closer(text, character, position, opening, before):
     return not text[position+1:paragraph_end].strip()
 
 
+CUTOFF_ACTION = (r'[A-Z][\w’-]*[ \t]+(?:[a-z]+ly[ \t]+)?'
+                 r'(?:flinched|blinked|froze|paused|caught (?:himself|herself))\.')
+PARAGRAPH_CUTOFF_ACTION = re.compile(r'[ \t]*\n\n[ \t]*'+CUTOFF_ACTION+r'[ \t]*\n\n[ \t]*["“][—–]')
+INLINE_CUTOFF_ACTION = re.compile(r'[ \t]+'+CUTOFF_ACTION+r'[ \t]+["“]')
+
+
+def closes_before_action(text, position, opening):
+    if text[position-1] not in '—–' or '\n' in text[opening:position]:
+        return False
+    character = text[position]
+    if character == '“':
+        return PARAGRAPH_CUTOFF_ACTION.match(text,position+1) is not None
+    return character == '"' and INLINE_CUTOFF_ACTION.match(text,position+1) is not None
+
+
 def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=(), *,
-                    mixed_top_level=False):
+                    mixed_top_level=False, interrupted_quote_beats=False):
     result = QuoteScan()
     stack = []
     line_has_text = False
@@ -222,6 +238,9 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             closes = closes or mixed
         elif (mixed_top_level and len(stack) == 1 and stack[-1]['opening'] == '"'
               and mixed_double_closer(text,character,position,stack[-1]['start'],before)):
+            closes = mixed = True
+        elif (interrupted_quote_beats and len(stack) == 1 and stack[-1]['opening'] == '“'
+              and character in ('"', '“') and closes_before_action(text,position,stack[-1]['start'])):
             closes = mixed = True
         if closes:
             opening = stack.pop()
@@ -1232,7 +1251,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         scan = quotations(text,elided_recipients=identity_revision>=47,
                           repeated_nested_closer=identity_revision>=96,
                           recover_orphan_apostrophes=identity_revision>=104,
-                          mixed_top_level=identity_revision>=112)
+                          mixed_top_level=identity_revision>=112,interrupted_quote_beats=identity_revision>=115)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
