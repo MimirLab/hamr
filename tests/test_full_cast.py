@@ -1337,6 +1337,23 @@ def test_short_explicit_tags_recover_mixed_turns_without_merging_unnamed_speaker
     assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
 
 
+@pytest.mark.parametrize('first', [
+    "\"Did you say ‘Try the latch?'\" asked Ada.",
+    '"Did you try the latch?” asked Ada in a singsong voice.',
+])
+def test_embedded_mixed_delimiters_keep_the_next_explicit_turn(first):
+    lines = [first,'“Yes,” replied Ben.']
+    document = Document('The latch','text','edition',[
+        Block(str(index),line,{}) for index,line in enumerate(lines)
+    ])
+    prior = plan(document,{'full_cast':True},rule_revision='faithful-200')['full_cast']
+    current = plan(document,{'full_cast':True})['full_cast']
+    voices = {role['id']:role['label'] for role in current['roles']}
+    quotes = current['quotation_fragments']
+    assert [(row['parts'][0]['block'],voices[row['speaker']]) for row in quotes] == [('0','Ada'),('1','Ben')]
+    assert not any(row['parts']==quotes[0]['parts'] for row in prior['quotation_fragments'])
+
+
 @pytest.mark.parametrize(('next_heading','opening','joined'), [
     ('11. Silver Fox (III)','Mira kept pace with the Silver Fox.',True),
     ('11. Silver Fox (IV)','Mira kept pace with the Silver Fox.',False),

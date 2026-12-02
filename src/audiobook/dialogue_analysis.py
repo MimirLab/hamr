@@ -124,7 +124,8 @@ class QuoteScan:
 
 
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
-               paragraph_mixed_closer=False, mixed_reporting_clause=None, inline_mixed_closer=False):
+               paragraph_mixed_closer=False, mixed_reporting_clause=None, inline_mixed_closer=False,
+               mixed_nested_single=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -132,7 +133,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     """
     scan = scan_quotations(text,elided_recipients,repeated_nested_closer,
                            paragraph_mixed_closer=paragraph_mixed_closer,
-                           mixed_reporting_clause=mixed_reporting_clause,inline_mixed_closer=inline_mixed_closer)
+                           mixed_reporting_clause=mixed_reporting_clause,inline_mixed_closer=inline_mixed_closer,
+                           mixed_nested_single=mixed_nested_single)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved
@@ -144,7 +146,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     # Only revisit openings that never acquired a closing mark.
     recovered = scan_quotations(text,elided_recipients,repeated_nested_closer,contractions,
                                 paragraph_mixed_closer=paragraph_mixed_closer,
-                                mixed_reporting_clause=mixed_reporting_clause,inline_mixed_closer=inline_mixed_closer)
+                                mixed_reporting_clause=mixed_reporting_clause,inline_mixed_closer=inline_mixed_closer,
+                                mixed_nested_single=mixed_nested_single)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -157,7 +160,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
 
 
 def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=(), *,
-                    paragraph_mixed_closer=False, mixed_reporting_clause=None, inline_mixed_closer=False):
+                    paragraph_mixed_closer=False, mixed_reporting_clause=None, inline_mixed_closer=False,
+                    mixed_nested_single=False):
     result = QuoteScan()
     stack = []
     line_has_text = False
@@ -200,6 +204,9 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                 and (before in '.!?,;:—–…' or text.endswith('--',0,position))):
             # The parent closes at the following mark. This repeated opener
             # closes the child while its printed glyph and offsets stay intact.
+            closes = mixed = True
+        elif (mixed_nested_single and len(stack)>=2 and character=="'" and stack[-1]['opening']=='‘'
+                and after in ('"', '”') and after==stack[-2]['closing'] and before in '.!?…'):
             closes = mixed = True
         elif stack and character == '"' and stack[-1]['closing'] == '”' and before in '.!?,;:':
             paragraph_end = text.find('\n\n', position)
@@ -1215,8 +1222,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         alternate = ''
         if identity_revision>=126:
             alternate = rf'|(?:said|cried|shouted|asked)[ \t]+another|{speaker}[ \t]+spat'
+        vocal_manner = (r'(?:[ \t]+in[ \t]+an?[ \t]+(?:[a-z]+(?:-[a-z]+)*[ \t]+){0,3}(?:voice|tone))?'
+                        if identity_revision>=128 else '')
         mixed_reporting_clause = re.compile(rf'[ \t]+(?:{cue}[ \t]+{speaker}|{speaker}[ \t]+{cue}{alternate})'
-                                            r'(?:[ \t]+[a-z]+ly)?[ \t]*(?:[.!?]|$|(?=\n))')
+                                            rf'(?:[ \t]+[a-z]+ly)?{vocal_manner}[ \t]*(?:[.!?]|$|(?=\n))')
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
         actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'
@@ -1292,7 +1301,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           repeated_nested_closer=identity_revision>=96,
                           recover_orphan_apostrophes=identity_revision>=104,
                           paragraph_mixed_closer=identity_revision>=120,
-                          mixed_reporting_clause=mixed_reporting_clause,inline_mixed_closer=identity_revision>=126)
+                          mixed_reporting_clause=mixed_reporting_clause,inline_mixed_closer=identity_revision>=126,
+                          mixed_nested_single=identity_revision>=128)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines

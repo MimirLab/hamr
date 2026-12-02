@@ -99,6 +99,18 @@ def test_a_closed_curly_single_quote_is_preserved_by_malformed_quote_recovery():
     assert quotations(source,recover_orphan_apostrophes=True,inline_mixed_closer=True) == before
 
 
+def test_matching_outer_delimiter_can_close_a_nested_mixed_single_quote():
+    source = "\"Did you say ‘Try the latch?'\" asked Ada."
+    prior = quotations(source)
+    current = quotations(source,mixed_nested_single=True)
+    outer,inner = current.quotations
+    assert prior.unresolved and not current.unresolved
+    assert source[outer.start:outer.end] == "\"Did you say ‘Try the latch?'\""
+    assert source[inner.start:inner.end] == "‘Try the latch?'"
+    assert inner.parent_start==outer.start and inner.mixed_delimiters
+    assert not outer.mixed_delimiters
+
+
 def test_full_cast_assigns_quotes_after_orphan_contraction_without_rewriting_the_source():
     from audiobook.core import Block, Document
     from audiobook.planner import plan
