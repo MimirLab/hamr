@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observatio
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v82'
+POLICY='bounded-english-composed-scale-typed-v83'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -23,8 +23,11 @@ ROMAN_PART = r'(?P<roman>[IVXLCDM]{1,8})'
 HEADING_PART = re.compile(
     rf"[ \t]*(?:Number[ \t]+[^,.\n!?]{{1,76}},|[0-9]{{1,4}}[.)])[ \t]+"
     rf"[A-Z][^()\n!?]{{1,110}}[ \t]+\({ROMAN_PART}\)")
-RANK_PART = re.compile(rf"\b(?i:tier|phase|stage)[ \t]+{ROMAN_PART}(?=[ \t]*(?:[.,;:—–!?]|$))")
+RANK_PART = re.compile(rf"\b(?i:tier|phase|stage)[ \t]+{ROMAN_PART}"
+                       r"(?=[ \t]*(?:[.,;:—–!?]|$)|[ \t]+Powers[ \t]*:)")
 ABILITY_PART = re.compile(rf"\b{ROMAN_PART}(?=[ \t]+\((?:Active|Passive)\)[ \t]+\[[A-Z][a-z]+\])")
+RARITY_PART = re.compile(rf"\b(?:[A-Z][a-z]+[ \t]+){{2,5}}{ROMAN_PART}"
+                         r"(?=[ \t]+\((?:Common|Uncommon|Rare|Epic|Legendary)\)(?:[.,;:!?]|$))")
 PART_NUMBERS = {**{word:value for word,value in SMALL_VALUES.items() if 0<value<20},
                 'twenty':20,**{str(value):value for value in range(1,21)}}
 OBSERVED_PART = re.compile(r"(?<![\w.'’])(?<![0-9][.,])(?:"
@@ -192,7 +195,7 @@ def roman_part_observation(expected,observed):
     intended = {}
     heading = HEADING_PART.match(expected)
     for match in (*((heading,) if heading else ()),*RANK_PART.finditer(expected),
-                  *ABILITY_PART.finditer(expected)):
+                  *ABILITY_PART.finditer(expected),*RARITY_PART.finditer(expected)):
         label = match['roman']
         if (value:=roman(label)) and 1<=value<=20:
             context = word_context(expected,*match.span('roman'))

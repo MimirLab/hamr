@@ -44,12 +44,17 @@ def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
         ('Keen Aim I (Active) [Common] Range improves.','Keen Aim 1 active common range improves.',
          'Keen Aim 01 active common range improves.'),
         ('It reached tier II—then changed.','It reached tier 2 then changed.','It reached tier 2 and changed.'),
+        ('Stage I Powers: Hidden Light.','Stage one powers hidden light.','Stage two powers hidden light.'),
+        ('Clear Water II (Common).','Clear Water 2 Common.','Clear Water 2 rare.'),
     ]
     for expected,correct,wrong in cases:
         assert c(compare(expected,correct))==c(expected)
         assert c(compare(expected,wrong))!=c(expected)
     assert compare('In class I saw it.','In class one saw it.')=='In class one saw it.'
     assert compare('The Room (I) was empty.','The Room one was empty.')=='The Room one was empty.'
+    assert compare('At this stage I promise to wait.','At this stage one promise to wait.') == (
+        'At this stage one promise to wait.')
+    assert compare('I (Common).','One common.') == 'One common.'
 
 
 def test_saint_place_and_attested_compound_keep_surrounding_words():
