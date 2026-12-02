@@ -116,9 +116,10 @@ def link(store, series, mode, addresses, citations, *, extends=None):
         members.extend(resolve_members(store, series, mode, pins, pinned=pins))
         previous_evidence = previous['evidence']
     members.sort(key=lambda item: item[0]['number'])
-    if (len(members) < 2 or not addresses
-            or len({volume['number'] for volume, _, _ in members}) != len(members)):
+    if len(members) < 2 or len({volume['number'] for volume, _, _ in members}) != len(members):
         raise Error('series_link_members', 'Choose one role per volume from two or more volumes.')
+    if not (addresses or citations):
+        raise Error('series_link_witness', 'Add another appearance or an exact source citation to extend a link.')
     witnesses = []
     for value in citations:
         volume_address, _, source_range = value.partition(':')
