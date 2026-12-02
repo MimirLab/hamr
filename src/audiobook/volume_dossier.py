@@ -9,6 +9,7 @@ from .full_cast import NARRATOR
 
 SCHEMA = 1
 ADDRESS = re.compile(r'[a-f0-9]{64}')
+REGISTER = ('low', 'mid', 'high')
 
 
 def resolve_members(store, series, mode, addresses, *, pinned=None):
@@ -190,6 +191,30 @@ def cited_biography(volume, blocks, biography):
     return {**biography, 'claims': claims, 'evidence': list(evidence.values())}
 
 
+def register_observations(appearance):
+    from .cast_dossier import PITCH
+
+    observations = []
+    for cue in appearance.get('voice_descriptions', ()):
+        if cue.get('scope') != 'recurring_voice_description':
+            continue
+        pitches = {PITCH[trait] for trait in cue['traits'] if trait in PITCH}
+        if len(pitches) == 1:
+            pitch, = pitches
+            observations.append({'register': pitch, 'sources': [cue['source']]})
+    for claim in appearance.get('biography', {}).get('claims', ()):
+        pitch = claim.get('source_observation', {}).get('register')
+        if (pitch in REGISTER and claim['facet'] == 'speech_behavior'
+                and claim['scope'] == 'recurring_habit' and claim['basis'] == 'narrator_assertion'
+                and claim['stance'] == 'asserted' and claim['witnesses']):
+            observations.append({'register': pitch, 'sources': claim['witnesses']})
+    unique = {}
+    for observation in observations:
+        identifier = key([appearance['id'], observation])
+        unique[identifier] = {'id': identifier, **observation}
+    return list(unique.values())
+
+
 def dossier(store, series, mode, identifier):
     identity, revision = read_link(store, series, mode, identifier)
     pins = {item['id']: item['record_sha256'] for item in identity['members']}
@@ -206,17 +231,21 @@ def dossier(store, series, mode, identifier):
         if descriptions := local.get('voice_descriptions'):
             row['voice_descriptions'] = [{**description, 'source': citation(*sources[number], description['source'])}
                                          for description in descriptions]
+        if observations := register_observations(row):
+            row['register_observations'] = observations
         appearances.append(row)
     return {'schema_version': SCHEMA, 'series': series['id'], 'revision': revision,
             'identity': identity, 'appearances': appearances}
 
 
-def actor_file(store, series, mode, number, choices):
-    """Bind chosen saved voices through the existing source-specific cast file."""
+def actor_file(store, series, mode, number, choices, registers=()):
+    """Bind chosen saved voices or reviewed directions in a source-specific cast file."""
     from . import cast_series
 
     volume_cast.selection(series, [number])
     volume = series['volumes'][number - 1]
+    if not (choices or registers):
+        raise Error('series_actor_choice', 'Choose a saved actor or a reviewed register observation.')
     selected = {}
     for choice in choices:
         identifier, separator, job_id = choice.partition('=')
@@ -234,7 +263,25 @@ def actor_file(store, series, mode, number, choices):
         if target['id'] in selected:
             raise Error('series_actor_choice', 'Choose one actor reference for each destination role.')
         selected[target['id']] = (job, origin['id'])
+    directions = {}
+    provenance = {}
+    for choice in registers:
+        identifier, separator, observation_id = choice.partition('=')
+        if not separator or not ADDRESS.fullmatch(observation_id):
+            raise Error('series_register_choice', 'Use LINK_ID=OBSERVATION_ID from hamr series dossier.')
+        appearances = dossier(store, series, mode, identifier)['appearances']
+        target = next((row for row in appearances if row['volume'] == number), None)
+        observation = next((item for row in appearances for item in row.get('register_observations', ())
+                            if item['id'] == observation_id), None)
+        if target is None or observation is None:
+            raise Error('series_register_choice', 'Choose a linked destination role and a verified register observation.')
+        role = target['id'].partition(':')[2]
+        if role in directions or role in selected:
+            raise Error('series_register_choice', 'Choose one register observation or saved actor for each role.')
+        directions[role] = {'brief': f'Use a {observation["register"]}-pitched speaking voice.'}
+        provenance[role] = {'link': identifier, 'observation': observation_id}
     with store.lock('series-cast'):
         roles = {role: {'voice': cast_series.pin(store, job, origin)}
                  for role, (job, origin) in selected.items()}
-    return {'schema_version': 1, 'source_sha256': volume['source_sha256'], 'roles': roles}
+    return {'schema_version': 1, 'source_sha256': volume['source_sha256'], 'roles': {**roles, **directions},
+            **({'series_register': provenance} if provenance else {})}
