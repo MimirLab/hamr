@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observatio
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
-POLICY='bounded-english-composed-scale-typed-v86'
+POLICY='bounded-english-composed-scale-typed-v87'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -46,9 +46,9 @@ PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',r
 # Keep the neighboring-word check and leave ambiguous splits such as "look out" alone.
 BOUNDARY_COMPOUNDS=(
     ('ante','room'),('any','one'),('arm','chair'),('artillery','man'),('artillery','men'),
-    ('bake','house'),('crystal','back'),('every','one'),
+    ('bake','house'),('crystal','back'),('de','spawned'),('every','one'),
     ('farm','hand'),('first','rate'),('iron','work'),('jelly','fish'),('letter','press'),('man','servant'),
-    ('mid','air'),('mid','day'),('motor','car'),('note','paper'),('pen','holder'),
+    ('mid','air'),('mid','day'),('mini','map'),('motor','car'),('note','paper'),('pen','holder'),
     ('pigeon','holes'),('pin','cushion'),('plain','clothes'),('plain','spoken'),
     ('pocket','book'),('port','cullis'),('pow','wow'),('rain','water'),('school','books'),
     ('spy','glasses'),('stable','yard'),('table','cloth'),('tea','pot'),('title','page'),
@@ -220,16 +220,22 @@ def saint_place_observation(expected,observed):
 
 
 def compound_observation(expected,observed):
+    def context(text, match):
+        # The spoken neighbor stays the same when the observer writes a
+        # cardinal in words and the source uses digits.
+        return tuple(str(SMALL_VALUES.get(word, TENS_VALUES.get(word, word)))
+                     for word in word_context(text,*match.span()))
+
     intended={}
     for match in COMPOUND_FORMS.finditer(expected):
-        neighbors=word_context(expected,*match.span())
+        neighbors=context(expected,match)
         if any(neighbors):
             intended.setdefault((match.lastgroup,neighbors),set()).add(match[0].casefold())
     if not intended:
         return observed
 
     def match_form(match):
-        forms=intended.get((match.lastgroup,word_context(observed,*match.span())),())
+        forms=intended.get((match.lastgroup,context(observed,match)),())
         return next(iter(forms)) if len(forms)==1 and match[0].casefold() not in forms else match[0]
 
     return COMPOUND_FORMS.sub(match_form,observed)

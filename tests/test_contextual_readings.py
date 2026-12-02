@@ -527,6 +527,12 @@ def test_qa_accepts_masked_year_notation_only_when_the_date_reading_matches():
      'Send the officer here.'),
     ('Close the portcullis now.', 'Close the port cullis now.',
      'Close the port now.'),
+    ('After it de-spawned, they left.', 'After it despawned, they left.',
+     'After it spawned, they left.'),
+    ('On the mini-map, mark the cave.', 'On the minimap, mark the cave.',
+     'On the mini, mark the cave.'),
+    ('Level 7 Crystalback Boar.', 'Level seven Crystal back boar.',
+     'Level eight Crystal back boar.'),
 ])
 def test_qa_matches_attested_compound_spacing_at_the_same_spoken_site(expected,heard,changed):
     words=comparison_tokens(expected)
@@ -546,6 +552,10 @@ def test_qa_does_not_align_compounds_at_a_different_site_or_in_an_identifier():
     assert notation_observation('Select asset.motorcar from the menu.', 'Select asset.motor car from the menu.')==(
         'Select asset.motor car from the menu.')
     assert notation_observation('The lookout spoke.', 'The look out spoke.')=='The look out spoke.'
+    assert notation_observation('Level 7 Crystalback Boar.', 'Level seven Crystal backed boar.')==(
+        'Level seven Crystal backed boar.')
+    assert notation_observation('Level 7 Crystalback Boar.', 'Level eight Crystal back boar.')==(
+        'Level eight Crystal back boar.')
 
 
 def test_qa_resolves_the_same_spoken_adverb_in_a_reporting_phrase():
