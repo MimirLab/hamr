@@ -2266,6 +2266,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 pickup.pop('candidates',None)
                 pickup['attribution_witness'] = {'kind':'exchange','parts':evidence}
             pickup['phrase_completion'] = {'lead':lead['id'],'contribution':reply['id']}
+    if identity_revision>=114:
+        from .dialogue_exchange import answers_with_witnesses
+
+        for _,text,context,locations in scenes:
+            for fragment,owner,report,proof in answers_with_witnesses(text,context,locations,reports,roles,block_order):
+                attribute(fragment,owner,'verified_cast_report',report)
+                fragment.pop('candidates',None)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

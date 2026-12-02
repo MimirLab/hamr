@@ -4920,3 +4920,48 @@ def test_an_immediate_self_introduction_can_name_the_reassuring_speaker(paragrap
         assert {quote['id'] for quote in quotes}.isdisjoint(row['id'] for row in targets(analysis))
     else:
         assert all(quote.get('basis')!='self_introduction' for quote in quotes)
+
+
+@pytest.mark.parametrize(('acknowledgement','expected'), [
+    ('All right, Mira,','Mira'),
+    ('All right, Leda,', None),
+])
+def test_confirmed_one_word_name_answer_has_its_own_speaker(acknowledgement, expected):
+    lines = [
+        '“What’s your name?”',
+        '“Mira,” she said.',
+        'He considered the answer.',
+        f'“{acknowledgement}” he replied.',
+        '“We should leave,” said Mira.',
+    ]
+    document = Document('A meeting','text','name-answer',[
+        Block(str(index), text, {}) for index,text in enumerate(lines)
+    ])
+    cast = plan(document,{'full_cast':True})['full_cast']
+    names = {role['id']:role['label'] for role in cast['roles']}
+    answer, = [row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='1']
+    assert names.get(answer['speaker'])==expected
+    if expected:
+        assert answer['basis']=='verified_cast_report'
+        assert {part['block'] for part in answer['attribution_witness']['parts']}=={'0','1','3'}
+
+
+@pytest.mark.parametrize(('question','expected'), [
+    ('Did Lena send you?','Rowan'),
+    ('Did Mira send you?',None),
+])
+def test_named_reaction_can_own_an_answer_to_the_immediately_preceding_question(question, expected):
+    lines = [
+        f'“{question}”',
+        'Lena? Rowan frowned; he had never heard that name. “No. I came alone.”',
+        '“Keep going,” said Rowan.',
+    ]
+    document = Document('A meeting','text','named-reaction-answer',[
+        Block(str(index), text, {}) for index,text in enumerate(lines)
+    ])
+    cast = plan(document,{'full_cast':True})['full_cast']
+    names = {role['id']:role['label'] for role in cast['roles']}
+    answer, = [row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='1']
+    assert names.get(answer['speaker'])==expected
+    if expected:
+        assert answer['basis']=='verified_cast_report'
