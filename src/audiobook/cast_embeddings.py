@@ -16,9 +16,14 @@ from .local_text import ContextLimit, LocalTextRuntime
 
 REVISION = 3
 INDEX_REVISION = 1
-RANK_REVISION = 1
+RANK_REVISION = 2
 BATCH = 12
 PER_CHANNEL = 3
+FOCUSED_LINKED_QUESTIONS = {
+    'disposition': ('Someone wants them to obey or fall in line. They refuse the hierarchy '
+                    'or choose their own way forward.'),
+    'relationships': ('They risk their own safety to shield, comfort, defend or help a particular person.'),
+}
 
 
 def retrieval_budgets(linked):
@@ -41,7 +46,7 @@ def match_ranks(analysis, receipt):
     result = defaultdict(dict)
     forms = {role:role_forms(row) for role,row in analysis.roles.items()}
     redirects = getattr(analysis,'role_redirects',{})
-    merged = set(redirects.values())
+    merged_roles = set(redirects.values())
     viewpoints = {
         key([row['frame'],row['form'],row['evidence']]):analysis.discovery['viewpoints'][row['frame']]['speaker']
         for row in analysis.discovery['identity_links'] if row['kind']=='viewpoint'
@@ -54,7 +59,7 @@ def match_ranks(analysis, receipt):
             eligible = [role] if role in forms else []
         elif identifier in redirects:
             eligible = [redirects[identifier]]
-        elif identifier in forms and (scene_scope(analysis.roles[identifier])==scope or identifier in merged):
+        elif identifier in forms and (scene_scope(analysis.roles[identifier])==scope or identifier in merged_roles):
             eligible = [identifier]
         else:
             eligible = [item for item,row in analysis.roles.items() if scene_scope(row)==scope
@@ -63,11 +68,11 @@ def match_ranks(analysis, receipt):
             continue
         by_group = result[eligible[0]]
         for group,hits in entry['groups'].items():
-            merged = {hit['id']:hit for hit in by_group.get(group,[])}
+            group_hits = {hit['id']:hit for hit in by_group.get(group,[])}
             for hit in hits:
-                if hit['id'] not in merged or hit['rank']<merged[hit['id']]['rank']:
-                    merged[hit['id']] = hit
-            by_group[group] = sorted(merged.values(),key=lambda hit:(hit['rank'],hit['id']))
+                if hit['id'] not in group_hits or hit['rank']<group_hits[hit['id']]['rank']:
+                    group_hits[hit['id']] = hit
+            by_group[group] = sorted(group_hits.values(),key=lambda hit:(hit['rank'],hit['id']))
     return result
 
 
@@ -208,6 +213,11 @@ def collect(store,analysis,record,checkpoint,*,discovery=False):
             queries = [(entry['role'],group,f'In the story, evidence about {character}. {question}',
                         entry['scene_scope'],entry['viewpoint'][0] if 'viewpoint' in entry else None)
                        for entry,character in seeds for group,(_,_,question) in cast_evidence.PORTRAYAL_QUESTIONS.items()]
+            focused = [(entry['role'],group,f'In the story, evidence about {character}. {question}',
+                        entry['scene_scope'],None)
+                       for entry,character in seeds if discovery and budgets.get(entry['role'],{}).get('scenes',0)>1
+                       for group,question in FOCUSED_LINKED_QUESTIONS.items()
+                       if group in cast_evidence.PORTRAYAL_QUESTIONS]
             if corpus:
                 with LocalTextRuntime(recipe,store.root/'runtime') as runtime:
                     embed_windows(db,runtime,row,corpus,keys,edition.title,head)
@@ -223,6 +233,14 @@ def collect(store,analysis,record,checkpoint,*,discovery=False):
                         entry = results.setdefault(role,{**roles[role],'groups':{},
                             'retrieval_budget':budgets.get(role,{'scenes':0,'linked':PER_CHANNEL,'open':PER_CHANNEL})})
                         entry['groups'][group] = hits
+                    for (role,group,_,_,_),hits in query_batches(
+                        db,runtime,row,corpus,linked,focused,head,query_binding,analysis.discovery['frames_by_scene'],budgets
+                    ):
+                        groups = results[role]['groups']
+                        # The narrower questions can use established names and
+                        # relationships. Broad retrieval still supplies open leads.
+                        groups[group] = [hit for hit in hits if hit['channel']=='linked'] + [
+                            hit for hit in groups[group] if hit['channel']=='open']
             for block in edition.blocks:
                 chapter = block.locator.get('chapter_id') or block.chapter
                 count = coverage.setdefault(chapter,{'title':block.chapter,'indexed':0,'unavailable':0,'excluded_blocks':0})

@@ -660,13 +660,23 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             descriptions[role] = [*descriptions.get(role,()),*rows]
     role_ids = attached.keys() | ranked.keys() | descriptions.keys()
     discovery = bool(semantic and semantic.get('purpose')=='additional_evidence')
+    ranked_owned_source = discovery and semantic.get('rank_revision',0)>=2
     for role in sorted(role_ids):
         entries = attached.get(role,{})
         rows = sorted(entries.values(),key=lambda entry:(analysis.block_order[entry[0]['source']['block']],
                                                        entry[0]['source']['start']))
         hits_by_group = ranked.get(role,{})
+        linked_hits = {}
         if discovery:
             baseline = {occurrence_id(row) for row,weight in rows if weight}
+            # A role already linked to the source can still have important
+            # passages outside the lexical sample of a large edition.
+            if ranked_owned_source:
+                established = [row for row,weight in rows if weight>=2]
+                if len({(row['chapter'],row['scene']) for row in established})>1:
+                    witnessed = {occurrence_id(row) for row in established}
+                    linked_hits = {group:[hit for hit in hits if hit.get('channel')=='linked'
+                                          and hit['id'] in witnessed] for group,hits in hits_by_group.items()}
             hits_by_group = {group:[hit for hit in hits if hit.get('channel')=='open' and hit['id'] in catalog
                                    and hit['id'] not in baseline]
                              for group,hits in hits_by_group.items()}
@@ -711,9 +721,12 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                         evidence.append(context_cards[identifier])
                         existing.add(identifier)
             remaining = max(3,context//768)
-            for hit in hits_by_group.get(group,()):
+            owned_remaining = (remaining+1)//2
+            for hit in (*linked_hits.get(group,()),*hits_by_group.get(group,())):
                 if semantic and semantic.get('rank_revision') and remaining==0:
                     break
+                if ranked_owned_source and hit.get('channel')=='linked' and not owned_remaining:
+                    continue
                 row = catalog.get(hit['id'])
                 if row is None or row['id'] in existing:
                     continue
@@ -724,6 +737,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     continue
                 existing.add(row['id'])
                 remaining -= 1
+                if hit.get('channel')=='linked':
+                    owned_remaining -= 1
                 evidence.append({**row,'retrieval':{
                     'channel':'semantic','rank':hit['rank'],
                     'character_link':'attached' if row['id'] in entries else 'candidate'}})

@@ -62,6 +62,34 @@ def test_retrieval_expands_for_roles_in_many_scenes_and_keeps_foreign_matches_ou
     assert all(not hit['id'].startswith('once-') for hit in first)
 
 
+def test_semantic_ranking_can_supply_unsampled_linked_evidence_for_a_recurring_role():
+    doc = Document('The gate','text','edition',[
+        *[Block(f'p{i}',f'“We should go before noon,” said Mira. The lantern showed door number {i}.',
+                {},chapter=f'Visit {i}') for i in range(9)],
+        Block('other','“No one stayed on the pier,” said Jon.',{},chapter='Visit 9'),
+    ])
+    analysis = Analysis(doc,{})
+    role = next(role for role,row in analysis.roles.items() if row['label']=='Mira')
+    baseline = next(packet for packet in cast_evidence.packets(
+        analysis,4096,role_evidence_revision=22) if packet['role']==role and packet['group']=='formation')
+    initial = {row['source']['block'] for row in baseline['evidence']}
+    _,corpus = cast_evidence.scan(analysis,whole_edition=True,viewpoint_evidence=True,exact_named_subjects=True,
+                                  authored_quotations=True,verify_ownership=True,verify_reporting=True)
+    available = {row['source']['block']:cast_evidence.occurrence_id(row) for row in corpus}
+    omitted = [block for block in available if block.startswith('p') and block not in initial]
+    assert len(omitted)>=3
+    hits = [{'id':available[block],'rank':rank,'channel':'linked'}
+            for rank,block in enumerate(('other',*omitted),1)]
+    retrieval = {'purpose':'additional_evidence','roles':[{
+        'role':role,'scene_scope':None,'forms':['mira'],'groups':{'formation':hits}}]}
+    for revision in (1,2):
+        packet = next(item for item in cast_evidence.packets(
+            analysis,4096,{**retrieval,'rank_revision':revision},role_evidence_revision=22)
+            if item['role']==role and item['group']=='formation')
+        supplemented = [row['source']['block'] for row in packet['evidence'] if row.get('retrieval')]
+        assert supplemented==(omitted[:3] if revision==2 else [])
+
+
 def test_embedding_transport_rejects_truncation_and_keeps_input_order(tmp_path,monkeypatch):
     recipe = LocalTextRecipe(tmp_path/'server',tmp_path/'model',8,pooling='cls',embedding_dimensions=2)
     runtime = LocalTextRuntime(recipe,tmp_path)
