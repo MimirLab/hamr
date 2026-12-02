@@ -536,13 +536,15 @@ def supported_reflection(row, role, proof, evidence):
     return set(link['anchors'])<=named
 
 
-def proof_scope(claim, proof, evidence, labels):
+def proof_scope(claim, proof, evidence, labels, *, keep_pronoun_bridges=False):
     """Retain the exact support for a pronoun, and check what a speech act proves."""
     anchors = []
     participant = False
     narrative = False
     pronoun_witness = False
     spoken = []
+    unbound = []
+    subject_bridges = []
     role = claim['role']
     for part in proof:
         row = evidence[part['evidence']]
@@ -564,11 +566,17 @@ def proof_scope(claim, proof, evidence, labels):
             who,anchor = linked
             anchors.append(anchor)
             participant |= who==role
+            if who==role:
+                subject_bridges.append(anchor)
         elif supported_reflection(row,role,proof,evidence):
             participant = True
+        elif keep_pronoun_bridges:
+            unbound.append(part)
         else:
             return False,proof
-    if pronoun_witness and not participant:
+    # An added bridge may identify the claim's subject as a named participant
+    # even when a different person leads the bridge with an unbound pronoun.
+    if any(part not in subject_bridges for part in unbound) or (pronoun_witness and not participant):
         return False,proof
     if spoken and not narrative:
         if not participant:
@@ -578,6 +586,22 @@ def proof_scope(claim, proof, evidence, labels):
                 and claim['stance']=='asserted' and not FRAMED_SPEECH.search(claim['statement'])):
             return False,proof
     return True,[*proof,*(part for part in anchors if part not in proof)]
+
+
+def pronoun_bridge_needed(row,role,labels):
+    for start,end in witness_spans(row,source_roles=True):
+        text = witness_narration(row,start,end,row['speech'])
+        if not (pronoun:=leading_pronoun(text)) or not (linked:=pronoun_anchor(row,start,pronoun,labels)):
+            continue
+        who,anchor = linked
+        if who!=role:
+            continue
+        bridge = witness_narration(row,anchor['start'],anchor['end'],row['speech'])
+        if (bridge_pronoun:=leading_pronoun(bridge)) and not pronoun_anchor(
+            row,anchor['start'],bridge_pronoun,labels
+        ):
+            return True
+    return False
 
 
 def narrated_subject_needed(row, role):
@@ -861,7 +885,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                                                    portrayal_owner=packet.get('check_portrayal_owner',False))):
                 verdict = 'ambiguous'
             if verdict=='supported' and scoped:
-                grounded,witnesses[row['id']] = proof_scope(row,witnesses[row['id']],by_id,labels)
+                grounded,witnesses[row['id']] = proof_scope(
+                    row,witnesses[row['id']],by_id,labels,keep_pronoun_bridges=packet.get('keep_pronoun_bridges',False))
                 if not grounded:
                     verdict = 'ambiguous'
                     if (packet.get('repair_subject_witnesses') and not subject_repair
@@ -1170,7 +1195,8 @@ def accepted(packets, ledger):
                                                        portrayal_owner=packet.get('check_portrayal_owner',False))):
                     verdict = 'ambiguous'
                 if verdict=='supported' and packet.get('claim_scope'):
-                    grounded,proof = proof_scope(claim,proof,evidence,packet['labels'])
+                    grounded,proof = proof_scope(
+                        claim,proof,evidence,packet['labels'],keep_pronoun_bridges=packet.get('keep_pronoun_bridges',False))
                     if not grounded:
                         verdict = 'ambiguous'
                 if verdict=='supported' and packet.get('check_viewpoint_subject'):

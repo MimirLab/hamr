@@ -10,6 +10,7 @@
 - A character claim can recover a missing subject reference from the same source paragraph. The second review must keep an original witness and cite the printed subject.
 - A named character's stated goal stays in their own dossier when the same passage mentions a different character as an example.
 - Biography claim review checks who the cited sentence describes before using a narrated trait or action.
+- Saved biographies retain a source sentence that identifies the subject of the next sentence.
 - Automatic Full Cast leaves accent open when the source and casting brief give no pronunciation direction.
 - The local cast review shows character biographies, casting instructions, saved voice references, and rendered examples together. The character-only view saves feedback against the selected cast revision.
 - Full Cast can recover a straight opening quote with a malformed curly closing mark. A reversed mark on an interrupted line can use an adjacent speech report or an independently delimited quotation in the next paragraph. Paragraph narration and later speakers keep their own ranges.

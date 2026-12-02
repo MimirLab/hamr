@@ -2284,3 +2284,36 @@ def test_exact_narrated_predicate_stays_with_its_subject(role,statement,scope,so
               'validity':scopes,'witnesses':proof}
     ledger = {'revision':REVISION,'packets':{packet['id']:{'windows':{'one':window}}}}
     assert bool(accepted([packet],ledger)[role]['claims']) is expected
+
+
+def test_saved_pronoun_bridge_keeps_its_named_participant():
+    from audiobook.boundaries import sentence_spans
+    from audiobook.cast_claims import (
+        REVISION, accepted, pronoun_bridge_needed, proof_scope, witness_spans,
+    )
+
+    text = 'He watched the river. He found Elin by the water. She wanted to come along.'
+    role = 'elin'
+    offset = text.index('Elin')
+    row = {'id':'river','source':{'text':text},'speech':[],'chapter':'Open water','scene':1,
+           'mentions':[{'role':role,'start':offset,'end':offset+len('Elin')}]}
+    evidence = {row['id']:row}
+    labels = {role:'Elin'}
+    packet = {'id':'portrait','role':role,'labels':labels,'evidence':[row],'claim_scope':True,
+              'keep_pronoun_bridges':True}
+    fields = {'facet':'wants_and_costs','scope':'event','basis':'narrator_assertion','stance':'asserted',
+              'role':role,'related_role':None,'statement':'Elin wanted to come along.','support':[row['id']]}
+    claim = {**fields,'id':key(fields)[:24]}
+    source_lines = [{'evidence':row['id'],'start':start,'end':end} for start,end in witness_spans(row)]
+    prior = list(sentence_spans(text))[1]
+    bridge = {'evidence':row['id'],'start':prior['start'],'end':prior['end']}
+    assert pronoun_bridge_needed(row,role,labels)
+    assert proof_scope(claim,source_lines[-1:],evidence,labels,keep_pronoun_bridges=True)==(
+        True,[source_lines[-1],bridge])
+    window = {'claims':[claim],'evidence':[row['id']],'verdicts':{claim['id']:'supported'},
+              'witnesses':{claim['id']:[source_lines[-1],bridge]}}
+    ledger = {'revision':REVISION,'packets':{packet['id']:{'windows':{'one':window}}}}
+    assert accepted([packet],ledger)[role]['claims'][claim['id']]['witnesses']==[source_lines[-1],bridge]
+    assert not accepted([{**packet,'keep_pronoun_bridges':False}],ledger)[role]['claims']
+    window['witnesses'][claim['id']].append(source_lines[0])
+    assert not accepted([packet],ledger)[role]['claims']
