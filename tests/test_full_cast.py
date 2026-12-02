@@ -5828,6 +5828,29 @@ def test_startled_onset_does_not_capture_a_quote_that_spans_separate_paragraphs(
     assert len(q['parts'])==3 and q['speaker'] is None
 
 
+def test_recovered_cutoff_leaves_later_paragraphs_outside_the_quote():
+    sources = [
+        '“Wait—“ Claire looked uneasy, as if she had forgotten the key. “No—”',
+        'The people by the window stayed still.',
+        'The minutes were going by very slowly.',
+        '“Claire,” said Marta. “Come with me.”',
+        'The door opened.',
+        '“Of course,” said Claire.',
+    ]
+    doc = Document('Keys','text','reversed-curly-delimiter',[
+        Block(str(index),text,{}) for index,text in enumerate(sources)
+    ])
+    plan_before = plan(doc,{'full_cast':True},rule_revision='faithful-237')
+    assert any(len(fragment['parts'])>1 for fragment in plan_before['full_cast']['quotation_fragments'])
+    plan_after = plan(doc,{'full_cast':True})
+    cast = plan_after['full_cast']
+    assert [part['block'] for row in cast['quotation_fragments'] for part in row['parts']]==['0','0','3','3','5']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    assert labels[cast['quotation_fragments'][2]['speaker']]=='Marta'
+    for text in [sources[1],sources[2],'Claire looked uneasy, as if she had forgotten the key.']:
+        assert [u['cast']['speaker'] for u in plan_after['utterances'] if text in u['text']]==['narrator']
+
+
 @pytest.mark.parametrize('case',[
     'mixed_quotes','new_name','different_speaker','one_nod','new_subject',
     'different_listener','interruption','unspoken_intention',

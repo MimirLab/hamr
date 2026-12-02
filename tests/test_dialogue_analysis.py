@@ -64,6 +64,23 @@ def test_malformed_cutoffs_preserve_printed_actions_and_the_following_quote():
     assert quotations(ordinary,interrupted_quote_beats=True) == quotations(ordinary)
 
 
+def test_repeated_opening_mark_can_close_a_cutoff_before_a_named_reaction():
+    source = ('“Wait—“ Claire looked uneasy, as if she had forgotten the key. “We should leave.”\n\n'
+              'The people by the window stayed still.\n\n“Go now,” said Marta.')
+    options = {'interrupted_quote_beats':True,'named_cutoff_beats':True}
+    scan = quotations(source,**options)
+    assert not scan.unresolved
+    assert [(source[q.start:q.end],q.depth,q.mixed_delimiters) for q in scan.quotations] == [
+        ('“Wait—“',0,True),('“We should leave.”',0,False),('“Go now,”',0,False),
+    ]
+    nested = '“I heard—“Claire looked uneasy.” That was all he told us,” said Marta.'
+    nested_with_same_mark = '“I heard—“ Claire looked uneasy. “Go now.” Then she turned.” That was his account.”'
+    incomplete = '“Wait—“ Claire looked uneasy. “We should leave.'
+    assert quotations(nested,**options)==quotations(nested,interrupted_quote_beats=True)
+    assert quotations(nested_with_same_mark,**options)==quotations(nested_with_same_mark,interrupted_quote_beats=True)
+    assert quotations(incomplete,**options)==quotations(incomplete,interrupted_quote_beats=True)
+
+
 def test_inverted_speech_report_can_bound_a_mixed_quote():
     source = '"Who is there?” asked Ana. She shut the door. “Go now,” said Beatrice.'
     scan = quotations(source,mixed_top_level=True,postposed_mixed_reports=True)

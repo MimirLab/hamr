@@ -186,7 +186,7 @@ def split_speech_report(cues, *, addressed=False, announcements=False, gesture=F
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
                mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
                narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
-               gesture_report=None):
+               gesture_report=None, named_cutoff_beats=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -196,7 +196,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            interrupted_quote_beats=interrupted_quote_beats,postposed_mixed_reports=postposed_mixed_reports,
                            narrated_quote_restarts=narrated_quote_restarts,
                            adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report,
-                           gesture_report=gesture_report)
+                           gesture_report=gesture_report,named_cutoff_beats=named_cutoff_beats)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -208,7 +208,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 mixed_top_level=mixed_top_level,interrupted_quote_beats=interrupted_quote_beats,
                                 postposed_mixed_reports=postposed_mixed_reports,narrated_quote_restarts=narrated_quote_restarts,
                                 adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report,
-                                gesture_report=gesture_report)
+                                gesture_report=gesture_report,named_cutoff_beats=named_cutoff_beats)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -268,11 +268,21 @@ INLINE_CUTOFF_REACTION = re.compile(
     r'(?:;[^"“”\n]{1,240})?\.[ \t]+“')
 
 
-def closes_before_action(text, position, opening, *, narrated_quote_restarts=False):
-    if text[position-1] not in '—–' or '\n' in text[opening:position]:
+CUTOFF_BEFORE_COMPLETE_QUOTE = re.compile(
+    rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[ \t]+'
+    r'(?:flinched|blinked|froze|paused|(?:looked|seemed|appeared) [^\W\d_]+(?: [^\W\d_]+)?)'
+    r'(?:,[ \t]+(?:as if|as though|like)[ \t]+[^.!?;:“”"\r\n]{1,110})?\.'
+    r'[ \t]+“[^“”"\r\n]{1,240}[.!?…—–]”[ \t]*(?=\n\n|\Z)')
+
+
+def closes_before_action(text, position, opening, *, narrated_quote_restarts=False, named_cutoff_beats=False):
+    cutoff = text[position-1] in '—–' or named_cutoff_beats and text.endswith('--',opening,position)
+    if not cutoff or '\n' in text[opening:position]:
         return False
     character = text[position]
     if character == '“':
+        if named_cutoff_beats and (reaction:=CUTOFF_BEFORE_COMPLETE_QUOTE.match(text,position+1)):
+            return bool(person_name(reaction['actor']))
         return PARAGRAPH_CUTOFF_ACTION.match(text,position+1) is not None
     return character == '"' and bool(INLINE_CUTOFF_ACTION.match(text,position+1) or
                                     narrated_quote_restarts and INLINE_CUTOFF_REACTION.match(text,position+1))
@@ -281,7 +291,7 @@ def closes_before_action(text, position, opening, *, narrated_quote_restarts=Fal
 def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=(), *,
                     mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
                     narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
-                    gesture_report=None):
+                    gesture_report=None, named_cutoff_beats=False):
     result = QuoteScan()
     stack = []
     line_has_text = False
@@ -343,7 +353,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             closes = mixed = True
         elif (interrupted_quote_beats and len(stack) == 1 and stack[-1]['opening'] == '“'
               and character in ('"', '“') and closes_before_action(text,position,stack[-1]['start'],
-                  narrated_quote_restarts=narrated_quote_restarts)):
+                  narrated_quote_restarts=narrated_quote_restarts,named_cutoff_beats=named_cutoff_beats)):
             closes = mixed = True
         if closes:
             opening = stack.pop()
@@ -1472,7 +1482,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           mixed_top_level=identity_revision>=112,interrupted_quote_beats=identity_revision>=115,
                           postposed_mixed_reports=identity_revision>=116,narrated_quote_restarts=identity_revision>=117,
                           adverbial_mixed_reports=identity_revision>=120,
-                          split_report=split_report,gesture_report=gesture_report)
+                          split_report=split_report,gesture_report=gesture_report,
+                          named_cutoff_beats=identity_revision>=144)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
