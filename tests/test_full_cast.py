@@ -1278,6 +1278,53 @@ def test_an_immediate_self_introduction_can_name_the_reassuring_speaker(paragrap
         assert all(quote.get('basis')!='self_introduction' for quote in quotes)
 
 
+@pytest.mark.parametrize(('change','expected'), [
+    (None,True),
+    ((2,'"That stands for North River Terminal."'),False),
+    ((2,'"That stands for North Field Terminal," said Mira.'),False),
+    ((3,'"We are headed there. No," said Theo.'),False),
+    ((4,'"Great! I am Mira. Come with me."'),False),
+    ((4,'Another attendant waved. "Great! I am Rowan. Come with me."'),False),
+])
+def test_an_acronym_answer_keeps_the_host_who_introduces_themself(change,expected):
+    paragraphs = [
+        'The usher smiled. "Are you here for NFT?"',
+        '"NFT?" asked Mira.',
+        '"That stands for North Field Terminal."',
+        '"We are headed there. Yes," said Theo.',
+        '"Great! I am Rowan. Come with me.”',
+    ]
+    if change:
+        index,text = change
+        paragraphs[index] = text
+    document = Document('Arrival','text','acronym-exchange',[
+        Block(str(index),text,{}) for index,text in enumerate(paragraphs)
+    ])
+    prior = plan(document,{'full_cast':True},rule_revision='faithful-194')
+    current = plan(document,{'full_cast':True})
+    cast = current['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    quotes = cast['quotation_fragments']
+    assert [row['parts'] for row in quotes]==[
+        row['parts'] for row in prior['full_cast']['quotation_fragments']]
+    assert ' '.join(row['text'] for row in current['utterances'])==' '.join(paragraphs)
+    if expected:
+        from audiobook.cast_analysis import targets
+        from audiobook.dialogue_identity import for_rules
+        from audiobook.full_cast import Analysis
+        from audiobook.planner import RULES
+
+        assert [roles.get(row['speaker']) for row in quotes]==['Rowan','Mira','Rowan','Theo','Rowan']
+        assert set(part['block'] for part in quotes[2]['attribution_witness']['parts'])=={'0','1','2','3','4'}
+        assert quotes[4]['identity_evidence']['source']['block']=='4'
+        corrected = {quotes[index]['id'] for index in (0,2,4)}
+        analysis = Analysis(document,{},shared_speech=True,identity_revision=for_rules(RULES))
+        assert corrected.isdisjoint(row['id'] for row in targets(analysis))
+    else:
+        assert 'attribution_witness' not in quotes[2]
+        assert not any(row['label']=='Rowan' for row in cast['roles'])
+
+
 def test_reporting_description_respects_a_source_bound_cast_assignment():
     source = '“Stay back,” cried a tanned, muscular woman.'
     document = Document('A meeting','text','edition',[Block('scene',source,{})])

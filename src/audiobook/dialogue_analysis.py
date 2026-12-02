@@ -1541,11 +1541,19 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         names.setdefault((label.casefold(),None),label)
     known_names = set(names)
     introductions = {}
+    named_exchanges = []
     if identity_revision>=3:
         for _,text,context,locations in scenes:
             introductions.update(self_introductions(text,context,locations,identity_reports,
                                                     reassurance=identity_revision>=121))
         for label,_,_ in introductions.values():
+            names.setdefault((label.casefold(),None),label)
+    if identity_revision>=122:
+        from .dialogue_exchange import acronym_introductions
+
+        for _,text,context,locations in scenes:
+            named_exchanges.extend(acronym_introductions(text,context,locations,identity_reports,source_positions))
+        for label,_,_,_ in named_exchanges:
             names.setdefault((label.casefold(),None),label)
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,
                                            replay_scoped=identity_revision>=48 or source_bound_roles,
@@ -1838,6 +1846,26 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         attribute(turns[turn],identifier,'self_introduction',observed)
         turns[turn]['identity_evidence'] = evidence
         mentions.append({**evidence['source'],'entity':identifier})
+    for label,(opening,question,answer,confirmation,introduction),evidence,source in named_exchanges:
+        name = (label.casefold(),None)
+        owner = bindings.get(name)
+        listeners = {question['speaker'],confirmation['speaker']}
+        attributed = (opening,answer,introduction)
+        if (owner is None or owner in listeners or None in listeners
+                or any(row['speaker'] is not None and (
+                    row.get('basis')!='contextual_speaker' or row.get('attribution_witness'))
+                    for row in attributed)):
+            continue
+        if name not in known_names and owner not in initial_roles:
+            roles[owner]['discovery'] = 'spoken_self_name'
+            new_names.add(owner)
+        for row in attributed:
+            if row['speaker'] is not None:
+                remove_owned_span(row)
+            attribute(row,owner,'self_introduction' if row is introduction else 'cast_exchange')
+            row['attribution_witness'] = {'kind':'exchange','parts':evidence}
+        introduction['identity_evidence'] = {'kind':'spoken_self_name','source':source}
+        mentions.append({**source,'entity':owner})
     redirected = {}
     if identity_revision>=4:
         from .dialogue_titles import reconcile_titles

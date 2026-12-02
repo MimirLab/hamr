@@ -45,6 +45,8 @@ When someone introduces themselves by name, Hamr can connect the introduction to
 
 An immediately following self-introduction can also identify the speaker of a reassurance. In “You are safe,” he assured her. “My name is Rowan,” the two quotes use Rowan's actor and the narrator reads the reporting clause.
 
+A host can introduce a term before giving their name. When a visitor repeats the acronym and the next quote gives its matching expansion, Full Cast can connect the greeting and explanation to the host's later self-introduction. The source must show the intervening tagged replies, and each tagged reply keeps its own speaker.
+
 An explicit unmasking can connect an earlier description to the character's name. If the narrator says that the hooded courier removed her hood and immediately names her, the two labels can use one actor. Before the reveal, listener-facing passage labels still follow the earlier description.
 
 When the preceding narration clearly describes that same person, Hamr can carry the description into the character dossier. An age estimate stays an estimate, and an age at death stays tied to that point in the story. The dossier gives you the source wording and the name reveal that supports the link.

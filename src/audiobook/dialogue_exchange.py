@@ -7,7 +7,7 @@ import re
 from .core import digest
 from .dialogue_callbacks import attested_continuation, own_report, source_parts, spoken
 from .dialogue_context import NEUTER_ACTOR, addressed_owners, compatible, named_roles, protected_ownership
-from .dialogue_identity import address, normalize_name, person_name, summons
+from .dialogue_identity import PERSON_TOKEN, address, normalize_name, person_name, source_at, summons
 from .dialogue_visits import ENTRY, OBJECT, narrative, weak_owner
 from .pdf_layout import adjacent_native_lines
 
@@ -70,6 +70,17 @@ OTHER_SPEECH_PARTICIPANT = re.compile(
 CALL_VERBS = {'asked','called','cried','exclaimed','shouted'}
 POSSESSIVE = {'he':'his','she':'her'}
 PROGRESSIVE_VOICE = {'murmuring':'murmured','whispering':'whispered','speaking':'said'}
+ACRONYM_ECHO = re.compile(r'([A-Z]{2,8})\?')
+DESCRIBED_GREETING = re.compile(
+    r'[ \t]*(?:The|A) (?:man|woman|guide|host|usher|attendant) '
+    r'(?:smiled|nodded|waved)(?: [a-z]+ly)?\.[ \t]*')
+ACRONYM_DEFINITION = re.compile(
+    rf"(?:That['’]s short for|That stands for|It stands for)\s+"
+    rf"(?P<expansion>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{1,7}})[.!]")
+VISITOR_ASSENT = re.compile(r'(?:^|[.!?]\s+)(?:yes|certainly|of course)[,.!]?$', re.I)
+HOST_INTRODUCTION = re.compile(
+    rf"(?:Great|Excellent|Wonderful|Perfect|Welcome|Very well)[!.]\s+"
+    rf"(?:I['’]m|I am|My name is)\s+(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})[.!](?:\s|$)")
 
 
 def exchange_witnesses(text, locations, offsets, block_order, start, end):
@@ -84,6 +95,58 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
             return []
         evidence.append({**part,'visible_sha256':digest(text[a:b].encode())})
     return evidence
+
+
+def acronym_introductions(text, quotes, locations, reports, block_order):
+    """Follow an unreported host through a repeated acronym and a printed self-name."""
+    offsets = [start for _,start,_ in locations]
+    for opening,question,answer,confirmation,introduction in zip(
+            quotes,quotes[1:],quotes[2:],quotes[3:],quotes[4:]):
+        if not (echo:=ACRONYM_ECHO.fullmatch(spoken(text,question))):
+            continue
+        exchange = (opening,question,answer,confirmation,introduction)
+        fragments = [row['fragment'] for row in exchange]
+        if any(len(row['parts'])!=1 or row.get('continued') or row.get('narrative_use')
+               or row.get('spoken_form') for row in fragments):
+            continue
+        blocks = [row['parts'][0]['block'] for row in fragments]
+        if any(block_order[left]+1!=block_order[right] for left,right in pairwise(blocks)):
+            continue
+        if any(row['id'] in reports for row in (fragments[0],fragments[2],fragments[4])):
+            continue
+        paragraphs = [locations[bisect_right(offsets,row['start'])-1] for row in exchange]
+        _,begin,end = paragraphs[0]
+        if (not DESCRIBED_GREETING.fullmatch(text,begin,opening['start'])
+                or text[opening['end']:end].strip()
+                or not re.search(r'\b'+re.escape(echo[1])+r'\?$',spoken(text,opening))):
+            continue
+        if any(text[left:row['start']].strip() or text[row['end']:right].strip()
+               for row,(_,left,right) in ((answer,paragraphs[2]),(introduction,paragraphs[4]))):
+            continue
+        participants = []
+        for row,(block,left,right) in ((question,paragraphs[1]),(confirmation,paragraphs[3])):
+            report = reports.get(row['fragment']['id'])
+            if (not report or report['block']!=block.id or not (actor:=person_name(report['actor']))
+                    or report['verb'] not in ('said','asked','answered','replied') or report.get('voice_source')
+                    or not row['end']<=report['reporting_start']<report['reporting_end']<=right
+                    or text[left:row['start']].strip() or text[row['end']:report['reporting_start']].strip(' ,\t')
+                    or text[report['reporting_end']:right].strip(' .\t')):
+                break
+            participants.append(actor.casefold())
+        if len(participants)!=2:
+            continue
+        definition = ACRONYM_DEFINITION.fullmatch(spoken(text,answer))
+        if not definition or ''.join(word[0] for word in definition['expansion'].split())!=echo[1]:
+            continue
+        if not VISITOR_ASSENT.search(spoken(text,confirmation)):
+            continue
+        name = HOST_INTRODUCTION.match(text,introduction['start']+1,introduction['end']-1)
+        if not name or not (label:=person_name(name['name'])) or label.casefold() in participants:
+            continue
+        witness = exchange_witnesses(text,locations,offsets,block_order,begin,introduction['end'])
+        source = source_at(locations,offsets,*name.span('name'))
+        if witness and source:
+            yield label,fragments,witness,source
 
 
 def short_source_quote(quote):
