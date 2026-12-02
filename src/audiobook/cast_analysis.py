@@ -226,8 +226,8 @@ def shared_report_part(analysis, lead, tail):
     return {**part,'visible_sha256':digest(text[start:stop].encode())}
 
 
-def shared_vocal_report_part(analysis, lead, tail):
-    """Recognize two quotes joined by a single comma-delimited vocal report."""
+def unattached_shared_report_part(analysis, lead, tail, *, completed_report=False):
+    """Recognize one printed speech tag when only the leading quote records it."""
     from .dialogue_analysis import VOCAL_EFFORT_REPORTS
     from .dialogue_context import protected_ownership
 
@@ -243,17 +243,54 @@ def shared_vocal_report_part(analysis, lead, tail):
     text = visible_source(block)
     a,b,c,d = left['start'],left['end'],right['start'],right['end']
     start,end = report['start'],report['end']
+    separator = '.' if completed_report else ','
     if (not a<b<=start<end<=c<d or text[b-2]!=',' or text[b:start].strip()
-            or text[end:c].strip() or text[end-1]!=',' or not text[c+1:d-1].strip()):
+            or text[end:c].strip() or text[end-1]!=separator or not text[c+1:d-1].strip()):
         return None
-    if not any((tag:=pattern.match(text,b,end)) and tag['actor'].casefold() in ('he','she','they','i','we')
-               and text[tag.end():end].strip()==',' for pattern in VOCAL_EFFORT_REPORTS):
+    if completed_report:
+        if (lead['mixed_delimiters'] or tail['mixed_delimiters'] or text[a]!=text[c]
+                or not PRONOUN_TAG.fullmatch(text[start:end-1].strip())):
+            return None
+    elif not any(
+            (tag:=pattern.match(text,b,end)) and tag['actor'].casefold() in ('he','she','they','i','we')
+            and text[tag.end():end].strip()==',' for pattern in VOCAL_EFFORT_REPORTS):
         return None
     part = {'block':block.id,'start':a,'end':d}
     if protected_ownership(block,part) or any(
             a<row['end'] and row['start']<d for row in analysis.manual.get(block.id,())):
         return None
     return {**part,'visible_sha256':digest(text[a:d].encode())}
+
+
+def confirmed_instruction_parts(analysis, lead, plan, answer):
+    """Link an opening remark to an accepted instruction with a named answer."""
+    from .dialogue_context import protected_ownership
+
+    if (answer.get('basis')!='explicit_reporting_clause' or answer.get('scene')!=lead['scene']
+            or not answer['speaker'] or answer['speaker']==plan['speaker'] or len(answer['parts'])!=1
+            or not (instruction:=unattached_shared_report_part(analysis,lead,plan,completed_report=True))):
+        return None
+    first,current,reply = (row['parts'][0] for row in (lead,plan,answer))
+    lead_block,reply_block = (analysis.blocks[p['block']] for p in (first,reply))
+    order = analysis.block_order
+    if order[reply_block.id]!=order[lead_block.id]+1:
+        return None
+    text,answer_text = visible_source(lead_block),visible_source(reply_block)
+    echo = ' '.join(answer_text[reply['start']+1:reply['end']-1].rstrip(' ,.!').split())
+    words = ' '.join(text[current['start']+1:current['end']-1].split())
+    if (not 1<=len(text[first['start']+1:first['end']-2].split())<=4
+            or not 2<=len(echo.split())<=5 or text[current['end']:].strip()
+            or answer_text[:reply['start']].strip()
+            or not FIRST_PERSON_REPLY.match(text,current['start'],current['end'])
+            or not re.search(r'(?:^|[.!?] )'+re.escape(echo)+r'\?[!]?$',words,re.I)):
+        return None
+    # The explicit report establishes the listener who repeats the question.
+    proof = {'block':reply_block.id,'start':reply['start'],'end':len(answer_text)}
+    if protected_ownership(reply_block,proof) or any(
+            proof['start']<row['end'] and row['start']<proof['end']
+            for row in analysis.manual.get(reply_block.id,())):
+        return None
+    return instruction,{**proof,'visible_sha256':digest(answer_text[proof['start']:].encode())}
 
 
 def additive_report_part(analysis, first, middle, tail):
@@ -354,6 +391,11 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
         resolved_parts.add((block,start,end))
         analysis.discovery['spans'].setdefault(block,[]).append({**part,'speaker':speaker,'basis':basis,
                             'delivery':recipient.get('delivery'),'fragment':identifier,'turn':identifier})
+        if paragraph_anchor and revision>=147:
+            for clause in recipient.get('reporting_parts',()):
+                analysis.discovery['spans'].setdefault(clause['block'],[]).append({
+                    'start':clause['start'],'end':clause['end'],'speaker':'narrator',
+                    'basis':'reporting_clause','reported_turns':[identifier]})
         dialogue[identifier] = {'id':identifier,'speaker':speaker,'scene':recipient['scene'],
                                 'parts':recipient['parts'],'fragments':[identifier]}
         inherited[identifier] = donor['id']
@@ -374,7 +416,7 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
         proof = shared_report_part(analysis,lead,tail) if identifier not in reviewed else None
         if (not proof and revision>=146 and donor is lead
                 and (identifier not in reviewed or donor['speaker'] in conflicts.get(identifier,()))):
-            proof = shared_vocal_report_part(analysis,lead,tail)
+            proof = unattached_shared_report_part(analysis,lead,tail)
         if not proof:
             continue
         anchor = lead['id']
@@ -403,6 +445,18 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
                 continue
             if proof:=refusal_reply_parts(analysis,first,refusal,question,reply):
                 inherit(reply,refusal,*proof)
+    if revision>=147:
+        for lead,plan,answer in zip(ordered,ordered[1:],ordered[2:]):
+            identifier = lead['id']
+            if (identifier in linked or plan['id'] in linked or plan['id'] not in accepted
+                    or lead['speaker'] is not None or identifier not in eligible
+                    or plan['speaker'] not in eligible[identifier]['roles']
+                    or identifier in reviewed and plan['speaker'] not in conflicts.get(identifier,())):
+                continue
+            if proof:=confirmed_instruction_parts(analysis,lead,plan,answer):
+                inherit(lead,plan,*proof,paragraph_anchor=identifier)
+                paragraph_turns[identifier] = {identifier:lead,plan['id']:plan}
+                linked.update((identifier,plan['id']))
     return inherited
 
 

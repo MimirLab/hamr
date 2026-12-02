@@ -2263,3 +2263,53 @@ def test_vocal_report_links_a_complete_followup_across_mixed_quote_marks(case):
     else:
         assert tail['id'] not in audit.get('inherited_continuations',{})
         assert second['speaker']==(roles['Nora'] if case=='witnessed_choice' else None)
+
+
+@pytest.mark.parametrize('case',[
+    'unreviewed','unwitnessed_conflict','other_reply','same_speaker','witnessed_conflict',
+])
+def test_named_reply_can_link_an_accepted_instruction_to_its_opening(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    opening = '"Wait,"'
+    continuation = '"I can see the path. Stay where you are. All clear?"'
+    text = f'{opening} she said. {continuation}'
+    response = '"Not yet," said Mina.' if case=='other_reply' else (
+        '"All clear," said Nora.' if case=='same_speaker' else '"All clear," said Mina.')
+    doc = Document('Path','text','confirmed-instruction',[
+        Block('speech',text,{}),Block('answer',response,{})])
+    config = {'roles':{'nora':{'label':'Nora'},'mina':{'label':'Mina'}}}
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    lead,tail = [row for row in cast_analysis.targets(analysis) if row['parts'][0]['block']=='speech']
+    assert lead.get('reporting_parts') and not tail.get('reporting_parts')
+    source = {'block':'speech','start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+    choices = {tail['id']:{'parts':tail['proof'],'speaker':'nora','request_sha256':'source'}}
+    if case!='unreviewed':
+        review = {'proposed_speaker':'nora','reviewed_speaker':'mina','verdict':'conflict'}
+        if case=='witnessed_conflict':
+            review['witness'] = source
+        choices[lead['id']] = {'parts':lead['proof'],'speaker':None,'request_sha256':'source',
+                              'attribution_review':review}
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':choices,'oversized':[],'runs':[
+                   {'request_sha256':'source','targets':list(choices),'source':[source]}]}
+    policy = {'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}}
+    before = plan(doc,policy,rule_revision='faithful-240')
+    assert before['full_cast']['quotation_fragments'][0]['speaker'] is None
+    after = plan(doc,policy)
+    first,last = [row for row in after['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='speech']
+    assert last['speaker']=='nora'
+    audit = after['full_cast']['analysis']
+    if case in ('unreviewed','unwitnessed_conflict'):
+        assert first['speaker']=='nora' and first['turn']==last['turn']
+        assert first['attribution_witness']['parts']==[source,{'block':'answer','start':0,
+            'end':len(response),'visible_sha256':digest(response.encode())}]
+        assert audit['inherited_continuations']=={lead['id']:tail['id']}
+        assert actor_rows(after,opening)==['Nora']
+        assert actor_rows(after,'she said.')==['Narrator']
+    else:
+        assert first['speaker'] is None
+        assert lead['id'] not in audit.get('inherited_continuations',{})
