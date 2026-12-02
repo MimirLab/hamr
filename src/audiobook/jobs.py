@@ -687,6 +687,9 @@ def generate_with_timing(store, job, selected, parallel, engine_session):
                 yield unit,clip,data,receipt,0
 
 
+RENDER_PROGRESS_INTERVAL = 10
+
+
 def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_session=None,
            *, record_run_metrics=None):
     if max_new_takes is not None and (type(max_new_takes) is not int or not 1<=max_new_takes<=4096):
@@ -735,6 +738,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
             parallel=j['backend'].get('settings',{}).get('parallel',1)
             j['progress']={'completed_utterances':reused,'total_utterances':len(j['plan']['utterances']),'unique_takes_rendered_this_run':0,'reused_utterances':reused,'elapsed_seconds':time.monotonic()-started,'eta_seconds':None if todo else 0,'parallel':parallel}
             store.save(j)
+            next_checkpoint = time.monotonic() - started + RENDER_PROGRESS_INTERVAL
             if todo:
                 if not allow_synthesis:
                     retry = command(store.root, 'resume', jid)
@@ -766,7 +770,12 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                         elapsed=time.monotonic()-started
                         completed=sum(uid in j['clips'] for uid in (u['id'] for u in j['plan']['utterances']))
                         j['progress']={'completed_utterances':completed,'total_utterances':len(j['plan']['utterances']),'unique_takes_rendered_this_run':rendered,'reused_utterances':reused,'elapsed_seconds':elapsed,'eta_seconds':elapsed/max(1,completed-reused)*(len(j['plan']['utterances'])-completed),'parallel':parallel}
-                        store.save(j)
+                        # The PCM and receipt are durable after the rename. Resume
+                        # reattaches them from the exact take key even if this UI
+                        # progress checkpoint has not been written yet.
+                        if elapsed >= next_checkpoint:
+                            store.save(j)
+                            next_checkpoint = time.monotonic() - started + RENDER_PROGRESS_INTERVAL
                         print(f'{j["id"]}: verified {completed}/{len(j["plan"]["utterances"])}; ETA {j['progress']['eta_seconds']/60:.1f} min',file=__import__('sys').stderr,flush=True)
             j['metrics']={'wall_seconds_this_run':time.monotonic()-started,'clips_reused':reused,'clips_rendered':rendered,'retries':retries,'accepted_audio_seconds':sum(valid_clip(store,k)['seconds'] for k in j['clips'].values())}
             if max_new_takes is not None and rendered<len(todo):
