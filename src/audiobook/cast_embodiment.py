@@ -6,6 +6,7 @@ import re
 # director chooses an audible realization for properties the book leaves open.
 PROFILES = {
     'orc': {'resonance':'chest-centered','texture':'dense rough edge'},
+    'giant-demon': {'resonance':'hollow and deep','texture':'unearthly hollow ring'},
     'siren': {'texture':'bright ringing edge','gesture':'connected sweep'},
     'dragon': {'resonance':'hollow and deep','texture':'bright ringing edge'},
     'banshee': {'texture':'unearthly hollow ring','gesture':'give emphasis a rolling contour'},
@@ -14,7 +15,7 @@ PROFILES = {
     'golem': {'resonance':'dry and textured','articulation':'deliberate vowel shaping'},
     'sand-fairy': {'texture':'weathered grain','gesture':'compact turns'},
 }
-BODY = r'(?:'+'|'.join(r'sand[-\u2011 ]fairy' if name=='sand-fairy' else name for name in PROFILES)+r')'
+BODY = r'(?:'+'|'.join(name.replace('-',r'[-\u2011 ]') for name in PROFILES)+r')'
 DESCRIPTION = re.compile(
     r'\s+(?:is|was)\s+(?P<description>an?\s+'
     r'(?:(?:old|older|young|ancient|enormous|large|small|tall|stocky|burly|slender|'

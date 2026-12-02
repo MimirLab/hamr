@@ -365,7 +365,7 @@ def test_verified_narrated_subject_constrains_the_model_and_respects_explicit_di
      'Speak English with Polish influence.'),
     ('Northern Irish','cultural_default','Bea grew up in Belfast.',
      'Use Northern Irish pronunciation in English.'),
-    ('American','cultural_default','Bea had lived in Seattle her whole life.',
+    ('American','cultural_default','Bea had lived in Atlanta her whole life.',
      'Use American pronunciation in English.'),
     ('American','cultural_default','Bea said, “I’m from Seattle.”',
      'Use American pronunciation in English.'),
@@ -390,6 +390,75 @@ def test_short_pronunciation_retains_its_source_and_reaches_breeze(cue,authority
     assert profile['accent_authority']==authority
     assert profile['accent_claims']==([] if brief else ['origin'])
     assert expected.rstrip('.') in cast_actor.compile_direction(profile)
+
+
+@pytest.mark.parametrize(('origin','route','cue'),[
+    ('Bea had lived in Seattle her whole life.','pacific-northwest','door and chair'),
+    ('Bea grew up in Boston.','boston','broad vowel in guard'),
+])
+def test_established_regional_background_routes_before_the_model(origin,route,cue):
+    from audiobook.cast_reference import reference_fields
+
+    role,biography = character()
+    biography['claims'][0]['statement'] = origin
+    projection,_ = cast_actor.project(role,biography)
+    accent,history = cast_actor.pronunciation(None,projection)
+    assert history==[{'source_witness':origin,'pronunciation_route':route}]
+    assert accent['accent_authority']=='cultural_default' and accent['accent_claims']==['origin']
+    profile,_ = cast_actor.request(Model([acoustic_reply()]),projection,accent=accent)
+    proposal = cast_actor.reference_direction(profile,None,cast_actor.compile_direction(profile))
+    assert proposal['voice_routes']=={'pronunciation':route}
+    assert cue in reference_fields(proposal,42)['instruction']
+
+
+def test_an_explicit_regional_choice_overrides_a_different_speech_history():
+    role,biography = character()
+    role['brief'] = 'Use a Boston English accent.'
+    projection,_ = cast_actor.project(role,biography)
+    accent,history = cast_actor.pronunciation(None,projection)
+    assert accent['accent_authority']=='edition_direction' and not accent['accent_claims']
+    assert history[0]['pronunciation_route']=='boston'
+
+
+@pytest.mark.parametrize('statement',[
+    'Bea visited Boston in the spring.',
+    'Bea said, “I’m from Seattle.”',
+    'Bea grew up in London and worked in Seattle.',
+    'Bea grew up in Boston. Bea speaks with a Dublin accent.',
+])
+def test_regional_routing_defers_when_origin_is_weak_or_conflicts(statement):
+    role,biography = character()
+    biography['claims'][0]['statement'] = statement
+    projection,_ = cast_actor.project(role,biography)
+    assert cast_actor.routed_pronunciation(projection) is None
+
+
+def test_age_embodiment_and_edition_archetype_are_independent_routes():
+    role,biography = character()
+    role['brief'] = 'Cast a deep warrior.'
+    projection,_ = cast_actor.project(role,biography)
+    fixed = cast_actor.fixed_properties(projection)
+    assert fixed['pitch']=={'value':'low','sources':['edition']}
+    model = Model([{**acoustic_reply(),'age':'adult','texture':'dry fine edge','gesture':'weight the landing'}])
+    profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
+    assert profile['pitch']=='low'
+    neutral = 'Full, clear resonance.'
+    adult = {'age':'adult','pitch':'low'}
+    warrior = cast_actor.reference_direction(adult,None,neutral,brief=role['brief'])
+    assert warrior['voice_routes']=={'archetype':'deep-warrior'}
+    assert warrior['reference_guidance']==3
+    child = cast_actor.reference_direction({'age':'child','pitch':'mid'},None,neutral,brief=role['brief'])
+    assert child['voice_routes']=={'age':'child'}
+    assert 'lighter vocal weight' in child['reference_direction']
+    demon = cast_actor.reference_direction(adult,'giant-demon',neutral,brief=role['brief'])
+    orc = cast_actor.reference_direction(adult,'orc',neutral,brief=role['brief'])
+    assert demon['voice_routes']=={'embodiment':'giant-demon'}
+    assert orc['voice_routes']=={'embodiment':'orc'}
+    assert 'cavernous' in demon['reference_direction'] and 'dense vocal weight' in orc['reference_direction']
+    biography['claims'].append({**biography['claims'][0],'id':'form','facet':'embodiment',
+                                'statement':'Bea is a giant demon.'})
+    projection,_ = cast_actor.project(role,biography,source_voice_fit=14)
+    assert projection['body']['name']=='giant-demon'
 
 
 def test_a_stated_accent_keeps_its_authority_in_a_claim_about_upbringing():

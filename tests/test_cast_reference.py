@@ -326,16 +326,22 @@ def test_resume_rebuilds_a_cached_actor_take_with_the_wrong_request(tmp_path,mon
 
 
 @pytest.mark.parametrize('recognition',['exact','joined_name','omission','other_name'])
-@pytest.mark.parametrize('peer_count',[0,8])
-def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypatch,capsys,recognition,peer_count):
+@pytest.mark.parametrize(('peer_count','deep_warrior'),[(0,False),(8,False),(0,True)])
+def test_outlying_actor_retry_requires_book_speech_and_resumes(
+    tmp_path,monkeypatch,capsys,recognition,peer_count,deep_warrior,
+):
     from audiobook import cast_register
     from audiobook.core import RATE, digest
 
     names = 'Alice Beth Claire Diane Emma Fiona Grace Helen Isla'.split()[:peer_count+1]
     line = '“Oh, Rowan Blake, the lamp is still burning.”'
+    second_line = '“Oh, Rowan Blake, it is still burning outside.”'
     complete = recognition in ('exact','joined_name')
     source = tmp_path/'scene.txt'
-    source.write_text('\n\n'.join(f'{name} said, {line}' for name in names),encoding='utf-8')
+    paragraphs = [f'{name} said, {line}' for name in names]
+    if deep_warrior:
+        paragraphs.append(f'Alice said, {second_line}')
+    source.write_text('\n\n'.join(paragraphs),encoding='utf-8')
     store = Store(tmp_path/'state')
     jid = jobs.create(store,source,'cast:nigel-thornberry',{'full_cast':{}})['job']
     job = store.get(jid)
@@ -344,6 +350,7 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypa
         job['plan']['full_cast']['dossiers'][role]['actor_proposal'] = {
             'status':'proposed','input_sha256':key(name),'reference_direction':name,
             'profile':{'pitch':'low','placement':'masculine','age':'adult','resonance':'chest-centered'},
+            **({'voice_routes':{'archetype':'deep-warrior'}} if deep_warrior else {}),
         }
     job['backend'] = {'test':'Breeze'}
     store.save(job)
@@ -369,9 +376,10 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypa
                              'omission':text.replace('still',''),
                              'other_name':text.replace('Rowan Blake','Rowanblack')}.get(recognition,text)
             else:
-                hz = (193 if seed==42 else 113) if instruction=='Alice' else 102+3*names.index(instruction)
+                initial_hz = 110 if deep_warrior else 193
+                hz = (initial_hz if seed==42 else 96) if instruction=='Alice' else 102+3*names.index(instruction)
                 words = text
-            frames = np.arange((3 if voice else 5)*RATE)
+            frames = np.arange((4 if text==second_line else 3)*RATE if voice else 5*RATE)
             pcm = (np.sin(frames*hz*2*np.pi/RATE)*12000).astype('<i2').tobytes()
             heard[digest(pcm)] = words
             pitches[digest(cast_reference.wav_bytes(pcm))] = (hz,seed)
@@ -394,7 +402,7 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypa
         raise RuntimeError('stopped after saving the voice comparison')
 
     monkeypatch.setattr(cast_register,'fault',break_after_comparison)
-    if not peer_count:
+    if not peer_count and not deep_warrior:
         original_plan_rule = job['plan']['rule_revision']
         job['plan']['rule_revision'] = 'faithful-133'
         cast_reference.prepare(store,job,'python','one','two',Engine)
@@ -403,19 +411,21 @@ def test_outlying_actor_retry_requires_book_speech_and_resumes(tmp_path,monkeypa
         assert job['plan']['rule_revision']==original_plan_rule
     with pytest.raises(RuntimeError,match='stopped after saving'):
         cast_reference.prepare(store,job,'python','one','two',Engine)
-    assert len(calls)==len(names)+3
+    calls_expected = len(names)+(5 if deep_warrior else 3)
+    assert len(calls)==calls_expected
     monkeypatch.setattr(cast_register,'fault',lambda _:None)
     recovered = store.get(jid)
     assert cast_reference.prepare(store,recovered,'python','one','two',Engine)
-    assert len(calls)==len(names)+3
+    assert len(calls)==calls_expected
     actors = recovered['actor_references']
     alice = actors[roles['Alice']]
     assert alice['take']['seed']==(43 if complete else 42)
     assert alice['register_comparison']['status']==('retry_selected' if complete else 'original_retained')
-    proof, = alice['register_comparison']['actual_lines']
-    assert proof['text']==line
-    assert proof['lower_register'] and proof['complete_retry_reading']==complete
-    assert alice['register_comparison']['basis']==('comparable_cast' if peer_count else 'low_adult_reference')
+    proofs = alice['register_comparison']['actual_lines']
+    assert [proof['text'] for proof in proofs]==([line,second_line] if deep_warrior else [line])
+    assert all(proof['lower_register'] and proof['complete_retry_reading']==complete for proof in proofs)
+    basis = 'requested_deep_warrior' if deep_warrior else ('comparable_cast' if peer_count else 'low_adult_reference')
+    assert alice['register_comparison']['basis']==basis
     assert all('register_comparison' not in actors[role] for name,role in roles.items() if name!='Alice')
     full_cast.bind(store,recovered)
     store.save(recovered)

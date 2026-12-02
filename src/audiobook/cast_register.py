@@ -18,6 +18,8 @@ from .speech_compare import comparison_tokens
 # deliberately above the highest unflagged comparable reference in the replay.
 SPARSE_TRIGGER_HZ = 190
 SPARSE_MIN_DROP = 2**(2/12)
+DEEP_ROLE_MIN_DROP = 2**(1/12)
+MIN_DIALOGUE_DROP = {'low_adult_reference':SPARSE_MIN_DROP,'requested_deep_warrior':DEEP_ROLE_MIN_DROP}
 PRINTED_NAME_PAIR = re.compile(r'\b[A-Z][a-z]{2,}[ \t]+[A-Z][a-z]{2,}\b')
 
 
@@ -108,14 +110,21 @@ def shortlist(job, records, eligible, recipes, *, sparse=False):
             groups[(profile['placement'],proposal.get('reference_guidance',1))][role] = measured
     result = {}
     for values in groups.values():
-        if len(values)<9 and not sparse:
-            continue
         for role,measured in values.items():
             row = records[role]
-            offset = eligible[role].get('reference_seed_offset',0)
+            proposal = eligible[role]
+            offset = proposal.get('reference_seed_offset',0)
             if row.get('register_comparison') or row['take']['seed']!=SEEDS[0]+offset:
                 continue
             peers = [hz for peer,hz in values.items() if peer!=role]
+            if proposal.get('voice_routes',{}).get('archetype')=='deep-warrior':
+                units = dialogue(job,role,same_chapter=True)
+                if len(units)!=2:
+                    continue
+                result[role] = {'baseline_hz':measured,'peer_count':len(peers),
+                                'candidate_range_hz':[65,round(measured/DEEP_ROLE_MIN_DROP,1)],
+                                'basis':'requested_deep_warrior','units':units}
+                continue
             if len(peers)>=8:
                 q1,q3 = np.percentile(peers,[25,75])
                 width = 1.5*(q3-q1)
@@ -125,7 +134,7 @@ def shortlist(job, records, eligible, recipes, *, sparse=False):
                     continue
             else:
                 profile = eligible[role]['profile']
-                if (profile['placement']!='masculine' or profile.get('age')!='adult'
+                if (not sparse or profile['placement']!='masculine' or profile.get('age')!='adult'
                         or profile.get('resonance')!='chest-centered' or measured<SPARSE_TRIGGER_HZ):
                     continue
                 basis = 'low_adult_reference'
@@ -247,12 +256,12 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
         original_sha = row['voice']['reference_sha256']
         alternate = taken.get(role)
         spoken = []
+        ratio = MIN_DIALOGUE_DROP.get(entry['basis'],1)
         for unit in entry['units']:
             checks = {name:rows.get((role,unit['id'],name)) for name in ('baseline','retry')}
             retry, base = checks['retry'],checks['baseline']
             complete = bool(retry and verified_dialogue(expected[role,unit['id']], retry['heard']))
             comparable = bool(base and retry and base['pitch_hz'] and retry['pitch_hz'])
-            ratio = SPARSE_MIN_DROP if entry['basis']=='low_adult_reference' else 1
             lower = bool(comparable and retry['pitch_hz']<base['pitch_hz']/ratio)
             spoken.append({'utterance':unit['id'],'source':unit['cast']['reading_parts'],'text':unit['text'],
                            'complete_retry_reading':complete,'lower_register':lower,**checks})
