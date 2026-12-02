@@ -1395,7 +1395,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                               if target['cast'].get('shared_dialogue') else ('reading_parts',))}}
                                    if 'reading_parts' in target.get('cast',{}) else {}),
                                 **({'performance':target['performance']} if target.get('performance') else {})}
-                if (witness and set(automatic['reasons'])=={'unstable_ending_observation'}
+                if (witness and set(automatic['reasons']) in ({'unstable_ending_observation'}, {'short_opening_loss'})
                         and not continued_dialogue.selection(j,target) and not quote_timing.active(j,target)
                         and (variant:=speech_text.quote_variant(j,target))):
                     field,_ = variant
