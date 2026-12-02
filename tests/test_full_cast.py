@@ -4899,7 +4899,7 @@ def test_an_immediate_self_introduction_can_name_the_reassuring_speaker(paragrap
     document = Document('A meeting','text','edition',[
         Block(str(index), text, {}) for index,text in enumerate(paragraphs)
     ])
-    prior = plan(document,{'full_cast':True},rule_revision='faithful-184')
+    prior = plan(document,{'full_cast':True},rule_revision='faithful-206')
     current = plan(document,{'full_cast':True})
     quotes = current['full_cast']['quotation_fragments']
     assert [quote['parts'] for quote in quotes] == [

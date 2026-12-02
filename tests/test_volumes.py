@@ -252,6 +252,46 @@ def test_dossier_links_survive_new_planner_rules_and_reuse_an_older_job(tmp_path
     assert volume_dossier.dossier(store, series, 'code', saved['id']) == before
 
 
+def test_dossier_reopens_an_exact_pin_from_another_planner_branch(tmp_path):
+    from audiobook import volume_cast, volume_dossier
+    from audiobook.planner import KNOWN_RULES
+
+    first, second = (tmp_path / name for name in ('first.txt', 'second.txt'))
+    first.write_text('“Open the gate,” said the envoy.', encoding='utf-8')
+    second.write_text('“I will return,” said Mara Vale.', encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', [first, second])
+    catalog = volume_cast.prepare(store, series, 'code')
+    addresses = [row['roles'][0]['id'] for row in catalog['volumes']]
+    link = volume_dossier.link(store, series, 'code', addresses, [])
+    before = volume_dossier.dossier(store, series, 'code', link['id'])
+
+    volume = series['volumes'][0]
+    rules = 'faithful-205'
+    assert rules not in KNOWN_RULES
+    path = volume_cast.record_path(store, series, volume, 'code')
+    row = volume_cast.saved_record(store, series, volume, 'code')
+    row = {name: value for name, value in row.items() if name != 'sha256'}
+    row['rule_revision'] = rules
+    checksum = key(row)
+    foreign = path.with_name(f'cast-{rules}-code.json')
+    writejson(foreign, {**row, 'sha256': checksum})
+    path.unlink()
+
+    link.pop('id')
+    link['members'][0]['record_sha256'] = checksum
+    identity = key(link)
+    writejson(volume_dossier.link_path(store, series, identity), link)
+    reopened = volume_dossier.dossier(store, series, 'code', identity)
+    assert reopened['appearances'] == before['appearances']
+    assert volume_cast.catalog(store, series, 'code')['volumes'][0]['status'] == 'pending'
+    with pytest.raises(Error, match='supports the saved series cast rules'):
+        volume_cast.record_path(store, series, volume, 'code', rules)
+    writejson(foreign, {**row, 'sha256': checksum, 'issues': 42})
+    with pytest.raises(Error, match='saved Full Cast record'):
+        volume_dossier.dossier(store, series, 'code', identity)
+
+
 def test_adopting_a_revised_job_keeps_the_old_link_and_uses_the_corrected_cast(tmp_path, monkeypatch):
     from audiobook import cast_review, jobs, volume_cast, volume_dossier
 

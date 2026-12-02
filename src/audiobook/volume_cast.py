@@ -11,6 +11,7 @@ from .core import Error, key, writejson
 SCHEMA = 1
 MODES = ('code', 'enhanced')
 SHA256 = re.compile(r'[a-f0-9]{64}')
+RULE_REVISION = re.compile(r'faithful-[1-9][0-9]*')
 
 
 def record_path(store, series, volume, mode, rule_revision=None):
@@ -27,16 +28,24 @@ def record_path(store, series, volume, mode, rule_revision=None):
 
 
 def read_record(path, volume, mode, *, rule_revision=None, expected_sha=None):
-    from .planner import KNOWN_RULES
-
     if not (path.exists() or path.is_symlink()):
         return None
-    row = volumes.checked_json(path)
+    return _checked_record(volumes.checked_json(path), volume, mode,
+                           rule_revision=rule_revision, expected_sha=expected_sha)
+
+
+def _checked_record(row, volume, mode, *, rule_revision=None, expected_sha=None):
+    from .planner import KNOWN_RULES
+
+    rules = row.get('rule_revision') if isinstance(row, dict) else None
+    supported = rules in KNOWN_RULES
+    # A linked dossier uses saved, digest-pinned observations. It does not run the planner again.
+    pinned = expected_sha is not None and isinstance(rules, str) and RULE_REVISION.fullmatch(rules)
     if (not isinstance(row, dict) or row.get('schema_version') != SCHEMA
             or row.get('volume_id') != volume['id'] or row.get('mode') != mode
             or row.get('source_sha256') != volume['source_sha256']
-            or row.get('rule_revision') not in KNOWN_RULES
-            or rule_revision is not None and row['rule_revision'] != rule_revision
+            or not (supported or pinned)
+            or rule_revision is not None and rules != rule_revision
             or expected_sha is not None and row.get('sha256') != expected_sha
             or row.get('sha256') != key({name: value for name, value in row.items() if name != 'sha256'})):
         raise Error('series_cast_changed', f'The saved Full Cast record for volume {volume["number"]} has changed.')
@@ -74,7 +83,16 @@ def find_record(store, series, volume, mode, *, expected_sha=None):
         if row and (expected_sha is None or row['sha256'] == expected_sha):
             return row
     if expected_sha is not None:
-        return read_record(history_path(directory, expected_sha), volume, mode, expected_sha=expected_sha)
+        archived = read_record(history_path(directory, expected_sha), volume, mode, expected_sha=expected_sha)
+        if archived is not None:
+            return archived
+        for name in sorted(options):
+            rules = name.removeprefix('cast-').removesuffix(f'-{mode}.json')
+            if rules in KNOWN_RULES or not RULE_REVISION.fullmatch(rules):
+                continue
+            row = volumes.checked_json(directory / name)
+            if isinstance(row, dict) and row.get('sha256') == expected_sha:
+                return _checked_record(row, volume, mode, rule_revision=rules, expected_sha=expected_sha)
     return None
 
 
