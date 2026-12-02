@@ -21,6 +21,11 @@ DISPLAYED_REQUEST = re.compile(
     r'[ \t]+(?:A|An|The) (?:[a-z-]+ ){1,5}(?:appeared|popped up|lit up|flashed|opened)\.[ \t]*\n\n'
     r'[ \t]*(?:Would you (?:like|prefer) to|Do you (?:want|wish) to) (?P<action>[a-z]{3,})'
     r'[^?!:"“”\r\n]{0,130}\?[ \t]*\n\n')
+NO_REPLY = re.compile(
+    r'[ \t]*\n\n[ \t]*(?:Silence|(?:Nobody|No one) (?:answered|replied|spoke)|There was no (?:answer|reply))\.[ \t]*')
+RESUME_OTHERWISE = re.compile(r'(?:all right|alright|okay|fine|very well|well then)(?:, fine| then)?[,!.…]?',re.I)
+RESUME_REPORT = re.compile(
+    r'(?P<actor>he|she|they)[ \t]+(?:said|added|continued|murmured|muttered)\.[ \t]*',re.I)
 SENTENCE_BREAK = re.compile(r'[.!?][ \t]+')
 TURN_BREAK = re.compile(r"\s*(?:--|[—–])?\s*")
 REFLECTION = re.compile(r"\s*(?:had\s+)?(?:meant|wanted|intended)\s+to\s+(?:say|ask)\b",re.I)
@@ -110,7 +115,7 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
 
 def answers_with_witnesses(text, quotes, locations, reports, roles, block_order, *, repeated_questions=False,
                            reported_reactions=False, reciprocal_addresses=False, reported_exchanges=False,
-                           returning_exchanges=False, displayed_questions=False):
+                           returning_exchanges=False, displayed_questions=False, silent_resumptions=False):
     """Resolve a source-owned response using a named action or a confirmed name answer."""
     offsets = [start for _,start,_ in locations]
     own = [reports.get(quote['fragment']['id']) for quote in quotes]
@@ -185,6 +190,58 @@ def answers_with_witnesses(text, quotes, locations, reports, roles, block_order,
         yield from returning_caller_exchanges(text,quotes,locations,reports,roles,block_order,offsets)
     if displayed_questions:
         yield from questions_after_displayed_requests(text,quotes,locations,reports,roles,block_order,offsets)
+    if silent_resumptions:
+        yield from resumes_after_silence(text,quotes,locations,reports,roles,block_order,offsets)
+
+
+def question_anchor(text, quote, reports, locations, offsets, names, owner):
+    lead = quote['fragment']
+    if report:=own_report(quote,reports):
+        return min(quote['start'],report['reporting_start']),max(quote['end'],report['reporting_end'])
+    if lead.get('basis')!='contextual_speaker':
+        return None
+    choices = lead.get('candidates',())
+    if len(choices)!=1 or choices[0]['speaker']!=owner:
+        return None
+    for evidence in choices[0]['evidence']:
+        if evidence['kind']!='adjacent_action':
+            continue
+        part = evidence['source']
+        block,start,_ = locations[bisect_right(offsets,quote['start'])-1]
+        a,b = start+part['start'],start+part['end']
+        if (part['block']==block.id and b<quote['start']
+                and addressed_owners(text[a:b],names)=={owner}):
+            return a,quote['end']
+    return None
+
+
+def resumes_after_silence(text, quotes, locations, reports, roles, block_order, offsets):
+    """Carry a questioner's voice into their answer after an explicit lack of reply."""
+    for question,head,tail in zip(quotes,quotes[1:],quotes[2:]):
+        lead,first,second = (row['fragment'] for row in (question,head,tail))
+        owner = lead['speaker']
+        if (not owner or first['speaker'] is not None or second['speaker'] is not None
+                or second['id'] in reports
+                or any(len(row['parts'])!=1 or row.get('continued') or row.get('narrative_use')
+                       or 'spoken_form' in row for row in (lead,first,second))
+                or first['parts'][0]['block']!=second['parts'][0]['block']
+                or not spoken(text,question).endswith('?')
+                or not RESUME_OTHERWISE.fullmatch(spoken(text,head))
+                or spoken(text,tail)[-1:] not in ('.','?','!')):
+            continue
+        report = reports.get(first['id'])
+        if (not report or not head['end']<=report['reporting_start']<report['reporting_end']<=tail['start']
+                or text[head['end']:report['reporting_start']].strip(' \t')
+                or not (tag:=RESUME_REPORT.fullmatch(text,report['reporting_start'],tail['start']))
+                or not compatible(roles[owner],tag['actor'].casefold())):
+            continue
+        names = named_roles(roles,lead['scene'])
+        anchor = question_anchor(text,question,reports,locations,offsets,names,owner)
+        if not anchor or not NO_REPLY.fullmatch(text,anchor[1],head['start']):
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,anchor[0],tail['end']):
+            yield first,owner,report,proof
+            yield second,owner,report,proof
 
 
 def questions_after_displayed_requests(text, quotes, locations, reports, roles, block_order, offsets):

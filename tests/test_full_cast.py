@@ -5550,3 +5550,33 @@ def test_displayed_request_echo_uses_the_named_actor_and_verified_answer(display
         assert {part['block'] for part in fragment['attribution_witness']['parts']}=={'1','2','3','4','5','6'}
     else:
         assert fragment.get('basis')!='verified_cast_report'
+
+
+@pytest.mark.parametrize('anchor,beat,opener,expected',[
+    ('Mira frowned. "Which platform should we use?"','Silence.','“','Mira'),
+    ('"Which platform should we use?" asked Mira.','No one replied.','"','Mira'),
+    ('Mira frowned. "Which platform should we use?"','Dane interrupted.','“',None),
+    ('Mira frowned. "We should make up our minds."','Nobody answered.','"',None),
+])
+def test_questioner_keeps_two_parts_of_a_resumption_after_silence(anchor,beat,opener,expected):
+    paragraphs = (
+        '"We are ready," said Mira.',
+        anchor,
+        f'{beat} "All right," she said. {opener}We can try the next platform." That settled it.',
+    )
+    doc = Document('Platform','text','resumption-after-an-unanswered-question',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    result = plan(doc,{'full_cast':{}})
+    cast = result['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    pair = [row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='2']
+    assert len(pair)==2
+    if expected:
+        assert [roles[row['speaker']] for row in pair]==[expected,expected]
+        assert {row['basis'] for row in pair}=={'verified_cast_report'}
+        assert all({p['block'] for p in row['attribution_witness']['parts']}=={'1','2'} for row in pair)
+        reads = [(row['text'],row['cast']['label']) for row in result['utterances']]
+        assert ('she said.','Narrator') in reads
+        assert ('That settled it.','Narrator') in reads
+    else:
+        assert all(row.get('basis')!='verified_cast_report' for row in pair)
