@@ -371,7 +371,8 @@ def inspect(job, name, preview):
             if (comparison and record.get('take',{}).get('wav_sha256')==actor.get('reference_sha256')):
                 row['reference_register_check'] = {
                     field:comparison[field] for field in
-                    ('status','basis','baseline_hz','retry_hz','peer_count') if field in comparison
+                    ('status','basis','baseline_hz','retry_hz','peer_count','candidate_range_hz','retry_attempt')
+                    if field in comparison
                 }
         if stats:
             row['examples'] = [current_example(example) for example in stats.get('examples',())]

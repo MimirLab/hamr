@@ -163,6 +163,12 @@ function reviewActor(card, role, example) {
     add(review, 'p', label, 'small');
     add(review, 'p', instruction);
   }
+  const register = role.reference_register_check;
+  if (register?.retry_attempt?.status === 'register_outside_candidate_range') {
+    const attempt = register.retry_attempt;
+    add(review, 'p', `Kept the ${register.baseline_hz} Hz reference. Seed ${attempt.seed} measured ${attempt.pitch_hz} Hz.`,
+      'small');
+  }
   for (const source of role.voice_descriptions || []) add(review, 'p', source.source.text, 'small');
   const comments = add(review, 'div', undefined, 'feedback');
   add(comments, 'h4', 'Comments');
