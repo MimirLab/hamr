@@ -4,6 +4,7 @@
 - Full Cast keeps the whole speaker description in a reporting clause with a comma-separated list of adjectives. Manner adverbs such as “slowly” stay in the narrator’s text and outside the character label.
 - Full Cast can use an explicit narrated unmasking to keep one actor across the reveal. Earlier passages retain the description printed in the source.
 - Full Cast can close a straight-opening quotation with a printed curly closing mark at a paragraph ending. The next paragraph keeps its own dialogue boundaries.
+- A self-introduction immediately after a reassurance can identify both lines in the same paragraph. The reporting clause stays with the narrator.
 - Short actor replies in TEI use the same automatic opening-word check as replies whose speaker was inferred from prose. Authored speaker identities and quote boundaries are preserved.
 
 ## hamr 0.4.9.dev172

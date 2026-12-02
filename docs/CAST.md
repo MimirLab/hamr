@@ -43,6 +43,8 @@ A heading such as “Chapter Two · Thom” can identify the character behind a 
 
 When someone introduces themselves by name, Hamr can connect the introduction to the same paragraph’s speech tag. An opening line tagged “exclaimed the guide” and a following “My name is Mara” can therefore use one actor. The narrator reads the tag and its description of the voice. In the cast report, `identity_evidence` points to the name as printed.
 
+An immediately following self-introduction can also identify the speaker of a reassurance. In “You are safe,” he assured her. “My name is Rowan,” the two quotes use Rowan's actor and the narrator reads the reporting clause.
+
 An explicit unmasking can connect an earlier description to the character's name. If the narrator says that the hooded courier removed her hood and immediately names her, the two labels can use one actor. Before the reveal, listener-facing passage labels still follow the earlier description.
 
 When the preceding narration clearly describes that same person, Hamr can carry the description into the character dossier. An age estimate stays an estimate, and an age at death stays tied to that point in the story. The dossier gives you the source wording and the name reveal that supports the link.
