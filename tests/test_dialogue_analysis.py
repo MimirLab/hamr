@@ -111,6 +111,22 @@ def test_matching_outer_delimiter_can_close_a_nested_mixed_single_quote():
     assert not outer.mixed_delimiters
 
 
+def test_an_elided_because_does_not_nest_the_following_exchange():
+    from audiobook.core import Block, Document
+    from audiobook.planner import plan
+
+    lines = ["I went early 'cause it was getting dark.",'“Did you see the lamp?” asked Mira.',
+             '"I did,” said Ari.']
+    document = Document('The lamp','text','edition',[Block(str(i),line,{}) for i,line in enumerate(lines)])
+    old = plan(document,{'full_cast':True},rule_revision='faithful-201')['full_cast']
+    current = plan(document,{'full_cast':True})['full_cast']
+    voices = {row['id']:row['label'] for row in current['roles']}
+    assert not old['quotation_fragments']
+    assert [voices[row['speaker']] for row in current['quotation_fragments']] == ['Mira','Ari']
+    closed = "Ari said, 'Cause and effect are related.'"
+    assert quotations(closed,recover_orphan_apostrophes=True,orphan_cause_elision=True) == quotations(closed)
+
+
 def test_full_cast_assigns_quotes_after_orphan_contraction_without_rewriting_the_source():
     from audiobook.core import Block, Document
     from audiobook.planner import plan

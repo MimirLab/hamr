@@ -15,6 +15,7 @@ SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
 LEADING_CONTRACTION = re.compile(
     r"'(?:t(?:is|was|were|will|would|had)(?:n['’]t)?\b|em\b|change\b|at-a-boy\b|a(?=\s+(?:course|did)\b))",re.I)
 CURLY_ELISION = re.compile(r'‘(?:em|till?)\b',re.I)
+CAUSE_ELISION = re.compile(r"['‘]cause\b",re.I)
 MIXED_QUOTE_FOLLOWUP = re.compile(r"[ \t]+(?:(?:(?:and|or)[ \t]+)?“|(?:He|She|They)\b)")
 RECIPIENT_PREFIX = re.compile(r'\bto[ \t]+$',re.I)
 ELIDED_RECIPIENT = re.compile(r"[A-Z][^\W\d_]*(?:-[A-Z][^\W\d_]*)*(?=[.!?]+(?![.!?'’]))")
@@ -125,7 +126,7 @@ class QuoteScan:
 
 def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
                paragraph_mixed_closer=False, mixed_reporting_clause=None, inline_mixed_closer=False,
-               mixed_nested_single=False):
+               mixed_nested_single=False, orphan_cause_elision=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -139,7 +140,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
         return scan
     contractions = {row['start'] for row in scan.unresolved
                     if LEADING_CONTRACTION.match(text,row['start'])
-                    or inline_mixed_closer and CURLY_ELISION.match(text,row['start'])}
+                    or inline_mixed_closer and CURLY_ELISION.match(text,row['start'])
+                    or orphan_cause_elision and CAUSE_ELISION.match(text,row['start'])}
     if not contractions:
         return scan
     # A straight apostrophe at the start of 'tis can be a printed quote.
@@ -1302,7 +1304,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           recover_orphan_apostrophes=identity_revision>=104,
                           paragraph_mixed_closer=identity_revision>=120,
                           mixed_reporting_clause=mixed_reporting_clause,inline_mixed_closer=identity_revision>=126,
-                          mixed_nested_single=identity_revision>=128)
+                          mixed_nested_single=identity_revision>=128,orphan_cause_elision=identity_revision>=129)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
