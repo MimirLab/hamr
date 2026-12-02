@@ -2490,3 +2490,50 @@ def test_a_reported_acknowledgment_follows_the_verified_pronoun_turns(case):
         assert closing['attribution_witness']['parts']==proof
     else:
         assert closing['speaker']==('ivo' if case=='accepted_reply' else None)
+
+
+@pytest.mark.parametrize('case',['matched','wrong_listener','no_resumption_cue','stale_context','accepted_remark'])
+def test_a_named_nod_confirms_the_speaker_of_a_remark_between_turns(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    listener = 'Anton' if case=='wrong_listener' else 'Mira'
+    action = 'stood still' if case=='no_resumption_cue' else 'chuckled'
+    paragraphs = (
+        ('opening','“You made it through the pass!”'),
+        ('answer','“I did,” said Mira.'),
+        ('remark','“And you found the way by yourself?”'),
+        ('nod',f'{listener} nodded.'),
+        ('resumed',f'Then Anton {action}. “You’ll have to show me the path.”'),
+    )
+    doc = Document('The pass','text','named-nod-return',
+                   [Block(block,text,{}) for block,text in paragraphs])
+    config = {'roles':{'anton':{'label':'Anton'},'mira':{'label':'Mira'}}}
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    targets = {q['parts'][0]['block']:q for q in cast_analysis.targets(analysis)}
+    choices = {q['id']:{'parts':q['proof'],'speaker':'anton' if block!='remark' else None,
+                        'request_sha256':block} for block,q in targets.items()}
+    remark = targets['remark']
+    choices[remark['id']]['attribution_review'] = {
+        'proposed_speaker':'anton','reviewed_speaker':'mira','verdict':'conflict'}
+    if case=='accepted_remark':
+        choices[remark['id']]['speaker'] = 'mira'
+        choices[remark['id']].pop('attribution_review')
+    proof = [{'block':block,'start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+             for block,text in paragraphs]
+    runs = [{'request_sha256':p['block'],'targets':[targets[p['block']]['id']],'source':[
+        {**p,'visible_sha256':digest(b'stale') if case=='stale_context' and p['block']=='resumed'
+         else p['visible_sha256']}
+    ]} for p in proof if p['block'] in targets]
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':choices,'oversized':[],'runs':runs}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    restored = next(q for q in result['full_cast']['quotation_fragments'] if q['id']==remark['id'])
+    assert [u['cast']['speaker'] for u in result['utterances'] if 'nodded.' in u['text']]==['narrator']
+    if case=='matched':
+        assert restored['speaker']=='anton' and restored['basis']=='cast_exchange'
+        assert restored['attribution_witness']['parts']==proof
+    else:
+        assert restored['speaker']==('mira' if case=='accepted_remark' else None)

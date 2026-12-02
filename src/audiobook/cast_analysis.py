@@ -11,6 +11,7 @@ from .cast_attribution import (ADDRESSEE_GUIDANCE, AMBIGUOUS_ADDRESSEE_GUIDANCE,
                                reported_addressees, speaker_context)
 from .core import Error, digest, fault, key, loadjson, writejson
 from .dialogue_analysis import REPORT_RECEIVER, source_turn_id, visible_source
+from .dialogue_identity import PERSON_TOKEN
 
 REVISION = 1
 UNCERTAIN = {'adjacent_action','local_reporting_subject','local_reported_turn','nearby_name',
@@ -35,6 +36,14 @@ ACKNOWLEDGMENT = re.compile(r'(?:yes|fine|okay|of course|all right|very well)',r
 REPLY_GESTURE = re.compile(
     r'[ \t]*(?:crossing|folding) (?P<possessive>his|her) arms\.[ \t]*|'
     r'[ \t]*(?:shaking|lowering|raising) (?P<head_possessive>his|her) head\.[ \t]*',re.I)
+NAMED_NOD = re.compile(
+    rf'[ \t]*(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+    r'[ \t]+nodded(?:[ \t]+(?:once|slowly|silently|in agreement))?\.[ \t]*')
+LAUGH_BEFORE_SPEECH = re.compile(
+    rf'[ \t]*(?:Then[ \t]+)?(?P<actor>(?:(?:The|the)[ \t]+)?{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+    r'[ \t]+(?:(?:began|started) to (?:laugh|giggle|chuckle)|laughed|giggled|chuckled)'
+    r'(?:[ \t]+[a-z]+ly|,[ \t]+to (?:his|her|their|my) surprise)?\.'
+    r'(?:[ \t]+(?:Laughter|Giggles|Chuckles)[ \t]+[a-z ,\t–—-]{1,100}\.)?[ \t]*')
 REFUSAL_QUESTION = re.compile(r'“(?:but )?why not\?”|"(?:but )?why not\?"',re.I)
 QUESTION_REACTION = re.compile(
     r'\s*(?P<subject>he|she)\s+(?:asked|(?:looked|seemed|sounded)\s+[^\W\d_]+)\.\s*',re.I)
@@ -537,6 +546,43 @@ def pronoun_reply_parts(analysis, first, intervening, reply):
     return proof
 
 
+def acknowledged_remark_parts(analysis, earlier, listener, remark, resumed):
+    """Use a named listener's silent answer and the established speaker's next turn."""
+    from .dialogue_context import addressed_owners, named_roles, protected_ownership
+    from .dialogue_exchange import SECOND_PERSON
+
+    rows = earlier,listener,remark,resumed
+    if (remark.get('reporting_parts') or listener.get('basis')!='explicit_reporting_clause'
+            or any(len(row['parts'])!=1 or row['scene']!=remark['scene'] or row['continued']
+                   or row.get('spoken_form') or row.get('narrative_use') or row.get('first_person_report')
+                   for row in rows)):
+        return None
+    a,b,c,d = (analysis.block_order[row['parts'][0]['block']] for row in rows)
+    if (b,c,d)!=(a+1,a+2,a+4):
+        return None
+    blocks = analysis.document.blocks[a:d+1]
+    _,_,target,bridge,following = [visible_source(block) for block in blocks]
+    quote,next_quote = remark['parts'][0],resumed['parts'][0]
+    start,end = quote['start'],quote['end']
+    if (target[:start].strip() or target[end:].strip() or not SECOND_PERSON.search(target,start+1,end-1)
+            or not SECOND_PERSON.search(following,next_quote['start']+1,next_quote['end']-1)
+            or not (nod:=NAMED_NOD.fullmatch(bridge))
+            or not (laugh:=LAUGH_BEFORE_SPEECH.fullmatch(following,0,next_quote['start']))):
+        return None
+    names = named_roles(analysis.roles,remark['scene'])
+    if (addressed_owners(nod['actor'],names)!={listener['speaker']}
+            or addressed_owners(laugh['actor'],names)!={resumed['speaker']}):
+        return None
+    proof = []
+    for block in blocks:
+        source = visible_source(block)
+        part = {'block':block.id,'start':0,'end':len(source)}
+        if block.issue or protected_ownership(block,part) or analysis.manual.get(block.id):
+            return None
+        proof.append({**part,'visible_sha256':digest(source.encode())})
+    return proof
+
+
 def inherit_reported_continuations(analysis, eligible, fragments, dialogue, resolved_parts, paragraph_turns,
                                   reviewed, accepted, conflicts, agreed_abstentions):
     """Carry accepted actors through source-linked continuations."""
@@ -666,6 +712,17 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
                 continue
             if proof:=pronoun_reply_parts(analysis,first,intervening,reply):
                 inherit(reply,first[-1],*proof)
+    if revision>=158 and conflicts:
+        for earlier,listener,remark,resumed in zip(ordered,ordered[1:],ordered[2:],ordered[3:]):
+            identifier = remark['id']
+            speaker,other = resumed['speaker'],listener['speaker']
+            if (remark['speaker'] is not None or identifier not in eligible or speaker not in eligible[identifier]['roles']
+                    or not other or speaker==other or earlier['speaker']!=speaker
+                    or set(conflicts.get(identifier,()))!={speaker,other}
+                    or not {earlier['id'],resumed['id']}<=accepted):
+                continue
+            if proof:=acknowledged_remark_parts(analysis,earlier,listener,remark,resumed):
+                inherit(remark,resumed,*proof)
     return inherited
 
 
