@@ -177,6 +177,51 @@ def test_dossier_links_survive_new_planner_rules_and_reuse_an_older_job(tmp_path
     assert volume_dossier.dossier(store, series, 'code', saved['id']) == before
 
 
+def test_series_dossier_can_extend_a_published_identity_after_appending_a_volume(tmp_path, capsys):
+    from audiobook import volume_cast, volume_dossier
+
+    first, second, third = (tmp_path / name for name in ('first.txt', 'second.txt', 'third.txt'))
+    first.write_text('“Open the gate,” said the envoy.', encoding='utf-8')
+    second.write_text('The envoy was Mara Vale.\n\n“I will return,” said Mara Vale.', encoding='utf-8')
+    third.write_text('Mara Vale was the commander.\n\n“Carry on,” said the commander.', encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    original = volumes.create(store, 'The Envoy', [first, second])
+    catalog = volume_cast.prepare(store, original, 'code')
+    base = ['--home', str(store.root), 'series']
+    addresses = [row['roles'][0]['id'] for row in catalog['volumes']]
+    reveal = list(volumes.documents(store, original))[1][1].blocks[0]
+    saved = volume_dossier.link(store, original, 'code', addresses, [f'2:{reveal.id}:0:{len(reveal.source)}'])
+    # A link written by the first development build has no revision field.
+    old_row = {name: value for name, value in saved.items() if name not in ('id', 'series_revision')}
+    old_id = key(old_row)
+    writejson(volume_dossier.link_path(store, original, old_id), old_row)
+    before = volume_dossier.dossier(store, original, 'code', old_id)
+
+    current = volumes.append(store, original['id'], [third], expect_revision=1)
+    assert volume_dossier.dossier(store, current, 'code', old_id) == before
+    assert volume_dossier.dossier(store, current, 'code', saved['id'])['revision'] == 1
+    catalog = volume_cast.prepare(store, current, 'code', [3])
+    commander = catalog['volumes'][2]['roles'][0]['id']
+    later = list(volumes.documents(store, current))[2][1].blocks[0]
+    arguments = [*base, 'link', original['id'], commander, '--extends', old_id, '--cast-analysis', 'code',
+                 '--cite', f'3:{later.id}:0:{len(later.source)}']
+    assert main(arguments) == 0
+    extended = json.loads(capsys.readouterr().out)
+    assert extended['extends'] == old_id
+    assert extended['members'][:2] == old_row['members']
+    assert [row['volume'] for row in extended['evidence']] == [2, 3]
+    assert main(arguments) == 0
+    assert json.loads(capsys.readouterr().out) == extended
+    after = volume_dossier.dossier(store, current, 'code', extended['id'])
+    assert after['revision'] == 2
+    assert after['appearances'][:2] == before['appearances']
+    assert after['appearances'][2]['id'] == commander
+    with pytest.raises(Error, match='earlier revision'):
+        volume_dossier.dossier(store, original, 'code', extended['id'])
+    with pytest.raises(Error, match='one role per volume'):
+        volume_dossier.link(store, current, 'code', addresses[:1], [], extends=old_id)
+
+
 def test_append_retains_the_exact_prior_revision_and_source(tmp_path, books):
     store = Store(tmp_path / 'state')
     before = volumes.create(store, 'The Envoy', books[:1])
