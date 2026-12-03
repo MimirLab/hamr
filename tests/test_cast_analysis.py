@@ -3496,3 +3496,58 @@ def test_tagged_check_in_reply_uses_the_established_speaker_after_a_narrated_act
         assert quote['basis']=='cast_exchange'
         assert [part['block'] for part in quote['attribution_witness']['parts']]==list(paragraphs)
         assert [row['cast']['speaker'] for row in result['utterances'] if 'he said.' in row['text']]==['narrator']
+
+
+@pytest.mark.parametrize('case', ['reassurance', 'correction', 'opposite_gesture', 'additional_person',
+                                  'same_speaker', 'short_review_window'])
+def test_directed_rejoinder_requires_an_established_pair_and_a_matching_gesture(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    newcomer = 'Owen entered. ' if case=='additional_person' else ''
+    correction = case=='correction'
+    first_subject,first_object = ('she','her') if correction else ('he','him')
+    other_subject,other_object = ('he','him') if correction else ('she','her')
+    gesture_subject,gesture_object = ((first_subject,other_object) if case=='opposite_gesture'
+                                      else (other_subject,first_object))
+    rejoinder = '“No, you can leave the spare lantern here.”' if correction else '“Yes, you can light the stove.”'
+    paragraphs = {
+        'opening':f'{newcomer}The rain closed in around Morgan, and {other_subject} stepped beside {first_object}. '
+                  f'“Do you want to go inside?” {first_subject} asked.',
+        'response':'“I can wait until the rain eases.”',
+        'objection':'“I’d rather warm up now.”',
+        'rejoinder':f'{rejoinder} {gesture_subject.capitalize()} tapped {gesture_object} lightly on the shoulder.',
+    }
+    document = Document('The cottage','text','directed-rejoinder-with-attached-action',
+                        [Block(block,line,{}) for block,line in paragraphs.items()])
+    config = {'roles':{'sam':{'label':'Sam'},'morgan':{'label':'Morgan'},'owen':{'label':'Owen'}}}
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    source = [{'block':block,'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+              for block,line in paragraphs.items()]
+    choices = {}
+    runs = []
+    for target in cast_analysis.targets(analysis):
+        block = target['parts'][0]['block']
+        identifier = target['id']
+        conflict = block=='rejoinder'
+        role = 'morgan' if block=='response' or (block=='objection' and case=='same_speaker') else 'sam'
+        window = source[-1:] if conflict and case=='short_review_window' else source
+        runs.append({'request_sha256':identifier,'source':window,'targets':[identifier]})
+        choices[identifier] = {
+            'parts':target['proof'],'speaker':None if conflict else role,'request_sha256':identifier,
+            'attribution_review':{'proposed_speaker':role,'reviewed_speaker':'morgan' if conflict else role,
+                                  'verdict':'conflict' if conflict else 'tentative'},
+        }
+    assert len(choices)==4
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+               'decisions':choices,'runs':runs,'oversized':[]}
+    result = plan(document,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    quote, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='rejoinder']
+    resolved = case in ('reassurance','correction')
+    assert quote['speaker']==('morgan' if resolved else None)
+    if resolved:
+        assert quote['basis']=='cast_exchange'
+        assert [part['block'] for part in quote['attribution_witness']['parts']]==list(paragraphs)
+    assert [row['cast']['speaker'] for row in result['utterances'] if 'tapped ' in row['text']]==['narrator']

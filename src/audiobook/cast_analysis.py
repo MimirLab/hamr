@@ -74,6 +74,11 @@ NAMED_PARTNER_REACTION = re.compile(
     r'(?:hid|ducked|stood|stepped|stayed|moved|walked|ran|crouched|sat)[ \t]+'
     r'(?:behind|beside|near|towards?)[ \t]+(?P<partner>him|her)\b')
 
+DIRECTED_REJOINDER = re.compile(r'(?:yes|no|yeah|yep|nope|sure|right|okay|all right|well|fine)[,.!]',re.I)
+CONTACT_BEAT = re.compile(
+    r'[ \t]+(?P<subject>he|she) (?:[a-z]+ly )?(?:patted|tapped|nudged) (?P<partner>him|her)'
+    r'(?: [a-z]+ly)?(?: (?:on the (?:back|arm|shoulder|hand|knee)|in the (?:arm|ribs|side)))?\.[ \t]*',re.I)
+
 PROGRESS_PHASES = {
     'source_retrieval': 'Finding character evidence',
     'identity': 'Checking character identities',
@@ -694,6 +699,52 @@ def wellbeing_reply_witnesses(analysis, fragments, speaker, conflicts):
         yield reply,respondent,{'kind':'exchange','parts':proof}
 
 
+def directed_rejoinder_witnesses(analysis, fragments, speaker, conflicts):
+    """Ground a reply in the established pair and its attached gesture toward the listener."""
+    from .dialogue_context import addressed_owners, named_roles, narration_index, vocative
+    from .dialogue_exchange import NEW_PARTICIPANT, SECOND_PERSON
+    from .dialogue_explanations import _source_paragraph, _uninterrupted_proof
+
+    blocks = analysis.document.blocks
+    order = analysis.block_order
+    for lead,first,second,reply in zip(fragments,fragments[1:],fragments[2:],fragments[3:]):
+        contenders = conflicts.get(reply['id'])
+        if not contenders or reply.get('reporting_parts'):
+            continue
+        listener,actor = speaker(lead),speaker(first)
+        if (not listener or not actor or listener==actor or speaker(second)!=listener
+                or set(contenders)!={actor,listener}):
+            continue
+        paragraphs = [_source_paragraph((q,),lead['scene'],blocks,order,analysis.manual)
+                      for q in (lead,first,second,reply)]
+        if any(paragraph is None for paragraph in paragraphs):
+            continue
+        opening,first_turn,second_turn,answer = paragraphs
+        a = order[opening.block.id]
+        if ([order[row.block.id] for row in paragraphs]!=list(range(a,a+4))
+                or any(row.before.strip() or row.after.strip() for row in (first_turn,second_turn))
+                or answer.before.strip() or not DIRECTED_REJOINDER.match(answer.words())
+                or not SECOND_PERSON.search(answer.words())):
+            continue
+        pronoun = reported_pronoun(analysis,(lead,))
+        action = CONTACT_BEAT.fullmatch(answer.after)
+        movement = list(NAMED_PARTNER_REACTION.finditer(opening.before))
+        if pronoun not in ('he','she') or not action or len(movement)!=1:
+            continue
+        anchor, = movement
+        subject,object_pronoun = ('she','him') if pronoun=='he' else ('he','her')
+        names = named_roles(analysis.roles,lead['scene'])
+        if (anchor['subject'].casefold()!=subject or anchor['partner']!=object_pronoun
+                or action['subject'].casefold()!=subject or action['partner'].casefold()!=object_pronoun
+                or addressed_owners(anchor['name'],names)!={actor}
+                or vocative(answer.words(),names) not in (None,listener)
+                or NEW_PARTICIPANT.search(opening.before)
+                or any(owner not in (actor,listener) for _,_,owner in narration_index(opening.before,(),names))):
+            continue
+        if proof:=_uninterrupted_proof(blocks[a:a+4],analysis.manual):
+            yield reply,actor,{'kind':'exchange','parts':proof}
+
+
 def pronoun_reply_parts(analysis, first, intervening, reply):
     """Confirm a brief reply by tracing the printed pronouns through two adjacent turns."""
     from .dialogue_context import protected_ownership
@@ -1220,6 +1271,17 @@ def apply(analysis, receipt=None):
     if analysis.discovery['identity_revision']>=207 and conflicts:
         recovered = set()
         for fragment,speaker,witness in wellbeing_reply_witnesses(
+                analysis,list(fragments.values()),attributed_name,conflicts):
+            identifier = fragment['id']
+            if supports_recovery(identifier,speaker,witness):
+                verified[identifier] = speaker,witness
+                recovered.add(identifier)
+        source_resolved.update(recovered)
+        unavailable.difference_update(recovered)
+        flagged = [row for row in flagged if row['fragment'] not in recovered]
+    if analysis.discovery['identity_revision']>=208 and conflicts:
+        recovered = set()
+        for fragment,speaker,witness in directed_rejoinder_witnesses(
                 analysis,list(fragments.values()),attributed_name,conflicts):
             identifier = fragment['id']
             if supports_recovery(identifier,speaker,witness):
