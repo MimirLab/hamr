@@ -289,6 +289,27 @@ WITNESS_REPLY = re.compile(
     r"|easy|you[’']re all right|you (?:passed out|fainted))[.!?,]",re.I)
 
 
+SPEAKER_REACTION = re.compile(
+    r'[ \t]*(?P<actor>he|she) (?:made a face|rolled (?:his|her) eyes|shook (?:his|her) head|'
+    r'smiled|grinned|sighed|shrugged|frowned|grimaced|winced)(?: [a-z]+ly)?\.[ \t]*',re.I)
+DISMISSES_CLAIM = re.compile(
+    r"(?:(?:oh|ah),[ \t]*)?(?:p(?:s+)h+|pish|please|nonsense|hardly|come (?:on|now))[.!]",re.I)
+CLAIMS_SELF_RELIANCE = re.compile(
+    r"\bI (?:can (?:manage|handle (?:it|this)|take care of myself)|"
+    r"could(?: have|[’']ve) (?:managed|handled (?:it|this))|"
+    r"would(?: have|[’']ve) been (?:fine|all right|okay)|(?:didn[’']t|don[’']t) need (?:your )?help)\b",re.I)
+RECOUNTS_COLLAPSE = re.compile(r'\bI (?:fainted|passed out|blacked out|lost consciousness)\b',re.I)
+DIRECTED_INDEPENDENCE = re.compile(
+    r"(?:^|(?<=[.!?]))\s*(?:you (?:just )?(?:do you|do your own thing|do what you need to do)|"
+    r"(?:just )?(?:do your own thing|do what you need to do|look after yourself|focus on yourself)|"
+    r"(?:just )?(?:let me (?:handle|deal with) (?:it|this)|leave (?:it|this) to me))"
+    r"(?:, (?:all right|alright|okay))?[.!?]$",re.I)
+ACCEPTS_DIRECTION = re.compile(
+    r"(?:will do|I will|I(?:[’']ll| will) do that|I can do that|you got it|understood)[.!]",re.I)
+RESUME_TOGETHER = re.compile(
+    r'They (?:[^.!?\r\n]{1,65} and )?(?:went|headed|walked|moved|set off|carried on)\b[^.!?\r\n]*\.')
+
+
 @dataclass(frozen=True)
 class Paragraph:
     block: Block
@@ -1269,6 +1290,82 @@ def witnessed_fainting_dialogue(fragments, roles, blocks, order, speaker, *, man
             continue
         if proof:=_uninterrupted_proof(blocks[start-1:end+2],manual):
             yield [(q,owner) for q in waking.quotes if speaker(q) is None],proof
+
+
+def witnessed_recovery_exchange(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Resolve a rebuff and a later assent using the established parties to a rescue."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i,(earlier,helped,rebuff) in enumerate(zip(groups,groups[1:],groups[2:]),2):
+        if tuple(map(len,(earlier,helped,rebuff)))!=(2,2,2):
+            continue
+        recipient,rescuer = speaker(earlier[-1]),speaker(helped[0])
+        if (not recipient or not rescuer or recipient==rescuer or speaker(earlier[0])!=recipient
+                or helped[0].get('basis')!='explicit_reporting_clause'):
+            continue
+        scene = rebuff[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in (earlier,helped,rebuff)]
+        if any(row is None for row in rows):
+            continue
+        recovery,account,reply = rows
+        start,middle,end = (order[row.block.id] for row in rows)
+        if (middle,end)!=(start+1,start+2) or not (tag:=recovery.tag()) or any(row.after.strip() for row in rows):
+            continue
+        actor = tag['actor'].casefold()
+        partner = 'he' if actor=='she' else 'she'
+        if not compatible(roles[recipient],actor) or not compatible(roles[rescuer],partner):
+            continue
+        first,last = reply.parts
+        aside = SPEAKER_REACTION.fullmatch(reply.text,first['end'],last['start'])
+        if (not aside or aside['actor'].casefold()!=actor or reply.before.strip() or account.before.strip()
+                or not RECALLS_RESCUE.search(account.words()) or not DISMISSES_CLAIM.fullmatch(reply.words(0))
+                or not CLAIMS_SELF_RELIANCE.search(reply.words())
+                or any(speaker(q) not in (None,recipient) or recipient in q.get('excluded_speakers',()) for q in rebuff)):
+            continue
+        earlier_proof = earlier[-1].get('attribution_witness',{}).get('parts',())
+        first_witness = min((order[p['block']] for p in earlier_proof),default=start)
+        if not (proof:=_uninterrupted_proof(blocks[first_witness:end+1],manual)):
+            continue
+        if claims:=[(q,recipient) for q in rebuff if q['speaker'] is None and speaker(q) is None]:
+            yield claims,proof
+
+        for j in range(i+1,min(i+4,len(groups)-1)):
+            direction,acceptance = groups[j:j+2]
+            if (tuple(map(len,(direction,acceptance)))!=(2,1) or acceptance[0]['speaker'] is not None
+                    or speaker(acceptance[0]) is not None):
+                continue
+            directive = _source_paragraph(direction,scene,blocks,order,manual)
+            assent = _source_paragraph(acceptance,scene,blocks,order,manual)
+            if not directive or not assent:
+                break
+            a,b = order[directive.block.id],order[assent.block.id]
+            if not end<a<=end+5 or b+1>=len(blocks):
+                break
+            if b!=a+1 or not DIRECTED_INDEPENDENCE.search(directive.words()):
+                continue
+            opening = SPEAKER_REACTION.fullmatch(directive.before)
+            first,last = directive.parts
+            between = SPEAKER_REACTION.fullmatch(directive.text,first['end'],last['start'])
+            departure = _body_source(blocks[b+1],manual)
+            if (not opening or not between or any(beat['actor'].casefold()!=actor for beat in (opening,between))
+                    or directive.after.strip() or assent.before.strip() or assent.after.strip()
+                    or not ACCEPTS_DIRECTION.fullmatch(assent.words())
+                    or not departure or not RESUME_TOGETHER.fullmatch(departure)
+                    or any(speaker(q) not in (None,recipient) for q in direction)
+                    or rescuer in acceptance[0].get('excluded_speakers',())):
+                break
+            for group in groups[i+1:j]:
+                if any(q['scene']!=scene or speaker(q) not in (None,recipient,rescuer) for q in group):
+                    break
+                if all(speaker(q) for q in group):
+                    continue
+                aside = _source_paragraph(group,scene,blocks,order,manual)
+                if (len(group)!=1 or not aside or aside.before.strip()
+                        or not (SILENCE.fullmatch(aside.words()) or RECOUNTS_COLLAPSE.search(aside.words()))):
+                    break
+            else:
+                if proof:=_uninterrupted_proof(blocks[first_witness:b+2],manual):
+                    yield [(acceptance[0],rescuer)],proof
+            break
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):

@@ -6609,3 +6609,48 @@ def test_dialogue_follows_the_named_person_through_collapse_and_recovery(case):
         assert all([p['block'] for p in q['attribution_witness']['parts']]==list(map(str,range(len(strings))))
                    for q in on_waking)
         assert any(u['text']=='she said.' and u['cast']['speaker']=='narrator' for u in result['utterances'])
+
+
+@pytest.mark.parametrize(('case','expected'),[
+    ('recovery_exchange',('mira','mira','ivo')),
+    ('unrelated_claim',(None,None,None)),
+    ('different_reaction',(None,None,None)),
+    ('new_participant',('mira','mira',None)),
+    ('unattributed_interruption',('mira','mira',None)),
+    ('different_direction',('mira','mira',None)),
+    ('different_reply',('mira','mira',None)),
+    ('no_joint_action',('mira','mira',None)),
+])
+def test_recovery_exchange_keeps_rebuff_and_assent_with_the_two_established_speakers(case, expected):
+    witness = 'The window is open.' if case=='unrelated_claim' else 'I managed to get you out.'
+    reaction = 'He grimaced.' if case=='different_reaction' else 'She grimaced.'
+    pause = 'Nora entered the room.' if case=='new_participant' else 'He folded his arms.'
+    recollection = '“The train must be late.”' if case=='unattributed_interruption' else '“I blacked out when the lift stopped.”'
+    instruction = 'You forgot your coat.' if case=='different_direction' else 'Just leave this to me, okay?'
+    reply = 'Did it?' if case=='different_reply' else 'I’ll do that.'
+    next_action = 'She stayed behind.' if case=='no_joint_action' else 'They walked out through the porch.'
+    strings = (
+        'Mira moved away from him, shaking.',
+        '“Hold on,” she gasped. “I feel as though I might—”',
+        'She passed out.',
+        'He sat beside the door and waited.',
+        'After a while she came round. She looked at him. “How long was I out?” she asked. “My head hurts.”',
+        f'“Are you hurt?” said Ivo. “{witness}”',
+        f'“Nonsense!” {reaction} “I could have handled it.”',
+        pause,
+        recollection,
+        '“…” He blinked.',
+        f'She shrugged. “It is only a scratch.” She sighed. “{instruction}”',
+        f'“{reply}”',
+        next_action,
+    )
+    doc = Document('The lift','text','after-the-lift',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    config = {'roles':{'mira':{'label':'Mira'},'ivo':{'label':'Ivo'},'nora':{'label':'Nora'}}}
+    result = plan(doc,{'full_cast':config})
+    selected = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block'] in ('6','11')]
+    assert tuple(q['speaker'] for q in selected)==expected
+    if case=='recovery_exchange':
+        assert all(q['basis']=='verified_cast_report' for q in selected)
+        assert [p['block'] for p in selected[-1]['attribution_witness']['parts']]==list(map(str,range(len(strings))))
+        assert any(u['text']==reaction and u['cast']['speaker']=='narrator' for u in result['utterances'])
+        assert any(u['text']==next_action and u['cast']['speaker']=='narrator' for u in result['utterances'])
