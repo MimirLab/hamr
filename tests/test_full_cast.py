@@ -7753,3 +7753,30 @@ def test_a_description_is_linked_to_the_speaker_who_answers_on_both_sides(correc
         assert [p['block'] for p in alias['evidence']]==['description','lead','gesture','prompt','answer']
     else:
         assert final['speaker']!='mira'
+
+
+@pytest.mark.parametrize('kind', ['same_speaker','different_ending','listener_speaks','additional_speaker'])
+def test_an_explanation_keeps_its_speaker_when_the_listener_reacts(kind):
+    narrator = 'Kira' if kind=='different_ending' else 'Inez'
+    paragraphs = {
+        'lead':'“As I was saying,” continued Inez. “Watch carefully.”',
+        'comment':'“Most of you would struggle to hold the weights in one hand.”',
+        'reaction':('Mara frowned. “I mean no offense,” she said.' if kind=='listener_speaks' else
+                    'At Mara’s offended look—“I mean no offense.”'),
+        'gesture':'She held up a hand. The scar showed across her palm.',
+        'evidence':'“I got this scar the first time I tried it.”',
+        'silence':'A stranger entered.' if kind=='additional_speaker' else 'They watched in silence.',
+        'resumes':f'“But if you practice,” {narrator} continued, “you can avoid making the same mistake.”',
+    }
+    doc = Document('The class','text','explanation-after-listener-reacts',[
+        Block(block,line,{}) for block,line in paragraphs.items()])
+    roles = {name.lower():{'label':name} for name in ('Inez','Mara','Kira')}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    quote, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='reaction']
+    if kind=='same_speaker':
+        assert quote['speaker']=='inez' and quote['basis']=='verified_cast_report'
+        assert [part['block'] for part in quote['attribution_witness']['parts']]==list(paragraphs)
+        assert [(u['text'],u['cast']['speaker']) for u in result['utterances'] if 'offended look' in u['text']]==[
+            ('At Mara’s offended look—','narrator')]
+    else:
+        assert quote['speaker']!='inez'

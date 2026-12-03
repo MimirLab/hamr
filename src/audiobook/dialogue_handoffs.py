@@ -99,6 +99,17 @@ ARMED_WARNING = re.compile(
     r'(?P<pronoun>He|She) (?:held (?:out|up)|raised|lowered|pointed|lifted) (?:his|her) '
     r'[a-z-]+ (?:as a warning|warningly)\.[ \t]*')
 SPOKEN_AGREEMENT = re.compile(r'[ \t]*(?:he|she) agreed\.[ \t]*',re.I)
+REACTION_TO_COMMENT = re.compile(
+    rf"At (?P<listener>{NAME})['’]s "
+    r'(?:indignant|offended|hurt|angry|disapproving|outraged) (?:expression|look|frown|glare)[ \t]*[—–][ \t]*')
+DISCLAIMS_INSULT = re.compile(
+    r"(?:this is (?:no|not an) insult|that (?:is|was) (?:no|not an) insult|"
+    r"no (?:offen[cs]e|insult) (?:meant|intended)|I (?:mean no offen[cs]e|didn['’]t mean to offend))[.!]",re.I)
+NAMED_CONTINUATION = re.compile(
+    rf'[ \t]+(?:continued (?P<inverted>{NAME})|(?P<actor>{NAME}) continued)[.,][ \t]*')
+SHOWS_EVIDENCE = re.compile(
+    r'(?P<actor>He|She) (?:held up|raised|lifted|displayed) '
+    r'(?:a|an|his|her|one) [a-z-]+(?: [a-z-]+){0,3}\.')
 
 
 def _gap(row,index):
@@ -429,8 +440,37 @@ def commands_after_actions(sequence,pos,scene,identified_visitor):
         yield [(row.quotes[1],owner)],proof,set()
 
 
+def reassures_reacting_listener(sequence,pos,scene):
+    aside = sequence.row(pos,scene,1)
+    if (not aside or aside.after.strip() or not DISCLAIMS_INSULT.fullmatch(aside.words())
+            or not (reaction:=REACTION_TO_COMMENT.fullmatch(aside.before))):
+        return
+    earlier = sequence.row(pos-2,scene,2)
+    comment = sequence.row(pos-1,scene,1)
+    example = sequence.row(pos+2,scene,1)
+    resumed = sequence.row(pos+4,scene,2)
+    if (not earlier or not resumed or not bare(comment) or not bare(example)
+            or sequence.turns.get(pos+1) or sequence.turns.get(pos+3)
+            or not SECOND_PERSON.search(comment.words()) or not FIRST_PERSON.search(example.words())
+            or not (gesture:=SHOWS_EVIDENCE.match(sequence.text(pos+1) or ''))
+            or not (lead:=NAMED_CONTINUATION.fullmatch(_gap(earlier,0)))
+            or not (follow:=NAMED_CONTINUATION.fullmatch(_gap(resumed,0)))):
+        return
+    names = sequence.names(scene)
+    owner = names.get(lead['inverted'] or lead['actor'])
+    listener = names.get(reaction['listener'])
+    if (not owner or not listener or listener==owner or owner!=names.get(follow['inverted'] or follow['actor'])
+            or not compatible(sequence.roles[owner],gesture['actor'].casefold())
+            or any(q.get('basis')!='explicit_reporting_clause' or sequence.speaker(q)!=owner
+                   for q in (earlier.quotes[0],resumed.quotes[0]))
+            or any(sequence.owner(row) not in (None,owner) for row in (comment,example))):
+        return
+    if proof:=sequence.proof(pos-2,pos+4,scene,{owner,listener}):
+        yield assignments(owner,aside),proof,set()
+
+
 def named_source_handoffs(fragments,roles,blocks,order,scenes, *, outbursts=False, facial_beats=False,
-                          clarified_turns=False, identified_visitors=None):
+                          clarified_turns=False, identified_visitors=None, reaction_reassurances=False):
     sequence = SourceSequence(blocks,order,scenes,roles,fragments)
     for pos,turns in sequence.turns.items():
         scene = turns[0]['scene']
@@ -447,3 +487,5 @@ def named_source_handoffs(fragments,roles,blocks,order,scenes, *, outbursts=Fals
             yield from clarification(sequence,pos,scene)
             visitor = (identified_visitors or {}).get(scene)
             yield from commands_after_actions(sequence,pos,scene,visitor[0] if visitor else None)
+        if reaction_reassurances:
+            yield from reassures_reacting_listener(sequence,pos,scene)

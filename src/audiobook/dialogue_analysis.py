@@ -3523,7 +3523,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         handoffs = named_source_handoffs(
                 list(turns.values()),roles,document.blocks,block_order,block_scenes,
                 outbursts=identity_revision>=224,facial_beats=identity_revision>=225,
-                clarified_turns=identity_revision>=226,identified_visitors=identified_visitors)
+                clarified_turns=identity_revision>=226,identified_visitors=identified_visitors,
+                reaction_reassurances=identity_revision>=231)
         if identity_revision>=226:
             from .dialogue_continuity import source_continuity
 
