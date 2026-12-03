@@ -205,6 +205,25 @@ REPORTED_FIRST_PERSON_REPLY = re.compile(
     r'[ \t]*\n\n[ \t]*["“](?:My|I)\b[^"“”\r\n]{1,145},["”][ \t]+(?:he|she) '
     rf'(?:said|answered|replied)\.[ \t]+{COMPLETE_QUOTED_REPLY}[ \t]*(?=\n\n|\Z)')
 INDEPENDENT_QUOTED_PARAGRAPH = re.compile(rf'[ \t]*\n\n[ \t]*{COMPLETE_QUOTED_REPLY}[ \t]*(?=\n\n|\Z)')
+
+NARRATIVE_SUBJECT = (
+    rf"(?:He|She|They|The (?:man|woman|boy|girl)|(?!(?:I|We|You)\b){PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})")
+REPORT_VERB = r'(?:said|asked|answered|replied|called|insisted|snarled|growled|shouted|whispered|breathed)'
+REPORT_SUBJECT = rf'(?:he|she|they|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})'
+REPORT_TAIL = (
+    rf'(?:{REPORT_SUBJECT} {REPORT_VERB}|{REPORT_VERB} {REPORT_SUBJECT})'
+    r'(?: through (?:gritted|clenched) teeth|, so [a-z]+ly (?:he|she|they) [^.!?:"“”\r\n]{1,70})?')
+MOTION_TAIL = (
+    rf'{NARRATIVE_SUBJECT} (?:winked|shrugged|nodded|grabbed|pointed|put up|raised|smiled)\b'
+    r'[^.!?:"“”\r\n]{0,160}'
+    rf'(?:\.[ \t]+{NARRATIVE_SUBJECT} (?:grabbed|pointed|raised|smacked|smashed|clapped)\b'
+    r'[^.!?:"“”\r\n]{0,100})?')
+SPEAKER_REVEAL_TAIL = (
+    rf'It was (?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}), '
+    r'(?:running|rushing|hurrying|coming) (?:over|up|towards? (?:him|her|them))')
+CORROBORATING_QUOTE_TAIL = re.compile(
+    rf'[ \t]+(?:{REPORT_TAIL}|{MOTION_TAIL}|{SPEAKER_REVEAL_TAIL})'
+    r'(?:\.[ \t]*(?=\n\n|\Z)|[.,][ \t]+(?P<quote>["“][^"“”\r\n]{1,700}[.!?…—–]["”]))')
 VOICE_APPOSITION = re.compile(
     r'[ \t]*,[ \t]*an?[ \t]+[^,.!?;:\r\n]+?\bwith[ \t]+'
     r'(?:an?|the|his|her|their)[ \t]+(?:\w+[ \t]+){0,3}'
@@ -321,7 +340,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False,
                mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False,
                adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
-               possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False):
+               possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
+               corroborated_double_closers=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -339,7 +359,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            mixed_single_siblings=mixed_single_siblings,adverbial_cutoff_restarts=adverbial_cutoff_restarts,
                            postposed_outcries=postposed_outcries,altered_voice_reports=altered_voice_reports,
                            possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks,
-                           elided_until=elided_until)
+                           elided_until=elided_until,corroborated_double_closers=corroborated_double_closers)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -359,7 +379,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 mixed_single_siblings=mixed_single_siblings,adverbial_cutoff_restarts=adverbial_cutoff_restarts,
                                 postposed_outcries=postposed_outcries,altered_voice_reports=altered_voice_reports,
                                 possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks,
-                                elided_until=elided_until)
+                                elided_until=elided_until,corroborated_double_closers=corroborated_double_closers)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -474,7 +494,8 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False,
                     mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False,
                     adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
-                    possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False):
+                    possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
+                    corroborated_double_closers=False):
     result = QuoteScan()
     stack = []
     sibling_ends = {}
@@ -570,6 +591,14 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             # The adjacent quote supplies a second verified boundary. Its
             # speaker remains independent of this punctuation recovery.
             sibling_ends[sibling.start('quote')] = sibling.end('quote')-1
+            closes = mixed = True
+        elif (corroborated_double_closers and len(stack)==1 and before in ',.!?…—–'
+              and (stack[-1]['opening'],character) in (('"','”'),('“','"'))
+              and '\n' not in text[stack[-1]['start']:position]
+              and (tail:=CORROBORATING_QUOTE_TAIL.match(text,position+1))
+              and (not tail['name'] or person_name(tail['name']))):
+            if tail['quote']:
+                sibling_ends[tail.start('quote')] = tail.end('quote')-1
             closes = mixed = True
         elif stack and character == '"' and stack[-1]['closing'] == '”' and before in '.!?,;:':
             paragraph_end = text.find('\n\n', position)
@@ -1806,7 +1835,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           mixed_single_siblings=identity_revision>=163,adverbial_cutoff_restarts=identity_revision>=169,
                           postposed_outcries=identity_revision>=175,altered_voice_reports=identity_revision>=181,
                           possessive_voice_beats=identity_revision>=188,orphaned_double_marks=identity_revision>=189,
-                          elided_until=identity_revision>=196)
+                          elided_until=identity_revision>=196,corroborated_double_closers=identity_revision>=198)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines

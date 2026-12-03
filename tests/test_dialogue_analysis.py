@@ -647,3 +647,33 @@ def test_directed_speech_tag_separates_two_source_anchored_mixed_quotations():
     for unconfirmed in (source.replace('he said to Nara.','he looked at Nara.'), source[:-1]):
         assert quotations(unconfirmed,mixed_top_level=True,split_report=extended)==quotations(
             unconfirmed,mixed_top_level=True,split_report=original)
+
+
+def test_corroborated_double_delimiters_keep_reporting_and_action_in_narration():
+    examples = (
+        ('“The bridge is up,"', 'she said through gritted teeth.', '"I cannot lower it.”'),
+        ('"Don’t move!”', 'he snarled.', ''),
+        ('"Where did she go?”', 'he breathed.', ''),
+        ('"Look there!”', 'called Mara,', '“Do you see it?"'),
+        ('"Will you listen?”', 'she said, so quietly he barely heard her.', '“I won’t ask again.”'),
+        ('"Stand back!”', 'It was Etta, running over.', '“The wire is live!”'),
+        ('"All right.”', 'She grabbed her coat.', '"I can be ready in a minute."'),
+        ('"Very well.”', 'The woman put up her fists. She smashed them together.', '"Come and try!"'),
+    )
+    for first, beat, second in examples:
+        source = f'{first} {beat} {second}'.rstrip()+'\n\nThe window was open.\n\n"Close it!"'
+        found = quotations(source,mixed_top_level=True,corroborated_double_closers=True)
+        assert not found.unresolved
+        assert [(source[q.start:q.end],q.depth) for q in found.quotations]==[
+            (quote,0) for quote in (first,second,'"Close it!"') if quote]
+
+
+def test_corroborated_double_delimiters_require_a_bounded_adjacent_witness():
+    for source in (
+        '"What?” she said it was safe, and then she left',
+        '"Stand back!” It was Etta, running over. “The wire is live!',
+        '"Very well.” I put up my fists. "Come and try!"',
+        '“He yelled "Keep away!” from the end of the bridge,” she told me.',
+    ):
+        assert quotations(source,mixed_top_level=True,corroborated_double_closers=True)==quotations(
+            source,mixed_top_level=True)
