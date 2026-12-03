@@ -19,6 +19,7 @@
 - Character dossiers retain fatal events and bare incoming blows as source observations. A character's response to an attack can inform their portrayal when the text describes it.
 - Full Cast counts a source-confirmed replay as one occasion for the person in the remembered scene. The viewer's later actions and both printed passages keep their own source locations.
 - A single spoken scene can show how an actor sounds in that moment. Full Cast uses lasting traits such as an explicitly described usual register or accent to inform the permanent voice.
+- Full Cast offers character-specific phrasing when an accepted portrayal or edition brief supports it. Cross-volume casting can also draw on a selected, verified portrayal from another book.
 - Full Cast can assign a short name reply when another speaker immediately confirms the same name. It can also use a named reaction in the next paragraph to identify an answer to the preceding question.
 - A named listener's request for clarification can identify the answer when the original speaker restates the same question with more detail.
 - Full Cast can keep a proven actor through an attached laugh or a narrated self-correction. A named introduction can establish the speaker of a following pronoun-tagged gasp and reply.

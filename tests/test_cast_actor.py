@@ -301,12 +301,43 @@ def test_speaker_identified_as_a_child_after_the_quote_keeps_a_child_voice():
 
 def test_archetype_phrase_reaches_reference_for_new_profiles():
     role,biography = character()
+    biography.update(persona_revision=cast_persona.REVISION,
+                     sections=[{'topic':'archetype','text':'Bea takes pleasure in provoking bullies.','claims':['mischief']}])
+    biography['claims'].append({'id':'mischief','scope':'recurring_habit','basis':'narrator_assertion',
+        'stance':'asserted','facet':'wants_and_costs','statement':'Bea enjoys making fun of bullies.'})
     projection,_ = cast_actor.project(role,biography)
     design = {**acoustic_reply(),'gesture':'playful turns'}
     model = Model([design])
     profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
     direction = cast_actor.compile_direction(profile)
     assert 'Lift lightly into an aside' in direction
+
+
+@pytest.mark.parametrize(('portrait','eligible'),[
+    ('Mira is playful without being cruel.',{'playful turns'}),
+    ('Mira used to joke with friends but now speaks formally.',{'formal precision'}),
+    ('Mira speaks formally rather than teasing people.',{'formal precision'}),
+    ('Mira greets difficulties with open enthusiasm.',{'eager bounce'}),
+    ('Mira typically speaks with restrained enthusiasm.',{'contained excitement'}),
+    ('Mira speaks with quiet authority and shows others what to do.',{'quiet command'}),
+    ('Mira is a swordsman who speaks with a slight Spanish accent.',set()),
+])
+def test_specific_phrasing_requires_evidence_for_the_gesture(portrait,eligible):
+    projection = {'revision':cast_actor.REVISION,'edition_direction':'','durable_facts':{},
+                  'portrayal':[{'topic':'archetype','text':portrait}]}
+    options = cast_actor.phrasing_options(projection)
+    assert set(options)==set(cast_actor.GESTURES)|eligible
+    assert set(cast_actor.phrasing_options({**projection,'edition_direction':portrait,'portrayal':[]}))==set(options)
+    assert set(cast_actor.phrasing_options({**projection,'revision':8}))==cast_actor.PHRASING.keys()
+
+
+def test_actor_without_a_portrayal_can_retry_with_an_ordinary_gesture():
+    role,biography = character()
+    projection,_ = cast_actor.project(role,biography)
+    model = Model([{**acoustic_reply(),'gesture':'playful turns'},acoustic_reply()])
+    profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
+    assert profile['gesture']=='connected sweep'
+    assert len(model.calls)==2
 
 
 def test_biography_receives_only_the_character_own_dialogue_from_each_scene():
@@ -627,6 +658,21 @@ def test_checked_series_portrait_can_supply_the_missing_local_archetype():
     assert actor.calls[-1]['confirmed_for_this_edition'][0]['statement']==observation['statement']
     proposal = cast_actor.inspect(role,bios[0][1],actors,series=series['bea'])
     assert proposal['series_portrayal']['method']=='checked_portrait'
+    assert proposal['profile']['gesture']=='playful turns'
+
+
+def test_verified_series_observation_can_enable_phrasing_when_the_local_portrait_is_empty():
+    role = {'id':'bea','label':'Bea'}
+    biography = {'claims':[],'sections':[]}
+    cards = [{'link':'a'*64,'observation':'b'*64,'facet':'public_mask','scope':'recurring_habit',
+              'statement':'Bea uses teasing to make other people comfortable.'}]
+    graph = SimpleNamespace(roles={'bea':role},source_presentations={},series_portrayal={'bea':cards},
+                            discovery={'dialogue_turns':[]})
+    actors = {'revision':cast_actor.REVISION,'profiles':{}}
+    actor = Model([acoustic_reply(),{'gesture':'playful turns'}])
+    cast_actor.complete(lambda:actor,[('bea',biography)],graph,actors,lambda *stage:None)
+    proposal = cast_actor.inspect(role,biography,actors,series=cards)
+    assert proposal['series_portrayal']['baseline_gesture']=='connected sweep'
     assert proposal['profile']['gesture']=='playful turns'
 
 

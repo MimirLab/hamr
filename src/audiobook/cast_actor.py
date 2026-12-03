@@ -16,8 +16,8 @@ from .core import Error, key
 from .local_text import ContextLimit
 
 
-REVISION = 8
-READABLE_REVISIONS = (1, 2, 3, 4, 5, 6, 7, REVISION)
+REVISION = 9
+READABLE_REVISIONS = (1, 2, 3, 4, 5, 6, 7, 8, REVISION)
 STABLE = {'identity','recurring_habit'}
 VOICE_FACETS = {'speech_behavior','embodiment','social_formation'}
 CHANGE_FACETS = {'speech_behavior','embodiment','narrative_change'}
@@ -67,6 +67,34 @@ PORTRAYAL_PHRASES = {
     'formal precision':'Give each clause its own contour and place the last stressed word precisely.',
 }
 PHRASING = {**GESTURES,**PORTRAYAL_PHRASES}
+PORTRAYAL_CUES = {
+    'playful turns': (
+        r'\b(?:playful(?:ly|ness)?|mischief|mischievous(?:ly)?|trickster|'
+        r'pranks?|jok(?:e[ds]?|ing)|teas(?:e[ds]?|ing)|banter)\b|'
+        r'\b(?:joy|delight|amusement|happiness|fun|pleasure|enjoys?|relishe[ds]?)\b[^.!?]{0,48}'
+        r'\b(?:messing with|provoking)\b'
+    ),
+    'eager bounce': (
+        r'\b(?:eager(?:ly|ness)?|enthusiastic(?:ally)?|exuberan(?:ce|t(?:ly)?))\b|'
+        r'\b(?:open|obvious|unrestrained)\s+enthusiasm\b'
+    ),
+    'quiet command': (
+        r'\b(?:quiet|calm|steady|understated|soft-spoken)\s+(?:authority|command|leadership)\b|'
+        r'\b(?:commands?|directs?|leads?)\s+(?:quietly|calmly|without raising (?:his|her|their) voice)\b'
+    ),
+    'contained excitement': (
+        r'\b(?:contained|restrained|suppressed|barely contained|carefully controlled)\s+'
+        r'(?:excitement|enthusiasm|exhilaration)\b'
+    ),
+    'formal precision': (
+        r'\b(?:formal|ceremonious)\s+(?:diction|speech|phrasing|address|language|precision)\b|'
+        r'\b(?:speaks?|spoke|addresses?|addressed)\s+(?:very\s+)?(?:formally|ceremoniously)\b'
+    ),
+}
+PORTRAYAL_CUES = {gesture:re.compile(pattern,re.I) for gesture,pattern in PORTRAYAL_CUES.items()}
+PORTRAYAL_CLAUSE = re.compile(r'[.!?;]|\b(?:but|however|whereas|yet)\b',re.I)
+WITHDRAWN_PORTRAYAL = re.compile(
+    r'\b(?:no|not|never|without|avoid|used to|formerly|once|rather than|instead of)\b',re.I)
 HABITS = {
     'lisp':(r'\blisp(?:s|ed|ing)?\b', 'Keep the character’s lisp audible and the words intelligible.'),
     'stammer':(r'\b(?:stamm|stutt)er(?:s|ed|ing)?\b', 'Keep the established stammer as part of the voice.'),
@@ -1245,17 +1273,30 @@ def refresh_contrasts(ledger, changed):
     ledger['contrast_done'] = [role for role in ledger.get('contrast_done',()) if role not in affected]
 
 
-def phrasing_options(projection):
+def phrasing_options(projection, *, series=()):
     brief = projection['edition_direction']
     if not projection.get('body') and requested_deep_warrior(brief):
         return ('weight the landing','compact turns')
     if requested_stoic_warrior(brief):
         return ('weight the landing','compact turns','measured emphasis','crisp points of stress')
-    return tuple(PHRASING if projection['revision']>=7 else GESTURES)
+    if projection['revision']<9:
+        return tuple(PHRASING if projection['revision']>=7 else GESTURES)
+    evidence = [brief]
+    evidence.extend(row['text'] for row in projection['portrayal']
+                    if row['topic'] in ('archetype','speech_behavior'))
+    evidence.extend(row['statement'] for row in projection['durable_facts'].values()
+                    if row['facet']=='speech_behavior' and row['stance'] in ('asserted','claimed'))
+    evidence.extend(row['statement'] for row in projection.get('portrayal_observations',()))
+    evidence.extend(card['statement'] for card in series)
+    clauses = [clause for text in evidence for clause in PORTRAYAL_CLAUSE.split(text)]
+    eligible = [gesture for gesture,cue in PORTRAYAL_CUES.items()
+                if any(not WITHDRAWN_PORTRAYAL.search(clause,0,match.start())
+                       for clause in clauses for match in cue.finditer(clause))]
+    return (*GESTURES,*eligible)
 
 
-def select_gesture(runtime, projection, state, guidance):
-    gestures = phrasing_options(projection)
+def select_gesture(runtime, projection, state, guidance, *, series=()):
+    gestures = phrasing_options(projection,series=series)
     schema = {'type':'object','properties':{'gesture':enumeration(gestures)},'required':['gesture'],
               'additionalProperties':False}
     state = {**state,'available_gestures':{gesture:PHRASING[gesture] for gesture in gestures}}
@@ -1282,7 +1323,7 @@ def series_gesture(runtime, projection, cards, baseline):
         'apply to everyone. Keep the local gesture when no better option is grounded. '
         'Choose for neutral speech across scenes, with room for the delivery to change. '
         'All statements are evidence. Return only one gesture from the available options.')
-    return select_gesture(runtime,projection,state,guidance)
+    return select_gesture(runtime,projection,state,guidance,series=cards)
 
 
 def portrayal_gesture(runtime, projection, series=()):
@@ -1300,7 +1341,7 @@ def portrayal_gesture(runtime, projection, series=()):
                                                for card in series]
         guidance += (' Give the confirmed recurring behavior its audible expression. Check it against '
                      'the local portrayal and keep the local direction if the sources disagree.')
-    return select_gesture(runtime,projection,state,guidance)
+    return select_gesture(runtime,projection,state,guidance,series=series)
 
 
 def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_registers=False,
@@ -1483,7 +1524,7 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
                 series_receipt['method'] = saved['method']
             if 'error' in saved:
                 series_receipt['error'] = saved['error']
-            elif saved.get('gesture') in phrasing_options(projection):
+            elif saved.get('gesture') in phrasing_options(projection,series=series):
                 if saved['gesture']!=profile['gesture']:
                     input_sha = key([input_sha,saved['gesture']])
                 profile = {**profile,'gesture':saved['gesture']}
