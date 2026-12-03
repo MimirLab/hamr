@@ -2441,6 +2441,60 @@ def test_portrait_keeps_an_unbroken_narrated_subject_through_one_intervening_sen
     assert bool(accepted([packet],ledger)[role]['claims']) is expected
 
 
+@pytest.mark.parametrize(('opening','middle','gap','expected'),[
+    ('Mara was a structural engineer.', 'She thought every guess needed evidence.', ' ', True),
+    ('Mara was a structural engineer.', 'She believed any answer needed evidence.', ' ', True),
+    ('Mara was a structural engineer.', 'She had managed repair crews for ten years.', ' ', True),
+    ('Eli introduced Mara.', 'She thought every guess needed evidence.', ' ', False),
+    ('Mara was a structural engineer.', 'She thought Eli needed evidence.', ' ', False),
+    ('Mara was a structural engineer.', 'She thought that he had seen the water.', ' ', False),
+    ('Mara was a structural engineer.', 'She thought that the guard looked worried.', ' ', False),
+    ('Mara was a structural engineer.', 'She believed that a carpenter heard the alarm.', ' ', False),
+    ('Mara was a structural engineer.', 'She had led a surveyor to the door.', ' ', False),
+    ('Mara was a structural engineer.', 'She thought every guess needed evidence.', '\n\n', False),
+])
+def test_portrayal_review_preserves_an_exact_named_narrator_chain(opening,middle,gap,expected):
+    from audiobook.cast_claims import narrated_followthrough_needed, review
+
+    trait='She trusted Eli because he listened when she disagreed.'
+    text=opening+' '+middle+gap+trait
+    labels={'mara':'Mara','eli':'Eli'}
+    row={'id':'walkway','source':{'text':text},'speech':[],'chapter':'The walkway','scene':1,
+         'mentions':[{'role':actor,'start':match.start(),'end':match.end()}
+                     for actor,name in labels.items() for match in re.finditer(name,text)]}
+    claim={'id':'trust','facet':'relationships','scope':'recurring_habit','basis':'narrator_assertion',
+           'stance':'asserted','role':'mara','related_role':'eli','support':[row['id']],
+           'statement':'Mara trusted Eli because he listened when she disagreed.'}
+    packet={'role':'mara','labels':labels,'claim_scope':True,'follow_narrated_description':True}
+    assert narrated_followthrough_needed(row,'mara',labels,description=True) is expected
+    assert not narrated_followthrough_needed(row,'eli',labels,description=True)
+
+    class Model:
+        def __init__(self):
+            self.shown=False
+
+        def decide(self,messages,schema,budget):
+            data=json.loads(messages[-1]['content'])
+            lines=data['evidence']['e1']['lines']
+            witness=[label for label,line in lines.items() if line==trait]
+            self.shown=bool(witness)
+            if witness and expected:
+                cited=data['evidence']['e1']['continuing_narration'][witness[0]]
+                assert cited['subject']=='Mara'
+                assert [lines[label] for label in cited['earlier_lines']]==[opening,middle]
+            return {'c1':{'verdict':'supported' if witness else 'unsupported',
+                          'scope':'recurring_habit','witnesses':witness}},{}
+
+    saved,current=Model(),Model()
+    review(lambda:saved,{**packet,'follow_narrated_description':False},[row],[claim])
+    verdicts,_,proof,_=review(lambda:current,packet,[row],[claim])
+    if expected:
+        assert not saved.shown and current.shown and verdicts['trust']=='supported'
+        assert [text[span['start']:span['end']].strip() for span in proof['trust']]==[trait,opening,middle]
+    else:
+        assert saved.shown==current.shown and verdicts['trust']!='supported'
+
+
 @pytest.mark.parametrize(('prior','supported'),[
     ("It didn't matter what Neil threw at him.",False),
     ('It did not matter what Neil said to him.',False),

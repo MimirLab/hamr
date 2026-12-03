@@ -129,6 +129,8 @@ Semantic retrieval gives more room to characters with owned dialogue or narrated
 
 A verified quotation establishes who spoke. When a dossier observation uses the speaker’s own words to name their listener, it also needs a source cue connecting the listener to the quotation. A direct address or attached reporting clause can establish the link. Hamr keeps uncertain observations out of biographies and casting directions while retaining supported observations about the speech itself.
 
+A short narrated description can carry the same named subject into a later sentence in that paragraph. For a supported characterization or relationship, Hamr keeps the sentence that names the person, the intervening description and the sentence that establishes the trait. Dialogue, another candidate subject or a new paragraph requires its own evidence.
+
 With local cast analysis set up, Hamr designs a voice for each speaking role with a supported actor profile. Verified scenes show the range that voice needs. Hamr uses them to choose a reusable texture and phrasing gesture, with moments like a gasp or whispered aside handled in their own scenes. A documented lasting speech habit can carry across the actor’s ordinary lines.
 
 An edition can specify a pronunciation. Otherwise Hamr looks for the character's own accent or formative language. When the book establishes a regional or cultural background, Hamr can use it to choose a representative accent. The dossier JSON shows the supporting claim and wording for source-based choices.

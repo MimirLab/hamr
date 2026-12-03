@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 24
+ROLE_EVIDENCE_REVISION = 25
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -819,6 +819,14 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                         previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
                         previous.pop('formation_prior_packet',None)
                         boundary['continued_qualities'] = continuity
+                if (role_evidence_revision>=25
+                        and group in ('characterization','character','disposition','relationships','turning_points')
+                        and boundary.get('claim_scope')
+                        and any(narrated_followthrough_needed(row,role,labels,description=True)
+                                for row in evidence)):
+                    previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                    previous.pop('formation_prior_packet',None)
+                    boundary['follow_narrated_description'] = True
                 if (role_evidence_revision>=24 and len(labels)>1 and any(
                     mark['speaker']==role and mark['basis'] in DIRECT for row in evidence for mark in row['speech']
                 )):
