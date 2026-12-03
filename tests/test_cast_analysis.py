@@ -3356,3 +3356,53 @@ def test_recalled_outcome_uses_the_named_comparison_and_the_repeated_perspective
         assert [part['block'] for part in selected['attribution_witness']['parts']]==list(map(str,range(len(strings))))
         assert selected['basis']==('verified_cast_report' if case=='direct_source' else 'cast_exchange')
         assert actor_rows(result,strings[1])==['Mira']
+
+
+@pytest.mark.parametrize('case',[
+    'realization','different_sense','different_gesture','different_inference','unrelated_discovery','different_searcher',
+])
+def test_search_realization_preserves_the_thinker_and_the_interrupted_listener(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    sense = 'see' if case=='different_sense' else 'hear'
+    gesture = 'He bit his lip.' if case=='different_gesture' else 'She bit her lower lip.'
+    gaze = 'Nora followed his gaze, and…' if case=='different_searcher' else 'Mira followed his gaze, and…'
+    thought = ('I should have brought lunch, but I can’t leave…' if case=='unrelated_discovery'
+               else 'I should be able to hear the motor, but I can’t…')
+    interruption = 'Wait. We can turn back.' if case=='different_inference' else 'Wait. You mean—'
+    strings = (
+        '“The pump?”','“The pump should be running. Why can’t we hear it?”',
+        f'She shook her head. “I can usually {sense} it from the hall.”',
+        f'{gesture} “We’re overlooking something. I’m overlooking something.”',
+        'They walked through the shop.',gaze,f'“…Wait,” she said, “{thought}”',
+        'She sighed, rubbing her forehead. “I should have noticed this sooner.”',
+        f'He caught her point. “{interruption}”','“It’s under the stairs.” They exchanged a look.',
+    )
+    doc = Document('Workshop','text','search-realization',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    config = {'roles':{'mira':{'label':'Mira'},'finn':{'label':'Finn'},'nora':{'label':'Nora'}}}
+    raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    context = [{'block':str(i),'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+               for i,line in enumerate(strings)]
+    decisions = {}
+    for target in cast_analysis.targets(raw):
+        part, = target['parts']
+        if part['block'] in ('0','1'):
+            decisions[target['id']] = {'speaker':'finn' if part['block']=='0' else 'mira',
+                                       'parts':target['proof'],'request_sha256':'dialogue'}
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':decisions,'oversized':[],'runs':[{'request_sha256':'dialogue',
+                                                            'targets':list(decisions),'source':context}]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    expected = {'2':['mira'],'3':['mira'],'6':['mira','mira'],'7':['mira'],'8':['finn'],'9':['mira']}
+    for block,owners in expected.items():
+        quotes = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']==block]
+        recovered = case=='realization' or case in ('different_inference','unrelated_discovery') and block in ('2','3')
+        assert [q['speaker'] for q in quotes]==(owners if recovered else [None]*len(owners))
+        if recovered:
+            assert all(q['attribution_witness']['parts']==context[:7 if block in ('2','3') else len(context)] for q in quotes)
+    if case=='realization':
+        assert actor_rows(result,'she said,')==['Narrator']
+        assert actor_rows(result,'He caught her point.')==['Narrator']

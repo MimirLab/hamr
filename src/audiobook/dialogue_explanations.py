@@ -176,6 +176,43 @@ PREDICTS_OUTCOME = re.compile(
     rf'(?P<subject>he|she|they) (?:can|could|would|will|might) (?:(?:probably|easily|likely|definitely) )?'
     rf'(?P<verb>{PREDICTED_OUTCOME})\b[^.!?]{{0,50}}\byou\b',re.I)
 
+PERCEPTION_VERB = r'(?:feel|sense|see|hear|detect|notice|smell|spot|locate|find)'
+MISSING_PERCEPTION = re.compile(
+    rf"\bwhy (?:can[’']t|cannot|couldn[’']t|don[’']t|didn[’']t) we (?P<sense>{PERCEPTION_VERB})\b[^!?]{{1,62}}\?$",re.I)
+EXPECTED_PERCEPTION = re.compile(
+    rf'\bI (?:can|could) (?:usually |normally |typically |almost always )?(?P<sense>{PERCEPTION_VERB})\b',re.I)
+HEAD_SHAKE = re.compile(r'(?P<actor>He|She) shook (?P<possessive>his|her) head\.[ \t]+')
+THOUGHTFUL_BITE = re.compile(r'(?P<actor>He|She) (?:chewed|bit) (?P<possessive>his|her) (?:lower )?lip\.[ \t]+')
+SELF_CORRECTION = re.compile(
+    r"(?:we(?:[’']re| are)? )(?P<verb>missing|overlooking|forgetting|missed|overlooked|forgot) "
+    r"(?P<object>[^.!?]{1,38})[.!][ \t]+(?:no, )?I(?:[’']m| am)? (?P=verb) (?P=object)[.!]",re.I)
+FOLLOWS_GAZE = re.compile(
+    rf'(?P<actor>{REPORT_NAME}) (?:followed|tracked) (?P<possessive>his|her) (?:gaze|look|line of sight)'
+    r'(?:, and|, then)?[ \t]*(?:…|\.{3}|—)[ \t]*')
+NOTICES_CLUE = re.compile(r'(?:wait|hold on|hang on|of course|wait a second)[,.!?]',re.I)
+PERCEPTION_EXPECTATION = r'(?:should|must|ought to)'
+PERCEPTION_INABILITY = r"(?:can[’']t|cannot|couldn[’']t)"
+PREDICTS_PERCEPTION = re.compile(rf'\b{PERCEPTION_EXPECTATION}\b',re.I)
+FAILED_PERCEPTION = re.compile(
+    rf'\b(?:{PERCEPTION_INABILITY} (?:ever |even |quite )?{PERCEPTION_VERB}\b'
+    rf'|{PERCEPTION_EXPECTATION} (?:be able to )?{PERCEPTION_VERB}\b[^.!?…]{{1,85}}'
+    rf' (?:but|yet) (?:I|we) {PERCEPTION_INABILITY}\b)',re.I)
+SELF_REPROACH = re.compile(
+    r"\b(?:I(?:[’']m| am) not usually|I should have (?:noticed|seen|known)|I can[’']t believe I|how did I miss)\b",re.I)
+EMBARRASSED_GESTURE = re.compile(
+    r'(?P<actor>He|She) (?:groaned|sighed|winced), (?:palming|covering|rubbing|holding) '
+    r'(?P<possessive>his|her) (?:face|eyes|forehead|head)\.[ \t]+')
+RECOGNIZES_INFERENCE = re.compile(
+    r'(?P<actor>He|She) (?:caught|got|followed|understood) (?P<possessive>his|her) '
+    r'(?:drift|point|meaning|train of thought)\.[ \t]+')
+INTERRUPTED_INFERENCE = re.compile(
+    r"(?:wait[.!?,] )?you(?:[’']re (?:saying|thinking)| are (?:saying|thinking)| mean)[^.!?—–]{0,60}(?:—|–|--)",re.I)
+REVEALS_LOCATION = re.compile(
+    r"(?:they(?:[’']re| are)|it(?:[’']s| is)) (?:down there|up there|underneath|above|beneath|below|behind|inside|under|in)"
+    r"\b[^.!?]{0,40}[.!]",re.I)
+EXCHANGES_A_LOOK = re.compile(
+    r'[ \t]*They (?:(?:stared|looked|glanced|gazed) at (?:each other|one another)|exchanged (?:a|one) (?:glance|look))\.')
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -871,6 +908,78 @@ def witnessed_recalled_outcome(fragments, roles, blocks, order, speaker, *, manu
             continue
         if proof:=_uninterrupted_proof(blocks[start:order[closing.block.id]+1],manual):
             yield [(answer[0],owner)],proof
+
+
+def _realization_exchange(reproach, inference, answer, actor, partner):
+    emotion = EMBARRASSED_GESTURE.fullmatch(reproach.before)
+    recognition = RECOGNIZES_INFERENCE.fullmatch(inference.before)
+    return (emotion and emotion['actor'].casefold()==actor and emotion['possessive']==POSSESSIVE[actor]
+            and not reproach.after.strip() and SELF_REPROACH.search(reproach.words())
+            and recognition and recognition['actor'].casefold()==partner and recognition['possessive']==POSSESSIVE[actor]
+            and not inference.after.strip() and INTERRUPTED_INFERENCE.fullmatch(inference.words())
+            and not answer.before.strip() and REVEALS_LOCATION.fullmatch(answer.words())
+            and EXCHANGES_A_LOOK.match(answer.after))
+
+
+def witnessed_search_realization(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Follow a searcher’s self-correction and the partner’s interrupted inference."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(len(groups)-4):
+        other,opening,search,correction,realization = groups[i:i+5]
+        if tuple(map(len,(other,opening,search,correction,realization)))!=(1,1,1,1,2):
+            continue
+        listener,searcher = speaker(other[0]),speaker(opening[0])
+        if not listener or not searcher or listener==searcher:
+            continue
+        scene = opening[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in groups[i:i+5]]
+        if any(row is None for row in rows):
+            continue
+        echo,lead,continued,corrected,discovery = rows
+        a,b,c,d,e = [order[row.block.id] for row in rows]
+        if (b,c,d)!=(a+1,a+2,a+3) or not 2<=e-d<=5:
+            continue
+        initial = MISSING_PERCEPTION.search(lead.words())
+        expected = EXPECTED_PERCEPTION.search(continued.words())
+        shake = HEAD_SHAKE.fullmatch(continued.before)
+        bite = THOUGHTFUL_BITE.fullmatch(corrected.before)
+        tag = discovery.tag()
+        body = _body_source(blocks[e-1],manual)
+        gaze = FOLLOWS_GAZE.fullmatch(body) if body else None
+        if (not initial or not expected or initial['sense'].casefold()!=expected['sense'].casefold()
+                or not shake or not bite or not tag or not gaze or not SELF_CORRECTION.fullmatch(corrected.words())
+                or not echo.words().endswith('?') or any(row.after.strip() for row in rows)):
+            continue
+        actor,partner = tag['actor'].casefold(),SUBJECT[gaze['possessive']]
+        names = named_roles(roles,scene)
+        if (actor==partner or not (compatible(roles[searcher],actor) and compatible(roles[listener],partner))
+                or addressed_owners(gaze['actor'],names)!={searcher}
+                or any(beat['actor'].casefold()!=actor or beat['possessive']!=POSSESSIVE[actor] for beat in (shake,bite))
+                or any(speaker(q) not in (None,searcher) or searcher in q.get('excluded_speakers',())
+                       for q in (*search,*correction,*realization))):
+            continue
+        if not (proof:=_uninterrupted_proof(blocks[a:e+1],manual)):
+            continue
+        yield [(q,searcher) for q in (*search,*correction) if speaker(q) is None],proof
+
+        words = discovery.words()
+        if (i+7>=len(groups) or not NOTICES_CLUE.fullmatch(discovery.words(0).lstrip(' .…'))
+                or discovery.before.strip() or not FIRST_PERSON.search(words) or not PREDICTS_PERCEPTION.search(words)
+                or not FAILED_PERCEPTION.search(words) or not words.endswith(('…','...','—','–'))):
+            continue
+        reaction,inference,answer = groups[i+5:i+8]
+        if tuple(map(len,(reaction,inference,answer)))!=(1,1,1):
+            continue
+        ending = [_source_paragraph(group,scene,blocks,order,manual) for group in (reaction,inference,answer)]
+        if any(row is None for row in ending) or [order[row.block.id] for row in ending]!=[e+1,e+2,e+3]:
+            continue
+        if not _realization_exchange(*ending,actor,partner):
+            continue
+        assignments = [(q,searcher) for q in (*realization,*reaction,*answer)]+[(inference[0],listener)]
+        if any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',()) for q,owner in assignments):
+            continue
+        if proof:=_uninterrupted_proof(blocks[a:e+4],manual):
+            yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):
