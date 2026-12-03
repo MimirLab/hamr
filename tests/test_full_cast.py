@@ -15,6 +15,37 @@ from audiobook.planner import plan
 from audiobook.source_projection import SpanProjection
 
 
+@pytest.mark.parametrize(('caption','ambiguous','matches'),[
+    ('She spoke with a slight Portuguese accent. The name ‘Ines Duarte’ appeared on screen.',False,True),
+    ('Her name ‘Ines Duarte’ flashed on the screen.',False,True),
+    ('The name ‘Ines Duarte’ appeared on screen.',False,False),
+    ('She spoke with a slight Portuguese accent. The name ‘Ines Duarte’ appeared on screen.',True,False),
+    ('She introduced the guest. The name ‘Ines Duarte’ appeared on screen.',False,False),
+    ('She addressed the crowd. “The name ‘Ines Duarte’ appeared on screen.”',False,False),
+])
+def test_screen_caption_identifies_the_described_speaker(caption,ambiguous,matches):
+    doc = Document('The broadcast','text','screen-caption-identity',[
+        Block('0',f'The feed switched—“Here is our update!” said a silver-haired reporter. {caption}',{}),
+        Block('1','“Back to the studio,” said Reporter Ines Duarte.',{}),
+    ])
+    roles = {'other':{'label':'Ines Duarte'}} if ambiguous else {}
+    policy = {'full_cast':{'roles':roles}}
+    old = plan(doc,policy,rule_revision='faithful-329')
+    result = plan(doc,policy)
+    quote, *remaining = result['full_cast']['quotation_fragments']
+    old_quote = old['full_cast']['quotation_fragments'][0]
+    assert quote['parts']==old_quote['parts']
+    assert [unit['text'] for unit in result['utterances']]==[unit['text'] for unit in old['utterances']]
+    if matches:
+        assert quote['speaker']==remaining[-1]['speaker']
+        assert quote['speaker']!=old_quote['speaker']
+        assert quote['basis']=='verified_cast_report'
+        assert quote['attribution_witness']['parts'][0]['block']=='0'
+        assert all(fragment['speaker'] is None for fragment in remaining[:-1])
+    else:
+        assert quote==old_quote
+
+
 @pytest.mark.parametrize('same_traveler',[True,False])
 def test_printed_identification_still_applies_after_the_escort_changes_chapter(same_traveler):
     description = 'stranger' if same_traveler else 'porter'

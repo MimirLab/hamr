@@ -3,7 +3,7 @@ import re
 
 from .cast_sequence import REPORT, assignments, bare
 from .dialogue_continuity import NUMBERED_SECTION, verified_parts
-from .dialogue_identity import PERSON_TOKEN, heading, person_name, scene_scope
+from .dialogue_identity import PERSON_TOKEN, heading, normalize_name, person_name, scene_scope
 from .dialogue_reactions import INTERJECTION, gap
 from .dialogue_witnessed_turns import AFFIRMS, reported_name
 
@@ -12,6 +12,12 @@ NAME = rf'{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}'
 LEVEL = re.compile(r'(?:(?:Essence|Power|Character) )?Level:?[ \t]+\d+[ \t]*',re.I)
 DESCRIPTION = r'the [a-z-]+(?: [a-z-]+){0,2}'
 DESCRIPTOR_REPORT = re.compile(rf'[ \t]+(?:said|asked|replied) (?P<label>{DESCRIPTION})(?: [a-z]+ly)?\.[ \t]*',re.I)
+SCREEN_NAME = re.compile(
+    r'\.[ \t]+(?:His name|Her name|(?:He|She) (?:had|spoke with) an? '
+    r'(?:[\w-]+[ \t]+){0,5}accent\.[ \t]+The name)[ \t]+'
+    r'''(?P<opening>["'“‘])(?P<name>[^"“”\n]{3,70}?)(?P<closing>["'”’])[ \t]+'''
+    r'(?:popped up|appeared|flashed|was shown) on(?: the)? screen\.',re.I)
+SCREEN_NAME_CLOSERS = {'"':'"',"'":"'",'“':'”','‘':'’'}
 DESCRIPTOR_LOOKED = re.compile(
     rf'(?:Then )?(?P<label>{DESCRIPTION}) (?:looked|stared|glared|gazed) at (?P<observer>{NAME})\b',re.I)
 AFTER_INTERJECTION = re.compile(
@@ -73,6 +79,39 @@ def safe_names(sequence,scene):
 
 def checked_blocks(sequence, indices):
     return verified_parts([sequence.blocks[index] for index in sorted(set(indices))])
+
+
+def screen_caption_handoffs(sequence):
+    """Resolve a described speaker through their immediately attached screen caption."""
+    for index,group in sequence.turns.items():
+        text = sequence.text(index)
+        if not text or 'screen.' not in text.casefold():
+            continue
+        block = sequence.blocks[index]
+        for fragment in group:
+            mention = fragment.get('mention')
+            if (fragment.get('basis')!='explicit_reporting_clause' or not mention
+                    or mention['block']!=block.id or len(fragment['parts'])!=1 or fragment['continued']
+                    or mention['start']<fragment['parts'][0]['end']):
+                continue
+            speaker = sequence.roles[fragment['speaker']]
+            if scene_scope(speaker)!=fragment['scene']:
+                continue
+            description = text[mention['start']:mention['end']].casefold().split()
+            if len(description)<2 or description[0] not in ('the','a','an'):
+                continue
+            caption = SCREEN_NAME.match(text,mention['end'])
+            if (not caption or SCREEN_NAME_CLOSERS[caption['opening']]!=caption['closing']
+                    or not (name:=person_name(caption['name'])) or ' ' not in name):
+                continue
+            # A title on a reporting name may be absent from the caption.
+            forms = {normalize_name(name),normalize_name(f'{description[-1]} {name}')}
+            owners = {owner for owner,role in sequence.roles.items() if owner!='narrator'
+                      and scene_scope(role) is None and any(normalize_name(label) in forms
+                          for label in (role['label'],*role.get('aliases',())))}
+            if len(owners)==1:
+                owner, = owners
+                yield [(fragment,owner)],verified_parts([block]),{fragment['id']}
 
 
 def reported_descriptor(sequence,pos,scene):

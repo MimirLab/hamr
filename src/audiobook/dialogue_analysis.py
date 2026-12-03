@@ -3526,7 +3526,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity_revision>=223:
         from .dialogue_handoffs import named_source_handoffs
 
-        outcry_ids = {identifier for _,_,ids in companion_outcries for identifier in ids}
+        indefinite_descriptions = {identifier for _,_,ids in companion_outcries for identifier in ids}
         parent_fragments = set()
 
         def supports_handoff(fragment, speaker, replaceable):
@@ -3539,7 +3539,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if fragment.get('basis')=='contextual_speaker' and not fragment.get('attribution_witness'):
                 return True
             role = roles[current]
-            prefixes = ('the ','a ','an ') if fragment['id'] in outcry_ids else ('the ',)
+            prefixes = ('the ','a ','an ') if fragment['id'] in indefinite_descriptions else ('the ',)
             return (fragment['id'] in replaceable and current not in initial_roles
                     and (fragment['id'] in parent_fragments or (
                         role.get('scope_scene')==fragment['scene'] and role['label'].casefold().startswith(prefixes))))
@@ -3581,6 +3581,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_identified_exchanges import identified_exchanges
 
             handoffs = chain(handoffs,identified_exchanges(sequence))
+        if identity_revision>=236:
+            from .dialogue_identified_exchanges import screen_caption_handoffs
+
+            captions = list(screen_caption_handoffs(sequence))
+            indefinite_descriptions.update(identifier for _,_,identifiers in captions for identifier in identifiers)
+            handoffs = chain(captions,handoffs)
         for assignments,proof,replaceable in handoffs:
             if not all(supports_handoff(fragment,speaker,replaceable) for fragment,speaker in assignments):
                 continue
