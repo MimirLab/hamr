@@ -125,6 +125,8 @@ With local analysis configured, Hamr builds a cited biography to guide casting. 
 
 A printed warning or reassurance can direct one turn of the same actor's speech. Hamr gives Breeze a concrete cue for emphasis or phrasing. A proposed change in pace or projection needs its own wording in the source, such as “warned him loudly.” See the passage's `cast.scene_score` for the interpreted action and `performance` for the effective instruction.
 
+A printed act of confiding can give a turn a direct address and a small emphasis. Hamr looks for wording that describes how the character actually confided before applying changes in volume, breath, tempo, or texture. For example, “she confided quietly” adds a projection instruction for that turn.
+
 Semantic retrieval gives more room to characters with owned dialogue or narrated mentions in more distinct scenes. Repeated lines in one scene count once. The analysis model’s context still limits how many additional passages enter each request. For characters established across multiple scenes, focused searches for choices and relationships can add passages already linked to the character when those passages fell outside the starting sample. A narrated quality can stay part of the portrayal when the same sentence shows that something else has changed.
 
 A verified quotation establishes who spoke. When a dossier observation uses the speaker’s own words to name their listener, it also needs a source cue connecting the listener to the quotation. A direct address or attached reporting clause can establish the link. Hamr keeps uncertain observations out of biographies and casting directions while retaining supported observations about the speech itself.

@@ -31,6 +31,8 @@ ACTION_DELIVERY = {
         ('cadence','Let the last words of the reassurance land gently.'),
     ),
 }
+CONFIDING_DIRECTION = 'Address the listener directly. Give one important word a small, clear emphasis.'
+CONFIDING_SOURCE_FIT = 23
 CHANGES = {
     'hesitant_start':('initiation','Begin with a slight hesitation, then speak the complete line in order.'),
     'blocked_start':('initiation','Let the first sound catch briefly, then speak every word clearly in order.'),
@@ -63,6 +65,7 @@ ACTION_WITNESS = {
 ACTION_REPORT = {
     'warn':r'\b(?:warn(?:s|ed)|caution(?:s|ed))\b',
     'reassure':r'\b(?:reassures?|reassured|comfort(?:s|ed))\b',
+    'confide':r'\bconfid(?:e|es|ed)\b',
 }
 REPORTED_DELIVERY = {
     'deliberate_pace':r'slowly|deliberately|at a (?:slow|deliberate) pace',
@@ -71,7 +74,22 @@ REPORTED_DELIVERY = {
     'quiet_projection':r'quietly|softly|faintly|in a (?:quiet|soft|faint) voice',
     'forceful_projection':r'loudly|forcefully|in a (?:loud|forceful) voice',
 }
+CONFIDING_DELIVERY = {
+    **REPORTED_DELIVERY,
+    'short_breath':r'breathlessly|between short breaths',
+    'hesitant_start':r'after a brief hesitation',
+    'blocked_start':r'after a catch on the first word',
+    'hoarse_voice':r'hoarsely|in a hoarse voice',
+    'husky_voice':r'huskily|in a husky voice',
+    'trembling_voice':r'tremulously|in a trembling voice',
+    'strained_voice':r'in a strained voice',
+}
 REPORTED_LISTENER = r'(?:him|her|them|us|me|you|(?:the|a|an|his|her|their)\s+[\w’-]+)'
+REPORTED_NAME = r'(?-i:[A-Z][\w’\x27-]*(?:\s+[A-Z][\w’\x27-]*){0,3})'
+CONFIDING_LISTENER = (rf'(?:{REPORTED_LISTENER}|(?:in|to)\s+(?:{REPORTED_LISTENER}|'
+                     rf'{REPORTED_NAME}))')
+CONFIDING_SUBJECT = rf'(?:I|he|she|they|we|(?:the|a|an)\s+[\w’-]+|{REPORTED_NAME})'
+UNPERFORMED_CONFIDING = re.compile(r"\bto\s*$|\b(?:did|does|would|could|will|can)n['’]t\b",re.I)
 RETURN_OF_SPEECH = re.compile(
     r"\b(?:voice|speech|speaking|words)\b[^.!?;]{0,75}\b"
     r"(?:unbroken|uninterrupted|fluent|steady)(?:\s+again|\s+once more)\b",re.I)
@@ -268,23 +286,32 @@ def grounded_action(event,witness):
     """A reported action authorizes one turn. Check pace and projection separately."""
     action=event['action']
     verb=ACTION_REPORT[action]
+    confiding=action=='confide'
+    listener=CONFIDING_LISTENER if confiding else REPORTED_LISTENER
+    delivery=CONFIDING_DELIVERY if confiding else REPORTED_DELIVERY
     reports=[]
     for clause in re.split(r'[.!?;]',witness):
         if (report:=re.search(verb,clause,re.I)):
             before=clause[:report.start()]
+            if confiding and UNPERFORMED_CONFIDING.search(before):
+                continue
             if not (NONRETURN.search(before) or UNCERTAIN_RETURN.search(before)):
-                reports.append(clause[report.start():])
+                reports.append((before,clause[report.start():]))
     changes={}
     for axis,change in event['changes'].items():
-        if axis not in ('pace','projection'):
+        if not confiding and axis not in ('pace','projection'):
             changes[axis]=change
             continue
-        cues=REPORTED_DELIVERY[change]
+        cues=delivery[change]
         # Read the manner of the reporting verb. What was said, including
         # loud things and fast things mentioned to a listener, is separate.
-        pattern=(rf'{verb}(?:\s+{REPORTED_LISTENER})?'
+        pattern=(rf'{verb}(?:\s+{listener})?'
                  rf'(?:\s+\w+ly\s+and)?\s+(?:{cues})\b')
-        if any(re.match(pattern,report,re.I) for report in reports):
+        before_verb = (re.compile(
+            rf'(?:\b(?:{cues})(?:\s+and\s+\w+ly)?\s*$|^\s*(?:{cues})\s*,\s*{CONFIDING_SUBJECT}\s*$)',re.I)
+            if confiding else None)
+        if any(re.match(pattern,report,re.I) or before_verb and before_verb.search(before)
+               for before,report in reports):
             changes[axis]=change
     event={**event,'changes':changes}
     if not reports:
@@ -300,6 +327,7 @@ def scene_events(analysis, ledger, biographies, *, breeze_actions=False):
     if ledger.get('revision') not in READABLE_REVISIONS:
         return roles,0
     unresolved=0
+    exact_confiding = getattr(analysis,'source_voice_fit',0)>=CONFIDING_SOURCE_FIT
     for role,groups in ledger.get('roles',{}).items():
         accepted={row['id'] for row in biographies.get(role,{}).get('claims',())}
         events={}
@@ -311,7 +339,9 @@ def scene_events(analysis, ledger, biographies, *, breeze_actions=False):
                 if event['claim'] not in accepted or not anchor(analysis,part):
                     continue
                 witness=analysis.blocks[part['block']].source[part['start']:part['end']]
-                if breeze_actions and event['action'] in ACTION_REPORT and not event['clears']:
+                action = event['action']
+                if (breeze_actions and action in ACTION_REPORT and not event['clears']
+                        and (action!='confide' or exact_confiding)):
                     event=grounded_action(event,witness)
                 action=event['action']
                 if (event['extent']!='turn' or event['clears'] or action=='none'
@@ -520,8 +550,10 @@ FORM_AXES = {
 }
 
 
-def action_direction(action,changes,*,breeze):
+def action_direction(action,changes,*,breeze,source_voice_fit=0):
     if breeze:
+        if action=='confide' and source_voice_fit>=CONFIDING_SOURCE_FIT:
+            return CONFIDING_DIRECTION
         for axis,cue in ACTION_DELIVERY.get(action,()):
             if axis not in changes:
                 return cue
@@ -530,7 +562,7 @@ def action_direction(action,changes,*,breeze):
 
 def compose(plan,document,registry,disabled):
     from .performance import candidate_id
-    from .planner import BREEZE_ACTION_RULES
+    from .planner import BREEZE_ACTION_RULES, CAST_SOURCE_VOICE_FIT
 
     summary=plan['performance']
     redirects={}
@@ -549,7 +581,8 @@ def compose(plan,document,registry,disabled):
         added=[CHANGES[change][1] for axis,change in score['changes'].items() if axis not in restricted]
         if not prior and score['action']!='none':
             added.insert(0,action_direction(score['action'],score['changes'],
-                                            breeze=plan['rule_revision'] in BREEZE_ACTION_RULES))
+                                            breeze=plan['rule_revision'] in BREEZE_ACTION_RULES,
+                                            source_voice_fit=CAST_SOURCE_VOICE_FIT.get(plan['rule_revision'],0)))
         if not added:
             continue
         candidate=dict(prior) if existing else {

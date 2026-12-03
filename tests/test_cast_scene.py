@@ -80,6 +80,74 @@ def test_action_does_not_supply_its_own_acoustic_evidence(witness,action,asked,s
         assert grounded['extent']=='turn'
 
 
+@pytest.mark.parametrize(('witness','action','changes'),[
+    ('Mira confided in Jon about the key.', 'confide', {}),
+    ('Mira confided in Captain Eli Rowan in a quiet voice.', 'confide', {'projection':'quiet_projection'}),
+    ('In a quiet voice, Mira confided about the key.', 'confide', {'projection':'quiet_projection'}),
+    ('Mira quietly confided in him.', 'confide', {'projection':'quiet_projection'}),
+    ('Mira confided breathlessly about the key.', 'confide', {'breath':'short_breath'}),
+    ('Mira confided slowly and quietly about the key.', 'confide',
+     {'pace':'deliberate_pace','projection':'quiet_projection'}),
+    ('Mira confided in Jon that the lock snapped loudly.', 'confide', {}),
+    ('Mira wanted to confide in Jon about the key.', 'none', {}),
+    ('Mira didn’t confide in Jon about the key.', 'none', {}),
+])
+def test_confiding_requires_its_own_delivery_evidence(witness,action,changes):
+    event = {'action':'confide','extent':'scene',
+             'changes':{'pace':'deliberate_pace','projection':'quiet_projection','breath':'short_breath'}}
+    grounded = cast_scene.grounded_action(event,witness)
+    assert grounded['action']==action and grounded['changes']==changes
+    if action=='confide':
+        assert grounded['extent']=='turn'
+
+
+def test_confiding_directs_only_its_turn_and_keeps_authored_quiet(tmp_path,monkeypatch):
+    plain = 'Mira confided in Jon about one key.'
+    quiet = 'Mira confided in Jon in a quiet voice.'
+    words = 'I kept the last key.'
+    doc,analysis,_,mira = setup_scene(tmp_path,
+        f'{plain}\n\n“{words}” Mira said.\n\n“Maybe,” Jon said.\n\n'
+        f'“Are you ready?” Mira asked.\n\n{quiet}\n\n“{words}” Mira said.\n')
+    led,biographies = simulate(analysis,mira,[claim(analysis,plain,'plain'),claim(analysis,quiet,'quiet')],{
+        witness:change('scene',changes=['deliberate_pace','short_breath','quiet_projection'],action='confide')
+        for witness in (plain,quiet)
+    })
+    monkeypatch.setattr(cast_analysis,'dossier_packets',lambda *args:None)
+    monkeypatch.setattr(cast_claims,'accepted',lambda *args:None)
+    monkeypatch.setattr(cast_persona,'biographies',lambda *args:biographies.items())
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'profile':None,
+               'identity':{},'decisions':{},'runs':[],'oversized':[],
+               'dossier':{'revision':cast_claims.REVISION},'scenes':led}
+    policy = {'full_cast':{'analysis':{**receipt,'sha256':key(receipt)}}}
+    modern = plan(doc,policy,rule_revision='faithful-310')
+    prior = plan(doc,policy,rule_revision='faithful-309')
+    assert [(u['text'],u['cast']['speaker']) for u in modern['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in prior['utterances']]
+    assert any(changes.get('breath')=='short_breath' for changes in heard_changes(prior['utterances'],mira))
+    directed = [u for u in modern['utterances'] if u['cast'].get('scene_score')]
+    first,last = directed
+    assert [unit['cast']['speaker'] for unit in directed]==[mira,mira]
+    assert [unit['cast']['scene_score']['action'] for unit in directed]==['confide','confide']
+    assert [unit['cast']['scene_score']['changes'] for unit in directed]==[{}, {'projection':'quiet_projection'}]
+    monkeypatch.setattr(performance,'supports_prose_direction',lambda backend:True)
+    performance.bind(modern,{'profile':'x','runtime_revision':'pinned'},
+                     {'reference_sha256':'voice','transcript':'The fixed voice.'})
+    assert performance.request(first)[0]==first['text'] and words in first['text']
+    assert performance.request(last)[0]==last['text'] and words in last['text']
+    assert performance.request(first)[1]['instruction']==cast_scene.CONFIDING_DIRECTION
+    assert performance.request(last)[1]['instruction']==' '.join((
+        cast_scene.CONFIDING_DIRECTION,cast_scene.CHANGES['quiet_projection'][1]))
+
+
+def test_confiding_filters_loudness_inside_what_the_character_shares():
+    event = {'action':'confide','extent':'scene',
+             'changes':{'projection':'forceful_projection','texture':'hoarse_voice'}}
+    report = 'Mira confided hoarsely in Eli that the bells rang loudly.'
+    grounded = cast_scene.grounded_action(event,report)
+    assert grounded['changes']=={'texture':'hoarse_voice'}
+    assert grounded['extent']=='turn' and grounded['action']=='confide'
+
+
 def test_authored_warning_reaches_breeze_with_same_voice_and_words(tmp_path,monkeypatch):
     warning='Mira warned the visitor that the loose step could shift.'
     words='Keep your hand on the rail.'
