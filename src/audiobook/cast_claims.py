@@ -77,6 +77,9 @@ COPULA = re.compile(r'\s+(?:had been|was|were|is|are)\s+',re.I)
 TRAIT_CONTINUATION = re.compile(
     r'(?:^\W*|\b(?:before|when|while)\s+)(?P<pronoun>he|she)'+COPULA.pattern,re.I)
 NAME_LEAD = re.compile(r'^\W*(?:(?:and|but|then)\s+)?',re.I)
+EPISODE_TIME_LEAD = re.compile(
+    r'^\W*(?:from (?:now|then|that (?:day|night|point)) on|at (?:first|last)|'
+    r'by then|in the end|before long|once again)\s*,?\s+', re.I)
 PREDICATE_FUNCTION_WORDS = frozenset((
     'and','are','been','before','from','had','has','her','him','his','into','just','only',
     'than','that','the','their','them','then','they','this','was','were','what','when','who','with'))
@@ -807,6 +810,31 @@ def explicit_subject_participation(row, start, end, role):
         witness_narration(row,start,end,[*row['speech'],*row.get('reporting',())]))))
 
 
+def episode_actor_witnessed(claim, proof, evidence):
+    """An episode needs a source witness for the actor, beyond nearby narration."""
+    role = claim['role']
+    for part in proof:
+        row = evidence[part['evidence']]
+        source = row['source']['text']
+        start,end = part['start'],part['end']
+        if claim['basis']=='self_report':
+            if any(mark['speaker']==role and mark['basis'] in DIRECT
+                   and mark['start']<end and start<mark['end'] for mark in row['speech']):
+                return True
+            continue
+        if row.get('viewpoint',{}).get('speaker')==role and FIRST_PERSON.search(witness_narration(
+                row,start,end,[*row['speech'],*row.get('reporting',())])):
+            return True
+        names = {source[mark['start']:mark['end']].casefold():mark['role'] for mark in row['mentions']
+                 if start<=mark['start']<mark['end']<=end
+                 and not any(span['start']<mark['end'] and mark['start']<span['end']
+                             for span in (*row['speech'],*row.get('reporting',())))}
+        if any(printed_subject(EPISODE_TIME_LEAD.sub('',sentence['text']),names)[0]==role
+               for sentence in sentence_spans(source[start:end])):
+            return True
+    return False
+
+
 def predicate_triples(text):
     words = [word for word in re.findall(r'[^\W\d_]{3,}',text.casefold())
              if word not in PREDICATE_FUNCTION_WORDS]
@@ -1330,6 +1358,9 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             if (verdict=='supported' and packet.get('check_narrated_subject')
                     and not narrated_subject_supported({**row,'scope':scope},witnesses[row['id']],by_id,labels)):
                 verdict = 'ambiguous'
+            if (verdict=='supported' and packet.get('check_episode_actor')
+                    and not episode_actor_witnessed(row,witnesses[row['id']],by_id)):
+                verdict = 'ambiguous'
             if verdict=='supported' and missing_intention_witness(row,witnesses[row['id']],by_id,packet):
                 verdict = 'ambiguous'
             if verdict=='supported' and missing_addressee_witness(row,witnesses[row['id']],by_id,packet):
@@ -1683,6 +1714,9 @@ def accepted(packets, ledger):
                         verdict = 'ambiguous'
                 if (verdict=='supported' and packet.get('check_narrated_subject')
                         and not narrated_subject_supported({**claim,'scope':scope},proof,evidence,packet['labels'])):
+                    verdict = 'ambiguous'
+                if (verdict=='supported' and packet.get('check_episode_actor')
+                        and not episode_actor_witnessed(claim,proof,evidence)):
                     verdict = 'ambiguous'
                 if verdict=='supported' and missing_intention_witness(claim,proof,evidence,packet):
                     verdict = 'ambiguous'

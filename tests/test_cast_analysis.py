@@ -4600,3 +4600,51 @@ def test_portrayal_choices_keep_independent_context_without_assigning_its_speake
         part = row['source']
         assert graph.blocks[part['block']].source[part['start']:part['end']]==passage
     assert all(row['source']['text']!=unrelated for packet in episodes for row in packet['evidence'])
+    refined = list(packets(graph,4096,role_evidence_revision=29))
+    assert previous == [packet for packet in refined if packet['group']!='choices_and_responses']
+    for packet in refined:
+        if packet['group']=='choices_and_responses':
+            prior, = [item for item in candidate if item['id']==packet['extraction_packet']]
+            assert packet['evidence']==prior['evidence']
+            assert packet['check_episode_actor']
+
+
+def test_choice_review_rejects_a_bystander_and_an_unrelated_owned_line():
+    from audiobook import cast_claims
+
+    def card(identifier, text, label, *, spoken=False):
+        start = text.index(label)
+        speech = [{'speaker':label.lower(),'basis':'explicit_reporting_clause','start':0,'end':8}] if spoken else []
+        return {'id':identifier,'chapter':'A ferry','scene':1,'source':{'text':text},'speech':speech,
+                'mentions':[{'role':label.lower(),'start':start,'end':start+len(label)}]}
+
+    sight = card('sight','There they reached what might be the largest ferry Dev had ever seen.','Dev')
+    line = card('line','“Look!” said Inez.','Inez',spoken=True)
+    action = card('act','From that day on, Inez took the late ferry.','Inez')
+    cards = [sight,line,action]
+    packet = {'id':'ferry','role':'inez','check_episode_actor':True,'evidence':cards,
+              'labels':{'inez':'Inez','dev':'Dev'}}
+    invented = {'role':'inez','statement':'Inez identified the ferry as belonging to Dev.',
+                'scope':'event','facet':'relationships','basis':'narrator_assertion','stance':'asserted',
+                'support':['sight','line'],'related_role':'dev'}
+    accurate = {**invented,'statement':'Inez took the late ferry from that day on.',
+                'support':['act'],'related_role':None}
+    claims = [{**claim,'id':key(claim)[:24]} for claim in (invented,accurate)]
+
+    class Reviewer:
+        def decide(self,messages,schema,budget):
+            properties = schema['properties']
+            answers = {slot:{'verdict':'supported','scope':'event',
+                             'witnesses':fields['properties']['witnesses']['items']['enum']}
+                       for slot,fields in properties.items()}
+            return answers,{}
+
+    verdicts,validity,proof,_ = cast_claims.review(Reviewer,packet,cards,claims)
+    wrong,right = [claim['id'] for claim in claims]
+    assert verdicts=={wrong:'ambiguous',right:'supported'}
+    # A stored permissive model verdict still passes through the source gate on replay.
+    window = {'evidence':[row['id'] for row in cards],'claims':claims,'validity':validity,
+              'witnesses':proof,'verdicts':dict.fromkeys(verdicts,'supported')}
+    ledger = {'revision':cast_claims.REVISION,'packets':{'ferry':{'windows':{'all':window}}}}
+    result = cast_claims.accepted([packet],ledger)['inez']
+    assert set(result['claims'])=={right}
