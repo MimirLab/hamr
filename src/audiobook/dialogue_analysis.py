@@ -3412,6 +3412,38 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 attribute(fragment,speaker,'verified_cast_report')
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=223:
+        from .dialogue_handoffs import named_source_handoffs
+
+        def supports_handoff(fragment, speaker, replaceable):
+            current = fragment['speaker']
+            if (speaker in fragment.get('excluded_speakers',()) or fragment.get('narrative_use')
+                    or fragment.get('spoken_form') or fragment.get('shared_dialogue')):
+                return False
+            if current in (None,speaker):
+                return True
+            if fragment.get('basis')=='contextual_speaker' and not fragment.get('attribution_witness'):
+                return True
+            role = roles[current]
+            return (fragment['id'] in replaceable and current not in initial_roles
+                    and role.get('scope_scene')==fragment['scene'] and role['label'].casefold().startswith('the '))
+
+        for assignments,proof,replaceable in named_source_handoffs(
+                list(turns.values()),roles,document.blocks,block_order,block_scenes):
+            if not all(supports_handoff(fragment,speaker,replaceable) for fragment,speaker in assignments):
+                continue
+            for fragment,speaker in assignments:
+                current = fragment['speaker']
+                if current==speaker and fragment.get('basis')!='contextual_speaker':
+                    continue
+                report = reports.get(fragment['id'])
+                if current is not None:
+                    remove_owned_span(fragment,report)
+                    if current!=speaker and fragment['id'] in replaceable:
+                        replaced_roles.add(current)
+                attribute(fragment,speaker,'verified_cast_report',report)
+                fragment.pop('candidates',None)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

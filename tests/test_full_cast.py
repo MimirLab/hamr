@@ -3024,6 +3024,98 @@ def test_named_reaction_grounds_a_self_interrupted_question(case):
             assert second['speaker']=='kai'
 
 
+@pytest.mark.parametrize('case',['addressed_reply','indirect_then_direct','recalled_question','named_continuation',
+                                  'deliberation','demonstration','changed_demonstrator'])
+def test_named_handoffs_protect_the_narrated_actions(case):
+    passages = {
+        'addressed_reply': ({
+            'target':'“I disagree,” said Vera. “No offense.” She said that to Kai. Kai shrugged. “None taken.”',
+        }, 'kai', -1),
+        'indirect_then_direct': ({
+            'target':'First, Vera gave the bag Dana had sold her to him. She said she could get another. '
+                     '“Besides—you need it more.” She winked.',
+        }, 'vera', 0),
+        'recalled_question': ({
+            'target':'After sunset, Kai, captain of the crew, had asked him if he was tired. '
+                     '“You don’t look tired,” the man had said, chuckling.',
+        }, 'kai', 0),
+        'named_continuation': ({
+            'target':'“You can take your gifts,” said Vera, quietly. “We decline your offer.”',
+        }, 'vera', -1),
+        'deliberation': ({
+            'question':'Kai frowned at him. “You want me to sign this?”',
+            'target':'“Just a simple agreement. A formality.”',
+            'glance':'Kai and Vera exchanged a look.',
+            'reply':'“Let us talk about it,” he said.',
+            'departure':'“Sure. I’ll wait by the door.” Dana walked away, humming.',
+        }, 'dana', 0),
+        'demonstration': ({
+            'setup':'Vera pressed the button. A blue light flashed.',
+            'opening':'“It projects a picture,” said Vera. “You can adjust it too.”',
+            'question':'“What’s different?” said Kai.',
+            'target':'“I can make it sharper,” she said. She pressed the button. '
+                     'The picture resolved into a familiar shape. “See?”',
+        }, 'vera', 0),
+    }
+    paragraphs,owner,index = passages['demonstration' if case=='changed_demonstrator' else case]
+    if case=='changed_demonstrator':
+        paragraphs['setup'] = 'Dana pressed the button. A blue light flashed.'
+    document = Document('The meeting','text','named-handoff',
+                        [Block(block,text,{}) for block,text in paragraphs.items()])
+    roles = {name.casefold():{'label':name} for name in ('Kai','Vera','Dana')}
+    result = plan(document,{'full_cast':{'roles':roles}})
+    quotes = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='target']
+    found = quotes[index]
+    if case=='changed_demonstrator':
+        assert not found.get('attribution_witness')
+        return
+    assert found['speaker']==owner
+    assert found.get('attribution_witness')
+    assert any(part['block']=='target' for part in found['attribution_witness']['parts'])
+    if case=='deliberation':
+        reply, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='reply']
+        assert reply['speaker']=='kai'
+    assert all(line['cast']['speaker']=='narrator' for line in result['utterances']
+               if any(phrase in line['text'] for phrase in ('Kai shrugged','She winked','had said','Dana walked away')))
+
+
+@pytest.mark.parametrize('case',['matched','changed_container','named_interruption'])
+def test_two_physical_gifts_bind_the_giver_and_the_second_recipient(case):
+    paragraphs = {
+        'request':'“I have been learning too,” said Vera.',
+        'acknowledgment':'“Do you, now?” Dana blinked. “Well then! Perhaps I can make you an offer too.”',
+        'aside':'“What offer?”',
+        'intro':'“I was at the demonstration,” said the man. “I figure this might be of use to you.”',
+        'produces':'He tapped his pouch, and out came a small gauge.',
+        'handoff':'“Here.” He tossed it, and Kai caught it.',
+        'inspection':'It was finer than anything in the workshop.',
+        'gift':'“It’s a gift!” said Dana. “Go on, take it.” He slapped his pouch. “Speaking of…”',
+        'other_gift':'Out came a brass key. “For you, Vera. It’s yours now.” '
+                     'He tossed it to her too, and she caught it.',
+        'recipient':'“Huh,” she said. “Looks new.” She seemed surprised. “What’s the catch?”',
+        'closing':'“Must there be a catch?” said Dana. “It is yours.”',
+    }
+    if case=='changed_container':
+        paragraphs['produces'] = 'He opened his satchel, and out came a small gauge.'
+    elif case=='named_interruption':
+        paragraphs['inspection'] = 'Jon arrived at the door and asked what they had found.'
+    document = Document('The workshop','text','two-gifts',
+                        [Block(block,text,{}) for block,text in paragraphs.items()])
+    settings = {'full_cast':{'roles':{label.casefold():{'label':label} for label in ('Kai','Vera','Dana','Jon')}}}
+    result = plan(document,settings)
+    fragments = result['full_cast']['quotation_fragments']
+    if case=='matched':
+        expected = {'intro':'dana','handoff':'dana','other_gift':'dana','recipient':'vera'}
+        for block,owner in expected.items():
+            quotations = [q for q in fragments if q['parts'][0]['block']==block]
+            assert quotations and all(q['speaker']==owner and q.get('attribution_witness') for q in quotations)
+        assert all(row['cast']['speaker']=='narrator' for row in result['utterances']
+                   if 'he tossed' in row['text'].casefold() or 'she said' in row['text'].casefold())
+    else:
+        intro = [q for q in fragments if q['parts'][0]['block']=='intro']
+        assert intro and all(q['speaker']!='dana' for q in intro)
+
+
 @pytest.mark.parametrize('case',['supported','another_result','different_closer','explicit_voice'])
 def test_outcome_exchange_reconciles_the_same_actor_on_both_sides(case):
     result = 'request' if case=='another_result' else 'wish'

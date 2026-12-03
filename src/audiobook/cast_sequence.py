@@ -68,28 +68,31 @@ CONSIDERS = re.compile(r'[ \t]+(?:thought about it|considered it|weighed (?:that
 class SourceSequence:
     """Keep the exact paragraphs, scene boundaries, and source protections for an exchange."""
 
-    def __init__(self, analysis, fragments, speaker, contenders, grounded):
-        self.analysis = analysis
-        self.blocks = analysis.document.blocks
-        self.scenes = analysis.discovery['block_scenes']
+    def __init__(self, blocks, order, scenes, roles, fragments, *, manual=None,
+                 speaker=None, contenders=None, grounded=None):
+        self.blocks = blocks
+        self.order = order
+        self.scenes = scenes
+        self.roles = roles
+        self.manual = manual
         self.turns = defaultdict(list)
         self.positions = defaultdict(list)
-        self.speaker = speaker
+        self.speaker = speaker or (lambda fragment: fragment['speaker'])
         self.contenders = contenders
         self.grounded = grounded
         for fragment in fragments:
-            self.turns[analysis.block_order[fragment['parts'][0]['block']]].append(fragment)
+            self.turns[order[fragment['parts'][0]['block']]].append(fragment)
             for part in fragment['parts']:
                 self.positions[part['block']].append(part)
 
     def text(self, index):
         if 0<=index<len(self.blocks):
-            return _body_source(self.blocks[index],self.analysis.manual)
+            return _body_source(self.blocks[index],self.manual)
 
     def row(self, index, scene, count):
         group = self.turns.get(index,())
         if len(group)==count:
-            return _source_paragraph(tuple(group),scene,self.blocks,self.analysis.block_order,self.analysis.manual)
+            return _source_paragraph(tuple(group),scene,self.blocks,self.order,self.manual)
 
     def owner(self, row):
         if row:
@@ -106,12 +109,12 @@ class SourceSequence:
                     return next(iter(alternative))
 
     def names(self, scene):
-        return named_roles(self.analysis.roles,scene)
+        return named_roles(self.roles,scene)
 
     def subjects(self, index, scene):
         text = self.text(index)
-        if text:
-            return list(narration_index(text,self.positions[self.blocks[index].id],self.names(scene)))
+        if text and (names:=self.names(scene)):
+            return list(narration_index(text,self.positions[self.blocks[index].id],names))
         return []
 
     def proof(self, first, last, scene, actors):
@@ -120,14 +123,14 @@ class SourceSequence:
         blocks = self.blocks[first:last+1]
         if any(self.scenes.get(block.id)!=scene for block in blocks):
             return None
-        proof = _uninterrupted_proof(blocks,self.analysis.manual)
+        proof = _uninterrupted_proof(blocks,self.manual)
         if not proof:
             return None
         names = self.names(scene)
         for block in blocks:
-            source = _body_source(block,self.analysis.manual)
+            source = _body_source(block,self.manual)
             quotes = self.positions[block.id]
-            if any(owner not in actors for _,_,owner in narration_index(source,quotes,names)):
+            if names and any(owner not in actors for _,_,owner in narration_index(source,quotes,names)):
                 return None
             prose = narrative(source,quotes,0,len(source))
             if NEW_PARTICIPANT.search(prose) or EXIT.search(prose):
@@ -251,7 +254,7 @@ def waking_speech(sequence,pos,scene):
             and later and sequence.speaker(later.quotes[0])==subject
             and later.quotes[0].get('basis')=='explicit_reporting_clause'
             and (proof:=sequence.proof(pos-2,pos+1,scene,{subject,other}))
-            and (named:=_uninterrupted_proof((later.block,),sequence.analysis.manual))):
+            and (named:=_uninterrupted_proof((later.block,),sequence.manual))):
         yield assignments(subject,stated),[*proof,*named],set()
 
 
@@ -385,7 +388,9 @@ def negotiation(sequence,pos,scene):
 
 
 def source_sequences(analysis,fragments,speaker,contenders,grounded):
-    sequence = SourceSequence(analysis,fragments,speaker,contenders,grounded)
+    sequence = SourceSequence(analysis.document.blocks,analysis.block_order,analysis.discovery['block_scenes'],
+                              analysis.roles,fragments,manual=analysis.manual,speaker=speaker,
+                              contenders=contenders,grounded=grounded)
     for pos,turns in sequence.turns.items():
         scene = turns[0]['scene']
         yield from short_exchange(sequence,pos,scene)
