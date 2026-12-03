@@ -2484,7 +2484,9 @@ def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None
 
     ledger,actors,scenes = (receipt[name] for name in ('dossier','actors','scenes'))
     if ledger.get('persona_revision')!=cast_persona.REVISION:
-        ledger.update(personas={},persona_revision=cast_persona.REVISION,complete=False)
+        if ledger.get('persona_revision') not in range(cast_persona.WRITING_REVISION,cast_persona.REVISION):
+            ledger['personas'] = {}
+        ledger.update(persona_revision=cast_persona.REVISION,complete=False)
         actors['complete'] = scenes['complete'] = False
     if progress:
         progress('dossiers',len(packets))

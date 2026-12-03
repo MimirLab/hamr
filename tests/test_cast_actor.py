@@ -1220,6 +1220,69 @@ def test_saved_biographies_apply_current_topic_evidence_scope(scope):
         assert not current['unresolved']
 
 
+@pytest.mark.parametrize('linked_volume', [False,True])
+def test_actor_keeps_its_reference_recipe_when_only_persona_replay_changes(linked_volume):
+    from audiobook.cast_reference import reference_recipes
+
+    role,biography = character()
+    trait = {'id':'trait','statement':'Bea habitually reassures people before a difficult task.',
+             'scope':'recurring_habit','basis':'narrator_assertion','stance':'asserted','facet':'relationships'}
+    biography['claims'].append(trait)
+    biography['sections'] = [{'topic':'archetype','text':trait['statement'],'claims':['trait']}]
+    biography['persona_revision'] = 23
+    cards = []
+    if linked_volume:
+        cards.append({'link':'a'*64,'observation':'b'*64,'facet':'relationships',
+                      'scope':'recurring_habit','statement':trait['statement']})
+        biography['sections'][0]['series_observations'] = [cards[0]['observation']]
+    projection,_ = cast_actor.project(role,biography)
+    design = {**acoustic_reply(),**cast_actor.editorial_pronunciation(),'habits':[]}
+    entry = {'input_sha256':key(projection),'design':design}
+    if linked_volume:
+        entry['series_gesture'] = {'input_sha256':key([entry['input_sha256'],cards,design['gesture']]),
+                                   'gesture':'lightly release endings'}
+    ledger = {'revision':cast_actor.REVISION,'profiles':{'bea':entry}}
+    analysis = SimpleNamespace(roles={'bea':role},source_presentations={},discovery={'dialogue_turns':[]},
+                               series_portrayal={'bea':cards} if cards else {})
+    before = cast_actor.inspect(role,biography,ledger,series=cards)
+    current = {**biography,'persona_revision':24}
+    settings = {'settings':{'parallel':1}}
+
+    def no_model():
+        pytest.fail('A biography replay revision acquired a model for the same casting evidence.')
+
+    cast_actor.complete(no_model,[('bea',current)],analysis,ledger,lambda _:None)
+    after = cast_actor.inspect(role,current,ledger,series=cards)
+    assert after==before
+    if linked_volume:
+        assert after['profile']['gesture']=='lightly release endings'
+    assert ledger['profiles']['bea']['input_sha256']==entry['input_sha256']
+    assert reference_recipes(settings,{'bea':before})==reference_recipes(settings,{'bea':after})
+
+    corrected = {**current,'sections':[]}
+    assert cast_actor.inspect(role,corrected,ledger)['status']=='needs_refresh'
+    old_projection,_ = cast_actor.project(role,{**biography,'persona_revision':11})
+    legacy = {**ledger,'profiles':{'bea':{**entry,'input_sha256':key(old_projection)}}}
+    assert cast_actor.inspect(role,current,legacy)['status']=='needs_refresh'
+
+
+@pytest.mark.parametrize('revision,reuse', [(22,False),(23,True)])
+def test_dossier_upgrade_reuses_the_writer_only_for_replay_changes(revision,reuse):
+    from audiobook import cast_analysis, cast_claims
+
+    saved = {'bea':{'reviewed':{'claims':[],'sections':[],'verdicts':[]}}}
+    ledger = {'revision':cast_claims.REVISION,'persona_revision':revision,'packets':{},
+              'personas':saved,'complete':True}
+    receipt = {'dossier':ledger,'actors':{'complete':True},'scenes':{'complete':True}}
+    analysis = Analysis(Document('Quiet','text','quiet',[Block('body','A quiet room.',{})]),{})
+    cast_analysis.complete_dossiers(lambda:pytest.fail('The empty cast needs no model.'),
+                                    analysis,[],receipt,lambda *args:None)
+    assert ledger['persona_revision']==cast_persona.REVISION
+    assert ledger['personas']==(saved if reuse else {})
+    assert ledger['complete']
+    assert not receipt['actors']['complete'] and not receipt['scenes']['complete']
+
+
 def test_biography_distinguishes_a_child_from_the_adults_she_encounters():
     from audiobook import cast_age, cast_persona
 

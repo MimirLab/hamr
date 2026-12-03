@@ -14,6 +14,8 @@ from .local_text import ContextLimit
 
 
 REVISION = 24
+# Revision 24 rechecks saved sections during replay. It uses revision 23's writer and reviewer.
+WRITING_REVISION = 23
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},

@@ -11,7 +11,7 @@ from .cast_embodiment import PROFILES as BODY_PROFILES, actor_body
 from .cast_voice_routes import (BODY_DIRECTIONS, CHILD_DIRECTION, DEEP_WARRIOR, STOIC_PRESENCE, STOIC_WARRIOR,
                                 WARRIOR_DIRECTION,
                                 PRONUNCIATION as PRONUNCIATION_ROUTES, pronunciation_route)
-from .cast_persona import CHARACTER_FACETS
+from .cast_persona import CHARACTER_FACETS, REVISION as PERSONA_REVISION, WRITING_REVISION
 from .core import Error, key
 from .local_text import ContextLimit
 
@@ -1353,6 +1353,17 @@ def portrayal_gesture(runtime, projection, series=()):
     return select_gesture(runtime,projection,state,guidance,series=series)
 
 
+def matches_earlier_persona(row, projection):
+    """Reuse a successful design if only the biography's replay revision advanced."""
+    revision = projection.get('persona_revision',0)
+    if 'design' not in row or projection['revision']!=REVISION or revision>PERSONA_REVISION:
+        return False
+    # The actor prompts use the same portrayal guidance from persona revision 12 onward.
+    # Match the entire earlier projection and preserve its original reference recipe key.
+    return any(row['input_sha256']==key({**projection,'persona_revision':earlier})
+               for earlier in range(max(12,WRITING_REVISION),revision))
+
+
 def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_registers=False,
              source_voice_fit=None):
     projections = {}
@@ -1377,7 +1388,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         projections[identifier] = projection
         binding = key(projection)
         row = ledger['profiles'].get(identifier,{})
-        if row.get('input_sha256')!=binding:
+        if row.get('input_sha256')!=binding and not matches_earlier_persona(row,projection):
             if row:
                 refresh_contrasts(ledger,{identifier})
             same_pronunciation = any(field in projection and row.get('input_sha256')==key(
@@ -1511,7 +1522,7 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
                                source_voice_fit=source_voice_fit,series_body=series_body,
                                pronunciation_witnesses=pronunciation_witnesses,identity_witnesses=identity_witnesses)
     row = ledger['profiles'][role['id']]
-    if row['input_sha256']!=key(projection):
+    if row['input_sha256']!=key(projection) and not matches_earlier_persona(row,projection):
         return {'status':'needs_refresh','scene_evidence':scene}
     if 'error' in row:
         return {'status':row['error'],'scene_evidence':scene}
