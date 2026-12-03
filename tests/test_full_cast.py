@@ -7119,3 +7119,30 @@ def test_an_elder_title_requires_a_locally_printed_name_and_no_distinct_particip
     quotes = full_cast['quotation_fragments']
     assert len(quotes)==2
     assert (quotes[0]['speaker']==quotes[1]['speaker'])==(not disambiguation)
+
+
+def test_a_named_trailing_report_identifies_the_speaker_of_a_contiguous_turn():
+    talk = '“The road looks clear,” he said nervously. "Except for those lights…"'
+    doc = Document('The road','text','trailing-speech-report',[
+        Block('talk',talk,{}),
+        Block('report','Felix trailed off. Mara looked up.',{}),
+    ])
+    result = plan(doc,{'full_cast':True})
+    full_cast = result['full_cast']
+    roles = {row['id']:row['label'] for row in full_cast['roles']}
+    assert [roles.get(q['speaker']) for q in full_cast['quotation_fragments']]==['Felix','Felix']
+    assert [u['cast']['speaker'] for u in result['utterances'] if 'he said' in u['text'] or 'trailed off' in u['text']]==[
+        'narrator','narrator']
+
+
+def test_a_named_trailing_report_preserves_a_different_explicit_speaker():
+    text = '“The road looks clear,” said Mara. “Except for those lights…”'
+    doc = Document('The road','text','trailing-speech-conflict',[
+        Block('talk',text,{}),
+        Block('report','Felix trailed off.',{}),
+    ])
+    result = plan(doc,{'full_cast':True})
+    full_cast = result['full_cast']
+    roles = {row['id']:row['label'] for row in full_cast['roles']}
+    assert roles[full_cast['quotation_fragments'][0]['speaker']]=='Mara'
+    assert all(roles.get(q['speaker'])!='Felix' for q in full_cast['quotation_fragments'])

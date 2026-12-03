@@ -38,6 +38,8 @@ GESTURE_BEAT = re.compile(
 NAMED_REACTION = re.compile(
     rf'[ \t]+(?P<actor>{NAME})[ \t]+'
     r'(?P<verb>fidgeted|shifted|sighed|hesitated|paused|swallowed)(?:[ \t]+[a-z]+ly)?\.[ \t]*')
+TRAILING_REPORT = re.compile(
+    rf'[ \t]*\n\n[ \t]*(?P<actor>{NAME})[ \t]+(?P<verb>trailed off)\.')
 REACTION_CUTOFF = re.compile(r'(?:—|–|--|…|\.\.\.)[ \t]*$')
 REACTION_SPEECH = re.compile(r'(?i:(?:I|we)\b)[^\r\n]+[.!?][ \t]*$')
 STARTLED_ONSET = re.compile(
@@ -179,6 +181,25 @@ def appositive_speech(text, outer, reports, witness, cues, *, embedded_appositiv
                           'reporting_end':len(beat[0].rstrip())+beat.start(),'introduction_witness':proof}
 
 
+def named_trailing_report(text, outer, reports, witness):
+    '''Use the named source report directly after a speaker breaks off.'''
+    for lead,last in zip(outer,outer[1:]):
+        if (not (plain_quote(lead) and plain_quote(last)) or last in reports
+                or text[lead.end-2:lead.end-1]!=','
+                or not REACTION_CUTOFF.search(text,last.start+1,last.end-1)
+                or not (bridge:=SPOKEN_BEAT.fullmatch(text,lead.end,last.start))
+                or not (end:=TRAILING_REPORT.match(text,last.end))):
+            continue
+        actor = end['actor']
+        old = reports.get(lead)
+        if (not person_name(actor) or not restates_speaker(text,lead,old,bridge['subject'].casefold())
+                or not (proof:=witness(lead.start,end.end()))):
+            continue
+        for quote in (lead,last):
+            report = report_from_match(quote,end)
+            reports[quote] = {**report,'introduction_witness':proof}
+
+
 def named_reaction_speech(text, outer, reports, witness):
     """Attach first-person speech to a named reaction inside an interrupted paragraph."""
     for before,quote in zip(outer,outer[1:]):
@@ -230,11 +251,13 @@ def startled_questions(text, outer, reports, witness):
 
 
 def observe(text, quotes, direct, witness, *, appositive_cues=None, named_reactions=False, startled=False,
-            embedded_appositive=False):
+            embedded_appositive=False, trailing_reports=False):
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
     if appositive_cues is not None:
         appositive_speech(text,outer,reports,witness,appositive_cues,embedded_appositive=embedded_appositive)
+    if trailing_reports:
+        named_trailing_report(text,outer,reports,witness)
     if named_reactions:
         named_reaction_speech(text,outer,reports,witness)
     if startled:

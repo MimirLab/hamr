@@ -2045,7 +2045,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             direct = observe_interjections(text,scan.quotations,direct,exchange_source,
                                            appositive_cues=cue_pattern if identity_revision>=132 else None,
                                            named_reactions=identity_revision>=134,startled=identity_revision>=140,
-                                           embedded_appositive=identity_revision>=203)
+                                           embedded_appositive=identity_revision>=203,
+                                           trailing_reports=identity_revision>=204)
         if identity_revision>=136:
             from .dialogue_anonymous import observations as described_speakers
 
