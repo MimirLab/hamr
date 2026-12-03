@@ -7157,3 +7157,20 @@ def test_a_named_drawl_retains_its_reporting_words_in_prose(tag):
     quote, = cast['quotation_fragments']
     assert next(role['label'] for role in cast['roles'] if role['id']==quote['speaker'])=='Nora'
     assert [u['cast']['speaker'] for u in result['utterances'] if tag in u['text']]==['narrator']
+
+
+@pytest.mark.parametrize('acknowledges',[True,False])
+def test_addressed_epithet_requires_acknowledgment_by_the_named_listener(acknowledges):
+    reply = '"Yes," said Felix. He stood, and looked at Mara with calm gray eyes. "You’re the one they call Winter Fox."'
+    blocks = [
+        Block('initial','"Are you joining?" said Mara.',{}),
+        Block('address',reply,{}),
+        Block('ack','Mara nodded.' if acknowledges else 'Rosa nodded.',{}),
+        Block('epithet','"Only when it suits me," said the Winter Fox.',{}),
+    ]
+    doc = Document('The door','text','addressed-epithet',blocks)
+    discovery = plan(doc,{'full_cast':True})['full_cast']
+    actors = {role['id']:role['label'] for role in discovery['roles']}
+    first,last = (discovery['quotation_fragments'][i] for i in (0,-1))
+    assert actors[first['speaker']]=='Mara'
+    assert (first['speaker']==last['speaker'])==acknowledges

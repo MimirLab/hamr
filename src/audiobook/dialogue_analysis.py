@@ -2675,6 +2675,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         bindings,roles,fixed,name,description,evidence,basis='titled_description_exchange',
                         redirected=redirected,scope=scope,distinct=distinct)):
                     approved.append(link)
+        if identity_revision>=206:
+            from .character_review import addressed_epithets, merge_alias
+
+            for name,description,scope,evidence in list(addressed_epithets(scenes,identity_reports,bindings)):
+                if bindings[description,scope] not in fixed and (link:=merge_alias(
+                        bindings,roles,fixed,name,description,evidence,basis='addressed_epithet',
+                        redirected=redirected,scope=scope,distinct=distinct)):
+                    approved.append(link)
         if identity_revision>=73:
             from .character_review import interrupted_monologues, merge_alias
 

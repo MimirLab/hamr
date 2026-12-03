@@ -258,6 +258,63 @@ def narrated_reporting_epithets(scenes, reports, bindings):
                 yield name,label,scope,evidence
 
 
+LOOKS_AT_ADDRESSEE = re.compile(
+    rf'[ \t]+(?:He|She|They) (?:(?:stood|sat)(?: up)?,? and )?'
+    rf'(?:looked at|turned to|faced) (?P<listener>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})'
+    r'(?: with [a-z][a-z -]{0,65})?\.[ \t]*')
+PRINTED_EPITHET = re.compile(
+    rf"(?:^|(?<=[.!?\"“]))[ \t]*(?:You[’\x27]re|You are) (?:the one (?:they|people) call|known as) "
+    rf"(?:the )?(?P<epithet>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{1,2}})\.[ \t]*$")
+ACCEPTED_EPITHET = re.compile(
+    rf'[ \t]*\n\n[ \t]*(?P<listener>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
+    r'(?:nodded|said yes|agreed|acknowledged it)\.')
+
+
+def addressed_epithets(scenes, reports, bindings):
+    '''Resolve a distinctive appellation addressed to a named person who acknowledges it.'''
+    from .dialogue_context import protected_ownership
+
+    claims = defaultdict(dict)
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        blocks = {block.id:block for block,_,_ in locations}
+        for before,after in pairwise(quotes):
+            first,last = before['fragment'],after['fragment']
+            if (any(len(row['parts'])!=1 or row['continued'] or row.get('narrative_use') or row.get('spoken_form')
+                    for row in (first,last)) or first['parts'][0]['block']!=last['parts'][0]['block']):
+                continue
+            report = reports.get(first['id'])
+            if (not report or report['basis']!='explicit_reporting_clause' or last['id'] in reports
+                    or not before['end']<=report['reporting_start']<report['reporting_end']<=after['start']):
+                continue
+            bridge = LOOKS_AT_ADDRESSEE.fullmatch(text,report['reporting_end'],after['start'])
+            naming = PRINTED_EPITHET.search(text,after['start']+1,after['end']-1)
+            assent = ACCEPTED_EPITHET.match(text,after['end'])
+            if not (bridge and naming and assent and person_name(bridge['listener'])):
+                continue
+            listener = normalize_name(bridge['listener'])
+            if ((listener,None) not in bindings or listener!=normalize_name(assent['listener'])
+                    or listener==normalize_name(report['actor'])):
+                continue
+            epithet = normalize_name(naming['epithet'])
+            proofs = [witness(locations,offsets,text,*span) for span in (
+                report['scene_mention'],bridge.span('listener'),naming.span(),assent.span('listener'))]
+            if all(row and not protected_ownership(blocks[row['block']],row)
+                   and digest(blocks[row['block']].source[row['start']:row['end']].encode())==row['sha256']
+                   for row in proofs):
+                claims[epithet][listener] = proofs
+
+    for epithet,claimants in claims.items():
+        if len(claimants)!=1:
+            continue
+        listener,proof = next(iter(claimants.items()))
+        alternate_forms = [(form,scope) for form,scope in bindings
+                           if form in (epithet,'the '+epithet)]
+        if len({bindings[form] for form in alternate_forms})==1:
+            form,scope = alternate_forms[0]
+            yield listener,form,scope,proof
+
+
 def narrated_titled_descriptions(scenes, reports, bindings):
     """Bind a local descriptor through a named report and the other actor's direct address."""
     from .dialogue_visits import narrative
