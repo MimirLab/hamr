@@ -322,6 +322,20 @@ PARTNER_HESITATES = re.compile(
     r'(?:[ \t]+[^.!?\r\n]{1,75}\.)?[ \t]+(?P=actor) (?:sighed|relented|looked back|gave in)\.')
 ECHO_WORDS = re.compile(r"[^\W\d_]+(?:[’'-][^\W\d_]+)*")
 
+DIRECTED_DISCLOSURE = re.compile(
+    r'[ \t]+(?P<actor>he|she) (?:told|said to) (?P<listener>him|her)\.[ \t]+',re.I)
+QUESTIONS_KNOWLEDGE = re.compile(r'\b(?:guess(?:ing)?|know|see|tell|sure|certain|think|estimat\w*)\b',re.I)
+POSSESSED_EXPERTISE = re.compile(r'\bMy [^,.!?]{1,80},',re.I)
+CLAIMS_PERCEPTION = re.compile(
+    r"\bI (?:can|could|will) (?:also )?(?:tell|see|sense|detect|measure|read|spot|make out) "
+    r"(?P<topic>[^.!?]{3,100})[.!?]",re.I)
+ASKS_DISCLOSURE = re.compile(
+    r"(?:ooh, )?(?:do tell|tell me(?: more)?|what (?:can|do) you (?:see|tell|sense|make out))[.!?]",re.I)
+HEARS_DISCLOSURE = re.compile(r'(?P<actor>He|She) (?:nodded|agreed|assented)\.')
+NAMED_OBSERVER_MOVE = re.compile(
+    rf'(?P<name>{REPORT_NAME}), [a-z]+ing (?P<object>him|her) (?:as|while) (?P<actor>he|she) '
+    r'(?:ran|walked|went|moved|climbed|turned|stepped|stood)\b')
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -343,7 +357,8 @@ class Paragraph:
 
     def words(self, index=-1):
         part = self.parts[index]
-        return self.text[part['start']+1:part['end']-1].strip()
+        start = part['start'] + (not self.quotes[index].get('missing_opening'))
+        return self.text[start:part['end']-1].strip()
 
     def tag(self):
         if len(self.parts)==1:
@@ -1422,6 +1437,65 @@ def witnessed_prompted_repetition(fragments, roles, blocks, order, speaker, *, m
             continue
         if proof:=_uninterrupted_proof(blocks[a:d+1],manual):
             yield [(reaction[0],owner)],proof
+
+
+def witnessed_perception_exchange(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Track a reported observation and its question through two named participants."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for index in range(len(groups)-5):
+        exchange = groups[index:index+6]
+        if tuple(map(len,exchange[:5]))!=(2,1,2,1,1) or len(exchange[-1]) not in (1,2):
+            continue
+        opener,question,answer,prompt,result,closing = exchange
+        listener = speaker(closing[0])
+        if not listener or closing[0].get('basis')!='explicit_reporting_clause':
+            continue
+        scene = closing[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in exchange]
+        if any(row is None for row in rows):
+            continue
+        disclosure,inquiry,explanation,request,detail,reply = rows
+        first = order[disclosure.block.id]
+        if ([order[row.block.id]-first for row in rows]!=[0,1,2,3,5,6] or first+8>=len(blocks)
+                or any(row.before.strip() for row in rows) or any(row.after.strip() for row in rows[:-1])):
+            continue
+        lead,tail = disclosure.parts
+        directed = DIRECTED_DISCLOSURE.fullmatch(disclosure.text,lead['end'],tail['start'])
+        tag = explanation.tag()
+        if (not directed or not tag or tag['actor'].casefold()!=directed['actor'].casefold()
+                or not SECOND_PERSON.search(inquiry.words()) or not QUESTIONS_KNOWLEDGE.search(inquiry.words())
+                or not POSSESSED_EXPERTISE.fullmatch(explanation.words(0))
+                or not (perception:=CLAIMS_PERCEPTION.fullmatch(explanation.words()))
+                or not ASKS_DISCLOSURE.fullmatch(request.words())):
+            continue
+        actor = tag['actor'].casefold()
+        companion = SUBJECT[directed['listener'].casefold()]
+        if actor==companion or not compatible(roles[listener],companion):
+            continue
+        inspection = _body_source(blocks[first+4],manual)
+        feedback = _body_source(blocks[first+7],manual)
+        action = _body_source(blocks[first+8],manual)
+        gesture = HEARS_DISCLOSURE.fullmatch(feedback) if feedback else None
+        if (not inspection or not inspection.rstrip('“').endswith(('—','–')) or not gesture
+                or gesture['actor'].casefold()!=actor or not action or not SECOND_PERSON.search(reply.words())):
+            continue
+        topics = {word for word in ECHO_WORDS.findall(perception['topic'].casefold()) if len(word)>=4}
+        if not topics.intersection(ECHO_WORDS.findall(inspection.casefold())):
+            continue
+        names = named_roles(roles,scene)
+        observers = set().union(*(addressed_owners(move['name'],names) for move in NAMED_OBSERVER_MOVE.finditer(action)
+                                  if move['actor']==actor and SUBJECT[move['object']]==actor))
+        if len(observers)!=1 or listener in observers:
+            continue
+        observer, = observers
+        if not compatible(roles[observer],actor):
+            continue
+        assignments = [(q,observer) for q in (*opener,*answer,*result)]+[(q,listener) for q in (*question,*prompt)]
+        if any(speaker(q) not in (None,owner) or q['speaker'] not in (None,owner)
+               or owner in q.get('excluded_speakers',()) for q,owner in assignments):
+            continue
+        if proof:=_uninterrupted_proof(blocks[first:first+9],manual):
+            yield [(q,owner) for q,owner in assignments if speaker(q) is None and q['speaker'] is None],proof
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):

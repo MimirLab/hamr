@@ -586,3 +586,29 @@ def test_named_voice_separates_two_complete_quotes_with_original_delimiters():
                       source.replace(second,second[:-1]),
                       source.replace(second,second+' said Ivo.')):
         assert quotations(uncertain,**options,possessive_voice_beats=True)==quotations(uncertain,**options)
+
+
+def test_orphaned_closing_mark_bounds_the_question_without_trimming_its_first_letter():
+    lead = '"The pulley is bent."'
+    question = 'How can you tell?"'
+    reply = '"My inspection," he said. "I can see the pulley through the gap."'
+    source = '\n\n'.join((lead,question,reply))
+    found = quotations(source,orphaned_double_marks=True)
+    assert not found.unresolved
+    assert [source[q.start:q.end] for q in found.quotations]==[
+        lead,question,'"My inspection,"','"I can see the pulley through the gap."']
+    recovered = found.quotations[1]
+    assert recovered.missing_opening and recovered.content_start==recovered.start
+    unclear = source.replace('he said.','the chain shook.')
+    assert quotations(unclear,orphaned_double_marks=True)==quotations(unclear)
+
+
+def test_empty_opening_mark_after_a_prose_cutoff_does_not_enclose_the_next_paragraph():
+    dialogue = '“Only at the bottom.”'
+    source = f'The heat intensified. It was starting to—“\n\n{dialogue}'
+    scanned = quotations(source,orphaned_double_marks=True)
+    assert not scanned.unresolved
+    quote, = scanned.quotations
+    assert quote.depth==0 and source[quote.start:quote.end]==dialogue
+    for unclear in (source.replace('starting to—','starting to.'),source[:-1]):
+        assert quotations(unclear,orphaned_double_marks=True)==quotations(unclear)

@@ -6691,3 +6691,38 @@ def test_named_voice_and_prompted_echo_keep_prose_in_narrator(case, owner):
     if owner:
         assert reaction['basis']=='verified_cast_report'
         assert [part['block'] for part in reaction['attribution_witness']['parts']]==list(map(str,range(6)))
+
+
+@pytest.mark.parametrize('case',[
+    'missing_opener','balanced','different_topic','different_reporter','unnamed_observer',
+])
+def test_named_participants_confirm_a_reported_inspection_through_the_question(case):
+    question = '“How can you tell?”' if case=='balanced' else 'How can you tell?"'
+    narrator = 'The stone door shook. The last gear—' if case=='different_topic' else 'The red weights slipped down. The last one—'
+    answer = '“My calibration,” she said. “I can see the weights shifting.”' if case=='different_reporter' else (
+        '“My calibration,” he said. “I can see the weights shifting.”')
+    follow = 'The lamp lit the corridor.' if case=='unnamed_observer' else 'The lamp followed Felix, lighting him as he walked.'
+    strings = (
+        '“It’s heavy,” he told her. “The balance changes as it turns.”',
+        question,
+        answer,
+        '“Do tell.”',
+        narrator+'“',
+        '“The back wheel is the worst.”',
+        '“Got it,” Lina said. “So you take the handle?”',
+        'He nodded.',
+        follow,
+    )
+    doc = Document('The lift','text','weight-shift',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    roles = {'felix':{'label':'Felix'},'lina':{'label':'Lina'}}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    selected = [q for q in result['full_cast']['quotation_fragments'] if int(q['parts'][0]['block'])<6]
+    if case in ('missing_opener','balanced'):
+        assert [q['speaker'] for q in selected]==['felix','felix','lina','felix','felix','lina','felix']
+        assert selected[2]['parts']==[{'block':'1','start':0,'end':len(question)}]
+        assert selected[2].get('missing_opening',False)==(case=='missing_opener')
+        assert [p['block'] for p in selected[-1]['attribution_witness']['parts']]==list(map(str,range(len(strings))))
+        assert any(u['text'].startswith(narrator) and u['cast']['speaker']=='narrator' for u in result['utterances'])
+        assert any(u['text']=='he told her.' and u['cast']['speaker']=='narrator' for u in result['utterances'])
+    else:
+        assert not any(q.get('basis')=='verified_cast_report' for q in selected)
