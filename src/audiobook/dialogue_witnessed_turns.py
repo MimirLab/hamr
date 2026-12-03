@@ -1,0 +1,409 @@
+"""Identify turns whose speaker is established by the exchange around them."""
+import re
+
+from .cast_sequence import ACKNOWLEDGMENT, ASKS_WHAT_HAPPENED, REPORT, assignments, bare
+from .dialogue_context import compatible
+from .dialogue_reactions import gap, started_by
+from .dialogue_identity import PERSON_TOKEN, scene_scope
+
+
+NAME = rf'{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}'
+REPORTER = r'(?:said|asked|called|cried|whispered|mumbled|muttered|replied|answered)'
+DESCRIPTION = r'boy|girl|man|woman|child|stranger'
+DESCRIBED_REPORT = re.compile(
+    rf'[ \t]+(?:the (?P<subject>{DESCRIPTION}) {REPORTER}|{REPORTER} the (?P<inverted>{DESCRIPTION}))'
+    r'(?:, [a-z -]{3,40})?\.[ \t]*',re.I)
+NAMED_TAG = re.compile(rf'[ \t]+(?i:{REPORTER}) (?P<name>{NAME})(?: [a-z]+ly)?\.[ \t]*')
+NAME_AWAKES = re.compile(
+    r'[ \t]+(?:yawned and got up|woke up|stirred|sat up)(?:, [^.!?]{3,60})?\.[ \t]+'
+    rf'(?:He|She) [^.!?]{{0,50}}\b(?:saw|noticed|spotted) (?P<listener>{NAME})[^.!?]{{0,40}}\.[ \t]+'
+    r'(?:He|She) (?:beamed|smiled|grinned)\.')
+WELLBEING = re.compile(r"(?:are )?you (?:okay|ok|all right|alright)\?",re.I)
+RELIEF = re.compile(r"you(?:['’]re| are) (?:okay|ok|all right|alright|safe|alive)!",re.I)
+AFFIRMS = re.compile(r'(?:yes|yeah|yep|yup|mhm+|mm+h?m*|of course|okay|all right)[,.!…]',re.I)
+NODS = re.compile(r'[ \t]+(?:(?:swallowed|sighed) and )?nodded(?: [a-z]+ly)?(?:, still [a-z]+ing)?\.[ \t]*')
+SHAKES = re.compile(
+    rf'(?:But )?[Tt]he (?P<kind>{DESCRIPTION}) (?:just )?shook (?:his|her) head'
+    r'(?: and [a-z]+ed)?(?:, and (?:when|then) [^.!?]{3,85})?\.[ \t]*')
+PRESS_ON = re.compile(r'\bwe (?:have|need|ought) to (?:keep|go|carry|move|press|continue)\b',re.I)
+DETERMINATION = re.compile(r'[ \t]*(?:And )?(?:he|she) (?:was|looked|seemed) '
+                           r'(?:full of determination|determined|resolved)(?: again)?\.[ \t]*',re.I)
+STARES = re.compile(r'[ \t]+(?:had been|was) (?:staring|looking|gazing) at (?:him|her)'
+                     r'[^.!?]{0,70}\.[ \t]+(?:The (?:boy|girl|man|woman)|He|She) '
+                     r'(?:flinched|blinked|started|jumped)\.[ \t]*')
+LOOKS_OVER = re.compile(r'\b(?:looked over|glanced over|turned to look)\.[ \t]*$',re.I)
+DISMISSES = re.compile(r'(?:it[’\x27]s )?(?:nothing|never mind)[.!]',re.I)
+FINDS = re.compile(r'\b(?:it was|(?:came back and )?found|spotted|saw|noticed)[ \t]+$',re.I)
+FOUND_AT_WORK = re.compile(
+    r'(?:, (?:tugging|pulling|working|digging|reaching|straining|pushing)\b[^.!?]{2,100}\.'
+    r'| in (?:a bit of )?a daze\.)'
+    r'(?:[ \t]+(?:It|He|She|Nothing)\b[^.!?]{1,115}\.){0,3}[ \t]*')
+READINESS = re.compile(r'(?:are )?you ready\?',re.I)
+READY_REPLY = re.compile(r"\b(?:(?:I['’]ll |I will )?be right there|I['’]m coming|ready|let['’]s go)[.!]",re.I)
+PROCEEDS_TOGETHER = re.compile(r'They (?:kept on|continued|walked on|set off|went on)\b[^.!?]{0,90}\.')
+INSTRUCTS_TO_LEAVE = re.compile(r"\b(?:I need you to|please|you have to|you must) (?:run|leave|go)\b",re.I)
+REJECTS_LEAVING = re.compile(r"\bI (?:won['’]t|can['’]t|will not) leave you\b|\bI['’]m staying too\b",re.I)
+REFUSES = re.compile(r'[ \t]+(?:He|She) shook (?:his|her) head(?: [a-z]+ly)?\.[ \t]*')
+BAFFLED = re.compile(r'[ \t]+(?:still )?(?:looked|seemed|was) (?:baffled|puzzled|confused|perplexed)\.[ \t]*')
+PUZZLED_SOUND = re.compile(r'(?:huh|heh|eh|hmm)\?',re.I)
+REPEATED_REACTION = re.compile(r'[ \t]+(?:He|She) (?:said|asked) again\.[ \t]*')
+SURPRISED_ELAPSED = re.compile(r"It(?:['’]s| has) been (?:like |only |just )?[^.!?\n]{4,60}[.!]",re.I)
+RECOGNIZES_CONFUSION = re.compile(r"[ \t]+didn['’]t understand\.[ \t]+[^“”\"\n]{3,90}\bconfusion\.[ \t]*",re.I)
+LOOKS_WORRIED = re.compile(r'[ \t]+(?:looked|glanced|stared) at (?:him|her), '
+                            r'(?:worried|anxious|nervous|afraid)\.[ \t]*')
+OFFERS_SUPPORT = re.compile(r"\byou(?:['’]ve| have) got this\b|\bgood luck\b|\bI believe in you\b",re.I)
+THUMBS_UP = re.compile(rf'[ \t]*(?:He|She) gave (?P<listener>{NAME}) a thumbs[ -]up\.'
+                       r'(?:[ \t]+(?:He|She) (?:was|seemed|looked) [^.!?]{3,100}\.)?[ \t]*')
+PAUSE = re.compile(r'[ \t]*(?:A (?:short |brief )?pause|A moment passed)\.[ \t]*')
+THINKS_IT_OVER = re.compile(r'[ \t]+(?:chewed on (?:the|that) thought|thought (?:it|that) over|'
+                             r'considered (?:it|that))(?: [a-z]+ly)?\.[ \t]*')
+MILD_AGREEMENT = re.compile(r"(?:I guess so|I suppose so|perhaps|maybe)(?:[.!…]|\.{3})",re.I)
+NAMED_QUESTION = re.compile(r'[ \t]+(?:frowned|blinked|paused|raised an eyebrow|looked surprised)\.[ \t]*')
+REPRISES_QUESTION = re.compile(r'(?:you do|you are|you can|you will|you did|is that so|really)\?',re.I)
+SELF_COMPARISON = re.compile(r"\b(?:I'm|I’m|I am) not [^.!?]{2,45}\b(?:like you|as you)\b",re.I)
+REASSURES = re.compile(r'\b(?:you (?:can|could|will)|you[’\x27]ll be able to)\b',re.I)
+GASPS = re.compile(r'[ \t]+(?:gasped|coughed|choked|took a breath)\b[^.!?]{0,125}\.[ \t]+'
+                   r'(?:He|She) (?:just )?felt (?:pure |a rush of |a surge of )?(?:joy|relief)\.[ \t]*')
+CRIES_OUT = re.compile(r'[ \t]+(?P<actor>he|she) (?:cried|called|shouted|yelled|exclaimed)'
+                        r'(?:[,.!]|\b)',re.I)
+COMES_BEHIND = re.compile(r'[ \t]+(?:came|ran|stepped|stood|moved) (?:up )?behind'
+                            r'(?: (?:him|her|them))?(?:, [^.!?]{2,60})?\.[ \t]*')
+CHEERS = re.compile(r'[ \t]+(?:got the drill|understood|caught the hint)\.[ \t]+'
+                     r'(?:He|She) (?:moved|went|stepped|scampered|walked) off to the side\.[ \t]+'
+                     r'(?:There |Then )?(?:he|she) gave (?:a little |a brief )?wave, '
+                     r'(?:ready|about|eager) to cheer(?:lead)?\.[ \t]*',re.I)
+CHEERING = re.compile(r"(?:go|come on|you show|show (?:him|her|them|['’]em)|you can do)\b[^!?]{1,75}!",re.I)
+REPEATED_VOICE = re.compile(
+    r'[ \t]+(?:hyperventilating|panting|gasping|shivering)(?:, [^.!?]{1,90})?\.[ \t]+'
+    r'(?:He|She) (?:was going|kept saying|was repeating)[ \t]*')
+REPEATED_WORD = re.compile(r'([^\W\d_][^\W\d_]{1,16})(?:[ \t]*\1){2,}[.!?]?',re.I)
+OVER_AND_OVER = re.compile(r'[ \t]+(?:over and over|again and again|repeatedly)\.[ \t]*')
+SELF_WHISPER = re.compile(r'[ \t]+(?:he|she) (?:whispered|muttered|mumbled) to (?:himself|herself)\.[ \t]*')
+REQUESTS_TRUST = re.compile(r'\b(?:need you to|want you to|please) trust me\b',re.I)
+BREATH_CUE = re.compile(r'\b(?:close your eyes|slowly|deep breaths?)\b',re.I)
+BREATH_RHYTHM = re.compile(r'\bin[.!… ]+[ \t]*out\b',re.I)
+VOICED_COMFORT = re.compile(r"\bvoice was (?:wrapping|washing|flowing) [^.!?]{1,80}\.[ \t]+"
+                            rf'[^.!?]{{1,70}}\b(?P<name>{NAME})[’\x27]s\b')
+SAY_IT = re.compile(r'(?:say (?:it|that)|repeat (?:it|that|after me)(?: again)?)[.!]',re.I)
+SAY_IT_AGAIN = re.compile(r'(?:say it (?:again|like you mean it)|(?:say it )?louder|again)[.!]',re.I)
+TAG_QUESTION = re.compile(r"(?P<statement>[^.!?]{5,90}),[ \t]+(?:won['’]t|don['’]t|aren['’]t|can['’]t|will) we\?",re.I)
+LOOKS_UP_EMOTIONAL = re.compile(r'[ \t]+When [ \t]*$')
+EMOTIONAL_LOOK = re.compile(r'[ \t]+looked up(?: again)?, (?:his|her) eyes were (?:a little |still )?(?:watery|wet|full of tears)\.')
+GIVES_REST = re.compile(r'\b(?:you can rest|go to sleep|(?:get|take) some rest)\b',re.I)
+NODS_AND_SAGS = re.compile(
+    rf'[ \t]+[Tt]he (?P<kind>{DESCRIPTION}) nodded\.[ \t]+Then (?:he|she) (?:slumped|collapsed|sagged)\b'
+    r'[^.!?]{0,75}\.[ \t]*',re.I)
+NAMED_REACTION = re.compile(r'[ \t]+(?:beamed|smiled|grinned|blinked|nodded)\b',re.I)
+
+
+def named_before(sequence,pos,scene,row,pattern,*,lead=None):
+    if row:
+        for start,end,role in sequence.subjects(pos,scene):
+            at_onset = start==0 if lead is None else lead.search(row.before,0,start)
+            if at_onset and pattern.fullmatch(row.before,end):
+                return role
+
+
+def reported_name(sequence,scene,row):
+    if row and (tag:=NAMED_TAG.fullmatch(row.after)):
+        return sequence.names(scene).get(tag['name'])
+
+
+def report_after_observation(sequence,pos,scene):
+    row = sequence.row(pos,scene,1)
+    if (not row or row.before.strip() or not (tag:=DESCRIBED_REPORT.fullmatch(row.after))
+            or row.quotes[0].get('basis')!='explicit_reporting_clause'):
+        return
+    former = sequence.owner(row)
+    label = 'the '+(tag['subject'] or tag['inverted']).casefold()
+    if not former or sequence.roles[former]['label'].casefold()!=label:
+        return
+    prior = sequence.text(pos-1)
+    if not prior or sequence.turns.get(pos-1):
+        return
+    sighted = {role for start,end,role in sequence.subjects(pos-1,scene)
+               if FINDS.search(prior,0,start) and FOUND_AT_WORK.fullmatch(prior,end)}
+    if len(sighted)!=1 or former in sighted:
+        return
+    owner, = sighted
+    if proof:=sequence.proof(pos-1,pos,scene,{owner,former}):
+        yield assignments(owner,row),proof,{row.quotes[0]['id']}
+
+    asks = sequence.row(pos+1,scene,1)
+    reply = sequence.row(pos+2,scene,1)
+    asker = reported_name(sequence,scene,asks) or sequence.owner(asks)
+    if (asker and asker!=owner and READINESS.fullmatch(asks.words()) and bare(reply)
+            and READY_REPLY.search(reply.words()) and PROCEEDS_TOGETHER.fullmatch(sequence.text(pos+3) or '')
+            and (proof:=sequence.proof(pos-1,pos+3,scene,{owner,asker,former}))):
+        yield assignments(owner,reply),proof,set()
+
+
+def answers_wellbeing(sequence,pos,scene):
+    row = sequence.row(pos,scene,1)
+    asks = sequence.row(pos-1,scene,1)
+    if not asks or not row or row.after.strip() or not WELLBEING.fullmatch(asks.words()) or not AFFIRMS.fullmatch(row.words()):
+        return
+    owner = named_before(sequence,pos,scene,row,NODS)
+    asker = reported_name(sequence,scene,asks)
+    if not owner or not asker or owner==asker:
+        return
+    if proof:=sequence.proof(pos-1,pos,scene,{owner,asker}):
+        yield assignments(owner,row),proof,set()
+
+    motion = SHAKES.fullmatch(sequence.text(pos+2) or '')
+    resumed = sequence.row(pos+3,scene,2)
+    if (motion and resumed and not resumed.before.strip() and REPORT.fullmatch(gap(resumed))
+            and PRESS_ON.search(resumed.words(0)) and DETERMINATION.fullmatch(resumed.after)
+            and not any(sequence.turns.get(i) for i in (pos+1,pos+2))):
+        roles = sequence.names(scene)
+        described = roles.get('the '+motion['kind'])
+        if proof:=sequence.proof(pos-1,pos+3,scene,{owner,asker,described}):
+            yield assignments(owner,resumed),proof,set()
+
+
+def flinches_at_question(sequence,pos,scene):
+    row = sequence.row(pos,scene,1)
+    question = sequence.row(pos-1,scene,1)
+    if (not row or row.after.strip() or not DISMISSES.fullmatch(row.words()) or not question
+            or question.after.strip() or not ASKS_WHAT_HAPPENED.fullmatch(question.words())
+            or not LOOKS_OVER.search(question.before)):
+        return
+    owner = named_before(sequence,pos,scene,row,STARES)
+    asker = sequence.owner(question)
+    if owner and owner!=asker and (proof:=sequence.proof(pos-1,pos,scene,{owner,asker})):
+        yield assignments(owner,row),proof,set()
+
+
+def refuses_addressed_instruction(sequence,pos,scene):
+    row = sequence.row(pos,scene,2)
+    if not row or row.before.strip() or row.after.strip() or row.words(0).casefold()!='no!':
+        return
+    former = sequence.speaker(row.quotes[0])
+    if not former or scene_scope(sequence.roles[former])!=scene or not REJECTS_LEAVING.search(row.words()):
+        return
+    tag, gesture = gap(row).split('.',1) if '.' in gap(row) else ('','')
+    if not DESCRIBED_REPORT.fullmatch(tag+'.') or not REFUSES.fullmatch(gesture):
+        return
+    command = sequence.row(pos-1,scene,2)
+    if (not command or command.quotes[0].get('basis')!='explicit_reporting_clause'
+            or not INSTRUCTS_TO_LEAVE.search(command.words())):
+        return
+    owner = sequence.names(scene).get(command.words(0).strip(',.!?'))
+    commander = sequence.speaker(command.quotes[0])
+    if owner and commander and owner not in (commander,former):
+        if proof:=sequence.proof(pos-1,pos,scene,{owner,commander,former}):
+            yield assignments(owner,row),proof,{q['id'] for q in row.quotes}
+
+
+def asks_for_clarification(sequence,pos,scene):
+    row = sequence.row(pos,scene,1)
+    if not bare(row) or not ASKS_WHAT_HAPPENED.fullmatch(row.words()):
+        return
+    baffled = sequence.row(pos-1,scene,1)
+    explanation = sequence.row(pos+1,scene,1)
+    corrected = sequence.row(pos+2,scene,2)
+    lead = sequence.row(pos-2,scene,2)
+    if (not baffled or not bare(explanation) or not corrected or not lead
+            or not PUZZLED_SOUND.fullmatch(baffled.words()) or not REPEATED_REACTION.fullmatch(baffled.after)
+            or not SURPRISED_ELAPSED.fullmatch(explanation.words())
+            or corrected.words(0).casefold() not in ('no,','no.','no!')
+            or lead.quotes[0].get('basis')!='explicit_reporting_clause'):
+        return
+    owner = sequence.speaker(lead.quotes[0])
+    listener = named_before(sequence,pos-1,scene,baffled,BAFFLED)
+    if (not owner or not listener or owner==listener
+            or named_before(sequence,pos+2,scene,corrected,RECOGNIZES_CONFUSION)!=owner):
+        return
+    if proof:=sequence.proof(pos-2,pos+2,scene,{owner,listener}):
+        yield assignments(owner,row),proof,set()
+
+
+def answers_a_worried_partner(sequence,pos,scene):
+    row = sequence.row(pos,scene,1)
+    if not row or row.after.strip() or not row.words().endswith('?'):
+        return
+    owner = named_before(sequence,pos,scene,row,LOOKS_WORRIED)
+    answer = sequence.row(pos+1,scene,1)
+    support = sequence.row(pos+2,scene,3)
+    if (not owner or not bare(answer) or not AFFIRMS.fullmatch(answer.words()) or not support
+            or support.before.strip() or not PAUSE.fullmatch(gap(support))
+            or not ACKNOWLEDGMENT.fullmatch(support.words(1)) or not OFFERS_SUPPORT.search(support.words())):
+        return
+    a,b = support.parts[1:]
+    gesture = THUMBS_UP.fullmatch(support.text,a['end'],b['start'])
+    if not gesture or not re.fullmatch(r'[ \t]+(?:he|she) (?:called|said|shouted)\.[ \t]*',support.after):
+        return
+    listener = sequence.names(scene).get(gesture['listener'])
+    if listener and listener!=owner and (proof:=sequence.proof(pos,pos+2,scene,{owner,listener})):
+        yield [*assignments(owner,row,support),*assignments(listener,answer)],proof,set()
+
+
+def wakes_and_recognizes(sequence,pos,scene):
+    row = sequence.row(pos,scene,1)
+    wake = sequence.text(pos-1)
+    if not bare(row) or not wake or not RELIEF.fullmatch(row.words()) or sequence.turns.get(pos-1):
+        return
+    answer = sequence.row(pos+1,scene,2)
+    if not answer or not AFFIRMS.fullmatch(answer.words(0)) or answer.quotes[0].get('basis')!='explicit_reporting_clause':
+        return
+    listener = sequence.speaker(answer.quotes[0])
+    for start,end,owner in sequence.subjects(pos-1,scene):
+        if (re.fullmatch(r'(?:Hours|Minutes|Moments|A little while) later,[ \t]*',wake[:start])
+                and (beat:=NAME_AWAKES.fullmatch(wake,end))
+                and sequence.names(scene).get(beat['listener'])==listener and listener!=owner
+                and (proof:=sequence.proof(pos-1,pos+1,scene,{owner,listener}))):
+            yield assignments(owner,row),proof,set()
+
+
+def explains_own_comparison(sequence,pos,scene):
+    row = sequence.row(pos,scene,2)
+    if (not row or row.before.strip() or row.after.strip() or not REPORT.fullmatch(gap(row))
+            or not AFFIRMS.fullmatch(row.words(0)) or not SELF_COMPARISON.search(row.words())):
+        return
+    reflect = sequence.row(pos+2,scene,1)
+    reassurance = sequence.row(pos+1,scene,1)
+    asking = sequence.row(pos-1,scene,1)
+    lead = sequence.row(pos-2,scene,1)
+    if (not reflect or reflect.before.strip() or not MILD_AGREEMENT.fullmatch(reflect.words())
+            or not bare(reassurance) or not REASSURES.match(reassurance.words())
+            or not asking or not REPRISES_QUESTION.fullmatch(asking.words()) or not bare(lead)):
+        return
+    listener = named_before(sequence,pos-1,scene,asking,NAMED_QUESTION)
+    names = sequence.names(scene)
+    owner = next((owner for start,end,owner in sequence.subjects(pos+2,scene)
+                  if not reflect.after[:start-reflect.parts[-1]['end']].strip()
+                  and THINKS_IT_OVER.fullmatch(reflect.text,end)),None)
+    if (owner and listener and owner!=listener and names.get(re.split(r'[?!,.]',lead.words(),1)[0])==listener
+            and (proof:=sequence.proof(pos-2,pos+2,scene,{owner,listener}))):
+        yield [*assignments(owner,row,reflect),*assignments(listener,asking,reassurance)],proof,set()
+
+
+def voice_after_action(sequence,pos,scene):
+    row = sequence.row(pos,scene,1)
+    if not row or not row.before.strip() or not row.words().endswith('!'):
+        return
+    report = CRIES_OUT.match(row.after)
+    if report:
+        owner = named_before(sequence,pos,scene,row,GASPS)
+        addressee = sequence.names(scene).get(row.words()[:-1])
+        if owner and addressee and owner!=addressee:
+            if proof:=sequence.proof(pos,pos,scene,{owner,addressee}):
+                yield assignments(owner,row),proof,set()
+            return
+
+        owner = named_before(sequence,pos,scene,row,COMES_BEHIND,lead=re.compile(r'[.!?][ \t]+$'))
+        if owner:
+            names_before = {role for start,end,role in sequence.subjects(pos,scene)
+                            if start<row.parts[0]['start'] and end<=len(row.before)}
+            if (len(names_before)==2 and re.fullmatch(r'[ \t]+(?:he|she) (?:cried|shouted|called|yelled)\.',row.after)
+                    and compatible(sequence.roles[owner],report['actor']) and
+                    (proof:=sequence.proof(pos,pos,scene,names_before))):
+                yield assignments(owner,row),proof,set()
+    elif not row.after.strip() and CHEERING.fullmatch(row.words()):
+        owner = named_before(sequence,pos,scene,row,CHEERS,lead=re.compile(r'(?:At this point |Then )?$'))
+        if owner and (proof:=sequence.proof(pos,pos,scene,{owner})):
+            yield assignments(owner,row),proof,set()
+
+
+def repeats_out_loud(sequence,pos,scene):
+    row = sequence.row(pos,scene,3)
+    if (not row or row.after.strip() or not REPEATED_WORD.fullmatch(row.words(0))
+            or not OVER_AND_OVER.fullmatch(gap(row))):
+        return
+    second,last = row.parts[1:]
+    if not SELF_WHISPER.fullmatch(row.text,second['end'],last['start']):
+        return
+    owner = named_before(sequence,pos,scene,row,REPEATED_VOICE,lead=FINDS)
+    call = sequence.row(pos+1,scene,2)
+    if not owner or not call or call.quotes[0].get('basis')!='explicit_reporting_clause':
+        return
+    observer = sequence.speaker(call.quotes[0])
+    if (observer and observer!=owner and sequence.names(scene).get(call.words(0).rstrip(',.!'))==owner
+            and (proof:=sequence.proof(pos,pos+1,scene,{owner,observer}))):
+        yield assignments(owner,row),proof,set()
+
+
+def coaches_breathing(sequence,pos,scene):
+    row = sequence.row(pos,scene,1)
+    if (not row or row.after.strip() or not BREATH_CUE.search(row.words()) or not BREATH_RHYTHM.search(row.words())):
+        return
+    listener = named_before(sequence,pos,scene,row,NODS)
+    consent = sequence.row(pos-1,scene,1)
+    hears = sequence.text(pos+1)
+    if not listener or not bare(consent) or not REQUESTS_TRUST.search(consent.words()) or not hears:
+        return
+    voice = VOICED_COMFORT.search(hears)
+    owner = sequence.names(scene).get(voice['name']) if voice else None
+    if owner and owner!=listener and (proof:=sequence.proof(pos-1,pos+1,scene,{owner,listener})):
+        yield assignments(owner,consent,row),proof,set()
+
+
+def phrase(text):
+    words = re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)?",text.casefold())
+    normalized = ' '.join(words).replace('’',"'").replace("we're","we are").replace('gonna','going to')
+    return re.sub(r'^(we are) \1\b',r'\1',normalized)
+
+
+def rehearses_affirmation(sequence,pos,scene):
+    second_prompt = sequence.row(pos,scene,1)
+    if not second_prompt or second_prompt.after.strip() or not SAY_IT_AGAIN.fullmatch(second_prompt.words()):
+        return
+    prompter = named_before(sequence,pos,scene,second_prompt,NAMED_QUESTION)
+    opening,ready,prompt,first,second,challenge,yes,commitment,finish = (
+        sequence.row(pos+delta,scene,1) for delta in (-4,-3,-2,-1,1,2,3,4,5))
+    if (not prompter or not bare(opening) or not ready or ready.after.strip() or not AFFIRMS.fullmatch(ready.words())
+            or not bare(prompt) or not SAY_IT.fullmatch(prompt.words()) or not bare(first) or not bare(second)
+            or not bare(challenge) or not (ask:=TAG_QUESTION.fullmatch(challenge.words()))
+            or not bare(yes) or not AFFIRMS.fullmatch(yes.words()) or not bare(commitment)
+            or not finish or finish.before.strip() or not AFFIRMS.fullmatch(finish.words())
+            or phrase(second.words()) not in {phrase(sentence) for sentence in re.split(r'[.!?]+',opening.words())}
+            or not phrase(commitment.words()).startswith(phrase(ask['statement']))
+            or phrase(first.words())!=phrase(second.words())):
+        return
+    listener = named_before(sequence,pos-3,scene,ready,NODS)
+    if not listener or listener==prompter:
+        return
+    if not any(role==listener and LOOKS_UP_EMOTIONAL.search(finish.text,finish.parts[0]['end'],start)
+               and EMOTIONAL_LOOK.match(finish.text,end) for start,end,role in sequence.subjects(pos+5,scene)):
+        return
+    if proof:=sequence.proof(pos-4,pos+5,scene,{prompter,listener}):
+        yield [*assignments(listener,first,second,yes,finish),
+               *assignments(prompter,prompt,challenge,commitment)],proof,set()
+
+
+def accepts_rest(sequence,pos,scene):
+    row = sequence.row(pos,scene,1)
+    if (not row or row.before.strip() or not re.fullmatch(r'(?:un|uh-huh|mm+|mhm|okay|yeah|yes)[.!]',row.words(),re.I)):
+        return
+    beat = NODS_AND_SAGS.match(row.after)
+    permission = sequence.row(pos-1,scene,1)
+    reacts = sequence.row(pos-2,scene,1)
+    if not beat or not bare(permission) or not GIVES_REST.search(permission.words()) or not reacts or reacts.before.strip():
+        return
+    owner = next((role for start,end,role in sequence.subjects(pos-2,scene)
+                  if not reacts.text[reacts.parts[-1]['end']:start].strip() and NAMED_REACTION.match(reacts.text,end)),None)
+    described = sequence.names(scene).get('the '+beat['kind'])
+    others = {role for _,_,role in sequence.subjects(pos,scene) if role not in (owner,described)}
+    if owner and len(others)<=1 and (proof:=sequence.proof(pos-2,pos,scene,{owner,described,*others})):
+        yield assignments(owner,row),proof,set()
+
+
+def witnessed_turns(sequence):
+    for pos,group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group)==1:
+            yield from report_after_observation(sequence,pos,scene)
+            yield from answers_wellbeing(sequence,pos,scene)
+            yield from flinches_at_question(sequence,pos,scene)
+            yield from asks_for_clarification(sequence,pos,scene)
+            yield from answers_a_worried_partner(sequence,pos,scene)
+            yield from wakes_and_recognizes(sequence,pos,scene)
+            yield from voice_after_action(sequence,pos,scene)
+            yield from coaches_breathing(sequence,pos,scene)
+            yield from rehearses_affirmation(sequence,pos,scene)
+            yield from accepts_rest(sequence,pos,scene)
+        elif len(group)==2:
+            yield from refuses_addressed_instruction(sequence,pos,scene)
+            yield from explains_own_comparison(sequence,pos,scene)
+        elif len(group)==3:
+            yield from repeats_out_loud(sequence,pos,scene)

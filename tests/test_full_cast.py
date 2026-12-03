@@ -15,6 +15,91 @@ from audiobook.planner import plan
 from audiobook.source_projection import SpanProjection
 
 
+@pytest.mark.parametrize('same_scene',[True,False])
+def test_descriptive_reporting_follows_the_person_just_seen(same_scene):
+    paragraphs = [
+        'She spotted movement. It was Celia, pushing against the gate. It did not budge.',
+        *([] if same_scene else ['***']),
+        '“Oh,” the girl whispered, wide-eyed.',
+        '“You ready?” said Mara.',
+        '“Yup, be right there!”',
+        'They continued up the lane.',
+    ]
+    doc = Document('The gate','text','observed-descriptive-speaker',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    roles = {'celia':{'label':'Celia'},'mara':{'label':'Mara'}}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    first,_,reply = result['full_cast']['quotation_fragments']
+    if same_scene:
+        assert [first['speaker'],reply['speaker']]==['celia','celia']
+    else:
+        assert first['speaker']!='celia'
+        assert reply['speaker']!='celia'
+    assert next(line for line in result['utterances'] if 'wide-eyed' in line['text'])['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize('last,expected',[
+    ('“You’ve got this!” he called.','ellis'),
+    ('“What time is it?” he asked.',None),
+])
+def test_concerned_partner_retains_the_voice_through_a_directed_gesture(last,expected):
+    paragraphs = [
+        'Ellis looked at him, worried. “Will you be all right?”',
+        '“Yes.”',
+        f'“Oh.” A pause. “Okay!” He gave Arun a thumbs-up. {last}',
+    ]
+    doc = Document('The gate','text','concerned-gesture-exchange',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    roles = {'ellis':{'label':'Ellis'},'arun':{'label':'Arun'}}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    quotes = result['full_cast']['quotation_fragments']
+    if expected:
+        assert [q['speaker'] for q in quotes]==['ellis','arun','ellis','ellis','ellis']
+    else:
+        assert all(q.get('basis')!='verified_cast_report' for q in quotes[2:])
+
+
+def test_the_nodding_listener_does_not_inherit_the_coachs_next_instruction():
+    paragraphs = [
+        '“I need you to trust me. Can you do that?”',
+        'Elias nodded, still trembling. “Good. Close your eyes. In. Out. In… out.”',
+        'To Elias, it felt as though a voice was washing over him. He felt Mira’s steady hands.',
+    ]
+    doc = Document('The gate','text','breathing-instructions-after-nod',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    roles = {'elias':{'label':'Elias'},'mira':{'label':'Mira'}}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    quotes = result['full_cast']['quotation_fragments']
+    assert [q['speaker'] for q in quotes]==['mira','mira']
+    assert all(line['cast']['speaker']=='narrator' for line in result['utterances']
+               if 'Elias nodded' in line['text'])
+
+
+@pytest.mark.parametrize('reprise',[True,False])
+def test_repeated_reassurance_uses_the_named_listener_and_coach(reprise):
+    paragraphs = [
+        '“Listen. We are going to finish. I promise.”',
+        'Celia swallowed and nodded. “Okay.”',
+        '“Say it.”',
+        '“We’re—we’re going to finish.”',
+        'Idris frowned. “Say it like you mean it.”',
+        '“We’re going to finish!”',
+        '“We will see this through, won’t we?”',
+        '“Yes!”',
+        '“We will see this through. And we will go home.”' if reprise else '“It is late. It is time to go home.”',
+        '“Yes!” When Celia looked up, her eyes were watery.',
+    ]
+    doc = Document('The gate','text','repeated-reassurance-exchange',[
+        Block(str(i),text,{}) for i,text in enumerate(paragraphs)])
+    roles = {'celia':{'label':'Celia'},'idris':{'label':'Idris'}}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    quotes = result['full_cast']['quotation_fragments']
+    if reprise:
+        assert [quotes[i]['speaker'] for i in (3,5,6,7,9)]==['celia','celia','idris','celia','celia']
+    else:
+        assert not any(q.get('basis')=='verified_cast_report' for q in quotes)
+
+
 @pytest.mark.parametrize('name_reveal,expected',[
     ('Daniel Rose','daniel'),
     ('Peter Rose',None),
