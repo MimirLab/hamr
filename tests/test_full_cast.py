@@ -15,6 +15,54 @@ from audiobook.planner import plan
 from audiobook.source_projection import SpanProjection
 
 
+@pytest.mark.parametrize('same_traveler',[True,False])
+def test_printed_identification_still_applies_after_the_escort_changes_chapter(same_traveler):
+    description = 'stranger' if same_traveler else 'porter'
+    texts = [
+        'The stranger looked at Vera. She took a step back.',
+        'The strength of that look startled her.',
+        'Jonas Reed',
+        'Level 6',
+        '“Yes?” said the stranger.',
+        '“Oh.” The stranger turned back to the gate.',
+        'Chapter Two',
+        f'“This way,” said Vera. She avoided turning her back to this {description}.',
+        'The passage was empty.',
+        '“Do you want us to wait?” Vera said. “Do you want us to stay here?”',
+        '“No need.”',
+        'Vera hesitated.',
+        '“It would be easy,” said Vera. “We can just wait by the door.”',
+        "The stranger shrugged as though saying, 'suit yourself'.",
+    ]
+    doc = Document('The gate','text','chapter-escort-with-printed-name',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    roles = {'vera':{'label':'Vera'},'jonas':{'label':'Jonas'}}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    quotes = {part['block']:q for q in result['full_cast']['quotation_fragments'] for part in q['parts']}
+    assert quotes['5']['speaker']=='jonas'
+    assert (quotes['10']['speaker']=='jonas')==same_traveler
+    assert quotes['13'].get('narrative_use',{}).get('kind')=='unspoken'
+
+
+@pytest.mark.parametrize('owns_blood',[True,False])
+def test_notice_of_own_blood_grounds_the_returning_speakers_reassurance(owns_blood):
+    ending = 'her own blood' if owns_blood else 'someone else’s blood'
+    texts = [
+        f'As Mara approached, she glanced down. Her coat was bloody. She realized it was {ending}.',
+        '“I’m fine,” she said. Still, they stared at her, unable to speak.',
+    ]
+    doc = Document('The gate','text','injured-reassurance',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    roles = {'mara':{'label':'Mara'}}
+    old = plan(doc,{'full_cast':{'roles':roles}},rule_revision='faithful-328')
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    quote, = result['full_cast']['quotation_fragments']
+    if owns_blood:
+        assert quote['speaker']=='mara' and quote['basis']=='verified_cast_report'
+    else:
+        assert [quote]==old['full_cast']['quotation_fragments']
+
+
 @pytest.mark.parametrize('same_scene',[True,False])
 def test_descriptive_reporting_follows_the_person_just_seen(same_scene):
     paragraphs = [

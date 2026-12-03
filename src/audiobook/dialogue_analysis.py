@@ -3577,6 +3577,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_witnessed_turns import witnessed_turns
 
             handoffs = chain(handoffs,witnessed_turns(sequence))
+        if identity_revision>=235:
+            from .dialogue_identified_exchanges import identified_exchanges
+
+            handoffs = chain(handoffs,identified_exchanges(sequence))
         for assignments,proof,replaceable in handoffs:
             if not all(supports_handoff(fragment,speaker,replaceable) for fragment,speaker in assignments):
                 continue
