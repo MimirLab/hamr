@@ -1065,8 +1065,8 @@ def test_both_wrong_model_guesses_yield_to_a_named_clarification_exchange(tmp_pa
     result = store.get(job_id)['plan']
     assert actor_rows(result,'“You what?”')==['Mira']
     assert actor_rows(result,'“We only opened yesterday.”')==['Jon']
-    decisions = result['policy']['full_cast']['analysis']['decisions'].values()
-    assert all(row['attribution_review']['verdict']=='recovered' for row in decisions)
+    decisions = result['policy']['full_cast']['analysis']['decisions']
+    assert all(row['attribution_review']['verdict']=='recovered' for row in decisions.values())
     assert sum(q.get('basis')=='cast_exchange' for q in result['full_cast']['quotation_fragments'])==2
     tickets = cast_tickets.inspect(store,job_id)['tickets']
     assert [(row['observed']['label'],row['expected']['label']) for row in tickets]==[('Jon','Mira'),('Mira','Jon')]
@@ -1074,6 +1074,10 @@ def test_both_wrong_model_guesses_yield_to_a_named_clarification_exchange(tmp_pa
     assert all(row['witnesses'] and row['origin']=='source_review' for row in tickets)
     assert cast_tickets.scan(store,job_id)['tickets']==[row['id'] for row in tickets]
     assert cast_tickets.inspect(store,job_id)['tickets']==tickets
+    cast = result['full_cast']
+    source_only = next(row['id'] for row in cast['quotation_fragments'] if row['id'] not in decisions)
+    cast['analysis']['applied'].append(source_only)
+    assert cast_tickets.recovered_speakers({**store.get(job_id),'plan':result})==tickets
 
 
 @pytest.mark.parametrize('gap', ['', 'A long silence passed.\n\n'])

@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can save a fresh book and scan its cast tickets when printed evidence resolves a passage outside the saved model review. A verified correction in a saved model review records both speaker identities in its ticket.
+
 - Full Cast combines the reviewed quotation and speaker-recovery rules with the source-grounded character story and casting stages. Saved plans keep their original reader revision.
 - The development voice catalog turns established regional pronunciation, child speaking age, selected fantasy bodies, and an edition-requested deep warrior into distinct candidate actor references.
 - The candidate stoic-warrior direction separates vocal weight from pitch. Minotaurs, liches, and giant demons use the same source-backed casting path with distinct vocal-body directions.
