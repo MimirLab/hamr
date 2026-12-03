@@ -6509,3 +6509,40 @@ def test_explicit_name_survives_two_same_subject_beats_and_a_pronoun_report(subj
     if owner:
         assert first['basis']==second['basis']=='verified_cast_report'
         assert any(u['text']=='she said.' and u['cast']['speaker']=='narrator' for u in result['utterances'])
+
+
+@pytest.mark.parametrize('case',['guided','different_inspector','different_guide','changed_tag','no_landing'])
+def test_guided_descent_uses_named_actions_and_the_distance_exchange_without_model_choices(case):
+    poses = ('Ivo knelt, pressed his palm against the stone, and closed his eyes. She nodded.'
+             if case=='different_inspector'
+             else 'Mara knelt, pressed her palm against the stone, and closed her eyes. She nodded.')
+    recognition = 'He realized it was him.' if case=='different_guide' else 'He realized it was her.'
+    ask = 'she gasped.' if case=='changed_tag' else 'he gasped.'
+    landing = 'The floor was still far below them.' if case=='no_landing' else 'Then he reached the floor.'
+    strings = (
+        f'They reached a ledge. {poses}',
+        '“Yes. There’s a shaft under this shelf.” Ivo tried to see it through the dust.',
+        f'Someone was scrambling onto his back. {recognition} '
+        'She pointed at the wall. “All right, you can climb down now.”',
+        'He took hold of the rungs and lowered himself down.',
+        f'The wall was cold under his hands. “How far left?” {ask}',
+        '“Almost there!”',
+        landing,
+    )
+    doc = Document('The old mill','text','inspection-and-guide',[
+        Block(str(i),line,{}) for i,line in enumerate(strings)
+    ])
+    result = plan(doc,{'full_cast':{'roles':{'mara':{'label':'Mara'},'ivo':{'label':'Ivo'}}}})
+    speakers = [q['speaker'] for q in result['full_cast']['quotation_fragments']]
+    expected = {
+        'guided':['mara','mara','ivo','mara'],
+        'different_inspector':[None,None,None,None],
+        'different_guide':['mara',None,None,None],
+        'changed_tag':['mara','mara',None,None],
+        'no_landing':['mara','mara',None,None],
+    }
+    assert speakers==expected[case]
+    if case=='guided':
+        assert all(q['basis']=='verified_cast_report' for q in result['full_cast']['quotation_fragments'])
+        assert any(u['text']=='he gasped.' and u['cast']['speaker']=='narrator' for u in result['utterances'])
+        assert any(u['text']==landing and u['cast']['speaker']=='narrator' for u in result['utterances'])

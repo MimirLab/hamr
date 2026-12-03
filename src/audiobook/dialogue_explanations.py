@@ -213,6 +213,38 @@ REVEALS_LOCATION = re.compile(
 EXCHANGES_A_LOOK = re.compile(
     r'[ \t]*They (?:(?:stared|looked|glanced|gazed) at (?:each other|one another)|exchanged (?:a|one) (?:glance|look))\.')
 
+INSPECTS_SURFACE = re.compile(rf'(?:^|(?<=[.!?]))[ \t]*(?P<name>{REPORT_NAME}) (?:knelt|crouched|stooped|bent down)\b')
+CONTACTS_SURFACE = re.compile(
+    r"\b(?P<possessive>his|her) (?:palm|hand|fingers) (?:against|onto|on) "
+    r"(?:the|a) (?:ground|wall|stone|floor|rock|surface)\b")
+FINISHES_INSPECTION = re.compile(r'(?P<actor>He|She) nodded\.[ \t]*$')
+CONFIRMS_OPENING = re.compile(r"(?:yes|yep|here it is|there it is|I found it|I see it)[,.!]",re.I)
+FOUND_PASSAGE = re.compile(
+    r'\b(?:tunnel|passage|shaft|doorway|stairwell|opening|vent)\b[^.!?]{0,55}\b(?:opens|leads|down|under|through|ahead)\b',re.I)
+PARTNER_LOOKS = re.compile(
+    rf'[ \t]+(?P<name>{REPORT_NAME}) (?:tried (?:to )?(?:find(?:ing)?|see(?:ing)?|look(?:ing)? for)'
+    r'|looked for|checked|searched for) it\b')
+CARRIED_GUIDE = re.compile(
+    r'(?:something|someone|somebody) (?:was )?(?:climbing|scrambling|crawling) (?:up|onto|on) '
+    r'(?P<possessive>his|her) back\.',re.I)
+RECOGNIZES_GUIDE = re.compile(
+    r'\b(?P<actor>he|she) (?:realized|realised|recognized|recognised|saw|noticed)(?: that)? it was (?P<guide>him|her)\.',re.I)
+GUIDE_POINTS = re.compile(
+    r'(?P<actor>He|She) (?:pointed|gestured|nodded) (?:at|to|toward|towards|down) (?:the|a) '
+    r'[^.!?:“”"\r\n]{1,50}\.[ \t]*$')
+DESCENT_COMMAND = re.compile(
+    r'(?:(?:okay|ok|right|all right|now),? )?(?:you (?:can|may|should|have to|need to) |just |go ahead and )?'
+    r'(?:go|climb|head|lower us|carry me|take us) down\b',re.I)
+CARRIER_DESCENDS = re.compile(
+    r'(?P<actor>He|She)\b[^"“”\r\n]{1,235}\b(?:climbed|scrambled|slid|stepped|descended'
+    r'|(?:hauled|hauling|lowered|lowering) (?P<reflexive>himself|herself)) down\b')
+DESCENT_DISTANCE = re.compile(r'how (?:much (?:farther|further|longer|is left)|far(?:ther|ther still| left)?)\?',re.I)
+EFFORT_TAG = re.compile(r'[ \t]+(?P<actor>he|she) (?:grunted|gasped|asked|managed|said)\.[ \t]*',re.I)
+NEAR_THE_END = re.compile(r'(?:almost there|nearly there|not far now|not much farther|just a little farther)[.!]',re.I)
+REACHES_LANDING = re.compile(
+    r'\b(?P<actor>he|she) (?:(?:reached|found|hit|landed on) (?:the )?(?:floor|ground|bottom|ledge)'
+    r'|let (?P<reflexive>himself|herself) drop)\b',re.I)
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -979,6 +1011,82 @@ def witnessed_search_realization(fragments, roles, blocks, order, speaker, *, ma
         if any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',()) for q,owner in assignments):
             continue
         if proof:=_uninterrupted_proof(blocks[a:e+4],manual):
+            yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
+
+
+def witnessed_guided_descent(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Use the named inspector and carrier to route a guide’s instructions and a distance exchange."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i,group in enumerate(groups):
+        if len(group)!=1:
+            continue
+        scene = group[0]['scene']
+        located = _source_paragraph(group,scene,blocks,order,manual)
+        if not located or located.before.strip() or not CONFIRMS_OPENING.match(located.words()) or not FOUND_PASSAGE.search(located.words()):
+            continue
+        start = order[located.block.id]
+        body = _body_source(blocks[start-1],manual) if start else None
+        if (not body or not (inspection:=INSPECTS_SURFACE.search(body))
+                or not (touch:=CONTACTS_SURFACE.search(body,inspection.end()))
+                or not (nod:=FINISHES_INSPECTION.search(body,touch.end()))
+                or not (checks:=PARTNER_LOOKS.match(located.after))):
+            continue
+        actor = nod['actor'].casefold()
+        names = named_roles(roles,scene)
+        guides = addressed_owners(inspection['name'],names)
+        carriers = addressed_owners(checks['name'],names)
+        if touch['possessive']!=POSSESSIVE[actor] or len(guides)!=1 or len(carriers)!=1 or guides==carriers:
+            continue
+        guide, = guides
+        carrier, = carriers
+        partner = 'he' if actor=='she' else 'she'
+        if (not (compatible(roles[guide],actor) and compatible(roles[carrier],partner))
+                or speaker(group[0]) not in (None,guide) or guide in group[0].get('excluded_speakers',())):
+            continue
+        if not (proof:=_uninterrupted_proof(blocks[start-1:start+1],manual)):
+            continue
+        if speaker(group[0]) is None:
+            yield [(group[0],guide)],proof
+
+        if i+1>=len(groups) or len(groups[i+1])!=1:
+            continue
+        instruction = _source_paragraph(groups[i+1],scene,blocks,order,manual)
+        if not instruction or order[instruction.block.id]!=start+1 or instruction.after.strip():
+            continue
+        ridden = CARRIED_GUIDE.match(instruction.before)
+        recognition = RECOGNIZES_GUIDE.search(instruction.before)
+        gesture = GUIDE_POINTS.search(instruction.before)
+        command, = instruction.quotes
+        if (not ridden or ridden['possessive'].casefold()!=POSSESSIVE[partner] or not recognition
+                or recognition['actor'].casefold()!=partner or SUBJECT[recognition['guide'].casefold()]!=actor
+                or not gesture or gesture['actor'].casefold()!=actor or recognition.end()>gesture.start()
+                or not DESCENT_COMMAND.match(instruction.words())
+                or speaker(command) not in (None,guide) or guide in command.get('excluded_speakers',())):
+            continue
+        if not (proof:=_uninterrupted_proof(blocks[start-1:start+2],manual)):
+            continue
+        if speaker(command) is None:
+            yield [(command,guide)],proof
+
+        if i+3>=len(groups) or start+5>=len(blocks) or any(len(row)!=1 for row in groups[i+2:i+4]):
+            continue
+        distance,answer = [_source_paragraph(row,scene,blocks,order,manual) for row in groups[i+2:i+4]]
+        if not distance or not answer or (order[distance.block.id],order[answer.block.id])!=(start+3,start+4):
+            continue
+        motion = _body_source(blocks[start+2],manual)
+        landing = _body_source(blocks[start+5],manual)
+        if (not motion or not (climb:=CARRIER_DESCENDS.match(motion)) or climb['actor'].casefold()!=partner
+                or climb['reflexive'] not in (None,('himself' if partner=='he' else 'herself'))
+                or not (tag:=EFFORT_TAG.fullmatch(distance.after)) or tag['actor'].casefold()!=partner
+                or not DESCENT_DISTANCE.fullmatch(distance.words()) or not NEAR_THE_END.fullmatch(answer.words())
+                or answer.before.strip() or answer.after.strip()
+                or not landing or not (reached:=REACHES_LANDING.search(landing)) or reached['actor'].casefold()!=partner
+                or reached['reflexive'] not in (None,('himself' if partner=='he' else 'herself'))):
+            continue
+        assignments = [(distance.quotes[0],carrier),(answer.quotes[0],guide)]
+        if any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',()) for q,owner in assignments):
+            continue
+        if proof:=_uninterrupted_proof(blocks[start-1:start+6],manual):
             yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
 
 

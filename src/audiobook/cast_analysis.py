@@ -1082,7 +1082,7 @@ def apply(analysis, receipt=None):
                                             witnessed_rephrased_request, witnessed_repeated_instruction,
                                             witnessed_question_after_display, witnessed_display_amount,
                                             witnessed_exchange_after_exit, witnessed_altered_form_dialogue,
-                                            witnessed_recalled_outcome, witnessed_search_realization)
+                                            witnessed_recalled_outcome, witnessed_search_realization, witnessed_guided_descent)
 
         recoveries = (witnessed_explanations,)
         if analysis.discovery['identity_revision']>=174:
@@ -1105,6 +1105,8 @@ def apply(analysis, receipt=None):
             recoveries += (witnessed_recalled_outcome,)
         if analysis.discovery['identity_revision']>=183:
             recoveries += (witnessed_search_realization,)
+        if analysis.discovery['identity_revision']>=184:
+            recoveries += (witnessed_guided_descent,)
         resolved = set()
         for recover in recoveries:
             for assignments,proof in recover(
