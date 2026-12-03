@@ -158,6 +158,25 @@ WITNESSES_DEPARTURE = re.compile(
     r'(?:go|leave|depart|(?:walk|head) (?:away|off|out))\b')
 CLOSING_THANKS = re.compile(r'\bthank(?:s| you)\b',re.I)
 
+NAMED_WATCHER = re.compile(
+    rf'(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
+    r'(?:(?:was (?:waking up|stirring|stretching)|woke(?: up)?|stirred|stretched|'
+    r'sat up|looked up|turned(?: around)?)(?:,[ \t]+[a-z]+ing(?: [a-z][a-z’\'-]*){0,4}){0,3})\.[ \t]+'
+    r'(?P<actor>He|She) (?:blinked|looked|stared|glanced) at (?P<target>him|her)\.[ \t]*')
+WATCHER_PAUSE = re.compile(
+    r'(?P<actor>He|She) (?:stared(?: on)?(?: blankly)?|blinked|paused|frowned|'
+    r'kept staring|looked (?:puzzled|confused)|said nothing)\.')
+CHECKS_EXCESS = re.compile(
+    r'(?:was (?:it|that)|did (?:I|we)[^?]{1,65})[ \t]+too[ \t]+[^?]{1,55}\?',re.I)
+ASKS_REASON = re.compile(r'(?:why|why is that|why would (?:you|it)|how come)\?',re.I)
+CONCERN_ABOUT_EXCESS = re.compile(
+    r"(?:what if|but what if|I worry|I['’]m afraid)\b[^.!?]{0,80}\btoo\b[^.!?]{1,65}[.!?]",re.I)
+EXPLANATORY_REPORT = re.compile(
+    r'[ \t]+(?P<actor>he|she)[ \t]+(?:explained|clarified|reasoned)(?:[ \t]+[a-z]+ly)?[,.][ \t]*',re.I)
+NAMED_NARRATIVE_ACTION = re.compile(
+    r'[ \t]+(?:checked|stood|turned|paused|looked|read|wrote|said|explained|'
+    r'held|put|sat|opened|finished|took|picked|smoothed)\b')
+
 PROGRESS_PHASES = {
     'source_retrieval': 'Finding character evidence',
     'identity': 'Checking character identities',
@@ -1286,6 +1305,102 @@ def witnessed_physical_reactions(analysis, fragments, speaker, verified):
             break
 
 
+def recent_named_participant(blocks, names, explainer, listener):
+    """Find the explaining character in a recent name line or a named action."""
+    from .dialogue_context import addressed_owners, narration_index
+    from .dialogue_explanations import _body_source
+    from .dialogue_identity import normalize_name
+
+    for offset,block in reversed(list(enumerate(blocks))):
+        # The caller checks the continuous range for scene breaks and other actors.
+        line = _body_source(block,None)
+        if line is None:
+            break
+        label = line.strip()
+        owners = addressed_owners(label,names)
+        if owners=={explainer}:
+            return offset
+        if not owners and person_name(label) and ' ' in label:
+            given = normalize_name(label).split()[0]
+            if addressed_owners(given,names)=={explainer} and {
+                    owner for name,owner in names.items()
+                    if normalize_name(name).split()[0]==given}=={explainer}:
+                return offset
+        for start,end,owner in narration_index(line,(),names,protect_titles=True):
+            if owner not in (explainer,listener):
+                return None
+            prefix = line[:start].rstrip()
+            if (owner==explainer and (not prefix or prefix[-1] in '.!?')
+                    and NAMED_NARRATIVE_ACTION.match(line,end)):
+                return offset
+
+
+def witnessed_observation_and_explanation(analysis, fragments, speaker, _verified):
+    """Keep an observed feat and the ensuing explanation with the two printed participants."""
+    from .dialogue_context import addressed_owners, named_roles, vocative
+    from .dialogue_exchange import SECOND_PERSON
+    from .dialogue_explanations import FIRST_PERSON, _source_paragraph
+
+    blocks = analysis.document.blocks
+    order = analysis.block_order
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for observation,check,explains,why,concern,reaction in zip(
+            groups,groups[1:],groups[2:],groups[3:],groups[4:],groups[5:]):
+        if tuple(map(len,(observation,check,explains,why,concern,reaction)))!=(1,1,2,1,1,1):
+            continue
+        explainer = speaker(explains[0])
+        if not explainer or speaker(explains[1])!=explainer:
+            continue
+        scene = observation[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,analysis.manual)
+                for group in (observation,check,explains,why,concern,reaction)]
+        if any(row is None for row in rows):
+            continue
+        opening,question,account,reason,worry,retort = rows
+        start = order[opening.block.id]
+        if ([order[row.block.id] for row in rows] != [start,start+1,start+3,start+4,start+5,start+6]
+                or any(row.before.strip() for row in rows[1:]) or any(row.after.strip() for row in rows)):
+            continue
+        watcher = NAMED_WATCHER.fullmatch(opening.before)
+        pause = WATCHER_PAUSE.fullmatch(visible_source(blocks[start+2]))
+        left,right = account.parts
+        tag = account.tag() or EXPLANATORY_REPORT.fullmatch(account.text,left['end'],right['start'])
+        if (not watcher or not pause or not tag or not opening.words().endswith(('!','?'))
+                or not CHECKS_EXCESS.fullmatch(question.words()) or not ASKS_REASON.fullmatch(reason.words())
+                or not FIRST_PERSON.search(account.words(0)) or not FIRST_PERSON.search(account.words())
+                or not CONCERN_ABOUT_EXCESS.fullmatch(worry.words())
+                or not FIRST_PERSON.search(retort.words()) or not SECOND_PERSON.search(retort.words())):
+            continue
+        person = tag['actor'].casefold()
+        observer = watcher['actor'].casefold()
+        if (person not in ('he','she') or observer==person or pause['actor'].casefold()!=observer
+                or watcher['target']!=('him' if person=='he' else 'her')):
+            continue
+        names = named_roles(analysis.roles,scene)
+        listeners = addressed_owners(watcher['name'],names)
+        if len(listeners)!=1 or explainer in listeners:
+            continue
+        listener, = listeners
+        # Prose about the named explainer leads directly into the observer’s reaction.
+        if not start or not re.match(rf'{person}\b',visible_source(blocks[start-1]),re.I):
+            continue
+        lower = max(0,start-40)
+        relative = recent_named_participant(blocks[lower:start],names,explainer,listener)
+        if relative is None or analysis.discovery['block_scenes'].get(blocks[lower+relative].id)!=scene:
+            continue
+        expected = [(observation[0],listener,explainer),(check[0],explainer,listener),
+                    (why[0],listener,explainer),(concern[0],explainer,listener),(reaction[0],listener,explainer)]
+        lines = (opening.words(),question.words(),reason.words(),worry.words(),retort.words())
+        if any(vocative(line,names) not in (None,other)
+               for line,(_,_,other) in zip(lines,expected,strict=True)):
+            continue
+        pair = {explainer,listener}
+        if proof:=continuous_pair_proof(blocks[lower+relative:start+7],analysis.roles,scene,pair,analysis.manual):
+            # Every accepted rival is checked against this exact two-participant passage.
+            assignments = [(q,owner,speaker(q) or other) for q,owner,other in expected]
+            yield assignments,proof,combined_source_proof(order,proof)
+
+
 def pronoun_reply_parts(analysis, first, intervening, reply):
     """Confirm a brief reply by tracing the printed pronouns through two adjacent turns."""
     from .dialogue_context import protected_ownership
@@ -1875,6 +1990,8 @@ def apply(analysis, receipt=None):
         recoveries = (witnessed_suggestion_refusals,witnessed_invitation_followups)
         if analysis.discovery['identity_revision']>=212:
             recoveries += (witnessed_physical_reactions,)
+        if analysis.discovery['identity_revision']>=213:
+            recoveries += (witnessed_observation_and_explanation,)
         for recover in recoveries:
             for assignments,proof,witness in recover(analysis,list(fragments.values()),attributed_name,verified):
                 missing = [(q,owner,other) for q,owner,other in assignments if attributed_name(q)!=owner]

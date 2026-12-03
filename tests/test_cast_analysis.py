@@ -3828,3 +3828,68 @@ def test_source_roles_follow_a_physical_reaction(case, continues, withdraws, exp
             assert quote['speaker'] is None
     assert [row['cast']['speaker'] for row in result['utterances']
             if 'said through clenched teeth' in row['text']]==['narrator']
+
+
+@pytest.mark.parametrize('case', ['name_line', 'named_action', 'given_name', 'shared_given_name',
+                                  'new_arrival', 'missing_name', 'different_pronoun', 'separate_scene',
+                                  'clipped_window', 'supported_rival'])
+def test_named_two_person_exchange_replaces_only_tentative_speaker_choices(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    reference = {'named_action':'Dane Liu smoothed his cuffs.','missing_name':'Daily totals'}.get(case,'Dane Liu')
+    interruption = {'new_arrival':'Owen entered.', 'separate_scene':'Chapter Two'}.get(case,'Twelve jobs completed.')
+    pronoun = 'she' if case=='different_pronoun' else 'he'
+    reporting = 'said.' if case=='named_action' else 'explained.'
+    paragraphs = {
+        'reference':reference,
+        'context':interruption,
+        'prior':'He took one last look at the scoreboard.',
+        'observation':'Mara woke, rubbing her eyes. She stared at him. “You finished all twelve?”',
+        'check':'“Did I do too much?”',
+        'pause':'She kept staring.',
+        'account':f'“I may have done the work in the wrong order,” {pronoun} {reporting} '
+                  '“I should have saved the easiest job for last.”',
+        'why':'“Why is that?”',
+        'worry':'“What if the final task is too simple now?”',
+        'reaction':'“You’re going to make me laugh.”',
+    }
+    document = Document('Daily totals','text','two-named-participants-around-an-explanation',
+                        [Block(block,line,{}) for block,line in paragraphs.items()])
+    label = 'Dane' if case in ('given_name','shared_given_name') else 'Dane Liu'
+    config = {'roles':{'dane':{'label':label},'mara':{'label':'Mara'},'owen':{'label':'Owen'}}}
+    if case=='shared_given_name':
+        config['roles']['wells'] = {'label':'Dane Wells'}
+
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    source = [{'block':block,'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+              for block,line in paragraphs.items()]
+    if case=='clipped_window':
+        source = source[1:]
+    expected = {'observation':'mara','check':'dane','why':'mara','worry':'dane','reaction':'mara'}
+    choices = {}
+    for target in cast_analysis.targets(analysis):
+        part = target['parts'][0]
+        block,identifier = part['block'],target['id']
+        role = 'dane' if block=='account' else 'owen'
+        review = {'verdict':'tentative','proposed_speaker':role,'reviewed_speaker':role}
+        if case=='supported_rival' and block=='why':
+            review.update(verdict='supported',witness=next(row for row in source if row['block']==block))
+        choices[identifier] = {'parts':target['proof'],'speaker':role,'request_sha256':'request',
+                               'attribution_review':review}
+    assert len(choices)==7
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+               'decisions':choices,'runs':[{'request_sha256':'request','targets':list(choices),'source':source}],
+               'oversized':[]}
+    result = plan(document,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    qualifies = case in ('name_line','named_action','given_name')
+    for block,role in expected.items():
+        quote, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']==block]
+        assert quote['speaker']==(role if qualifies else 'owen')
+        if qualifies:
+            assert quote['basis']=='cast_exchange'
+            assert quote['attribution_witness']['parts'][0]['block']=='reference'
+    assert all(row['cast']['speaker']=='narrator' for row in result['utterances']
+               if 'She stared at him' in row['text'] or 'explained.' in row['text'])
