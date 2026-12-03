@@ -6868,3 +6868,55 @@ def test_named_reaction_between_a_printed_term_and_its_followup_questions(case):
         assert any(u['text']==reaction and u['cast']['speaker']=='narrator' for u in result['utterances'])
     else:
         assert not any(q.get('basis')=='verified_cast_report' for q in questions)
+
+
+@pytest.mark.parametrize('case',[
+    'confirmed','different_capability_actor','different_requester','ambiguous_given_name',
+    'different_status','declined','profile_has_other_name','undocumented_request',
+])
+def test_capability_reply_and_membership_follow_the_named_participants(case):
+    tag = 'she said.' if case=='different_capability_actor' else 'he said.'
+    person = 'Nora Mars' if case=='different_requester' else 'Lina Mora'
+    status = 'Team: Repair Crew' if case=='different_status' else 'Team: Survey Team'
+    acceptance = 'He declined.' if case=='declined' else 'He accepted.'
+    profile = 'Nora Mars' if case=='profile_has_other_name' else person
+    prompt = 'You can accept a membership request here.' if case=='undocumented_request' else 'Accept? (Y/N)'
+    strings = (
+        'The label read Old Channel.',
+        '“That’s strange,” said Lina.',
+        '“Old Channel?” Ivo blinked. “Are there other channels?”',
+        'Lina looked at him. “Of course. It’s a separate route.”',
+        f'“No idea,” {tag} “But neither of us can read it. You know any codes?”',
+        'She shook her head. “I wonder how much the library would pay for it…”',
+        'He offered to sell it and split the money, but she shook her head.',
+        '“Nah. I’m part of your team now. Wait…” She tapped her forehead. “I forgot to request it. Here—”',
+        f'{person} requests to join the Survey Team (A)',
+        prompt,
+        acceptance,
+        profile,
+        'Level 18',
+        status,
+        '“Great!” She smiled. “Now we can work together.” She packed the chart.',
+    )
+    doc = Document('The chart','text','membership-evidence',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    roles = {name.lower():{'label':name} for name in ('Ivo','Lina','Nora')}
+    if case=='ambiguous_given_name':
+        roles['another_lina'] = {'label':'Lina Moss'}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    fragments = result['full_cast']['quotation_fragments']
+    capability = [q for q in fragments if q['parts'][0]['block'] in ('4','5')]
+    membership = [q for q in fragments if q['parts'][0]['block'] in ('7','14')]
+    if case=='different_capability_actor':
+        assert not any(q.get('basis')=='verified_cast_report' for q in capability)
+    else:
+        assert [q['speaker'] for q in capability]==['ivo','ivo','lina']
+        assert all(q['basis']=='verified_cast_report' for q in capability)
+    if case=='confirmed':
+        assert [q['speaker'] for q in membership]==['lina']*4
+        assert all(q['basis']=='verified_cast_report' for q in membership)
+        assert [p['block'] for p in membership[-1]['attribution_witness']['parts']]==list(map(str,range(len(strings))))
+        for position in range(8,14):
+            assert any(str(position) in row['sources'] and row['cast']['speaker']=='narrator'
+                       for row in result['utterances'])
+    else:
+        assert not any(q.get('basis')=='verified_cast_report' for q in membership)

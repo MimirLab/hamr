@@ -9,6 +9,7 @@ from .dialogue_actions import DIRECTED_WATCH_ASIDE, REPORT_NAME
 from .dialogue_analysis import ADVERBIAL_PRONOUN_REPORT, ALTERED_VOICE_REPORT, OUTCRY_AND_RECOIL, visible_source
 from .dialogue_context import addressed_owners, compatible, named_roles, protected_ownership, vocative
 from .dialogue_exchange import EMBARRASSED_BEAT, NEW_PARTICIPANT, OBJECTION, SECOND_PERSON, VISIT_BREAK
+from .dialogue_identity import normalize_name
 from .dialogue_visits import ENTRY
 
 
@@ -397,6 +398,37 @@ NAMED_INFORMED_REACTION = re.compile(
 AFFIRMS_KNOWLEDGE = re.compile(r'(?:of course|yes|obviously|certainly|everyone knows that)[,.!]',re.I)
 ECHOED_SOURCE_TERM = re.compile(
     r"(?P<term>[A-Z][^\W_]*(?:[ \t]+[^\W_]+(?:[’'-][^\W_]+)*){0,4})\?")
+
+UNSURE_REPLY = re.compile(r"(?:(?:I )?don[’']t know|(?:I[’']m )?not sure|no idea)[,.!]",re.I)
+SHARED_INABILITY = re.compile(
+    r"\b(?:neither of us (?:can|could|knows how to)|we (?:can[’']t|cannot|couldn[’']t))\b",re.I)
+ASKS_CAPABILITY = re.compile(
+    r"(?:(?:do )?you (?:know|have|use)|can you (?:use|read|operate|handle)|(?:are|were) you able to)"
+    r" [^.!?]{2,100}\?",re.I)
+CONSIDERS_TRADE = re.compile(
+    r"\bI wonder\b[^.!?]{1,100}\b(?:sell|pay|buy|trade|offer|cost|fetch|be worth)\b",re.I)
+DECLINES_SHARED_OFFER = re.compile(
+    r'(?P<offerer>He|She) offered to [^.!?\r\n]{1,95}\b(?:split|share)\b[^.!?\r\n]{1,65},'
+    r' but (?P<listener>he|she) shook (?P<possessive>his|her) head\.[ \t]*$')
+REMEMBERS_MEMBERSHIP = re.compile(
+    r"\bI(?:[’']m| am) (?:one of yours|part of (?:your|the) (?:team|group|faction|guild|crew)|with you now)\b",re.I)
+REQUESTS_MEMBERSHIP = re.compile(
+    r"\b(?:forgot to (?:request|ask|apply)|(?:let me|I(?:[’']ll| will)) (?:send|make|submit) (?:the|a|my) request)\b",re.I)
+REMEMBERING_GESTURE = re.compile(
+    r'[ \t]+(?P<actor>he|she) (?:slapped|tapped|smacked) (?P<possessive>his|her) (?:head|forehead)\.[ \t]+',re.I)
+MEMBERSHIP_REQUEST = re.compile(
+    rf'(?P<name>{REPORT_NAME}) requests to join (?:the )?(?P<group>[^\W\d_][\w’ -]{{1,75}}?)'
+    r'(?: \([A-Za-z0-9+-]+\))?')
+ACCEPTS_REQUEST_PROMPT = re.compile(r'Accept\? \((?:Y/N|Yes/No)\)',re.I)
+ACCEPTS_REQUEST_ACTION = re.compile(r'(?P<actor>He|She) (?:did|accepted(?: it)?|approved(?: it)?|confirmed(?: it)?)\.')
+GROUP_STATUS = re.compile(r'(?:Faction|Group|Team|Guild|Crew|Membership):[ \t]+(?P<group>[^\r\n]+)',re.I)
+PROFILE_FIELD = re.compile(r'(?:(?:Essence )?Level:?[ \t]+\d+|(?:Class|Rank|Status):[ \t]+[^.!?\r\n]+)',re.I)
+CELEBRATES_JOINING = re.compile(r"(?:all right|alright|great|yes|I[’']m in|excellent)[.!]",re.I)
+MEMBERSHIP_PICKUP = re.compile(
+    r"\b(?:now you[’']re stuck with me|I(?:[’']m| am) in|we(?:[’']re| are) on the same (?:team|side)|"
+    r"now we can work together|now I[’']m officially (?:in|one of you))\b",re.I)
+JOINS_WITH_A_SMILE = re.compile(
+    r'[ \t]+(?P<actor>he|she) (?:grinned|smiled)(?: (?:his|her) (?:[a-z]+ )?(?:grin|smile)| [a-z]+ly)?\.[ \t]+',re.I)
 
 
 @dataclass(frozen=True)
@@ -1843,6 +1875,115 @@ def witnessed_echoed_term_questions(fragments, roles, blocks, order, speaker, *,
                 if proof:=_uninterrupted_proof(blocks[start:c+1],manual):
                     yield [(q,owner) for q in questions if speaker(q) is None and q['speaker'] is None],proof
                 break
+
+
+def witnessed_capability_exchange(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Keep the answer to a capability question with the previously named pair."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(len(groups)-3):
+        questions,explanation,followup,answer = groups[i:i+4]
+        if tuple(map(len,(questions,explanation,followup,answer)))!=(2,1,2,1):
+            continue
+        observer = speaker(questions[-1])
+        prior = questions[-1].get('attribution_witness',{}).get('parts')
+        if (not observer or not prior or any(speaker(q)!=observer or q.get('basis')!='verified_cast_report'
+                                             for q in questions)):
+            continue
+        scene = questions[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in (questions,explanation,followup,answer)]
+        if any(row is None for row in rows):
+            continue
+        inquiry,initial_reply,capability,alternative = rows
+        a,b,c,d = (order[row.block.id] for row in rows)
+        if ((b,c,d)!=(a+1,a+2,a+3) or any(row.after.strip() for row in rows)
+                or capability.before.strip()):
+            continue
+        informed = NAMED_INFORMED_REACTION.fullmatch(initial_reply.before)
+        tag = capability.tag()
+        shake = HEAD_SHAKE.fullmatch(alternative.before)
+        last_question = re.split(r'[.!?]+[ \t]+',capability.words())[-1]
+        if (not informed or not tag or not shake or not UNSURE_REPLY.fullmatch(capability.words(0))
+                or not SHARED_INABILITY.search(capability.words()) or not ASKS_CAPABILITY.fullmatch(last_question)
+                or not CONSIDERS_TRADE.search(alternative.words())):
+            continue
+        actor,partner = tag['actor'].casefold(),shake['actor'].casefold()
+        if actor==partner or SUBJECT[informed['target']]!=actor or shake['possessive']!=POSSESSIVE[partner]:
+            continue
+        owners = addressed_owners(informed['name'],named_roles(roles,scene))
+        if len(owners)!=1 or observer in owners:
+            continue
+        listener, = owners
+        assignments = [(q,observer) for q in followup]+[(answer[0],listener)]
+        if (not compatible(roles[observer],actor) or not compatible(roles[listener],partner)
+                or speaker(explanation[0]) not in (None,listener)
+                or any(speaker(q) not in (None,owner) or q['speaker'] not in (None,owner)
+                       or owner in q.get('excluded_speakers',()) for q,owner in assignments)):
+            continue
+        start = min(order[p['block']] for p in prior)
+        if proof:=_uninterrupted_proof(blocks[start:d+1],manual):
+            yield [(q,owner) for q,owner in assignments if speaker(q) is None and q['speaker'] is None],proof
+
+
+def witnessed_membership_request(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Link an announced request and celebration using matching printed membership records."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for earlier,joining,celebrating in zip(groups,groups[1:],groups[2:]):
+        if tuple(map(len,(earlier,joining,celebrating)))!=(1,2,2) or not (owner:=speaker(earlier[0])):
+            continue
+        scene = earlier[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in (earlier,joining,celebrating)]
+        if any(row is None for row in rows):
+            continue
+        alternative,announcement,accepted = rows
+        a,b,c = (order[row.block.id] for row in rows)
+        if (b!=a+2 or not 6<=c-b<=10 or announcement.before.strip() or announcement.after.strip()
+                or accepted.before.strip()):
+            continue
+        shake = HEAD_SHAKE.fullmatch(alternative.before)
+        offer = _body_source(blocks[a+1],manual)
+        declined = DECLINES_SHARED_OFFER.search(offer) if offer else None
+        first,last = announcement.parts
+        gesture = REMEMBERING_GESTURE.fullmatch(announcement.text,first['end'],last['start'])
+        if (not shake or not declined or not gesture or not REMEMBERS_MEMBERSHIP.search(announcement.words(0))
+                or not REQUESTS_MEMBERSHIP.search(announcement.words()) or not announcement.words().endswith(('—','–','…','--'))):
+            continue
+        actor = shake['actor'].casefold()
+        if (shake['possessive']!=POSSESSIVE[actor] or declined['listener']!=actor
+                or declined['offerer'].casefold()==actor or declined['possessive']!=POSSESSIVE[actor]
+                or gesture['actor'].casefold()!=actor or gesture['possessive']!=POSSESSIVE[actor]):
+            continue
+        records = [_body_source(block,manual) for block in blocks[b+1:c]]
+        if any(text is None for text in records):
+            continue
+        request,prompt,decision,profile,*details,status = records
+        membership = MEMBERSHIP_REQUEST.fullmatch(request)
+        action = ACCEPTS_REQUEST_ACTION.fullmatch(decision)
+        joined = GROUP_STATUS.fullmatch(status)
+        if (not membership or not ACCEPTS_REQUEST_PROMPT.fullmatch(prompt) or not action
+                or action['actor'].casefold()!=declined['offerer'].casefold() or profile!=membership['name']
+                or not joined or normalize_name(joined['group'])!=normalize_name(membership['group'])
+                or any(not PROFILE_FIELD.fullmatch(field) for field in details)):
+            continue
+        names = named_roles(roles,scene)
+        requesters = addressed_owners(membership['name'],names)
+        if not requesters:
+            given = normalize_name(membership['name']).partition(' ')[0]
+            requesters = {identifier for label,identifier in names.items() if normalize_name(label).partition(' ')[0]==given}
+        if requesters!={owner}:
+            continue
+        first,last = accepted.parts
+        smile = JOINS_WITH_A_SMILE.fullmatch(accepted.text,first['end'],last['start'])
+        followthrough = accepted.after.strip().casefold()
+        if (not smile or smile['actor'].casefold()!=actor
+                or followthrough and not followthrough.startswith(actor+' ')
+                or not CELEBRATES_JOINING.fullmatch(accepted.words(0)) or not MEMBERSHIP_PICKUP.search(accepted.words())
+                or any(speaker(q) not in (None,owner) or q['speaker'] not in (None,owner)
+                       or owner in q.get('excluded_speakers',()) for q in (*joining,*celebrating))):
+            continue
+        prior = earlier[0].get('attribution_witness',{}).get('parts',())
+        start = min((order[p['block']] for p in prior),default=a)
+        if proof:=_uninterrupted_proof(blocks[start:c+1],manual):
+            yield [(q,owner) for q in (*joining,*celebrating) if speaker(q) is None and q['speaker'] is None],proof
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):
