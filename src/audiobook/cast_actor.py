@@ -424,6 +424,21 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
               'identity':identity,
               'durable_facts':{identifier:durable[identifier] for identifier in priority},
               'portrayal':[{name:section[name] for name in ('topic','text','claims')} for section in context]}
+    if source_voice_fit>=21 and revision>=4 and not context:
+        observations = defaultdict(dict)
+        for identifier,row in claims.items():
+            facet = row['facet']
+            if (facet in PORTRAYAL and row.get('role')==role['id']
+                    and row['scope'] in STABLE and row['stance']=='asserted'
+                    and row['basis']=='narrator_assertion' and row.get('witnesses')
+                    and not temporary(identifier)):
+                topic = observations[facet]
+                if len(topic)<2:
+                    statement = ' '.join(row['statement'].casefold().split())
+                    topic.setdefault(statement,{'claim':identifier,**{name:row[name]
+                                                for name in ('facet','scope','statement')}})
+        if observations:
+            result['portrayal_observations'] = [card for topic in observations.values() for card in topic.values()]
     if source_voice_fit>=19 and result['edition_direction']:
         clauses = [clause.strip() for clause in EDITION_CUE_BREAK.split(result['edition_direction'])]
         result['edition_pronunciation'] = [cue for cue in clauses
@@ -742,6 +757,9 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
              'durable_facts':{slot:durable[identifier] for slot,identifier in slots.items()},
              'portrayal':[{name:item[name] for name in ('topic','text')}
                           for item in projection['portrayal'][:3 if compact else 7]]}
+    if observations:=projection.get('portrayal_observations'):
+        state['portrayal_observations'] = [{name:item[name] for name in ('facet','scope','statement')}
+                                           for item in observations]
     if typed:
         state['observed_vocal_range'] = projection['vocal_range'][:2 if compact else 4]
         if fixed:
@@ -772,6 +790,12 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
                 'dealing with pressure or other people into phrasing, attack or resonance. '
                 'Use the ordinary voice in this reference and leave room for relationship or '
                 'scene-specific variation. Preserve every established vocal fact.')
+        elif observations:
+            guidance += (
+                ' Prefer observations that explain a recurring attitude or decision over a description '
+                'of one incident. Keep a specific relationship tied to the people named. Choose one '
+                'ordinary phrasing gesture from the open options and leave room for changes with '
+                'different listeners. Preserve every established vocal fact.')
         if typed and 'age' in fixed and projection.get('narrated_ages'):
             guidance += (' Fit the open acoustic properties to the specified speaking age. '
                          'Keep any independently established vocal traits.')
@@ -1044,8 +1068,9 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
         if row.get('input_sha256')!=binding:
             if row:
                 refresh_contrasts(ledger,{identifier})
-            same_pronunciation = ('narrated_ages' in projection and row.get('input_sha256')==key(
-                {name:value for name,value in projection.items() if name!='narrated_ages'}))
+            same_pronunciation = any(field in projection and row.get('input_sha256')==key(
+                {name:value for name,value in projection.items() if name!=field})
+                for field in ('narrated_ages','portrayal_observations'))
             pronunciation_fields = ('pronunciation','pronunciation_observation') if same_pronunciation else ()
             row = {'input_sha256':binding,**{name:row[name] for name in pronunciation_fields if name in row}}
         if 'design' in row or 'error' in row:
@@ -1169,6 +1194,8 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), so
     return {'status':'proposed','input_sha256':row['input_sha256'],'profile':profile,
             **reference,
             'scene_evidence':scene,
+            **({'portrayal_observations':projection['portrayal_observations']}
+               if 'portrayal_observations' in projection else {}),
             **({'explicit_voice_properties':fixed} if fixed else {}),
             **({'narrator_presentation':projection['narrator_presentation']}
                if 'narrator_presentation' in projection else {}),

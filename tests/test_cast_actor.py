@@ -1181,3 +1181,69 @@ def test_a_reported_speech_pattern_can_shape_casting_after_character_review():
     new,_ = cast_actor.project(role,{**biography,'persona_revision':cast_persona.REVISION})
     assert old['portrayal']==[]
     assert new['portrayal']==[section]
+
+
+@pytest.mark.parametrize('compact',[False,True])
+def test_a_witnessed_relationship_reaches_the_actor_when_the_summary_abstains(compact):
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT
+
+    role,biography = character()
+    relationship = {
+        'id':'trust','role':'bea','related_role':'eli','facet':'relationships','scope':'recurring_habit',
+        'basis':'narrator_assertion','stance':'asserted',
+        'statement':'Bea trusted Eli because he listened when she doubted him.',
+        'witnesses':[{'block':'workshop','start':0,'end':15,'text':'Bea rang twice.'},
+                     {'block':'workshop','start':15,'end':73,
+                      'text':'She trusted Eli because he listened when she doubted him.'}],
+    }
+    briefly_angry = {**relationship,'id':'angry','facet':'speech_behavior','scope':'temporary_state',
+                     'observed_at':[],
+                     'witnesses':[{'block':'stairs','start':0,'end':13,'text':'Bea was angry.'}]}
+    other = {**relationship,'id':'sister','related_role':'inez','statement':'Bea trusts her sister.',
+             'witnesses':[{'block':'garden','start':0,'end':21,'text':'Bea trusts her sister.'}]}
+    biography['claims'] += [
+        {**relationship,'id':'foreign','role':'eli','facet':'public_mask'},
+        {**relationship,'id':'reported','basis':'third_party_report','facet':'public_mask'},
+        {**relationship,'id':'uncertain','stance':'hypothetical','facet':'public_mask'},
+        {**relationship,'id':'missing','witnesses':[],'facet':'public_mask'},
+        {**relationship,'id':'incident','scope':'event','facet':'public_mask'},
+        {**relationship,'id':'overlap','facet':'public_mask','witnesses':briefly_angry['witnesses']},
+        briefly_angry,
+        other,
+        {**other,'id':'duplicate','statement':'Bea  trusts her sister.'},
+        relationship,
+        {**other,'id':'neighbor','statement':'Bea relies on a neighbor.'},
+    ]
+    old,_ = cast_actor.project(role,biography,source_voice_fit=CAST_SOURCE_VOICE_FIT['faithful-307'])
+    fit = CAST_SOURCE_VOICE_FIT['faithful-308']
+    projection,_ = cast_actor.project(role,biography,source_voice_fit=fit)
+    assert old['portrayal']==projection['portrayal']==[]
+    trace = [{'claim':row['id'],**{name:row[name] for name in ('statement','facet','scope')}}
+             for row in (other,relationship)]
+    observed = [{name:value for name,value in card.items() if name!='claim'} for card in trace]
+    assert projection=={**old,'portrayal_observations':trace}
+    book_accent = cast_actor.editorial_pronunciation()
+    model = Model([acoustic_reply()])
+    profile,_ = cast_actor.request(model,projection,compact=compact,accent=book_accent)
+    assert model.calls[0]['portrayal_observations']==observed
+    assert all(profile[name]==value for name,value in book_accent.items())
+    ledger = {'revision':cast_actor.REVISION,'profiles':{
+        role['id']:{'input_sha256':key(projection),'design':profile}}}
+    proposal = cast_actor.inspect(role,biography,ledger,source_voice_fit=fit)
+    assert proposal['portrayal_observations']==trace
+    assert relationship['statement'] not in proposal['reference_direction']
+
+    earlier = {'input_sha256':key(old),'design':profile,'pronunciation':book_accent,
+               'pronunciation_observation':{'previous':True}}
+    ledger['profiles'][role['id']] = earlier
+    model = Model([acoustic_reply()])
+    analysis = SimpleNamespace(roles={role['id']:role},source_voice_fit=fit,source_presentations={},
+                               discovery={'dialogue_turns':[]})
+    cast_actor.complete(lambda:model,[(role['id'],biography)],analysis,ledger,lambda _:None)
+    assert model.calls[0]['portrayal_observations']==observed
+    assert ledger['profiles'][role['id']]['pronunciation_observation']==earlier['pronunciation_observation']
+
+    biography['sections'] = [{'topic':'relationships','text':relationship['statement'],'claims':['trust']}]
+    verified,_ = cast_actor.project(role,biography,source_voice_fit=fit)
+    assert verified['portrayal']==biography['sections']
+    assert 'portrayal_observations' not in verified
