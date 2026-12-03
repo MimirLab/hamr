@@ -4648,3 +4648,24 @@ def test_choice_review_rejects_a_bystander_and_an_unrelated_owned_line():
     ledger = {'revision':cast_claims.REVISION,'packets':{'ferry':{'windows':{'all':window}}}}
     result = cast_claims.accepted([packet],ledger)['inez']
     assert set(result['claims'])=={right}
+
+
+def test_characterization_retrieves_a_printed_source_of_satisfaction(tmp_path):
+    from audiobook.cast_evidence import packets
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'return.md'
+    outlook = 'From that day on, Tomas resolved to teach any pupil who came. True happiness came from seeing them learn.'
+    source.write_text('\n\n'.join((
+        '“The lesson is over,” said Tomas.', 'The old classroom had stone walls.', '“Wait here,” said Tomas.',
+        outlook, 'Tomas locked the door.', 'A dog lay under a tree.', '“Let us go,” said Tomas.',
+    )), encoding='utf-8')
+    graph = Analysis(inspect_source(source), {})
+    role = next(identifier for identifier,row in graph.roles.items() if row['label']=='Tomas')
+
+    def characterizing(revision):
+        return [row['source']['text'] for packet in packets(graph,4096,role_evidence_revision=revision)
+                if packet['role']==role and packet['group']=='characterization' for row in packet['evidence']]
+
+    assert outlook not in characterizing(29)
+    assert outlook in characterizing(30)

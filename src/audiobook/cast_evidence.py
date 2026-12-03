@@ -9,7 +9,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 29
+ROLE_EVIDENCE_REVISION = 30
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -125,6 +125,17 @@ CHARACTERIZATION_SIGNALS = (
 CONTINUITY_SIGNALS = (
     r'\b(?:is|was|were|are) still\b[^.!?\r\n]{1,125}\b(?:but (?:now|this time)|as ever)\b',
     r'\b(?:overjoyed|lit up|brightened|came alive|wouldn[’\']t back down)\b',
+)
+OUTLOOK_SIGNALS = (
+    r'\b(?:true|real) (?:happiness|freedom|courage|loyalty|fulfillment|fulfilment)\b',
+    r'\b(?:what (?:really )?mattered (?:most )?to|what gave [^.!?]{1,35} meaning|'
+    r'what [^.!?]{1,25} lived for|most important thing in [^.!?]{1,25} life)\b',
+    r'\bfrom (?:now|then|that (?:day|night|point)) on, [^.!?]{1,65}\b(?:decided|resolved|vowed)\b',
+)
+OUTLOOK_QUESTION = (
+    ' Keep a stated principle or source of satisfaction when it makes their choices '
+    'in other situations intelligible. A new resolution establishes their intention '
+    'at that point. Look for separate conduct before calling it a habit.'
 )
 CONTINUITY_QUESTION = (
     ' Preserve an explicit lasting trait when the narrator contrasts what stayed the same with '
@@ -718,6 +729,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             question += CONTINUITY_QUESTION
         questions = {**questions,'characterization':(facets,None,question)}
         characterization_cue = re.compile('|'.join(characterization_signals),re.I)
+    outlook_cue = re.compile('|'.join(OUTLOOK_SIGNALS),re.I) if role_evidence_revision>=30 else None
     general_facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
     labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
     # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
@@ -783,9 +795,15 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             candidates = rows
             signals = PORTRAYAL_SIGNALS.get(group,()) if role_evidence_revision>=13 else ()
             if group=='characterization':
+                outlook = {row['id'] for row,weight in rows if weight>=2 and outlook_cue
+                           and outlook_cue.search(row['source']['text'])
+                           and has_role_narration(row,role,outside_dialogue=True)}
                 candidates = [(row,weight) for row,weight in rows
-                              if weight>=2 and characterization_cue.search(row['source']['text'])]
+                              if weight>=2 and (row['id'] in outlook or characterization_cue.search(row['source']['text']))]
                 signals = characterization_signals
+                if outlook:
+                    signals += OUTLOOK_SIGNALS
+                    prompt += OUTLOOK_QUESTION
             if group in ('relationships','turning_points') and role in contexts:
                 additions = dict(contexts[role])
                 candidates = [entry for entry in rows if entry[0]['id'] not in additions]
