@@ -7036,3 +7036,41 @@ def test_delivery_asides_do_not_attach_a_different_speakers_reply(report):
     labels = {role['id']:role['label'] for role in cast['roles']}
     assert labels[cast['quotation_fragments'][-1]['speaker']]=='Vera'
     assert [u['cast']['speaker'] for u in result['utterances'] if report in u['text']]==['narrator']
+
+
+@pytest.mark.parametrize(('text','wording','kind'), [
+    ('Lena shrugged as though saying, ‘Go ahead’.','‘Go ahead’','unspoken'),
+    ('She was about to say, “I can help,” but she didn’t need to.','“I can help,”','unspoken'),
+    ('It was what Lena called ‘the second entrance.’','‘the second entrance.’','quoted_label'),
+    ('Lena decided to call it “the second entrance.”','“the second entrance.”','quoted_label'),
+    ('She assumed it meant ‘the upstairs room’.','‘the upstairs room’','quoted_label'),
+    ('‘The upstairs room’ now was little more than a closet.','‘The upstairs room’','quoted_label'),
+])
+def test_embedded_labels_and_withheld_words_stay_with_the_narrator(text,wording,kind):
+    from audiobook import cast_analysis
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+
+    source = text+' “Use this door,” said Lena.'
+    doc = Document('The stairs','text','embedded-quotation',[Block('body',source,{})])
+    result = plan(doc,{'full_cast':True})
+    embedded,direct = result['full_cast']['quotation_fragments']
+    use = embedded['narrative_use']
+    assert use['kind']==kind and embedded['speaker'] is None
+    assert wording in source[use['source']['start']:use['source']['end']]
+    assert direct['basis']=='explicit_reporting_clause'
+    assert [u['cast']['speaker'] for u in result['utterances'] if wording in u['text']]==['narrator']
+    analysis = Analysis(doc,{},shared_speech=True,identity_revision=for_rules(result['rule_revision']))
+    assert embedded['id'] not in {q['id'] for q in cast_analysis.targets(analysis)}
+
+
+@pytest.mark.parametrize('source', [
+    'Lena shrugged before saying, “I can help.”',
+    'She was about to say, “I can help,” but then she spoke louder.',
+    'She was about to say, “I can help,” but he didn’t need to.',
+    '“Go upstairs,” Lena called.',
+])
+def test_embedded_prose_cues_leave_possible_spoken_words_available(source):
+    doc = Document('The stairs','text','speech-prose-boundary',[Block('body',source,{})])
+    quote, = plan(doc,{'full_cast':True})['full_cast']['quotation_fragments']
+    assert 'narrative_use' not in quote

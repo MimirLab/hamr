@@ -49,6 +49,44 @@ CITED_AFTERTHOUGHT = re.compile(
     r'(?:wanted|thought|knew|remembered|wondered|felt|hoped|decided|doubted|believed|wished)\b')
 
 
+GESTURE_AS_SPEECH = re.compile(
+    r'\b(?:shrugged|nodded|winked|gestured|shook (?:his|her|their) head)'
+    r'(?:[ \t]+[a-z]+ly)?[ \t]+as (?:if|though)[ \t]+saying[ \t]*[:,]?[ \t]*$',re.I)
+ABOUT_TO_SPEAK = re.compile(
+    r'\b(?P<actor>I|he|she|they|we)[ \t]+(?:was|were)[ \t]+about to '
+    r'(?:say|ask|reply|answer|whisper)[ \t]*[:,]?[ \t]*$',re.I)
+WITHHELD_SPEECH = re.compile(
+    r'[ \t]*,?[ \t]+but[ \t]+(?P<actor>I|he|she|they|we)[ \t]+'
+    r'(?:(?:didn[’\x27]t|did not)[ \t]+(?:need to|say it)|kept quiet|thought better of it)'
+    r'[ \t]*(?=[.!?]|$)',re.I)
+LABEL_INTRODUCTION = re.compile(
+    rf'\b(?:what[ \t]+(?:he|she|they|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})[ \t]+called'
+    r'|(?:decided|chose|preferred)[ \t]+to[ \t]+call[ \t]+(?:it|this|that)'
+    r'|meant)[ \t]+$')
+LABEL_PREDICATE = re.compile(
+    r'[ \t]+(?:now[ \t]+(?:was|were)|(?:was|were)[ \t]+now)[ \t]+'
+    r'(?:little more than|no more than|nothing but|just|only)\b',re.I)
+LABEL_CONTENT = re.compile(r"[^\W_]+(?:[-’'][^\W_]+)*(?:[ \t]+[^\W_]+(?:[-’'][^\W_]+)*){0,7}[.]?")
+
+
+def embedded_prose(text, start, end):
+    '''Return a same-paragraph witness that the quote describes wording or withheld speech.'''
+    left = text[max(0,start-140):start].rsplit('\n\n',1)[-1]
+    right = text[end:end+120].split('\n\n',1)[0]
+    if gesture:=GESTURE_AS_SPEECH.search(left):
+        return 'unspoken',start-len(left)+gesture.start(),end
+    if ((intro:=ABOUT_TO_SPEAK.search(left)) and (denial:=WITHHELD_SPEECH.match(right))
+            and intro['actor'].casefold()==denial['actor'].casefold()):
+        return 'unspoken',start-len(left)+intro.start(),end+denial.end()
+    if not LABEL_CONTENT.fullmatch(text[start+1:end-1]):
+        return None
+    if label:=LABEL_INTRODUCTION.search(left):
+        return 'quoted_label',start-len(left)+label.start(),end
+    if (text[start] in ("'",'‘') and (description:=LABEL_PREDICATE.match(right))):
+        return 'quoted_label',start,end+description.end()
+    return None
+
+
 def witness(text, start, end, *, reported_phrases=False, recalled_sayings=False):
     """Return the printed context that identifies a quotation as part of the prose."""
     left = text[max(0,start-120):start].rsplit('\n\n',1)[-1]

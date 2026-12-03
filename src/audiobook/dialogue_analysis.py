@@ -2017,23 +2017,31 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             portrayal_witnesses.extend(witnesses(text,context,locations,open_quote,scene))
         if identity_revision>=9:
-            from .cast_quotation_use import witness
+            from .cast_quotation_use import embedded_prose, witness
 
             spoken = {(row['quote'].start,row['quote'].end) for row in direct}
             group_turns = {row['turn'] for row in shared if row['scene']==scene}
+            embedded = set()
             for row in context:
                 first,last = row['start'],row['end']
                 fragment = row['fragment']
-                if (fragment['id'] in group_turns or (first,last) in spoken or len(fragment['parts'])!=1
+                if (fragment['id'] in group_turns or len(fragment['parts'])!=1
                         or fragment.get('narrative_use')):
                     continue
-                if use := witness(text,first,last,reported_phrases=identity_revision>=120,
-                                  recalled_sayings=identity_revision>=159):
+                use = embedded_prose(text,first,last) if identity_revision>=200 else None
+                if not use and (first,last) not in spoken:
+                    use = witness(text,first,last,reported_phrases=identity_revision>=120,
+                                  recalled_sayings=identity_revision>=159)
+                if use:
                     kind,start,end = use
                     parts = source_parts(start,end)
                     if len(parts)==1:
                         fragment['narrative_use'] = {'kind':kind,'source':parts[0],
                                                      'visible_sha256':digest(text[start:end].encode())}
+                        if kind in ('unspoken','quoted_label'):
+                            embedded.add((first,last))
+            if embedded:
+                direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in embedded]
         for observed in direct:
             if intro:=observed.pop('introduced_subject',None):
                 label,mention_start,mention_end,start = intro
@@ -2303,7 +2311,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     roles[role]['discovery'] = 'narrated_family_member'
 
     def attribute(fragment, identifier, basis, observed=None):
-        if fragment.get('narrative_use',{}).get('kind')=='unconfirmed_report':
+        if fragment.get('narrative_use',{}).get('kind') in ('unconfirmed_report','unspoken','quoted_label'):
             return
         turn = fragment['id']
         delivery = recipes.get(observed['verb']) if observed else None
