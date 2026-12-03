@@ -693,3 +693,38 @@ def test_mixed_closing_does_not_take_an_unverified_pronoun_as_a_narrative_reacti
     source = '"All right.” I gestured at the gate. "Then we can go."'
     flags = {'mixed_top_level':True,'corroborated_double_closers':True}
     assert quotations(source,**flags,reaction_double_closers=True)==quotations(source,**flags)
+
+
+def test_nested_mixed_single_close_leaves_the_following_outer_and_next_turn_available():
+    first = '''"Did he really ask ‘Could we take the stairs?'"'''
+    next_turn = '"Let’s check," said Rhea.'
+    source = f'{first}\n\n{next_turn}'
+    found = quotations(source,structured_mixed_quotes=True)
+    assert not found.unresolved
+    enclosing,nested,following = found.quotations
+    assert source[enclosing.start:enclosing.end]==first and enclosing.depth==0
+    assert enclosing.parent_start is None and nested.parent_start==enclosing.start
+    assert source[nested.start:nested.end]=="‘Could we take the stairs?'" and nested.mixed_delimiters
+    assert source[following.start:following.end]=='"Let’s check,"' and following.parent_start is None
+
+
+def test_bounded_narrative_between_two_mixed_quotations_does_not_join_them():
+    first,second = '"Are you going?”','“Are you coming back tonight?"'
+    bridges = ('She paused.','He licked his lips.','He’d never been sure about it.')
+    flags = {'mixed_top_level':True,'corroborated_double_closers':True}
+    for bridge in bridges:
+        source = f'{first} {bridge} {second}'
+        proposed = quotations(source,**flags,structured_mixed_quotes=True)
+        assert not proposed.unresolved
+        assert [(source[q.start:q.end],q.depth) for q in proposed.quotations]==[(first,0),(second,0)]
+    for unsupported in (f'{first} I paused. {second}',f'{first} She paused. {second[:-1]}'):
+        assert quotations(unsupported,**flags,structured_mixed_quotes=True)==quotations(unsupported,**flags)
+
+
+def test_named_vocal_manner_can_confirm_a_paragraph_final_mixed_closer():
+    first = '"Don’t move,”'
+    following = '“Is something wrong?”'
+    source = f'{first} Nia said in a strained voice.\n\n{following}'
+    scanned = quotations(source,mixed_top_level=True,corroborated_double_closers=True,structured_mixed_quotes=True)
+    assert not scanned.unresolved
+    assert [(source[q.start:q.end],q.depth) for q in scanned.quotations]==[(first,0),(following,0)]

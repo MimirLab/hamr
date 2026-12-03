@@ -235,6 +235,17 @@ CLOSING_REACTION = (
 REACTION_QUOTE_TAIL = re.compile(
     rf'[ \t]+{CLOSING_REACTION}\.'
     r'(?:[ \t]*(?=\n\n|\Z)|[ \t]+(?P<quote>["“][^"“”\r\n]{1,700}[.!?…—–]["”]))')
+AFTER_QUOTED_SENTENCE = (
+    r'(?:He|She|They)(?:[’\x27]d[ \t]+(?:never[ \t]+|always[ \t]+)?(?:been|thought|known|seen)'
+    r'|[ \t]+(?:[a-z]+ed|sat|stood|left|saw|had|took))\b'
+    r'[^.!?:"“”\r\n]{0,160}\.[ \t]+')
+VOICE_MANNER_TAIL = (
+    rf'(?:{REPORT_SUBJECT} {REPORT_VERB}|{REPORT_VERB} {REPORT_SUBJECT})'
+    r'[ \t]+in[ \t]+(?:a|an|his|her|their)[ \t]+(?:[a-z-]+[ \t]+){0,4}(?:voice|tone|whisper)\.')
+BOUNDED_QUOTED_SENTENCE = r'["“][^"“”\r\n]{1,700}[.!?…—–]["”]'
+BOUNDED_NARRATIVE_TAIL = re.compile(
+    rf'[ \t]+(?:{AFTER_QUOTED_SENTENCE}(?={BOUNDED_QUOTED_SENTENCE})|{VOICE_MANNER_TAIL}[ \t]*)'
+    rf'(?:(?P<quote>{BOUNDED_QUOTED_SENTENCE})|(?=\n\n|\Z))')
 CORROBORATING_QUOTE_TAIL = re.compile(
     rf'[ \t]+(?:{REPORT_TAIL}|{MOTION_TAIL}|{SPEAKER_REVEAL_TAIL})'
     r'(?:\.[ \t]*(?=\n\n|\Z)|[.,][ \t]+(?P<quote>["“][^"“”\r\n]{1,700}[.!?…—–]["”]))')
@@ -355,7 +366,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False,
                adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
                possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
-               corroborated_double_closers=False,reaction_double_closers=False):
+               corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -374,7 +385,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            postposed_outcries=postposed_outcries,altered_voice_reports=altered_voice_reports,
                            possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks,
                            elided_until=elided_until,corroborated_double_closers=corroborated_double_closers,
-                           reaction_double_closers=reaction_double_closers)
+                           reaction_double_closers=reaction_double_closers,structured_mixed_quotes=structured_mixed_quotes)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -395,7 +406,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 postposed_outcries=postposed_outcries,altered_voice_reports=altered_voice_reports,
                                 possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks,
                                 elided_until=elided_until,corroborated_double_closers=corroborated_double_closers,
-                                reaction_double_closers=reaction_double_closers)
+                                reaction_double_closers=reaction_double_closers,structured_mixed_quotes=structured_mixed_quotes)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -511,7 +522,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False,
                     adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
                     possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
-                    corroborated_double_closers=False,reaction_double_closers=False):
+                    corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False):
     result = QuoteScan()
     stack = []
     sibling_ends = {}
@@ -589,6 +600,12 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             # The parent closes at the following mark. This repeated opener
             # closes the child while its printed glyph and offsets stay intact.
             closes = mixed = True
+        elif (structured_mixed_quotes and len(stack)>=2
+              and (stack[-1]['opening'],character) in (('‘',"'"),("'",'’'))
+              and stack[-2]['closing']==after and '\n' not in text[stack[-1]['start']:position]
+              and (before.isalnum() or before in '.!?,;:…—–')):
+            # The following delimiter closes the surrounding quotation.
+            closes = mixed = True
         elif len(stack)==1 and sibling_ends.get(stack[-1]['start'])==position:
             mixed = character!=stack[-1]['closing']
             closes = True
@@ -612,7 +629,9 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
               and (stack[-1]['opening'],character) in (('"','”'),('“','"'))
               and '\n' not in text[stack[-1]['start']:position]
               and (tail:=CORROBORATING_QUOTE_TAIL.match(text,position+1) or
-                   reaction_double_closers and REACTION_QUOTE_TAIL.match(text,position+1))
+                   reaction_double_closers and REACTION_QUOTE_TAIL.match(text,position+1) or
+                   structured_mixed_quotes and before in ',.!?'
+                   and BOUNDED_NARRATIVE_TAIL.match(text,position+1))
               and (not (name:=tail.groupdict().get('name')) or person_name(name))):
             if tail['quote']:
                 sibling_ends[tail.start('quote')] = tail.end('quote')-1
@@ -1867,7 +1886,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           postposed_outcries=identity_revision>=175,altered_voice_reports=identity_revision>=181,
                           possessive_voice_beats=identity_revision>=188,orphaned_double_marks=identity_revision>=189,
                           elided_until=identity_revision>=196,corroborated_double_closers=identity_revision>=198,
-                          reaction_double_closers=identity_revision>=201)
+                          reaction_double_closers=identity_revision>=201,structured_mixed_quotes=identity_revision>=202)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
