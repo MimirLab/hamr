@@ -10,7 +10,7 @@ from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 15
+REVISION = 16
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -33,11 +33,17 @@ OPPOSITION_FUNCTION_WORDS = PREDICATE_FUNCTION_WORDS | frozenset((
 
 PORTRAYAL_TOPICS = {'archetype', 'wants_and_costs', 'public_mask', 'relationships', 'contradictions_and_change'}
 HABITUAL_TOPICS = (PORTRAYAL_TOPICS - {'contradictions_and_change'}) | {'speech_behavior'}
+PERSON_NAME = r'(?:the )?(?-i:[A-Z][\w-]*(?: [A-Z][\w-]*){0,4})'
+BODY_REFERENCE = rf"(?:(?:the|his|her|their) body|{PERSON_NAME}['’]s body)"
 BODY_OUTCOME = re.compile(
-    r"^\s*(?:(?:the|his|her|their) body|(?:the )?(?-i:[A-Z][\w-]*(?: [A-Z][\w-]*){0,4})['’]s body)\s+"
+    rf'^\s*{BODY_REFERENCE}\s+'
     r"(?:is|was|had been|has been)\s+(?:(?:then|soon|almost|completely|entirely)\s+){0,2}"
     r"(?:destroyed|reduced to|consumed|disintegrated|burn(?:ed|t) away|(?:made |left )?unrecognizable)\b",
     re.I)
+TERMINAL_OUTCOME = re.compile(
+    rf'^\s*(?:(?:he|she|they|{PERSON_NAME})\s+'
+    r'(?:is|was|were|had been|has been)\s+(?:(?:then|instantly|finally)\s+)?(?:killed|slain)|'
+    rf'{BODY_REFERENCE}\s+(?:exploded(?![ \t]+with\b)|disintegrated))\b',re.I)
 WORKING_NOTE = re.compile(r'\[(?:c\d+|claim)\b|\b(?:note\s*:|the (?:prompt|schema)\b)',re.I)
 COMPLETE_SENTENCE = re.compile(r"""[.!?][”’"')\]]*$""")
 CHARACTER_RELEVANCE = (
@@ -212,11 +218,12 @@ def unsupported_opposition(section, cards, evidence):
     return False
 
 
-def body_outcome(card):
+def body_outcome(card, *, terminal=True):
     """Recognize a physical outcome even when a claim assigns it a character facet."""
+    statement = card.get('statement','')
     return (card['scope'] in ('event','temporary_state')
             and card.get('basis') in ('narrator_assertion','observed_behavior')
-            and bool(BODY_OUTCOME.match(card.get('statement',''))))
+            and bool(BODY_OUTCOME.match(statement) or terminal and TERMINAL_OUTCOME.match(statement)))
 
 
 def relevant_topic(topic, cards, evidence):
@@ -530,6 +537,7 @@ def complete(acquire, results, labels, ledger, checkpoint, *, series=None):
 
 def biographies(results, ledger, *, series=None):
     series = series or {}
+    revision = ledger.get('persona_revision',0)
     for role,row in with_series_characters(results,series).items():
         claims = row['claims']
         trusted = {card['observation'] for card in series.get(role,())}
@@ -562,8 +570,8 @@ def biographies(results, ledger, *, series=None):
                 if (verdict=='supported' and ledger.get('persona_revision',0)>=9
                         and unsupported_opposition(section,cards,row['evidence'])):
                     verdict = 'unsettled'
-                if (verdict=='supported' and ledger.get('persona_revision',0)>=14
-                        and section['topic'] in HABITUAL_TOPICS and any(body_outcome(card) for card in cards)):
+                if (verdict=='supported' and revision>=14 and section['topic'] in HABITUAL_TOPICS
+                        and any(body_outcome(card,terminal=revision>=16) for card in cards)):
                     verdict = 'unsettled'
                 if verdict=='supported':
                     text = ' '.join(section['text'].casefold().split())
