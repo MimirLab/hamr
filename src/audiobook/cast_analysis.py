@@ -177,6 +177,11 @@ NAMED_NARRATIVE_ACTION = re.compile(
     r'[ \t]+(?:checked|stood|turned|paused|looked|read|wrote|said|explained|'
     r'held|put|sat|opened|finished|took|picked|smoothed)\b')
 
+RECORDED_ORIGINAL_GESTURE = re.compile(
+    r'[ \t]*(?P<actor>he|she) (?:(?:licked|bit|pressed|moistened) (?P<lip_owner>his|her) lips?'
+    r'|(?:rubbed|closed|opened|lowered|raised) (?P<body_owner>his|her) (?:eyes|hands?|head|chin)'
+    r'|smiled|sighed|shrugged|nodded)\.[ \t]*',re.I)
+
 PROGRESS_PHASES = {
     'source_retrieval': 'Finding character evidence',
     'identity': 'Checking character identities',
@@ -1401,6 +1406,36 @@ def witnessed_observation_and_explanation(analysis, fragments, speaker, _verifie
             yield assignments,proof,combined_source_proof(order,proof)
 
 
+def recorded_donor_has_corroboration(analysis, origin, lead, owner, verified, choices, windows, source):
+    """Verify a tentative original through an agreed adjacent report and matching action."""
+    if not lead or len(lead['parts'])!=1 or lead['parts'][0]['block']!=source['block']:
+        return False
+    for q in (lead,origin):
+        identifier = q['id']
+        choice = choices.get(identifier,{})
+        review = choice.get('attribution_review',{})
+        window = windows.get(choice.get('request_sha256'),{})
+        if (verified.get(identifier)!=(owner,None) or review.get('verdict')!='tentative'
+                or review.get('proposed_speaker')!=owner or review.get('reviewed_speaker')!=owner
+                or review.get('reason') or review.get('witness')
+                or not covers_attribution_witness(window,{'parts':[source]})):
+            return False
+    reports = lead.get('reporting_parts',())
+    if len(reports)!=1 or reports[0]['block']!=source['block']:
+        return False
+    pronoun = reported_pronoun(analysis,(lead,))
+    text = visible_source(analysis.blocks[source['block']])
+    part = origin['parts'][0]
+    tag, = reports
+    if (pronoun not in ('he','she') or not lead['parts'][0]['end']<=tag['start']<tag['end']<=part['start']
+            or text[lead['parts'][0]['end']:tag['start']].strip()):
+        return False
+    action = RECORDED_ORIGINAL_GESTURE.fullmatch(text,tag['end'],part['start'])
+    return (action is not None and action['actor'].casefold()==pronoun
+            and all(not possessive or possessive.casefold()==('his' if pronoun=='he' else 'her')
+                    for possessive in (action['lip_owner'],action['body_owner'])))
+
+
 def pronoun_reply_parts(analysis, first, intervening, reply):
     """Confirm a brief reply by tracing the printed pronouns through two adjacent turns."""
     from .dialogue_context import protected_ownership
@@ -2001,6 +2036,37 @@ def apply(analysis, receipt=None):
                         recovered.add(q['id'])
             unavailable.difference_update(recovered)
         source_resolved.update(recovered)
+        flagged = [row for row in flagged if row['fragment'] not in recovered]
+    if analysis.discovery['identity_revision']>=216:
+        from .dialogue_callbacks import recorded_quote_links
+
+        previous = {current['id']:lead for lead,current in pairwise(fragments.values())}
+        recovered = set()
+        for origin,playback,original,proof in recorded_quote_links(
+                list(fragments.values()),analysis.document.blocks,analysis.block_order,
+                analysis.discovery['block_scenes'],analysis.manual):
+            identifier = playback['id']
+            target = eligible.get(identifier)
+            owner = attributed_name(origin)
+            if (not target or owner not in target['roles'] or identifier in verified
+                    or playback.get('speaker') is not None or identifier in stale):
+                continue
+            if choice:=choices.get(identifier):
+                review = choice.get('attribution_review',{})
+                if (review.get('verdict') not in ('unclear','conflict') or review.get('reason') or review.get('witness')
+                        or not covers_attribution_witness(window_sources.get(choice['request_sha256'],{}),{'parts':proof})):
+                    continue
+            elif identifier in unavailable:
+                continue
+            if not (source:=verified_source_proof(origin,attributed_name,verified)):
+                if (origin.get('basis') not in ('explicit_reporting_clause','verified_cast_report','cast_exchange')
+                        and not recorded_donor_has_corroboration(
+                            analysis,origin,previous.get(origin['id']),owner,verified,choices,window_sources,original)):
+                    continue
+            verified[identifier] = owner,combined_source_proof(analysis.block_order,source,(original,),proof)
+            recovered.add(identifier)
+        source_resolved.update(recovered)
+        unavailable.difference_update(recovered)
         flagged = [row for row in flagged if row['fragment'] not in recovered]
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]

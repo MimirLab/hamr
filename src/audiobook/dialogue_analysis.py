@@ -3331,6 +3331,19 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         attribute(fragment,speaker,'verified_cast_report',observed)
                         fragment.pop('candidates',None)
                         fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=216:
+        from .cast_analysis import combined_source_proof
+        from .dialogue_callbacks import recorded_quote_links
+
+        for origin,playback,original,proof in recorded_quote_links(
+                list(turns.values()),document.blocks,block_order,block_scenes):
+            speaker = attributed_name(origin)
+            if (speaker and playback['speaker'] is None and playback['id'] not in reports
+                    and speaker not in playback.get('excluded_speakers',())):
+                attribute(playback,speaker,'verified_cast_report')
+                playback.pop('candidates',None)
+                evidence = origin.get('attribution_witness',{}).get('parts',())
+                playback['attribution_witness'] = combined_source_proof(block_order,evidence,(original,),proof)
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

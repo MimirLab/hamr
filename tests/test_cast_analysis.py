@@ -3956,3 +3956,59 @@ def test_named_reporter_resumes_after_their_pause_without_model_choices(case):
         assert [part['block'] for part in proof]==list(paragraphs)
     else:
         assert not matches
+
+
+@pytest.mark.parametrize('case',['matched','separate_support','different_subject','partial_origin_window','approved_playback'])
+def test_playback_accepts_an_agreed_original_with_same_subject_source_evidence(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    gesture = 'She rubbed her eyes.' if case=='different_subject' else 'He rubbed his eyes.'
+    paragraphs = {
+        'original':f'“Wait,” he said. {gesture} “I think we should head back before sunrise.”',
+        'start':'They played back the tape.',
+        'sound':'They heard his voice.',
+        'playback':'The last thing the tape picked up—“I think we should head back before sunrise.”',
+    }
+    if case=='separate_support':
+        paragraphs['support'] = 'Dev recognized his own voice.'
+    document = Document('The recording','text','playback-after-agreed-original',
+                        [Block(block,text,{}) for block,text in paragraphs.items()])
+    config = {'roles':{'dev':{'label':'Dev'},'mira':{'label':'Mira'}}}
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    evidence = [{'block':block,'start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+                for block,text in paragraphs.items()]
+    ranges = {'origin':evidence[:1],'playback':evidence[1:]}
+    if case=='separate_support':
+        ranges['origin'].append(evidence[-1])
+    if case=='partial_origin_window':
+        text = paragraphs['original']
+        cut = text.index('“I think')
+        ranges['origin'] = [{**evidence[0],'start':cut,'visible_sha256':digest(text[cut:].encode())}]
+    runs = {request:{'request_sha256':request,'source':source,'targets':[]} for request,source in ranges.items()}
+    choices = {}
+    for q in cast_analysis.targets(analysis):
+        block,identifier = q['parts'][0]['block'],q['id']
+        request = 'origin' if block=='original' else 'playback'
+        role = 'dev' if request=='origin' else 'mira' if case=='approved_playback' else None
+        review = ({'proposed_speaker':role,'reviewed_speaker':role,'verdict':'tentative'} if role else
+                  {'proposed_speaker':None,'reviewed_speaker':'mira','verdict':'unclear'})
+        if case=='separate_support' and block=='original' and q['parts'][0]['start']>0:
+            review.update(verdict='supported',witness=evidence[-1])
+        choices[identifier] = {'parts':q['proof'],'speaker':role,'request_sha256':request,
+                               'attribution_review':review}
+        runs[request]['targets'].append(identifier)
+    assert len(choices)==3
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+               'decisions':choices,'runs':list(runs.values()),'oversized':[]}
+    result = plan(document,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    replay, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='playback']
+    if case in ('matched','separate_support'):
+        assert replay['speaker']=='dev' and replay['basis']=='cast_exchange'
+        assert [p['block'] for p in replay['attribution_witness']['parts']]==list(paragraphs)
+    elif case=='approved_playback':
+        assert replay['speaker']=='mira'
+    else:
+        assert replay['speaker'] is None

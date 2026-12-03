@@ -29,6 +29,18 @@ RECIPIENT_SURPRISE = re.compile(r"(?:oh,\s+)?(?:have|did) (?:we|i)\?",re.I)
 FORGOTTEN = re.compile(r"(?:so[, ]+)?you(?:'ve| have) forgotten\?",re.I)
 
 
+PLAYBACK_INTRO = re.compile(
+    r'\b(?:(?:played(?: back)?|replayed|rewound|reviewed|listened to|watched) (?:the )?'
+    r'(?:recording|footage|projection|tape|video|audio|clip|message)|'
+    r'(?:recording|footage|projection|tape|video|audio|clip) (?:rose|played|started|began|appeared))\b',re.I)
+HEARD_PLAYBACK = re.compile(
+    r'\b(?:heard|could hear)\b[^.!?;:“”"]{0,95}\b(?:say|said|speak|spoke|speaking|ask|asked|voice|words)\b',re.I)
+CAPTURED_SPEECH = re.compile(
+    r'(?:(?:the (?:last|first) (?:thing|words) the (?:[a-z-]+[ \t]+){1,4}(?:picked up|recorded|captured))'
+    r'|(?:the (?:recording|footage|tape|video|audio|clip) (?:played back|replayed|captured|recorded) '
+    r'(?:these words|the words|the message|a voice)))\s*[—–:]\s*\Z',re.I)
+
+
 @dataclass(frozen=True)
 class Exchange:
     frame: str
@@ -319,3 +331,56 @@ def recognized_visits(scenes,reports,bindings,roles,work_frames,viewpoints):
                 'recognition_fragment':fragment['id'],
                 'viewpoint':narrator[1] or 'narrator',
                 'pronoun':'he' if noticed['object']=='him' else 'she'}
+
+
+def recorded_quote_links(fragments, blocks, order, block_scenes, manual=None):
+    """Match explicit playback to one earlier occurrence of the exact printed words."""
+    from .dialogue_analysis import visible_source
+    from .dialogue_explanations import _body_source, _uninterrupted_proof
+
+    earlier = defaultdict(list)
+    visible = {}
+    for fragment in fragments:
+        if (len(fragment['parts'])!=1 or fragment.get('continued') or fragment.get('missing_opening')
+                or fragment.get('spoken_form') or fragment.get('shared_dialogue')):
+            continue
+        part, = fragment['parts']
+        index = order[part['block']]
+        block = blocks[index]
+        if part['block'] not in visible:
+            visible[part['block']] = visible_source(block)
+        text = visible[part['block']]
+        start,end = part['start'],part['end']
+        if text[start:start+1] not in ('“','"') or text[end-1:end] not in ('”','"'):
+            continue
+        wording = spoken(text,part)
+        if len(wording.split())<6:
+            continue
+        cue = CAPTURED_SPEECH.search(text,0,start)
+        if cue is None:
+            earlier[wording].append(fragment)
+            continue
+        matches = earlier.get(wording,())
+        if len(matches)!=1 or fragment.get('narrative_use') or fragment.get('reporting_parts'):
+            continue
+        origin, = matches
+        if origin.get('narrative_use'):
+            continue
+        lead = None
+        for offset in range(index-1,max(-1,index-7),-1):
+            prior = blocks[offset]
+            if block_scenes.get(prior.id)!=fragment['scene'] or (line:=_body_source(prior,manual)) is None:
+                break
+            if PLAYBACK_INTRO.search(line):
+                lead = offset
+                break
+        origin_index = order[origin['parts'][0]['block']]
+        if lead is None or lead<=origin_index or not any(HEARD_PLAYBACK.search(visible_source(row))
+                                                     for row in blocks[lead:index]):
+            continue
+        origin_block = blocks[origin_index]
+        source = _body_source(origin_block,manual)
+        if source and (proof:=_uninterrupted_proof(blocks[lead:index+1],manual)):
+            original = {'block':origin_block.id,'start':0,'end':len(source),
+                        'visible_sha256':digest(source.encode())}
+            yield origin,fragment,original,proof

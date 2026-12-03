@@ -7224,3 +7224,33 @@ def test_admitted_visitors_first_call_keeps_the_role_confirmed_at_introduction(c
         assert all(q['speaker'] is None and 'attribution_witness' not in q for q in call)
         if case=='conflicting_introduction':
             assert labels[intro['speaker']]=='Rina' and 'Lena' not in labels.values()
+
+
+@pytest.mark.parametrize('case',['recorded','same_scene','echo','silent','duplicate','different_words'])
+def test_recorded_quote_uses_one_exact_source_occurrence(case):
+    cue = 'He remembered her words—' if case=='echo' else 'The last words the tape captured—'
+    heard = 'They watched her lips move.' if case=='silent' else 'They heard her voice clearly.'
+    recorded = "It's time to close both gates before dawn." if case=='different_words' else (
+        "It's time to close both gates before sunrise.")
+    blocks = [Block('original','Mira said, “It’s time to close both gates before sunrise.”',{})]
+    if case=='duplicate':
+        blocks.append(Block('other','Leo said, “It’s time to close both gates before sunrise.”',{}))
+    if case!='same_scene':
+        blocks.append(Block('heading','Chapter Two',{'role':'heading'}))
+    blocks += [
+        Block('start','They played back the tape.',{}),
+        Block('sound',heard,{}),
+        Block('playback',f'{cue}“{recorded}”',{}),
+    ]
+    result = plan(Document('The gates','text','recorded-quotation',blocks),{'full_cast':{}})
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    quote, = [row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='playback']
+    if case in ('recorded','same_scene'):
+        assert labels[quote['speaker']]=='Mira' and quote['basis']=='verified_cast_report'
+        assert [part['block'] for part in quote['attribution_witness']['parts']]==[
+            'original','start','sound','playback']
+        assert [(u['text'],u['cast']['label']) for u in result['utterances'] if cue in u['text']]==[
+            (cue,'Narrator')]
+    else:
+        assert quote.get('basis')!='verified_cast_report'
