@@ -4681,17 +4681,76 @@ def test_characterization_retrieves_a_printed_source_of_satisfaction(tmp_path):
     assert older == [packet for packet in routed if packet['group']!='outlook']
 
     class Extractor:
-        def __init__(self, expected):
+        def __init__(self, expected, *, commitment=False):
             self.expected = expected
+            self.commitment = commitment
 
         def decide(self,messages,schema,budget):
             claims = schema['properties']['claims']
             assert claims['maxItems']==1
             assert claims['items']['properties']['basis']['enum']==[self.expected]
             assert json.loads(messages[-1]['content'])['evidence']['e1']['outlook_forms']==[self.expected]
+            if self.commitment:
+                assert 'stance' not in claims['items']['properties']
+                return {'claims':[{'facet':'wants_and_costs','basis':self.expected,'scope':'recurring_habit',
+                                   'statement':'The character values personal freedom.',
+                                   'support':['e1'],'related':'none'}]},{}
             return {'claims':[]},{}
 
     for packet in routed:
         if packet['group']=='outlook':
             expected = 'narrator_assertion' if packet['role']==role else 'self_report'
             assert cast_claims.extract(Extractor(expected),packet,packet['evidence'])==([], {})
+    final = list(packets(graph,4096,role_evidence_revision=33))
+    assert older == [packet for packet in final if packet['group']!='outlook']
+    for packet in final:
+        if packet['group']=='outlook':
+            expected = 'narrator_assertion' if packet['role']==role else 'self_report'
+            claims,_ = cast_claims.extract(Extractor(expected,commitment=True),packet,packet['evidence'])
+            claim, = claims
+            assert claim['stance']==('asserted' if expected=='narrator_assertion' else 'claimed')
+            assert 'extraction_packet' not in packet
+
+
+@pytest.mark.parametrize('later,standing',[
+    ('She had known it all along.',True),
+    ('He had known it all along.',False),
+    ('Until today she had only cared about the salary.',False),
+])
+def test_temporal_outlook_review_requires_a_recall_of_the_same_view(later,standing):
+    from audiobook import cast_claims
+
+    view = 'Helping the pupils, she thought, was the real reward.'
+    story = f'Inez took the promotion. {view} {later}'
+    card = {'id':'school','source':{'text':story},'chapter':'The promotion','scene':1,'speech':[],
+            'mentions':[{'role':'inez','start':0,'end':4}]}
+    packet = {'id':'outlook','group':'outlook','role':'inez','labels':{'inez':'Inez'},'evidence':[card],
+              'check_episode_actor':True,'claim_scope':True,'review_outlook_time':True}
+    claim = {'role':'inez','statement':'Inez considers helping the pupils the real reward.',
+             'scope':'narrative_phase','facet':'wants_and_costs','basis':'narrator_assertion',
+             'stance':'asserted','support':[card['id']],'related_role':None}
+    claim_id = key(claim)[:24]
+    claim['id'] = claim_id
+    calls = []
+
+    class Reader:
+        def decide(self,messages,schema,budget):
+            calls.append(json.loads(messages[-1]['content']))
+            if 'witness' in schema['properties']:
+                return {'witness':'prior_outlook'},{}
+            return {'c1':{'verdict':'supported','scope':'narrative_phase','witnesses':['l1','l2']}},{}
+
+    verdicts,validity,proof,receipt = cast_claims.review(Reader,packet,[card],[claim])
+    assert verdicts=={claim_id:'supported'}
+    assert validity=={claim_id:'recurring_habit' if standing else 'narrative_phase'}
+    assert len(calls)==(2 if standing else 1)
+    assert ('outlook_time_review' in receipt)==standing
+    if standing:
+        assert calls[1]['preceding_evidence']==['Inez took the promotion.',view]
+        assert calls[1]['prior_outlook']==later
+        assert story[proof[claim_id][1]['start']:proof[claim_id][1]['end']]==f'{view} {later}'
+    window = {'evidence':['school'],'claims':[claim],'validity':validity,'witnesses':proof,'verdicts':verdicts}
+    ledger = {'revision':cast_claims.REVISION,'packets':{'outlook':{'windows':{'all':window}}}}
+    result = cast_claims.accepted([packet],ledger)['inez']
+    resolved, = result['claims'].values()
+    assert resolved['scope']==validity[claim_id]

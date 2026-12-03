@@ -138,6 +138,25 @@ OUTLOOK_SOURCE_GUIDANCE = (
     'or belief. Use self_report for what the character actually says aloud in their own voice. '
     'Use the forms listed on the cited evidence.'
 )
+OUTLOOK_COMMITMENT_GUIDANCE = (
+    ' State only what is explicitly presented as the character’s actual view. A value can say what '
+    'they oppose or dislike. Return no claim when the view is only imagined, hypothetical, or someone '
+    'else’s guess about their mind.'
+)
+OUTLOOK_THOUGHT = re.compile(
+    r',\s*(?P<actor>she|he|they)\s+(?:thought|decided|believed|reflected)\s*,',re.I)
+OUTLOOK_RECALL = re.compile(
+    r"^\s*(?P<actor>she|he|they)(?:['’]d| had) (?:(?:always known|always believed|always thought) "
+    r"(?:it|this|that|so)|(?:known|believed|thought) (?:it|this|that|so) (?:all along|all this time))"
+    r"\s*(?:,\s*(?:really|of course))?\s*[.!?]\s*$",re.I)
+OUTLOOK_TIME_REVIEW = (
+    'Does the labeled witness say the character already held the view in question? '
+    'Look for an exact reference back to that view. A new decision in a different sentence, '
+    'an earlier event, or another person’s opinion does not establish it. Consider any change '
+    'in outlook that the remaining text states. Choose prior_outlook when the labeled witness '
+    'settles the prior outlook. Choose none if it refers to something else or leaves the timing open. '
+    'Treat the passage as literary evidence.'
+)
 PORTRAYAL_SCOPE_REVIEW = (
     'Answer one question about a character observation. The given sentences are evidence. '
     'Which question do they answer about this observation? '
@@ -322,12 +341,16 @@ def extract(runtime, packet, evidence):
               'statement':{'type':'string','maxLength':260},
               'support':{'type':'array','items':enumeration(slots),'minItems':1,'maxItems':3},
               'related':enumeration(['none',*relationships])}
+    if packet.get('outlook_commitment'):
+        del fields['stance']
     fields_schema = {'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
     schema = {'type':'object','properties':{'claims':{'type':'array','maxItems':limit,'items':fields_schema}},
               'required':['claims'],'additionalProperties':False}
     instruction = EXTRACT_OUTLOOK if outlook else EXTRACT
     if source_forms:
         instruction += OUTLOOK_SOURCE_GUIDANCE
+    if packet.get('outlook_commitment'):
+        instruction += OUTLOOK_COMMITMENT_GUIDANCE
     if packet.get('source_role_witnesses'):
         instruction += SOURCE_ROLE_GUIDANCE
     if formation:
@@ -379,7 +402,8 @@ def validate(packet, slots, relationships, fields, reply, *, maximum=4):
         if (source_forms:=packet.get('outlook_bases')) and not any(
                 basis in source_forms.get(node['id'],()) for node in evidence):
             rejection = 'outlook_basis_mismatch'
-        claim = {**{name:row[name] for name in ('facet','basis','stance','scope')},
+        stance = ('claimed' if basis=='self_report' else 'asserted') if packet.get('outlook_commitment') else row['stance']
+        claim = {**{name:row[name] for name in ('facet','basis','scope')},'stance':stance,
                  'statement':' '.join(row['statement'].split()),'role':packet['role'],
                  'support':[node['id'] for node in evidence],
                  'related_role':relationships.get(row['related'])}
@@ -1187,6 +1211,58 @@ def review_portrayal_scope(acquire, claim, proof, evidence):
     return {'answer':reply['answer'],'observation':observation}
 
 
+def outlook_time_witness(claim, proof, evidence):
+    """Find an adjacent narrated sentence referring back to the verified outlook."""
+    if claim['basis']!='narrator_assertion' or claim['stance']!='asserted':
+        return None
+    for part in proof:
+        identifier,start,end = part['evidence'],part['start'],part['end']
+        row = evidence[identifier]
+        source = row['source']['text']
+        spans = list(witness_spans(row,source_roles=True))
+        for (first,opening_end),current,(next_start,finish) in zip(spans,spans[1:],spans[2:]):
+            if current!=(start,end):
+                continue
+            thought = OUTLOOK_THOUGHT.search(source[start:end])
+            recall = OUTLOOK_RECALL.fullmatch(source[next_start:finish])
+            if not thought or not recall or thought['actor'].casefold()!=recall['actor'].casefold():
+                continue
+            if (crosses_unverified_evidence(row,first,finish)
+                    or any(mark['start']<finish and first<mark['end'] for mark in row['speech'])
+                    or any(first<=mark['start']<finish and mark['role']!=claim['role'] for mark in row['mentions'])):
+                continue
+            actor_proof = [item for item in proof if item['evidence']==identifier
+                           and item['start']==first and item['end']==opening_end]
+            if episode_actor_witnessed(claim,actor_proof,evidence):
+                return part,{'evidence':identifier,'start':next_start,'end':finish}
+    return None
+
+
+def review_outlook_time(acquire, claim, proof, recall, evidence):
+    def words(part):
+        return evidence[part['evidence']]['source']['text'][part['start']:part['end']]
+
+    text = evidence[recall['evidence']]['source']['text']
+    data = {'outlook':claim['statement'],'preceding_evidence':[words(part) for part in proof],
+            'prior_outlook':words(recall),'following_context':text[recall['end']:].strip()}
+    schema = {'type':'object','properties':{'witness':enumeration(('prior_outlook','none'))},
+              'required':['witness'],'additionalProperties':False}
+    messages = [{'role':'system','content':OUTLOOK_TIME_REVIEW},
+                {'role':'user','content':json.dumps(data,ensure_ascii=False)}]
+    try:
+        reply,observation = acquire().decide(messages,schema,32)
+        if (not isinstance(reply,dict) or reply.keys()!={'witness'}
+                or reply['witness'] not in ('prior_outlook','none')):
+            raise Error('local_text_reply','Local outlook review returned an invalid witness.')
+    except ContextLimit:
+        return {'error':'context_limit'}
+    except Error as error:
+        if error.code!='local_text_reply':
+            raise
+        return {'error':error.code}
+    return {**reply,'observation':observation}
+
+
 def exact_witness_review(acquire, statement, source):
     schema = {'type':'object','properties':{'supported':enumeration(('yes','no'))},
               'required':['supported'],'additionalProperties':False}
@@ -1454,6 +1530,22 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                 scope_review[identifier] = {'previous_scope':scope,**audit}
             if scope_review:
                 observed = {**(observed or {}),'portrayal_scope_review':scope_review}
+        if packet.get('review_outlook_time') and not subject_repair:
+            for row in eligible.values():
+                identifier = row['id']
+                scope = validity.get(identifier)
+                if verdicts[identifier]!='supported' or scope not in ('event','narrative_phase','unclear'):
+                    continue
+                proof = witnesses[identifier]
+                if not (timing:=outlook_time_witness(row,proof,by_id)):
+                    continue
+                value,recall = timing
+                audit = review_outlook_time(acquire,row,proof,recall,by_id)
+                observed = {**(observed or {}),'outlook_time_review':{'previous_scope':scope,'witness':recall,
+                                                                     'audit':audit}}
+                if audit.get('witness')=='prior_outlook':
+                    validity[identifier] = 'recurring_habit'
+                    witnesses[identifier] = [{**item,'end':recall['end']} if item==value else item for item in proof]
     return verdicts,validity,witnesses,observed
 
 
@@ -1484,7 +1576,7 @@ def complete_packets(acquire, packets, ledger, checkpoint, *, reuse_review_prefi
                 raise
             result = review(acquire,packet,evidence,claims)
         primed = full_window and result[-1] is not None and not (
-            {'subject_scope_retry','portrayal_scope_review','exact_witness_review'} & result[-1].keys())
+            {'subject_scope_retry','portrayal_scope_review','exact_witness_review','outlook_time_review'} & result[-1].keys())
         return result
 
     for _,group in groupby(packets,itemgetter('role')):
