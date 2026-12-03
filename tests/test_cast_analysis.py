@@ -3553,6 +3553,71 @@ def test_directed_rejoinder_requires_an_established_pair_and_a_matching_gesture(
     assert [row['cast']['speaker'] for row in result['utterances'] if 'tapped ' in row['text']]==['narrator']
 
 
+@pytest.mark.parametrize('case', ['model_reply', 'named_reply', 'acknowledgment', 'short_review_window',
+                                  'different_respondent', 'reported_follow_up', 'interruption',
+                                  'unrelated_question', 'unassigned_reply'])
+def test_elaboration_questions_require_an_independently_attributed_answer(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    question = {
+        'acknowledgment':'“Sure, then what?”',
+        'reported_follow_up':'“How so?” asked Anton.',
+        'unrelated_question':'“Is it raining?”',
+    }.get(case,'“How so?”')
+    reply = '“I can carry the smallest crate.”'
+    if case=='named_reply':
+        reply = '“I can carry the smallest crate,” explained Anton.'
+    elif case=='different_respondent':
+        reply = '“I can carry the smallest crate,” explained Mira.'
+    paragraphs = {
+        'start':'“How are we moving everything?” asked Mira.',
+        'statement':'“We only need one cart,” said Anton.',
+        'follow_up':question,
+        'reply':reply,
+    }
+    if case=='interruption':
+        paragraphs = {**dict(tuple(paragraphs.items())[:2]),'arrival':'A stranger walked in.',
+                      **dict(tuple(paragraphs.items())[2:])}
+    document = Document('Moving day','text','elaboration-question',
+                        [Block(block,text,{}) for block,text in paragraphs.items()])
+    config = {'roles':{'mira':{'label':'Mira'},'anton':{'label':'Anton'}}}
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    source = [{'block':block,'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+              for block,line in paragraphs.items()]
+    decisions = {}
+    runs = []
+    for target in cast_analysis.targets(analysis):
+        block = target['parts'][0]['block']
+        identifier = target['id']
+        if block not in ('follow_up','reply') or block=='reply' and case=='unassigned_reply':
+            continue
+        conflict = block=='follow_up'
+        window = source[:-1] if conflict and case=='short_review_window' else source
+        runs.append({'request_sha256':identifier,'source':window,'targets':[identifier]})
+        decisions[identifier] = {
+            'parts':target['proof'],'speaker':None if conflict else 'anton','request_sha256':identifier,
+            'attribution_review':{'proposed_speaker':'anton','reviewed_speaker':'mira' if conflict else 'anton',
+                                  'verdict':'conflict' if conflict else 'tentative'},
+        }
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+               'decisions':decisions,'runs':runs,'oversized':[]}
+    if case!='named_reply':
+        config['analysis'] = {**receipt,'sha256':key(receipt)}
+    result = plan(document,{'full_cast':config})
+    found, = [row for row in result['full_cast']['quotation_fragments']
+              if row['parts'][0]['block']=='follow_up']
+    expected = {'model_reply':'mira','named_reply':'mira','acknowledgment':'mira','reported_follow_up':'anton'}
+    assert found['speaker']==expected.get(case)
+    if case in ('model_reply','named_reply','acknowledgment'):
+        assert found['basis']==('verified_cast_report' if case=='named_reply' else 'cast_exchange')
+        assert [part['block'] for part in found['attribution_witness']['parts']]==list(paragraphs)
+    tags = [row['cast']['speaker'] for row in result['utterances'] if 'asked Mira' in row['text']]
+    assert tags==['narrator']
+
+
 @pytest.mark.parametrize('case', ['matched', 'known_offer', 'clipped_window', 'new_participant', 'competing_named_actor',
                                   'switched_pronoun', 'missing_anchor_from_review'])
 def test_narrated_check_in_and_follow_up_keep_the_named_subject(case):

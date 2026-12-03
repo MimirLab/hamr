@@ -2068,6 +2068,21 @@ def apply(analysis, receipt=None):
         source_resolved.update(recovered)
         unavailable.difference_update(recovered)
         flagged = [row for row in flagged if row['fragment'] not in recovered]
+    if analysis.discovery['identity_revision']>=217 and conflicts:
+        from .dialogue_exchange import elaboration_questions
+
+        recovered = set()
+        for fragment,speaker,partner,proof in elaboration_questions(
+                list(fragments.values()),analysis.document.blocks,analysis.block_order,
+                attributed_name,manual=analysis.manual):
+            identifier = fragment['id']
+            witness = {'kind':'exchange','parts':proof}
+            if set(conflicts.get(identifier,()))=={speaker,partner} and supports_recovery(identifier,speaker,witness):
+                verified[identifier] = speaker,witness
+                recovered.add(identifier)
+        source_resolved.update(recovered)
+        unavailable.difference_update(recovered)
+        flagged = [row for row in flagged if row['fragment'] not in recovered]
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier

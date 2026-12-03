@@ -3344,6 +3344,17 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 playback.pop('candidates',None)
                 evidence = origin.get('attribution_witness',{}).get('parts',())
                 playback['attribution_witness'] = combined_source_proof(block_order,evidence,(original,),proof)
+    if identity_revision>=217:
+        from .dialogue_exchange import elaboration_questions
+
+        for fragment,speaker,_,proof in elaboration_questions(
+                list(turns.values()),document.blocks,block_order,attributed_name):
+            if fragment['id'] not in reports and speaker not in fragment.get('excluded_speakers',()):
+                if fragment['speaker'] is not None:
+                    remove_owned_span(fragment)
+                attribute(fragment,speaker,'verified_cast_report')
+                fragment.pop('candidates',None)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

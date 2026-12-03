@@ -124,6 +124,12 @@ NEUTER_DEPARTURE = re.compile(
 
 
 EXCHANGE_NAME = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+ELABORATION_QUESTION = re.compile(
+    r'(?:(?:yes|yeah|yep|right|sure|okay|ok|all right|well)[,.][ \t]+)?'
+    r'(?:and(?: then(?: what)?| what)?|so(?: what)?|then what|how so|what for|what do you mean)\?',re.I)
+ADJACENT_NAMED_REPORT = re.compile(
+    rf'[ \t]*(?:(?:said|asked|answered|replied|added|explained) {EXCHANGE_NAME}'
+    rf'|{EXCHANGE_NAME} (?:said|asked|answered|replied|added|explained))[.,:][ \t]*')
 RECIPROCAL_GAZE = re.compile(
     rf'(?P<observer>{EXCHANGE_NAME}) (?:glared|looked|stared|frowned) (?:at|toward) '
     rf'(?:the (?P<head>girl|woman|boy|man|person|stranger|visitor)|(?P<observed>{EXCHANGE_NAME}))\. '
@@ -295,6 +301,45 @@ def companion_identity_questions(scenes, reports, roles, block_order):
             owner, = walkers
             if proof:=exchange_witnesses(text,locations,offsets,block_order,offsets[a],locations[c+1][2]):
                 yield prompt,owner,proof
+
+
+def elaboration_questions(fragments, blocks, order, speaker, *, manual=None):
+    """Identify the listener's short follow-up between a statement and its elaboration."""
+    from .dialogue_explanations import FIRST_PERSON, _source_paragraph, _uninterrupted_proof
+
+    def named_report(paragraph):
+        return ((not paragraph.before.strip() and ADJACENT_NAMED_REPORT.fullmatch(paragraph.after))
+                or (not paragraph.after.strip() and ADJACENT_NAMED_REPORT.fullmatch(paragraph.before)))
+
+    for opening,statement,question,reply in zip(fragments,fragments[1:],fragments[2:],fragments[3:]):
+        if (opening.get('basis')!='explicit_reporting_clause' or statement.get('basis')!='explicit_reporting_clause'
+                or not weak_owner(question,PASSIVE_CUES) or question.get('reporting_parts')
+                or question.get('ambiguous_name')):
+            continue
+        asker,respondent = opening['speaker'],statement['speaker']
+        if (not asker or not respondent or asker==respondent or speaker(reply)!=respondent
+                or question['speaker'] not in (None,asker)):
+            continue
+        turns = opening,statement,question,reply
+        if any(turn.get('missing_opening') or turn.get('mixed_delimiters') for turn in turns):
+            continue
+        rows = [_source_paragraph((turn,),opening['scene'],blocks,order,manual) for turn in turns]
+        if any(row is None for row in rows):
+            continue
+        first,answer,follow_up,elaboration = rows
+        start = order[first.block.id]
+        if ([order[row.block.id] for row in rows]!=list(range(start,start+4))
+                or not first.words().endswith('?') or not answer.words().endswith(('.',',','!'))
+                or not named_report(first) or not named_report(answer)
+                or follow_up.before.strip() or follow_up.after.strip()
+                or not ELABORATION_QUESTION.fullmatch(follow_up.words())
+                or not FIRST_PERSON.search(elaboration.words()) or not elaboration.words().endswith(('.',',','!'))):
+            continue
+        if ((elaboration.before.strip() or elaboration.after.strip())
+                and not (reply.get('basis')=='explicit_reporting_clause' and named_report(elaboration))):
+            continue
+        if proof:=_uninterrupted_proof(blocks[start:start+4],manual):
+            yield question,asker,respondent,proof
 
 
 def questions_repeated_after_silence(scenes, reports, roles, block_order):
