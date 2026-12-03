@@ -1,6 +1,7 @@
 """Identify speakers from locally anchored printed descriptions."""
 
 import re
+from itertools import groupby
 
 from .core import digest
 from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
@@ -60,6 +61,34 @@ NEWCOMER_INTRO = re.compile(
 NEW_VOICE_COMPETITION = re.compile(r'\b(?:another|a different|a second|a new) voice\b',re.I)
 VOICE_SCENE_BREAK = re.compile(
     r'\b(?:much later|hours later|the next day|(?:she|he|they) (?:walked away|vanished|disappeared|went away))\b',re.I)
+
+
+
+DOOR_KNOCK = re.compile(
+    r'\b(?:(?:knock(?:ed|ing)?|rap(?:ped)?|tap(?:ped)?)\s+(?:at|on|against)\s+'
+    r'[^.!?;:“”"]{0,65}\b(?:doors?|gates?|hatches?|entrances?)|doorbell (?:rang|chimed))\.[ \t]*\Z',re.I)
+VOICE_BETWEEN_QUOTES = re.compile(
+    r'[ \t]*(?:(?:came|called|asked|said|rang out) (?:a|the) voice'
+    r'|(?:a|the) voice (?:called|asked|said|rang out))'
+    r'(?:[, \t—–]+[^.!?;:“”"\r\n]{1,105})?\.[ \t]*',re.I)
+ADMITS_VISITOR = re.compile(r'(?:please[, \t]+)?(?:come (?:in|inside|through)|enter|you may come in)[.!]',re.I)
+VISITOR_KIND = r'(?:person|visitor|recruit|messenger|courier|stranger|boy|girl|man|woman|guard|attendant|student)'
+VISITOR_ENTERS = re.compile(
+    r'(?:(?:The )?(?:door|gate|hatch) (?:opened|cracked open|swung open|slid open),?[ \t]+and[ \t]+)?'
+    rf'(?:a|an|the) (?:[a-z-]+ ){{0,3}}{VISITOR_KIND} (?:stepped|walked|came|slipped) '
+    r'(?:through|inside|in\b|into (?:the|our) [a-z-]+)\.[ \t]*',re.I)
+COMPETING_VISITOR = re.compile(
+    rf'\b(?:(?:another|a second|a different|the other) (?:[a-z-]+ ){{0,3}}{VISITOR_KIND}|'
+    r'(?:someone|somebody) else (?:arrived|entered|spoke|called))\b',re.I)
+ADMITTED_INTRODUCTION = re.compile(
+    rf"""[ \t]*(?:(?i:sir|ma['’]am|hello|hi|good (?:morning|evening)),[ \t]+)?"""
+    rf"""(?i:my name is|I am|I['’]m) (?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})(?=[,.!?;:])""")
+ACKNOWLEDGES_VISITOR = re.compile(
+    rf'[ \t]*(?i:thank you|thanks|welcome|hello|good to meet you|pleased to meet you),[ \t]+'
+    rf'(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})[,.!?]')
+HOST_ACTION = re.compile(
+    rf'(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
+    r'(?:smiled|nodded|stood|stood up|turned|looked up|gestured)\.[ \t]*')
 
 
 def continuing_descriptions(fragments, roles, document_blocks, block_order, speaker, *, fixed=(), manual=None):
@@ -173,6 +202,83 @@ def introduced_voice_exchanges(scenes, reports, block_order):
             at = right['start']+1
             if proof and (source:=source_at(locations,offsets,at+matches[0].start('name'),at+matches[0].end('name'))):
                 yield first,second,label,source,proof
+
+
+def admitted_voice_exchanges(scenes, reports, roles, block_order):
+    """Link a voice outside a door to the single entrant who gives their name."""
+    from .dialogue_context import addressed_owners, named_roles
+    from .dialogue_exchange import exchange_witnesses
+    from .dialogue_identity import source_at
+    from .dialogue_visits import ENTRY
+
+    for _,text,quotes,locations in scenes:
+        positions = {block.id:index for index,(block,_,_) in enumerate(locations)}
+        offsets = [start for _,start,_ in locations]
+        groups = [tuple(group) for _,group in groupby(quotes,key=lambda row:row['fragment']['parts'][0]['block'])]
+        for call,permission,identity,response in zip(groups,groups[1:],groups[2:],groups[3:]):
+            if len(call)!=2 or len(permission) not in (1,2) or len(identity)!=1:
+                continue
+            first,second = call
+            introduce = identity[0]
+            answer = response[0]
+            opening = tuple(row['fragment'] for row in call)
+            named = introduce['fragment']
+            scene = named['scene']
+            host = permission[0]['fragment']
+            if (not host['speaker'] or host.get('basis')!='explicit_reporting_clause'
+                    or any(row['fragment']['speaker'] not in (None,host['speaker']) for row in permission)):
+                continue
+            if (any(q.get('narrative_use') or q.get('spoken_form') or q['continued']
+                    or q.get('shared_dialogue') or len(q['parts'])!=1 for q in (*opening,named))
+                    or any(q['speaker'] is not None or (observed:=reports.get(q['id'])) and not observed.get('voice_source')
+                           for q in opening)):
+                continue
+            a,b,c,d = (positions[row['fragment']['parts'][0]['block']]
+                       for row in (first,permission[0],introduce,answer))
+            if not a or b!=a+1 or not a+3<=c<=a+11 or d!=c+1:
+                continue
+            _,prior,end_prior = locations[a-1]
+            knock = DOOR_KNOCK.search(text,prior,end_prior)
+            _,start_call,end_call = locations[a]
+            call_words = text[first['start']+1:first['end']-1].strip()
+            invitation = text[permission[-1]['start']+1:permission[-1]['end']-1].strip()
+            if (not knock or text[start_call:first['start']].strip() or text[second['end']:end_call].strip()
+                    or not call_words.endswith(('?','!')) or len(call_words.split())>5
+                    or not VOICE_BETWEEN_QUOTES.fullmatch(text,first['end'],second['start'])
+                    or NEW_VOICE_COMPETITION.search(text,first['end'],second['start'])
+                    or not PERSONAL_WORD.search(text,second['start']+1,second['end']-1)
+                    or not ADMITS_VISITOR.fullmatch(invitation)):
+                continue
+            _,entry_start,entry_end = locations[b+1]
+            entered = VISITOR_ENTERS.match(text,entry_start,entry_end)
+            _,intro_start,_ = locations[c]
+            if not entered or text[intro_start:introduce['start']].strip():
+                continue
+            between = text[entered.end():intro_start]
+            if (NEW_VOICE_COMPETITION.search(between) or COMPETING_VISITOR.search(between)
+                    or VOICE_SCENE_BREAK.search(between)
+                    or any(ENTRY.search(text[left:right]) for _,left,right in locations[b+2:c])):
+                continue
+            start_name = introduce['start']+1
+            intro = ADMITTED_INTRODUCTION.match(text,start_name,introduce['end']-1)
+            echoed = ACKNOWLEDGES_VISITOR.match(text,answer['start']+1,answer['end']-1)
+            if not intro or not echoed or not (label:=person_name(intro['name'])):
+                continue
+            name = normalize_name(label)
+            reply_name = normalize_name(echoed['name'])
+            if reply_name not in (name,name.split()[0]):
+                continue
+            responder = answer['fragment']['speaker']
+            if responder is None:
+                _,response_start,_ = locations[d]
+                action = HOST_ACTION.fullmatch(text,response_start,answer['start'])
+                if not action or addressed_owners(action['name'],named_roles(roles,scene))!={host['speaker']}:
+                    continue
+            elif responder!=host['speaker']:
+                continue
+            proof = exchange_witnesses(text,locations,offsets,block_order,knock.start(),answer['end'])
+            if proof and (source:=source_at(locations,offsets,*intro.span('name'))):
+                yield (*opening,named),named,label,source,proof
 
 
 def earlier_anonymous_turn(text, outer, index, reports):

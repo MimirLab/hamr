@@ -7174,3 +7174,53 @@ def test_addressed_epithet_requires_acknowledgment_by_the_named_listener(acknowl
     first,last = (discovery['quotation_fragments'][i] for i in (0,-1))
     assert actors[first['speaker']]=='Mara'
     assert (first['speaker']==last['speaker'])==acknowledges
+
+
+@pytest.mark.parametrize('case',['admitted','name_discovery','second_visitor','second_voice',
+                                  'wrong_name','different_host','told_to_wait','no_knock',
+                                  'conflicting_introduction'])
+def test_admitted_visitors_first_call_keeps_the_role_confirmed_at_introduction(case):
+    signal = 'The clock ticked.' if case=='no_knock' else 'There was a knock at the outer door.'
+    aside = 'came a voice, and another voice answered.' if case=='second_voice' else 'came a voice, soft and uneven.'
+    permission = 'Wait outside.' if case=='told_to_wait' else 'Come inside.'
+    visitor = 'Another courier stepped through.' if case=='second_visitor' else 'The others quietly put down their pens.'
+    host = 'Eli' if case=='different_host' else 'Vera'
+    name = 'Rina' if case=='wrong_name' else 'Lena'
+    introduction = '“Ma’am, I’m Lena, ma’am. Lena Ortiz,” said Rina.' if case=='conflicting_introduction' else (
+        '“Ma’am, I’m Lena, ma’am. Lena Ortiz.”')
+    paragraphs = {
+        'signal':signal,
+        'call':f'“Ma’am?” {aside} “I have the letter.”',
+        'admission':f'“Oh,” said Vera. She pushed her spectacles up. “{permission}”',
+        'entry':'The door opened, and a young courier stepped through.',
+        'bridge':visitor,
+        'introduction':introduction,
+        'reply':f'{host} smiled. “Thank you, {name}.”',
+    }
+    if case not in ('name_discovery','conflicting_introduction'):
+        paragraphs['later'] = '“I can wait,” said Lena.'
+    doc = Document('The study','text','voice-admitted-through-a-door',[
+        Block(block,text,{}) for block,text in paragraphs.items()
+    ])
+    result = plan(doc,{'full_cast':{'roles':{'eli':{'label':'Eli'}}}})
+    cast = result['full_cast']
+    call = [q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='call']
+    intro, = [q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='introduction']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    assert len(call)==2
+    if case in ('admitted','name_discovery'):
+        assert [labels[q['speaker']] for q in (*call,intro)]==['Lena']*3
+        assert intro['identity_evidence']['kind']=='spoken_self_name'
+        assert all(q['speaker']==intro['speaker'] for q in call)
+        assert [part['block'] for part in call[0]['attribution_witness']['parts']]==list(paragraphs)[:7]
+        assert [(line['text'],line['cast']['label']) for line in result['utterances']
+                if any(word in line['text'] for word in ('uneven','stepped through','put down their pens','smiled.'))]==[
+                    ('came a voice, soft and uneven.','Narrator'),
+                    ('The door opened, and a young courier stepped through.','Narrator'),
+                    ('The others quietly put down their pens.','Narrator'),
+                    ('Vera smiled.','Narrator'),
+                ]
+    else:
+        assert all(q['speaker'] is None and 'attribution_witness' not in q for q in call)
+        if case=='conflicting_introduction':
+            assert labels[intro['speaker']]=='Rina' and 'Lena' not in labels.values()

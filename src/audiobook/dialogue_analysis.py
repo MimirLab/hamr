@@ -3147,7 +3147,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     if identity_revision>=165:
         from .dialogue_actions import possessive_reaction_followups
-        from .dialogue_anonymous import introduced_voice_exchanges
+        from .dialogue_anonymous import admitted_voice_exchanges, introduced_voice_exchanges
         from .dialogue_identity import in_scene, scene_scope
 
         for fragment,speaker,proof in possessive_reaction_followups(
@@ -3156,11 +3156,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 attribute(fragment,speaker,'verified_cast_report')
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
-        for first,second,label,source,proof in introduced_voice_exchanges(scenes,reports,block_order):
+        voice_introductions = (((first,second),second,label,source,proof) for first,second,label,source,proof
+                         in introduced_voice_exchanges(scenes,reports,block_order))
+        if identity_revision>=215:
+            voice_introductions = chain(voice_introductions,admitted_voice_exchanges(scenes,reports,roles,block_order))
+        for spoken,introduction,label,source,proof in voice_introductions:
+            scene = introduction['scene']
             form = normalize_name(label)
             owners = {identifier for identifier,role in roles.items()
-                      if identifier!='narrator' and in_scene(scene_scope(role),first['scene'])
+                      if identifier!='narrator' and in_scene(scene_scope(role),scene)
                       and any(normalize_name(name)==form for name in (role['label'],*role.get('aliases',())))}
+            if introduction['speaker'] is not None and introduction['speaker'] not in owners:
+                continue
             if not owners:
                 added,_ = bind_names({(label.casefold(),None):label},roles,document.source_sha256)
                 if speaker:=added.get((label.casefold(),None)):
@@ -3169,13 +3176,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if len(owners)!=1:
                 continue
             speaker, = owners
-            if any(speaker in fragment.get('excluded_speakers',()) for fragment in (first,second)):
+            if any(speaker in fragment.get('excluded_speakers',()) or fragment['speaker'] not in (None,speaker)
+                   for fragment in spoken):
                 continue
-            for fragment in (first,second):
-                attribute(fragment,speaker,'verified_cast_report')
-                fragment.pop('candidates',None)
-                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
-            second['identity_evidence'] = {'kind':'spoken_self_name','source':source}
+            for fragment in spoken:
+                if fragment['speaker'] is None:
+                    attribute(fragment,speaker,'verified_cast_report')
+                    fragment.pop('candidates',None)
+                    fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+            introduction['identity_evidence'] = {'kind':'spoken_self_name','source':source}
             mentions.append({**source,'entity':speaker})
     if identity_revision>=166:
         from .dialogue_exchange import companion_identity_questions, reciprocal_gaze_replies
