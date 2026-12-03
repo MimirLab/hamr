@@ -85,6 +85,9 @@ RUMBLED_REPORTS = tuple(re.compile(rf'[ \t]+{tag}(?=[ \t]*\.)') for tag in (
     rf'{RUMBLED_SUBJECT}[ \t]+(?P<verb>rumbled)',
     rf'(?P<verb>rumbled)[ \t]+{RUMBLED_SUBJECT}',
 ))
+COORDINATED_REPORTING_SUBJECT = re.compile(
+    r'[ \t]+(?P<verb>said|asked|replied|called|cried|shouted|whispered) '
+    r'(?P<actor>(?:a|an|the) [a-z-]+(?:, [a-z-]+){1,3} (?:man|woman|boy|girl|child|person))(?=\.)')
 NAMED_EFFORTFUL_COMPLETION = re.compile(
     rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})[ \t]+(?P<verb>got out)(?=[ \t]*\.)')
 STRAINED_VOICE_TAIL = re.compile(
@@ -399,7 +402,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
                possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
                corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
-               interrupted_mixed_speech=False, malformed_speech_boundaries=False):
+               interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -420,7 +423,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            elided_until=elided_until,corroborated_double_closers=corroborated_double_closers,
                            reaction_double_closers=reaction_double_closers,structured_mixed_quotes=structured_mixed_quotes,
                            interrupted_mixed_speech=interrupted_mixed_speech,
-                           malformed_speech_boundaries=malformed_speech_boundaries)
+                           malformed_speech_boundaries=malformed_speech_boundaries,
+                           interrupted_exclamations=interrupted_exclamations)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -443,7 +447,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 elided_until=elided_until,corroborated_double_closers=corroborated_double_closers,
                                 reaction_double_closers=reaction_double_closers,structured_mixed_quotes=structured_mixed_quotes,
                                 interrupted_mixed_speech=interrupted_mixed_speech,
-                                malformed_speech_boundaries=malformed_speech_boundaries)
+                                malformed_speech_boundaries=malformed_speech_boundaries,
+                                interrupted_exclamations=interrupted_exclamations)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -534,6 +539,11 @@ REVERSED_SPEECH_PREFIX = re.compile(
 REVERSED_SPEECH_TAIL = re.compile(r'[A-Z][^"“”\r\n]{1,110}[.!?]"[ \t]*(?=\n\n|\Z)')
 ECHO_PARAGRAPH = re.compile(
     r'"(?P<echo>[^\W\d_]{2,24})\?"[ \t]*\n\n[ \t]*“(?:Oh[,. ]+)?(?:yes|yeah|right)[.,!]',re.I)
+INTERRUPTED_EXCLAMATION = re.compile(
+    rf'\w+(?: \w+){{0,2}}(?:…|\.{{3}})"[ \t]*\n\n[ \t]*["“]'
+    r'(?:What|What is it|What happened)\?["”][ \t]*\n\n[ \t]*["“]'
+    rf'{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}, [^"“”\n]{{3,150}}[!?]["”]'
+    r'[ \t]+(?:he|she) (?:said|answered|replied)(?: [a-z]+ly)?\.[ \t]*(?=\n\n|\Z)')
 
 
 def unclosed_speech_before_echo(text,position,opening):
@@ -578,7 +588,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
                     possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
                     corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
-                    interrupted_mixed_speech=False, malformed_speech_boundaries=False):
+                    interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False):
     result = QuoteScan()
     stack = []
     sibling_ends = {}
@@ -684,6 +694,11 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
               and ((stack[0]['opening'],character) in (('“','"'),('"','”'))
                    and DASHED_GESTURE.match(text,position+1)
                    or character=='“' and NARRATED_REVERSED_CUTOFF.match(text,position+1))):
+            closes = mixed = True
+        elif (interrupted_exclamations and len(stack)==1 and stack[-1]['opening']=='“' and character=='"'
+              and (before=='…' or text.endswith('...',0,position))
+              and INTERRUPTED_EXCLAMATION.match(text,stack[-1]['start']+1)):
+            # A complete question and an addressed answer confirm the turn break.
             closes = mixed = True
         elif len(stack)==1 and sibling_ends.get(stack[-1]['start'])==position:
             mixed = character!=stack[-1]['closing']
@@ -1080,7 +1095,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     deliberative_questions=False,derisive_reports=False,effortful_completion=False,
                     interposed_comparatives=False,clarification_reports=False,possessive_voice_beats=False,
                     named_insistence=False,addressed_resumption=False,delivery_asides=False,named_spat=False,
-                    named_drawled=False, visual_speaker_reveals=False, rumbled_reports=False):
+                    named_drawled=False, visual_speaker_reveals=False, rumbled_reports=False,
+                    coordinated_reporting_subjects=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1316,6 +1332,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     and candidate.start('verb')<len(prior)):
                 prefix,prefix_match = joined,candidate
         suffix_match = after.match(suffix) or inverted.match(suffix)
+        if (coordinated_reporting_subjects and text[quote.end-2] in ',?!'
+                and (coordinated:=COORDINATED_REPORTING_SUBJECT.match(suffix))):
+            suffix_match = coordinated
         if titled_epithets:
             titled_suffix = suffix
             named = TITLED_EPITHET.match(suffix)
@@ -1982,7 +2001,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           elided_until=identity_revision>=196,corroborated_double_closers=identity_revision>=198,
                           reaction_double_closers=identity_revision>=201,structured_mixed_quotes=identity_revision>=202,
                           interrupted_mixed_speech=identity_revision>=205,
-                          malformed_speech_boundaries=identity_revision>=226)
+                          malformed_speech_boundaries=identity_revision>=226,
+                          interrupted_exclamations=identity_revision>=233)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -2099,7 +2119,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  named_insistence=identity_revision>=188,addressed_resumption=identity_revision>=197,
                                  delivery_asides=identity_revision>=199,named_spat=identity_revision>=203,
                                  named_drawled=identity_revision>=205,visual_speaker_reveals=identity_revision>=225,
-                                 rumbled_reports=identity_revision>=229)
+                                 rumbled_reports=identity_revision>=229,
+                                 coordinated_reporting_subjects=identity_revision>=233)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -3548,6 +3569,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             parent_handoffs = list(remembered_parent_speakers(sequence))
             parent_fragments.update(identifier for _,_,identifiers in parent_handoffs for identifier in identifiers)
             handoffs = chain(handoffs,parent_handoffs)
+        if identity_revision>=233:
+            from .dialogue_reactions import source_reactions
+
+            handoffs = chain(handoffs,source_reactions(sequence))
         for assignments,proof,replaceable in handoffs:
             if not all(supports_handoff(fragment,speaker,replaceable) for fragment,speaker in assignments):
                 continue

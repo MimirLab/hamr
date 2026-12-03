@@ -15,6 +15,120 @@ from audiobook.planner import plan
 from audiobook.source_projection import SpanProjection
 
 
+@pytest.mark.parametrize('name_reveal,expected',[
+    ('Daniel Rose','daniel'),
+    ('Peter Rose',None),
+])
+def test_self_encouragement_uses_the_name_immediately_confirmed_in_the_source(name_reveal,expected):
+    lines = [
+        'It was a young boy with his eyes shut, crouching next to the garden wall. '
+        '“You can do this,” the boy whispered. “Come on, Daniel. You can do this!”',
+        'He trembled and held on to the wall. “Come on!”',
+        name_reveal,
+    ]
+    doc = Document('The garden','text','self-encouragement-name-confirmation',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)])
+    result = plan(doc,{'full_cast':{'roles':{'daniel':{'label':'Daniel'}}}})
+    first = result['full_cast']['quotation_fragments'][:2]
+    if expected:
+        assert [q['speaker'] for q in first]==[expected,expected]
+        assert [part['block'] for part in first[0]['attribution_witness']['parts']]==['0','1','2']
+    else:
+        assert all(q['speaker']!='daniel' for q in first)
+
+
+@pytest.mark.parametrize('look,expected',[
+    ('staring at her, eyes wide.','kevin'),
+    ('looking at the clock.',''),
+])
+def test_surprised_speaker_and_named_listener_keep_their_respective_turns(look,expected):
+    lines = [
+        f'She found Kevin {look} “Wow…”',
+        '“What?”',
+        '“Lena, that was amazing!” he said earnestly.',
+        '“…Thanks?”',
+    ]
+    doc = Document('The garden','text','surprise-and-vocative',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)])
+    roles = {'lena':{'label':'Lena'},'kevin':{'label':'Kevin'}}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    before = plan(doc,{'full_cast':{'roles':roles}},rule_revision='faithful-326')
+    quotes = result['full_cast']['quotation_fragments']
+    if expected:
+        assert [q['speaker'] for q in quotes]==[expected,'lena',expected,'lena']
+        assert all(q['basis']=='verified_cast_report' for q in quotes)
+    else:
+        assert quotes==before['full_cast']['quotation_fragments']
+    assert [q['parts'] for q in quotes]==[q['parts'] for q in before['full_cast']['quotation_fragments']]
+
+
+def test_mixed_exclamation_closes_before_a_complete_question_and_addressed_answer():
+    lines = [
+        'She saw Kevin looking at her, eyes wide. “Wow…"',
+        '"What?"',
+        '“Lena, that was amazing!" he said earnestly.',
+        '“…Thanks?”',
+    ]
+    doc = Document('The garden','text','mixed-delimiter-interruption',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)])
+    roles = {'lena':{'label':'Lena'},'kevin':{'label':'Kevin'}}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    quotes = result['full_cast']['quotation_fragments']
+    assert [q['speaker'] for q in quotes]==['kevin','lena','kevin','lena']
+    assert [lines[int(part['block'])][part['start']:part['end']]
+            for q in quotes for part in q['parts']]==[
+                '“Wow…"','"What?"','“Lena, that was amazing!"','“…Thanks?”']
+    assert all(line['cast']['speaker']=='narrator' for line in result['utterances']
+               if 'She saw' in line['text'] or 'he said earnestly' in line['text'])
+
+
+@pytest.mark.parametrize('outcome,expected',[
+    ('No one took her up on it.','celia'),
+    ('Everyone went with her.',None),
+])
+def test_unaccepted_invitation_uses_the_person_explicitly_left_alone(outcome,expected):
+    doc = Document('The garden','text','unaccepted-invitation',[
+        Block('offer','“If anybody wants to join me, I’m still here! Anyone?”',{}),
+        Block('response',outcome,{}),
+        Block('result','Celia was left standing there alone.',{}),
+    ])
+    result = plan(doc,{'full_cast':{'roles':{'celia':{'label':'Celia'}}}})
+    quote, = result['full_cast']['quotation_fragments']
+    assert quote['speaker']==expected
+
+
+def test_comma_separated_adjectives_stay_inside_the_reporting_subject():
+    text = '“There he is!” cried a short, red-haired woman.'
+    doc = Document('The garden','text','coordinated-nominal-report',[Block('call',text,{})])
+    result = plan(doc,{'full_cast':{}})
+    quote, = result['full_cast']['quotation_fragments']
+    assert quote['surface_label']=='a short, red-haired woman'
+    assert quote['basis']=='explicit_reporting_clause'
+    assert next(line for line in result['utterances'] if 'red-haired' in line['text'])['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize('competing_reveal',[False,True])
+def test_distinctive_clothing_requires_one_later_named_speaker(competing_reveal):
+    lines = [
+        '“You went without me,” rumbled a tall man in a green velvet coat.',
+        'The rain continued outside.',
+        '***',
+        'The porter in a green velvet coat—Linus Calder, the night guard—spoke up.',
+        '“I’ll check,” he said.',
+    ]
+    if competing_reveal:
+        lines.extend([
+            'The locksmith in a green velvet coat—Miles Dean, their neighbor—spoke up.',
+            '“I can help,” he said.',
+        ])
+    doc = Document('Night shift','text','distinctive-clothing',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)])
+    config = {'roles':{'linus':{'label':'Linus'},'miles':{'label':'Miles'}}}
+    result = plan(doc,{'full_cast':config})
+    first = result['full_cast']['quotation_fragments'][0]
+    assert first['speaker']==(None if competing_reveal else 'linus')
+
+
 def test_cast_keeps_caption_and_parenthetical_punctuation_with_speech():
     texts = [
         '[Illustration: Anthea suddenly screamed, "It\'s alive!"]',
