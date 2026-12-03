@@ -78,6 +78,11 @@ TURNS_TOWARD = re.compile(
 URGENT_QUESTION = re.compile(r'(?:where|what|which way|why|how)\b[^.!?]{1,80}[!?]+',re.I)
 LISTENER_REACTS = re.compile(
     r'[ \t]+(?:held up (?:his|her) hands|stepped back|blinked|flinched|looked (?:shocked|startled))\b',re.I)
+LEAD_IN = re.compile(r'(?:so|well|now|then)[,.…]',re.I)
+NAMED_FACIAL_BEAT = re.compile(
+    rf'[ \t]+(?:said (?P<inverted>{NAME})|(?P<subject>{NAME}) said)\.[ \t]+'
+    r'(?P<owner>His|Her) (?:smile|grin|frown) (?:was|looked|grew|became) '
+    r'(?:(?:a little|rather|slightly|very) )?[a-z-]+\.[ \t]*')
 
 
 def _gap(row,index):
@@ -316,7 +321,22 @@ def named_outburst(sequence,pos,scene):
             yield assignments(owner,question),proof,set()
 
 
-def named_source_handoffs(fragments,roles,blocks,order,scenes, *, outbursts=False):
+def question_after_lead_in(sequence,pos,scene):
+    """A named lead-in owns its follow-up across the speaker's facial expression."""
+    row = sequence.row(pos,scene,2)
+    if (not row or row.before.strip() or row.after.strip() or not LEAD_IN.fullmatch(row.words(0))
+            or not row.words().endswith('?') or row.quotes[0].get('basis')!='explicit_reporting_clause'
+            or not (beat:=NAMED_FACIAL_BEAT.fullmatch(_gap(row,0)))):
+        return
+    name = beat['inverted'] or beat['subject']
+    owner = sequence.names(scene).get(name)
+    pronoun = {'His':'he','Her':'she'}[beat['owner']]
+    if (owner and sequence.speaker(row.quotes[0])==owner and compatible(sequence.roles[owner],pronoun)
+            and (proof:=sequence.proof(pos,pos,scene,{owner}))):
+        yield [(row.quotes[1],owner)],proof,set()
+
+
+def named_source_handoffs(fragments,roles,blocks,order,scenes, *, outbursts=False, facial_beats=False):
     sequence = SourceSequence(blocks,order,scenes,roles,fragments)
     for pos,turns in sequence.turns.items():
         scene = turns[0]['scene']
@@ -327,3 +347,5 @@ def named_source_handoffs(fragments,roles,blocks,order,scenes, *, outbursts=Fals
         yield from demonstrated_answer(sequence,pos,scene)
         if outbursts:
             yield from named_outburst(sequence,pos,scene)
+        if facial_beats:
+            yield from question_after_lead_in(sequence,pos,scene)

@@ -7468,3 +7468,42 @@ def test_recorded_quote_uses_one_exact_source_occurrence(case):
             (cue,'Narrator')]
     else:
         assert quote.get('basis')!='verified_cast_report'
+
+
+@pytest.mark.parametrize('reveal,expected',[
+    ('She turned—it was Anika, running toward her.','Anika'),
+    ('She looked up—it was Anika.','Anika'),
+    ('She turned—it sounded like Anika.','a voice'),
+    ('She turned. Anika was running toward her.','a voice'),
+])
+def test_inverted_anonymous_call_uses_a_direct_visual_identification(reveal,expected):
+    source = f'“Wait for me!” cried a voice. {reveal}'
+    doc = Document('The station','text','visually-identified-voice',[Block('body',source,{})])
+    result = plan(doc,{'full_cast':True})
+    cast = result['full_cast']
+    quote, = cast['quotation_fragments']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    assert labels[quote['speaker']]==expected
+    if expected=='Anika':
+        mention = quote['mention']
+        assert source[mention['start']:mention['end']]=='Anika'
+    assert [(line['text'],line['cast']['label']) for line in result['utterances']]==[
+        ('“Wait for me!”',expected),(f'cried a voice. {reveal}','Narrator')]
+
+
+@pytest.mark.parametrize('beat,expected',[
+    ('His grin was sheepish.','mateo'),
+    ('Rina smiled. His grin was sheepish.',None),
+    ('Her grin was sheepish.',None),
+])
+def test_named_lead_in_keeps_its_follow_up_across_the_speakers_own_expression(beat,expected):
+    source = f'“Well,” said Mr Mateo. {beat} “Could we try again?”'
+    doc = Document('The rehearsal','text','facial-beat-after-lead-in',[Block('body',source,{})])
+    result = plan(doc,{'full_cast':{'roles':{'mateo':{'label':'Mr Mateo'},'rina':{'label':'Rina'}}}})
+    lead_in,question = result['full_cast']['quotation_fragments']
+    assert lead_in['speaker']=='mateo'
+    assert question['speaker']==expected
+    if expected:
+        assert question['attribution_witness']['parts'][0]['visible_sha256']==digest(source.encode())
+        assert [(line['text'],line['cast']['speaker']) for line in result['utterances']]==[
+            ('“Well,”','mateo'),(f'said Mr Mateo. {beat}','narrator'),('“Could we try again?”','mateo')]

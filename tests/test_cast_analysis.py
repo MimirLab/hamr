@@ -4433,3 +4433,44 @@ def test_playback_accepts_an_agreed_original_with_same_subject_source_evidence(c
         assert replay['speaker']=='mira'
     else:
         assert replay['speaker'] is None
+
+
+@pytest.mark.parametrize('case',['parallel','different_question','different_respondent','clipped_window','unsettled_first_pair'])
+def test_parallel_reported_questions_keep_the_established_questioner_and_respondent(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    next_question = ('Will the other shift finish by August?' if case=='different_question' else
+                     'How many homes can the crew insulate by August?')
+    respondent = 'She' if case=='different_respondent' else 'He'
+    source = ('When she asked him, “How many homes can the crew insulate by July?” He answered promptly, '
+              f'“Fifteen.” And to the next question, “{next_question}” {respondent} replied, “Twenty.”')
+    document = Document('The contractor','text','reported-interview',[Block('interview',source,{})])
+    config = {'roles':{name.lower():{'label':name} for name in ('Inez','Hector','Polly')}}
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    targets = list(cast_analysis.targets(analysis))
+    assert len(targets)==4
+    choices = {}
+    for index,(target,speaker) in enumerate(zip(targets,('inez','hector','inez','hector'),strict=True)):
+        conflict = index>1 or (case=='unsettled_first_pair' and index==0)
+        choices[target['id']] = {
+            'parts':target['proof'],'speaker':None if conflict else speaker,'request_sha256':'request',
+            'attribution_review':{'verdict':'conflict' if conflict else 'tentative','proposed_speaker':speaker,
+                                  'reviewed_speaker':'polly' if conflict else speaker},
+        }
+    start = source.index('“Fifteen') if case=='clipped_window' else 0
+    window = [{'block':'interview','start':start,'end':len(source),'visible_sha256':digest(source[start:].encode())}]
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+               'decisions':choices,'runs':[{'request_sha256':'request','targets':list(choices),'source':window}],
+               'oversized':[]}
+    result = plan(document,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    first,reply,second,last = result['full_cast']['quotation_fragments']
+    if case=='parallel':
+        assert [q['speaker'] for q in (first,reply,second,last)]==['inez','hector','inez','hector']
+        assert all(q['attribution_witness']['parts']==window for q in (second,last))
+        assert all(u['cast']['speaker']=='narrator' for u in result['utterances']
+                   if 'asked him,' in u['text'] or 'to the next question' in u['text'])
+    else:
+        assert [q['speaker'] for q in (second,last)]==[None,None]

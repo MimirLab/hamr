@@ -3,7 +3,7 @@ from collections import defaultdict
 import re
 
 from .cast_conversation import NOTICES_CHANGE, _tag
-from .dialogue_context import named_roles, narration_index, vocative
+from .dialogue_context import compatible, named_roles, narration_index, vocative
 from .dialogue_exchange import NEW_PARTICIPANT, SECOND_PERSON
 from .dialogue_explanations import FIRST_PERSON, _body_source, _source_paragraph, _uninterrupted_proof
 from .dialogue_visits import EXIT, narrative
@@ -88,6 +88,9 @@ AFFECTIONATE_LOOK = re.compile(
 REASSURING_REPORT = re.compile(
     r'[ \t]*(?P<actor>he|she) (?:said|replied|answered)(?: [a-z]+ly)?'
     r'(?:,[ \t]+(?:yet |but )?[a-z]+ly)?(?:,?[ \t]+with [a-z ]{3,50})?\.[ \t]*',re.I)
+REPORTED_INTERVIEW = re.compile(r'(?:(?:When|Once) )?(?P<asker>he|she) asked (?P<respondent>him|her),[ \t]*',re.I)
+REPORTED_ANSWER = re.compile(r'[ \t]*(?P<actor>he|she) (?:said|answered|replied)(?: [a-z]+ly)?,[ \t]*',re.I)
+NEXT_REPORTED_QUESTION = re.compile(r'[ \t]*(?:And )?to the (?:next )?question,[ \t]*',re.I)
 
 
 class SourceSequence:
@@ -483,6 +486,35 @@ def quiet_conversation(sequence,pos,scene):
         yield assignments(character,concern),proof,set()
 
 
+def parallel_questions(sequence,pos,scene):
+    """Keep the established interview roles through a second matched question and answer."""
+    row = sequence.row(pos,scene,4)
+    if not row or row.after.strip() or not (intro:=REPORTED_INTERVIEW.fullmatch(row.before)):
+        return
+    first,answer,second,last = row.parts
+    initial_tag = REPORTED_ANSWER.fullmatch(row.text,first['end'],answer['start'])
+    final_tag = REPORTED_ANSWER.fullmatch(row.text,second['end'],last['start'])
+    asker = intro['asker'].casefold()
+    respondent = {'him':'he','her':'she'}[intro['respondent'].casefold()]
+    if (asker==respondent or not initial_tag or not final_tag
+            or any(tag['actor'].casefold()!=respondent for tag in (initial_tag,final_tag))
+            or not NEXT_REPORTED_QUESTION.fullmatch(row.text,answer['end'],second['start'])):
+        return
+    original,following = row.words(0),row.words(2)
+    template = original.casefold().split()
+    repeated = following.casefold().split()
+    if (not all(line.endswith('?') for line in (original,following))
+            or not all(row.words(i).endswith(('.', '!')) for i in (1,3))
+            or len(template)!=len(repeated) or len(template)<5
+            or sum(a!=b for a,b in zip(template,repeated))>1):
+        return
+    questioner,answerer = (sequence.speaker(q) for q in row.quotes[:2])
+    if (questioner and answerer and questioner!=answerer
+            and compatible(sequence.roles[questioner],asker) and compatible(sequence.roles[answerer],respondent)
+            and (proof:=sequence.proof(pos,pos,scene,{questioner,answerer}))):
+        yield [(row.quotes[2],questioner),(row.quotes[3],answerer)],proof,set()
+
+
 def source_sequences(analysis,fragments,speaker,contenders,grounded):
     sequence = SourceSequence(analysis.document.blocks,analysis.block_order,analysis.discovery['block_scenes'],
                               analysis.roles,fragments,manual=analysis.manual,speaker=speaker,
@@ -498,3 +530,5 @@ def source_sequences(analysis,fragments,speaker,contenders,grounded):
             yield from negotiation(sequence,pos,scene)
         if analysis.discovery['identity_revision']>=224:
             yield from quiet_conversation(sequence,pos,scene)
+        if analysis.discovery['identity_revision']>=225:
+            yield from parallel_questions(sequence,pos,scene)

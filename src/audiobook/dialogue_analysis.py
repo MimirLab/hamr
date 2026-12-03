@@ -100,6 +100,13 @@ REVEALED_SPEAKER = re.compile(
     rf'[ \t]+(?P<subject>someone|somebody|a voice)[ \t]+'
     rf'(?P<verb>said|asked|replied|answered|called|whispered)(?:[ \t]+[a-z]+ly)?'
     rf'[ \t]*\.[ \t]+It was[ \t]+(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[ \t]*\.')
+VISUALLY_REVEALED_SPEAKER = re.compile(
+    r'[ \t]+(?:(?P<verb>said|called(?: out)?|cried|shouted|yelled|whispered)[ \t]+'
+    r'(?P<subject>someone|somebody|a voice))[ \t]*\.[ \t]+'
+    r'(?:He|She|I) (?:turned(?: around)?|looked (?:up|back|around))[ \t]*[—–][ \t]*it was[ \t]+'
+    rf'(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+    r'(?:,[ \t]+(?:approaching|running|dashing|rushing|walking|hurrying|coming)'
+    r'(?: (?:up to|towards?|over to) (?:him|her|me|us)| over)?)?[ \t]*\.')
 TERMINAL_REPORT = re.compile(r'[ \t]*\.[ \t]*(?=\n\n|\Z)')
 HESITANT_QUESTION = re.compile(
     rf'[ \t]*(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[ \t]+'
@@ -1038,7 +1045,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     deliberative_questions=False,derisive_reports=False,effortful_completion=False,
                     interposed_comparatives=False,clarification_reports=False,possessive_voice_beats=False,
                     named_insistence=False,addressed_resumption=False,delivery_asides=False,named_spat=False,
-                    named_drawled=False):
+                    named_drawled=False, visual_speaker_reveals=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1301,7 +1308,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     and (candidate:=INTERPOSED_COMPARATIVE_TAG.match(suffix))):
                 suffix_match = candidate
             if (revealed_speakers and attached and not (prefix_match or quote.continued_at)
-                    and (revealed := REVEALED_SPEAKER.match(suffix))
+                    and (revealed := REVEALED_SPEAKER.match(suffix) or (
+                        visual_speaker_reveals and VISUALLY_REVEALED_SPEAKER.match(suffix)))
                     and revealed['actor'] not in DAYS and person_name(revealed['actor'])):
                 suffix_match = revealed
             if (voice_origins and attached and (origin:=reporting_actor(origin_report.match(suffix)))
@@ -1479,8 +1487,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 last = first+end
                 first += start
         report_first = min(match.start('actor'),match.start('verb'))
-        if match.re is REVEALED_SPEAKER:
-            report_first = match.start('subject')
+        if match.re in (REVEALED_SPEAKER,VISUALLY_REVEALED_SPEAKER):
+            report_first = min(match.start('subject'),match.start('verb'))
         if leading_reporting_manner and match.re is manner_inversion:
             report_first = match.start('manner')
         report_last = max(last,match.end())
@@ -2050,7 +2058,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  clarification_reports=identity_revision>=167,possessive_voice_beats=identity_revision>=188,
                                  named_insistence=identity_revision>=188,addressed_resumption=identity_revision>=197,
                                  delivery_asides=identity_revision>=199,named_spat=identity_revision>=203,
-                                 named_drawled=identity_revision>=205)
+                                 named_drawled=identity_revision>=205,visual_speaker_reveals=identity_revision>=225)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -3430,7 +3438,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         for assignments,proof,replaceable in named_source_handoffs(
                 list(turns.values()),roles,document.blocks,block_order,block_scenes,
-                outbursts=identity_revision>=224):
+                outbursts=identity_revision>=224,facial_beats=identity_revision>=225):
             if not all(supports_handoff(fragment,speaker,replaceable) for fragment,speaker in assignments):
                 continue
             for fragment,speaker in assignments:
