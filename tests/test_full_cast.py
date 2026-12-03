@@ -7780,3 +7780,33 @@ def test_an_explanation_keeps_its_speaker_when_the_listener_reacts(kind):
             ('At Mara’s offended look—','narrator')]
     else:
         assert quote['speaker']!='inez'
+
+
+@pytest.mark.parametrize('delivery',['written','read_aloud','voice_message','no_sign_off','separate_sign_off'])
+def test_later_prose_identifies_the_end_of_a_written_message(delivery):
+    quoted = '“Try the bridge instead! :-)”'
+    setup = 'Mira got a message. It was from Finn. He said the ferry was stuck.'
+    ending = 'That was exactly how he ended his message.'
+    if delivery=='read_aloud':
+        setup += ' Mira read the last line aloud:'
+    elif delivery=='voice_message':
+        setup = 'Mira got a message. It was a voice message from Finn.'
+    elif delivery=='no_sign_off':
+        ending = 'That was what she had expected.'
+    blocks = [Block('message',f'{setup} {quoted}',{})]
+    if delivery=='separate_sign_off':
+        blocks.append(Block('separator','***',{}))
+    blocks.append(Block('ending',ending,{}))
+    doc = Document('The ferry','text','written-message-at-paragraph-end',blocks)
+    result = plan(doc,{'full_cast':{'roles':{'mira':{'label':'Mira'},'finn':{'label':'Finn'}}}})
+    fragment, = result['full_cast']['quotation_fragments']
+    if delivery=='written':
+        evidence = fragment['narrative_use']
+        assert evidence['kind']=='written_message' and fragment['speaker'] is None
+        assert [part['block'] for part in evidence['parts']]==['message','ending']
+        assert all(u['cast']['speaker']=='narrator' for u in result['utterances'])
+    else:
+        assert fragment.get('narrative_use',{}).get('kind')!='written_message'
+        if delivery=='read_aloud':
+            assert 'spoken_form' in fragment
+            assert fragment['speaker']=='mira'

@@ -2165,12 +2165,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 use = embedded_prose(text,first,last) if identity_revision>=200 else None
                 if not use and (first,last) not in spoken:
                     use = witness(text,first,last,reported_phrases=identity_revision>=120,
-                                  recalled_sayings=identity_revision>=159)
+                                  recalled_sayings=identity_revision>=159,
+                                  written_message_closings=identity_revision>=232)
                 if use:
                     kind,start,end = use
                     parts = source_parts(start,end)
-                    if len(parts)==1:
+                    if len(parts)==1 or (kind=='written_message' and len(parts)==2
+                                         and source_positions[parts[1]['block']]==source_positions[parts[0]['block']]+1):
                         fragment['narrative_use'] = {'kind':kind,'source':parts[0],
+                                                     **({'parts':parts} if len(parts)>1 else {}),
                                                      'visible_sha256':digest(text[start:end].encode())}
                         if kind in ('unspoken','quoted_label'):
                             embedded.add((first,last))
@@ -2445,7 +2448,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     roles[role]['discovery'] = 'narrated_family_member'
 
     def attribute(fragment, identifier, basis, observed=None):
-        if fragment.get('narrative_use',{}).get('kind') in ('unconfirmed_report','unspoken','quoted_label'):
+        if fragment.get('narrative_use',{}).get('kind') in ('unconfirmed_report','unspoken','quoted_label','written_message'):
             return
         turn = fragment['id']
         delivery = recipes.get(observed['verb']) if observed else None

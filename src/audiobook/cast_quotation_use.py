@@ -67,6 +67,18 @@ LABEL_PREDICATE = re.compile(
     r'[ \t]+(?:now[ \t]+(?:was|were)|(?:was|were)[ \t]+now)[ \t]+'
     r'(?:little more than|no more than|nothing but|just|only)\b',re.I)
 LABEL_CONTENT = re.compile(r"[^\W_]+(?:[-’'][^\W_]+)*(?:[ \t]+[^\W_]+(?:[-’'][^\W_]+)*){0,7}[.]?")
+READS_OR_RECEIVES_MESSAGE = re.compile(
+    r'\b(?:got|received|opened|checked|read|looked at) (?:a|an|the|his|her|their|my) '
+    r'(?:(?:new|written|text) )?(?P<medium>message|letter|note|text|email|e-mail)\b',re.I)
+WRITTEN_SIGN_OFF = re.compile(
+    rf'[ \t]*That was (?:(?:actually|exactly|precisely|literally) )?how '
+    rf'(?:he|she|they|{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}) '
+    r'(?:closed|ended|finished|signed off) (?:his|her|their|the) '
+    r'(?P<medium>message|letter|note|text|email|e-mail)[.!]')
+AUDIBLE_DELIVERY = re.compile(
+    r'\b(?:voicemail|voice message|audio message|audio recording|'
+    r'(?:read|repeated|recited|said)\b[^.!?\n]{0,65}\b(?:aloud|out loud)|'
+    r'(?:came|received|heard|played)\b[^.!?\n]{0,50}\b(?:over|through|on) the (?:radio|speaker|phone))\b',re.I)
 
 
 def embedded_prose(text, start, end):
@@ -87,13 +99,31 @@ def embedded_prose(text, start, end):
     return None
 
 
-def witness(text, start, end, *, reported_phrases=False, recalled_sayings=False):
+def written_message_closing(text, start, end):
+    """Recognize a quotation that the next paragraph expressly calls the written sign-off."""
+    paragraph_end = text.find('\n\n',end)
+    if paragraph_end<0 or text[end:paragraph_end].strip():
+        return None
+    if not (sign_off:=WRITTEN_SIGN_OFF.match(text,paragraph_end+2)):
+        return None
+    separator = text.rfind('\n\n',0,start)
+    paragraph_start = separator+2 if separator>=0 else 0
+    left = text[paragraph_start:start]
+    receipt = next((match for match in READS_OR_RECEIVES_MESSAGE.finditer(left)
+                    if match['medium'].casefold()==sign_off['medium'].casefold()),None)
+    if receipt and not AUDIBLE_DELIVERY.search(left):
+        return 'written_message',paragraph_start+receipt.start(),sign_off.end()
+
+
+def witness(text, start, end, *, reported_phrases=False, recalled_sayings=False, written_message_closings=False):
     """Return the printed context that identifies a quotation as part of the prose."""
     left = text[max(0,start-120):start].rsplit('\n\n',1)[-1]
     right = text[end:min(len(text),end+65)].split('\n\n',1)[0]
     words = text[start+1:end-1]
     if not words.strip():
         return None
+    if written_message_closings and (closing:=written_message_closing(text,start,end)):
+        return closing
     if comparison := COMPARISON.search(left):
         return 'comparison', start-len(left)+comparison.start(), end
     if (recalled_sayings and (text[start],text[end-1]) in (("'", "'"),('‘','’'))
