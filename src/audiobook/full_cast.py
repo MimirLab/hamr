@@ -629,6 +629,18 @@ class Analysis:
 
         return source_registers(self)
 
+    @cached_property
+    def source_pronunciation(self):
+        from .cast_voice_evidence import pronunciation
+
+        return pronunciation(self)
+
+    @cached_property
+    def source_voice_introductions(self):
+        from .cast_voice_evidence import introductions
+
+        return introductions(self)
+
     def report(self, utterances):
         from .cast import palette_profiles
         from .cast_allocator import assign
@@ -666,7 +678,9 @@ class Analysis:
                                                registers=(self.source_registers.get(role)
                                                           if receipt.get('role_evidence_revision',0)>=26 else None),
                                                source_age=self.source_voice_fit>=9,
-                                               source_voice_fit=actor_source_fit(self,receipt)):
+                                               source_voice_fit=actor_source_fit(self,receipt),
+                                               pronunciation_witnesses=self.source_pronunciation.get(role,()),
+                                               identity_witnesses=self.source_voice_introductions.get(role,())):
                     field = ('actor_analysis' if self.source_voice_fit>=17
                              and proposal['status'] in ('context_limit','local_text_reply')
                              else 'actor_proposal')

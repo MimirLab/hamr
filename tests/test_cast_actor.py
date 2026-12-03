@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from audiobook import cast_actor
+from audiobook import cast_actor, cast_persona, cast_voice_evidence
 from audiobook.core import key
 
 
@@ -36,6 +36,189 @@ class Model:
         reply = next(self.replies)
         assert reply.keys()==schema['properties'].keys()
         return reply,{'preflight_tokens':100}
+
+
+def test_printed_pronunciation_survives_an_empty_biography():
+    role = {'id':'ivy','label':'Ivy'}
+    text = '"So," said Ivy. "Are you ready?" She spoke with a faint Spanish accent.'
+    name = text.index('Ivy')
+    question = text.index('"Are')
+    close = text.index('"',question+1)+1
+    pronoun = text.index('She')
+    fragments = [
+        {'speaker':'ivy','kind':'dialogue','basis':'explicit_reporting_clause',
+         'mention':{'block':'intro','start':name,'end':name+3},'parts':[{'block':'intro','start':0,'end':5}]},
+        {'speaker':'ivy','kind':'dialogue','basis':'verified_cast_report',
+         'mention':{'block':'intro','start':pronoun,'end':pronoun+3},
+         'parts':[{'block':'intro','start':question,'end':close}]},
+    ]
+    analysis = SimpleNamespace(roles={'ivy':role},blocks={'intro':SimpleNamespace(id='intro',source=text,locator={})},
+                               discovery={'quotation_fragments':fragments})
+    witnesses = cast_voice_evidence.pronunciation(analysis)['ivy']
+    biography = {'claims':[],'sections':[]}
+    projection,_ = cast_actor.project(role,biography,pronunciation_witnesses=witnesses)
+    accent,history = cast_actor.pronunciation(None,projection)
+    profile = cast_actor.validate({**acoustic_reply(), **accent, 'habits':[]},projection)
+    assert accent['accent_authority']=='explicit_voice'
+    assert 'faint Spanish accent' in cast_actor.compile_direction(profile)
+    assert history[0]['source_witness']['text'].strip()=='She spoke with a faint Spanish accent'
+    legacy,_ = cast_actor.project(role,biography,revision=6,pronunciation_witnesses=witnesses)
+    assert 'printed_pronunciation' not in legacy
+
+
+def test_origin_witness_ignores_conditional_self_description():
+    role = {'id':'ivy','label':'Ivy'}
+    text = '"If I am from Seattle, explain this. I grew up in Idaho."'
+    analysis = SimpleNamespace(roles={'ivy':role},blocks={'intro':SimpleNamespace(id='intro',source=text,locator={})},
+                               discovery={'quotation_fragments':[
+                                   {'speaker':'ivy','kind':'dialogue',
+                                    'parts':[{'block':'intro','start':0,'end':len(text)}]}]})
+    witness, = cast_voice_evidence.pronunciation(analysis)['ivy']
+    assert witness['source']['text']=='I grew up in Idaho'
+    assert 'Inland Northwest' in witness['direction']
+
+
+def test_pronunciation_reads_the_description_after_an_exact_reporting_tag():
+    role = {'id':'presenter','label':'the presenter'}
+    text = '“Good evening,” said the presenter. He had a slight Spanish accent.'
+    fragment = {'speaker':'presenter','kind':'dialogue','basis':'explicit_reporting_clause',
+                'mention':{'block':'intro','start':text.index('the presenter'),'end':text.index('.')},
+                'parts':[{'block':'intro','start':0,'end':text.index(' said')}]}
+    report = SimpleNamespace(roles={'presenter':role},
+        blocks={'intro':SimpleNamespace(id='intro',source=text,locator={})},
+        discovery={'quotation_fragments':[fragment]})
+    witness, = cast_voice_evidence.pronunciation(report)['presenter']
+    assert witness['direction']=='Speak English with a slight Spanish accent.'
+    assert witness['source']['text']=='He had a slight Spanish accent'
+
+
+def test_pronunciation_follows_an_exact_manual_speaker_into_its_adjacent_description():
+    role = {'id':'ivy','label':'Ivy'}
+    texts = {'quote':'“You rang?”','accent':'She spoke with a polished British accent.'}
+    fragment = {'speaker':None,'kind':'dialogue','basis':None,
+                'parts':[{'block':'quote','start':0,'end':len(texts['quote'])}]}
+    report = SimpleNamespace(roles={'ivy':role},
+        blocks={name:SimpleNamespace(id=name,source=text,locator={}) for name,text in texts.items()},
+        discovery={'quotation_fragments':[fragment],'block_scenes':dict.fromkeys(texts,1)},
+        manual={'quote':[{'start':0,'end':len(texts['quote']),'speaker':'ivy'}]})
+    witness, = cast_voice_evidence.pronunciation(report)['ivy']
+    assert witness['source']['block']=='accent'
+    report.discovery['block_scenes']['accent'] = 2
+    assert cast_voice_evidence.pronunciation(report)=={}
+
+
+@pytest.mark.parametrize(('place','route'),[
+    ('Boston','boston'),('Galway','galway'),('Edinburgh','edinburgh'),('Hyderabad','hyderabad'),
+    ('Washington D.C.',None),('Washington Heights',None),
+])
+def test_unabridged_origin_uses_an_existing_regional_voice_route(place,route):
+    role,biography = character()
+    text = f'"I grew up in {place}."'
+    analysis = SimpleNamespace(roles={'bea':role},blocks={'intro':SimpleNamespace(id='intro',source=text,locator={})},
+                               discovery={'quotation_fragments':[
+                                   {'speaker':'bea','kind':'dialogue',
+                                    'parts':[{'block':'intro','start':0,'end':len(text)}]}]})
+    witnesses = cast_voice_evidence.pronunciation(analysis).get('bea',[])
+    if not route:
+        assert witnesses==[]
+        return
+    projection,_ = cast_actor.project(role,{'claims':[],'sections':[]},pronunciation_witnesses=witnesses)
+    accent,_ = cast_actor.pronunciation(None,projection)
+    assert cast_actor.pronunciation_route(accent['accent'])==route
+    projection,_ = cast_actor.project(role,biography,pronunciation_witnesses=witnesses)
+    accent,_ = cast_actor.pronunciation(Model([{'source':'general','accent':'General'}]),projection)
+    assert accent['accent_authority']=='speech_history'
+    assert 'Polish' in accent['accent']
+
+
+def test_narrated_introduction_controls_presentation_and_speaking_age():
+    role = {'id':'teacher','label':'the Teacher'}
+    texts = {'figure':'A single old man sat on a stone dais.',
+             'action':'He opened his eyes.',
+             'report':'Then he said, “Watch closely.”'}
+    analysis = SimpleNamespace(roles={'teacher':role},
+        blocks={name:SimpleNamespace(id=name,source=text,locator={}) for name,text in texts.items()},
+        discovery={'block_scenes':dict.fromkeys(texts,1),'quotation_fragments':[
+            {'speaker':'teacher','basis':'verified_cast_report',
+             'mention':{'block':'report','start':5,'end':7}}]})
+    witnesses = cast_voice_evidence.introductions(analysis)['teacher']
+    projection,_ = cast_actor.project(role,{'claims':[],'sections':[]},source_age=True,
+                                     identity_witnesses=witnesses)
+    properties = cast_actor.fixed_properties(projection)
+    assert properties['age']['value']=='older'
+    assert properties['placement']['value']=='masculine'
+
+
+def test_speaker_identified_as_a_child_after_the_quote_keeps_a_child_voice():
+    role = {'id':'mira','label':'Mira'}
+    text = '“You cannot go in!” It was Mira, the little girl he had saved.'
+    report = SimpleNamespace(roles={'mira':role},
+        blocks={'intro':SimpleNamespace(id='intro',source=text,locator={})},
+        discovery={'block_scenes':{'intro':1},'quotation_fragments':[
+            {'speaker':'mira','parts':[{'block':'intro','start':0,'end':text.index(' It was')}]}]})
+    witnesses = cast_voice_evidence.introductions(report)['mira']
+    projection,_ = cast_actor.project(role,{'claims':[],'sections':[]},source_age=True,
+                                     identity_witnesses=witnesses)
+    fixed = cast_actor.fixed_properties(projection)
+    assert fixed['age']['value']=='child'
+    assert fixed['placement']['value']=='feminine'
+    assert witnesses[0]['source']['text']=='Mira, the little girl'
+
+
+def test_archetype_phrase_reaches_reference_for_new_profiles():
+    role,biography = character()
+    projection,_ = cast_actor.project(role,biography)
+    design = {**acoustic_reply(),'gesture':'playful turns'}
+    model = Model([design])
+    profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
+    direction = cast_actor.compile_direction(profile)
+    assert 'Lift lightly into an aside' in direction
+
+
+def test_biography_receives_only_the_character_own_dialogue_from_each_scene():
+    opening = 'I am joking to get you to relax.'
+    response = 'That makes me more nervous.'
+    evidence = {
+        'exchange':{'chapter':'One','scene':1,'source':{'text':opening+' '+response},
+                    'speech':[{'start':0,'end':len(opening),'speaker':'bea'},
+                              {'start':len(opening)+1,'end':len(opening)+len(response)+1,'speaker':'other'}]},
+        'departure':{'chapter':'Two','scene':2,'source':{'text':'You can take the slow way home.'},
+                     'speech':[{'start':0,'end':31,'speaker':'bea'}]},
+    }
+    claims = {'first':{'role':'bea','support':['exchange']},
+              'second':{'role':'bea','support':['exchange','departure']}}
+    samples = cast_persona.owned_dialogue(claims,evidence)
+    assert [sample['words'] for sample in samples]==[opening,'You can take the slow way home.']
+
+
+def test_biography_public_mask_requires_a_sustained_social_presentation():
+    injury = {'facet':'public_mask','scope':'event','support':['duel']}
+    protection = {'facet':'public_mask','scope':'event','support':['siege']}
+    evidence = {'duel':{'chapter':1,'scene':3},'siege':{'chapter':2,'scene':1}}
+    assert not cast_persona.relevant_topic('public_mask',[injury,protection],evidence)
+    recurring = {'facet':'public_mask','scope':'recurring_habit','support':['siege']}
+    assert cast_persona.relevant_topic('public_mask',[injury,recurring],evidence)
+
+
+def test_voice_contrast_keeps_durable_identity_and_revises_open_choices():
+    role,biography = character()
+    second = {'id':'lee','label':'Lee'}
+    projections = {'bea':cast_actor.project(role,biography)[0],
+                   'lee':cast_actor.project(second,{'claims':[],'sections':[]})[0]}
+    base = acoustic_reply()
+    accent = {'accent':'Use light Polish influence in English.',
+              'accent_authority':'speech_history','accent_claims':['origin']}
+    ledger = {'profiles':{'bea':{'design':{**base,**accent,'habits':[]}},
+                          'lee':{'design':{**base,**cast_actor.editorial_pronunciation(),'habits':[]}}}}
+    turns = [{'speaker':'bea','scene':1,'parts':[{'block':'a'}]},
+             {'speaker':'lee','scene':1,'parts':[{'block':'b'}]}]
+    analysis = SimpleNamespace(discovery={'dialogue_turns':turns},block_order={'a':0,'b':1})
+    model = Model([{**base,'texture':'springy and light','resonance':'bright and forward',
+                    'pace':'quick and alert','articulation':'rounded vowels'}])
+    cast_actor.separate(lambda:model,projections,analysis,ledger,lambda _:None)
+    new = ledger['contrasts']['bea']['design']
+    assert new['texture']=='springy and light' and new['gesture']==base['gesture']
+    assert {key:new[key] for key in accent}==accent
 
 
 def test_durable_pronunciation_survives_recovery_and_cannot_change_in_acoustic_pass():

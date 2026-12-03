@@ -1,0 +1,181 @@
+"""Carry exact pronunciation witnesses into voice design independently of prose summaries."""
+from collections import defaultdict
+from itertools import pairwise
+import re
+
+from .cast_voice_routes import PRONUNCIATION
+from .core import key
+from .dialogue_analysis import visible_source
+
+
+NORTHWEST = 'Use everyday Pacific Northwest American English.'
+PLACE_DIRECTIONS = {
+    alias: f'Use {route.aliases[0].title()} pronunciation in English.'
+    for route in PRONUNCIATION.values() for alias in route.aliases
+}
+PLACE_DIRECTIONS.update(dict.fromkeys(('seattle','washington','washington state','pacific northwest'),
+                                     NORTHWEST))
+PLACE_DIRECTIONS['idaho'] = 'Use light Inland Northwest American pronunciation with clearly sounded r.'
+PLACES = '|'.join(map(re.escape,sorted(PLACE_DIRECTIONS,key=len,reverse=True)))
+ORIGIN = re.compile(
+    r"\bI(?:(?:['’]m| am| come| came) from|\s+grew up in|\s+was raised in|"
+    r"\s+spent most of my time up till now up in)\s+"
+    rf"(?:(?:up|down) in )?(?:the )?(?P<place>(?i:{PLACES}))"
+    r"(?![\w-]|\s+[A-Z]|(?:,?\s+)(?i:D\.?C\.?)\b)")
+CONDITIONAL = re.compile(r'\b(?:if|suppose|pretend|wish)\b[^.!?;…]*$', re.I)
+REPORTED = re.compile(
+    r"^\s*(?i:(?:He|She|They)\s+(?:spoke\s+(?:English\s+)?with|had|has)\s+(?:an?\s+)?)"
+    r"(?P<accent>(?:(?:faint|slight|strong|polished|fancy)\s+)?"
+    r"(?P<place>[A-Z][^\W\d_]+(?:[ -][A-Z][^\W\d_]+){0,2})\s+accent)\b")
+UNSPECIFIED = re.compile(r'\b(?:Asian|European|Foreign|Unknown|Unfamiliar)\b')
+TAG_AFTER_QUOTE = re.compile(r'^\s*[”,".!?]*\s*(?:said|asked|called|replied)\s+$',re.I)
+PERIOD_AFTER_TAG = re.compile(r'^\.\s+')
+QUOTE_END = re.compile(r'^[\s”".!?…]*$')
+INTRODUCTION = re.compile(
+    r'^\s*(?:A single|A lone|A|An|The)\s+(?:(?P<age>old|elderly|young|little)\s+)?'
+    r'(?P<person>man|woman|girl|boy)\b', re.I)
+PRESENTATION = {'man':'masculine','boy':'masculine','woman':'feminine','girl':'feminine'}
+POST_QUOTE_INTRO = re.compile(
+    r'^\s*[”"]?\s*It (?:was|is) (?P<name>[^,.!?“”"]{1,48}),'
+    r'\s+(?:a|an|the)\s+(?:(?P<age>old|elderly|young|little)\s+)?'
+    r'(?P<person>man|woman|girl|boy)\b',re.I)
+
+
+def pronunciation(analysis):
+    blocks = analysis.blocks
+    visible = {}
+    evidence = defaultdict(dict)
+    named = defaultdict(set)
+    final_speakers = defaultdict(set)
+    manual = getattr(analysis,'manual',{})
+
+    def source_text(block):
+        if block not in visible:
+            visible[block] = visible_source(blocks[block])
+        return visible[block]
+
+    def add(role, block, start, match, authority, direction):
+        first,last = (start+offset for offset in match.span())
+        text = visible[block][first:last]
+        if text!=blocks[block].source[first:last]:
+            return
+        proof = {'block':block,'start':first,'end':last,'text':text}
+        identifier = key([role,proof])[:24]
+        evidence[role][identifier] = {'id':identifier,'authority':authority,
+                                         'direction':direction,'source':proof}
+
+    fragments = analysis.discovery['quotation_fragments']
+    for fragment in fragments:
+        if (fragment.get('basis') not in ('explicit_reporting_clause','direct_attribution')
+                or not (mention:=fragment.get('mention')) or fragment.get('speaker') not in analysis.roles
+                or any(part['start']<span['end'] and span['start']<part['end']
+                       for part in fragment['parts'] for span in manual.get(part['block'],()))):
+            continue
+        block = blocks[mention['block']]
+        name = block.source[mention['start']:mention['end']].casefold()
+        role = analysis.roles[fragment['speaker']]
+        if name in {value.casefold() for value in (role['label'],*role.get('aliases',()))}:
+            named[block.id].add(fragment['speaker'])
+
+    for fragment in fragments:
+        role = fragment.get('speaker')
+        if role not in analysis.roles or role=='narrator' or fragment['kind']!='dialogue':
+            continue
+        for part in fragment['parts']:
+            block = part['block']
+            start,end = part['start'],part['end']
+            if any(start<span['end'] and span['start']<end for span in manual.get(block,())):
+                continue
+            text = source_text(block)
+            for match in ORIGIN.finditer(text[start:end]):
+                if not CONDITIONAL.search(text[start:start+match.start()]):
+                    add(role,block,start,match,'cultural_default',PLACE_DIRECTIONS[match['place'].casefold()])
+            explicit_turn = fragment.get('basis') in ('explicit_reporting_clause','direct_attribution',
+                                                       'verified_cast_report')
+            if QUOTE_END.fullmatch(text[end:]) and (fragment.get('basis')=='manual'
+                                                   or explicit_turn and named[block]=={role}):
+                final_speakers[block].add(role)
+            if (named[block]!={role} or not explicit_turn
+                    or not (mention:=fragment.get('mention')) or mention['block']!=block):
+                continue
+            start = end
+            if mention['start']>=end and TAG_AFTER_QUOTE.fullmatch(text[end:mention['start']]):
+                if period:=PERIOD_AFTER_TAG.match(text[mention['end']:]):
+                    start = mention['end']+period.end()
+            if (match:=REPORTED.match(text[start:])) and not UNSPECIFIED.search(match['place']):
+                add(role,block,start,match,'explicit_voice',f"Speak English with a {match['accent']}.")
+    for block,spans in manual.items():
+        text = source_text(block)
+        for span in spans:
+            end,role = span['end'],span['speaker']
+            if QUOTE_END.fullmatch(text[end:]) and any(char in text[span['start']:] for char in ('”','"')):
+                final_speakers[block] = {role} if role!='narrator' else set()
+    scenes = analysis.discovery.get('block_scenes',{})
+    for first,second in pairwise(blocks):
+        roles = final_speakers.get(first,())
+        if len(roles)!=1 or scenes.get(first) is None or scenes[first]!=scenes.get(second):
+            continue
+        if (match:=REPORTED.match(source_text(second))) and not UNSPECIFIED.search(match['place']):
+            role, = roles
+            add(role,second,0,match,'explicit_voice',f"Speak English with a {match['accent']}.")
+    return {role:list(rows.values()) for role,rows in evidence.items()}
+
+
+def introductions(analysis):
+    """Link a nearby single-person introduction to a pronoun reporting dialogue."""
+    blocks = list(analysis.blocks.values())
+    positions = {block.id:index for index,block in enumerate(blocks)}
+    scenes = analysis.discovery['block_scenes']
+    evidence = defaultdict(dict)
+
+    def add(role, block, first, last, person, qualifier):
+        source = {'block':block.id,'start':first,'end':last,'text':block.source[first:last]}
+        input_id = key(source)[:24]
+        evidence[role][input_id,'presentation'] = {
+            'dimension':'presentation','scope':'narrated_introduction','value':PRESENTATION[person],'source':source}
+        age = 'child' if person in ('boy','girl') else ('older' if qualifier in ('old','elderly') else None)
+        if age:
+            evidence[role][input_id,'age'] = {
+                'dimension':'age','scope':'portrayal_age','value':age,'source':source}
+
+    for fragment in analysis.discovery['quotation_fragments']:
+        role = fragment.get('speaker')
+        if role not in analysis.roles or role=='narrator':
+            continue
+        row = analysis.roles[role]
+        names = {name.casefold() for name in (row['label'],*row.get('aliases',()))}
+        for part in fragment.get('parts',()):
+            block = analysis.blocks[part['block']]
+            text = visible_source(block)
+            end = part['end']
+            if not (text[:end].rstrip().endswith(('”','"')) or text[end:].lstrip().startswith(('”','"'))):
+                continue
+            match = POST_QUOTE_INTRO.match(text[end:])
+            if (match and match['name'].casefold() in names
+                    and text[end:end+match.end()]==block.source[end:end+match.end()]):
+                add(role,block,end+match.start('name'),end+match.end(),match['person'].casefold(),
+                    (match['age'] or '').casefold())
+        mention = fragment.get('mention')
+        if not mention or fragment.get('basis') not in ('explicit_reporting_clause','verified_cast_report'):
+            continue
+        index = positions[mention['block']]
+        current = blocks[index]
+        pronoun = visible_source(current)[mention['start']:mention['end']].casefold()
+        if pronoun not in ('he','she'):
+            continue
+        expected = 'masculine' if pronoun=='he' else 'feminine'
+        for nearby in range(index-1,max(-1,index-3),-1):
+            block = blocks[nearby]
+            text = visible_source(block)
+            if scenes.get(block.id)!=scenes.get(current.id) or re.search(r'[“”"]',text):
+                break
+            if not (match:=INTRODUCTION.match(text)):
+                if not re.match(rf'^\s*{pronoun}\b',text,re.I):
+                    break
+                continue
+            person = match['person'].casefold()
+            if PRESENTATION[person]!=expected or block.source[match.start():match.end()]!=match[0]:
+                break
+            add(role,block,match.start(),match.end(),person,(match['age'] or '').casefold())
+            break
+    return {role:list(rows.values()) for role,rows in evidence.items()}

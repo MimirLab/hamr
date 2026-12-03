@@ -16,8 +16,8 @@ from .core import Error, key
 from .local_text import ContextLimit
 
 
-REVISION = 6
-READABLE_REVISIONS = (1, 2, 3, 4, 5, REVISION)
+REVISION = 7
+READABLE_REVISIONS = (1, 2, 3, 4, 5, 6, REVISION)
 STABLE = {'identity','recurring_habit'}
 VOICE_FACETS = {'speech_behavior','embodiment','social_formation'}
 CHANGE_FACETS = {'speech_behavior','embodiment','narrative_change'}
@@ -59,6 +59,14 @@ GESTURES = {
     'compact turns':'Keep short groups of words close together, with clear stresses.',
     'give emphasis a rolling contour':'Let pitch gather and turn on the strongest words.',
 }
+PORTRAYAL_PHRASES = {
+    'playful turns':'Lift lightly into an aside, then let the point land dryly.',
+    'eager bounce':'Use short upward turns and a warm release on the next thought.',
+    'quiet command':'Give a few words steady weight and let the other words go by easily.',
+    'contained excitement':'Let repetition gather speed, then drop back to a clear conversational tone.',
+    'formal precision':'Give each clause its own contour and place the last stressed word precisely.',
+}
+PHRASING = {**GESTURES,**PORTRAYAL_PHRASES}
 HABITS = {
     'lisp':(r'\blisp(?:s|ed|ing)?\b', 'Keep the character’s lisp audible and the words intelligible.'),
     'stammer':(r'\b(?:stamm|stutt)er(?:s|ed|ing)?\b', 'Keep the established stammer as part of the voice.'),
@@ -389,8 +397,10 @@ def repeated_pronunciation(reply, accent):
 
 
 def project(role, biography, revision=REVISION, *, narration=(), registers=None, source_age=False,
-            source_voice_fit=0, series_body=None):
+            source_voice_fit=0, series_body=None, pronunciation_witnesses=(), identity_witnesses=()):
     """Use accepted biography and claims, without copying excerpts or other dossiers."""
+    if revision>=7 and identity_witnesses:
+        narration = (*narration,*identity_witnesses)
     claims = {row['id']:row for row in biography['claims']}
     durable = {}
     seen = set()
@@ -427,6 +437,12 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
               'identity':identity,
               'durable_facts':{identifier:durable[identifier] for identifier in priority},
               'portrayal':[{name:section[name] for name in ('topic','text','claims')} for section in context]}
+    if revision>=7 and pronunciation_witnesses:
+        result['printed_pronunciation'] = list(pronunciation_witnesses)
+        result['durable_facts'].update({
+            witness['id']:{'statement':witness['source']['text'],'scope':'identity','stance':'asserted',
+                           'basis':'self_report' if witness['authority']=='cultural_default' else 'narrator_assertion',
+                           'facet':'social_formation'} for witness in pronunciation_witnesses})
     if source_voice_fit>=21 and revision>=4 and not context:
         observations = defaultdict(dict)
         for row in portrayal_claims(role['id'],claims.values(),temporary):
@@ -651,7 +667,8 @@ def validate(reply, projection):
         raise Error('local_text_reply','A casting reply did not ground its accent choice.')
     directions = [('accent',17)]
     if typed:
-        if (reply['texture'] not in TEXTURES or reply['gesture'] not in GESTURES
+        if (reply['texture'] not in TEXTURES
+                or reply['gesture'] not in (PHRASING if projection['revision']>=7 else GESTURES)
                 or reply['habits']!=documented_habits(projection)):
             raise Error('local_text_reply','A casting reply had an invalid voice texture, gesture or habit.')
         if any(reply[field]!=item['value'] for field,item in fixed.items()):
@@ -755,6 +772,19 @@ def routed_pronunciation(projection):
 
 
 def pronunciation(runtime, projection, *, compact=False):
+    if not edition_cues(projection) and (witnesses:=projection.get('printed_pronunciation')):
+        choices = [row for row in witnesses if row['authority']=='explicit_voice']
+        stronger_history = any(
+            row['stance']=='asserted' and any(pattern.search(row['statement']) for pattern in (
+                STATED_ACCENT,DESCRIBED_ACCENT,FORMATIVE_LANGUAGE))
+            for row in projection['durable_facts'].values())
+        if not choices and not stronger_history:
+            choices = witnesses
+        if len({row['direction'] for row in choices})==1:
+            witness = choices[0]
+            return {'accent':witness['direction'],'accent_authority':witness['authority'],
+                    'accent_claims':[witness['id']]},[{'source_witness':witness['source'],
+                                                      'source_resolution':'printed_pronunciation'}]
     if routed:=routed_pronunciation(projection):
         return routed
     durable = projection['durable_facts']
@@ -839,7 +869,11 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
             fields[name] = enumeration(values)
     typed = projection['revision']>=4
     if typed:
-        fields.update(texture=enumeration([original['texture']] if original else TEXTURES),
+        textures = TEXTURES
+        if original:
+            textures = ([value for value in TEXTURES if value!=avoid['texture']]
+                        if 'texture' in avoid else [original['texture']])
+        fields.update(texture=enumeration(textures),
                       gesture=enumeration([original['gesture']] if original else phrasing_options(projection)))
         fixed = fixed_properties(projection)
         body = body_properties(projection,fixed)
@@ -884,6 +918,12 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
                 'gesture in phrasing, onset or resonance that makes that disposition audible in neutral '
                 'speech. Carry the same voice across situations and leave room for delivery to change '
                 'with the listener or pressure. Preserve every established vocal fact.')
+            if projection['revision']>=7:
+                guidance += (
+                    ' Use a role-specific phrasing option when the portrayal supports it. A playful person '
+                    'turns quickly from setup to payoff, an eager speaker lifts into the next thought, '
+                    'and quiet authority can come from emphasis and stillness. Use the same identity '
+                    'across these changes in performance. Avoid giving all roles the same smooth ending.')
         elif any(card['topic']=='archetype' for card in state['portrayal']):
             guidance += (
                 ' Build from the archetype and its defining tension. Choose one specific audible '
@@ -928,7 +968,7 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
 def compile_direction(profile, *, include_pitch=True):
     """Build directions for a neutral reference from the locked, role-local identity."""
     if 'texture' in profile:
-        sound = ' '.join([TEXTURES[profile['texture']],GESTURES[profile['gesture']],
+        sound = ' '.join([TEXTURES[profile['texture']],PHRASING[profile['gesture']],
                           *(HABITS[habit][1] for habit in profile['habits'])])
     else:
         sound = f'{profile["character_sound"]} {profile["signature"]}'
@@ -981,7 +1021,7 @@ def reference_direction(profile, body, neutral, *, guided=False, brief=''):
         if gesture=='connected sweep':
             directions.append('Connect the vowels '+sweep)
     directions.append('Let the vowels linger like a quiet musical invitation.'
-                      if gesture=='connected sweep' else GESTURES[gesture])
+                      if gesture=='connected sweep' else PHRASING[gesture])
     if voice := ' '.join(profile[name] for name in ('age','placement') if name in profile):
         directions.append(f'Use a {voice} voice.')
     for name,noun in (('pitch','pitch'),('resonance','resonance'),('pace','pace')):
@@ -1163,7 +1203,7 @@ def phrasing_options(projection):
         return ('weight the landing','compact turns')
     if requested_stoic_warrior(brief):
         return ('weight the landing','compact turns','measured emphasis','crisp points of stress')
-    return tuple(GESTURES)
+    return tuple(PHRASING if projection['revision']>=7 else GESTURES)
 
 
 def series_gesture(runtime, projection, cards, baseline):
@@ -1177,7 +1217,7 @@ def series_gesture(runtime, projection, cards, baseline):
                                     for item in projection.get('portrayal_observations', ())[:3]],
              'confirmed_series_observations':[{name:item[name] for name in ('facet','scope','statement')}
                                                for item in cards],
-             'available_gestures':{gesture:GESTURES[gesture] for gesture in gestures}}
+             'available_gestures':{gesture:PHRASING[gesture] for gesture in gestures}}
     guidance = (
         'Choose only the recurring audible phrasing of this audiobook actor. Use an observation '
         'from a linked volume when it explains how this person tends to speak to others in this edition. '
@@ -1207,7 +1247,9 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         registers = analysis.source_registers.get(identifier) if source_registers else None
         projection,_ = project(role,biography,narration=analysis.source_presentations.get(identifier,()),
                                registers=registers,source_age=fit>=9,source_voice_fit=fit,
-                               series_body=series_bodies.get(identifier))
+                               series_body=series_bodies.get(identifier),
+                               pronunciation_witnesses=getattr(analysis,'source_pronunciation',{}).get(identifier,()),
+                               identity_witnesses=getattr(analysis,'source_voice_introductions',{}).get(identifier,()))
         projections[identifier] = projection
         binding = key(projection)
         row = ledger['profiles'].get(identifier,{})
@@ -1290,11 +1332,18 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
     done = ledger.setdefault('contrast_done',[])
     for role,profile in profiles.items():
         projection = projections[role]
-        if role in done or projection['durable_facts'] or projection['edition_direction']:
+        modern = projection['revision']>=7
+        if role in done or projection['edition_direction'] or not exchanges.get(role):
             continue
+        if not modern and projection['durable_facts']:
+            continue
+        fixed = fixed_properties(projection) if modern else {}
+        locked = fixed.keys() | body_properties(projection,fixed).keys()
+        candidates = (*CONTRAST,'texture') if modern else CONTRAST
+        dimensions = [name for name in candidates if name not in locked]
         for other,count in sorted(exchanges[role].items(),key=lambda item:(-item[1],item[0])):
             partner = revised.get(other,{}).get('design',profiles[other])
-            similar = {name:partner[name] for name in CONTRAST if profile[name]==partner[name]}
+            similar = {name:partner[name] for name in dimensions if profile[name]==partner[name]}
             if len(similar)<2 or profile['pitch']!=partner['pitch']:
                 continue
             binding = key([projection,profile,other,similar])
@@ -1316,11 +1365,12 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
 
 
 def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), registers=None, source_age=False,
-            source_voice_fit=0, series=(), series_body=None):
+            source_voice_fit=0, series=(), series_body=None, pronunciation_witnesses=(), identity_witnesses=()):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
     projection,scene = project(role,biography,ledger['revision'],narration=narration,registers=registers,source_age=source_age,
-                               source_voice_fit=source_voice_fit,series_body=series_body)
+                               source_voice_fit=source_voice_fit,series_body=series_body,
+                               pronunciation_witnesses=pronunciation_witnesses,identity_witnesses=identity_witnesses)
     row = ledger['profiles'][role['id']]
     if row['input_sha256']!=key(projection):
         return {'status':'needs_refresh','scene_evidence':scene}

@@ -10,7 +10,7 @@ from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 10
+REVISION = 11
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -58,6 +58,8 @@ REVIEW_GUIDANCE = (
     'Reject an unsupported clause even if the rest reads well. The narrator can state a general trait '
     'directly. Otherwise look for independent situations '
     'that support the characterization. Check both sides of a tension and the order of any change. '
+    'For a public mask, look for a sustained way this character presents themself to others. '
+    'A visible injury, a temporary impairment or the consequences of an attack cannot establish a mask. '
     'Consider the other character evidence for a competing interpretation or a missing counterexample. '
     + INTERPRETATION + CHARACTER_RELEVANCE
 )
@@ -75,6 +77,11 @@ WRITE = (
     'situations. Use plain, specific language and interpret behavior at the scale the evidence supports. '
     'Treat a character’s judgments as their point of view. Omit invented inner reasons, '
     'backstory, accents, acoustic traits, stock labels, and references to other fictional characters. '
+    'Where their own dialogue is supplied, use it to notice a recognizable habit of thought or interaction. '
+    'Look for humor, warmth, reserve, bluntness or other ways they habitually approach people. Explain '
+    'what the speaker does with that habit. Keep age, background and nonhuman embodiment when established '
+    'and relevant to playing the part. A public mask is a pattern this person presents to other people. '
+    'A one-time injury, impairment or disguise can describe a scene but cannot establish that pattern. '
     'Keep the archetype under 30 words. Use the strongest additional topics once each to '
     'deepen the portrait, with each paragraph under 45 words. Cite the claim IDs behind '
     'each short paragraph, including both sides of a contrast. '
@@ -99,6 +106,34 @@ def witnessed_evidence(claim):
 def evidence_sites(claim, evidence):
     return tuple(dict.fromkeys((row['chapter'],row['scene']) for identifier in witnessed_evidence(claim)
                                if (row:=evidence.get(identifier))))
+
+
+def owned_dialogue(claims, evidence, *, limit=4):
+    """Show the writer how this person actually speaks across scenes."""
+    samples = {}
+    for claim in claims.values():
+        role = claim.get('role')
+        if not role:
+            continue
+        for identifier in witnessed_evidence(claim):
+            card = evidence.get(identifier)
+            if not card:
+                continue
+            site = (card.get('chapter'),card.get('scene'))
+            if site in samples or not (text:=card.get('source',{}).get('text')):
+                continue
+            for mark in card.get('speech',()):
+                if mark.get('speaker')!=role:
+                    continue
+                original = text[mark['start']:mark['end']].strip()
+                if len(original.split())<4:
+                    continue
+                excerpt = original if len(original)<=160 else (original[:161].rsplit(maxsplit=1)[0])
+                samples[site] = {'words':excerpt,'chapter':site[0],'scene':site[1]}
+                if len(samples)==limit:
+                    return list(samples.values())
+                break
+    return list(samples.values())
 
 
 def opposition_words(text):
@@ -143,6 +178,8 @@ def unsupported_opposition(section, cards, evidence):
 
 def relevant_topic(topic, cards, evidence):
     relevant = [card for card in cards if card['facet'] in TOPIC_FACETS[topic]]
+    if topic=='public_mask':
+        return any(card['scope'] in DURABLE_SCOPE or card['scope']=='narrative_phase' for card in relevant)
     if topic in ('identity_and_formation', 'speech_behavior'):
         if any(card['scope'] in DURABLE_SCOPE for card in relevant):
             return True
@@ -179,8 +216,11 @@ def write(runtime, labels, role, claims, evidence=None):
     schema = {'type':'object','properties':{'sections':{'type':'array','maxItems':7,'items':{
         'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}}},
         'required':['sections'],'additionalProperties':False}
-    messages = [{'role':'system','content':WRITE},{'role':'user','content':json.dumps(
-        {'character':labels[role],'accepted_claims':cards},ensure_ascii=False)}]
+    state = {'character':labels[role],'accepted_claims':cards}
+    if speech:=owned_dialogue(claims,evidence):
+        state['character_dialogue'] = speech
+    messages = [{'role':'system','content':WRITE},
+                {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
     reply,observation = runtime.decide(messages,schema,min(640,96*len(claims)+112))
     rows = reply.get('sections')
     if reply.keys()!={'sections'} or not isinstance(rows,list) or len(rows)>7 or any(
@@ -262,6 +302,8 @@ def verify(acquire, sections, claims, evidence=None, *, character=None):
         context.sort(key=lambda card: card['basis'] not in ('self_report','narrator_assertion'))
         if context:
             state['other_character_evidence'] = [claim_summary(card) for card in context[:6]]
+        if speech:=owned_dialogue(claims,evidence or {}):
+            state['character_dialogue'] = speech
     reply,observed = choose(acquire(),state,questions,guidance=REVIEW_GUIDANCE) if questions else ({},None)
     if exact:
         observed = {**(observed or {}),'exact_claim_restatements':sorted(exact)}
