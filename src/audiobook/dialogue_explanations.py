@@ -245,6 +245,30 @@ REACHES_LANDING = re.compile(
     r'\b(?P<actor>he|she) (?:(?:reached|found|hit|landed on) (?:the )?(?:floor|ground|bottom|ledge)'
     r'|let (?P<reflexive>himself|herself) drop)\b',re.I)
 
+TAKES_A_TURN = re.compile(r"(?:my turn|now it(?:['’]s| is) my turn|here goes)[.!][ \t]+",re.I)
+HOLDING_WARNING = re.compile(
+    r'(?:hold|hang) (?:on(?: tight| to me)?|tight)|(?:keep holding on|stay close)',re.I)
+NAMED_WARNING_RECIPIENT = re.compile(
+    rf'[ \t]+(?P<actor>he|she) (?:told|warned|said to|called to) (?P<name>{REPORT_NAME})\.[ \t]*')
+PREPARES_TO_ACT = re.compile(
+    r'(?P<actor>He|She) (?:(?:narrowed|closed) (?P<possessive>his|her) eyes|braced (?:himself|herself)'
+    r'|took a breath|squared (?:his|her) shoulders|set (?:his|her) jaw)\.[ \t]*$')
+ACTOR_CONTINUES = re.compile(
+    r'(?P<actor>He|She) (?:set|took|tightened|gripped|adjusted|swung|grasped|pulled|shifted|raised) '
+    r'(?P<possessive>his|her)\b')
+TAKES_HOLD = re.compile(
+    r'^(?:(?:instantly|then|at once|without thinking),? )?(?P<actor>he|she) '
+    r'(?:grabbed|caught|pulled|gathered) (?P<recipient>her|him)\b',re.I)
+SHIELDS_PARTNER = re.compile(
+    r'\b(?:blocking|blocked|shielding|shielded|covering|covered|sheltering|sheltered) '
+    r'(?P<recipient>her|him)(?: off)? with (?P<possessive>his|her) (?:back|arms?|body|coat|shield)\b',re.I)
+LEAVES_PROTECTION = re.compile(
+    rf'(?:^|(?<=[.!?]))[ \t]*(?P<name>{REPORT_NAME}) (?:stepped out|pulled away|moved away|emerged) '
+    r'from (?:behind )?(?P<protector>him|her)\b')
+RECALLS_RESCUE = re.compile(
+    r'\bI (?:(?:saved|rescued|shielded|protected) you|(?:managed to )?get you out|got you out'
+    r'|put [^.!?]{1,55} into (?:saving|shielding|protecting) you)\b',re.I)
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -1088,6 +1112,76 @@ def witnessed_guided_descent(fragments, roles, blocks, order, speaker, *, manual
             continue
         if proof:=_uninterrupted_proof(blocks[start-1:start+6],manual):
             yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
+
+
+def _protects_recipient(text, protector, recipient):
+    grasp = TAKES_HOLD.match(text)
+    shield = SHIELDS_PARTNER.search(text)
+    return (grasp and shield and grasp['actor'].casefold()==protector
+            and SUBJECT[grasp['recipient'].casefold()]==recipient and SUBJECT[shield['recipient'].casefold()]==recipient
+            and shield['possessive'].casefold()==POSSESSIVE[protector])
+
+
+def witnessed_rescue_warning(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Resolve a warning through the named recipient and the other character’s account of rescuing them."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(1,len(groups)-1):
+        previous,current = groups[i-1:i+1]
+        if len(previous)!=1 or len(current)!=1 or speaker(current[0]) is not None:
+            continue
+        listener = speaker(previous[0])
+        if not listener or previous[0].get('basis')!='explicit_reporting_clause':
+            continue
+        scene = current[0]['scene']
+        warning = _source_paragraph(current,scene,blocks,order,manual)
+        if not warning or previous[0]['scene']!=scene or not TAKES_A_TURN.fullmatch(warning.before):
+            continue
+        holding = warning.words().rstrip(',.!?')
+        tag = NAMED_WARNING_RECIPIENT.fullmatch(warning.after)
+        if not HOLDING_WARNING.fullmatch(holding) or not tag:
+            continue
+        actor = tag['actor']
+        recipient = 'he' if actor=='she' else 'she'
+        names = named_roles(roles,scene)
+        if addressed_owners(tag['name'],names)!={listener} or not compatible(roles[listener],recipient):
+            continue
+        anchor,start = order[previous[0]['parts'][0]['block']],order[warning.block.id]
+        if not 2<=start-anchor<=16:
+            continue
+        before = _body_source(blocks[start-1],manual)
+        setup = PREPARES_TO_ACT.search(before) if before else None
+        if (not setup or setup['actor'].casefold()!=actor
+                or setup['possessive'] not in (None,POSSESSIVE[actor])):
+            continue
+        if not any((text:=_body_source(block,manual)) and _protects_recipient(text,actor,recipient)
+                   for block in blocks[anchor+1:start]):
+            continue
+        if not any((text:=_body_source(block,manual)) and (motion:=ACTOR_CONTINUES.match(text))
+                   and motion['actor'].casefold()==actor and motion['possessive']==POSSESSIVE[actor]
+                   for block in blocks[start+1:start+3]):
+            continue
+        for group in groups[i+1:i+5]:
+            recount = _source_paragraph(group,scene,blocks,order,manual)
+            if not recount or order[recount.block.id]>start+20:
+                break
+            established = {owner for row in group if (owner:=speaker(row))}
+            if established and listener not in established:
+                if (len(established)!=1 or group[0].get('basis')!='explicit_reporting_clause'
+                        or len(group)>2 or not RECALLS_RESCUE.search(recount.words())):
+                    break
+                protector, = established
+                if not compatible(roles[protector],actor) or protector in current[0].get('excluded_speakers',()):
+                    break
+                end = order[recount.block.id]
+                if not any((text:=_body_source(block,manual)) and (emerged:=LEAVES_PROTECTION.search(text))
+                           and SUBJECT[emerged['protector']]==actor and addressed_owners(emerged['name'],names)=={listener}
+                           for block in blocks[start+1:end]):
+                    break
+                if proof:=_uninterrupted_proof(blocks[anchor:end+1],manual):
+                    yield [(current[0],protector)],proof
+                break
+            if len(established)>1:
+                break
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):

@@ -6546,3 +6546,28 @@ def test_guided_descent_uses_named_actions_and_the_distance_exchange_without_mod
         assert all(q['basis']=='verified_cast_report' for q in result['full_cast']['quotation_fragments'])
         assert any(u['text']=='he gasped.' and u['cast']['speaker']=='narrator' for u in result['utterances'])
         assert any(u['text']==landing and u['cast']['speaker']=='narrator' for u in result['utterances'])
+
+
+@pytest.mark.parametrize('case',['confirmed','different_listener','no_protection','different_account','new_participant'])
+def test_rescue_warning_uses_the_named_listener_and_the_rescuers_own_account(case):
+    recipient = 'Nora' if case=='different_listener' else 'Mira'
+    protection = 'He opened the gate.' if case=='no_protection' else 'He shielded her with his arm.'
+    account = 'I don’t know how we got out.' if case=='different_account' else 'I managed to get you out.'
+    motion = 'He adjusted his harness. Nora entered.' if case=='new_participant' else 'He adjusted his harness.'
+    warning = '“Hold tight,”'
+    strings = (
+        '“Help,” said Mira.',f'At once he caught her. {protection}','He took a breath.',
+        f'My turn. {warning} he told {recipient}.',motion,'Mira pulled away from him, shaking.',
+        f'“We’re safe,” said Ivo. “{account}”',
+    )
+    doc = Document('At the gate','text','rescue-warning',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    config = {'roles':{'mira':{'label':'Mira'},'ivo':{'label':'Ivo'},'nora':{'label':'Nora'}}}
+    result = plan(doc,{'full_cast':config})
+    chosen, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='3']
+    assert chosen['speaker']==('ivo' if case=='confirmed' else None)
+    assert chosen['parts']==[{'block':'3','start':9,'end':9+len(warning)}]
+    if case=='confirmed':
+        assert chosen['basis']=='verified_cast_report'
+        assert [p['block'] for p in chosen['attribution_witness']['parts']]==list(map(str,range(len(strings))))
+        assert [(u['text'],u['cast']['speaker']) for u in result['utterances'] if '3' in u['sources']]==[
+            ('My turn.','narrator'),(warning,'ivo'),('he told Mira.','narrator')]

@@ -2978,7 +2978,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                             witnessed_rephrased_request, witnessed_repeated_instruction,
                                             witnessed_question_after_display, witnessed_display_amount,
                                             witnessed_exchange_after_exit, witnessed_altered_form_dialogue,
-                                            witnessed_recalled_outcome, witnessed_search_realization, witnessed_guided_descent)
+                                            witnessed_recalled_outcome, witnessed_search_realization, witnessed_guided_descent,
+                                            witnessed_rescue_warning)
 
         recoveries = (witnessed_explanations,)
         if identity_revision>=174:
@@ -3003,12 +3004,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             recoveries += (witnessed_search_realization,)
         if identity_revision>=184:
             recoveries += (witnessed_guided_descent,)
+        if identity_revision>=185:
+            recoveries += (witnessed_rescue_warning,)
         for recover in recoveries:
             allow_pronoun_tags = recover in (witnessed_action_exchange,witnessed_named_resumption,
                                              witnessed_renewed_offer,witnessed_rephrased_request,
                                              witnessed_repeated_instruction,witnessed_question_after_display,
                                              witnessed_exchange_after_exit,witnessed_altered_form_dialogue,
-                                             witnessed_search_realization,witnessed_guided_descent)
+                                             witnessed_search_realization,witnessed_guided_descent,witnessed_rescue_warning)
             for assignments,proof in recover(list(turns.values()),roles,document.blocks,block_order,attributed_name):
                 observations = [reports.get(q['id']) for q,_ in assignments]
                 pronouns = ('he','she','it') if recover is witnessed_altered_form_dialogue else ('he','she')
