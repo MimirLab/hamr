@@ -499,6 +499,62 @@ def test_repeated_memory_combines_portrayal_occasions_only_for_the_original_spea
     assert model.calls==[]
 
 
+def test_repeated_memory_cannot_supply_a_second_underlying_action():
+    from copy import deepcopy
+
+    from audiobook import cast_evidence
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import RULES
+
+    original = ('“Is this where the road ends?” said the man. '
+                '“They picked the oldest road through the hills and left us waiting by the old stone bridge until dawn.”')
+    replay = ('“Is this where the road ends?” whispered the man. '
+              '“They picked the oldest road through the hills and kept us waiting by the old stone bridge until dawn.”')
+    source = [original,'***','The same memory played out again.',
+              'The man dashed into the cliffs again. The view was exactly as Mira remembered it.',
+              'The man walked to the gate twice that morning.',replay,
+              'After the vision ended, the man returned to the cave on another day.']
+    document = Document('The crossing','text','repeated-action',
+                        [Block(str(index),text,{}) for index,text in enumerate(source)])
+    graph = Analysis(document,{'roles':{'mira':{'label':'Mira'}}},identity_revision=for_rules(RULES))
+    link, = (row for row in graph.discovery['identity_links'] if row.get('basis')=='repeated_memory')
+    role = link['role']
+    _,corpus = cast_evidence.scan(graph,whole_edition=True)
+    evidence = {row['id']:row for row in corpus}
+    blocks = {row['source']['block']:row['id'] for row in corpus}
+
+    def observation(person,identifier,statement,locations):
+        ids = [blocks[block] for block in locations]
+        return {'id':identifier,'role':person,'statement':statement,'facet':'social_formation',
+                'stance':'asserted','basis':'narrator_assertion','scope':'identity','support':ids,
+                'witnesses':[{'evidence':item,'start':0,'end':len(evidence[item]['source']['text'])} for item in ids]}
+
+    samples = [
+        ('repeat','The man repeats the same speech in two separate scenes.',('0','5')),
+        ('visits','The man returned to the same cave multiple times.',('3',)),
+        ('once','The man dashed into the cliffs.',('3',)),
+        ('explicit','The man walked to the gate twice that morning.',('4',)),
+        ('represented','The man is shown making the same speech twice.',('0','5')),
+        ('outside','The man returned to the cave on more than one occasion.',('3','6')),
+    ]
+    claims = {identifier:observation(role,identifier,statement,locations)
+              for identifier,statement,locations in samples}
+    viewer = observation('mira','viewer','Mira saw the same memory twice.',('3',))
+    dossiers = {
+        role:{'claims':claims,'evidence':evidence,'unresolved':[],'review':{}},
+        'mira':{'claims':{'viewer':viewer},'evidence':evidence,'unresolved':[],'review':{}},
+    }
+    legacy = deepcopy(dossiers)
+    cast_persona.use_repeated_memories(graph,legacy,revision=19)
+    assert legacy[role]['claims']==claims
+    cast_persona.use_repeated_memories(graph,dossiers)
+    assert set(dossiers[role]['claims'])=={'once','explicit','represented','outside'}
+    assert dossiers[role]['evidence']==evidence
+    assert dossiers['mira']==legacy['mira']
+    assert {row['claim']['id']:row['reason'] for row in dossiers[role]['unresolved']}=={
+        'repeat':'replayed_event_recurrence','visits':'replayed_event_recurrence'}
+
+
 @pytest.mark.parametrize(('statement','legacy_admitted'),[
     ("Rook's body is destroyed by fire.",False),
     ('Rook was killed by the opponent, with no intact bones remaining.',True),

@@ -4,14 +4,15 @@ import re
 
 from .boundaries import sentence_spans
 from .cast_age import biography_age_uses_estimate, biography_projects_adulthood
-from .cast_claims import EVIDENCE_COMMENT, PREDICATE_FUNCTION_WORDS, enumeration, printed_subject, witness_narration
+from .cast_claims import (EVIDENCE_COMMENT, PREDICATE_FUNCTION_WORDS, enumeration, episode_actor_witnessed,
+                          printed_subject, witness_narration)
 from .cast_dossier import RECURRING_VOICE, VOICE_TRAITS
 from .core import Error, key
 from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 19
+REVISION = 20
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -53,6 +54,18 @@ NARRATED_VOICE = re.compile(
 VOICE_CHANGE = re.compile(
     r"\b(?:changed|cracked|dropped|faded|had become|rose|shook|suddenly|trembled|turned|"
     r"right now|at that moment|for the first time|this time|today|tonight)\b",re.I)
+REPEATED_ACTION = re.compile(
+    r'\b(?:repeats?|repeated|repeating|repeatedly|twice|thrice|again and again|over and over|'
+    r'(?:multiple|several|many|two|three) times|on more than one occasion|'
+    r'(?:two|three) (?:separate|different) (?:visits|occasions|scenes))\b',re.I)
+PRINTED_FREQUENCY = re.compile(
+    r'\b(?:repeats?|repeated|repeatedly|twice|thrice|always|regularly|often|habitually|'
+    r'again and again|over and over|(?:multiple|several|many|two|three) times|'
+    r'for the (?:second|third) time|'
+    r'every (?:time|day|night|week|month|year|spring|summer|autumn|winter))\b',re.I)
+REPRESENTED_ACTION = re.compile(
+    r'\b(?:(?:is|was) (?:shown|depicted|replayed|recounted)\b|'
+    r'(?:memory|vision|recording|flashback|retelling)\s+(?:replays?|repeats?|shows?|retells?))\b',re.I)
 PERSON_NAME = r'(?:the )?(?-i:[A-Z][\w-]*(?: [A-Z][\w-]*){0,4})'
 BODY_REFERENCE = rf"(?:(?:the|his|her|their) body|{PERSON_NAME}['’]s body)"
 BODY_OUTCOME = re.compile(
@@ -176,6 +189,51 @@ def witnessed_evidence(claim):
     return claim.get('support',())
 
 
+def printed_frequency(claim, part, evidence):
+    """Keep an explicit recurrence witnessed for this actor inside the memory."""
+    row = evidence[part['evidence']]
+    source = row['source']['text']
+    for sentence in sentence_spans(source[part['start']:part['end']]):
+        if not PRINTED_FREQUENCY.search(sentence['text']):
+            continue
+        witness = {'evidence':part['evidence'],'start':part['start']+sentence['start'],
+                   'end':part['start']+sentence['end']}
+        if episode_actor_witnessed(claim,[witness],evidence):
+            return True
+    return False
+
+
+def withhold_replayed_recurrence(dossier, analysis, original, cue, repeated):
+    """One attested replay cannot establish that its performer did the action twice."""
+    order = analysis.block_order
+    before = ((order[original[0]['block']],original[0]['start']),
+              (order[original[-1]['block']],original[-1]['end']))
+    after = ((order[cue['block']],cue['end']),
+             (order[repeated[-1]['block']],repeated[-1]['end']))
+    evidence = dossier['evidence']
+    for identifier,claim in list(dossier['claims'].items()):
+        statement = claim['statement']
+        if (claim['stance'] in ('denied','hypothetical') or not REPEATED_ACTION.search(statement)
+                or REPRESENTED_ACTION.search(statement)):
+            continue
+        covered_replay = False
+        for part in claim.get('witnesses',()):
+            source = evidence[part['evidence']]['source']
+            index = order.get(source['block'])
+            if index is None:
+                break
+            start,end = ((index,source['start']+part[name]) for name in ('start','end'))
+            from_replay = after[0]<=start<end<=after[1]
+            if not (from_replay or before[0]<=start<end<=before[1]) or printed_frequency(claim,part,evidence):
+                break
+            covered_replay |= from_replay
+        else:
+            if covered_replay:
+                dossier['unresolved'].append({'reason':'replayed_event_recurrence','claim':claim,
+                                              'reviewed_evidence':list(witnessed_evidence(claim))})
+                del dossier['claims'][identifier]
+
+
 def use_repeated_memories(analysis, results, *, revision=REVISION):
     """Reuse a source-confirmed replay only for its represented performer."""
     from .cast_dossier import source_part
@@ -193,7 +251,7 @@ def use_repeated_memories(analysis, results, *, revision=REVISION):
         original = [part for part in link['evidence'] if scenes[part['block']]==earlier]
         # The first later part is the narrator's replay cue. It belongs to
         # the later frame and is not part of the original performance.
-        _,*repeated = [part for part in link['evidence'] if scenes[part['block']]==later]
+        cue,*repeated = [part for part in link['evidence'] if scenes[part['block']]==later]
         performance = [*original,*repeated]
         if any(not source_part(analysis.blocks,part) or any(
                 span['speaker']!=role and span['start']<part['end'] and part['start']<span['end']
@@ -213,6 +271,8 @@ def use_repeated_memories(analysis, results, *, revision=REVISION):
             if any(source['block']==part['block'] and source['start']<part['end']
                    and part['start']<source['end'] for part in repeated):
                 sites[identifier] = origin
+        if revision>=20 and source_part(analysis.blocks,cue) and not analysis.manual.get(cue['block']):
+            withhold_replayed_recurrence(dossier,analysis,original,cue,repeated)
 
 
 def evidence_sites(claim, evidence, *, repeated_sites=None):
