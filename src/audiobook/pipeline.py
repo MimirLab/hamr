@@ -146,8 +146,10 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
         state.update(binding=owner,job=jid,plan_sha256=job['plan']['plan_sha256'],phase='starting',error=None,resident_model=resident)
         state['runs'].append({'revision':job['revision'],'started':time.time(),'batch_takes':batch_takes,'max_retakes':max_retakes,'prepare_clear':prepare_clear,'resident':resident,'batch_rest_seconds':batch_rest_seconds,'overlap_batch_rest':overlap_batch_rest})
         last_phase = None
+        progress_token = None
+        progress_keys = set()
         def progress(phase,**fields):
-            nonlocal last_phase
+            nonlocal last_phase,progress_token,progress_keys
             labels = {'observing': 'Checking rendered speech', 'required_QA': 'Checking the full narration',
                       'checking_disputed_endings': 'Checking disputed passage endings',
                       'assembling': 'Assembling the audiobook'}
@@ -159,9 +161,14 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             state.update(phase=phase,updated=time.time(),elapsed_seconds_this_run=time.monotonic()-started,
                          new_takes_this_run=generated,**fields)
             if engine_session is not None:state['resident_engine_starts']=engine_session.starts
-            progress_job=store.get(jid)
-            current_keys={jobs.clip_key(u,progress_job) for u in progress_job['plan']['utterances']}
-            state['observed_unique_takes']=len(current_keys&state['observed_pcm'].keys())
+            # Adjacent checkpoints often share the same saved job. A database
+            # change invalidates the projection, including changes by another writer.
+            token = store.change_token()
+            if token!=progress_token:
+                progress_job = store.get(jid)
+                progress_keys = {jobs.clip_key(unit,progress_job) for unit in progress_job['plan']['utterances']}
+                progress_token = token
+            state['observed_unique_takes']=len(progress_keys&state['observed_pcm'].keys())
             state['historical_observed_unique_takes']=len(state['observed_pcm'])
             writejson(path,state)
         def wait_writer(operation):

@@ -1,5 +1,7 @@
 # hamr development
 
+- Render progress reuses the planned take keys between checkpoints for the same saved job. A committed change refreshes the counts.
+
 - If both speech checkers recover a casting reference except for its final word, Full Cast can keep the two complete opening sentences. It uses a quiet cut, checks the excerpt with both readers, and records its relationship to the original take.
 - Full Cast refreshes stale automatic voice designs when a character has only the narrator reference. Chapter synthesis waits for the refreshed cast. The refresh keeps the saved speaker assignments and reading layout and retains its checkpoint when the local model needs setup.
 - Full Cast can save a fresh book and scan its cast tickets when printed evidence resolves a passage outside the saved model review. A verified correction in a saved model review records both speaker identities in its ticket.
