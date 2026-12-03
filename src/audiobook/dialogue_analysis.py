@@ -38,6 +38,8 @@ REPORTING_SUBJECT_HEADS = frozenset((
     'chief','commissioner','creature','editor','electrician','footman','groom','inspector',
     'leader','listener','member','minister','secretary',
 ))
+UNAMBIGUOUS_MANNER = re.compile(
+    r'(?:[ \t]+(?:slowly|softly|quietly|loudly|gently|calmly|firmly|sadly|angrily|sharply|coldly))+')
 REPORTING_SUBJECT_PRONOUN = re.compile(r'\s+(he|she|they|we|I|it)$')
 COMPARATIVE_REPORTING_MANNER = re.compile(
     r'\s*,\s+(?:(?:still|even|much|rather)\s+)?(?:more|less)\s+[a-z]+ly\.\s*')
@@ -226,6 +228,13 @@ MOTION_TAIL = (
 SPEAKER_REVEAL_TAIL = (
     rf'It was (?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}), '
     r'(?:running|rushing|hurrying|coming) (?:over|up|towards? (?:him|her|them))')
+CLOSING_REACTION = (
+    rf'{NARRATIVE_SUBJECT} (?:gestured[ \t]+(?:at|to|towards?)[ \t]+[^.!?:"“”\r\n]{{1,100}}'
+    r'|dabbed at (?:his|her|their) eyes'
+    r'|seemed (?:surprised|startled|confused|unsettled|amused|relieved))')
+REACTION_QUOTE_TAIL = re.compile(
+    rf'[ \t]+{CLOSING_REACTION}\.'
+    r'(?:[ \t]*(?=\n\n|\Z)|[ \t]+(?P<quote>["“][^"“”\r\n]{1,700}[.!?…—–]["”]))')
 CORROBORATING_QUOTE_TAIL = re.compile(
     rf'[ \t]+(?:{REPORT_TAIL}|{MOTION_TAIL}|{SPEAKER_REVEAL_TAIL})'
     r'(?:\.[ \t]*(?=\n\n|\Z)|[.,][ \t]+(?P<quote>["“][^"“”\r\n]{1,700}[.!?…—–]["”]))')
@@ -346,7 +355,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False,
                adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
                possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
-               corroborated_double_closers=False):
+               corroborated_double_closers=False,reaction_double_closers=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -364,7 +373,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            mixed_single_siblings=mixed_single_siblings,adverbial_cutoff_restarts=adverbial_cutoff_restarts,
                            postposed_outcries=postposed_outcries,altered_voice_reports=altered_voice_reports,
                            possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks,
-                           elided_until=elided_until,corroborated_double_closers=corroborated_double_closers)
+                           elided_until=elided_until,corroborated_double_closers=corroborated_double_closers,
+                           reaction_double_closers=reaction_double_closers)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -384,7 +394,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 mixed_single_siblings=mixed_single_siblings,adverbial_cutoff_restarts=adverbial_cutoff_restarts,
                                 postposed_outcries=postposed_outcries,altered_voice_reports=altered_voice_reports,
                                 possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks,
-                                elided_until=elided_until,corroborated_double_closers=corroborated_double_closers)
+                                elided_until=elided_until,corroborated_double_closers=corroborated_double_closers,
+                                reaction_double_closers=reaction_double_closers)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -500,7 +511,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False,
                     adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
                     possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
-                    corroborated_double_closers=False):
+                    corroborated_double_closers=False,reaction_double_closers=False):
     result = QuoteScan()
     stack = []
     sibling_ends = {}
@@ -600,8 +611,9 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
         elif (corroborated_double_closers and len(stack)==1 and before in ',.!?…—–'
               and (stack[-1]['opening'],character) in (('"','”'),('“','"'))
               and '\n' not in text[stack[-1]['start']:position]
-              and (tail:=CORROBORATING_QUOTE_TAIL.match(text,position+1))
-              and (not tail['name'] or person_name(tail['name']))):
+              and (tail:=CORROBORATING_QUOTE_TAIL.match(text,position+1) or
+                   reaction_double_closers and REACTION_QUOTE_TAIL.match(text,position+1))
+              and (not (name:=tail.groupdict().get('name')) or person_name(name))):
             if tail['quote']:
                 sibling_ends[tail.start('quote')] = tail.end('quote')-1
             closes = mixed = True
@@ -693,7 +705,7 @@ def reporting_actor(match):
     return match
 
 
-def nominal_report_end(actor, *, household_roles=False, established=frozenset()):
+def nominal_report_end(actor, *, household_roles=False, established=frozenset(), plain_manner=False):
     from .dialogue_identity import person_name
     from .dialogue_titles import OFFICES
     from .performance import ROLE_DETERMINER
@@ -709,7 +721,8 @@ def nominal_report_end(actor, *, household_roles=False, established=frozenset())
                      and ' '.join(subject.casefold().split()) in established
                      and person_name(subject[determiner.end():]))
     if (distinct_name or REPORTING_HEAD.search(subject) or head in OFFICES
-            or household_roles and head.rsplit('-',1)[-1] in ('master','mistress')):
+            or household_roles and head.rsplit('-',1)[-1] in ('master','mistress')
+            or plain_manner and UNAMBIGUOUS_MANNER.fullmatch(actor,adverb.start())):
         return adverb.start()
     return len(actor)
 
@@ -739,12 +752,13 @@ def reporting_subject(actor, inverted):
 
 
 def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, fixed, source_sha,
-                             *, household_roles=False, known_forms=False, manner_phrases=False):
+                             *, household_roles=False, known_forms=False, manner_phrases=False, plain_manner=False):
     """Correct the name of an owned role without changing who owns a quotation."""
     from .dialogue_identity import bind_names
 
     def subject_end(text, established):
-        end = nominal_report_end(text,household_roles=household_roles,established=established)
+        end = nominal_report_end(text,household_roles=household_roles,established=established,
+                                 plain_manner=plain_manner)
         if manner_phrases and (phrase:=REPORTING_MANNER_PHRASE.search(text[:end])):
             return phrase.start()
         return end
@@ -1852,7 +1866,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           mixed_single_siblings=identity_revision>=163,adverbial_cutoff_restarts=identity_revision>=169,
                           postposed_outcries=identity_revision>=175,altered_voice_reports=identity_revision>=181,
                           possessive_voice_beats=identity_revision>=188,orphaned_double_marks=identity_revision>=189,
-                          elided_until=identity_revision>=196,corroborated_double_closers=identity_revision>=198)
+                          elided_until=identity_revision>=196,corroborated_double_closers=identity_revision>=198,
+                          reaction_double_closers=identity_revision>=201)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -2902,7 +2917,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         separate_reporting_manner(turns,roles,spans,mentions,bindings,blocks,
                                   set(initial_roles)|replaced_roles,document.source_sha256,
                                   household_roles=identity_revision>=49,known_forms=identity_revision>=51,
-                                  manner_phrases=identity_revision>=90)
+                                  manner_phrases=identity_revision>=90,plain_manner=identity_revision>=201)
     if identity_revision>=75:
         from .dialogue_exchange import bodily_replies, echoed_neuter_exchanges
 

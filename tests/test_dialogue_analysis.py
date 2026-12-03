@@ -677,3 +677,19 @@ def test_corroborated_double_delimiters_require_a_bounded_adjacent_witness():
     ):
         assert quotations(source,mixed_top_level=True,corroborated_double_closers=True)==quotations(
             source,mixed_top_level=True)
+
+
+def test_mixed_closing_before_a_visible_gesture_or_reaction():
+    for beat in ('He gestured at the gate.','She dabbed at her eyes.','They seemed confused.'):
+        first,next_turn = '"All right.”','“Then we can go.”'
+        source = f'{first} {beat} {next_turn}\n\nThe stair creaked.'
+        scan = quotations(source,mixed_top_level=True,corroborated_double_closers=True,
+                          reaction_double_closers=True)
+        assert not scan.unresolved
+        assert [source[q.start:q.end] for q in scan.quotations]==[first,next_turn]
+
+
+def test_mixed_closing_does_not_take_an_unverified_pronoun_as_a_narrative_reaction():
+    source = '"All right.” I gestured at the gate. "Then we can go."'
+    flags = {'mixed_top_level':True,'corroborated_double_closers':True}
+    assert quotations(source,**flags,reaction_double_closers=True)==quotations(source,**flags)

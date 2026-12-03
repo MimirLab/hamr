@@ -7074,3 +7074,18 @@ def test_embedded_prose_cues_leave_possible_spoken_words_available(source):
     doc = Document('The stairs','text','speech-prose-boundary',[Block('body',source,{})])
     quote, = plan(doc,{'full_cast':True})['full_cast']['quotation_fragments']
     assert 'narrative_use' not in quote
+
+
+@pytest.mark.parametrize(('description','label'), [
+    ('the wanderer slowly','the wanderer'),
+    ('the night orderly','the night orderly'),
+    ('the stranger quietly','the stranger'),
+])
+def test_report_manner_does_not_create_an_extra_character(description,label):
+    source = f'“Yes,” said {description}, “it is too late.”'
+    doc = Document('The passage','text','role-manner-boundary',[Block('body',source,{})])
+    result = plan(doc,{'full_cast':True})
+    cast = result['full_cast']
+    roles = {row['id']:row['label'] for row in cast['roles']}
+    assert [roles.get(q['speaker']) for q in cast['quotation_fragments']]==[label,label]
+    assert [u['cast']['speaker'] for u in result['utterances'] if description in u['text']]==['narrator']
