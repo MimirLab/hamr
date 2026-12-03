@@ -127,6 +127,8 @@ A printed warning or reassurance can direct one turn of the same actor's speech.
 
 A printed act of confiding can give a turn a direct address and a small emphasis. Hamr looks for wording that describes how the character actually confided before applying changes in volume, breath, tempo, or texture. For example, “she confided quietly” adds a projection instruction for that turn.
 
+The same source check applies to reported pleas, warnings, reassurances, challenges, deflections, orders, and explanations. The act can direct its own turn. A physical change needs wording that describes the speaker's delivery. The local model can leave a delivery axis empty, or assign it one change or recovery. A recovery mentioned in the dialogue stays separate from a change to the actor's own voice.
+
 Semantic retrieval gives more room to characters with owned dialogue or narrated mentions in more distinct scenes. Repeated lines in one scene count once. The analysis model’s context still limits how many additional passages enter each request. For characters established across multiple scenes, focused searches for choices and relationships can add passages already linked to the character when those passages fell outside the starting sample. A narrated quality can stay part of the portrayal when the same sentence shows that something else has changed.
 
 A verified quotation establishes who spoke. When a dossier observation uses the speaker’s own words to name their listener, it also needs a source cue connecting the listener to the quotation. A direct address or attached reporting clause can establish the link. Hamr keeps uncertain observations out of biographies and casting directions while retaining supported observations about the speech itself.

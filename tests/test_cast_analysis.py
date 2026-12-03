@@ -1922,8 +1922,11 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
         if 'state' in payload:
             return dict.fromkeys(payload['questions'],'supported'),{}
         if 'scene_actor' in payload:
-            return {slot:{'witness':'w1','extent':'scene','action':'none','changes':[],
-                          'clears':['initiation']} for slot in payload['observations']},{}
+            return {slot:{'witness':'w1','extent':'scene','action':'none',**(
+                        {'delivery':{'initiation':'clear'}}
+                        if 'delivery' in schema['properties'][slot]['properties']
+                        else {'changes':[],'clears':['initiation']})}
+                    for slot in payload['observations']},{}
         if 'accepted_claims' in payload:
             return {'sections':[{'topic':'contradictions_and_change','text':'By summer her speech has recovered.',
                                  'claims':[next(iter(payload['accepted_claims']))]}]},{}

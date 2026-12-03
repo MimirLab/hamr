@@ -36,8 +36,14 @@ def simulate(analysis, role, claims, choices):
     class Model:
         def decide(self,messages,schema,limit):
             request=json.loads(messages[1]['content'])
-            return {slot:{'witness':'w1',**choices[entry['observation']]}
-                    for slot,entry in request['observations'].items()},{}
+            reply={}
+            for slot,entry in request['observations'].items():
+                answer={'witness':'w1',**choices[entry['observation']]}
+                if 'delivery' in schema['properties'][slot]['properties']:
+                    answer['delivery']={cast_scene.CHANGES[cue][0]:cue for cue in answer.pop('changes')}
+                    answer['delivery'].update((axis,'clear') for axis in answer.pop('clears'))
+                reply[slot]=answer
+            return reply,{}
     biography={'claims':claims}
     cast_scene.complete(Model,[(role,biography)],analysis,led,lambda _stage:None)
     return led,{role:biography}
@@ -146,6 +152,118 @@ def test_confiding_filters_loudness_inside_what_the_character_shares():
     grounded = cast_scene.grounded_action(event,report)
     assert grounded['changes']=={'texture':'hoarse_voice'}
     assert grounded['extent']=='turn' and grounded['action']=='confide'
+
+
+@pytest.mark.parametrize(('witness','action','expected'),[
+    ('Mira begged Jon to stay.', 'appeal', {}),
+    ('Mira pled with Jon quietly.', 'appeal', {'projection':'quiet_projection'}),
+    ('Mira challenged Jon slowly.', 'challenge', {'pace':'deliberate_pace'}),
+    ('Mira deflected the question.', 'deflect', {}),
+    ('Mira ordered Captain Eli Rowan to stop.', 'command', {}),
+    ('Mira ordered Captain Eli Rowan in a quiet voice.', 'command', {'projection':'quiet_projection'}),
+    ('In a strained voice, Mira explained the problem.', 'explain', {'texture':'strained_voice'}),
+    ('Mira warned Jon that the lock snapped loudly.', 'warn', {}),
+    ('Mira reassured Jon that it would be fine.', 'reassure', {}),
+    ('Mira said there was an order.', 'none', {}),
+])
+def test_spoken_action_checks_independent_physical_cues(witness,action,expected):
+    event = {'action':'command' if action=='none' else action,'extent':'scene',
+             'changes':{'pace':'deliberate_pace','texture':'strained_voice',
+                        'projection':'quiet_projection'},'clears':['initiation']}
+    checked = cast_scene.grounded_action(event,witness,exact=True)
+    assert checked['action']==action
+    assert checked['changes']==expected and checked['clears']==[]
+    if action!='none':
+        assert checked['extent']=='turn'
+
+
+def test_optional_scene_axes_preserve_good_receipts_and_retry_old_conflicts(tmp_path,monkeypatch):
+    first = 'Mira reassured her.'
+    second = 'Mira explained the key in a quiet voice.'
+    _, analysis, _, mira = setup_scene(tmp_path,
+        f'{first}\n\n“Wait here,” said Mira.\n\n{second}\n\n“Look,” said Mira.')
+    analysis.source_voice_fit = cast_scene.SCENE_AXES_SOURCE_FIT
+    observations = []
+    for identifier, text in (('old',first),('retry',second)):
+        row = claim(analysis,text,identifier)
+        observations.append((row,row['witnesses']))
+    groups = {key(observations):{'split':True},
+              key(observations[:1]):{'events':[],'measurement':{'provenance':'earlier'}},
+              key(observations[1:]):{'error':'local_text_reply','claims':['retry']}}
+    ledger = {'revision':cast_scene.REVISION,'roles':{mira:groups}}
+    monkeypatch.setattr(cast_scene,'inputs',lambda *_:iter(observations))
+    seen = []
+
+    class Model:
+        def decide(self,messages,schema,limit):
+            request = json.loads(messages[1]['content'])
+            assert [item['observation'] for item in request['observations'].values()]==[second]
+            fields = schema['properties']['c1']['properties']
+            assert fields['delivery']['required']==[]
+            assert fields['delivery']['properties']['pace']['enum']==[
+                'clear','deliberate_pace','hurried_pace','unsteady_pace']
+            assert 'quiet_projection' not in fields['delivery']['properties']['pace']['enum']
+            seen.append(request)
+            return {'c1':{'witness':'w1','extent':'scene','action':'explain',
+                          'delivery':{'projection':'quiet_projection','initiation':'clear'}}},{}
+
+    biographies = {mira:{'claims':[item[0] for item in observations]}}
+    for _ in range(2):
+        cast_scene.complete(Model,biographies.items(),analysis,ledger,lambda _:None)
+    assert len(seen)==1
+    assert groups[key(observations[:1])]=={'events':[],'measurement':{'provenance':'earlier'}}
+    events,_ = cast_scene.scene_events(analysis,ledger,biographies,breeze_actions=True)
+    event, = events[mira]
+    assert event['claim']=='retry' and event['extent']=='turn' and event['action']=='explain'
+    assert event['changes']=={'projection':'quiet_projection'} and not event['clears']
+
+
+def test_reported_recovery_in_explanation_does_not_clear_the_actors_voice(tmp_path):
+    text = 'Mira explained that Jon’s speech was back to normal.'
+    _, analysis, _, mira = setup_scene(tmp_path,f'{text}\n\n“Good news,” Mira said.')
+    analysis.source_voice_fit = cast_scene.SCENE_AXES_SOURCE_FIT
+    led,biographies = simulate(analysis,mira,[claim(analysis,text,'report')],{
+        text:change('scene',clears=['initiation'],action='explain'),
+    })
+    events,_ = cast_scene.scene_events(analysis,led,biographies,breeze_actions=True)
+    event, = events[mira]
+    assert event['action']=='explain' and event['extent']=='turn' and not event['clears']
+
+
+def test_an_unsupported_action_does_not_clear_an_independent_vocal_condition():
+    event = {'action':'explain','extent':'scene','changes':{'texture':'hoarse_voice'},'clears':[]}
+    witness = 'Mira’s voice was hoarse for the rest of the evening.'
+    assert cast_scene.grounded_action(event,witness,exact=True)=={**event,'action':'none'}
+
+
+def test_explanation_has_one_direction_on_the_assigned_turn(tmp_path,monkeypatch):
+    report = 'Mira explained to Jon how the latch worked.'
+    words = 'Hold the latch down as you pull the door.'
+    doc,analysis,_,mira = setup_scene(tmp_path,
+        f'{report}\n\n“{words}” Mira said.\n\n“Got it,” Jon said.\n\n“Good,” Mira said.')
+    led,biographies = simulate(analysis,mira,[claim(analysis,report,'explain')],{
+        report:change('scene',changes=['deliberate_pace','husky_voice'],clears=['initiation'],action='explain')
+    })
+    monkeypatch.setattr(cast_analysis,'dossier_packets',lambda *args:None)
+    monkeypatch.setattr(cast_claims,'accepted',lambda *args:None)
+    monkeypatch.setattr(cast_persona,'biographies',lambda *args:biographies.items())
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'profile':None,
+               'identity':{},'decisions':{},'runs':[],'oversized':[],
+               'dossier':{'revision':cast_claims.REVISION},'scenes':led}
+    policy = {'full_cast':{'analysis':{**receipt,'sha256':key(receipt)}}}
+    revised = plan(doc,policy,rule_revision='faithful-311')
+    original = plan(doc,policy,rule_revision='faithful-310')
+    assert [(u['text'],u['cast']['speaker']) for u in revised['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in original['utterances']]
+    directed, = [unit for unit in revised['utterances'] if unit['cast'].get('scene_score')]
+    assert directed['cast']['speaker']==mira and words in directed['text']
+    assert directed['cast']['scene_score']['action']=='explain'
+    assert directed['cast']['scene_score']['changes']=={}
+    monkeypatch.setattr(performance,'supports_prose_direction',lambda _:True)
+    performance.bind(revised,{'profile':'x','runtime_revision':'pinned'},
+                     {'reference_sha256':'voice','transcript':'The fixed voice.'})
+    read, direction = performance.request(directed)
+    assert read==directed['text'] and direction['instruction']==cast_scene.ACTIONS['explain']
 
 
 def test_authored_warning_reaches_breeze_with_same_voice_and_words(tmp_path,monkeypatch):

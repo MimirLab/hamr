@@ -33,6 +33,7 @@ ACTION_DELIVERY = {
 }
 CONFIDING_DIRECTION = 'Address the listener directly. Give one important word a small, clear emphasis.'
 CONFIDING_SOURCE_FIT = 23
+SCENE_AXES_SOURCE_FIT = 24
 CHANGES = {
     'hesitant_start':('initiation','Begin with a slight hesitation, then speak the complete line in order.'),
     'blocked_start':('initiation','Let the first sound catch briefly, then speak every word clearly in order.'),
@@ -67,6 +68,14 @@ ACTION_REPORT = {
     'reassure':r'\b(?:reassures?|reassured|comfort(?:s|ed))\b',
     'confide':r'\bconfid(?:e|es|ed)\b',
 }
+SCENE_ACTION_REPORT = {
+    **ACTION_REPORT,
+    'appeal':r'\b(?:beg(?:s|ged)?|plead(?:s|ed)?|pled|implor(?:e|es|ed)|beseech(?:es)?|besought)\b',
+    'challenge':r'\b(?:challeng(?:e|es|ed)|dar(?:e|es|ed))\b',
+    'deflect':r'\b(?:deflect(?:s|ed)?|evad(?:e|es|ed)|chang(?:e|es|ed) the subject)\b',
+    'command':r'\b(?:command(?:s|ed)?|order(?:s|ed)?|demand(?:s|ed)?)\b',
+    'explain':r'\b(?:explain(?:s|ed)?|clarif(?:y|ies|ied))\b',
+}
 REPORTED_DELIVERY = {
     'deliberate_pace':r'slowly|deliberately|at a (?:slow|deliberate) pace',
     'hurried_pace':r'quickly|hurriedly|rapidly|at a (?:fast|hurried|rapid) pace',
@@ -74,7 +83,7 @@ REPORTED_DELIVERY = {
     'quiet_projection':r'quietly|softly|faintly|in a (?:quiet|soft|faint) voice',
     'forceful_projection':r'loudly|forcefully|in a (?:loud|forceful) voice',
 }
-CONFIDING_DELIVERY = {
+REPORTED_PHYSICAL_DELIVERY = {
     **REPORTED_DELIVERY,
     'short_breath':r'breathlessly|between short breaths',
     'hesitant_start':r'after a brief hesitation',
@@ -88,8 +97,10 @@ REPORTED_LISTENER = r'(?:him|her|them|us|me|you|(?:the|a|an|his|her|their)\s+[\w
 REPORTED_NAME = r'(?-i:[A-Z][\w’\x27-]*(?:\s+[A-Z][\w’\x27-]*){0,3})'
 CONFIDING_LISTENER = (rf'(?:{REPORTED_LISTENER}|(?:in|to)\s+(?:{REPORTED_LISTENER}|'
                      rf'{REPORTED_NAME}))')
-CONFIDING_SUBJECT = rf'(?:I|he|she|they|we|(?:the|a|an)\s+[\w’-]+|{REPORTED_NAME})'
-UNPERFORMED_CONFIDING = re.compile(r"\bto\s*$|\b(?:did|does|would|could|will|can)n['’]t\b",re.I)
+SCENE_LISTENERS = rf'(?:{REPORTED_LISTENER}|{REPORTED_NAME})'
+REPORTED_SUBJECT = rf'(?:I|he|she|they|we|(?:the|a|an)\s+[\w’-]+|{REPORTED_NAME})'
+UNPERFORMED_REPORT = re.compile(r"\bto\s*$|\b(?:did|does|would|could|will|can)n['’]t\b",re.I)
+REPORT_AS_NOUN = re.compile(r'\b(?:the|a|an|his|her|their|our|my|your)\s*$',re.I)
 RETURN_OF_SPEECH = re.compile(
     r"\b(?:voice|speech|speaking|words)\b[^.!?;]{0,75}\b"
     r"(?:unbroken|uninterrupted|fluent|steady)(?:\s+again|\s+once more)\b",re.I)
@@ -116,6 +127,11 @@ INTERPRET = (
     'Do not make a scene turn rewrite the dialogue or add a stuttered word, laugh, cry or sound. '
     'A brief onset block is a pause or catch before the word. A habitual trait belongs to the actor. '
     'Do not upgrade an isolated act or an unreliable account to habitual behavior.'
+)
+AXIS_RESPONSE = (
+    ' Leave delivery empty when the witness gives only the action. List at most three '
+    'explicit physical changes. Use clear only for a documented recovery.'
+    ' The action describes intent. Its label alone does not supply pace, projection or breath.'
 )
 
 
@@ -179,11 +195,40 @@ def recovered_axes(witness, *, legacy=False):
     return []
 
 
+def review_delivery(value,fields):
+    """Normalize both response formats to the same checkpointed event fields."""
+    if not isinstance(value,dict) or value.keys()!=fields.keys() or any(
+        not isinstance(value[name],str) or value[name] not in fields[name]['enum']
+        for name in ('witness','extent','action')
+    ):
+        raise Error('local_text_reply','A scene interpretation named an invalid action or witness.')
+    if 'delivery' in fields:
+        delivery=value['delivery']
+        axes=fields['delivery']['properties']
+        if not isinstance(delivery,dict) or any(axis not in axes or not isinstance(cue,str)
+                or cue not in axes[axis]['enum'] for axis,cue in delivery.items()):
+            raise Error('local_text_reply','A scene interpretation named an invalid delivery axis or cue.')
+        changes={axis:delivery[axis] for axis in AXES if axis in delivery and delivery[axis]!='clear'}
+        if len(changes)>3:
+            raise Error('local_text_reply','A scene interpretation gave more than three delivery changes.')
+        return changes,[axis for axis in AXES if delivery.get(axis)=='clear']
+    if any(not isinstance(value[name],list) or len(value[name])>fields[name]['maxItems']
+           or any(item not in fields[name]['items']['enum'] for item in value[name])
+           for name in ('changes','clears')):
+        raise Error('local_text_reply','A scene interpretation named an invalid cue.')
+    changes={CHANGES[item][0]:item for item in value['changes']}
+    clears=list(dict.fromkeys(value['clears']))
+    if len(changes)!=len(value['changes']) or changes.keys()&set(clears):
+        raise Error('local_text_reply','A scene interpretation gave conflicting changes to one delivery axis.')
+    return changes,clears
+
+
 def request(runtime, role, entries, analysis):
     from .cast_timeline import vocal_duration
 
     catalogue = {}
     shapes = {}
+    optional_axes = getattr(analysis,'source_voice_fit',0)>=SCENE_AXES_SOURCE_FIT
     for index,(claim,witnesses) in enumerate(entries,1):
         slot=f'c{index}'
         provided={f'w{num}':{'text':span['text'],'chapter':analysis.blocks[span['block']].chapter,
@@ -193,32 +238,29 @@ def request(runtime, role, entries, analysis):
         extents = ('none','turn') if claim.get('narrated_action') else EXTENTS
         clears = 0 if claim.get('narrated_action') else len(AXES)
         fields={'witness':enumeration(provided),'extent':enumeration(extents),
-                'action':enumeration(('none',*ACTIONS)),
-                'changes':{'type':'array','maxItems':3,'items':enumeration(CHANGES)},
-                'clears':{'type':'array','maxItems':clears,'items':enumeration(AXES)}}
+                'action':enumeration(('none',*ACTIONS))}
+        if optional_axes:
+            recovery = ['clear'] if clears else []
+            axes = {axis:enumeration([*recovery,*(name for name,(group,_) in CHANGES.items() if group==axis)])
+                    for axis in AXES}
+            fields['delivery']={'type':'object','properties':axes,'required':[],'additionalProperties':False}
+        else:
+            fields.update(changes={'type':'array','maxItems':3,'items':enumeration(CHANGES)},
+                          clears={'type':'array','maxItems':clears,'items':enumeration(AXES)})
         shapes[slot]={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
     schema={'type':'object','properties':shapes,'required':list(shapes),'additionalProperties':False}
-    messages=[{'role':'system','content':INTERPRET},{'role':'user','content':json.dumps(
+    instruction = INTERPRET + AXIS_RESPONSE if optional_axes else INTERPRET
+    messages=[{'role':'system','content':instruction},{'role':'user','content':json.dumps(
         {'scene_actor':role,'observations':catalogue,'actions':ACTIONS,
          'delivery':{name:{'axis':axis,'cue':cue} for name,(axis,cue) in CHANGES.items()},
          'ordinary_voice_axes':AXES},ensure_ascii=False)}]
     reply,observed=runtime.decide(messages,schema,112*len(entries)+24)
-    if reply.keys()!=shapes.keys():
+    if not isinstance(reply,dict) or reply.keys()!=shapes.keys():
         raise Error('local_text_reply','A scene interpretation did not cover its observations.')
     output=[]
     for slot,(claim,witnesses) in zip(shapes,entries,strict=True):
         value=reply[slot]
-        fields=shapes[slot]['properties']
-        if (not isinstance(value,dict) or value.keys()!=fields.keys()
-                or any(value[name] not in fields[name]['enum'] for name in ('witness','extent','action'))
-                or any(not isinstance(value[name],list) or len(value[name])>fields[name]['maxItems']
-                       or any(item not in fields[name]['items']['enum'] for item in value[name])
-                       for name in ('changes','clears'))):
-            raise Error('local_text_reply','A scene interpretation named an invalid cue or witness.')
-        changes={CHANGES[item][0]:item for item in value['changes']}
-        clears=list(dict.fromkeys(value['clears']))
-        if len(changes)!=len(value['changes']) or changes.keys()&set(clears):
-            raise Error('local_text_reply','A scene interpretation gave conflicting changes to one delivery axis.')
+        changes,clears=review_delivery(value,shapes[slot]['properties'])
         extent,action=value['extent'],value['action']
         witness=witnesses[int(value['witness'][1:])-1]
         if extent=='none' or not changes and not clears and action=='none':
@@ -251,6 +293,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
         for part in fragment['parts']:
             quoted[part['block']].append((part['start'],part['end']))
     roles=ledger['roles']
+    optional_axes = getattr(analysis,'source_voice_fit',0)>=SCENE_AXES_SOURCE_FIT
     for identifier,biography in biographies:
         entries=list(inputs(analysis,biography,quoted))
         if not entries:
@@ -261,7 +304,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
         def review(group):
             token=key(group)
             saved=role_ledger.get(token)
-            if saved is None:
+            if saved is None or optional_axes and retryable_axis_error(saved):
                 try:
                     events,measurement=request(acquire(),role,group,analysis)
                 except Error as error:
@@ -271,6 +314,8 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
                              {'error':error.code,'claims':[group[0][0]['id']]})
                 else:
                     saved={'events':events,'measurement':measurement}
+                if optional_axes and 'error' in saved:
+                    saved['optional_axes'] = True
                 role_ledger[token]=saved
                 checkpoint('after_cast_scene')
             if saved.get('split'):
@@ -282,24 +327,36 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
             review(entries[index:index+8])
 
 
-def grounded_action(event,witness):
-    """A reported action authorizes one turn. Check pace and projection separately."""
+def retryable_axis_error(result):
+    return result.get('error')=='local_text_reply' and not result.get('optional_axes')
+
+
+def grounded_action(event,witness,*,exact=False):
+    """A reported action authorizes one turn with independently witnessed delivery."""
     action=event['action']
-    verb=ACTION_REPORT[action]
-    confiding=action=='confide'
-    listener=CONFIDING_LISTENER if confiding else REPORTED_LISTENER
-    delivery=CONFIDING_DELIVERY if confiding else REPORTED_DELIVERY
+    verb=(SCENE_ACTION_REPORT if exact else ACTION_REPORT)[action]
+    physical=exact or action=='confide'
+    listener=CONFIDING_LISTENER if physical else REPORTED_LISTENER
+    if exact:
+        preposition = 'in|to|with' if action=='appeal' else 'in|to'
+        listener=rf'(?:(?:{preposition})\s+)?{SCENE_LISTENERS}'
+    delivery=REPORTED_PHYSICAL_DELIVERY if physical else REPORTED_DELIVERY
     reports=[]
     for clause in re.split(r'[.!?;]',witness):
         if (report:=re.search(verb,clause,re.I)):
             before=clause[:report.start()]
-            if confiding and UNPERFORMED_CONFIDING.search(before):
+            if physical and UNPERFORMED_REPORT.search(before):
+                continue
+            if exact and REPORT_AS_NOUN.search(before):
                 continue
             if not (NONRETURN.search(before) or UNCERTAIN_RETURN.search(before)):
                 reports.append((before,clause[report.start():]))
+    if exact and not reports and not any(re.search(pattern,witness,re.I) for pattern in SCENE_ACTION_REPORT.values()):
+        # An unsupported action label should not erase a separate vocal condition.
+        return {**event,'action':'none'}
     changes={}
     for axis,change in event['changes'].items():
-        if not confiding and axis not in ('pace','projection'):
+        if not physical and axis not in ('pace','projection'):
             changes[axis]=change
             continue
         cues=delivery[change]
@@ -308,12 +365,14 @@ def grounded_action(event,witness):
         pattern=(rf'{verb}(?:\s+{listener})?'
                  rf'(?:\s+\w+ly\s+and)?\s+(?:{cues})\b')
         before_verb = (re.compile(
-            rf'(?:\b(?:{cues})(?:\s+and\s+\w+ly)?\s*$|^\s*(?:{cues})\s*,\s*{CONFIDING_SUBJECT}\s*$)',re.I)
-            if confiding else None)
+            rf'(?:\b(?:{cues})(?:\s+and\s+\w+ly)?\s*$|^\s*(?:{cues})\s*,\s*{REPORTED_SUBJECT}\s*$)',re.I)
+            if physical else None)
         if any(re.match(pattern,report,re.I) or before_verb and before_verb.search(before)
                for before,report in reports):
             changes[axis]=change
     event={**event,'changes':changes}
+    if exact:
+        event['clears']=[]
     if not reports:
         event['action']='none'
     elif not changes or 'duration' not in event:
@@ -327,7 +386,9 @@ def scene_events(analysis, ledger, biographies, *, breeze_actions=False):
     if ledger.get('revision') not in READABLE_REVISIONS:
         return roles,0
     unresolved=0
-    exact_confiding = getattr(analysis,'source_voice_fit',0)>=CONFIDING_SOURCE_FIT
+    fit = getattr(analysis,'source_voice_fit',0)
+    exact_confiding = fit>=CONFIDING_SOURCE_FIT
+    exact_actions = fit>=SCENE_AXES_SOURCE_FIT
     for role,groups in ledger.get('roles',{}).items():
         accepted={row['id'] for row in biographies.get(role,{}).get('claims',())}
         events={}
@@ -340,16 +401,21 @@ def scene_events(analysis, ledger, biographies, *, breeze_actions=False):
                     continue
                 witness=analysis.blocks[part['block']].source[part['start']:part['end']]
                 action = event['action']
-                if (breeze_actions and action in ACTION_REPORT and not event['clears']
+                exact_report = breeze_actions and exact_actions and action in SCENE_ACTION_REPORT
+                if exact_report:
+                    event=grounded_action(event,witness,exact=True)
+                elif (breeze_actions and action in ACTION_REPORT and not event['clears']
                         and (action!='confide' or exact_confiding)):
                     event=grounded_action(event,witness)
                 action=event['action']
                 if (event['extent']!='turn' or event['clears'] or action=='none'
-                        or not re.search(r'\b(?:'+ACTION_WITNESS[action]+r')\b',witness,re.I)):
+                        or not exact_report and not re.search(r'\b(?:'+ACTION_WITNESS[action]+r')\b',witness,re.I)):
                     action='none'
                 clears=event['clears']
                 changes=event['changes']
-                if recovery:=recovered_axes(witness,legacy=ledger['revision']<4):
+                if not (exact_report and event['action']!='none') and (
+                    recovery:=recovered_axes(witness,legacy=ledger['revision']<4)
+                ):
                     clears=list(AXES) if len(recovery)==len(AXES) else list(dict.fromkeys([*clears,*recovery]))
                     changes={}
                 event={**event,'action':action,'changes':changes,'clears':clears}

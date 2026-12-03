@@ -646,6 +646,11 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         upgraded = {**saved['receipt'],'scenes':prior_scenes}
         saved = {**saved,'receipt':upgraded,'sha256':key(upgraded)}
         writejson(checkpoint,saved)
+    if saved.get('source_voice_fit',0)<cast_scene.SCENE_AXES_SOURCE_FIT<=source_voice_fit and any(
+        cast_scene.retryable_axis_error(result)
+        for groups in prior_scenes.get('roles',{}).values() for result in groups.values()
+    ):
+        prior_scenes['complete'] = False
     finished = (saved.get('complete') and not refresh_completed_evidence and not refresh_completed_retrieval
                 and prior_dossier.get('revision')==cast_claims.REVISION
                 and prior_dossier.get('persona_revision')==cast_persona.REVISION
