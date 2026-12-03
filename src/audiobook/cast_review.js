@@ -119,6 +119,17 @@ function reviewActor(card, role, example) {
     add(recording, 'h4', 'Rendered sample · ' + example.chapter);
     add(recording, 'blockquote', example.text);
     listen(recording, example);
+    if (example.context) {
+      const context = add(recording, 'details');
+      add(context, 'summary', 'Listen in context');
+      context.addEventListener('toggle', () => {
+        if (!context.open || context.children.length > 1) return;
+        listen(context, example.context);
+        for (const passage of example.context.passages) {
+          add(context, 'p', passage.label + ' · ' + passage.text, 'small');
+        }
+      });
+    }
   } else if (characterOnly) {
     add(recording, 'p', 'A rendered sample is unavailable for this revision.', 'small');
   }

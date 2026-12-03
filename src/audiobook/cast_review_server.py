@@ -38,6 +38,10 @@ def server(store, jid):
                     job = self.store.get(jid)
                     check_revision(job,int(sample[1]))
                     self.reply(200,cast_review.voice_audio(job,sample[2]),'audio/wav')
+                elif audition:=re.fullmatch(r'audition/(\d{1,10})/(u\d{5,9})/([0-9a-f]{64})\.wav',route):
+                    job = self.store.get(jid)
+                    check_revision(job,int(audition[1]))
+                    self.reply(200,cast_review.audition_audio(self.store,job,audition[2],audition[3]),'audio/wav')
                 elif audio:=re.fullmatch(r'audio/(\d{1,10})/(u\d{5,9})\.wav',route):
                     job = self.store.get(jid)
                     check_revision(job,int(audio[1]))

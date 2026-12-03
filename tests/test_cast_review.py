@@ -14,7 +14,7 @@ from audiobook.cli import main
 from audiobook.core import RATE, Error, Store, digest, key, writejson
 from audiobook.full_cast import effective_voice, voice_identity
 from audiobook.intake import inspect_source
-from audiobook.jobs import cleanup, clip_key, create, repair
+from audiobook.jobs import cleanup, clip_key, create, excerpt, repair
 from audiobook.planner import plan
 
 
@@ -370,6 +370,61 @@ def test_authored_line_outside_render_selection_can_be_edited(tmp_path):
         cast_review.apply(store,jid,1,operation,draft['preview_sha256'])
         assert next(row['speaker'] for row in cast_review.targets(store.get(jid))
                     if row['id']==first['id'])==second['speaker']
+
+
+def test_browser_character_context_matches_the_excerpt_and_stays_in_the_scene(tmp_path):
+    from audiobook.cast_review_server import server
+
+    source = tmp_path/'exchange.txt'
+    source.write_text('“Do you have the key?” Ben asked.\n\n'
+                      '“The gate opens before sunrise,” Ada said.\n\n'
+                      '* * *\n\n“The next day,” Ben said.',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    cast = plan(inspect_source(source),{'full_cast':{}})['full_cast']['roles']
+    names = {row['label']:row['id'] for row in cast}
+    recipe = {'roles':{names['Ben']:'cast:hal-9000',names['Ada']:'cast:peggy-hill'}}
+    with closing(store.db):
+        queued = create(store,source,voice='cast:james-burke',policy={'full_cast':recipe})
+        job = store.get(queued['job'])
+        for index,unit in enumerate(job['plan']['utterances']):
+            clip = clip_key(unit,job)
+            job['clips'][unit['id']] = clip
+            folder = store.root/'clips'/clip
+            folder.mkdir(parents=True,exist_ok=True)
+            pcm = (index+1).to_bytes(2,'little') * 240
+            (folder/'audio.pcm').write_bytes(pcm)
+            writejson(folder/'receipt.json',{'key':clip,'samples':240,'sample_rate':RATE,'seconds':240/RATE,
+                                             'sha256':digest(pcm),
+                                             'voice_sha256':key(voice_identity(effective_voice(job,unit)))})
+        store.save(job)
+        httpd,url = server(store,job['id'])
+        thread = Thread(target=httpd.serve_forever,daemon=True)
+        thread.start()
+        try:
+            with urlopen(url+'characters',timeout=5) as response:
+                data = json.load(response)
+            role = next(row for row in data['roles'] if row['label']=='Ada')
+            scene = role['rendered_sample']['context']
+            assert scene['passages'][0]['label']=='Ben'
+            assert [row['label'] for row in scene['passages']]==['Ben','Narrator','Ada','Narrator']
+            assert all('next day' not in row['text'] for row in scene['passages'])
+            exported = excerpt(store,job['id'],scene['passages'][0]['id'],len(scene['passages']),tmp_path/'excerpt')
+            with urlopen(url+scene['audio'],timeout=5) as response:
+                assert response.headers['Content-Type']=='audio/wav'
+                assert response.read()==Path(exported['audio']).read_bytes()
+            # A missing neighboring take stops the context rather than skipping ahead.
+            missing = scene['passages'][1]['id']
+            del job['clips'][missing]
+            store.save(job)
+            with pytest.raises(HTTPError) as stale:
+                urlopen(url+scene['audio'],timeout=5)
+            assert stale.value.code==409
+            role = next(row for row in cast_review.character_snapshot(store,job)['roles'] if row['label']=='Ada')
+            assert [row['label'] for row in role['rendered_sample']['context']['passages']]==['Ada','Narrator']
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=5)
 
 
 def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):

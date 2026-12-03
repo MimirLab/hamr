@@ -1,15 +1,19 @@
 """Inspect and preview source-bound changes to a saved cast."""
 from collections import defaultdict, deque
+from io import BytesIO
 from pathlib import Path
 
-from .core import Error, check_revision, digest, key, loadjson, writejson
+from .core import RATE, Error, check_revision, digest, key, loadjson, writejson
 from .full_cast import (NARRATOR, authored_ownership, effective_voice, export_assignments,
                         requires_direct_selection, selected_role_voice)
-from .jobs import clip_key, repair, valid_take
+from .jobs import clip_key, repair, valid_take, write_excerpt_audio
+from .mastering import scene_indices
 from .source_projection import SpanProjection
 
 
 FEEDBACK_AREAS = ('biography', 'direction', 'voice')
+CONTEXT_SIDE = 2
+CONTEXT_SAMPLES = 45 * RATE
 
 
 def book(job):
@@ -203,21 +207,85 @@ def passage(job, unit):
             'audio':f'audio/{job["revision"]}/{unit["id"]}.wav'}
 
 
+def audition_window(store, job, index, scenes, anchor):
+    """Use nearby committed passages from the same scene and chapter."""
+    units = job['plan']['utterances']
+    center = units[index]
+    center_scene = {scenes.get(source) for source in center['sources']}
+    if None in center_scene or len(center_scene)!=1:
+        return []
+    chapter = center.get('chapter_id') or center['chapter']
+    length = anchor[1]['samples'] + center['pause_samples']
+    rows = deque([(center,*anchor)])
+    for direction,put in ((-1,rows.appendleft),(1,rows.append)):
+        for distance in range(1,CONTEXT_SIDE+1):
+            position = index+direction*distance
+            if not 0<=position<len(units):
+                break
+            unit = units[position]
+            if ((unit.get('chapter_id') or unit['chapter'])!=chapter
+                    or {scenes.get(source) for source in unit['sources']}!=center_scene
+                    or unit['id'] not in job.get('clips',{})):
+                break
+            clip = clip_key(unit,job)
+            receipt = valid_take(store,job,unit,clip)
+            if not receipt:
+                break
+            size = receipt['samples'] + unit['pause_samples']
+            if length+size>CONTEXT_SAMPLES:
+                break
+            length += size
+            put((unit,clip,receipt))
+    return list(rows) if len(rows)>1 else []
+
+
+def audition_key(rows):
+    return key([(unit['id'],clip,receipt['sha256'],unit['pause_samples']) for unit,clip,receipt in rows])
+
+
+def audition_audio(store, job, uid, expected):
+    units = job['plan']['utterances']
+    for index,unit in enumerate(units):
+        if unit['id']==uid:
+            break
+    else:
+        raise Error('review_audio','That audition is outside the saved plan.')
+    if uid not in job.get('clips',{}):
+        raise Error('review_audio','That audition no longer has a saved recording.')
+    clip = clip_key(unit,job)
+    receipt = valid_take(store,job,unit,clip)
+    scenes,_ = scene_indices(job)
+    rows = audition_window(store,job,index,scenes,(clip,receipt)) if receipt else []
+    if not rows or audition_key(rows)!=expected:
+        raise Error('review_audio','The saved audition changed. Reload the character review to hear the current context.')
+    output = BytesIO()
+    write_excerpt_audio(store,job,[row[0] for row in rows],{row[1]:row[2] for row in rows},output)
+    return output.getvalue()
+
+
 def character_snapshot(store, job):
-    """Return just the cast and one playable example per role."""
+    """Return the cast and one playable example with its available context."""
     envelope = cast_roles(store, job)
     recorded = defaultdict(list)
-    for unit in job['plan']['utterances']:
+    scenes,_ = scene_indices(job)
+    for index,unit in enumerate(job['plan']['utterances']):
         if unit['id'] in job.get('clips',{}):
-            recorded[unit['cast']['speaker']].append(unit)
+            recorded[unit['cast']['speaker']].append((index,unit))
     for role in envelope['roles']:
         if 'saved_voice' not in role:
             continue
         # Prefer a sentence-length example over a first appearance of a word or two.
-        candidates = sorted(recorded[role['id']], key=lambda unit: abs(len(unit['text'].split()) - 18))
-        for unit in candidates:
-            if valid_take(store, job, unit, clip_key(unit, job)):
-                role['rendered_sample'] = passage(job, unit)
+        candidates = sorted(recorded[role['id']], key=lambda item: abs(len(item[1]['text'].split()) - 18))
+        for index,unit in candidates:
+            clip = clip_key(unit,job)
+            if receipt:=valid_take(store,job,unit,clip):
+                sample = passage(job,unit)
+                if context:=audition_window(store,job,index,scenes,(clip,receipt)):
+                    sample['context'] = {
+                        'audio':f'audition/{job["revision"]}/{unit["id"]}/{audition_key(context)}.wav',
+                        'passages':[passage(job,row[0]) for row in context],
+                    }
+                role['rendered_sample'] = sample
                 break
     return envelope
 

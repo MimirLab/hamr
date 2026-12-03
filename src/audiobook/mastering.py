@@ -161,15 +161,20 @@ def _valid_take(reading, samples):
             and (reading['active_rms_dbfs'] is not None) == bool(reading['active_samples']))
 
 
-def _assess(job, receipts, readings):
-    blocks = {block['id']: block for block in job['document']['blocks']}
+def scene_indices(job):
     pauses = {entry['block'] for entry in job['plan']['decisions'] if entry['action'] == 'pause'}
     scenes = {}
     scene = 0
-    for bid, block in blocks.items():
-        scenes[bid] = scene
-        if bid in pauses or block['role'] == 'scene_break':
+    for block in job['document']['blocks']:
+        scenes[block['id']] = scene
+        if block['id'] in pauses or block['role'] == 'scene_break':
             scene += 1
+    return scenes,pauses
+
+
+def _assess(job, receipts, readings):
+    blocks = {block['id']: block for block in job['document']['blocks']}
+    scenes,pauses = scene_indices(job)
 
     levels = []
     groups = defaultdict(list)

@@ -18,6 +18,8 @@ With local cast analysis configured, the ordinary book workflow uses verified ge
 
 `hamr cast dossier JOB --role NAME` shows the proposed direction and the Breeze instruction recorded for the selected conditioning audio, with the seed, guidance and device. Older references may have a proposed direction and audio with no saved request. Use the playable lines to judge whether the recorded voice fits the character.
 
+Open `#characters` in the local cast review. **Listen in context** uses the current recording and available consecutive takes from the same scene. It keeps the printed order and planned pauses. The player appears when the example has neighboring saved audio.
+
 Read a passage’s `cast.scene_score` for source-cited temporary delivery and its `performance` entry for the effective synthesis instruction. A scene score carries the role ID, action and audible changes while the pinned reference and planned words supply the voice and text. A return to baseline clears the affected axes.
 
 Use `hamr cast dossier JOB --role NAME --json` for the role’s local source evidence, representative dialogue, cited biography, saved and suggested voice briefs, and exact preview commands. With a configured local model the `biography` object includes claim scope and stance, exact source excerpts and unresolved judgments. Use these distinctions when evaluating a fact or a casting choice. Names and quoted source may give away later plot events. Check `scope` when reading older chapter-selected plans. When editing a brief, retain the published source ownership and apply the cast recipe with the saved revision.

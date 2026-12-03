@@ -1645,9 +1645,46 @@ def cleanup(store,purge_job=None,apply=False):
         return {'schema_version':1,'applied':apply,'candidates':paths,'skipped_unowned_or_symlink':skipped,'preserved':'Sources/voices/pinned clips and published output are retained except the explicitly purged job data.'}
 
 
+def write_excerpt_audio(store,job,selected,receipts,output):
+    """Write checked consecutive takes with the planned pauses and mix seams."""
+    import wave
+
+    rows = []
+    with wave.open(output,'wb') as writer:
+        writer.setparams((1,2,RATE,0,'NONE','not compressed'))
+        playing = [*selected[:-1],{**selected[-1],'pause_samples':0}]
+        checked = []
+        takes = []
+        for unit in playing:
+            clip = clip_key(unit,job)
+            path = store.root/'clips'/clip/'audio.pcm'
+            receipt = receipts[clip]
+            if filehash(path)!=receipt['sha256']:
+                raise Error('excerpt_clip_changed','A cached take changed during excerpt export.','Resume the job to recover that take.')
+            checked.append(receipt)
+            takes.append((path,unit['pause_samples']))
+            rows.append({**unit,'clip_key':clip,'pcm_sha256':receipt['sha256']})
+        edits = {}
+        mastering_continuity.align_mixes(playing,checked,takes,edits)
+        positions,_,samples_written = timeline(playing,checked,edits)
+        for row,position,unit in zip(rows,positions,selected,strict=True):
+            row['pause_samples']=unit['pause_samples']
+            row.update({name:position[name] for name in ('start_sample','end_sample','audible_onset_sample',
+                        'take_start_sample','take_end_sample','take_samples') if name in position})
+        if edits:
+            import numpy as np
+            for block in mastering_continuity.render(takes,playing,edits):
+                samples = np.frombuffer(block,dtype='<f4')
+                writer.writeframesraw(np.clip(np.rint(samples*32768),-32768,32767).astype('<i2').tobytes())
+        else:
+            for block in mastering.rendered_pcm(takes):
+                writer.writeframesraw(block)
+    return rows,samples_written
+
+
 def excerpt(store,jid,start,count,output):
     """Export consecutive committed takes without occupying the generation writer."""
-    import tempfile,wave
+    import tempfile
     j=store.get(jid);utterances=j['plan']['utterances']
     index=next((i for i,u in enumerate(utterances) if u['id']==start),None)
     if index is None:raise Error('unknown_utterance','Unknown excerpt starting utterance.')
@@ -1666,36 +1703,7 @@ def excerpt(store,jid,start,count,output):
     stage=Path(tempfile.mkdtemp(prefix='.audiobook-excerpt-',dir=dest.parent))
     try:
         writejson(stage/'owner.json',{'job':jid,'revision':j['revision'],'role':'experimental_excerpt'})
-        pos=0;rows=[]
-        with wave.open(str(stage/'audio.wav'),'wb') as w:
-            w.setnchannels(1);w.setsampwidth(2);w.setframerate(RATE)
-            playing=[{**u,'pause_samples':0} if i==len(selected)-1 else u
-                     for i,u in enumerate(selected)]
-            checked=[]; takes=[]
-            for u in playing:
-                k=clip_key(u,j)
-                path=store.root/'clips'/k/'audio.pcm'
-                r=receipts[k]
-                if filehash(path)!=r['sha256']:
-                    raise Error('excerpt_clip_changed','A cached take changed during excerpt export.','Resume the job to recover that take.')
-                checked.append(r)
-                takes.append((path,u['pause_samples']))
-                rows.append({**u,'clip_key':k,'pcm_sha256':r['sha256']})
-            edits={}
-            mastering_continuity.align_mixes(playing,checked,takes,edits)
-            positions,_,pos=timeline(playing,checked,edits)
-            for row,position,unit in zip(rows,positions,selected,strict=True):
-                row['pause_samples']=unit['pause_samples']
-                row.update({name:position[name] for name in ('start_sample','end_sample','audible_onset_sample',
-                            'take_start_sample','take_end_sample','take_samples') if name in position})
-            if edits:
-                import numpy as np
-                for block in mastering_continuity.render(takes,playing,edits):
-                    samples=np.frombuffer(block,dtype='<f4')
-                    w.writeframesraw(np.clip(np.rint(samples*32768),-32768,32767).astype('<i2').tobytes())
-            else:
-                for block in mastering.rendered_pcm(takes):
-                    w.writeframesraw(block)
+        rows,pos=write_excerpt_audio(store,j,selected,receipts,str(stage/'audio.wav'))
         ids={b for u in selected for b in u['sources']}
         receipt={'schema_version':1,'kind':'experimental_excerpt','ready_publication':False,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'source_sha256':j['document']['source_sha256'],'source_snapshot':j['snapshot'],'voice_name':j['voice']['name'],'sample_rate':RATE,'samples':pos,'seconds':pos/RATE,'utterances':rows,'source_blocks':[b for b in j['document']['blocks'] if b['id'] in ids],'audio_sha256':filehash(stage/'audio.wav'),'qualification':'Committed signal-checked takes; human listening and full-book qualification are separate.'}
         writejson(stage/'excerpt.json',receipt)

@@ -81,7 +81,7 @@ Biographies use verified source claims to describe how a character habitually sp
 
 **Review character and voice** shows the biography, recorded casting request when available, original voice reference, and a rendered line. Save a comment about the biography, direction or voice. Each comment records the job revision and the exact voice reference digest in the local job's `cast-feedback.json`.
 
-Append `#characters` to the local review URL for character auditions. Choose a role from the cast to see its biography and casting instructions, play the saved voice reference and a rendered example, and leave a comment. Saved comments appear with that character and include the revision you heard.
+Append `#characters` to the local review URL for character auditions. Choose a role from the cast to see its biography and casting instructions, play the saved voice reference and a rendered example, and leave a comment. **Listen in context** plays the example with available consecutive recordings from the same scene. Saved comments appear with that character and include the revision you heard.
 
 ### Track speaker attribution defects
 

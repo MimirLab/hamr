@@ -22,6 +22,7 @@
 - Series cast files can use a reviewed fantasy form from a linked volume to design an original voice. The dossier cites the description, and conflicting forms require separate casting decisions. [Series dossiers](docs/CAST.md#build-a-series-dossier)
 - Full Cast retrieves turning points and relationship evidence for character portraits and carries the supported character concept into voice design.
 - Full Cast checks whether biography details matter to the portrayal. A narrator’s direct introduction of a named little girl or boy can supply child speaking age.
+- Character review can play a saved example with its neighboring takes from the same scene while keeping the original speakers and planned pauses.
 - A character claim can recover a missing subject reference from the same source paragraph. The second review must keep an original witness and cite the printed subject.
 - A named character's stated goal stays in their own dossier when the same passage mentions a different character as an example.
 - Biography claim review checks who the cited sentence describes before using a narrated trait or action.
