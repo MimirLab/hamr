@@ -266,7 +266,7 @@ def test_a_later_habitual_register_can_direct_an_earlier_actor(tmp_path, capsys)
         volume_dossier.actor_file(store, series, 'code', 1, [], [f'{identity["id"]}={"0" * 64}'])
 
 
-@pytest.mark.parametrize('conflict', (None, 'earlier', 'later'))
+@pytest.mark.parametrize('conflict', (None, 'earlier', 'earlier_title', 'earlier_scene', 'later'))
 def test_a_reviewed_presentation_uses_the_linked_role_and_preserves_the_book(
     tmp_path, capsys, conflict,
 ):
@@ -274,9 +274,15 @@ def test_a_reviewed_presentation_uses_the_linked_role_and_preserves_the_book(
     from audiobook.planner import plan
 
     first, second = (tmp_path / name for name in ('first.txt', 'second.txt'))
-    first.write_text(
-        'Ren Vale was a young man.\n\n“Open the gate,” said Ren Vale.'
-        if conflict=='earlier' else '“Open the gate,” said the envoy.', encoding='utf-8')
+    if conflict=='earlier':
+        opening = 'Ren Vale was a young man.\n\n“Open the gate,” said Ren Vale.'
+    elif conflict=='earlier_title':
+        opening = 'The envoy was a young man.\n\n“Open the gate,” said the envoy.'
+    elif conflict=='earlier_scene':
+        opening = 'The envoy was a young man.\n\n* * *\n\n“Open the gate,” said the envoy.'
+    else:
+        opening = '“Open the gate,” said the envoy.'
+    first.write_text(opening,encoding='utf-8')
     reveal = 'Ren Vale was Mara Vale.' if conflict=='earlier' else 'The envoy was Mara Vale.'
     second.write_text(
         f'{reveal}\n\nMara Vale was a thirty-eight-year-old woman from Tacoma.\n\n'
@@ -298,7 +304,7 @@ def test_a_reviewed_presentation_uses_the_linked_role_and_preserves_the_book(
     assert feminine['sources'][0]['source_sha256']==series['volumes'][1]['source_sha256']
     assert len(cues)==(2 if conflict=='later' else 1)
     choice = f'{identity["id"]}={feminine["id"]}'
-    if conflict:
+    if conflict in ('earlier','earlier_title','later'):
         with pytest.raises(Error, match='compatible presentation'):
             volume_dossier.actor_file(store,series,'code',1,[],presentations=[choice])
         return

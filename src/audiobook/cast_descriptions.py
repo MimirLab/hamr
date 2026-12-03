@@ -87,15 +87,23 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
     from .full_cast import authored_ownership
 
     by_name = defaultdict(set)
+    by_title = defaultdict(set)
     for role,row in analysis.roles.items():
         if role!='narrator':
             for name in {row['label'],*row.get('aliases',())}:
                 if printed := person_name(name):
                     by_name[printed.casefold()].add(role)
-    if not by_name:
+            label = ' '.join(row['label'].casefold().split())
+            if (analysis.source_voice_fit>=25 and not bodies and label.startswith('the ')
+                    and row.get('discovery') in ('explicit_reporting_clause','direct_attribution')
+                    and scene_scope(row) is not None):
+                by_title[label].add(role)
+    if not by_name and not by_title:
         return {}
-    names = [r'\s+'.join(map(re.escape,name.split())) for name in sorted(by_name,key=lambda name:(-len(name),name))]
-    name_pattern = re.compile(r'\s*(?P<name>'+'|'.join(names)+r')(?![\w\u2019\x27-])',re.I)
+    patterns = {name:r'\s+'.join(map(re.escape,name.split()))
+                for name in sorted(by_name.keys()|by_title.keys(),key=lambda name:(-len(name),name))}
+    names = [pattern for name,pattern in patterns.items() if name in by_name]
+    name_pattern = re.compile(r'\s*(?P<name>'+'|'.join(patterns.values())+r')(?![\w\u2019\x27-])',re.I)
     excluded = defaultdict(list)
     for fragment in analysis.discovery['quotation_fragments']:
         for part in fragment['parts']:
@@ -110,7 +118,7 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
 
     results = defaultdict(list)
     narrative = []
-    groups_possible = ages and any(GROUP_AGE.search(block.source) or GROUP_REFERENCE.search(block.source)
+    groups_possible = ages and names and any(GROUP_AGE.search(block.source) or GROUP_REFERENCE.search(block.source)
                                    for block in analysis.document.blocks)
     for block in analysis.document.blocks:
         if block.role!='body' or block.issue:
@@ -142,11 +150,15 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
             if not subject:
                 continue
             name = ' '.join(subject['name'].casefold().split())
-            eligible = [role for role in by_name[name] if in_scene(scene_scope(analysis.roles[role]),scene)]
+            candidates = by_name.get(name,set())|by_title.get(name,set())
+            eligible = [role for role in candidates if in_scene(scene_scope(analysis.roles[role]),scene)]
             if len(eligible)!=1:
                 continue
+            title_only = eligible[0] not in by_name.get(name,())
+            if title_only and (head or not initial):
+                continue
             scope = 'named_narration'
-            numeric = (prefix or age_after_name(text,subject.end(),end)) if numerical_ages else None
+            numeric = (prefix or age_after_name(text,subject.end(),end)) if numerical_ages and not title_only else None
             if numeric:
                 match = numeric if not prefix else subject
                 dimension,value = 'age_years',years_old(numeric)
@@ -156,7 +168,7 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
                 if not match or RECALLED_AGE.search(text,match.end(),end):
                     continue
                 dimension,value = 'age','child'
-            elif ages and (match:=AGE_DESCRIPTION.match(text,subject.end(),end)):
+            elif ages and not title_only and (match:=AGE_DESCRIPTION.match(text,subject.end(),end)):
                 dimension,value = 'age',AGES[match['noun'].casefold()]
             elif not initial:
                 continue
@@ -169,6 +181,8 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
             elif (match := PORTRAYAL.match(text,subject.end(),end) or (
                     analysis.source_voice_fit>=25 and AGED_PORTRAYAL.match(text,subject.end(),end))):
                 dimension,value = 'presentation',AGED_PRESENTATION[match['noun'].casefold()]
+            elif title_only:
+                continue
             elif match := VOICE.match(text,subject.end(),end):
                 dimension,value = 'register',REGISTER[match['pitch'].casefold()]
             elif possessives and (match := OWN_ACTION.match(text,subject.end(),end)):
