@@ -2498,6 +2498,50 @@ def test_portrayal_review_preserves_an_exact_named_narrator_chain(opening,middle
         assert saved.shown==current.shown and verdicts['trust']!='supported'
 
 
+@pytest.mark.parametrize(('source','claim_text','speaker','scope','is_motive'),[
+    ('Inez always wanted apprentices to feel safe asking questions.',None,None,'identity',True),
+    ('Inez had long hoped to mend the rift.',None,None,'recurring_habit',True),
+    ('Inez wanted a lamp tonight.',None,None,'identity',False),
+    ('Inez always wanted a lamp tonight.',None,None,'temporary_state',False),
+    ('Inez had always wanted to leave, but now she wanted to stay.',None,None,'identity',False),
+    ('Inez always wanted apprentices to feel safe asking questions.',None,'cam','identity',False),
+    ('Cam always wanted Inez to come home.',None,None,'identity',False),
+    ('Inez always wanted apprentices to feel safe asking questions.',
+     'Inez wanted her apprentices to be brave in public.',None,'identity',False),
+])
+def test_a_verified_printed_motive_reaches_portrayal_without_changing_its_scope(
+    source,claim_text,speaker,scope,is_motive,
+):
+    from audiobook import cast_claims, cast_persona
+
+    role = 'inez'
+    starts = {who:source.index(name) for who,name in (('inez','Inez'),('cam','Cam')) if name in source}
+    evidence = {'id':'workshop','source':{'block':'workshop','start':0,'text':source+' The workshop stayed open.'},
+                'chapter':'workshop','scene':1,
+                'speech':[{'start':0,'end':len(source),'basis':'explicit_reporting_clause','speaker':speaker}]
+                if speaker else [],
+                'mentions':[{'role':who,'start':start,'end':start+(4 if who=='inez' else 3)}
+                            for who,start in starts.items()]}
+    packet = {'id':'p','role':role,'labels':{'inez':'Inez','cam':'Cam'},'evidence':[evidence]}
+    fields = {'role':role,'statement':claim_text or source,'scope':scope,'stance':'asserted',
+              'basis':'narrator_assertion','facet':'social_formation','support':['workshop'],'related_role':None}
+    identifier = key(fields)[:24]
+    proof = [{'evidence':'workshop','start':0,'end':len(source)}]
+    ledger = {'revision':cast_claims.REVISION,'personas':{},'packets':{'p':{'windows':{'workshop':{
+        'claims':[{'id':identifier,**fields}],'verdicts':{identifier:'supported'},
+        'validity':{identifier:scope},'witnesses':{identifier:proof}}}}}}
+    baseline, = cast_claims.accepted([packet],ledger)[role]['claims'].values()
+    result = cast_claims.accepted([{**packet,'printed_motives':True}],ledger)
+    typed, = result[role]['claims'].values()
+    assert typed['facet']==('wants_and_costs' if is_motive else baseline['facet'])
+    assert (typed['statement'],typed['scope'],typed['witnesses'])==(
+        baseline['statement'],baseline['scope'],baseline['witnesses'])
+    assert ledger['packets']['p']['windows']['workshop']['claims'][0]['facet']=='social_formation'
+    biography = dict(cast_persona.biographies(result,ledger))[role]
+    actor,_ = cast_actor.project({'id':role,'label':'Inez'},biography,source_voice_fit=24)
+    assert bool(actor.get('portrayal_observations')) is is_motive
+
+
 def test_reused_witness_review_preserves_compound_proof_and_holds_a_wrong_sentence():
     from audiobook import cast_claims
 

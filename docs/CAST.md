@@ -141,6 +141,8 @@ When the biography has no verified portrayal summary, directly witnessed narrati
 
 When distinct lasting narrator claims cite the same lines, Hamr can check each paraphrase using only those lines. A claim whose cited words fail that check remains unresolved and stays out of the voice design. Multi-line witnesses are checked together in source order. An explicit description of the speaker's usual pitch can constrain the actor even when the biography leaves the detail out.
 
+A verified observation that repeats the narrator's explicit words about a named character's lasting goal can inform portrayal even when extraction filed it under background or speech behavior. Hamr preserves the reviewed claim scope and original witness.
+
 For a narrated motive, demeanor, or relationship supported in only one scene, Hamr can recheck a proposed lasting trait against its exact evidence without showing the original scope label. A one-time event stays in the biography with event scope. A condition tied to a longer interval keeps its phase when the evidence establishes one.
 
 An edition can specify a pronunciation. Otherwise Hamr looks for the character's own accent or formative language. When the book establishes a regional or cultural background, Hamr can use it to choose a representative accent. The dossier JSON shows the supporting claim and wording for source-based choices.

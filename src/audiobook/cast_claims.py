@@ -194,6 +194,12 @@ MOTIVE_VERB = (r'\s+(?:(?:had|has|have|still|only|really|always|also|never|did n
               r'decid(?:ed|es?)|intend(?:ed|s)?|mean(?:t|s)?|plan(?:ned|s)?|hop(?:ed|es?)|would rather)\b')
 # An infinitive can contain a second intention in an embedded clause.
 MOTIVE_INFINITIVE = re.compile(r'(?='+MOTIVE_VERB + r'\s+to\s+([^,.;!?]+))',re.I)
+LONGSTANDING_MOTIVE = re.compile(
+    r'\s+(?:(?:had|has|have)\s+)?(?:always|long)\s+'
+    r'(?:want(?:ed|s)?|wish(?:ed|es)?|hop(?:ed|es?)|aim(?:ed|s)?|dream(?:ed|t|s)?\s+of)\s+\w',re.I)
+MOTIVE_ERA_CHANGE = re.compile(
+    r'\b(?:used to|no longer|until then|as a child|when (?:he|she|they) (?:was|were) '
+    r'(?:young|a child)|or so)\b|[,;]\s*but\b',re.I)
 DIRECT_ADDRESS_VERB = (
     r'(?:calls?|called|tells?|told|asks?|asked|answers?|answered|warns?|warned|'
     r'(?:says?|said|speaks?|spoke|replies|replied|responds?|responded)\s+to|'
@@ -939,6 +945,37 @@ def another_characters_motive(claim, packet):
                for label in labels.values())
 
 
+def printed_lasting_motive(claim, scope, proof, evidence):
+    """Recognize an already verified, literal narrator statement of a lasting purpose."""
+    if (scope not in ('identity','recurring_habit') or claim['basis']!='narrator_assertion'
+            or claim['stance']!='asserted' or claim['facet'] not in ('social_formation','speech_behavior','knowledge')):
+        return False
+
+    def sentence(text):
+        return ' '.join(text.casefold().split()).rstrip('.')
+
+    statement = sentence(claim['statement'])
+    for part in proof:
+        row = evidence[part['evidence']]
+        start,end = part['start'],part['end']
+        source = row['source']['text']
+        line = source[start:end]
+        if sentence(line)!=statement or not line.rstrip().endswith('.') or MOTIVE_ERA_CHANGE.search(line):
+            continue
+        if not any(mark['role']==claim['role'] and mark['start']==start
+                   and LONGSTANDING_MOTIVE.match(line,mark['end']-start) for mark in row['mentions']):
+            continue
+        if not any(span['start']<=start and end<=span['end']
+                   and source[span['start']:span['end']].strip()==line for span in sentence_spans(source)):
+            continue
+        spans = [*row['speech'],*row.get('reporting',()),*row.get('unresolved_reports',())]
+        if row.get('viewpoint',{}).get('speaker') not in (None,claim['role']):
+            continue
+        if line==witness_narration(row,start,end,spans):
+            return True
+    return False
+
+
 def motive_ownership_needed(row, role):
     """Only change the receipt when a passage can mix the motives of named people."""
     return (any(mark['role']!=role for mark in row['mentions'])
@@ -1657,6 +1694,8 @@ def accepted(packets, ledger):
                     dossier['evidence'].update((item,evidence[item]) for item in claim['support'])
                 if verdict=='supported':
                     resolved = {name:value for name,value in claim.items() if name!='id'} | {'scope':scope}
+                    if packet.get('printed_motives') and printed_lasting_motive(claim,scope,proof,evidence):
+                        resolved['facet'] = 'wants_and_costs'
                     if scope in ('event','temporary_state') and action_bound(proof,evidence):
                         resolved['narrated_action'] = True
                     identifier = key(resolved)[:24]
