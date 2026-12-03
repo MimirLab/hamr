@@ -376,7 +376,10 @@ take for listening review while preserving the original take.
 .B "hamr preview JOB --utterance ID --compare FILE"
 Read named settings from a JSON object and render alternate takes of the
 same passage. An empty settings object uses the saved request. Override
-the seed, instruction, markers, guidance, or sampling. The command records
+the seed, instruction, markers, guidance, or sampling. Use a pronunciation
+mapping to audition an alternate spelling for one exact phrase in the planned
+passage. Set markers to false when comparing the plain planned wording.
+The command records
 the exact Breeze requests and WAV hashes in a local manifest.
 Add --play to hear the results in order. Comparisons leave the job
 and any published book intact.

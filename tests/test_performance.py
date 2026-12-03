@@ -1626,6 +1626,48 @@ def test_preview_comparison_validates_all_settings_before_synthesis(tmp_path, mo
     assert not (store.path(job) / 'auditions').exists()
 
 
+def test_preview_comparison_auditions_one_pronunciation_without_editing_the_job(tmp_path, monkeypatch, capsys):
+    from audiobook import preview_compare
+
+    store, job = queued(tmp_path, "She wrote 'Bea Vale' in the letter.")
+    monkeypatch.setattr(preview_compare, 'Engine', FakeEngine)
+    controls = tmp_path / 'compare.json'
+    writejson(controls, {'saved': {}, 'alternate': {'pronunciation': {'Bea Vale': 'Bee Vail'}}})
+    command = ['--home', str(store.root), 'preview', job['id'], '--compare', str(controls), '--json']
+    plan = store.path(job) / 'plan.json'
+    original_plan = plan.read_bytes()
+    assert cli.main(command) == 0
+    result = json.loads(capsys.readouterr().out)
+    report = loadjson(Path(result['manifest']))
+    assert report['expected_words'] == "She wrote 'Bea Vale' in the letter."
+    saved, alternate = [take['receipt']['control_request'] for take in report['takes']]
+    assert alternate == {**saved, 'text': "She wrote 'Bee Vail' in the letter."}
+    assert result['new_takes'] == 2
+    assert cli.main(command) == 0
+    assert json.loads(capsys.readouterr().out)['reused_takes'] == 2
+    assert store.get(job['id']) == job and plan.read_bytes() == original_plan
+    assert not list((store.root / 'clips').iterdir())
+
+
+@pytest.mark.parametrize('change, planned, synthesis', [
+    (None, 'Bea Vale waited.', 'Bea Vale waited.'),
+    ({'Bea': 'Bee', 'Vale': 'Vail'}, 'Bea Vale waited.', 'Bea Vale waited.'),
+    ({'Bea Vale': '(laughs)'}, 'Bea Vale waited.', 'Bea Vale waited.'),
+    ({'Bea': 'Bee'}, 'Beatrice waited.', 'Beatrice waited.'),
+    ({'Bea': 'Bee'}, 'Bea’s friend waited.', 'Bea’s friend waited.'),
+    ({'Bea': 'Bee'}, 'Rosa-Bea waited.', 'Rosa-Bea waited.'),
+    ({'beA': 'Bee'}, 'Bea waited.', 'Bea waited.'),
+    ({'Bea': 'Bee'}, 'Bea called Bea.', 'Bea called Bea.'),
+    ({'Bea': 'Bee'}, 'Bea waited.', '(sigh) Bea waited.'),
+])
+def test_preview_pronunciation_rejects_unbound_or_ambiguous_synthesis(change, planned, synthesis):
+    from audiobook.preview_compare import pronunciation_text
+
+    with pytest.raises(backend.Error) as caught:
+        pronunciation_text('alternate', change, synthesis, planned)
+    assert caught.value.code == 'preview_compare_pronunciation'
+
+
 def test_transcribe_compares_exact_take_without_changing_job(tmp_path,monkeypatch,capsys):
     from audiobook import asr_diagnostic, asr_fluid
 

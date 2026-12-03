@@ -10,8 +10,9 @@ from .core import Error, RATE, atomic, digest, filehash, key, loadjson, writejso
 from .jobs import planned_request
 
 
-VARIANT_FIELDS = {'seed', 'instruction', 'markers', 'cfg_scale', 'frame_guidance',
+VARIANT_FIELDS = {'seed', 'instruction', 'markers', 'pronunciation', 'cfg_scale', 'frame_guidance',
                   'narration_instruction', *performance.SAMPLING_LIMITS}
+WORD_PHRASE = re.compile(r"[^\W\d_]+(?:[ '’-][^\W\d_]+)*")
 
 
 def read_controls(path):
@@ -20,6 +21,24 @@ def read_controls(path):
     except (OSError, ValueError) as exc:
         raise Error('preview_compare_file', f'Could not read the comparison JSON at {path}.',
                     'Supply a readable JSON object mapping take names to their settings.') from exc
+
+
+def pronunciation_text(name, change, text, planned):
+    if (not isinstance(change, dict) or len(change) != 1
+            or not all(isinstance(phrase, str) and len(phrase) <= 128 and WORD_PHRASE.fullmatch(phrase)
+                       for pair in change.items() for phrase in pair)):
+        raise Error('preview_compare_pronunciation',
+                    f'{name}: supply one pronunciation mapping between short phrases made of words.')
+    original, reading = next(iter(change.items()))
+    if text != planned:
+        raise Error('preview_compare_pronunciation',
+                    f'{name}: use markers=false to audition a spelling on the planned words.')
+    hits = list(re.finditer(r"(?<!\w)(?<!\w['’-])"+re.escape(original)+r"(?!\w|['’-]\w)", text))
+    if len(hits) != 1 or original == reading:
+        raise Error('preview_compare_pronunciation',
+                    f'{name}: the original phrase must occur once in the planned words and the reading must differ.')
+    start, end = hits[0].span()
+    return text[:start] + reading + text[end:]
 
 
 def requests(unit, voice, backend, controls, *, job=None):
@@ -46,6 +65,8 @@ def requests(unit, voice, backend, controls, *, job=None):
         if type(markers) is not bool:
             raise Error('preview_compare_markers', f'{name}: markers must be true or false.')
         text = saved_text if markers else unit['text']
+        if 'pronunciation' in controls_for_take:
+            text = pronunciation_text(name, controls_for_take['pronunciation'], text, unit['text'])
         saved_schedule = options.pop('frame_guidance', None)
         schedule = controls_for_take.get('frame_guidance', saved_schedule)
         if schedule is not None:
