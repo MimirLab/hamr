@@ -1186,6 +1186,40 @@ def test_casting_biography_keeps_exact_verified_cards_and_reviews_new_interpreta
     assert not projection['portrayal']
 
 
+@pytest.mark.parametrize('scope', ['event','temporary_state','narrative_phase','recurring_habit','identity'])
+def test_saved_biographies_apply_current_topic_evidence_scope(scope):
+    from audiobook import cast_persona
+
+    character = {'id':'bea','label':'Bea'}
+    claims = {
+        'reaction':{'id':'reaction','role':'bea','statement':'Bea raised her voice once during the argument.',
+                    'scope':scope,'basis':'narrator_assertion','stance':'asserted',
+                    'facet':'public_mask','support':[]},
+        'relationship':{'id':'relationship','role':'bea','statement':'Bea comforts Lia after the argument.',
+                        'scope':'event','basis':'narrator_assertion','stance':'asserted',
+                        'facet':'relationships','support':[]},
+    }
+    persona = {'claims':list(claims),'character':'Bea','verdicts':['supported','supported'],'sections':[
+        {'topic':'public_mask','text':'Bea presents herself as forceful.','claims':['reaction']},
+        {'topic':'relationships','text':'Bea comforts Lia after the argument.','claims':['relationship']},
+    ]}
+    evidence = {'bea':{'claims':claims,'evidence':{},'unresolved':[],'review':{}}}
+    saved = {'persona_revision':23,'personas':{'bea':{'source':persona}}}
+
+    legacy = dict(cast_persona.biographies(evidence,saved))['bea']
+    current = dict(cast_persona.biographies(evidence,{**saved,'persona_revision':24}))['bea']
+    assert legacy['sections']==persona['sections']
+    assert {claim['id'] for claim in current['claims']}==claims.keys()
+    projection,_ = cast_actor.project(character,current)
+    if scope in ('event','temporary_state'):
+        assert current['sections']==persona['sections'][1:]
+        assert current['unresolved']==[{'reason':'biography_scope_changed','topic':'public_mask','claims':['reaction']}]
+        assert 'public_mask' not in {section['topic'] for section in projection['portrayal']}
+    else:
+        assert current['sections']==persona['sections']
+        assert not current['unresolved']
+
+
 def test_biography_distinguishes_a_child_from_the_adults_she_encounters():
     from audiobook import cast_age, cast_persona
 

@@ -13,7 +13,7 @@ from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 23
+REVISION = 24
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -791,6 +791,11 @@ def biographies(results, ledger, *, series=None):
                 if (verdict=='supported' and revision>=18 and not linked and depends_on_repetition(
                         section['topic'],cards,row['evidence'],row.get('repeated_sites'))):
                     verdict = 'unsettled'
+                if (verdict=='supported' and revision>=24 and not linked and not relevant_topic(
+                        section['topic'],cards,row['evidence'],repeated_sites=row.get('repeated_sites'))):
+                    unresolved.append({'reason':'biography_scope_changed','topic':section['topic'],
+                                       'claims':section['claims']})
+                    continue
                 if (verdict=='supported' and section['topic']=='speech_behavior'
                         and local_voice.intersection(section['claims'])):
                     verdict = 'unsettled'
