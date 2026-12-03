@@ -234,6 +234,9 @@ NARRATOR_FRAME = re.compile(r'^the narrator (?:asserts|notes|states|explains) (?
 MOTIVE_VERB = (r'\s+(?:(?:had|has|have|still|only|really|always|also|never|did not)\s+){0,3}'
               r'(?:want(?:ed|s)?|wish(?:ed|es)?|cho(?:se|oses?)|refus(?:ed|es?)|'
               r'decid(?:ed|es?)|intend(?:ed|s)?|mean(?:t|s)?|plan(?:ned|s)?|hop(?:ed|es?)|would rather)\b')
+MOTIVE_REASON = re.compile(
+    r'^(?P<cause>[^.!?;,]+?)\s+(?:is|was|were|became)\s+'
+    r'(?:(?:an?|the|one)\s+)?(?:[\w-]+\s+){0,3}reason(?:\s+(?:why|that))?\s+',re.I)
 # An infinitive can contain a second intention in an embedded clause.
 MOTIVE_INFINITIVE = re.compile(r'(?='+MOTIVE_VERB + r'\s+to\s+([^,.;!?]+))',re.I)
 LONGSTANDING_MOTIVE = re.compile(
@@ -1036,15 +1039,19 @@ def unanchored_prose_roles(proof, evidence, role):
     return cards-named_subject_witnesses(proof,evidence,role)
 
 
-def another_characters_motive(claim, packet):
+def another_characters_motive(claim, packet, *, reason_clause=True):
     """Keep a comparison or beneficiary from inheriting someone else's stated goal."""
     if not packet.get('check_motive_owner') or claim['facet']!='wants_and_costs':
         return False
     labels = packet['labels']
     target = labels[claim['role']].casefold()
     statement = NARRATOR_FRAME.sub('',claim['statement'])
-    return any(label.casefold()!=target and re.match(re.escape(label)+MOTIVE_VERB,statement,re.I)
-               for label in labels.values())
+    clauses = [statement]
+    if (reason_clause and (reason:=MOTIVE_REASON.match(statement))
+            and not re.search(MOTIVE_VERB,reason['cause'],re.I)):
+        clauses.append(statement[reason.end():])
+    return any(label.casefold()!=target and re.match(re.escape(label)+MOTIVE_VERB,clause,re.I)
+               for label in labels.values() for clause in clauses)
 
 
 def printed_lasting_motive(claim, scope, proof, evidence):
@@ -1854,7 +1861,7 @@ def accepted(packets, ledger):
                         or ledger['revision']==REVISION and verdict=='supported' and not proof
                         or any(not valid_witness(part,claim['support'],evidence) for part in proof)):
                     raise Error('cast_analysis_receipt','A saved character judgment lacks its exact source lines.')
-                if verdict=='supported' and another_characters_motive(claim,packet):
+                if verdict=='supported' and another_characters_motive(claim,packet,reason_clause=persona_revision>=27):
                     verdict = 'unsupported'
                 if verdict=='supported' and any(part['evidence'] in packet.get('reported_formation',{})
                                                  for part in proof):

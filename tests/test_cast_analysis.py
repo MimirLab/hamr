@@ -674,6 +674,34 @@ def test_dossier_origins_require_the_right_person_and_place(statement,text,speak
         assert current['unresolved'][0]['reason']=='unwitnessed_origin'
 
 
+@pytest.mark.parametrize(('statement','wrong_owner'),[
+    ('Mira’s presence is a primary reason Aron refuses to flee.',True),
+    ('The narrator states that Mira’s presence was one reason why Aron chose to stay.',True),
+    ('Aron’s presence was one reason why Mira chose to stay.',False),
+    ('Mira refuses to leave because Aron wants to stay.',False),
+    ('Mira chose to remain and is the reason Aron refuses to flee.',False),
+])
+def test_dossier_keeps_a_motive_with_the_actor_named_in_a_reason_clause(statement,wrong_owner):
+    from audiobook import cast_claims, cast_persona
+
+    claim = {'role':'mira','facet':'wants_and_costs','basis':'narrator_assertion',
+             'stance':'asserted','scope':'event','statement':statement,'support':['line'],
+             'related_role':'aron'}
+    claim['id'] = key(claim)[:24]
+    row = {'id':'line','source':{'text':statement},'speech':[],'mentions':[]}
+    packet = {'id':'packet','role':'mira','labels':{'mira':'Mira','aron':'Aron'},
+              'evidence':[row],'check_motive_owner':True}
+    window = {'claims':[claim],'verdicts':{claim['id']:'supported'},
+              'witnesses':{claim['id']:[{'evidence':'line','start':0,'end':len(statement)}]}}
+    ledger = {'revision':cast_claims.REVISION,'packets':{'packet':{'windows':{'all':window}}}}
+
+    assert cast_claims.another_characters_motive(claim,packet)==wrong_owner
+    historical = cast_claims.accepted([packet],{**ledger,'persona_revision':26})['mira']
+    current = cast_claims.accepted([packet],{**ledger,'persona_revision':cast_persona.REVISION})['mira']
+    assert set(historical['claims'])=={claim['id']}
+    assert bool(current['claims']) is not wrong_owner
+
+
 @pytest.mark.parametrize('facet',['wants_and_costs','narrative_change'])
 @pytest.mark.parametrize(('text','semantic','speaker','supported'),[
     ('What he lived for was to fight and grow stronger.',True,None,False),

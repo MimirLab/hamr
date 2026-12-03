@@ -13,7 +13,7 @@ from .local_judgment import choose
 from .local_text import CompletionLimit, ContextLimit
 
 
-REVISION = 26
+REVISION = 27
 # Later revisions retain revision 23's completed writing and review requests.
 WRITING_REVISION = 23
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
