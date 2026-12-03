@@ -181,6 +181,7 @@ LANGUAGE = re.compile(r'\b(?:accent|dialect|first language|mother tongue|native 
 STATED_ACCENT = re.compile(
     r'\b(?:speak(?:s|ing)?|spoke)\s+(?:English\s+)?with\s+(?:an?\s+)?'
     r'(?P<name>[^,.!?;\n]{1,80}?)\s+(?:accent|dialect)\b',re.I)
+DESCRIBED_ACCENT = re.compile(r'\b(?:has|had)\s+an?\s+[^,.!?;\n]{1,80}?\s+(?:accent|dialect)\b',re.I)
 PRONUNCIATION_CONTEXT = re.compile(
     r'\b(?:accent(?:ed)?|dialect|english|influenc\w*|keep|pronunci\w*|speak\w*|use)\b',re.I)
 GENERAL_ENGLISH = {'general','general english','natural general english','a natural general english accent',
@@ -199,6 +200,13 @@ CULTURAL_FORMATION = re.compile(
 LIFELONG_RESIDENCE = re.compile(
     r"\blived in (?P<place>[^.!?;,\n]+?) (?:since (?:early )?childhood"
     r"|(?:all |for )?(?:my|his|her|their) (?:(?:whole|entire) )?life)\b",re.I)
+UPBRINGING = re.compile(
+    r'(?:(?:was|were|had been)\s+)?(?:grew up|raised|brought up)\s+(?:in|near|outside)\s+'
+    r'(?P<place>[^.!?;,\n]+)',re.I)
+FORMATION_JOIN = re.compile(
+    r'(?:\s*,\s*|\s+)(?:and|but|then)\s+(?=(?:[\w’\x27-]+\s+){0,7}'
+    r'(?:born|raised|brought up|grew up|lived|works?|worked|moved|studied)\b)',re.I)
+BIRTHPLACE = re.compile(r'(?:(?:was|were|had been)\s+)?born\s+(?:in|near|outside)\s+',re.I)
 CULTURAL_IDENTITY = re.compile(
     r"\b(?:is|was|identifies as)\s+(?P<community>[^.!?;,:\n]+)",re.I)
 TRAVEL_OR_BASE = re.compile(
@@ -436,6 +444,11 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
                                           if EDITION_ACCENT_CUE.search(' '.join(cue.split()))]
         if source_voice_fit>=20 and (pace:=edition_pace(clauses)):
             result['edition_pace'] = pace
+    if source_voice_fit>=27 and any(UPBRINGING.search(row['statement'])
+                                    or LIFELONG_RESIDENCE.search(row['statement']) for row in durable.values()):
+        updated = {**result,'formative_pronunciation':True}
+        if routed_pronunciation(updated)!=routed_pronunciation(result):
+            result = updated
     if biography.get('persona_revision',0)>=6 and any(section['topic']=='archetype' for section in context):
         result['persona_revision'] = biography['persona_revision']
     scene = [{'claim':identifier,**{name:row[name] for name in ('statement','scope','observed_at')}}
@@ -654,6 +667,50 @@ def validate(reply, projection):
     return reply
 
 
+def regional_pronunciation(route, identifier, witness):
+    name = PRONUNCIATION_ROUTES[route].aliases[0].title()
+    return {'accent':f'Use {name} pronunciation in English.','accent_authority':'cultural_default',
+            'accent_claims':[identifier]},[{'source_witness':witness,'pronunciation_route':route}]
+
+
+def upbringing_pronunciation(projection, subject):
+    findings = []
+    observed_birth = False
+    for identifier,card in projection['durable_facts'].items():
+        if card['basis']!='narrator_assertion' or card['stance']!='asserted':
+            continue
+        statement = card['statement']
+        if FORMATIVE_LANGUAGE.search(statement) or STATED_ACCENT.search(statement):
+            return None
+        for sentence in sentence_spans(statement):
+            owns_clause = False
+            for clause in FORMATION_JOIN.split(sentence['text']):
+                head = subject.match(clause)
+                if not head and not owns_clause:
+                    continue
+                phrase = clause[head.end():] if head else clause.strip()
+                if BIRTHPLACE.match(phrase):
+                    observed_birth = owns_clause = True
+                    continue
+                upbringing = UPBRINGING.match(phrase) or LIFELONG_RESIDENCE.match(phrase)
+                owns_clause = bool(upbringing)
+                if not upbringing or NEGATED.search(phrase):
+                    continue
+                place = re.split(r'\s+(?:until|when)\b',upbringing['place'],maxsplit=1,flags=re.I)[0]
+                for item in re.split(r'\s+and\s+',place,flags=re.I):
+                    name = ' '.join(item.casefold().split()).removeprefix('the ')
+                    route = pronunciation_route(name)
+                    if route and name not in PRONUNCIATION_ROUTES[route].aliases:
+                        route = None
+                    findings.append((route,identifier,clause.strip()))
+    routes = {route for route,_,_ in findings}
+    if not routes or routes=={None} and not observed_birth:
+        return None
+    if len(routes)!=1 or None in routes:
+        return editorial_pronunciation(),[{'source_resolution':'unsettled_formative_region'}]
+    return regional_pronunciation(*findings[0])
+
+
 def routed_pronunciation(projection):
     edition = projection['edition_direction']
     cues = projection.get('edition_pronunciation')
@@ -670,6 +727,12 @@ def routed_pronunciation(projection):
     regional = []
     subject = re.compile(rf'\s*(?:{re.escape(projection["character"])}|he|she|they)'
                          r'\s+(?:(?:was|is|had)\s+)?',re.I)
+    if projection.get('formative_pronunciation'):
+        if any(DESCRIBED_ACCENT.search(card['statement']) for card in projection['durable_facts'].values()
+               if card['basis']=='narrator_assertion' and card['stance']=='asserted'):
+            return None
+        if chosen:=upbringing_pronunciation(projection,subject):
+            return chosen
     for identifier,card in projection['durable_facts'].items():
         if card['basis']!='narrator_assertion' or card['stance']!='asserted':
             continue
@@ -687,10 +750,7 @@ def routed_pronunciation(projection):
                                                 'cultural_default',card,projection['character']):
                 regional.append((route,identifier,witness))
     if len({route for route,_,_ in regional})==1:
-        route,identifier,witness = regional[0]
-        name = PRONUNCIATION_ROUTES[route].aliases[0].title()
-        return {'accent':f'Use {name} pronunciation in English.','accent_authority':'cultural_default',
-                'accent_claims':[identifier]},[{'source_witness':witness,'pronunciation_route':route}]
+        return regional_pronunciation(*regional[0])
     return None
 
 

@@ -558,10 +558,13 @@ def test_short_pronunciation_retains_its_source_and_reaches_breeze(cue,authority
 ])
 def test_established_regional_background_routes_before_the_model(origin,route,cue):
     from audiobook.cast_reference import reference_fields
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT, RULES
 
     role,biography = character()
     biography['claims'][0]['statement'] = origin
     projection,_ = cast_actor.project(role,biography)
+    current,_ = cast_actor.project(role,biography,source_voice_fit=CAST_SOURCE_VOICE_FIT[RULES])
+    assert key(current)==key(projection)
     accent,history = cast_actor.pronunciation(None,projection)
     assert history==[{'source_witness':origin,'pronunciation_route':route}]
     assert accent['accent_authority']=='cultural_default' and accent['accent_claims']==['origin']
@@ -581,6 +584,56 @@ def test_an_explicit_regional_choice_overrides_a_different_speech_history():
     role['brief'] += ' Use French influence when speaking English.'
     projection,_ = cast_actor.project(role,biography)
     assert cast_actor.routed_pronunciation(projection) is None
+
+
+@pytest.mark.parametrize(('statements','route','witness'),[
+    (('Bea was born in Boston but grew up in Seattle.',),'pacific-northwest','grew up in Seattle.'),
+    (('Bea was born in Seattle and was raised in Boston.',),'boston','was raised in Boston.'),
+    (('Bea was born in Boston but grew up in Seattle and now works in Dublin.',),
+     'pacific-northwest','grew up in Seattle'),
+    (('Bea was born in Boston.','Bea had lived in Seattle her whole life.'),
+     'pacific-northwest','Bea had lived in Seattle her whole life.'),
+    (('Bea was born in Boston and her sister grew up in Seattle.',),'boston',
+     'Bea was born in Boston and her sister grew up in Seattle.'),
+    (('Bea grew up in Seattle and Boston.',),None,None),
+    (('Bea grew up in Boston until she was nine, then grew up in Seattle.',),None,None),
+    (('Bea was born in Boston and raised in an unnamed town.',),None,None),
+    (('Bea was born in Boston.','Bea grew up in Seattle.','Bea was raised in Boston.'),None,None),
+])
+def test_regional_route_uses_own_upbringing_and_preserves_uncertainty(statements,route,witness):
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT, RULES
+
+    role,biography = character()
+    claim = biography['claims'][0]
+    biography['claims'] = [{**claim,'statement':statement,'id':f'origin-{index}'}
+                            for index,statement in enumerate(statements)]
+    projection,_ = cast_actor.project(role,biography,source_voice_fit=CAST_SOURCE_VOICE_FIT[RULES])
+    profile,history = cast_actor.pronunciation(None,projection)
+    if route:
+        assert history==[{'source_witness':witness,'pronunciation_route':route}]
+        assert profile['accent_authority']=='cultural_default'
+        assert profile['accent_claims']==[
+            f'origin-{index}' for index,statement in enumerate(statements) if witness in statement]
+        assert cast_actor.pronunciation_route(profile['accent'])==route
+    else:
+        assert profile==cast_actor.editorial_pronunciation()
+        assert history==[{'source_resolution':'unsettled_formative_region'}]
+
+
+@pytest.mark.parametrize('accent',('Bea speaks with a Dublin accent.','Bea has a Dublin accent.'))
+def test_regional_birthplace_replay_preserves_prior_rules_and_direct_accent(accent):
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT, RULES
+
+    role,biography = character()
+    biography['claims'][0]['statement'] = 'Bea was born in Boston but grew up in Seattle.'
+    before,_ = cast_actor.project(role,biography,source_voice_fit=CAST_SOURCE_VOICE_FIT['faithful-313'])
+    assert cast_actor.pronunciation(None,before)[1][0]['pronunciation_route']=='boston'
+    biography['claims'][0]['statement'] += ' ' + accent
+    current,_ = cast_actor.project(role,biography,source_voice_fit=CAST_SOURCE_VOICE_FIT[RULES])
+    assert cast_actor.routed_pronunciation(current) is None
+    profile,_ = cast_actor.pronunciation(Model([{'source':'f1','accent':'Dublin'},
+                                                 {'authority':'explicit_voice'}]),current)
+    assert profile['accent_authority']=='explicit_voice' and 'Dublin' in profile['accent']
 
 
 @pytest.mark.parametrize('statement',[

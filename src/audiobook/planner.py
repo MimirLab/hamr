@@ -4,7 +4,7 @@ from .abbreviations import EMAIL_LOCAL
 from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=313
+RULE_NUMBER=314
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate attribution branches use the omitted revision numbers.
 RULE_NUMBERS=(*range(1,184),*range(206,221),*range(300,RULE_NUMBER+1))
@@ -22,7 +22,7 @@ CAST_SOURCE_VOICE_FIT = {
                              (119,119,11),(120,124,12),(125,129,13),(130,130,14),(131,132,15),
                              (133,152,16),(153,220,17),(300,305,18),(306,306,19),(307,307,20),
                              (308,308,21),(309,309,22),(310,310,23),(311,311,24),(312,312,25),
-                             (313,RULE_NUMBER,26))
+                             (313,313,26),(314,RULE_NUMBER,27))
     for number in RULE_NUMBERS if first<=number<=last
 }
 TOKEN_EXACT_REPEATS=rules_since(60)
