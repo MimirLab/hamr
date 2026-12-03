@@ -521,6 +521,57 @@ def test_failed_reference_retakes_report_palette_fallback(tmp_path,monkeypatch):
     assert not cast_reference.pending(job)
 
 
+@pytest.mark.parametrize('case',['verified','different_endings','incomplete_prefix'])
+def test_reference_prefix_uses_two_complete_readings_and_keeps_original_pcm(tmp_path,monkeypatch,case):
+    store,job,roles = prepared(tmp_path)
+    role = roles['Mira']
+    events, transport = fake_transport(monkeypatch)
+    rate = cast_reference.RATE
+    shortened = cast_reference.SCRIPT.removesuffix(' you.')+'.'
+
+    class Engine(transport):
+        def speech(self,*args,**kwargs):
+            data,receipt = super().speech(*args,**kwargs)
+            pcm = bytearray(data)
+            pcm[rate*5:rate*6] = bytes(rate)
+            return bytes(pcm),receipt
+
+    def read(python,model,clips):
+        assert events.count('start')==events.count('stop')
+        checked = []
+        for clip in clips:
+            if Path(clip['path']).stat().st_size < 2*rate*5:
+                text = cast_reference.SCRIPT_OPENING
+                if case=='incomplete_prefix' and model=='secondary':
+                    text = text.removesuffix(' arrive.')
+            else:
+                text = shortened
+                if case=='different_endings' and model=='secondary':
+                    text = text.removesuffix(' behind.')
+            checked.append({'text':text,'timing_kind':'unavailable'})
+        events.append(('check',model,len(clips)))
+        return checked
+
+    monkeypatch.setattr(cast_reference.qa_cache,'recognize',read)
+    assert cast_reference.prepare(store,job,'python','primary','secondary',Engine,only={role})
+    record = job['actor_references'][role]
+    assert events.count('start')==2
+    if case!='verified':
+        assert record['status']=='palette_fallback'
+        assert not list((store.path(job)/'actor-references').glob('*/43-prefix.wav'))
+        return
+    assert record['transcript_verification']==cast_reference.VERIFIED_PREFIX
+    assert record['voice']['transcript']==cast_reference.SCRIPT_OPENING
+    prefix = Path(record['voice']['reference'])
+    raw = cast_reference.read_take(prefix.with_name('43.wav'),record['prefix_source']['take'])
+    assert cast_reference.read_take(prefix,record['take'])==raw[:record['take']['samples']*2]
+    assert cast_reference.saved_progress(store,store.get(job['id']))['verified_roles']==1
+    current = store.get(job['id'])
+    assert cast_reference.prepare(store,current,'python','primary','secondary',Engine,only={role})
+    assert current['actor_references'][role]==record
+    assert events.count('start')==2
+
+
 def test_changed_failed_recipe_retries_after_existing_narration_and_recovers(tmp_path,monkeypatch):
     store,job,roles = prepared(tmp_path)
     _,engine = fake_transport(monkeypatch,'An incomplete reading.')
