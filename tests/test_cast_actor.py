@@ -1399,6 +1399,46 @@ def test_sand_fairy_in_named_narration_uses_the_current_rules_only():
     assert witness['text']=='Sira was an ancient sand fairy'
 
 
+@pytest.mark.parametrize(('introduction','start','supported'),[
+    ('Then the minotaur opened its mouth.',0,True),
+    ('Then the giant demon spoke:',0,True),
+    ('Then the minotaur opened its mouth.',5,False),
+    ('“Then the minotaur opened its mouth.”',0,False),
+    ('Then the child imagined a minotaur.',0,False),
+])
+def test_reviewed_whole_turn_can_carry_a_narrated_fantasy_form(introduction,start,supported):
+    from audiobook import cast_claims, cast_evidence, planner
+    from audiobook.dialogue_identity import for_rules
+
+    dialogue = 'THIS IS MY HOME.'
+    doc = Document('The gate','text','edition',[
+        Block('intro',introduction,{}), Block('turn',dialogue,{}),
+    ])
+    settings = {'source_sha256':doc.source_sha256,'roles':{'speaker':{'label':'Oren'}},'spans':[
+        {'block':'turn','start':start,'end':len(dialogue),'speaker':'speaker',
+         'expected_source_sha256':digest(dialogue[start:].encode()),'reason':'Reviewed speech'},
+    ]}
+    previous = planner.plan(doc,{'full_cast':settings},rule_revision='faithful-333')
+    current = planner.plan(doc,{'full_cast':settings})
+    project = lambda plan: [(row['text'],row['cast']['speaker'],row['cast']['reading_parts'])
+                            for row in plan['utterances']]
+    assert project(previous)==project(current)
+    assert previous['full_cast']['quotation_fragments']==current['full_cast']['quotation_fragments']
+    before,after = [row['full_cast']['dossiers']['speaker']['actor_proposal'] for row in (previous,current)]
+    assert 'embodiment' not in before
+    if not supported:
+        assert after==before
+        return
+    body = 'minotaur' if 'minotaur' in introduction else 'giant-demon'
+    assert after['voice_routes']['embodiment']==body
+    assert {row['block'] for row in after['source_evidence'].values()}=={'intro','turn'}
+    graph = Analysis(doc,settings,identity_revision=for_rules(planner.RULES),
+                     source_voice_fit=planner.CAST_SOURCE_VOICE_FIT[planner.RULES])
+    packets = list(cast_evidence.packets(graph,4096,role_evidence_revision=cast_evidence.ROLE_EVIDENCE_REVISION))
+    claims = cast_claims.accepted(packets,{'revision':cast_claims.REVISION,'packets':{}})['speaker']['claims']
+    assert any(row.get('source_observation')=={'body':body} for row in claims.values())
+
+
 @pytest.mark.parametrize('statement,brief,expected',[
     ('Bea spoke Polish at home before learning English.','','speech_history'),
     ('Bea learned Polish from their grandmother before learning English.','Use clear articulation.','speech_history'),

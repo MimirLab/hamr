@@ -16,6 +16,7 @@
 - A self-introduction immediately after a reported reassurance can identify the speaker of both lines.
 - A printed warning can direct the same speaker's next attributed precaution when it addresses the named hazard in the same scene.
 - Full Cast can recover printed pronunciation when a screen caption identifies the speaker or a named speech tag splits the quotation. Source-only casting uses unambiguous printed pronunciation and honors supported edition instructions.
+- A narrated fantasy form can guide the voice of a character whose immediately following speech is fully owned by a verified cast correction.
 - Character dossiers retain fatal events and bare incoming blows as source observations. A character's response to an attack can inform their portrayal when the text describes it.
 - Full Cast counts a source-confirmed replay as one occasion for the person in the remembered scene. The viewer's later actions and both printed passages keep their own source locations.
 - A dossier flags a repeated-action claim for review when its only witnesses show the same original performance and its replay. The source observations remain available.

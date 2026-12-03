@@ -7,6 +7,7 @@ from .boundaries import sentence_spans
 from .cast_age import AGE_BEFORE_NAME, AGE_ELSEWHERE, AGES, age_after_name, years_old
 from .cast_age import DESCRIPTION as AGE_DESCRIPTION
 from .cast_dossier import source_part
+from .cast_embodiment import BODY
 from .dialogue_analysis import visible_source
 from .dialogue_identity import in_scene, person_name, scene_scope
 
@@ -44,6 +45,48 @@ GROUP_AGE = re.compile(r'\s+(?:are|were)\s+(?:all\s+)?(?:still\s+)?children(?=\s
 GROUP_REFERENCE = re.compile(r'\s*(?:but\s+|and\s+|however,\s+)?the children themselves\b',re.I)
 GROUP_SUBJECT = re.compile(r'\s+(?:are|were|will|would|had|have|did|shall|should|could|can|must)\b',re.I)
 GROUP_START = re.compile(r'\s*(?:(?:and|but)\s+)?',re.I)
+SPEAKING_FORM = re.compile(
+    rf'\s*(?:Then\s+)?the\s+(?P<body>{BODY})\s+'
+    r"(?:spoke|began to speak|opened (?:its|his|her|their) mouth)[.:]\s*",re.I)
+
+
+def reviewed_speaking_bodies(analysis):
+    """Carry a narrated speech introduction to the owner of the reviewed turn."""
+    from .cast_embodiment import body_name
+    from .full_cast import authored_ownership
+
+    results = defaultdict(list)
+    scenes = analysis.discovery['block_scenes']
+    blocks = tuple(analysis.blocks.values())
+    for block_id, edits in analysis.manual.items():
+        index = analysis.block_order[block_id]
+        if not index or len(edits)!=1:
+            continue
+        edit, = edits
+        turn, introduction = blocks[index], blocks[index-1]
+        role = edit['speaker']
+        if (role=='narrator' or role not in analysis.roles
+                or turn.role!='body' or turn.issue or introduction.role!='body' or introduction.issue
+                or scenes.get(block_id) is None or scenes[block_id]!=scenes.get(introduction.id)
+                or edit['start']!=len(turn.source)-len(turn.source.lstrip())
+                or edit['end']!=len(turn.source.rstrip())
+                or introduction.id in analysis.manual
+                or any(authored_ownership(introduction.source,introduction.locator))
+                or analysis.discovery['spans'].get(introduction.id)):
+            continue
+        if visible_source(introduction)!=introduction.source or visible_source(turn)!=turn.source:
+            continue
+        match = SPEAKING_FORM.fullmatch(introduction.source)
+        if not match or not (body:=body_name(match['body'],analysis.source_voice_fit)):
+            continue
+        source = source_part(analysis.blocks,{'block':introduction.id,
+                             'start':len(introduction.source)-len(introduction.source.lstrip()),
+                             'end':len(introduction.source.rstrip())})
+        speech = source_part(analysis.blocks,{'block':block_id,'start':edit['start'],'end':edit['end']})
+        article = 'an' if body[0] in 'aeiou' else 'a'
+        results[role].append({'scope':'narrated_descriptor','dimension':'body','value':body,
+                              'description':f'{article} {body}','source':source,'related_sources':[speech]})
+    return results
 
 
 def linked_bodies(analysis):
