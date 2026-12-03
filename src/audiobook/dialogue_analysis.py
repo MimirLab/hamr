@@ -2969,7 +2969,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         from .dialogue_explanations import (witnessed_action_exchange, witnessed_conditions,
                                             witnessed_explanations, witnessed_named_resumption, witnessed_renewed_offer,
                                             witnessed_rephrased_request, witnessed_repeated_instruction,
-                                            witnessed_question_after_display, witnessed_display_amount)
+                                            witnessed_question_after_display, witnessed_display_amount,
+                                            witnessed_exchange_after_exit)
 
         recoveries = (witnessed_explanations,)
         if identity_revision>=174:
@@ -2984,10 +2985,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             recoveries += (witnessed_repeated_instruction,witnessed_question_after_display)
         if identity_revision>=179:
             recoveries += (witnessed_display_amount,)
+        if identity_revision>=180:
+            recoveries += (witnessed_exchange_after_exit,)
         for recover in recoveries:
             allow_pronoun_tags = recover in (witnessed_action_exchange,witnessed_named_resumption,
                                              witnessed_renewed_offer,witnessed_rephrased_request,
-                                             witnessed_repeated_instruction,witnessed_question_after_display)
+                                             witnessed_repeated_instruction,witnessed_question_after_display,
+                                             witnessed_exchange_after_exit)
             for assignments,proof in recover(list(turns.values()),roles,document.blocks,block_order,attributed_name):
                 observations = [reports.get(q['id']) for q,_ in assignments]
                 if all(not row or allow_pronoun_tags and row['actor'].casefold() in ('he','she')

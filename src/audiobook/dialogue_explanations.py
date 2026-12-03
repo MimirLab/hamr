@@ -129,6 +129,17 @@ BEGIN_DEMONSTRATION = re.compile(
     r'[ \t]+(?:then )?(?P=actor) (?:snapped|raised|spread|lifted|held up|clapped)'
     r' (?P<possessive>his|her) (?:fingers|hands?|arms?)\.',re.I)
 
+EXIT_MOTION = (r'(?:(?:got|came|flew|climbed|crawled|rolled|stepped|ran|jumped|burst|stumbled|staggered|walked)'
+               r'(?: (?:tumbling|stumbling|staggering|running|rolling))? out|escaped|emerged)')
+NARRATED_EXIT = re.compile(rf'(?P<actor>He|She) {EXIT_MOTION}\b')
+EXIT_ADDRESSEE = re.compile(rf'\byou (?:already )?{EXIT_MOTION}\b',re.I)
+FACED_ONLOOKER = re.compile(
+    rf'(?P<actor>He|She) (?:turned to face|turned to look at|turned towards?|faced) (?P<name>{REPORT_NAME})'
+    r'(?:,)? (?:standing )?with (?P<possessive>his|her) arms (?:crossed|folded)\.[ \t]+')
+SHARED_ASSESSMENT = re.compile(r'(?P<topic>it|that) (?:was|felt|looked|seemed|sounded|worked|had been)\b',re.I)
+BRIEF_CONFIRMATION = re.compile(
+    r"(?:pretty much|more or less|basically|exactly|yes|that[’']s right|I suppose so)[.!]",re.I)
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -657,6 +668,49 @@ def witnessed_display_amount(fragments, roles, blocks, order, speaker, *, manual
             continue
         if proof:=_uninterrupted_proof(blocks[a:c+2],manual):
             yield [(answer[0],listener)],proof
+
+
+def witnessed_exchange_after_exit(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Follow a named onlooker’s comment and the exiting character’s response."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for remark,response,agreement in zip(groups,groups[1:],groups[2:]):
+        if tuple(map(len,(remark,response,agreement)))!=(1,2,1):
+            continue
+        exiting,onlooker = speaker(response[-1]),speaker(agreement[0])
+        if not exiting or not onlooker or exiting==onlooker:
+            continue
+        scene = remark[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in (remark,response,agreement)]
+        if any(row is None for row in rows):
+            continue
+        opening,reply,confirmation = rows
+        a,b,c = [order[row.block.id] for row in rows]
+        if not a or (b,c)!=(a+1,a+2):
+            continue
+        action = _body_source(blocks[a-1],manual)
+        if (not action or not (arrival:=NARRATED_EXIT.match(action))
+                or not (facing:=FACED_ONLOOKER.fullmatch(opening.before)) or not EXIT_ADDRESSEE.search(opening.words())
+                or not (tag:=reply.tag()) or reply.before.strip() or confirmation.before.strip()
+                or any(row.after.strip() for row in rows)
+                or not BRIEF_CONFIRMATION.fullmatch(confirmation.words().lstrip(' .…'))):
+            continue
+        actor = tag['actor'].casefold()
+        observer = SUBJECT[facing['possessive']]
+        names = named_roles(roles,scene)
+        if (actor==observer or actor!=arrival['actor'].casefold() or actor!=facing['actor'].casefold()
+                or addressed_owners(facing['name'],names)!={onlooker}
+                or not (compatible(roles[exiting],actor) and compatible(roles[onlooker],observer))):
+            continue
+        head,tail = SHARED_ASSESSMENT.match(reply.words(0)),SHARED_ASSESSMENT.match(reply.words())
+        if (not head or not tail or head['topic'].casefold()!=tail['topic'].casefold()
+                or not reply.words(0).endswith(',') or not reply.words().endswith('?')
+                or not FIRST_PERSON.search(reply.words())):
+            continue
+        assignments = [(remark[0],onlooker),(response[0],exiting)]
+        if any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',()) for q,owner in assignments):
+            continue
+        if proof:=_uninterrupted_proof(blocks[a-1:c+1],manual):
+            yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):

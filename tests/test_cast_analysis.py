@@ -3211,3 +3211,48 @@ def test_display_amount_follows_the_confirmed_listener_and_the_demonstrators_act
         match = source_target({'document':doc.json(),'plan':result},f'2:0:{len(quantity)}')
         assert match['speaker']=='finn' and match['parts'][0]['text']==quantity
     assert actor_rows(result,movement)==['Narrator']
+
+
+@pytest.mark.parametrize('case',['continuous','different_exit_actor','different_onlooker','different_topic','unverified_assent'])
+def test_exit_dialogue_requires_a_named_onlooker_and_a_verified_reply(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    departure = 'He climbed out, coughing.' if case=='different_exit_actor' else 'She climbed out, coughing.'
+    name = 'Nora' if case=='different_onlooker' else 'Finn'
+    topic = 'That' if case=='different_topic' else 'It'
+    facing = f'She faced {name} with his arms folded.'
+    strings = (departure,f'{facing} “Didn’t expect that. You escaped fast.”',
+               f'“It was a good lock,” she said. “{topic} felt solid. Was it supposed to scare me?”',
+               '“More or less.”')
+    doc = Document('Workshop','text','exit-and-onlooker',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    config = {'roles':{label.lower():{'label':label} for label in ('Mira','Finn','Nora')}}
+    raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    context = [{'block':str(i),'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+               for i,line in enumerate(strings)]
+    decisions = {}
+    for target in cast_analysis.targets(raw):
+        part, = target['parts']
+        owner = None
+        if part['block']=='2' and part['start']>0:
+            owner = 'mira'
+        elif part['block']=='3' and case!='unverified_assent':
+            owner = 'finn'
+        if owner:
+            decisions[target['id']] = {'speaker':owner,'parts':target['proof'],'request_sha256':'dialogue'}
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':decisions,'oversized':[],'runs':[{'request_sha256':'dialogue',
+                                                            'targets':list(decisions),'source':context}]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    remark,lead,tail,assent = result['full_cast']['quotation_fragments']
+    assert tail['speaker']=='mira'
+    assert assent['speaker']==(None if case=='unverified_assent' else 'finn')
+    if case=='continuous':
+        assert (remark['speaker'],lead['speaker'])==('finn','mira')
+        assert all(q['attribution_witness']['parts']==context for q in (remark,lead))
+        assert actor_rows(result,'she said.')==['Narrator']
+    else:
+        assert remark['speaker'] is None and lead['speaker'] is None
+    assert [u['cast']['speaker'] for u in result['utterances'] if facing in u['text']]==['narrator']
