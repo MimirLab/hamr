@@ -7507,3 +7507,71 @@ def test_named_lead_in_keeps_its_follow_up_across_the_speakers_own_expression(be
         assert question['attribution_witness']['parts'][0]['visible_sha256']==digest(source.encode())
         assert [(line['text'],line['cast']['speaker']) for line in result['utterances']]==[
             ('“Well,”','mateo'),(f'said Mr Mateo. {beat}','narrator'),('“Could we try again?”','mateo')]
+
+
+@pytest.mark.parametrize('destination,introduction,linked',[
+    ('Hall of Saint Anne','I’m passing through. ',True),
+    ('Hall of Saint Bernard','I’m passing through. ',False),
+    ('Hall of Saint Anne','I work in this district. ',False),
+])
+def test_scoped_visitor_and_named_traveler_link_through_the_same_distinct_destination(destination,introduction,linked):
+    paragraphs = {
+        'visitor':'“I came from Vermont,” said the man. He held up his hands. '
+                  '“Do you know where the Hall of Saint Anne is?”',
+        'break':'***',
+        'named':f'“{introduction}I need directions to the {destination},” said Omar.',
+    }
+    source = Document('The crossroads','text','visitor-seeks-a-printed-destination',[
+        Block(block,words,{}) for block,words in paragraphs.items()])
+    result = plan(source,{'full_cast':True})['full_cast']
+    labels = {role['id']:role['label'] for role in result['roles']}
+    visitor,question,named = result['quotation_fragments']
+    assert labels[named['speaker']]=='Omar'
+    assert labels[visitor['speaker']]==('Omar' if linked else 'the man')
+    assert visitor['speaker']==question['speaker']
+    aliases = [row for row in result.get('identity_links',()) if row.get('basis')=='repeated_named_destination']
+    if linked:
+        link, = aliases
+        assert link['role']==named['speaker']
+        assert [row['block'] for row in link['evidence']]==['visitor','break','named']
+        assert all('the man' not in role.get('aliases',()) for role in result['roles'])
+    else:
+        assert not aliases
+
+
+@pytest.mark.parametrize('match',[True,False])
+def test_demonstration_across_chapters_uses_the_performer_named_during_the_same_gesture(match):
+    paragraphs = [
+        Block('start','A single woman stood on the stage, waiting for everyone to settle.',{}),
+        Block('breath','She opened her eyes.',{}),
+        Block('first','Then she said, “I am here to give a demonstration. Please watch.”',{}),
+        Block('second','She paused. The crowd went quiet. “Here is my demonstration. Pay attention!”',{}),
+        Block('action','She breathed out and held out her hands.',{}),
+        Block('section','Chapter Two',{'role':'heading'}),
+        Block('hands',"The air warmed above the Conductor’s hands.",{}),
+        Block('confirmation',f'The {"Conductor" if match else "Assistant"} opened her palms.',{}),
+        Block('name','“Now it is your turn,” said the Conductor.',{}),
+    ]
+    doc = Document('The audience','text','performers-gesture-across-heading',paragraphs)
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    start,resumes,named = cast['quotation_fragments']
+    assert named['speaker'] is not None
+    if match:
+        assert [q['speaker'] for q in (start,resumes)]==[named['speaker']]*2
+        assert all(q['attribution_witness']['parts'][-1]['block']=='confirmation' for q in (start,resumes))
+    else:
+        assert all('attribution_witness' not in q for q in (start,resumes))
+
+
+def test_short_clarification_uses_the_other_speaker_after_an_announced_topic():
+    paragraphs = [
+        Block('tease','“Only joking,” said Niko. “I have something important to tell you!”',{}),
+        Block('question','“What is it?”',{}),
+        Block('answer','“I’m moving abroad,” he said softly. “I hoped you’d understand.”',{}),
+        Block('follow','“When are you leaving?” said Tessa.',{}),
+    ]
+    doc = Document('Departure','text','clarify-announced-topic',paragraphs)
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    question, = [q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='question']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    assert labels[question['speaker']]=='Tessa' and question['basis']=='verified_cast_report'

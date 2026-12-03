@@ -777,3 +777,21 @@ def test_reversed_mark_at_a_cutoff_needs_a_new_narrated_scene_beat():
     assert [text[q.start:q.end] for q in scan.quotations]==[first,'“Help!”']
     unsupported = text.removesuffix(' “Help!”')
     assert quotations(unsupported,**options,interrupted_mixed_speech=True)==quotations(unsupported,**options)
+
+
+def test_reversed_opener_after_a_reporting_clause_and_reaction_keeps_the_next_paragraph_outside():
+    source = '"I can hear you," she said. Tomas flinched. ”Show yourself."\n\nHe got up and left.'
+    scan = quotations(source,malformed_speech_boundaries=True)
+    assert not scan.unresolved
+    assert [source[q.start:q.end] for q in scan.quotations]==['"I can hear you,"','”Show yourself."']
+    assert scan.quotations[1].mixed_delimiters
+
+
+def test_independent_echo_and_answer_close_a_printed_quote_at_the_paragraph_end():
+    source = '“The captain ordered a search of the tunnel.\n\n"Tunnel?"\n\n“Oh yes. It runs under the river.”'
+    scan = quotations(source,malformed_speech_boundaries=True)
+    assert not scan.unresolved
+    assert [source[q.start:q.end] for q in scan.quotations]==[
+        '“The captain ordered a search of the tunnel.','"Tunnel?"','“Oh yes. It runs under the river.”']
+    mismatch = source.replace('"Tunnel?"','"Bridge?"')
+    assert quotations(mismatch,malformed_speech_boundaries=True)==quotations(mismatch)

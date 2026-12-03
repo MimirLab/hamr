@@ -83,6 +83,22 @@ NAMED_FACIAL_BEAT = re.compile(
     rf'[ \t]+(?:said (?P<inverted>{NAME})|(?P<subject>{NAME}) said)\.[ \t]+'
     r'(?P<owner>His|Her) (?:smile|grin|frown) (?:was|looked|grew|became) '
     r'(?:(?:a little|rather|slightly|very) )?[a-z-]+\.[ \t]*')
+ANNOUNCES_NEWS = re.compile(r"\bI (?:actually |really )?have something(?: [a-z]+)? to (?:say|tell you)\b",re.I)
+ASKS_FOR_NEWS = re.compile(r"(?:what is it|what['’]s (?:that|up)|what do you want to tell me)\?",re.I)
+ECHO_ACKNOWLEDGMENT = re.compile(r'(?:oh[,. ]+)?(?:yes|yeah|right)[.,!]',re.I)
+RECOGNITION_REPORT = re.compile(
+    rf'[ \t]*(?:(?:said|called|whispered|answered|replied|chuckled|laughed) (?P<inverted>{NAME})|'
+    rf'(?P<actor>{NAME}) (?:said|called|whispered|answered|replied|chuckled|laughed))\.[ \t]*')
+PERCEPTION_CALL = re.compile(r'\bI (?:can|could) (?:see|hear) you\b',re.I)
+NOTICES_CALL = re.compile(
+    rf'[ \t]*(?P<pronoun>he|she) (?:said|called|whispered)\.[ \t]+'
+    rf'(?P<listener>{NAME}) (?:froze|flinched|blinked|paused|started)\.[ \t]*')
+OBEYS_CALL = re.compile(r'(?:They|He|She) (?:did|obeyed)(?:[,.]|\s)',re.I)
+ARMED_WARNING = re.compile(
+    rf'[ \t]*(?:said|ordered|warned) (?P<actor>{NAME})[^.!?\n]{{0,110}}\.[ \t]+'
+    r'(?P<pronoun>He|She) (?:held (?:out|up)|raised|lowered|pointed|lifted) (?:his|her) '
+    r'[a-z-]+ (?:as a warning|warningly)\.[ \t]*')
+SPOKEN_AGREEMENT = re.compile(r'[ \t]*(?:he|she) agreed\.[ \t]*',re.I)
 
 
 def _gap(row,index):
@@ -336,7 +352,85 @@ def question_after_lead_in(sequence,pos,scene):
         yield [(row.quotes[1],owner)],proof,set()
 
 
-def named_source_handoffs(fragments,roles,blocks,order,scenes, *, outbursts=False, facial_beats=False):
+def clarification(sequence,pos,scene):
+    reply = sequence.row(pos,scene,1)
+    if not bare(reply):
+        return
+    previous = sequence.turns.get(pos-1,())
+    follow = sequence.row(pos+1,scene,2)
+    if not follow or not previous:
+        return
+    if ASKS_FOR_NEWS.fullmatch(reply.words()):
+        announcement = sequence.row(pos-1,scene,2)
+        next_question = sequence.row(pos+2,scene,1)
+        if (not announcement or not next_question or announcement.quotes[0].get('basis')!='explicit_reporting_clause'
+                or next_question.quotes[0].get('basis')!='explicit_reporting_clause'
+                or not ANNOUNCES_NEWS.search(announcement.words()) or not FIRST_PERSON.search(follow.words(0))
+                or not SECOND_PERSON.search(follow.words()) or not next_question.words().endswith('?')
+                or not (tag:=REPORT.fullmatch(_gap(follow,0)))):
+            return
+        speaker = sequence.speaker(announcement.quotes[0])
+        listener = sequence.owner(next_question)
+        if (speaker and listener and listener!=speaker and compatible(sequence.roles[speaker],tag['actor'].casefold())
+                and (proof:=sequence.proof(pos-1,pos+2,scene,{speaker,listener}))):
+            yield assignments(listener,reply),proof,set()
+        return
+    word = re.fullmatch(r'([^\W\d_]{2,24})\?',reply.words())
+    if not word or not ECHO_ACKNOWLEDGMENT.match(follow.words(0)):
+        return
+    tag = RECOGNITION_REPORT.fullmatch(_gap(follow,0))
+    speaker = sequence.names(scene).get(tag['actor'] or tag['inverted']) if tag else None
+    lead = sequence.row(pos-1,scene,len(previous))
+    if (not speaker or not lead or len(lead.quotes)<2 or not lead.quotes[-1]['mixed_delimiters']
+            or lead.quotes[-2].get('basis')!='explicit_reporting_clause'
+            or sequence.speaker(lead.quotes[-2])!=speaker
+            or not re.search(r'\b'+re.escape(word[1])+r'\b',lead.words()[-65:],re.I)):
+        return
+    listeners = {actor for _,_,actor in sequence.subjects(pos-1,scene)}-{speaker}
+    if len(listeners)==1:
+        listener, = listeners
+        if proof:=sequence.proof(pos-1,pos+1,scene,{speaker,listener}):
+            yield [*assignments(listener,reply),*assignments(speaker,follow)],proof,set()
+
+
+def commands_after_actions(sequence,pos,scene,identified_visitor):
+    row = sequence.row(pos,scene,2)
+    if not row or row.after.strip():
+        return
+    if (beat:=NOTICES_CALL.fullmatch(_gap(row,0))) and PERCEPTION_CALL.search(row.words(0)):
+        listener = sequence.names(scene).get(beat['listener'])
+        owner = sequence.speaker(row.quotes[0]) or identified_visitor
+        if not owner:
+            # A later explicit report can identify the lone unnamed person
+            # already described in the prose immediately before this call.
+            description = sequence.text(pos-1) or ''
+            unnamed = {role for label,role in sequence.names(scene).items()
+                       if label in ('the man','the woman','the stranger') and
+                       re.search(r'\b(?:a|this) '+label[4:]+r'\b',description,re.I)}
+            if len(unnamed)==1:
+                owner, = unnamed
+        if (row.quotes[1]['mixed_delimiters'] and listener and owner and owner!=listener
+                and compatible(sequence.roles[owner],beat['pronoun'].casefold())
+                and re.match(r'(?:come|step|walk|get) (?:on )?out\b',row.words(),re.I)
+                and OBEYS_CALL.match(sequence.text(pos+1) or '')
+                and (proof:=sequence.proof(pos-1,pos+1,scene,{owner,listener}))):
+            yield assignments(owner,row),proof,set()
+        return
+    reply = sequence.row(pos+1,scene,2)
+    if (row.quotes[0].get('basis')!='explicit_reporting_clause'
+            or not (beat:=ARMED_WARNING.fullmatch(_gap(row,0))) or not reply
+            or not SPOKEN_AGREEMENT.fullmatch(_gap(reply,0))
+            or not row.words(0).endswith('!') or not row.words().casefold().startswith('no ')
+            or row.words().casefold().rstrip('.!')!=reply.words(0).casefold().rstrip(',')
+            or not (owner:=sequence.names(scene).get(beat['actor'])) or sequence.speaker(row.quotes[0])!=owner
+            or not compatible(sequence.roles[owner],beat['pronoun'].casefold())):
+        return
+    if proof:=sequence.proof(pos,pos+1,scene,{owner}):
+        yield [(row.quotes[1],owner)],proof,set()
+
+
+def named_source_handoffs(fragments,roles,blocks,order,scenes, *, outbursts=False, facial_beats=False,
+                          clarified_turns=False, identified_visitors=None):
     sequence = SourceSequence(blocks,order,scenes,roles,fragments)
     for pos,turns in sequence.turns.items():
         scene = turns[0]['scene']
@@ -349,3 +443,7 @@ def named_source_handoffs(fragments,roles,blocks,order,scenes, *, outbursts=Fals
             yield from named_outburst(sequence,pos,scene)
         if facial_beats:
             yield from question_after_lead_in(sequence,pos,scene)
+        if clarified_turns:
+            yield from clarification(sequence,pos,scene)
+            visitor = (identified_visitors or {}).get(scene)
+            yield from commands_after_actions(sequence,pos,scene,visitor[0] if visitor else None)

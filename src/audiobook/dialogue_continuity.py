@@ -1,0 +1,163 @@
+"""Source witnesses for speakers identified after a change of scene or viewpoint."""
+import re
+
+from .cast_sequence import REPORT, SourceSequence
+from .core import digest
+from .dialogue_analysis import visible_source
+from .dialogue_identity import PERSON_TOKEN, heading, scene_scope
+
+
+PLACE = rf'{PERSON_TOKEN}(?:[ \t]+(?:(?:of|the|in|at|and|on)[ \t]+)*{PERSON_TOKEN}){{1,5}}'
+ASKS_LOCATION = re.compile(
+    rf'\b(?:[Dd]o (?:any of )?you know where|[Cc]an you tell me where) (?:the )?[‘\x27]?'
+    rf'(?P<place>{PLACE})[’\x27]? is\?')
+NEEDS_DIRECTIONS = re.compile(
+    rf"\bI (?:need|want) (?:the )?directions to (?:the )?[‘\x27]?(?P<place>{PLACE})(?=[’\x27,.!?])")
+INTRODUCES_ORIGIN = re.compile(r"\bI(?:(?: came| come| am)|['’]m) from\b",re.I)
+PASSING_TRAVELER = re.compile(r"\bI(?: am|['’]m) (?:just )?(?:passing (?:by|through)|not from here|visiting)\b",re.I)
+ANONYMOUS_VISITOR = {'the man','the woman','the stranger','the visitor','the traveler','the traveller'}
+ANNOUNCES_PERFORMANCE = re.compile(
+    r'\bI (?:am here to|will|shall|am going to) give (?:a|an) '
+    r'(?P<form>address|demonstration|lecture|lesson|presentation|reading|recital|sermon|speech)\b',re.I)
+RESUMES_PERFORMANCE = re.compile(r'(?:(?:So|Now),?[ \t]+)?Here is my (?P<form>[a-z]+)\b',re.I)
+STAGE_PAUSE = re.compile(r'(?:He|She) paused\.[ \t]+[^.!?\n]{1,100}\.[ \t]*')
+SOLE_PERFORMER = re.compile(r'(?:A single|One)\b[^.!?\n]{1,120}\b(?:stage|dais|platform|podium)\b',re.I)
+NUMBERED_SECTION = re.compile(r'\d+\.[ \t]+[^.!?\r\n]{1,100}')
+PERFORMS = re.compile(
+    r'(?P<actor>He|She) (?:(?:breathed (?:out|in)|took a breath) and )?'
+    r'(?:raised|held out|held up|opened) (?:his|her) (?P<gesture>hands|palms)\b')
+TITLE = rf'[Tt]he {PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN})?'
+PERFORMERS_HANDS = re.compile(rf"\b(?P<title>{TITLE})['’]s (?:hands|palms)\b")
+CONTINUES_GESTURE = re.compile(
+    rf'(?P<title>{TITLE})\b[^.!?\n]{{1,90}}\b(?:clapped|opened|spread|raised|lowered) '
+    r'(?:his|her) (?:hands|palms)\b')
+NAMED_SENSE = re.compile(rf'(?P<actor>{PERSON_TOKEN}) (?:heard|noticed|felt|saw)\b')
+FOLLOW_UP_DIRECTIONS = re.compile(r'\babout (?:those|the) directions[—–…]',re.I)
+PRIVATE_INTENT = re.compile(r'(?:And )?(?:he|she) would\b[^.!?\n]{2,100}\.[ \t]*(?:Just in case\.[ \t]*)?',re.I)
+REASSURES_GROUP = re.compile(r"\bI(?:['’]ll| will) (?:let|tell|ask|warn|inform|notify)\b",re.I)
+RECOGNIZES_ACCOUNT = re.compile(r"I['’]ve heard of (?:that|them)[.!]",re.I)
+DESCRIPTOR_PUZZLEMENT = r'(?:looked|sounded|seemed) (?:baffled|surprised|puzzled|confused)\.'
+
+
+def verified_parts(blocks):
+    return [{'block':b.id,'start':0,'end':len(b.source),'visible_sha256':digest(visible_source(b).encode())}
+            for b in blocks]
+
+
+def destination_words(place):
+    return tuple(word for word in place.casefold().split() if word!='the')
+
+
+def visitors_traveling_to_same_place(sequence):
+    """Reconcile a scoped visitor with the named person who still needs the same directions."""
+    requests = []
+    for pos,group in sequence.turns.items():
+        row = sequence.row(pos,group[0]['scene'],len(group))
+        if not row:
+            continue
+        for index,quote in enumerate(row.quotes):
+            who = sequence.speaker(quote)
+            words = row.words(index)
+            if (who in sequence.roles and quote.get('basis')=='explicit_reporting_clause'
+                    and scene_scope(sequence.roles[who]) is None and PASSING_TRAVELER.search(words)
+                    and (match:=NEEDS_DIRECTIONS.search(words))):
+                requests.append((pos,who,destination_words(match['place'])))
+    for pos,group in sequence.turns.items():
+        scene = group[0]['scene']
+        row = sequence.row(pos,scene,2)
+        if not row or row.before.strip() or row.after.strip() or not INTRODUCES_ORIGIN.search(row.words(0)):
+            continue
+        visitor = sequence.speaker(row.quotes[0])
+        role = sequence.roles.get(visitor,{})
+        if (role.get('scope_scene')!=scene or role['label'].casefold() not in ANONYMOUS_VISITOR
+                or row.quotes[0].get('basis')!='explicit_reporting_clause'
+                or sequence.speaker(row.quotes[1])!=visitor
+                or not (earlier:=ASKS_LOCATION.search(row.words())) or len(earlier['place'].split())<3):
+            continue
+        matches = [(i,who) for i,who,place in requests if 0<i-pos<=64 and place==destination_words(earlier['place'])
+                   and sequence.scenes[sequence.blocks[i].id]==scene+1]
+        if len(matches)==1:
+            index,named = matches[0]
+            boundary = next((block for block in sequence.blocks[pos+1:index+1]
+                             if sequence.scenes[block.id]!=scene),None)
+            if boundary and not boundary.issue and (boundary.role=='scene_break'
+                    or re.fullmatch(r'(?:\*\s*){3,}',boundary.source.strip())):
+                proof = verified_parts([sequence.blocks[pos],boundary,sequence.blocks[index]])
+                yield visitor,named,scene,proof
+
+
+def demonstrated_performance(sequence,pos,scene):
+    first = sequence.row(pos,scene,1)
+    second = sequence.row(pos+1,scene,1)
+    if (not first or not second or first.after.strip() or second.after.strip()
+            or not SOLE_PERFORMER.match(sequence.text(pos-2) or '')
+            or sequence.turns.get(pos-2) or sequence.turns.get(pos-1)
+            or not re.fullmatch(r'(?:Then )?(?:he|she) said,[ \t]*',first.before,re.I)
+            or not STAGE_PAUSE.fullmatch(second.before)
+            or not (start:=ANNOUNCES_PERFORMANCE.search(first.words()))
+            or not (resume:=RESUMES_PERFORMANCE.match(second.words()))
+            or start['form'].casefold()!=resume['form'].casefold()):
+        return
+    action = sequence.text(pos+2) or ''
+    if not PERFORMS.match(action):
+        return
+    blocks = sequence.blocks
+    index = pos+3
+    if index<len(blocks) and not blocks[index].issue and (blocks[index].role=='heading' or heading(blocks[index])[0] or (
+            sequence.scenes[blocks[index].id]==scene+1 and NUMBERED_SECTION.fullmatch(blocks[index].source))):
+        index += 1
+    hands,confirmation = sequence.text(index),sequence.text(index+1)
+    if (not hands or not confirmation or not (first_title:=PERFORMERS_HANDS.search(hands))
+            or not (confirmed:=CONTINUES_GESTURE.match(confirmation))
+            or first_title['title'].casefold()!=confirmed['title'].casefold()):
+        return
+    owners = {role for role,data in sequence.roles.items()
+              if data['label'].casefold()==confirmed['title'].casefold()}
+    if len(owners)==1:
+        owner, = owners
+        yield [(first.quotes[0],owner),(second.quotes[0],owner)],verified_parts(blocks[pos-2:index+2]),set()
+
+
+def interrupted_travel_question(sequence,pos,scene,visitor):
+    first = sequence.row(pos,scene,2)
+    second = sequence.row(pos+1,scene,1)
+    interloper = sequence.row(pos+2,scene,2)
+    sensory = NAMED_SENSE.match(sequence.text(pos+3) or '')
+    if (not first or not second or not interloper or not sensory or first.before.strip() or first.after.strip()
+            or second.after.strip() or not PRIVATE_INTENT.fullmatch(second.before)
+            or not REASSURES_GROUP.search(first.words()) or not FOLLOW_UP_DIRECTIONS.search(second.words())
+            or not re.match(r'Just then, (?:a|an) [a-z-]+ (?:burst|ran|rushed|came)\b',interloper.before)
+            or sequence.names(scene).get(sensory['actor'])!=visitor):
+        return
+    initial,continuation = first.parts
+    if REPORT.fullmatch(first.text,initial['end'],continuation['start']):
+        yield [(q,visitor) for q in (*first.quotes,*second.quotes)],verified_parts(sequence.blocks[pos:pos+4]),set()
+
+
+def visitor_recognizes_subject(sequence,pos,scene,visitor,form):
+    opening = sequence.row(pos-2,scene,1)
+    explanation = sequence.row(pos-1,scene,2)
+    response = sequence.row(pos,scene,1)
+    continuation = sequence.row(pos+1,scene,1)
+    if (not opening or not explanation or not response or not continuation or response.before.strip()
+            or response.after.strip() or not RECOGNIZES_ACCOUNT.match(response.words().lstrip('…. '))
+            or not re.fullmatch(rf'[ \t]*{re.escape(form)} {DESCRIPTOR_PUZZLEMENT}[ \t]*',opening.after,re.I)
+            or not opening.words().endswith('?') or not explanation.words().endswith('?')
+            or not re.match(r'(?:They|He|She)\b',continuation.words())):
+        return
+    witness = explanation.quotes[0]
+    instructor = sequence.speaker(witness)
+    if (instructor and instructor!=visitor and witness.get('basis')=='explicit_reporting_clause'
+            and (proof:=sequence.proof(pos-2,pos+1,scene,{instructor,visitor}))):
+        yield [(response.quotes[0],visitor)],proof,set()
+
+
+def source_continuity(fragments, roles, blocks, order, scenes, visitors):
+    sequence = SourceSequence(blocks,order,scenes,roles,fragments)
+    for pos,group in sequence.turns.items():
+        scene = group[0]['scene']
+        yield from demonstrated_performance(sequence,pos,scene)
+        if scene-1 in visitors:
+            yield from interrupted_travel_question(sequence,pos,scene,visitors[scene-1][0])
+        if scene in visitors:
+            yield from visitor_recognizes_subject(sequence,pos,scene,*visitors[scene])

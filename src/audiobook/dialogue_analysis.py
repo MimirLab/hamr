@@ -394,7 +394,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
                possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
                corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
-               interrupted_mixed_speech=False):
+               interrupted_mixed_speech=False, malformed_speech_boundaries=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -414,7 +414,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks,
                            elided_until=elided_until,corroborated_double_closers=corroborated_double_closers,
                            reaction_double_closers=reaction_double_closers,structured_mixed_quotes=structured_mixed_quotes,
-                           interrupted_mixed_speech=interrupted_mixed_speech)
+                           interrupted_mixed_speech=interrupted_mixed_speech,
+                           malformed_speech_boundaries=malformed_speech_boundaries)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -436,7 +437,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks,
                                 elided_until=elided_until,corroborated_double_closers=corroborated_double_closers,
                                 reaction_double_closers=reaction_double_closers,structured_mixed_quotes=structured_mixed_quotes,
-                                interrupted_mixed_speech=interrupted_mixed_speech)
+                                interrupted_mixed_speech=interrupted_mixed_speech,
+                                malformed_speech_boundaries=malformed_speech_boundaries)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -521,6 +523,24 @@ CUTOFF_BEFORE_COMPLETE_QUOTE = re.compile(
     r'(?:flinched|blinked|froze|paused|(?:looked|seemed|appeared) [^\W\d_]+(?: [^\W\d_]+)?)'
     r'(?:,[ \t]+(?:as if|as though|like)[ \t]+[^.!?;:“”"\r\n]{1,110})?\.'
     r'[ \t]+“[^“”"\r\n]{1,240}[.!?…—–]”[ \t]*(?=\n\n|\Z)')
+REVERSED_SPEECH_PREFIX = re.compile(
+    rf'[ \t]+(?:he|she|I) (?:said|called|whispered|replied)\.[ \t]+'
+    rf'{PERSON_TOKEN} (?:froze|flinched|blinked|paused|started)\.[ \t]*')
+REVERSED_SPEECH_TAIL = re.compile(r'[A-Z][^"“”\r\n]{1,110}[.!?]"[ \t]*(?=\n\n|\Z)')
+ECHO_PARAGRAPH = re.compile(
+    r'"(?P<echo>[^\W\d_]{2,24})\?"[ \t]*\n\n[ \t]*“(?:Oh[,. ]+)?(?:yes|yeah|right)[.,!]',re.I)
+
+
+def unclosed_speech_before_echo(text,position,opening):
+    """Close the preceding paragraph at its printed end when the next two turns echo and answer it."""
+    if opening['opening']!='“' or not (echo:=ECHO_PARAGRAPH.match(text,position)):
+        return None
+    end = position-2
+    if text[end:position]!='\n\n' or '\n' in text[opening['start']:end] or text[end-1] not in '.!?':
+        return None
+    word = re.escape(echo['echo'])
+    if re.search(rf'\b{word}\b[^"“”\n.!?]{{0,42}}[.!?]$',text[opening['start']:end],re.I):
+        return end
 
 
 def closes_before_action(text, position, opening, *, narrated_quote_restarts=False, named_cutoff_beats=False,
@@ -553,7 +573,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
                     possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
                     corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
-                    interrupted_mixed_speech=False):
+                    interrupted_mixed_speech=False, malformed_speech_boundaries=False):
     result = QuoteScan()
     stack = []
     sibling_ends = {}
@@ -571,6 +591,16 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             continue
         before = text[position-1] if position else ''
         after = text[position+1] if position+1 < len(text) else ''
+        if malformed_speech_boundaries:
+            if (character=='"' and at_line_start and len(stack)==1
+                    and (end:=unclosed_speech_before_echo(text,position,stack[-1]))):
+                opening = stack.pop()
+                result.quotations.append(Quotation(opening['start'],end,0,None,mixed_delimiters=True))
+            if (character=='”' and not stack and result.quotations and (last:=result.quotations[-1]).depth==0
+                    and REVERSED_SPEECH_PREFIX.fullmatch(text,last.end,position)
+                    and REVERSED_SPEECH_TAIL.match(text,position+1)):
+                stack.append({'opening':'”','closing':'"','start':position,'continued_at':[]})
+                continue
         if orphaned_double_marks and not stack:
             if (character in ('"','”') and before=='?' and result.quotations
                     and (last:=result.quotations[-1]).depth==0
@@ -711,7 +741,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             opening = stack.pop()
             result.quotations.append(Quotation(
                 opening['start'], position+1, len(stack), stack[-1]['start'] if stack else None,
-                tuple(opening['continued_at']), mixed))
+                tuple(opening['continued_at']), mixed or opening['opening']=='”'))
             continue
         if character not in DELIMITERS:
             continue
@@ -1942,7 +1972,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           possessive_voice_beats=identity_revision>=188,orphaned_double_marks=identity_revision>=189,
                           elided_until=identity_revision>=196,corroborated_double_closers=identity_revision>=198,
                           reaction_double_closers=identity_revision>=201,structured_mixed_quotes=identity_revision>=202,
-                          interrupted_mixed_speech=identity_revision>=205)
+                          interrupted_mixed_speech=identity_revision>=205,
+                          malformed_speech_boundaries=identity_revision>=226)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -2589,6 +2620,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         mentions.append({**evidence['source'],'entity':identifier})
     redirected = {}
     self_identified_redirects = set()
+    identified_visitors = {}
     if identity_revision>=4:
         from .dialogue_titles import reconcile_titles
 
@@ -2792,6 +2824,28 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         fragment['attribution_witness'] = {'kind':'exchange','parts':[
                             {**{key:value for key,value in part.items() if key!='sha256'},
                              'visible_sha256':part['sha256']} for part in evidence]}
+        if identity_revision>=226:
+            from .cast_sequence import SourceSequence
+            from .character_review import merge_alias
+            from .dialogue_continuity import visitors_traveling_to_same_place
+
+            sequence = SourceSequence(document.blocks,block_order,block_scenes,roles,list(turns.values()),
+                                      speaker=lambda fragment: redirected.get(fragment['speaker'],
+                                                                              (fragment['speaker'],None))[0])
+            for earlier,later,scope,proof in list(visitors_traveling_to_same_place(sequence)):
+                if earlier in fixed or earlier not in roles or later not in roles:
+                    continue
+                label,canonical = roles[earlier]['label'],roles[later]['label']
+                form,name = normalize_name(label),normalize_name(canonical)
+                if bindings.get((form,scope))!=earlier or bindings.get((name,None))!=later:
+                    continue
+                evidence = [{**part,'sha256':part['visible_sha256']} for part in proof]
+                if link:=merge_alias(bindings,roles,fixed,name,form,evidence,scope=scope,
+                                     distinct=distinct,redirected=redirected,basis='repeated_named_destination'):
+                    roles[later]['aliases'] = [alias for alias in roles[later]['aliases'] if alias!=label]
+                    self_identified_redirects.add(earlier)
+                    identified_visitors[scope] = later,label
+                    approved.append({**link,'from_role':earlier,'scene':scope})
         visits = []
         if identity_revision>=18:
             from .dialogue_visits import exchanges, reconcile
@@ -3436,9 +3490,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             return (fragment['id'] in replaceable and current not in initial_roles
                     and role.get('scope_scene')==fragment['scene'] and role['label'].casefold().startswith('the '))
 
-        for assignments,proof,replaceable in named_source_handoffs(
+        handoffs = named_source_handoffs(
                 list(turns.values()),roles,document.blocks,block_order,block_scenes,
-                outbursts=identity_revision>=224,facial_beats=identity_revision>=225):
+                outbursts=identity_revision>=224,facial_beats=identity_revision>=225,
+                clarified_turns=identity_revision>=226,identified_visitors=identified_visitors)
+        if identity_revision>=226:
+            from .dialogue_continuity import source_continuity
+
+            handoffs = chain(handoffs,source_continuity(list(turns.values()),roles,document.blocks,
+                                                       block_order,block_scenes,identified_visitors))
+        for assignments,proof,replaceable in handoffs:
             if not all(supports_handoff(fragment,speaker,replaceable) for fragment,speaker in assignments):
                 continue
             for fragment,speaker in assignments:
