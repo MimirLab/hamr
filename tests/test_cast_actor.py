@@ -259,6 +259,35 @@ def test_a_pitch_only_edition_brief_keeps_printed_pronunciation():
     assert accent['accent_authority']=='explicit_voice' and accent['accent_claims']==['reported']
 
 
+def test_checked_series_portrait_can_supply_the_missing_local_archetype():
+    from audiobook.core import Error
+
+    role = {'id':'bea','label':'Bea'}
+    observation = {'link':'a'*64,'observation':'b'*64,'facet':'public_mask','scope':'recurring_habit',
+                   'statement':'Bea irreverently jokes to put her companions at ease.'}
+    series = {'bea':[observation]}
+    ledger = {'personas':{},'persona_revision':cast_persona.REVISION}
+    sentence = 'A playful contrarian who teases carefully to make her anxious companions feel safe.'
+    model = Model([{'sentence':sentence,'claims':[],'linked_observations':['l1']},{'s1':'supported'}])
+    cast_persona.complete(lambda:model,{}, {'bea':'Bea'},ledger,lambda *stage:None,series=series)
+    assert model.calls[1]['state']['s1']['confirmed_for_this_edition'][0]['statement']==observation['statement']
+    bios = list(cast_persona.biographies({},ledger,series=series))
+    assert bios[0][1]['sections']==[{'topic':'archetype','text':sentence,'claims':[],
+                                     'series_observations':[observation['observation']]}]
+    empty = {'bea':{'claims':{},'evidence':{},'unresolved':[],'review':{}}}
+    with pytest.raises(Error,match='lacks its selected series observation'):
+        list(cast_persona.biographies(empty,ledger))
+    graph = SimpleNamespace(roles={'bea':role},source_presentations={},series_portrayal=series,
+                            discovery={'dialogue_turns':[]})
+    actors = {'revision':cast_actor.REVISION,'profiles':{}}
+    actor = Model([acoustic_reply(),{'gesture':'playful turns'}])
+    cast_actor.complete(lambda:actor,bios,graph,actors,lambda *stage:None)
+    assert len(actor.calls)==2
+    proposal = cast_actor.inspect(role,bios[0][1],actors,series=series['bea'])
+    assert proposal['series_portrayal']['method']=='checked_portrait'
+    assert proposal['profile']['gesture']=='playful turns'
+
+
 def test_voice_contrast_keeps_durable_identity_and_revises_open_choices():
     role,biography = character()
     second = {'id':'lee','label':'Lee'}

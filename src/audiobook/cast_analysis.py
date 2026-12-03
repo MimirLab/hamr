@@ -2483,13 +2483,14 @@ def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None
     cast_claims.complete_packets(acquire,packets,ledger,save,
                                  reuse_review_prefix=cast_claims.review_prefix_fit(profile))
     evidence = cast_claims.accepted(packets,ledger)
-    if not ledger.get('complete') and any(row['claims'] for row in evidence.values()):
+    series = getattr(analysis,'series_portrayal',{})
+    if not ledger.get('complete') and (series or any(row['claims'] for row in evidence.values())):
         if progress:
             progress('biographies')
         labels = {role:row['label'] for role,row in analysis.roles.items()}
-        cast_persona.complete(acquire,evidence,labels,ledger,save)
+        cast_persona.complete(acquire,evidence,labels,ledger,save,series=series)
     ledger['complete'] = True
-    biographies = list(cast_persona.biographies(evidence,ledger))
+    biographies = list(cast_persona.biographies(evidence,ledger,series=series))
     if actors.get('revision')==cast_actor.REVISION and not actors.get('complete'):
         if progress:
             progress('voices')

@@ -277,6 +277,9 @@ class Analysis:
                         or requires_direct_selection(config,role['id'],voice)):
                     role.pop('voice',None)
         self.palette = palette
+        for role in self.series_portrayal:
+            if role not in self.roles or self.roles[role].get('voice'):
+                raise Error('series_portrayal_role', 'Choose an original actor for the exact linked role in this edition.')
 
     def apply_role_merges(self):
         if 'role_merges' not in self.config:
@@ -674,7 +677,7 @@ class Analysis:
             if ledger.get('revision') not in cast_claims.READABLE_REVISIONS:
                 raise Error('cast_analysis_receipt','This character dossier has an unsupported revision.')
             evidence = cast_claims.accepted(dossier_packets(self,receipt),ledger)
-            biographies = dict(cast_persona.biographies(evidence,ledger))
+            biographies = dict(cast_persona.biographies(evidence,ledger,series=self.series_portrayal))
             for role,biography in cast_actor.voice_biographies(self,dict(biographies)).items():
                 if role in biographies:
                     dossiers.setdefault(role,{})['biography'] = biography

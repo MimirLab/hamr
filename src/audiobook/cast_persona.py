@@ -10,7 +10,7 @@ from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 12
+REVISION = 13
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -312,8 +312,9 @@ def archetype_proof(claim, evidence):
     return excerpts
 
 
-def write_archetype(runtime, character, claims, evidence):
+def write_archetype(runtime, character, claims, evidence, *, series=()):
     ids = {f'c{index+1}':identifier for index,identifier in enumerate(claims)}
+    linked = {f'l{index+1}':card for index,card in enumerate(series)}
     cards = {}
     for slot,identifier in ids.items():
         claim = claims[identifier]
@@ -321,29 +322,44 @@ def write_archetype(runtime, character, claims, evidence):
         if proof:=archetype_proof(claim,evidence):
             cards[slot]['source'] = proof
     fields = {'sentence':{'type':'string','maxLength':260},
-              'claims':{'type':'array','maxItems':4,'items':enumeration(ids)}}
+              'claims':{'type':'array','maxItems':4 if ids else 0,
+                        'items':enumeration(ids) if ids else {'type':'string'}}}
+    if linked:
+        fields['linked_observations'] = {'type':'array','maxItems':len(linked),'items':enumeration(linked)}
     schema = {'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
     state = {'character':character,'accepted_claims':cards,'character_dialogue':owned_dialogue(claims,evidence)}
-    reply,observation = runtime.decide([{'role':'system','content':WRITE_ARCHETYPE},
+    instruction = WRITE_ARCHETYPE
+    if linked:
+        state['confirmed_for_this_edition'] = {slot:{name:card[name] for name in ('facet','scope','statement')}
+                                               for slot,card in linked.items()}
+        instruction += (' The linked observations are enduring evidence selected for this edition. Use their '
+                        'interpretation when it explains the local character. Check the local scenes for '
+                        'conflict. Cite the linked observations you use as well as any local claims.')
+    reply,observation = runtime.decide([{'role':'system','content':instruction},
         {'role':'user','content':json.dumps(state,ensure_ascii=False)}],schema,180)
+    citations = reply.get('linked_observations',[])
     if (reply.keys()!=fields.keys() or not isinstance(reply['sentence'],str)
             or not isinstance(reply['claims'],list) or len(reply['claims'])>4
-            or any(not isinstance(slot,str) or slot not in ids for slot in reply['claims'])):
+            or any(not isinstance(slot,str) or slot not in ids for slot in reply['claims'])
+            or not isinstance(citations,list) or len(citations)>len(linked)
+            or any(not isinstance(slot,str) or slot not in linked for slot in citations)):
         raise Error('local_text_reply','A local archetype did not cite its declared claim IDs.')
     sentence = ' '.join(reply['sentence'].split())
     references = list(dict.fromkeys(ids[slot] for slot in reply['claims']))
-    if not sentence and not references:
+    series_refs = list(dict.fromkeys(linked[slot]['observation'] for slot in citations))
+    if not sentence and not references and not series_refs:
         return [],{**observation,'archetype_result':'abstained'}
     if (not 9<=len(sentence.split())<=30 or len(sentence)>260
             or not COMPLETE_SENTENCE.search(sentence) or WORKING_NOTE.search(sentence)
             or EVIDENCE_COMMENT.search(sentence)):
         return [],{**observation,'archetype_result':'incomplete_portrait'}
-    if not relevant_topic('archetype',[claims[identifier] for identifier in references],evidence):
+    if not series_refs and not relevant_topic('archetype',[claims[identifier] for identifier in references],evidence):
         return [],{**observation,'archetype_result':'insufficient_cited_support'}
-    return [{'topic':'archetype','text':sentence,'claims':references}],observation
+    return [{'topic':'archetype','text':sentence,'claims':references,
+             **({'series_observations':series_refs} if series_refs else {})}],observation
 
 
-def verify(acquire, sections, claims, evidence=None, *, character=None):
+def verify(acquire, sections, claims, evidence=None, *, character=None, series=()):
     state = {}
     exact = set()
     cited = set()
@@ -377,6 +393,10 @@ def verify(acquire, sections, claims, evidence=None, *, character=None):
                                 'accepted_claims':[claim_summary(card) for card in cards]}
         if row['topic']=='archetype' and evidence:
             state[f's{index+1}']['source'] = [part for card in cards for part in archetype_proof(card,evidence)]
+        if references:=row.get('series_observations'):
+            state[f's{index+1}']['confirmed_for_this_edition'] = [
+                {name:card[name] for name in ('facet','scope','statement')}
+                for card in series if card['observation'] in references]
         cited.update(row['claims'])
     questions = {slot:{'question':(
                            f'Does {slot} express this person’s distinctive disposition or tension, with support?'
@@ -407,15 +427,24 @@ def verify(acquire, sections, claims, evidence=None, *, character=None):
             for index in range(len(sections))],observed
 
 
-def complete(acquire, results, labels, ledger, checkpoint):
-    for role,row in results.items():
+def with_series_characters(results, series):
+    if not series:
+        return results
+    return {**results,**{role:{'claims':{},'evidence':{},'review':{},'unresolved':[]}
+                         for role in series if role not in results}}
+
+
+def complete(acquire, results, labels, ledger, checkpoint, *, series=None):
+    series = series or {}
+    for role,row in with_series_characters(results,series).items():
         claims = row['claims']
-        if not claims:
+        linked = series.get(role,())
+        if not claims and not linked:
             continue
         persona = ledger['personas'].setdefault(role,{})
 
         def section_group(group, *, archetype=False):
-            identifier = key(['archetype',group] if archetype else group)[:24]
+            identifier = key(['archetype',group,linked] if archetype else group)[:24]
             item = persona.setdefault(identifier,{'claims':list(group),'character':labels[role]})
             if 'verdicts' in item or 'error' in item:
                 return
@@ -428,13 +457,14 @@ def complete(acquire, results, labels, ledger, checkpoint):
             try:
                 if 'sections' not in item:
                     if archetype:
-                        item['sections'],item['writing'] = write_archetype(acquire(),labels[role],group,row['evidence'])
+                        item['sections'],item['writing'] = write_archetype(acquire(),labels[role],group,row['evidence'],
+                                                                          series=linked)
                     else:
                         item['sections'],item['writing'] = write(acquire(),labels,role,group,row['evidence'],
                                                                 topics=SUPPORTING_TOPICS)
                     checkpoint('after_cast_persona')
                 item['verdicts'],item['judgment'] = verify(acquire,item['sections'],group,row['evidence'],
-                                                           character=labels[role])
+                                                           character=labels[role],series=linked if archetype else ())
             except ContextLimit:
                 if middle and not archetype:
                     item['split'] = True
@@ -450,14 +480,17 @@ def complete(acquire, results, labels, ledger, checkpoint):
             checkpoint()
 
         candidates = archetype_claims(claims,row['evidence'])
-        if relevant_topic('archetype',candidates.values(),row['evidence']):
+        if linked or relevant_topic('archetype',candidates.values(),row['evidence']):
             section_group(candidates,archetype=True)
-        section_group(claims)
+        if claims:
+            section_group(claims)
 
 
-def biographies(results, ledger):
-    for role,row in results.items():
+def biographies(results, ledger, *, series=None):
+    series = series or {}
+    for role,row in with_series_characters(results,series).items():
         claims = row['claims']
+        trusted = {card['observation'] for card in series.get(role,())}
         sections = []
         used = set()
         shown = set()
@@ -472,7 +505,10 @@ def biographies(results, ledger):
             if 'verdicts' not in item:
                 continue
             for section,verdict in zip(item['sections'],item['verdicts'],strict=True):
-                if (verdict not in ('supported','unsettled') or not section['claims']
+                linked = section.get('series_observations',())
+                if linked and (section['topic']!='archetype' or not set(linked)<=trusted):
+                    raise Error('cast_analysis_receipt','A saved biography lacks its selected series observation.')
+                if (verdict not in ('supported','unsettled') or not (section['claims'] or linked)
                         or not set(section['claims'])<=set(item['claims'])):
                     raise Error('cast_analysis_receipt','A saved biography section lacks current claim support.')
                 cards = [claims[identifier] for identifier in section['claims']]

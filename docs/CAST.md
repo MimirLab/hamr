@@ -224,7 +224,7 @@ hamr series cast-file SERIES_ID 1 --portrayal LINK_ID=OBSERVATION_ID --json >cas
 hamr open "Book one.epub" --cast-file cast.json --voice cast:the-stanley-parable-narrator
 ```
 
-Repeat `--portrayal` for up to two observations per role. It can accompany `--register` when designing an original actor. The observation informs recurring phrasing. The cast report records which observation was used, and the audiobook uses the current edition's words and local role names.
+Repeat `--portrayal` for up to two observations per role. It can accompany `--register` when designing an original actor. The checked portrait can cite the chosen observation and use it to inform recurring phrasing. The cast report records which observation was used, and the audiobook uses the current edition's words and local role names.
 
 ### Review uncertain speakers locally
 

@@ -418,11 +418,12 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
 
     synthesized = biography.get('persona_revision',0)>=2
     context = [section for section in biography['sections'] if (
-        synthesized and section['topic'] in SYNTHESIZED_PORTRAYAL
-        and any(claims[identifier]['facet'] in (
+        synthesized and section['topic'] in SYNTHESIZED_PORTRAYAL and (
+            revision>=8 and section.get('series_observations')
+            or any(claims[identifier]['facet'] in (
                     CHARACTER_FACETS if section['topic']=='archetype' and biography['persona_revision']>=6
                     else PORTRAYAL | {'narrative_change'})
-                for identifier in section['claims'])
+                for identifier in section['claims']))
         or section['topic'] in PORTRAYAL and temporary.isdisjoint(section['claims'])
         or revision>=8 and biography.get('persona_revision',0)>=12 and section['topic']=='speech_behavior'
         and all(claims[identifier]['scope'] not in ('temporary_state','narrative_phase')
@@ -440,6 +441,9 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
               'identity':identity,
               'durable_facts':{identifier:durable[identifier] for identifier in priority},
               'portrayal':[{name:section[name] for name in ('topic','text','claims')} for section in context]}
+    if revision>=8 and (linked:=[observation for section in context
+                                 for observation in section.get('series_observations',())]):
+        result['series_observations'] = linked
     if revision>=7 and pronunciation_witnesses:
         result['printed_pronunciation'] = list(pronunciation_witnesses)
         result['durable_facts'].update({
@@ -1334,13 +1338,18 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         if row.get('series_gesture',{}).get('input_sha256')==binding:
             continue
         result = {'input_sha256':binding}
-        try:
-            result['gesture'],result['observation'] = series_gesture(
-                acquire(),projections[identifier],cards,profile['gesture'])
-        except Error as error:
-            if not isinstance(error,ContextLimit) and error.code!='local_text_reply':
-                raise
-            result['error'] = error.code
+        if (row.get('portrayal_gesture',{}).get('choice')
+                and set(projections[identifier].get('series_observations',()))==
+                    {card['observation'] for card in cards}):
+            result.update(gesture=profile['gesture'],method='checked_portrait')
+        else:
+            try:
+                result['gesture'],result['observation'] = series_gesture(
+                    acquire(),projections[identifier],cards,profile['gesture'])
+            except Error as error:
+                if not isinstance(error,ContextLimit) and error.code!='local_text_reply':
+                    raise
+                result['error'] = error.code
         row['series_gesture'] = result
         checkpoint('after_cast_actor_series_gesture')
 
@@ -1420,6 +1429,8 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
         if saved.get('input_sha256')==binding:
             series_receipt = {'baseline_gesture':profile['gesture'],
                               'observations':[card['observation'] for card in series]}
+            if 'method' in saved:
+                series_receipt['method'] = saved['method']
             if 'error' in saved:
                 series_receipt['error'] = saved['error']
             elif saved.get('gesture') in phrasing_options(projection):
