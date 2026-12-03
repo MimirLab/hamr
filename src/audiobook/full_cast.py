@@ -661,9 +661,14 @@ class Analysis:
                                               if row['scope'] in ('resolved_reporting_pronoun','reporting_action',
                                                                   'portrayal_age')]):
                 dossiers[role].setdefault('voice_fit_evidence',[]).extend(reports)
-        if self.source_voice_fit>=26:
+        if self.source_voice_fit>=26 or self.series_embodiment:
             for role,descriptions in self.narrated_forms.items():
-                if role in dossiers:
+                if (chosen:=self.series_embodiment.get(role)) and any(
+                    row['value']!=chosen['form'] for row in descriptions
+                ):
+                    raise Error('series_embodiment_conflict',
+                                'The destination edition describes a conflicting form for this role.')
+                if role in dossiers and self.source_voice_fit>=26:
                     dossiers[role]['form_evidence'] = descriptions
         receipt = self.config.get('analysis',{})
         scene_direction = None

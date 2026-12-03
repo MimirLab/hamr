@@ -406,6 +406,31 @@ def test_series_form_rejects_a_conflicting_appearance(tmp_path,location,phrase):
         volume_dossier.actor_file(store,series,'code',1,[],embodiments=[f'{link["id"]}={lich["id"]}'])
 
 
+def test_a_destination_pinned_before_form_evidence_still_rejects_a_conflict(tmp_path):
+    from audiobook import volume_cast, volume_dossier
+    from audiobook.planner import plan
+
+    first,second = (tmp_path / name for name in ('first.txt','second.txt'))
+    first.write_text('The envoy was human.\n\n“Open the gate,” said the envoy.',encoding='utf-8')
+    second.write_text('The envoy was Mara Vale.\n\nMara Vale was a lich.\n\n'
+                      '“Welcome back,” said Mara Vale.',encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store,'The Envoy',[first,second])
+    (volume,earlier), (_,later) = volumes.documents(store,series)
+    saved = plan(earlier,{'full_cast':{}},rule_revision='faithful-312')
+    path = volume_cast.record_path(store,series,volume,'code','faithful-312')
+    writejson(path,volume_cast.cast_record(volume,'code',saved))
+    cast = volume_cast.prepare(store,series,'code',(2,))
+    members = [row['roles'][0]['id'] for row in cast['volumes']]
+    proof = later.blocks[0]
+    link = volume_dossier.link(store,series,'code',members,[f'2:{proof.id}:0:{len(proof.source)}'])
+    origin = volume_dossier.dossier(store,series,'code',link['id'])['appearances'][1]
+    lich, = origin['embodiment_observations']
+    recipe = volume_dossier.actor_file(store,series,'code',1,[],embodiments=[f'{link["id"]}={lich["id"]}'])
+    with pytest.raises(Error,match='destination edition describes a conflicting form'):
+        plan(earlier,{'full_cast':recipe})
+
+
 def test_reviewed_later_portrayal_reaches_only_the_linked_actor(tmp_path, capsys):
     from audiobook import cast_actor, cast_analysis, cast_claims, volume_cast, volume_dossier
     from audiobook.full_cast import Analysis
