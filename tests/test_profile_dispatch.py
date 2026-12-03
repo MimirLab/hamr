@@ -63,9 +63,10 @@ def test_plain_and_technical_defaults_apply_until_overridden(tmp_path,capsys):
 
 
 def test_unimplemented_backend_is_reported_before_any_download(tmp_path, monkeypatch, capsys):
-    from audiobook import backend
+    from audiobook import backend, checks_setup
     def forbidden(*args, **kwargs):
-        raise AssertionError('No acquisition or GPU startup is allowed for a catalog-only profile')
+        raise AssertionError('A catalog-only profile must be rejected before prerequisite checks or acquisition')
+    monkeypatch.setattr(checks_setup, 'preflight', forbidden)
     monkeypatch.setattr(backend, 'acquire', forbidden)
     monkeypatch.setattr(backend, 'Engine', forbidden)
     assert cli.main(['--home', str(tmp_path / 'state'), 'setup', '--profile', 'cuda-bf16-eager', '--json']) == 2

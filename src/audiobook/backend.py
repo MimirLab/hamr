@@ -195,12 +195,22 @@ def verified_runtime(root,archive,archive_sha,variant,progress,*,program='breeze
         if stage.exists():shutil.rmtree(stage)
 
 
+def setup_profile(profile, catalog=None):
+    catalog = loadjson(CATALOG) if catalog is None else catalog
+    entry = next((row for row in catalog['profiles'] if row['id']==profile),None)
+    if not entry or entry['runtime']!='hoppou':
+        raise Error('unsupported_profile',f'Backend profile {profile!r} is unknown or catalog-only in this build.',
+                    'Run hamr profiles for the built-in CPU/Vulkan model choices; selecting one downloads '
+                    'its pinned runtime and weights.')
+    return entry
+
+
 def setup(store,profile,cache=None,*,progress=None,before_activate=None,before_ocr_activate=None):
     from .performance import (FRAME_GUIDANCE_CAPABILITY, FRAME_WINDOWS_CAPABILITY,
                               NARRATION_CONDITIONING_VERSION, QUOTE_GUIDANCE_VERSION)
 
-    c=loadjson(CATALOG); profiles={p['id']:p for p in c['profiles']}; p=profiles.get(profile)
-    if not p or p['runtime']!='hoppou': raise Error('unsupported_profile',f'Backend profile {profile!r} is unknown or catalog-only in this build.','Run hamr profiles for the built-in CPU/Vulkan model choices; selecting one downloads its pinned runtime and weights.')
+    c = loadjson(CATALOG)
+    p = setup_profile(profile,c)
     variant=runtime_key(platform.system(),platform.machine())
     if variant is None or variant not in c['runtimes']['hoppou']:
         raise Error('unsupported_platform','This speech runtime is available for x86_64 Linux and Windows.','Run hamr profiles to see the supported builds and research candidates.')
