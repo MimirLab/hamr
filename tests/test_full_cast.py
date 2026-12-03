@@ -7655,3 +7655,45 @@ def test_companions_keep_their_names_when_the_viewpoint_returns_to_the_same_grou
     else:
         assert quotes['reply']['speaker']!='adam'
         assert all(quotes[block]['speaker']!='lena' for block in ('thanks','claim','short','warning'))
+
+
+@pytest.mark.parametrize('tag',['rumbled Inez.','Inez rumbled.'])
+def test_named_rumbling_report_owns_the_adjacent_utterances(tag):
+    doc = Document('The bridge','text','named-rumbling-report',[
+        Block('spoken',f'“Stay put,” {tag} “The bridge is unsafe.”',{}),
+        Block('noise','“Was that the bridge?” The engine rumbled.',{}),
+    ])
+    result = plan(doc,{'full_cast':{'roles':{'inez':{'label':'Inez'}}}})
+    first,resumed,other = result['full_cast']['quotation_fragments']
+    assert [first['speaker'],resumed['speaker']]==['inez','inez']
+    assert other.get('basis')!='explicit_reporting_clause'
+    assert all(line['cast']['speaker']=='narrator' for line in result['utterances']
+               if tag in line['text'] or 'engine rumbled.' in line['text'])
+
+
+@pytest.mark.parametrize('named',[True,False])
+def test_recalled_parent_speech_uses_the_parent_named_in_the_later_incident(named):
+    paragraphs = {
+        'earlier':'“Wait here,” said Arnold.',
+        'observe':'“I can see it,” said Ellis.',
+        'memory':'Ellis had offered to cross the river for them. Dad never let him go without a rope.',
+        'recall':'“Wait until the water comes down!” Dad had said. He meant it.',
+        'heading':'Chapter Two',
+        'fall':"Ellis’s body hit the bank. Arnold and Vera both stared at it.",
+        'parent':'Then Ellis opened his eyes. He reached out to his shaking father.',
+        'react':('Arnold choked. He stayed where he was, trembling.' if named else
+                 'A few seconds passed. He stayed where he was, trembling.'),
+    }
+    doc = Document('The river','text','recalled-parent-in-a-later-scene',[
+        Block(block,text,{}) for block,text in paragraphs.items()])
+    config = {'roles':{name.lower():{'label':name} for name in ('Arnold','Ellis','Vera')}}
+    result = plan(doc,{'full_cast':config})
+    recalled, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='recall']
+    if named:
+        assert recalled['speaker']=='arnold'
+        assert [p['block'] for p in recalled['attribution_witness']['parts']]==[
+            'memory','recall','fall','parent','react']
+    else:
+        assert recalled['speaker']!='arnold'
+    assert [(line['text'],line['cast']['speaker']) for line in result['utterances'] if 'Dad had said' in line['text']]==[
+        ('Dad had said. He meant it.','narrator')]

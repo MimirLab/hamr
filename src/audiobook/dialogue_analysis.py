@@ -80,6 +80,11 @@ VOCAL_EFFORT_REPORTS = tuple(re.compile(rf'[ \t]+{tag}(?=[ \t]*[,.!?])') for tag
     rf'{VOCAL_REPORT_SUBJECT}[ \t]+{VOCAL_REPORT_VERB}',
     rf'{VOCAL_REPORT_VERB}[ \t]+{VOCAL_REPORT_SUBJECT}',
 ))
+RUMBLED_SUBJECT = rf'(?P<actor>(?:the[ \t]+)?{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+RUMBLED_REPORTS = tuple(re.compile(rf'[ \t]+{tag}(?=[ \t]*\.)') for tag in (
+    rf'{RUMBLED_SUBJECT}[ \t]+(?P<verb>rumbled)',
+    rf'(?P<verb>rumbled)[ \t]+{RUMBLED_SUBJECT}',
+))
 NAMED_EFFORTFUL_COMPLETION = re.compile(
     rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})[ \t]+(?P<verb>got out)(?=[ \t]*\.)')
 STRAINED_VOICE_TAIL = re.compile(
@@ -1075,7 +1080,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     deliberative_questions=False,derisive_reports=False,effortful_completion=False,
                     interposed_comparatives=False,clarification_reports=False,possessive_voice_beats=False,
                     named_insistence=False,addressed_resumption=False,delivery_asides=False,named_spat=False,
-                    named_drawled=False, visual_speaker_reveals=False):
+                    named_drawled=False, visual_speaker_reveals=False, rumbled_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1367,6 +1372,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 if suffix_match is None and named_drawled and quote_words.endswith(('!','?',',')):
                     suffix_match = next((tag for pattern in DRAWLED_REPORTS
                                          if (tag:=pattern.match(suffix)) and person_name(tag['actor'])),None)
+                if suffix_match is None and rumbled_reports and quote_words.endswith(','):
+                    suffix_match = next((tag for pattern in RUMBLED_REPORTS
+                                         if (tag:=pattern.match(suffix))
+                                         and person_name(tag['actor'].removeprefix('the '))),None)
                 if (suffix_match is None and named_spat and quote_words.endswith(('!','?',','))
                         and (candidate:=NAMED_SPAT_REPORT.match(suffix))
                         and person_name(candidate['actor']) and candidate['actor'] not in DAYS
@@ -2089,7 +2098,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  clarification_reports=identity_revision>=167,possessive_voice_beats=identity_revision>=188,
                                  named_insistence=identity_revision>=188,addressed_resumption=identity_revision>=197,
                                  delivery_asides=identity_revision>=199,named_spat=identity_revision>=203,
-                                 named_drawled=identity_revision>=205,visual_speaker_reveals=identity_revision>=225)
+                                 named_drawled=identity_revision>=205,visual_speaker_reveals=identity_revision>=225,
+                                 rumbled_reports=identity_revision>=229)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -3489,6 +3499,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         from .dialogue_handoffs import named_source_handoffs
 
         outcry_ids = {identifier for _,_,ids in companion_outcries for identifier in ids}
+        parent_fragments = set()
 
         def supports_handoff(fragment, speaker, replaceable):
             current = fragment['speaker']
@@ -3502,7 +3513,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             role = roles[current]
             prefixes = ('the ','a ','an ') if fragment['id'] in outcry_ids else ('the ',)
             return (fragment['id'] in replaceable and current not in initial_roles
-                    and role.get('scope_scene')==fragment['scene'] and role['label'].casefold().startswith(prefixes))
+                    and (fragment['id'] in parent_fragments or (
+                        role.get('scope_scene')==fragment['scene'] and role['label'].casefold().startswith(prefixes))))
 
         handoffs = named_source_handoffs(
                 list(turns.values()),roles,document.blocks,block_order,block_scenes,
@@ -3522,6 +3534,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             title_handoffs = list(recognized_title_speakers(sequence))
             title_fragments.update(identifier for _,_,identifiers in title_handoffs for identifier in identifiers)
             handoffs = chain(handoffs,title_handoffs,companion_outcries)
+        if identity_revision>=229:
+            from .dialogue_continuity import remembered_parent_speakers
+
+            parent_handoffs = list(remembered_parent_speakers(sequence))
+            parent_fragments.update(identifier for _,_,identifiers in parent_handoffs for identifier in identifiers)
+            handoffs = chain(handoffs,parent_handoffs)
         for assignments,proof,replaceable in handoffs:
             if not all(supports_handoff(fragment,speaker,replaceable) for fragment,speaker in assignments):
                 continue
@@ -3532,7 +3550,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 report = reports.get(fragment['id'])
                 if current is not None:
                     remove_owned_span(fragment,report)
-                    if current!=speaker and fragment['id'] in replaceable:
+                    if current!=speaker and fragment['id'] in replaceable and fragment['id'] not in parent_fragments:
                         replaced_roles.add(current)
                         if fragment['id'] in title_fragments:
                             reassigned_titles.add(current)

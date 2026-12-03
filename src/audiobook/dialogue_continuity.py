@@ -46,6 +46,18 @@ PAUSES_TO_RESPOND = re.compile(
 TAKES_ACTION = re.compile(
     rf'(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}) '
     r'(?:raised|lifted|held up|extended) (?:an?|his|her) (?:arm|hand)\.')
+PARENT_TITLES = {'dad':'father','father':'father','papa':'father',
+                 'mom':'mother','mum':'mother','mother':'mother','mama':'mother'}
+REMEMBERED_PARENT = re.compile(
+    r'[ \t]*(?P<title>Dad|Father|Papa|Mom|Mum|Mother|Mama) had '
+    r'(?:said|replied|answered|insisted|warned)[.!?](?:[ \t]+[^"“”\n]{1,70}[.!?])?[ \t]*',re.I)
+CHILD_RECALLS_REQUEST = re.compile(
+    r'[ \t]+had (?:offered|asked|wanted|hoped|begged|tried|proposed|promised)\b',re.I)
+REFUSED_REQUEST = re.compile(
+    r'[ \t]+(?:never let|never allowed|wouldn[’\x27]t let|refused to let) (?:him|her|them)\b',re.I)
+PARENT_REACTS = re.compile(
+    r'\b(?:his|her) (?:(?:[a-z-]+, )[ \t]*)?(?:shaking|trembling|shuddering) (?P<kind>father|mother)\.[ \t]*',re.I)
+SHAKES = re.compile(r'\b(?:trembl\w*|shudder\w*|shook|shaking)\b',re.I)
 
 
 def verified_parts(blocks):
@@ -216,6 +228,56 @@ def recognized_title_speakers(sequence):
         turns = (*pair.quotes,*reply.quotes)
         yield [(fragment,owner) for fragment in turns],verified_parts(blocks[cues[0]:confirmed+1]),{
             fragment['id'] for fragment in turns}
+
+
+def remembered_parent_speakers(sequence):
+    """Connect a child's recalled family tag to the parent named in the continuing story."""
+    blocks = sequence.blocks
+    for pos,group in sequence.turns.items():
+        scene = group[0]['scene']
+        row = sequence.row(pos,scene,1)
+        prior = sequence.text(pos-1)
+        if (not row or not prior or row.before.strip() or not (report:=REMEMBERED_PARENT.fullmatch(row.after))
+                or row.quotes[0].get('basis')!='explicit_reporting_clause'):
+            continue
+        title = report['title'].casefold()
+        relative = sequence.roles.get(sequence.speaker(row.quotes[0]),{})
+        if relative.get('label','').casefold()!=title:
+            continue
+        if not any(REFUSED_REQUEST.match(prior,ref.end())
+                   for ref in re.finditer(rf'\b{title}\b',prior,re.I)):
+            continue
+        children = {who for _,end,who in sequence.subjects(pos-1,scene) if CHILD_RECALLS_REQUEST.match(prior,end)}
+        if len(children)!=1:
+            continue
+        child, = children
+        identified = {}
+        for index in range(pos+1,min(pos+129,len(blocks)-1)):
+            later_scene = sequence.scenes[blocks[index].id]
+            if not scene<=later_scene<=scene+3:
+                break
+            event = sequence.text(index)
+            response = sequence.text(index+1)
+            if (not event or not response or sequence.turns.get(index) or sequence.turns.get(index+1)
+                    or any(sequence.scenes[blocks[i].id]!=later_scene for i in (index-1,index+1))
+                    or not (reaction:=PARENT_REACTS.search(event))
+                    or reaction['kind'].casefold()!=PARENT_TITLES[title] or not SHAKES.search(response)):
+                continue
+            participants = sequence.subjects(index,later_scene)
+            if ({who for _,_,who in participants}!={child}
+                    or event[:participants[0][0]].strip() not in ('','Then')):
+                continue
+            witnesses = {who for _,_,who in sequence.subjects(index-1,later_scene)}
+            responders = {who for a,_,who in sequence.subjects(index+1,later_scene) if a==0}
+            if len(responders)==1:
+                parent, = responders
+                if child!=parent and {child,parent}<=witnesses and scene_scope(sequence.roles[parent]) is None:
+                    identified.setdefault(parent,index)
+        if len(identified)==1:
+            (parent,index), = identified.items()
+            proof = verified_parts([*blocks[pos-1:pos+1],*blocks[index-1:index+2]])
+            quote = row.quotes[0]
+            yield [(quote,parent)],proof,{quote['id']}
 
 
 def source_continuity(fragments, roles, blocks, order, scenes, visitors):
