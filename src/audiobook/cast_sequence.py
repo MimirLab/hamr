@@ -3,7 +3,7 @@ from collections import defaultdict
 import re
 
 from .cast_conversation import NOTICES_CHANGE, _tag
-from .dialogue_context import named_roles, narration_index
+from .dialogue_context import named_roles, narration_index, vocative
 from .dialogue_exchange import NEW_PARTICIPANT, SECOND_PERSON
 from .dialogue_explanations import FIRST_PERSON, _body_source, _source_paragraph, _uninterrupted_proof
 from .dialogue_visits import EXIT, narrative
@@ -63,6 +63,31 @@ REQUESTS_PROOF = re.compile(
 ASKS_TERMS = re.compile(r'(?:what[, ]+then|what (?:do you (?:propose|suggest)|would you (?:propose|suggest)))\?',re.I)
 STATES_TERMS = re.compile(r"\byou [^.!?]{1,75},?[ \t]+I(?:['’]ll| will| would| can)\b",re.I)
 CONSIDERS = re.compile(r'[ \t]+(?:thought about it|considered it|weighed (?:that|it|the offer)|pondered it)\.',re.I)
+VISITING = re.compile(
+    r'[ \t]+(?:herself |himself )?(?:came to visit|came over|stopped by|came to see (?:him|her))\b',re.I)
+JOINS = re.compile(r'(?:can|may|could) I (?:join you|sit (?:with|beside|by) you)\?',re.I)
+LEANS_CLOSE = re.compile(
+    r'(?P<actor>He|She) (?:leaned (?:his|her) head against|rested (?:his|her) head on|settled (?:beside|against)) '
+    r'(?P<other>his|her|him)\b[^.!?]{0,60}\.',re.I)
+ACKNOWLEDGES_FEELING = re.compile(r'(?:I know|I understand|I remember|I heard you)[,.!]',re.I)
+QUIET_BREAK = re.compile(
+    r'(?:(?:For a while|For a (?:moment|minute|long time)),[ \t]+they|They) '
+    r'(?:sat|stood|waited)(?: there)?(?: quietly| in silence)(?: for a while)?\.',re.I)
+RETROSPECTION = re.compile(r'(?:earlier(?: today)?|yesterday|last night|this morning|before)[,.!]',re.I)
+REFLECTS_BEFORE_SPEAKING = re.compile(
+    r'(?P<actor>He|She) (?:felt|thought|wanted|wondered|wished|couldn[’\x27]t stop thinking)\b',re.I)
+TEMPERED_REPLY = re.compile(
+    r"(?:it|that)(?: won['’]t| will not| may not| might not) (?:always|every time|next time)[.!]",re.I)
+CONFIDENT_REPLY = re.compile(r"(?:yes|of course),[ \t]*(?:it|that) will[.!?,]",re.I)
+QUIET_QUESTION = re.compile(
+    r'(?P<actor>He|She) (?:was quiet|stayed quiet|looked away)\.[ \t]+'
+    r'(?:Then )?(?P=actor) (?:said|asked)[—–:][ \t]*',re.I)
+AFFECTIONATE_LOOK = re.compile(
+    r'(?P<actor>He|She) (?:looked up|glanced up|looked back|looked) at (?P<other>him|her)\b'
+    r'[^.!?]{0,100}[.!?][ \t]*',re.I)
+REASSURING_REPORT = re.compile(
+    r'[ \t]*(?P<actor>he|she) (?:said|replied|answered)(?: [a-z]+ly)?'
+    r'(?:,[ \t]+(?:yet |but )?[a-z]+ly)?(?:,?[ \t]+with [a-z ]{3,50})?\.[ \t]*',re.I)
 
 
 class SourceSequence:
@@ -387,6 +412,77 @@ def negotiation(sequence,pos,scene):
             yield assignments(listener,asks),proof,set()
 
 
+def quiet_conversation(sequence,pos,scene):
+    """Keep a pronoun-led exchange inside a witnessed visit by two participants."""
+    visit = sequence.text(pos-5)
+    joins = sequence.row(pos-4,scene,1)
+    opening = sequence.row(pos,scene,2)
+    comfort = sequence.row(pos+2,scene,2)
+    character = sequence.speaker(opening.quotes[0]) if opening else None
+    visitor = sequence.speaker(comfort.quotes[0]) if comfort else None
+    if (not character or not visitor or character==visitor or not visit or not bare(joins)
+            or not JOINS.fullmatch(joins.words()) or sequence.owner(joins)!=visitor
+            or comfort.quotes[0].get('basis')!='explicit_reporting_clause'
+            or not any(owner==visitor and VISITING.match(visit,end)
+                       for _,end,owner in sequence.subjects(pos-5,scene))
+            or opening.before.strip() or opening.after.strip() or not (anchor:=tagged(opening))
+            or not FIRST_PERSON.search(opening.words(0)) or not FIRST_PERSON.search(opening.words())):
+        return
+    pair = {character,visitor}
+    if proof:=sequence.proof(pos-5,pos+2,scene,pair):
+        yield [(opening.quotes[1],character)],proof,set()
+
+    embrace = sequence.text(pos+3)
+    address = sequence.row(pos+4,scene,1)
+    response = sequence.row(pos+5,scene,1)
+    if (not embrace or not (lean:=LEANS_CLOSE.fullmatch(embrace)) or not address or not response
+            or address.before.strip() or response.before.strip() or not (speaker_tag:=tagged(address))
+            or not (listener_tag:=tagged(response)) or sequence.owner(response)!=visitor
+            or not ACKNOWLEDGES_FEELING.fullmatch(response.words())
+            or sequence.names(scene).get(address.words().rstrip('—–-…').strip())!=visitor):
+        return
+    subject = anchor['actor'].casefold()
+    other = lean['actor'].casefold()
+    if (subject==other or speaker_tag['actor'].casefold()!=subject or listener_tag['actor'].casefold()!=other
+            or (subject=='he' and lean['other'].casefold() not in ('his','him'))
+            or (subject=='she' and lean['other'].casefold()!='her')):
+        return
+    if proof:=sequence.proof(pos-5,pos+5,scene,pair):
+        yield assignments(character,address),proof,set()
+
+    pause = sequence.text(pos+6)
+    recalls = sequence.row(pos+7,scene,2)
+    continues = sequence.row(pos+8,scene,1)
+    if (not pause or not QUIET_BREAK.fullmatch(pause) or not recalls or not continues
+            or recalls.before.strip() or recalls.after.strip() or not (recalling_tag:=tagged(recalls))
+            or recalling_tag['actor'].casefold()!=subject or not RETROSPECTION.match(recalls.words(0))
+            or not SECOND_PERSON.search(recalls.words()) or not FIRST_PERSON.search(recalls.words())
+            or continues.after.strip() or not (thought:=REFLECTS_BEFORE_SPEAKING.match(continues.before))
+            or thought['actor'].casefold()!=subject or vocative(continues.words(),sequence.names(scene))!=visitor):
+        return
+    if proof:=sequence.proof(pos-5,pos+8,scene,pair):
+        yield assignments(character,recalls,continues),proof,set()
+
+    question = sequence.row(pos+9,scene,1)
+    concern = sequence.row(pos+10,scene,1)
+    assurance = sequence.row(pos+11,scene,2)
+    if (sequence.owner(question)!=visitor or not (question_tag:=QUIET_QUESTION.fullmatch(question.before))
+            or question_tag['actor'].casefold()!=other or not question.words().endswith('?')
+            or not bare(concern) or not TEMPERED_REPLY.fullmatch(concern.words())
+            or not assurance or sequence.speaker(assurance.quotes[0])!=visitor
+            or not (look:=AFFECTIONATE_LOOK.fullmatch(assurance.before))
+            or look['actor'].casefold()!=other or look['other'].casefold()!={'he':'him','she':'her'}[subject]
+            or not CONFIDENT_REPLY.fullmatch(assurance.words(0))
+            or not SECOND_PERSON.search(assurance.words())):
+        return
+    left,right = assurance.parts
+    tag = REASSURING_REPORT.fullmatch(assurance.text,left['end'],right['start'])
+    if not tag or tag['actor'].casefold()!=other:
+        return
+    if proof:=sequence.proof(pos-5,pos+11,scene,pair):
+        yield assignments(character,concern),proof,set()
+
+
 def source_sequences(analysis,fragments,speaker,contenders,grounded):
     sequence = SourceSequence(analysis.document.blocks,analysis.block_order,analysis.discovery['block_scenes'],
                               analysis.roles,fragments,manual=analysis.manual,speaker=speaker,
@@ -400,3 +496,5 @@ def source_sequences(analysis,fragments,speaker,contenders,grounded):
         yield from handoff(sequence,pos,scene)
         if analysis.discovery['identity_revision']>=221:
             yield from negotiation(sequence,pos,scene)
+        if analysis.discovery['identity_revision']>=224:
+            yield from quiet_conversation(sequence,pos,scene)

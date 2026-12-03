@@ -3429,7 +3429,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     and role.get('scope_scene')==fragment['scene'] and role['label'].casefold().startswith('the '))
 
         for assignments,proof,replaceable in named_source_handoffs(
-                list(turns.values()),roles,document.blocks,block_order,block_scenes):
+                list(turns.values()),roles,document.blocks,block_order,block_scenes,
+                outbursts=identity_revision>=224):
             if not all(supports_handoff(fragment,speaker,replaceable) for fragment,speaker in assignments):
                 continue
             for fragment,speaker in assignments:

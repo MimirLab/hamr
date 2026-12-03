@@ -3116,6 +3116,33 @@ def test_two_physical_gifts_bind_the_giver_and_the_second_recipient(case):
         assert intro and all(q['speaker']!='dana' for q in intro)
 
 
+@pytest.mark.parametrize('case',['same_speaker','different_listener','new_scene'])
+def test_named_outcry_anchors_the_immediate_question(case):
+    paragraphs = {
+        'outcry':'Kai shouted his alarm. “Stop!”',
+        'question':'He froze for a moment. He turned to Vera. “Which way did it go?” he breathed.',
+        'response':'Vera blinked. “Toward the river.”',
+    }
+    if case=='different_listener':
+        paragraphs['response'] = 'Dana blinked. “Toward the river.”'
+    elif case=='new_scene':
+        paragraphs = {'outcry':paragraphs['outcry'],'divider':'***',
+                      'question':paragraphs['question'],'response':paragraphs['response']}
+    document = Document('The river','text','named-outcry',
+                        [Block(block,text,{}) for block,text in paragraphs.items()])
+    roles = {name.casefold():{'label':name} for name in ('Kai','Vera','Dana')}
+    result = plan(document,{'full_cast':{'roles':roles}})
+    quotations = {row['parts'][0]['block']:row for row in result['full_cast']['quotation_fragments']}
+    assert quotations['outcry']['speaker']=='kai'
+    if case=='same_speaker':
+        assert quotations['question']['speaker']=='kai'
+        assert [part['block'] for part in quotations['question']['attribution_witness']['parts']]==list(paragraphs)
+    else:
+        assert not quotations['question'].get('attribution_witness')
+    assert all(unit['cast']['speaker']=='narrator' for unit in result['utterances']
+               if 'shouted his alarm' in unit['text'] or 'he breathed' in unit['text'])
+
+
 @pytest.mark.parametrize('case',['supported','another_result','different_closer','explicit_voice'])
 def test_outcome_exchange_reconciles_the_same_actor_on_both_sides(case):
     result = 'request' if case=='another_result' else 'wish'

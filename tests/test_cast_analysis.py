@@ -3900,6 +3900,80 @@ def test_source_sequences_follow_printed_turns_instead_of_model_roster_order(sce
                if any(words in line['text'] for words in ('he said','she whispered','He turned','He sighed')))
 
 
+@pytest.mark.parametrize('case',['conversation','third_visitor','clipped_receipt','changed_pronoun'])
+def test_quiet_visit_keeps_the_established_pronoun_speakers(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    paragraphs = {
+        'visit':'Later, Vera came to visit.',
+        'joins':'“Can I sit beside you?”',
+        'sits':'He moved his coat. She sat down beside him.',
+        'speech':'“You look tired.”',
+        'pause':'He wasn’t ready to speak.',
+        'opens':'“We need to talk,” he said. “I have to decide what to do next.”',
+        'considers':'He looked down at the water.',
+        'comfort':'“We can wait,” said Vera. “Are you sure?”',
+        'leans':'She leaned her head against his shoulder.',
+        'name':'“Vera—” he said hesitantly.',
+        'understands':'“I understand,” she whispered.',
+        'silence':'They sat quietly.',
+        'recalls':'“Earlier today,” he said. “You stood beside me.”',
+        'warns':'He felt awkward about bringing it up. “You can’t do that again, Vera.”',
+        'question':'She was quiet. Then she said—“It worked, didn’t it?”',
+        'qualified':'“It may not next time.”',
+        'assurance':'She looked up at him. “Yes, it will,” she said gently, yet firmly, with resolve. “I know you’ll help.”',
+    }
+    if case=='third_visitor':
+        paragraphs['silence'] = 'Owen arrived and sat down beside them.'
+    elif case=='changed_pronoun':
+        paragraphs['warns'] = 'She felt awkward about bringing it up. “You can’t do that again, Vera.”'
+    document = Document('At the water','text','quiet-visit',
+                        [Block(block,text,{}) for block,text in paragraphs.items()])
+    config = {'roles':{name.casefold():{'label':name} for name in ('Kai','Vera','Owen')}}
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    source = [{'block':block,'start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+              for block,text in paragraphs.items()]
+    visitor = {'joins','speech','understands','question','assurance'}
+    recovered = {'name','recalls','warns','qualified'}
+    choices = {}
+    runs = []
+    for target in cast_analysis.targets(analysis):
+        part = target['parts'][0]
+        block = part['block']
+        if block in visitor:
+            speaker = proposed = reviewed = 'vera'
+        elif block=='opens' and part['start']==0:
+            speaker = proposed = reviewed = 'kai'
+        elif block in recovered or block=='opens':
+            speaker,proposed,reviewed = None,'kai','owen'
+        else:
+            continue
+        identifier = target['id']
+        window = source[1:] if block=='recalls' and case=='clipped_receipt' else source
+        runs.append({'request_sha256':identifier,'source':window,'targets':[identifier]})
+        choices[identifier] = {'parts':target['proof'],'speaker':speaker,'request_sha256':identifier,
+                               'attribution_review':{'proposed_speaker':proposed,'reviewed_speaker':reviewed,
+                                                     'verdict':'tentative' if speaker else 'conflict'}}
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+               'decisions':choices,'runs':runs,'oversized':[]}
+    result = plan(document,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    groups = {}
+    for quote in result['full_cast']['quotation_fragments']:
+        groups.setdefault(quote['parts'][0]['block'],[]).append(quote)
+    assert [quote['speaker'] for quote in groups['opens']]==['kai','kai']
+    assert groups['name'][0]['speaker']=='kai'
+    if case=='conversation':
+        assert all(quote['speaker']=='kai' and quote.get('attribution_witness')
+                   for block in ('recalls','warns','qualified') for quote in groups[block])
+    else:
+        assert all(quote['speaker'] is None for quote in groups['recalls'])
+    assert all(line['cast']['speaker']=='narrator' for line in result['utterances']
+               if 'he said' in line['text'] or 'she whispered' in line['text'])
+
+
 @pytest.mark.parametrize('case', ['matched', 'known_offer', 'clipped_window', 'new_participant', 'competing_named_actor',
                                   'switched_pronoun', 'missing_anchor_from_review'])
 def test_narrated_check_in_and_follow_up_keep_the_named_subject(case):

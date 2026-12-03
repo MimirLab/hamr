@@ -67,6 +67,17 @@ DEMONSTRATES = re.compile(
 ASKS_DIFFERENCE = re.compile(
     r"(?:what(?:['’]s| is) (?:the difference|different)|how is (?:it|this|that) different)\?",re.I)
 CAN_DO = re.compile(r'\bI (?:can|could|am able to)\b',re.I)
+NAMED_OUTCRY = re.compile(
+    rf'[ \t]*(?P<actor>{NAME}) (?:bellowed|roared|shouted|cried|screamed|yelled) '
+    r'(?P<possessive>his|her) (?:outrage|protest|anger|fury|alarm|dismay|disbelief|'
+    r'defiance|surprise|frustration|grief)\.[ \t]*')
+SHORT_OUTCRY = re.compile(r'[\w’\x27-]+(?: [\w’\x27-]+){0,4}[!?]+')
+TURNS_TOWARD = re.compile(
+    rf'(?:^|(?<=[.!?]))[ \t]*(?P<actor>He|She) (?:whirled on|turned to|turned toward|looked at|'
+    rf'faced) (?P<listener>{NAME})\.[ \t]*$')
+URGENT_QUESTION = re.compile(r'(?:where|what|which way|why|how)\b[^.!?]{1,80}[!?]+',re.I)
+LISTENER_REACTS = re.compile(
+    r'[ \t]+(?:held up (?:his|her) hands|stepped back|blinked|flinched|looked (?:shocked|startled))\b',re.I)
 
 
 def _gap(row,index):
@@ -276,7 +287,36 @@ def demonstrated_answer(sequence,pos,scene):
         yield assignments(owner,answer),proof,set()
 
 
-def named_source_handoffs(fragments,roles,blocks,order,scenes):
+def named_outburst(sequence,pos,scene):
+    """An explicit outcry can anchor the same actor's immediate question."""
+    cry = sequence.row(pos,scene,1)
+    if (not cry or cry.after.strip() or not SHORT_OUTCRY.fullmatch(cry.words())
+            or not (outcry:=NAMED_OUTCRY.fullmatch(cry.before))):
+        return
+    names = sequence.names(scene)
+    owner = names.get(outcry['actor'])
+    if not owner:
+        return
+    if proof:=sequence.proof(pos,pos,scene,{owner}):
+        yield assignments(owner,cry),proof,set()
+
+    question = sequence.row(pos+1,scene,1)
+    reply = sequence.row(pos+2,scene,1)
+    pronoun = {'his':'he','her':'she'}[outcry['possessive']]
+    if (not question or not reply or not URGENT_QUESTION.fullmatch(question.words())
+            or not (address:=TURNS_TOWARD.search(question.before))
+            or not (report:=tagged(question)) or report['actor'].casefold()!=pronoun
+            or address['actor'].casefold()!=pronoun or not question.before.casefold().startswith(pronoun+' ')):
+        return
+    listener = names.get(address['listener'])
+    reacts = _named_roles(reply.before,sequence,scene,
+                         lambda start,end: not reply.before[:start].strip() and LISTENER_REACTS.match(reply.before,end))
+    if listener and listener!=owner and reacts=={listener}:
+        if proof:=sequence.proof(pos,pos+2,scene,{owner,listener}):
+            yield assignments(owner,question),proof,set()
+
+
+def named_source_handoffs(fragments,roles,blocks,order,scenes, *, outbursts=False):
     sequence = SourceSequence(blocks,order,scenes,roles,fragments)
     for pos,turns in sequence.turns.items():
         scene = turns[0]['scene']
@@ -285,3 +325,5 @@ def named_source_handoffs(fragments,roles,blocks,order,scenes):
         yield from offered_objects(sequence,pos,scene)
         yield from deliberates(sequence,pos,scene)
         yield from demonstrated_answer(sequence,pos,scene)
+        if outbursts:
+            yield from named_outburst(sequence,pos,scene)
