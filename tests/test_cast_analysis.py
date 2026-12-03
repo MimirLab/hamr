@@ -1780,6 +1780,9 @@ def test_speech_resumes_only_after_stale_automatic_actors_refresh(
         monkeypatch.setattr(cast_setup,'verified_recipe',unavailable)
     elif outcome=='changed_reading':
         plan_source = jobs.plan
+        unassigned = {'utterances':[{'text':'Narration.'}]}
+        changed_unassigned = {'utterances':[{'text':'Different narration.'}]}
+        assert cast_dossier_repair.reading_layout(unassigned)!=cast_dossier_repair.reading_layout(changed_unassigned)
 
         def changed_plan(*args,**kwargs):
             result = plan_source(*args,**kwargs)

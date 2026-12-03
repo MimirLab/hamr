@@ -18,8 +18,11 @@ def pending_roles(plan):
 
 def reading_layout(plan):
     """Capture the printed reading and source ownership across a voice-only repair."""
-    units = [(unit['text'],cast['kind'],cast['speaker'],cast.get('reading_parts'))
-             for unit in plan['utterances'] if (cast:=unit.get('cast')) and cast['kind']!='vocal_reaction']
+    units = []
+    for unit in plan['utterances']:
+        cast = unit.get('cast') or {}
+        if cast.get('kind')!='vocal_reaction':
+            units.append((unit['text'],cast.get('kind'),cast.get('speaker'),cast.get('reading_parts')))
     quotes = [(quote['id'],quote['parts'],quote['speaker'],quote['kind'])
               for quote in plan.get('full_cast',{}).get('quotation_fragments',())]
     return key([units,quotes])
