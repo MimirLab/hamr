@@ -3406,3 +3406,45 @@ def test_search_realization_preserves_the_thinker_and_the_interrupted_listener(c
     if case=='realization':
         assert actor_rows(result,'she said,')==['Narrator']
         assert actor_rows(result,'He caught her point.')==['Narrator']
+
+
+@pytest.mark.parametrize('case',['proved','other_actor','ambiguous_name','unaccepted_decision'])
+def test_self_introduced_full_name_reuses_an_approved_first_name_attribution(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+
+    gesture = 'Mara waved her lantern.' if case=='other_actor' else 'She waved her lantern.'
+    strings = [
+        '“Wait here,” said Lina Vale.',
+        f'“Come closer!” cried Lina. {gesture} “The name’s Lina Vale. Remember it.”',
+        '“I brought the map,” said Lina Moss.' if case=='ambiguous_name' else 'The door clicked shut.',
+        '***',
+        '“Have you brought it?”',
+    ]
+    doc = Document('The lantern','text','self-introduced-first-name',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    prior = Analysis(doc,{},shared_speech=True,identity_revision=for_rules('faithful-288'))
+    target, = [q for q in cast_analysis.targets(prior) if q['parts'][0]['block']=='4']
+    short = next(role_id for role_id,role in prior.roles.items() if role['label']=='Lina')
+    full = next(role_id for role_id,role in prior.roles.items() if role['label']=='Lina Vale')
+    review = {'verdict':'tentative','proposed_speaker':short,'reviewed_speaker':short}
+    selected = short
+    if case=='unaccepted_decision':
+        review.update(verdict='conflict',reviewed_speaker=full)
+        selected = None
+    choice = {'speaker':selected,'parts':target['proof'],'request_sha256':'context','attribution_review':review}
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'identity':{},'profile':None,
+               'decisions':{target['id']:choice},'oversized':[],
+               'runs':[{'request_sha256':'context','targets':[target['id']],
+                        'source':[{'block':'4','start':0,'end':len(strings[-1]),'visible_sha256':digest(strings[-1].encode())}]}]}
+    result = plan(doc,{'full_cast':{'analysis':{**receipt,'sha256':key(receipt)}}})
+    cast = result['full_cast']
+    quoted = next(q for q in cast['quotation_fragments'] if q['id']==target['id'])
+    links = [row for row in cast.get('identity_links',()) if row.get('basis')=='self_identified_full_name']
+    if case in ('proved','unaccepted_decision'):
+        link, = links
+        assert link['role']==full and set(link['forms'])=={'Lina','Lina Vale'}
+        assert short not in {role['id'] for role in cast['roles']}
+        assert quoted['speaker']==(full if case=='proved' else None)
+    else:
+        assert not links and quoted['speaker']==short

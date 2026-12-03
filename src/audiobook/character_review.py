@@ -33,6 +33,13 @@ RECOGNITION_NAME = re.compile(
     r'(?:(?:Mr|Ms|Dr|Sir)\.?\s+)?(?P<name>[^,.!?;:\r\n]+?)(?=\s*[,!.?;:]|$)',re.I)
 RECOGNITION_FOLLOW_THROUGH = re.compile(r'\s*(?:,[^.!?;:]{1,100})?[.!]\s+Remember you\b',re.I)
 SELF_IDENTIFICATION = re.compile(r'My name is\s+(?P<name>[^,.!?;:\r\n]+?)(?=\s*[,!.?;:]|$)',re.I)
+FIRST_NAME_INTRODUCTION = re.compile(
+    rf"(?:My name is|The name(?: is|[’']s)) (?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{1,2}})[.!]",
+    re.I)
+SELF_NAMING_GESTURE = re.compile(
+    r'[ \t]+(?P<actor>He|She) (?:waved|raised|lowered|lifted|held|brandished|adjusted|removed|touched|'
+    r'straightened|tipped|shook) (?P<possessive>his|her) (?![^.!?]*\b(?:he|she|they|him|her|them)\b)'
+    r'[^.!?;"“”\r\n]{1,85}\.[ \t]+')
 REPLY_PERSON = re.compile(r'\b(?:I|me|my|myself)\b',re.I)
 DIRECT_ADDRESS = re.compile(r'''(?:^|[.!?]['’”"]?\s+)\s*you\s+[^.!?;:]*,\s*$''',re.I)
 NAMED_BEAT = re.compile(r'\s+(?:looked|turned|glanced|nodded|smiled|frowned|paused|waited)\b')
@@ -611,6 +618,50 @@ def addressed_first_names(scenes, reports, bindings, block_order):
             if all(evidence):
                 found_pairs.setdefault((short,long),(evidence,'addressed_full_name'))
     return found_pairs
+
+
+def self_identified_first_names(scenes, reports, bindings):
+    """Join a reported first name to the unique full name the speaker gives in that paragraph."""
+    from .dialogue_context import protected_ownership
+
+    full_forms = defaultdict(set)
+    for label,scope in bindings:
+        first,_,rest = label.partition(' ')
+        if scope is None and first not in TITLES and rest:
+            full_forms[first].add(label)
+    links = {}
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        blocks = {block.id:block for block,_,_ in locations}
+        for previous,declared in pairwise(quotes):
+            lead,quote = previous['fragment'],declared['fragment']
+            if (any(len(q['parts'])!=1 or q['continued'] or q.get('narrative_use') or q.get('spoken_form')
+                    for q in (lead,quote)) or reports.get(quote['id']) or lead['parts'][0]['block']!=quote['parts'][0]['block']):
+                continue
+            report = reports.get(lead['id'])
+            if (not report or report['basis']!='explicit_reporting_clause'
+                    or not previous['end']<=report['reporting_start']<report['reporting_end']<=declared['start']):
+                continue
+            short = normalize_name(report['actor'])
+            if short not in full_forms or (short,None) not in bindings:
+                continue
+            gesture = SELF_NAMING_GESTURE.fullmatch(text,report['reporting_end'],declared['start'])
+            if not gesture or (gesture['actor'],gesture['possessive']) not in (('He','his'),('She','her')):
+                continue
+            identification = FIRST_NAME_INTRODUCTION.match(text,declared['start']+1,declared['end']-1)
+            if not identification or not person_name(identification['name']):
+                continue
+            long = normalize_name(identification['name'])
+            if full_forms[short]!={long} or bindings[short,None]==bindings[long,None]:
+                continue
+            evidence = [witness(locations,offsets,text,*report['scene_mention']),
+                        witness(locations,offsets,text,*gesture.span()),
+                        witness(locations,offsets,text,*identification.span('name'))]
+            if all(part and not protected_ownership(blocks[part['block']],part)
+                   and digest(blocks[part['block']].source[part['start']:part['end']].encode())==part['sha256']
+                   for part in evidence):
+                links.setdefault((short,long),(evidence,'self_identified_full_name'))
+    return links
 
 
 def name_questions(names, reports, scenes, bindings, fixed, *, distinct=None):

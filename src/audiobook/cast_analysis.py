@@ -925,6 +925,15 @@ def apply(analysis, receipt=None):
     verified = {}
     for identifier,choice in choices.items():
         target = eligible.get(identifier)
+        if isinstance(choice,dict):
+            old = choice.get('speaker')
+            redirects = analysis.discovery.get('self_identified_redirects',{})
+            review = choice.get('attribution_review',{})
+            if (isinstance(old,str) and (canonical:=redirects.get(old)) and isinstance(review,dict)
+                    and review.get('verdict')=='tentative' and not (review.get('reason') or review.get('witness'))
+                    and review.get('proposed_speaker')==review.get('reviewed_speaker')==old):
+                choice = {**choice,'speaker':canonical,
+                          'attribution_review':{**review,'proposed_speaker':canonical,'reviewed_speaker':canonical}}
         if (target is None or not isinstance(choice,dict) or 'speaker' not in choice
                 or choice.get('parts')!=target['proof'] or not isinstance(choice.get('request_sha256'),str)
                 or identifier not in windows.get(choice['request_sha256'],())

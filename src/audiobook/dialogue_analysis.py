@@ -2176,6 +2176,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for pair,proof in addressed_first_names(scenes,identity_reports,bindings,block_order).items():
             if witnessed_forms.isdisjoint(pair):
                 source_aliases[pair] = proof
+    if identity_revision>=195:
+        from .character_review import self_identified_first_names
+
+        for pair,proof in self_identified_first_names(scenes,identity_reports,bindings).items():
+            source_aliases.setdefault(pair,proof)
     contractions = {}
     if identity_revision>=87:
         from .dialogue_titles import title_contractions
@@ -2406,6 +2411,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         turns[turn]['identity_evidence'] = evidence
         mentions.append({**evidence['source'],'entity':identifier})
     redirected = {}
+    self_identified_redirects = set()
     if identity_revision>=4:
         from .dialogue_titles import reconcile_titles
 
@@ -2436,10 +2442,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .character_review import merge_alias
 
             for (short,long),(evidence,basis) in source_aliases.items():
-                preferred,alternate = (long,short) if basis=='addressed_full_name' else (short,long)
+                preferred,alternate = ((long,short) if basis in ('addressed_full_name','self_identified_full_name')
+                                       else (short,long))
+                original_roles = (bindings[preferred,None],bindings[alternate,None])
                 if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
                                      basis=basis,redirected=redirected,distinct=distinct):
                     approved.append(link)
+                    if basis=='self_identified_full_name':
+                        self_identified_redirects.update(role for role in original_roles if role!=link['role'])
         if contractions:
             from .character_review import merge_alias
 
@@ -3231,6 +3241,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if 'reported_turns' in span:
                 span['reported_turns'] = list(dict.fromkeys(turns[item]['turn'] for item in span['reported_turns']))
     return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved,
+            **({'self_identified_redirects':{role:redirected[role][0] for role in self_identified_redirects}}
+               if self_identified_redirects else {}),
             **({'narrated_action_groups':narrated_action_groups} if narrated_action_groups else {}),
             'viewpoints':viewpoint_roles,
             'identity_questions':identity_questions,'identity_links':approved,
