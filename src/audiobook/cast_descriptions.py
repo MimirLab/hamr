@@ -4,7 +4,7 @@ from itertools import pairwise
 import re
 
 from .boundaries import sentence_spans
-from .cast_age import AGE_BEFORE_NAME, AGE_ELSEWHERE, AGES, age_after_name, years_old
+from .cast_age import AGE_BEFORE_NAME, AGE_ELSEWHERE, AGE_NUMBER, AGES, age_after_name, years_old
 from .cast_age import DESCRIPTION as AGE_DESCRIPTION
 from .cast_dossier import source_part
 from .dialogue_analysis import visible_source
@@ -20,6 +20,9 @@ DESCRIPTORS = ('enormous|small|tall|short|large|slight|stout|slim|slender|stocky
 PORTRAYAL = re.compile(
     rf'\s+(?:is|was)\s+(?P<description>an?\s+(?:(?:{DESCRIPTORS})(?:,\s*|\s+)){{0,4}}'
     rf'(?P<noun>{"|".join(PRESENTATION)}))\b',re.I)
+AGED_PORTRAYAL = re.compile(
+    rf'\s+(?:is|was)\s+(?P<description>an?\s+{AGE_NUMBER}[-‑]year[-‑]old\s+'
+    rf'(?P<noun>{"|".join(AGED_PRESENTATION)}))\b',re.I)
 REGISTER = {'deep':'low','low-pitched':'low','high-pitched':'high'}
 VOICE = re.compile(
     rf'\s+(?:has|had|normally (?:speaks|spoke) in|usually (?:speaks|spoke) in)\s+'
@@ -163,8 +166,9 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
                         or not (value := body_name(match['body'],analysis.source_voice_fit))):
                     continue
                 dimension = 'body'
-            elif match := PORTRAYAL.match(text,subject.end(),end):
-                dimension,value = 'presentation',PRESENTATION[match['noun'].casefold()]
+            elif (match := PORTRAYAL.match(text,subject.end(),end) or (
+                    analysis.source_voice_fit>=25 and AGED_PORTRAYAL.match(text,subject.end(),end))):
+                dimension,value = 'presentation',AGED_PRESENTATION[match['noun'].casefold()]
             elif match := VOICE.match(text,subject.end(),end):
                 dimension,value = 'register',REGISTER[match['pitch'].casefold()]
             elif possessives and (match := OWN_ACTION.match(text,subject.end(),end)):

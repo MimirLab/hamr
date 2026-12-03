@@ -283,6 +283,20 @@ def portrayal_observations(appearance, role):
     return observations
 
 
+def presentation_observations(appearance, source, evidence):
+    from .cast_actor import OPTIONS
+
+    observations = {}
+    for cue in evidence:
+        if (cue['dimension']!='presentation' or cue['scope']!='named_narration'
+                or cue['value'] not in OPTIONS['placement']):
+            continue
+        observation = {'placement':cue['value'], 'sources':[citation(*source,cue['source'])]}
+        identifier = key([appearance['id'],observation])
+        observations[identifier] = {'id':identifier, **observation}
+    return list(observations.values())
+
+
 def dossier(store, series, mode, identifier, *, number=None):
     identity, revision = read_link(store, series, mode, identifier)
     pins = {item['id']: item['record_sha256'] for item in identity['members']}
@@ -309,6 +323,8 @@ def dossier(store, series, mode, identifier, *, number=None):
                                          for description in descriptions]
         if observations := register_observations(row):
             row['register_observations'] = observations
+        if observations := presentation_observations(row,sources[local_number],local.get('voice_fit_evidence',())):
+            row['presentation_observations'] = observations
         if observations := portrayal_observations(row, role['id']):
             row['portrayal_observations'] = observations
         appearances.append(row)
@@ -323,14 +339,14 @@ def dossier(store, series, mode, identifier, *, number=None):
             'evidence': [citation(volume, blocks, item) for item in local_evidence]}
 
 
-def actor_file(store, series, mode, number, choices, registers=(), portrayals=()):
+def actor_file(store, series, mode, number, choices, registers=(), portrayals=(), presentations=()):
     """Bind chosen saved voices or reviewed directions in a source-specific cast file."""
     from . import cast_actor, cast_series
 
     volume_cast.selection(series, [number])
     volume = series['volumes'][number - 1]
-    if not (choices or registers or portrayals):
-        raise Error('series_actor_choice', 'Choose a saved actor or a reviewed register or portrayal observation.')
+    if not (choices or registers or portrayals or presentations):
+        raise Error('series_actor_choice', 'Choose a saved actor or a reviewed character observation.')
     selected = {}
     for choice in choices:
         identifier, separator, job_id = choice.partition('=')
@@ -355,6 +371,15 @@ def actor_file(store, series, mode, number, choices, registers=(), portrayals=()
             raise Error('series_register_choice', 'Choose one register observation or saved actor for each role.')
         directions[role] = {'brief': f'Use a {observation["register"]}-pitched speaking voice.'}
         provenance[role] = {'link': identifier, 'observation': observation['id']}
+    presented = {}
+    for role, identifier, observation in chosen_observations(store, series, mode, number,
+                                                             presentations, 'presentation'):
+        if role in presented or role in selected:
+            raise Error('series_presentation_choice', 'Choose one presentation observation or saved actor for each role.')
+        brief = directions.get(role, {}).get('brief', '')
+        placement = observation['placement']
+        directions[role] = {'brief': f'{brief} Use a {placement} speaking voice.'.strip()}
+        presented[role] = {'link': identifier, 'observation': observation['id']}
     portrayed = {}
     for role, identifier, observation in chosen_observations(store, series, mode, number, portrayals, 'portrayal'):
         if role in selected:
@@ -369,6 +394,7 @@ def actor_file(store, series, mode, number, choices, registers=(), portrayals=()
                  for role, (job, origin) in selected.items()}
     return {'schema_version': 1, 'source_sha256': volume['source_sha256'], 'roles': {**roles, **directions},
             **({'series_register': provenance} if provenance else {}),
+            **({'series_presentation': presented} if presented else {}),
             **({'series_portrayal': portrayed} if portrayed else {})}
 
 
@@ -382,9 +408,15 @@ def chosen_observations(store, series, mode, number, choices, kind):
             by_link[identifier] = dossier(store, series, mode, identifier)['appearances']
         appearances = by_link[identifier]
         target = next((row for row in appearances if row['volume'] == number), None)
-        observation = next((item for row in appearances
-                            if kind != 'portrayal' or row['volume'] != number
+        observation = next(((row,item) for row in appearances
+                            if kind == 'register' or row['volume'] != number
                             for item in row.get(f'{kind}_observations', ()) if item['id'] == observation_id), None)
         if target is None or observation is None:
             raise Error(f'series_{kind}_choice', f'Choose a linked destination role and a verified {kind} observation.')
-        yield target['id'].partition(':')[2], identifier, observation
+        source, cue = observation
+        if kind=='presentation' and any(
+            item['placement']!=cue['placement'] for row in (source,target)
+            for item in row.get('presentation_observations', ())
+        ):
+            raise Error('series_presentation_conflict', 'The source and destination must support a compatible presentation.')
+        yield target['id'].partition(':')[2], identifier, cue

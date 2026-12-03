@@ -18,6 +18,7 @@
 - When different lasting narrator claims reuse the same witness, enhanced cast analysis checks paraphrases against the selected source lines and withholds claims that need stronger evidence.
 - Explicit habitual register in a verified reporting clause can constrain the actor's pitch independently of the biography.
 - Verified, explicitly stated lasting motives can reach portrayal when extraction labels them as background or speech behavior.
+- Series cast files can carry a reviewed narrator presentation into a linked role in another volume. Direct descriptions with a hyphenated age, such as “a thirty-eight-year-old woman,” provide the same presentation evidence as an unqualified description. [Series dossiers](docs/CAST.md#build-a-series-dossier)
 - Full Cast retrieves turning points and relationship evidence for character portraits and carries the supported character concept into voice design.
 - Full Cast checks whether biography details matter to the portrayal. A narrator’s direct introduction of a named little girl or boy can supply child speaking age.
 - A character claim can recover a missing subject reference from the same source paragraph. The second review must keep an original witness and cite the printed subject.

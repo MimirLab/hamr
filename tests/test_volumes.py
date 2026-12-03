@@ -266,6 +266,61 @@ def test_a_later_habitual_register_can_direct_an_earlier_actor(tmp_path, capsys)
         volume_dossier.actor_file(store, series, 'code', 1, [], [f'{identity["id"]}={"0" * 64}'])
 
 
+@pytest.mark.parametrize('conflict', (None, 'earlier', 'later'))
+def test_a_reviewed_presentation_uses_the_linked_role_and_preserves_the_book(
+    tmp_path, capsys, conflict,
+):
+    from audiobook import volume_cast, volume_dossier
+    from audiobook.planner import plan
+
+    first, second = (tmp_path / name for name in ('first.txt', 'second.txt'))
+    first.write_text(
+        'Ren Vale was a young man.\n\n“Open the gate,” said Ren Vale.'
+        if conflict=='earlier' else '“Open the gate,” said the envoy.', encoding='utf-8')
+    reveal = 'Ren Vale was Mara Vale.' if conflict=='earlier' else 'The envoy was Mara Vale.'
+    second.write_text(
+        f'{reveal}\n\nMara Vale was a thirty-eight-year-old woman from Tacoma.\n\n'
+        'Mara Vale was an old man for the role.\n\n“You can wait,” said Mara Vale in her usual low-pitched voice.'
+        + ('\n\nMara Vale was a young man.' if conflict=='later' else ''), encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', [first, second])
+    catalog = volume_cast.prepare(store, series, 'code')
+    earlier, later = (row['roles'][0]['id'] for row in catalog['volumes'])
+    (_, earlier_book), (_, later_book) = volumes.documents(store, series)
+    block = later_book.blocks[0]
+    identity = volume_dossier.link(store, series, 'code', [earlier,later],
+                                  [f'2:{block.id}:0:{len(block.source)}'])
+    linked = volume_dossier.dossier(store, series, 'code', identity['id'])
+    origin = linked['appearances'][1]
+    cues = origin['presentation_observations']
+    feminine, = [cue for cue in cues if cue['placement']=='feminine']
+    assert feminine['sources'][0]['text']=='Mara Vale was a thirty-eight-year-old woman'
+    assert feminine['sources'][0]['source_sha256']==series['volumes'][1]['source_sha256']
+    assert len(cues)==(2 if conflict=='later' else 1)
+    choice = f'{identity["id"]}={feminine["id"]}'
+    if conflict:
+        with pytest.raises(Error, match='compatible presentation'):
+            volume_dossier.actor_file(store,series,'code',1,[],presentations=[choice])
+        return
+
+    register, = origin['register_observations']
+    base = ['--home',str(store.root),'series','cast-file',series['id'],'1','--cast-analysis','code']
+    assert main([*base,'--presentation',choice,'--register',f'{identity["id"]}={register["id"]}'])==0
+    recipe = json.loads(capsys.readouterr().out)
+    actor = earlier.partition(':')[2]
+    assert recipe['series_presentation'][actor]=={'link':identity['id'],'observation':feminine['id']}
+    assert 'Mara Vale' not in json.dumps(recipe)
+    simple = plan(earlier_book,{'full_cast':{}})
+    fitted = plan(earlier_book,{'full_cast':recipe})
+    proposal = fitted['full_cast']['dossiers'][actor]['actor_proposal']
+    assert proposal['profile']['placement']=='feminine' and proposal['profile']['pitch']=='low'
+    assert proposal['explicit_voice_properties']['placement']['sources']==['edition']
+    assert [(row['text'],row['cast']) for row in simple['utterances']]==[
+        (row['text'],row['cast']) for row in fitted['utterances']]
+    with pytest.raises(Error, match='verified presentation observation'):
+        volume_dossier.actor_file(store,series,'code',2,[],presentations=[choice])
+
+
 def test_reviewed_later_portrayal_reaches_only_the_linked_actor(tmp_path, capsys):
     from audiobook import cast_actor, cast_analysis, cast_claims, volume_cast, volume_dossier
     from audiobook.full_cast import Analysis

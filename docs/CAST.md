@@ -263,6 +263,8 @@ hamr open "Book one.epub" --cast-file cast.json --voice cast:the-stanley-parable
 
 The recipe carries a pitch direction and the observation ID. The audiobook keeps the destination's words and speaker label. Short-lived vocal changes stay with their own scenes. Choose either a saved actor or a register observation for each role.
 
+When a linked volume explicitly describes a character's presentation, the dossier lists it under `presentation_observations` with an exact citation. After confirming that the description applies in the destination volume, choose it with `--presentation LINK_ID=OBSERVATION_ID`. The exported cast file can combine it with `--register` for an original actor. The recipe keeps the destination role ID and applies only the selected voice properties. Conflicting explicit presentations in the two appearances require separate casting decisions.
+
 With enhanced analysis, the linked dossier also lists `portrayal_observations` for enduring motives, public demeanor, and relationships that have narrator witnesses. Read the citations and choose observations that already apply in the destination volume. A revelation may explain an earlier appearance even when the earlier book gives little to work with.
 
 ```sh
