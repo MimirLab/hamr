@@ -385,6 +385,54 @@ def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_
         rows,source_roles=True)
 
 
+@pytest.mark.parametrize('interruption', [None,'other_subject','scene_break','different_speaker',
+                                         'speaker_named','full_vocative'])
+def test_checked_character_evidence_can_follow_a_named_explanation(tmp_path, interruption):
+    from audiobook import cast_evidence
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'keys.txt'
+    action = 'He touched his temple.' if interruption=='other_subject' else 'She touched her temple.'
+    addressee = 'Mara Venn' if interruption=='speaker_named' else 'Talia Voss'
+    listener = 'Talia' if interruption=='full_vocative' else 'Talia Voss'
+    separator = '\n\n***\n\n' if interruption=='scene_break' else '\n\n'
+    source.write_text(
+        f'“We can start,” said {listener}.\n\n'
+        '“One precaution!” said Mara Venn, smiling. “I always leave a spare. It helps when a key breaks.” '
+        'She rubbed her chin. “That’s the thing about people like us.”'
+        f'{separator}{action} “You understand, {addressee}. I have done this before.”',encoding='utf-8')
+    analysis = Analysis(inspect_source(source),{})
+    unrelated,anchor,*continuations = analysis.discovery['quotation_fragments']
+    assert anchor['basis']=='explicit_reporting_clause' and len(continuations)==3
+    unrelated.pop('basis')
+    speaker = anchor['speaker']
+    for index,quote in enumerate(continuations):
+        assigned = next(role for role,item in analysis.roles.items() if item['label']=='Talia Voss') \
+            if interruption=='different_speaker' and index==1 else speaker
+        quote.update(basis='enhanced_cast',speaker=assigned)
+        part, = quote['parts']
+        spans = analysis.discovery['spans'].setdefault(part['block'],[])
+        spans[:] = [span for span in spans if span.get('fragment')!=quote['id']]
+        spans.append({**part,'basis':'enhanced_cast','speaker':assigned,'fragment':quote['id']})
+
+    def ownership(revision):
+        packets = cast_evidence.packets(analysis,4096,role_evidence_revision=revision)
+        rows = {item['id']:item for packet in packets if packet['role']==speaker for item in packet['evidence']}
+        return {row['source']['text'][mark['start']:mark['end']]:mark['basis']
+                for row in rows.values() for mark in row['speech'] if mark['speaker']==speaker}
+
+    legacy,checked = ownership(34),ownership(35)
+    assert cast_evidence.EXPLANATION_SPEECH not in legacy.values()
+    if interruption in (None,'full_vocative'):
+        assert {line for line,basis in checked.items() if basis==cast_evidence.EXPLANATION_SPEECH}=={
+            '“I always leave a spare. It helps when a key breaks.”',
+            '“That’s the thing about people like us.”',
+            '“You understand, Talia Voss. I have done this before.”'}
+    else:
+        assert checked==legacy
+    assert {quote['basis'] for quote in continuations}=={'enhanced_cast'}
+
+
 def test_exchange_evidence_supports_delivery_without_claiming_the_speakers_history():
     from audiobook.cast_claims import witness_supports_actor
 

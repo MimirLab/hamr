@@ -9,9 +9,17 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 34
+ROLE_EVIDENCE_REVISION = 35
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
+EXPLANATION_SPEECH = 'attested_explanation_continuation'
+EXPLANATION_REPORT = re.compile(r'\s*(?:said|added|explained|continued)\s+',re.I)
+EXPLANATION_TAG_END = re.compile(r'\s*(?:,\s*(?:laughing|giggling|chuckling|smiling|grinning))?\.\s*',re.I)
+OWN_GESTURE = re.compile(
+    r'\s*(?P<actor>he|she) (?:licked|tapped|rubbed|scratched|touched|pressed) '
+    r'(?P<possessor>his|her) (?:lips|skull|head|chin|temple|forehead|hands?)\.\s*',re.I)
+EXPLANATION_PICKUP = re.compile(r"that(?:['’]s| is) (?:the thing|the point|why)\b",re.I)
+SELF_REFERENCE = re.compile(r'\b(?:I|me|my|we|us|our)\b',re.I)
 FORMATION_CONTEXT = re.compile(
     r'\b(?:born|grew up|years? old|older than|younger than|learning English|'
     r'learned to (?:speak|read)|came from|brought up|raised)\b', re.I)
@@ -51,7 +59,7 @@ AGE_STATED = re.compile(
     r"|(?=\s*(?:[,.;!?]|$|\b(?:stood|sat|waited|smiled)\b)))",re.I)
 DIRECT = {'explicit_reporting_clause', 'direct_attribution', 'first_person_viewpoint', 'self_introduction', 'manual',
           'authored', 'tei_speech', 'epub_speech', 'docx_speech', 'html_speech','shared_reporting_clause',
-          'verified_cast_report', 'narrated_monologue_continuation', 'parenthetical_continuation'}
+          'verified_cast_report', 'narrated_monologue_continuation', 'parenthetical_continuation', EXPLANATION_SPEECH}
 QUESTIONS = {
     'formation': (
         ('embodiment', 'social_formation'),
@@ -356,8 +364,62 @@ def literal_ranges(block):
         start = max(start,last)
 
 
+def explanation_owners(analysis, fragments):
+    """Confirm a named speaker's uninterrupted explanation for character evidence."""
+    from .dialogue_context import addressed_owners, compatible, named_roles
+    from .dialogue_explanations import _source_paragraph
+    from .dialogue_identity import address, normalize_name
+
+    verified = {}
+    blocks = analysis.document.blocks
+    order = analysis.block_order
+    for opening,account,pickup,closing in zip(fragments,fragments[1:],fragments[2:],fragments[3:]):
+        continuation = account,pickup,closing
+        if (opening.get('basis')!='explicit_reporting_clause' or not (speaker:=opening['speaker'])
+                or not (mention:=opening.get('mention'))
+                or any(row.get('basis')!='enhanced_cast' or row['speaker']!=speaker for row in continuation)):
+            continue
+        scene = opening['scene']
+        head = _source_paragraph((opening,account,pickup),scene,blocks,order,analysis.manual)
+        tail = _source_paragraph((closing,),scene,blocks,order,analysis.manual)
+        if (not head or not tail or order[tail.block.id]!=order[head.block.id]+1
+                or head.before.strip() or head.after.strip() or tail.after.strip()
+                or mention['block']!=head.block.id or any(part['block']!=head.block.id for part in head.parts)):
+            continue
+        first,second,third = head.parts
+        if (not first['end']<=mention['start']<mention['end']<=second['start']
+                or not EXPLANATION_REPORT.fullmatch(head.text,first['end'],mention['start'])
+                or not EXPLANATION_TAG_END.fullmatch(head.text,mention['end'],second['start'])):
+            continue
+        within = OWN_GESTURE.fullmatch(head.text,second['end'],third['start'])
+        across = OWN_GESTURE.fullmatch(tail.before)
+        if not within or not across:
+            continue
+        actor = within['actor'].casefold()
+        possessive = {'he':'his','she':'her'}[actor]
+        if (across['actor'].casefold()!=actor or any(row['possessor'].casefold()!=possessive for row in (within,across))
+                or not compatible(analysis.roles[speaker],actor) or not SELF_REFERENCE.search(head.words(1))
+                or not EXPLANATION_PICKUP.match(head.words()) or not SELF_REFERENCE.search(head.words())):
+            continue
+        names = named_roles(analysis.roles,scene)
+        addresses = {normalize_name(name[0]) for row in sentence_spans(tail.words()) if (name:=address(row['text']))}
+        if len(addresses)!=1:
+            continue
+        addressee, = addresses
+        listeners = addressed_owners(addressee,names)
+        if not listeners and len(addressee.split())==2:
+            first = addressee.split()[0]
+            # A printed full address can disambiguate the turn without registering a new alias.
+            if any(normalize_name(label)==first for label in names):
+                listeners = {role for label,role in names.items() if normalize_name(label).split()[:1]==[first]}
+        if len(listeners)==1 and speaker not in listeners:
+            verified.update((row['id'],speaker) for row in continuation)
+    return verified
+
+
 def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False,
-         authored_quotations=False, verify_ownership=False, verify_reporting=False, scope_actions=False):
+         authored_quotations=False, verify_ownership=False, verify_reporting=False, scope_actions=False,
+         verify_explanations=False):
     from .cast_analysis import weak_context
     from .dialogue_identity import in_scene, scene_scope
     from .full_cast import NARRATOR
@@ -386,6 +448,7 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
     unresolved_reports = defaultdict(set)
     action_context = defaultdict(list)
     fragments = discovery['quotation_fragments']
+    explanations = explanation_owners(analysis,fragments) if verify_ownership and verify_explanations else {}
     action_turns = {row['turn'] or row['id'] for row in fragments if row.get('narrated_actions')} if scope_actions else set()
     for fragment in fragments:
         if use:=fragment.get('narrative_use'):
@@ -404,6 +467,7 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
             quotes[part['block']].append({'start':part['start'],'end':part['end'],
                 'speaker':None,'basis':basis})
         if verify_reporting and (fragment['speaker'] is None or fragment.get('basis')=='enhanced_cast'
+                                 and fragment['id'] not in explanations
                                  or fragment['id'] in uncertain):
             for part in fragment.get('reporting_parts',()):
                 unresolved_reports[part['block']].add((part['start'],part['end']))
@@ -449,6 +513,8 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
             if owner is not None or quoted:
                 speaker = owner.get('speaker') if owner else None
                 basis = 'performed_text' if quoted else owner.get('basis','authored')
+                if basis=='enhanced_cast' and speaker is not None and explanations.get(owner.get('fragment'))==speaker:
+                    basis = EXPLANATION_SPEECH
                 if verify_ownership and (basis=='enhanced_cast' or owner and owner.get('fragment') in uncertain):
                     speaker,basis = None,'unverified_dialogue'
                 if authored_quotations and basis=='tei_who':
@@ -766,7 +832,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                            viewpoint_evidence=named_subjects or bool(semantic and semantic.get('revision',0)>=3),
                            exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4,
                            verify_ownership=role_evidence_revision>=5,verify_reporting=role_evidence_revision>=6,
-                           scope_actions=role_evidence_revision>=10)
+                           scope_actions=role_evidence_revision>=10,verify_explanations=role_evidence_revision>=35)
     catalog = {occurrence_id(row):row for row in corpus}
     contexts = reflection_context(corpus,analysis.block_order) if role_evidence_revision>=13 else {}
     episodes = choice_episodes(corpus,analysis.block_order) if role_evidence_revision>=28 else {}
