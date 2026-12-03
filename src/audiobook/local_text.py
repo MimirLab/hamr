@@ -24,6 +24,11 @@ class ContextLimit(Error):
         super().__init__('local_text_context',message)
 
 
+class CompletionLimit(Error):
+    def __init__(self):
+        super().__init__('local_text_reply','The local text decision reached its reply token limit.')
+
+
 class DecisionTimeout(Error):
     def __init__(self, prompt_tokens, message='Local text analysis exceeded its request time.'):
         self.prompt_tokens = prompt_tokens
@@ -436,6 +441,8 @@ class LocalTextRuntime:
                              'Local text analysis stopped making progress.',progress=progress):
                 reply = self._post('/v1/chat/completions',payload,**options)
             choices = reply['choices']
+            if len(choices)==1 and choices[0]['finish_reason']=='length':
+                raise CompletionLimit()
             if len(choices)!=1 or choices[0]['finish_reason']!='stop':
                 raise ValueError('The source decision did not finish.')
             value = json.loads(choices[0]['message']['content'],object_pairs_hook=unique_object)

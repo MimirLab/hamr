@@ -10,11 +10,11 @@ from .cast_dossier import RECURRING_VOICE, VOICE_TRAITS
 from .cast_evidence import DIRECT
 from .core import Error, key
 from .local_judgment import choose
-from .local_text import ContextLimit
+from .local_text import CompletionLimit, ContextLimit
 
 
-REVISION = 24
-# Revision 24 rechecks saved sections during replay. It uses revision 23's writer and reviewer.
+REVISION = 25
+# Revisions 24 and 25 retain revision 23's completed writing and review requests.
 WRITING_REVISION = 23
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
@@ -465,7 +465,6 @@ def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS, repeat
         repeated_sites=repeated_sites))
     if not topics:
         return [],None
-    section_limit = min(7,len(topics))
     claim_limit = min(4,len(claims))
     ids = {f'c{index+1}':identifier for index,identifier in enumerate(claims)}
     cards = {}
@@ -476,26 +475,40 @@ def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS, repeat
         if sites:
             card['scenes'] = [dict(chapter=chapter,scene=scene) for chapter,scene in sites]
         cards[slot] = card
-    fields = {'topic':enumeration(topics),'text':{'type':'string','maxLength':360},
-              'claims':{'type':'array','minItems':1,'maxItems':claim_limit,'items':enumeration(ids)}}
-    schema = {'type':'object','properties':{'sections':{'type':'array','maxItems':section_limit,'items':{
-        'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}}},
-        'required':['sections'],'additionalProperties':False}
     state = {'character':labels[role],'accepted_claims':cards}
     if speech:=owned_dialogue(claims,evidence,repeated_sites=repeated_sites):
         state['character_dialogue'] = speech
     messages = [{'role':'system','content':guidance},
                 {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
-    reply,observation = runtime.decide(messages,schema,min(640,96*len(claims)+112))
-    rows = reply.get('sections')
-    if reply.keys()!={'sections'} or not isinstance(rows,list) or len(rows)>section_limit or any(
-        not isinstance(row,dict) or row.keys()!=fields.keys() or row['topic'] not in topics
-        or not isinstance(row['text'],str)
-        or (row['text'] and not 4<=len(row['text'].strip())<=360)
-        or not isinstance(row['claims'],list) or not 1<=len(row['claims'])<=claim_limit
-        or any(not isinstance(value,str) or value not in ids for value in row['claims']) for row in rows
-    ):
-        raise Error('local_text_reply','A local biography section did not cite its declared claim IDs.')
+
+    def ask(wanted):
+        section_limit = min(7,len(wanted))
+        fields = {'topic':enumeration(wanted),'text':{'type':'string','maxLength':360},
+                  'claims':{'type':'array','minItems':1,'maxItems':claim_limit,'items':enumeration(ids)}}
+        schema = {'type':'object','properties':{'sections':{'type':'array','maxItems':section_limit,'items':{
+            'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}}},
+            'required':['sections'],'additionalProperties':False}
+        try:
+            reply,observation = runtime.decide(messages,schema,min(640,96*len(claims)+112))
+        except CompletionLimit:
+            if len(wanted)==1:
+                raise
+            middle = len(wanted)//2
+            first,left = ask(wanted[:middle])
+            second,right = ask(wanted[middle:])
+            return first+second,{'completion_limit_retry':[left,right]}
+        rows = reply.get('sections')
+        if reply.keys()!={'sections'} or not isinstance(rows,list) or len(rows)>section_limit or any(
+            not isinstance(row,dict) or row.keys()!=fields.keys() or row['topic'] not in wanted
+            or not isinstance(row['text'],str)
+            or (row['text'] and not 4<=len(row['text'].strip())<=360)
+            or not isinstance(row['claims'],list) or not 1<=len(row['claims'])<=claim_limit
+            or any(not isinstance(value,str) or value not in ids for value in row['claims']) for row in rows
+        ):
+            raise Error('local_text_reply','A local biography section did not cite its declared claim IDs.')
+        return rows,observation
+
+    rows,observation = ask(topics)
     sections = []
     written_topics = set()
     for row in rows:

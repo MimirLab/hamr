@@ -1270,7 +1270,8 @@ def test_actor_keeps_its_reference_recipe_when_only_persona_replay_changes(linke
 def test_dossier_upgrade_reuses_the_writer_only_for_replay_changes(revision,reuse):
     from audiobook import cast_analysis, cast_claims
 
-    saved = {'bea':{'reviewed':{'claims':[],'sections':[],'verdicts':[]}}}
+    reviewed = {'claims':[],'sections':[],'verdicts':[]}
+    saved = {'bea':{'reviewed':reviewed,'incomplete':{'claims':[],'error':'local_text_reply'}}}
     ledger = {'revision':cast_claims.REVISION,'persona_revision':revision,'packets':{},
               'personas':saved,'complete':True}
     receipt = {'dossier':ledger,'actors':{'complete':True},'scenes':{'complete':True}}
@@ -1278,7 +1279,7 @@ def test_dossier_upgrade_reuses_the_writer_only_for_replay_changes(revision,reus
     cast_analysis.complete_dossiers(lambda:pytest.fail('The empty cast needs no model.'),
                                     analysis,[],receipt,lambda *args:None)
     assert ledger['persona_revision']==cast_persona.REVISION
-    assert ledger['personas']==(saved if reuse else {})
+    assert ledger['personas']==({'bea':{'reviewed':reviewed}} if reuse else {})
     assert ledger['complete']
     assert not receipt['actors']['complete'] and not receipt['scenes']['complete']
 
@@ -1325,6 +1326,37 @@ def test_biography_selects_verified_card_text_without_asking_the_model_to_rewrit
     assert cast_persona.verify(lambda:pytest.fail('Exact claim needed no new model call'),rows,
                                arguments[-1])==(['supported'],{'exact_claim_restatements':[0]})
     assert cast_persona.write(model,*arguments)[0]==[]
+
+
+def test_biography_splits_response_topics_when_the_reply_is_truncated():
+    from audiobook.local_text import CompletionLimit
+
+    common = {'scope':'identity','basis':'narrator_assertion','stance':'asserted'}
+    claims = {
+        'bond':{**common,'facet':'relationships','statement':'Bea treats her apprentice Lia with patience.'},
+        'voice':{**common,'facet':'speech_behavior','statement':'Bea normally speaks softly.'},
+    }
+    first = {'topic':'relationships','text':claims['bond']['statement'],'claims':['c1']}
+    second = {'topic':'speech_behavior','text':claims['voice']['statement'],'claims':['c2']}
+
+    class Replies:
+        def __init__(self):
+            self.requests = []
+
+        def decide(self,messages,schema,limit):
+            topics = schema['properties']['sections']['items']['properties']['topic']['enum']
+            self.requests.append((topics,json.loads(messages[1]['content'])))
+            if len(topics)==2:
+                raise CompletionLimit()
+            return {'sections':[first if topics==['relationships'] else second]},{'topics':topics}
+
+    runtime = Replies()
+    sections,receipt = cast_persona.write(runtime,{'bea':'Bea'},'bea',claims,
+                                          topics=('relationships','speech_behavior'))
+    assert sections==[{**first,'claims':['bond']},{**second,'claims':['voice']}]
+    assert [topics for topics,_ in runtime.requests]==[['relationships','speech_behavior'],['relationships'],['speech_behavior']]
+    assert all(state==runtime.requests[0][1] for _,state in runtime.requests)
+    assert receipt['completion_limit_retry']==[{'topics':['relationships']},{'topics':['speech_behavior']}]
 
 
 @pytest.mark.parametrize('authority',('explicit_voice','speech_history','cultural_default'))

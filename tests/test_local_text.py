@@ -7,7 +7,7 @@ import pytest
 from audiobook.core import Error
 from audiobook.deadlines import wall_budget
 from audiobook.local_text import (
-    DecisionTimeout, LocalTextRecipe, LocalTextRuntime, NativeStartupProgress, NativeTokenProgress,
+    CompletionLimit, DecisionTimeout, LocalTextRecipe, LocalTextRuntime, NativeStartupProgress, NativeTokenProgress,
     buffer_report, placement, verify_model_buffers,
 )
 
@@ -101,7 +101,7 @@ def test_incomplete_or_duplicate_answer_is_rejected(monkeypatch,tmp_path,content
                '/v1/chat/completions':{'choices':[{'finish_reason':finish,'message':{'content':content}}],
                                        'usage':{'total_tokens':10}}}
     monkeypatch.setattr(runtime,'_post',lambda path,payload: replies[path])
-    with pytest.raises(Error) as error:
+    with pytest.raises(CompletionLimit if finish=='length' else Error) as error:
         runtime.decide([],{},24)
     assert error.value.code=='local_text_reply'
 
