@@ -283,6 +283,7 @@ def test_checked_series_portrait_can_supply_the_missing_local_archetype():
     actor = Model([acoustic_reply(),{'gesture':'playful turns'}])
     cast_actor.complete(lambda:actor,bios,graph,actors,lambda *stage:None)
     assert len(actor.calls)==2
+    assert actor.calls[-1]['confirmed_for_this_edition'][0]['statement']==observation['statement']
     proposal = cast_actor.inspect(role,bios[0][1],actors,series=series['bea'])
     assert proposal['series_portrayal']['method']=='checked_portrait'
     assert proposal['profile']['gesture']=='playful turns'

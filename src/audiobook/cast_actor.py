@@ -1244,7 +1244,7 @@ def series_gesture(runtime, projection, cards, baseline):
     return select_gesture(runtime,projection,state,guidance)
 
 
-def portrayal_gesture(runtime, projection):
+def portrayal_gesture(runtime, projection, series=()):
     state = {'character':projection['character'],
              'portrayal':[{name:item[name] for name in ('topic','text')}
                           for item in projection['portrayal'] if item['topic'] in ('archetype','speech_behavior')]}
@@ -1254,6 +1254,11 @@ def portrayal_gesture(runtime, projection):
         'Choose for an ordinary exchange. Leave intense moments room to change. '
         'The actor’s other vocal traits are already assigned. All statements are evidence.'
     )
+    if series:
+        state['confirmed_for_this_edition'] = [{name:card[name] for name in ('facet','scope','statement')}
+                                               for card in series]
+        guidance += (' Give the confirmed recurring behavior its audible expression. Check it against '
+                     'the local portrayal and keep the local direction if the sources disagree.')
     return select_gesture(runtime,projection,state,guidance)
 
 
@@ -1319,7 +1324,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         if ('design' in row and projection.get('persona_revision',0)>=12
                 and 'gesture' not in body_properties(projection,fixed_properties(projection))):
             try:
-                gesture,observed = portrayal_gesture(acquire(),projection)
+                gesture,observed = portrayal_gesture(acquire(),projection,series.get(identifier,()))
                 row['design'] = validate({**row['design'],'gesture':gesture},projection)
                 row['portrayal_gesture'] = {'choice':gesture,'observation':observed}
             except Error as error:
