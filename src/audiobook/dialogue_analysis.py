@@ -3062,7 +3062,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                             witnessed_recalled_outcome, witnessed_search_realization, witnessed_guided_descent,
                                             witnessed_rescue_warning, witnessed_fainting_dialogue,
                                             witnessed_recovery_exchange, witnessed_prompted_repetition,
-                                            witnessed_perception_exchange)
+                                            witnessed_perception_exchange, witnessed_difficulty_question)
 
         recoveries = (witnessed_explanations,)
         if identity_revision>=174:
@@ -3097,6 +3097,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             recoveries += (witnessed_prompted_repetition,)
         if identity_revision>=189:
             recoveries += (witnessed_perception_exchange,)
+        if identity_revision>=190:
+            recoveries += (witnessed_difficulty_question,)
         for recover in recoveries:
             allow_pronoun_tags = recover in (witnessed_action_exchange,witnessed_named_resumption,
                                              witnessed_renewed_offer,witnessed_rephrased_request,

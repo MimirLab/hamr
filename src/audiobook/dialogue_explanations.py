@@ -8,7 +8,7 @@ from .core import Block, digest
 from .dialogue_actions import DIRECTED_WATCH_ASIDE, REPORT_NAME
 from .dialogue_analysis import ADVERBIAL_PRONOUN_REPORT, ALTERED_VOICE_REPORT, OUTCRY_AND_RECOIL, visible_source
 from .dialogue_context import addressed_owners, compatible, named_roles, protected_ownership, vocative
-from .dialogue_exchange import EMBARRASSED_BEAT, NEW_PARTICIPANT, SECOND_PERSON, VISIT_BREAK
+from .dialogue_exchange import EMBARRASSED_BEAT, NEW_PARTICIPANT, OBJECTION, SECOND_PERSON, VISIT_BREAK
 from .dialogue_visits import ENTRY
 
 
@@ -335,6 +335,24 @@ HEARS_DISCLOSURE = re.compile(r'(?P<actor>He|She) (?:nodded|agreed|assented)\.')
 NAMED_OBSERVER_MOVE = re.compile(
     rf'(?P<name>{REPORT_NAME}), [a-z]+ing (?P<object>him|her) (?:as|while) (?P<actor>he|she) '
     r'(?:ran|walked|went|moved|climbed|turned|stepped|stood)\b')
+
+NAMED_POSSESSIVE_ACTION = re.compile(
+    rf'(?:(?:Then|Finally|At last)[ \t]+)?(?P<name>{REPORT_NAME})[ \t]+'
+    r'(?:[a-z]+[ \t]+){1,4}(?P<possessive>his|her)[ \t]+[^.!?\r\n]{1,100}\.')
+MUTUAL_LOOK = re.compile(
+    rf'(?P<actor>He|She) (?:looked|glanced|turned) (?:over |back )?(?:at|to|towards?) (?P<name>{REPORT_NAME})\.'
+    rf'[ \t]+(?P<returned>{REPORT_NAME}) (?:looked|glanced) (?:right |straight )?back at (?P<target>him|her)\.')
+NAMED_PUZZLED_LOOK = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:only |just )?(?:blinked|stared|frowned|looked blankly) at (?P<target>him|her)\.[ \t]+')
+PUZZLED_REPLY = re.compile(r'(?:huh|what|pardon|what do you mean)\?',re.I)
+DIFFICULTY_RESULT = re.compile(
+    r'(?:that|this|it) (?:was|felt|seemed) (?:[a-z]+ ){0,3}(?P<degree>easy|simple|hard|difficult)\.',re.I)
+DIFFICULTY_CONTRAST = {'easy':{'harder','more difficult'},'simple':{'harder','more difficult'},
+                       'hard':{'easier','simpler'},'difficult':{'easier','simpler'}}
+CONFIRMS_COMPARISON = re.compile(r'(?:yes|yeah|yep|right|exactly)[.!?]',re.I)
+ACKNOWLEDGING_TAG = re.compile(
+    r'[ \t]+(?P<actor>he|she) (?:said|answered|replied|grunted|murmured|nodded)\.[ \t]+',re.I)
+RECEIVES_CONFIRMATION = re.compile(r'(?:good|right|okay|fine|all right)[,.!]',re.I)
 
 
 @dataclass(frozen=True)
@@ -1496,6 +1514,74 @@ def witnessed_perception_exchange(fragments, roles, blocks, order, speaker, *, m
             continue
         if proof:=_uninterrupted_proof(blocks[first:first+9],manual):
             yield [(q,owner) for q,owner in assignments if speaker(q) is None and q['speaker'] is None],proof
+
+
+def witnessed_difficulty_question(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Identify a comparative challenge and its confirmation from the surrounding speakers."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(len(groups)-4):
+        exchange = groups[i:i+5]
+        if tuple(map(len,exchange))!=(2,1,1,1,2):
+            continue
+        scene = exchange[0][0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in exchange]
+        if any(row is None for row in rows):
+            continue
+        opening,reaction,question,answer,closing = rows
+        start = order[opening.block.id]
+        if (any(order[row.block.id]!=start+offset for offset,row in enumerate(rows))
+                or any(row.after.strip() for row in rows)
+                or any(row.before.strip() for row in (opening,question,answer,closing))):
+            continue
+        lead = opening.tag()
+        first,last = closing.parts
+        end = ACKNOWLEDGING_TAG.fullmatch(closing.text,first['end'],last['start'])
+        puzzled = NAMED_PUZZLED_LOOK.fullmatch(reaction.before)
+        if (not lead or not end or lead['actor'].casefold()!=end['actor'].casefold() or not puzzled
+                or not PUZZLED_REPLY.fullmatch(reaction.words()) or not RECEIVES_CONFIRMATION.fullmatch(closing.words(0))):
+            continue
+        actor = lead['actor'].casefold()
+        if SUBJECT[puzzled['target']]!=actor:
+            continue
+        assessment = DIFFICULTY_RESULT.fullmatch(opening.words())
+        challenge = question.words()
+        if (not assessment or not OBJECTION.match(challenge) or not SECOND_PERSON.search(challenge)
+                or not challenge.endswith('?') or not CONFIRMS_COMPARISON.fullmatch(answer.words().lstrip(' .…'))
+                or not any(re.search(r'\b'+term+r'\b',challenge,re.I)
+                           for term in DIFFICULTY_CONTRAST[assessment['degree'].casefold()])):
+            continue
+        names = named_roles(roles,scene)
+        listeners = addressed_owners(puzzled['name'],names)
+        if len(listeners)!=1:
+            continue
+        listener, = listeners
+        for focus in range(start-1,max(-1,start-7),-1):
+            prose = _body_source(blocks[focus],manual)
+            gaze = MUTUAL_LOOK.match(prose) if prose else None
+            if gaze and (gaze['actor'].casefold()==actor and SUBJECT[gaze['target']]==actor
+                         and all(addressed_owners(gaze[key],names)=={listener} for key in ('name','returned'))):
+                break
+        else:
+            continue
+        for anchor in range(focus-1,max(-1,focus-17),-1):
+            prose = _body_source(blocks[anchor],manual)
+            if not prose or NEW_PARTICIPANT.search(prose):
+                break
+            action = NAMED_POSSESSIVE_ACTION.match(prose)
+            if action and (owners:=addressed_owners(action['name'],names)):
+                if len(owners)!=1 or listener in owners or action['possessive']!=POSSESSIVE[actor]:
+                    break
+                observer, = owners
+                assignments = [(question.quotes[0],observer),(answer.quotes[0],listener)]
+                witnesses = [(q,observer) for q in (*opening.quotes,*closing.quotes)]+[(reaction.quotes[0],listener)]
+                if (not compatible(roles[observer],actor)
+                        or any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',())
+                               for q,owner in (*assignments,*witnesses))
+                        or any(q['speaker'] not in (None,owner) for q,owner in assignments)):
+                    break
+                if proof:=_uninterrupted_proof(blocks[anchor:start+5],manual):
+                    yield [(q,owner) for q,owner in assignments if speaker(q) is None and q['speaker'] is None],proof
+                break
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):

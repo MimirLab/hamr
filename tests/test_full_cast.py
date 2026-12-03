@@ -6726,3 +6726,33 @@ def test_named_participants_confirm_a_reported_inspection_through_the_question(c
         assert any(u['text']=='he told her.' and u['cast']['speaker']=='narrator' for u in result['utterances'])
     else:
         assert not any(q.get('basis')=='verified_cast_report' for q in selected)
+
+
+@pytest.mark.parametrize('case',[
+    'different_expectation','same_expectation','different_reporter','missing_name','new_participant',
+])
+def test_comparative_question_and_affirmation_follow_the_named_pair(case):
+    action = 'He set his wrench on the bench.' if case=='missing_name' else 'Felix set his wrench on the bench.'
+    question = '“You said the lock was easier than this?”' if case=='same_expectation' else (
+        '“You said the lock was much harder than this?”')
+    tag = 'she murmured.' if case=='different_reporter' else 'he murmured.'
+    strings = (
+        action,
+        'Nora entered the workshop.' if case=='new_participant' else 'The latch fell open.',
+        'He looked over at Lina. Lina looked back at him.',
+        '“Really?” he said. “That was surprisingly easy.”',
+        'Lina blinked at him. “What?”',
+        question,
+        '“… yes?”',
+        f'“Good,” {tag} “I can do the others.”',
+    )
+    doc = Document('The old lock','text','comparative-question',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    roles = {name.lower():{'label':name} for name in ('Felix','Lina','Nora')}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    chosen = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block'] in ('5','6')]
+    if case=='different_expectation':
+        assert [q['speaker'] for q in chosen]==['felix','lina']
+        assert all(q['basis']=='verified_cast_report' for q in chosen)
+        assert [p['block'] for p in chosen[-1]['attribution_witness']['parts']]==list(map(str,range(len(strings))))
+    else:
+        assert not any(q.get('basis')=='verified_cast_report' for q in chosen)
