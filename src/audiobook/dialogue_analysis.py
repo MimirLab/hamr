@@ -16,6 +16,14 @@ SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
 LEADING_ELISION = r"(?:t(?:is|was|were|will|would|had)(?:n['’]t)?\b|em\b|change\b|at-a-boy\b|a(?=\s+(?:course|did)\b))"
 LEADING_CONTRACTION = re.compile("'"+LEADING_ELISION,re.I)
 CURLY_CONTRACTION = re.compile("‘"+LEADING_ELISION,re.I)
+ELIDED_UNTIL = re.compile(r"till?[ \t]+(?:he|she|they|we|I|you|it)[ \t]+[a-z]",re.I)
+UNTIL_ACTION = re.compile(
+    r"\b(?P<verb>[a-z]+(?:ed|ing)|held|kept|ran|sat|stood|wait)(?:[ \t]+(?:him|her|me|them|us|it|you))?[ \t]+$",
+    re.I)
+UNTIL_QUOTING_VERBS = frozenset(('asked','answered','called','continued','imagined','ordered','promised','quoted',
+                               'recited','recorded','remembered','suggested','thought','whispered','wrote',
+                               'asking','calling','quoting','remembering','telling','thinking','writing'))
+INLINE_SINGLE_CLOSER = re.compile(r"(?<=[\w.!?,])'(?![\w’'])")
 RECIPIENT_PREFIX = re.compile(r'\bto[ \t]+$',re.I)
 ELIDED_RECIPIENT = re.compile(r"[A-Z][^\W\d_]*(?:-[A-Z][^\W\d_]*)*(?=[.!?]+(?![.!?'’]))")
 CAPITALIZED_DETERMINER = re.compile(r'(?:The|An?)\b')
@@ -307,7 +315,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False,
                mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False,
                adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
-               possessive_voice_beats=False,orphaned_double_marks=False):
+               possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -324,7 +332,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            mixed_elision_closers=mixed_elision_closers,anonymous_replies=anonymous_replies,
                            mixed_single_siblings=mixed_single_siblings,adverbial_cutoff_restarts=adverbial_cutoff_restarts,
                            postposed_outcries=postposed_outcries,altered_voice_reports=altered_voice_reports,
-                           possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks)
+                           possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks,
+                           elided_until=elided_until)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -343,7 +352,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 mixed_elision_closers=mixed_elision_closers,anonymous_replies=anonymous_replies,
                                 mixed_single_siblings=mixed_single_siblings,adverbial_cutoff_restarts=adverbial_cutoff_restarts,
                                 postposed_outcries=postposed_outcries,altered_voice_reports=altered_voice_reports,
-                                possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks)
+                                possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks,
+                                elided_until=elided_until)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -458,7 +468,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False,
                     mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False,
                     adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
-                    possessive_voice_beats=False,orphaned_double_marks=False):
+                    possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False):
     result = QuoteScan()
     stack = []
     sibling_ends = {}
@@ -498,6 +508,14 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                 continue
             if character == "'" and before.isspace() and SPACED_CONTRACTION.match(text, position+1):
                 continue
+            if (elided_until and character=="'" and not stack and before in ' \t'
+                    and ELIDED_UNTIL.match(text,position+1)):
+                paragraph_start = text.rfind('\n',0,position)+1
+                paragraph_end = text.find('\n',position)
+                action = UNTIL_ACTION.search(text,paragraph_start,position)
+                if (action and action['verb'].casefold() not in UNTIL_QUOTING_VERBS
+                        and not INLINE_SINGLE_CLOSER.search(text,position+1,len(text) if paragraph_end<0 else paragraph_end)):
+                    continue
             if (elided_recipients and not stack and character=="'" and before.isspace()
                     and RECIPIENT_PREFIX.search(text,max(0,position-12),position)
                     and (recipient:=ELIDED_RECIPIENT.match(text,position+1))
@@ -1777,7 +1795,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           mixed_elision_closers=identity_revision>=154,anonymous_replies=identity_revision>=155,
                           mixed_single_siblings=identity_revision>=163,adverbial_cutoff_restarts=identity_revision>=169,
                           postposed_outcries=identity_revision>=175,altered_voice_reports=identity_revision>=181,
-                          possessive_voice_beats=identity_revision>=188,orphaned_double_marks=identity_revision>=189)
+                          possessive_voice_beats=identity_revision>=188,orphaned_double_marks=identity_revision>=189,
+                          elided_until=identity_revision>=196)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines

@@ -612,3 +612,26 @@ def test_empty_opening_mark_after_a_prose_cutoff_does_not_enclose_the_next_parag
     assert quote.depth==0 and source[quote.start:quote.end]==dialogue
     for unclear in (source.replace('starting to—','starting to.'),source[:-1]):
         assert quotations(unclear,orphaned_double_marks=True)==quotations(unclear)
+
+
+def test_narrative_elided_until_releases_later_quotes_and_keeps_the_words():
+    source = '\n\n'.join((
+        "They held him 'till he could stand, repeating, \"Easy now.\"",
+        "He remembered his sister saying 'I told you so.' He smiled.",
+        '“I am all right,” said Leo.',
+    ))
+    scan = quotations(source,elided_until=True)
+    assert not scan.unresolved
+    assert [(source[q.start:q.end],q.depth) for q in scan.quotations]==[
+        ('"Easy now."',0),("'I told you so.'",0),('“I am all right,”',0)]
+    assert source.startswith("They held him 'till")
+
+
+def test_elided_until_does_not_consume_real_single_quotation_boundaries():
+    for source in (
+        "He remembered 'till he forgot' as an unusual expression.",
+        "She called 'till he comes home.\n\n'Then we can begin.'",
+        "The song ended with 'till he had no more time.'",
+        "'Till he returns,' said Leo, 'the door stays locked.'",
+    ):
+        assert quotations(source,elided_until=True)==quotations(source)
