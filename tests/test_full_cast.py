@@ -7575,3 +7575,41 @@ def test_short_clarification_uses_the_other_speaker_after_an_announced_topic():
     question, = [q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='question']
     labels = {role['id']:role['label'] for role in cast['roles']}
     assert labels[question['speaker']]=='Tessa' and question['basis']=='verified_cast_report'
+
+
+@pytest.mark.parametrize('recognized,shown,applies',[
+    ('Glass Captain','Mara',True),
+    ('Harbor Captain','Mara',False),
+    ('Glass Captain','Rina',False),
+])
+def test_full_epithet_resolves_only_the_short_title_in_the_continuing_exchange(recognized,shown,applies):
+    paragraphs = {
+        'other':'“The tide is turning,” said the Captain.',
+        'chapter':'Chapter Two',
+        'recognition':f'“You’re the {recognized}!” said Tessa.',
+        'exchange':'“Stay here,” said the Captain. Her voice sounded tired. “You brought your lantern.”',
+        'pause':'She raised a brow.',
+        'question':'“Should I show you mine?”',
+        'next_chapter':'Chapter Three',
+        'action':f'{shown} raised a hand.',
+        'reply':f'“Please sit,” said {shown}.',
+    }
+    doc = Document('The shore','text','recognized-title-at-chapter-break',[
+        Block(block,line,{}) for block,line in paragraphs.items()])
+    doc.metadata['authored_speakers'] = [
+        {'id':'mara','label':'Mara','aliases':['Mara','the Glass Captain']},
+        {'id':'rina','label':'Rina'},
+    ]
+    result = plan(doc,{'full_cast':True})
+    cast = result['full_cast']
+    other = next(q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='other')
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    assert labels[other['speaker']]=='the Captain'
+    affected = [q for q in cast['quotation_fragments'] if q['parts'][0]['block'] in ('exchange','question')]
+    if applies:
+        assert [q['speaker'] for q in affected]==['mara']*3
+        assert all(q['attribution_witness']['parts'][0]['block']=='recognition' for q in affected)
+        assert all(line['cast']['speaker']=='narrator' for line in result['utterances']
+                   if 'voice sounded' in line['text'] or 'raised a brow' in line['text'])
+    else:
+        assert all(q['speaker']!='mara' for q in affected)

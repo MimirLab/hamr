@@ -37,6 +37,15 @@ PRIVATE_INTENT = re.compile(r'(?:And )?(?:he|she) would\b[^.!?\n]{2,100}\.[ \t]*
 REASSURES_GROUP = re.compile(r"\bI(?:['’]ll| will) (?:let|tell|ask|warn|inform|notify)\b",re.I)
 RECOGNIZES_ACCOUNT = re.compile(r"I['’]ve heard of (?:that|them)[.!]",re.I)
 DESCRIPTOR_PUZZLEMENT = r'(?:looked|sounded|seemed) (?:baffled|surprised|puzzled|confused)\.'
+RECOGNIZES_TITLE = re.compile(rf"You(?: are|['’]re) (?P<title>{TITLE})!",re.I)
+POSSESSIVE_VOICE_REPORT = re.compile(
+    r'[ \t]+(?:said|replied|answered|called) (?P<title>the [^.!?\n]{1,50})\.[ \t]+'
+    r'(?:His|Her) voice (?:was|sounded) [^.!?\n]{1,70}\.[ \t]*')
+PAUSES_TO_RESPOND = re.compile(
+    r'(?:He|She) (?:raised an? (?:eye)?brow|nodded|tilted (?:his|her) head|smiled)\.')
+TAKES_ACTION = re.compile(
+    rf'(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}) '
+    r'(?:raised|lifted|held up|extended) (?:an?|his|her) (?:arm|hand)\.')
 
 
 def verified_parts(blocks):
@@ -150,6 +159,63 @@ def visitor_recognizes_subject(sequence,pos,scene,visitor,form):
     if (instructor and instructor!=visitor and witness.get('basis')=='explicit_reporting_clause'
             and (proof:=sequence.proof(pos-2,pos+1,scene,{instructor,visitor}))):
         yield [(response.quotes[0],visitor)],proof,set()
+
+
+def recognized_title_speakers(sequence):
+    """Resolve a shortened title for this exchange using the full title and the named continuation."""
+    blocks = sequence.blocks
+    for pos,group in sequence.turns.items():
+        scene = group[0]['scene']
+        pair = sequence.row(pos,scene,2)
+        reply = sequence.row(pos+2,scene,1)
+        if (not pair or not reply or pair.before.strip() or pair.after.strip()
+                or reply.before.strip() or reply.after.strip() or not reply.words().endswith('?')
+                or not re.search(r'\byour\b',pair.words(),re.I)
+                or not re.search(r'\bmine\?',reply.words(),re.I)
+                or not PAUSES_TO_RESPOND.fullmatch(sequence.text(pos+1) or '')):
+            continue
+        first,second = pair.parts
+        suffix = POSSESSIVE_VOICE_REPORT.fullmatch(pair.text,first['end'],second['start'])
+        short = sequence.speaker(pair.quotes[0])
+        if (not suffix or not short or pair.quotes[0].get('basis')!='explicit_reporting_clause'
+                or scene_scope(sequence.roles[short])!=scene
+                or sequence.roles[short]['label'].casefold()!=suffix['title'].casefold()):
+            continue
+        boundary = pos+3
+        if (boundary>=len(blocks) or blocks[boundary].issue or sequence.scenes[blocks[boundary].id]!=scene+1
+                or not (blocks[boundary].role=='heading' or heading(blocks[boundary])[0]
+                        or NUMBERED_SECTION.fullmatch(blocks[boundary].source))):
+            continue
+        if not (action:=TAKES_ACTION.fullmatch(sequence.text(boundary+1) or '')):
+            continue
+        owner = sequence.names(scene+1).get(action['actor'])
+        if not owner or owner==short or scene_scope(sequence.roles[owner]) is not None:
+            continue
+        confirmations = [index for index in range(boundary+2,min(boundary+6,len(blocks)))
+                         if any(q['scene']==scene+1 and q.get('basis')=='explicit_reporting_clause'
+                                and sequence.speaker(q)==owner for q in sequence.turns.get(index,()))]
+        if not confirmations:
+            continue
+        aliases = {label.casefold() for label,speaker in sequence.names(scene).items()
+                   if speaker==owner and label.casefold().endswith(' '+suffix['title'].casefold().removeprefix('the '))
+                   and label.casefold()!=suffix['title'].casefold()}
+        cues = []
+        for index in range(max(0,pos-8),pos):
+            candidates = sequence.turns.get(index,())
+            earlier = sequence.row(index,scene,len(candidates)) if candidates else None
+            if earlier and any((cue:=RECOGNIZES_TITLE.fullmatch(earlier.words(i)))
+                               and cue['title'].casefold() in aliases
+                               and sequence.speaker(quote) not in (short,owner)
+                               for i,quote in enumerate(earlier.quotes)):
+                cues.append(index)
+        if len(cues)!=1:
+            continue
+        confirmed = confirmations[0]
+        if any(sequence.text(i) is None for i in range(cues[0],confirmed+1) if i!=boundary):
+            continue
+        turns = (*pair.quotes,*reply.quotes)
+        yield [(fragment,owner) for fragment in turns],verified_parts(blocks[cues[0]:confirmed+1]),{
+            fragment['id'] for fragment in turns}
 
 
 def source_continuity(fragments, roles, blocks, order, scenes, visitors):

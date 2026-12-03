@@ -3474,6 +3474,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 attribute(fragment,speaker,'verified_cast_report')
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    reassigned_titles = set()
     if identity_revision>=223:
         from .dialogue_handoffs import named_source_handoffs
 
@@ -3499,6 +3500,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             handoffs = chain(handoffs,source_continuity(list(turns.values()),roles,document.blocks,
                                                        block_order,block_scenes,identified_visitors))
+        title_fragments = set()
+        if identity_revision>=227:
+            from .cast_sequence import SourceSequence
+            from .dialogue_continuity import recognized_title_speakers
+
+            sequence = SourceSequence(document.blocks,block_order,block_scenes,roles,list(turns.values()))
+            title_handoffs = list(recognized_title_speakers(sequence))
+            title_fragments.update(identifier for _,_,identifiers in title_handoffs for identifier in identifiers)
+            handoffs = chain(handoffs,title_handoffs)
         for assignments,proof,replaceable in handoffs:
             if not all(supports_handoff(fragment,speaker,replaceable) for fragment,speaker in assignments):
                 continue
@@ -3511,6 +3521,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     remove_owned_span(fragment,report)
                     if current!=speaker and fragment['id'] in replaceable:
                         replaced_roles.add(current)
+                        if fragment['id'] in title_fragments:
+                            reassigned_titles.add(current)
                 attribute(fragment,speaker,'verified_cast_report',report)
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
@@ -3523,6 +3535,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             narrated_action_groups.setdefault(fragment['id'],[]).append(parts)
     if replaced_roles:
         used_roles = {fragment['speaker'] for fragment in turns.values()}
+        for role in reassigned_titles & used_roles:
+            # A short title may still belong to a different speaker in
+            # another scene. Preserve that role where it still has speech.
+            retained = sorted({fragment['scene'] for fragment in turns.values() if fragment['speaker']==role})
+            original_scope = roles[role].get('scope_scene')
+            if original_scope not in retained:
+                roles[role]['scope_scene'] = retained[0]
+                if len(retained)>1:
+                    roles[role]['scope_scenes'] = retained
         for role in replaced_roles-used_roles-initial_roles.keys():
             roles.pop(role)
     for turn,observed in reports.items():
