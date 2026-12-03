@@ -153,6 +153,29 @@ RETURNS_TO_FORM = re.compile(
     r'(?:(?P<possessive>his|her) (?:normal|usual|original|own) (?:size|shape|form|self)'
     r'|normal(?: (?:human )?(?:size|shape|form))?)\b')
 
+RECALLED_CONTEST = re.compile(
+    r"you (?:said|mentioned|told me) (?:that )?you(?:[’']d| had)? "
+    r"(?:fought|faced|raced|challenged|competed with|trained with|sparred with|played against|went up against)"
+    r" (?P<opponent>[^,.!?]{2,90})[,.?]",re.I)
+OUTCOME_BASE = {
+    'beat':'beat','defeated':'defeat','bested':'best','overpowered':'overpower',
+    'outmatched':'outmatch','outpaced':'outpace','outplayed':'outplay','won against':'win against',
+}
+PAST_OUTCOME = '|'.join(OUTCOME_BASE)
+PREDICTED_OUTCOME = '|'.join(OUTCOME_BASE.values())
+RECALLED_OUTCOME = re.compile(
+    rf"(?i:yeah|yes|right|sure|that[’']s right),[ \t]+(?P<name>{REPORT_NAME}),[ \t]+"
+    rf"(?P<subject>he|she|they) (?P<verb>{PAST_OUTCOME})\b[^.!?]{{0,80}}\bme\b")
+ASKS_COMPARISON = re.compile(
+    r'how (?:strong|fast|good|skilled|tough|dangerous) (?:is|was|are|were) (?P<subject>he|she|they)'
+    r'(?P<relative> (?:compared to|relative to|next to|against) me)?\?',re.I)
+COMPARED_TO_ASKER = re.compile(r'(?:compared to|relative to|next to|against) me[.?]',re.I)
+REQUESTS_CANDOR = re.compile(r'(?:honest|honestly|do you want the truth|you want the truth)\?',re.I)
+INVITES_CANDOR = re.compile(r'(?:yes|go ahead|be honest|please do|I do)[.!]',re.I)
+PREDICTS_OUTCOME = re.compile(
+    rf'(?P<subject>he|she|they) (?:can|could|would|will|might) (?:(?:probably|easily|likely|definitely) )?'
+    rf'(?P<verb>{PREDICTED_OUTCOME})\b[^.!?]{{0,50}}\byou\b',re.I)
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -781,6 +804,73 @@ def witnessed_altered_form_dialogue(fragments, roles, blocks, order, speaker, *,
             continue
         if proof:=_uninterrupted_proof(blocks[start-1:start+6],manual):
             yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
+
+
+def witnessed_recalled_outcome(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Connect a recalled first-person outcome to the named speaker who compares it."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(len(groups)-3):
+        prompt,answer,comparison = groups[i:i+3]
+        if len(prompt)!=1 or len(answer)!=1 or len(comparison) not in (1,2):
+            continue
+        asker = speaker(prompt[0])
+        if (not asker or speaker(answer[0]) is not None or speaker(comparison[0])!=asker
+                or comparison[0].get('basis')!='explicit_reporting_clause'):
+            continue
+        scene = prompt[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in (prompt,answer,comparison)]
+        if any(row is None for row in rows):
+            continue
+        opening,reply,relative = rows
+        start = order[opening.block.id]
+        if [order[row.block.id] for row in rows[1:]]!=[start+1,start+2]:
+            continue
+        recall = RECALLED_CONTEST.fullmatch(opening.words())
+        outcome = RECALLED_OUTCOME.match(reply.words().lstrip(' .…'))
+        question = ASKS_COMPARISON.fullmatch(relative.words(0))
+        if (not recall or not outcome or not question or outcome['subject']!=question['subject'].casefold()
+                or opening.before.strip() or reply.before.strip() or reply.after.strip() or relative.before.strip()
+                or opening.after.strip() and prompt[0].get('basis')!='explicit_reporting_clause'):
+            continue
+        if len(comparison)==2:
+            if (question['relative'] or relative.after.strip() or speaker(comparison[-1]) not in (None,asker)
+                    or not COMPARED_TO_ASKER.fullmatch(relative.words())):
+                continue
+        elif not question['relative']:
+            continue
+        if re.fullmatch(REPORT_NAME,recall['opponent']) and recall['opponent'].casefold()!=outcome['name'].casefold():
+            continue
+        end_index = i+3
+        if len(groups[end_index])!=1:
+            continue
+        closing = _source_paragraph(groups[end_index],scene,blocks,order,manual)
+        candor_role = None
+        if closing and REQUESTS_CANDOR.fullmatch(closing.words()) and i+5<len(groups):
+            permission_group,following = groups[i+4:i+6]
+            if len(permission_group)!=1 or len(following)!=1:
+                continue
+            candor_role = speaker(closing.quotes[0])
+            permission = _source_paragraph(permission_group,scene,blocks,order,manual)
+            if (not candor_role or not permission or permission.before.strip() or permission.after.strip()
+                    or not INVITES_CANDOR.fullmatch(permission.words()) or speaker(permission_group[0])!=asker
+                    or order[closing.block.id]!=start+3 or order[permission.block.id]!=start+4):
+                continue
+            end_index = i+5
+            closing = _source_paragraph(following,scene,blocks,order,manual)
+        if not closing or order[closing.block.id]!=start+end_index-i:
+            continue
+        assessor, = closing.quotes
+        owner = speaker(assessor)
+        forecast = PREDICTS_OUTCOME.match(closing.words().lstrip(' .…'))
+        if (not owner or owner==asker or candor_role not in (None,owner)
+                or assessor.get('basis')!='explicit_reporting_clause' or not forecast
+                or forecast['subject'].casefold()!=outcome['subject']
+                or forecast['verb'].casefold()!=OUTCOME_BASE[outcome['verb']]
+                or owner in answer[0].get('excluded_speakers',())
+                or addressed_owners(outcome['name'],named_roles(roles,scene)) & {asker,owner}):
+            continue
+        if proof:=_uninterrupted_proof(blocks[start:order[closing.block.id]+1],manual):
+            yield [(answer[0],owner)],proof
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):

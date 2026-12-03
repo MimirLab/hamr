@@ -3301,3 +3301,58 @@ def test_altered_form_keeps_the_performers_role_only_through_a_witnessed_return(
     if case=='same_performer':
         assert all(q['attribution_witness']['parts']==context for q in quotes)
         assert all(u['cast']['speaker']=='narrator' for u in result['utterances'] if 'like grinding stone' in u['text'])
+
+
+@pytest.mark.parametrize('case',[
+    'direct_source','model_context','different_person','different_outcome','different_speaker','uncovered_source',
+])
+def test_recalled_outcome_uses_the_named_comparison_and_the_repeated_perspective(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    contest = 'Dean Porter' if case=='different_person' else 'the defending champion'
+    opening = f'“You said you raced {contest}.”'
+    if case=='direct_source':
+        opening = f'“You said you raced {contest},” said Finn.'
+    verb = 'defeat' if case=='different_outcome' else 'outpace'
+    strings = (
+        opening,'“Yes, Lucinda Moore, she outpaced me down the stretch. It hurt.”',
+        '“How fast is she?” said Finn. “Compared to me.”',
+        *(() if case=='direct_source' else ('Mira looked at him. “Honestly?”','“Go ahead.”')),
+        f'“She could probably {verb} you on the last turn,” said Mira, smiling.',
+    )
+    doc = Document('A race','text','recalled-contest',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    config = {'roles':{name.lower():{'label':name} for name in ('Mira','Finn','Nora')}}
+    if case=='direct_source':
+        result = plan(doc,{'full_cast':config})
+    else:
+        raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+        context = [{'block':str(i),'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+                   for i,line in enumerate(strings)]
+        trusted = {'0':'finn','3':'nora' if case=='different_speaker' else 'mira','4':'finn'}
+        decisions = {}
+        target_id = None
+        for target in cast_analysis.targets(raw):
+            part, = target['parts']
+            if owner:=trusted.get(part['block']):
+                decisions[target['id']] = {'speaker':owner,'parts':target['proof'],'request_sha256':'dialogue'}
+            elif part['block']=='1':
+                target_id = target['id']
+                decisions[target_id] = {'speaker':None,'parts':target['proof'],'request_sha256':'reply',
+                                        'attribution_review':{'verdict':'conflict','proposed_speaker':'mira',
+                                                              'reviewed_speaker':'finn'}}
+        receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+                   'decisions':decisions,'oversized':[],'runs':[
+                       {'request_sha256':'dialogue','targets':[q for q in decisions if q!=target_id],'source':context},
+                       {'request_sha256':'reply','targets':[target_id],
+                        'source':context[:-1] if case=='uncovered_source' else context}]}
+        result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    selected, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='1']
+    expected = 'mira' if case in ('direct_source','model_context') else None
+    assert selected['speaker']==expected
+    if expected:
+        assert [part['block'] for part in selected['attribution_witness']['parts']]==list(map(str,range(len(strings))))
+        assert selected['basis']==('verified_cast_report' if case=='direct_source' else 'cast_exchange')
+        assert actor_rows(result,strings[1])==['Mira']
