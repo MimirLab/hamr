@@ -9,7 +9,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 35
+ROLE_EVIDENCE_REVISION = 36
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -140,6 +140,12 @@ OUTLOOK_SIGNALS = (
     r'what [^.!?]{1,25} lived for|most important thing in [^.!?]{1,25} life)\b',
     r'\bfrom (?:now|then|that (?:day|night|point)) on, [^.!?]{1,65}\b(?:decided|resolved|vowed)\b',
 )
+OWNED_PRINCIPLE = re.compile(
+    r'\b(?:my (?:guiding principle|motto|rule in life) (?:is|has always been)|'
+    r'I (?:live by|have always lived by) (?:one|a|this) (?:rule|principle|motto))\b',re.I)
+PRINCIPLE_FRAME = re.compile(
+    r"(?:that['’]s|that is) the (?:thing|point) about (?:being|us|(?:\w+ ){1,4}like (?:us|me))\b",re.I)
+GENERAL_ADVICE = re.compile(r"\b(?:you|we)(?:['’]ve)? (?:have to|got to|gotta|must)\b",re.I)
 OUTLOOK_QUESTION = (
     ' Keep a stated principle or source of satisfaction when it makes their choices '
     'in other situations intelligible. A new resolution establishes their intention '
@@ -254,6 +260,27 @@ def ascribed_outlook_bases(row,role,cue, *, verify_reports=False):
                and part['start']<=match.start()<match.end()<=part['end'] for part in spans):
             bases.add('self_report')
     return sorted(bases)
+
+
+def spoken_outlook_sources(rows, role, block_order):
+    """Find owned statements of principle and the immediately attached explanation."""
+    sources = set()
+    previous = None
+    for row,weight in rows:
+        text = row['source']['text']
+        speech = row['speech']
+        marks = [mark for mark in speech if weight>=2 and mark['speaker']==role and mark['basis'] in DIRECT]
+        owned = [text[mark['start']:mark['end']].strip(' “\"”') for mark in marks]
+        if any(OWNED_PRINCIPLE.search(line) for line in owned):
+            sources.add(row['id'])
+        if (previous and marks and marks[0] is speech[0]
+                and row['scene']==previous['scene'] and row['chapter']==previous['chapter']
+                and block_order[row['source']['block']]==block_order[previous['source']['block']]+1
+                and len(GENERAL_ADVICE.findall(owned[0]))>=2):
+            sources.update((previous['id'],row['id']))
+        # A general introduction can carry into the very next paragraph. A directive on its own cannot.
+        previous = row if marks and marks[-1] is speech[-1] and PRINCIPLE_FRAME.match(owned[-1]) else None
+    return sources
 
 
 def reflection_context(corpus, block_order):
@@ -889,6 +916,9 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                              and outlook_cue.search(row['source']['text'])
                              and (bases:=ascribed_outlook_bases(
                                  row,role,outlook_cue,verify_reports=role_evidence_revision>=32))}
+            if role_evidence_revision>=36:
+                for identifier in spoken_outlook_sources(rows,role,analysis.block_order):
+                    outlook_bases[identifier] = sorted(set(outlook_bases.get(identifier,()))|{'self_report'})
             ascribed = [(row,weight) for row,weight in rows if row['id'] in outlook_bases]
             if ascribed:
                 groups.append(('outlook',(('wants_and_costs',),None,FOCUSED_OUTLOOK_QUESTION),None))

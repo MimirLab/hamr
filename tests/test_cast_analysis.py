@@ -433,6 +433,43 @@ def test_checked_character_evidence_can_follow_a_named_explanation(tmp_path, int
     assert {quote['basis'] for quote in continuations}=={'enhanced_cast'}
 
 
+@pytest.mark.parametrize(('scenario','expected'), [
+    ('stated_motto',1),('framed_advice',2),('ordinary_orders',0),
+    ('different_speaker',0),('interrupting_turn',0),('residence',0),
+])
+def test_outlook_retrieval_uses_owned_speech_and_an_uninterrupted_frame(tmp_path, scenario, expected):
+    from audiobook import cast_evidence
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'observatory.txt'
+    if scenario=='stated_motto':
+        text = '“My rule in life is to leave the door open behind me,” said Nessa.'
+    elif scenario=='residence':
+        text = '“I live by the old canal,” said Nessa.'
+    else:
+        frame = 'We are almost there' if scenario=='ordinary_orders' else 'That’s the thing about sailors like us'
+        reply = '“You have to keep watch! You’ve gotta stay curious,” said '
+        interrupt = '“It will rain,” said Jon.\n\n' if scenario=='interrupting_turn' else ''
+        addressee = 'Jon' if scenario=='different_speaker' else 'Nessa'
+        text = f'“{frame},” said Nessa.\n\n{interrupt}{reply}{addressee}.'
+    source.write_text(text,encoding='utf-8')
+    graph = Analysis(inspect_source(source),{})
+    role = next(role for role,row in graph.roles.items() if row['label']=='Nessa')
+
+    def outlook(revision):
+        return [packet for packet in cast_evidence.packets(graph,4096,role_evidence_revision=revision)
+                if packet['role']==role and packet['group']=='outlook']
+
+    assert outlook(35)==[]
+    packets = outlook(36)
+    if expected:
+        packet, = packets
+        assert len(packet['evidence'])==expected
+        assert packet['outlook_bases']=={item['id']:['self_report'] for item in packet['evidence']}
+    else:
+        assert packets==[]
+
+
 def test_exchange_evidence_supports_delivery_without_claiming_the_speakers_history():
     from audiobook.cast_claims import witness_supports_actor
 
