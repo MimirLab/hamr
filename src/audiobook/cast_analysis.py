@@ -95,6 +95,23 @@ ANONYMOUS_PERSON = re.compile(
     r'\b(?:an?|the|another|some|this|that) (?:stranger|person|visitor|guest|'
     r'man|woman|boy|girl|fellow|gentleman|lady)\b',re.I)
 
+NOTICES_PARTNER_LOOKING = re.compile(
+    rf'(?:^|(?<=[.!?])[ \t]+)(?P<subject>He|She) (?:found|noticed|saw|caught) '
+    rf'(?P<observer>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?:looking|staring|gazing|glancing) '
+    r'(?:back )?at (?P<target>him|her)(?:, [a-z-]+(?: [a-z-]+){0,3})?\.[ \t]*\Z')
+QUESTIONS_THE_LOOK = re.compile(
+    r"(?:what|what is it|what['’]s (?:wrong|the matter)|something (?:wrong|the matter)|yes)\?",re.I)
+LOOKING_PARTNER_REACTS = re.compile(
+    r'(?P<actor>he|she) (?:blinked|flinched|blushed|started|looked away|looked up|straightened)'
+    r'(?: and (?:jerked up|drew back|looked (?:up|down|away)))?\.[ \t]*',re.I)
+GESTURES_AT_QUESTIONER = re.compile(
+    r'[ \t]*(?P<actor>he|she) (?:(?:flapped|waved|raised|lifted) (?:a|his|her) hand|pointed|gestured|nodded)'
+    r' (?:at|to|towards?) (?P<target>him|her)\.[ \t]*',re.I)
+
+REACTION_SPEECH_TAG = re.compile(
+    rf'{PRONOUN_TAG.pattern}(?:[ \t]+[a-z]+ly|,[ \t]+(?:blushing|flushing|smiling|grinning|frowning|'
+    r'sighing|nodding|hesitating|stammering)(?:[ \t]+[a-z]+ly)?)?[.!][ \t]*',re.I)
+
 PROGRESS_PHASES = {
     'source_retrieval': 'Finding character evidence',
     'identity': 'Checking character identities',
@@ -861,6 +878,107 @@ def narrated_exchange_witnesses(analysis, fragments, speaker, conflicts):
             yield unresolved,actor,{'kind':'exchange','parts':proof}
 
 
+def continued_reaction_witness(analysis, prior, opening, question_index, subject, partner, names, verified):
+    """Carry an exact source-backed actor through intervening narration in the same scene."""
+    from .dialogue_context import narration_index
+    from .dialogue_exchange import NEW_PARTICIPANT
+    from .dialogue_explanations import _uninterrupted_proof
+
+    identifier = prior[-1]['id']
+    actor,witness = verified.get(identifier,(None,None))
+    if not witness or actor==partner:
+        return None
+    parts = witness['parts'] if witness.get('kind')=='exchange' else [witness]
+    last = opening.parts[-1]
+    preceding_end = opening.parts[-2]['end'] if len(prior)>1 else 0
+    if beat:=SPEAKER_GESTURE.search(opening.text[preceding_end:last['start']]):
+        pronoun = beat['subject'].casefold()
+        cue_start,cue_end = preceding_end+beat.start('subject'),last['end']
+    elif (tag:=opening.tag()) and len(prior)==1:
+        pronoun = tag['actor'].casefold()
+        cue_start,cue_end = last['start'],last['end']+tag.end()
+    else:
+        return None
+    if (pronoun!=subject or parts[-1]['block']!=opening.block.id
+            or not parts[-1]['start']<=cue_start<cue_end<=parts[-1]['end']):
+        return None
+    start = analysis.block_order[opening.block.id]+1
+    blocks = analysis.document.blocks
+    if not 1<=question_index-start<=12:
+        return None
+    bridge = '\n\n'.join(visible_source(block) for block in blocks[start:question_index])
+    if (NEW_PARTICIPANT.search(bridge) or ANONYMOUS_PERSON.search(bridge)
+            or any(owner not in (actor,partner) for _,_,owner in narration_index(bridge,(),names))):
+        return None
+    if proof:=_uninterrupted_proof(blocks[start:question_index+2],analysis.manual):
+        return actor,{'kind':'exchange','parts':[*parts,*proof]}
+
+
+def directed_reaction_witnesses(analysis, fragments, speaker, verified, conflicts):
+    """Tie a question about a look and a continued response to their printed participants."""
+    from .dialogue_context import addressed_owners, named_roles, narration_index
+    from .dialogue_exchange import NEW_PARTICIPANT, SECOND_PERSON
+    from .dialogue_explanations import FIRST_PERSON, SILENCE, _source_paragraph, _uninterrupted_proof
+
+    blocks = analysis.document.blocks
+    order = analysis.block_order
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for prior,prompt,response,pause,retort in zip(groups,groups[1:],groups[2:],groups[3:],groups[4:]):
+        if tuple(map(len,(prompt,response,pause,retort)))!=(1,2,1,2):
+            continue
+        if not any(q['id'] in conflicts for q in (*prompt,*retort)):
+            continue
+        partner = speaker(response[0])
+        if not partner or speaker(response[1])!=partner:
+            continue
+        scene = prompt[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,analysis.manual)
+                for group in (prompt,response,pause,retort)]
+        if any(row is None for row in rows):
+            continue
+        question,answer,silence,follow = rows
+        a = order[question.block.id]
+        if (a<1 or [order[row.block.id] for row in rows]!=list(range(a,a+4))
+                or question.before.strip() or question.after.strip() or answer.after.strip()
+                or not QUESTIONS_THE_LOOK.fullmatch(question.words())):
+            continue
+        context = visible_source(blocks[a-1])
+        look = NOTICES_PARTNER_LOOKING.search(context)
+        reaction = LOOKING_PARTNER_REACTS.fullmatch(answer.before)
+        first,second = answer.parts
+        gesture = GESTURES_AT_QUESTIONER.fullmatch(answer.text,first['end'],second['start'])
+        if not look or not reaction or not gesture:
+            continue
+        subject = look['subject'].casefold()
+        other,object_pronoun = ('she','him') if subject=='he' else ('he','her')
+        names = named_roles(analysis.roles,scene)
+        if (look['target']!=object_pronoun or reaction['actor'].casefold()!=other
+                or gesture['actor'].casefold()!=other or gesture['target'].casefold()!=object_pronoun
+                or addressed_owners(look['observer'],names)!={partner}):
+            continue
+        if prompt[0]['id'] in conflicts and speaker(prior[-1]):
+            prior_row = _source_paragraph(prior,scene,blocks,order,analysis.manual)
+            if prior_row and (match:=continued_reaction_witness(
+                    analysis,prior,prior_row,a,subject,partner,names,verified)):
+                actor,witness = match
+                yield prompt,actor,witness
+        left,right = follow.parts
+        tag = REACTION_SPEECH_TAG.fullmatch(follow.text,left['end'],right['start'])
+        unresolved = tuple(q for q in retort if speaker(q) is None and q['id'] in conflicts)
+        if (not unresolved or any(speaker(q) not in (None,partner) for q in retort)
+                or any(speaker(q) is None and partner not in conflicts.get(q['id'],()) for q in retort)
+                or not tag or (tag['before'] or tag['after']).casefold()!=other
+                or follow.before.strip() or follow.after.strip()
+                or silence.before.strip() or silence.after.strip() or not SILENCE.fullmatch(silence.words())
+                or not FIRST_PERSON.search(follow.words()) or not SECOND_PERSON.search(follow.words())):
+            continue
+        if (NEW_PARTICIPANT.search(context) or ANONYMOUS_PERSON.search(context)
+                or any(owner!=partner for _,_,owner in narration_index(context[look.start():],(),names))):
+            continue
+        if proof:=_uninterrupted_proof(blocks[a-1:a+4],analysis.manual):
+            yield unresolved,partner,{'kind':'exchange','parts':proof}
+
+
 def pronoun_reply_parts(analysis, first, intervening, reply):
     """Confirm a brief reply by tracing the printed pronouns through two adjacent turns."""
     from .dialogue_context import protected_ownership
@@ -1410,6 +1528,17 @@ def apply(analysis, receipt=None):
         recovered = set()
         for exchange,speaker,witness in narrated_exchange_witnesses(
                 analysis,list(fragments.values()),attributed_name,conflicts):
+            identifiers = [row['id'] for row in exchange]
+            if all(supports_recovery(identifier,speaker,witness) for identifier in identifiers):
+                verified.update((identifier,(speaker,witness)) for identifier in identifiers)
+                recovered.update(identifiers)
+        source_resolved.update(recovered)
+        unavailable.difference_update(recovered)
+        flagged = [row for row in flagged if row['fragment'] not in recovered]
+    if analysis.discovery['identity_revision']>=210 and conflicts:
+        recovered = set()
+        for exchange,speaker,witness in directed_reaction_witnesses(
+                analysis,list(fragments.values()),attributed_name,verified,conflicts):
             identifiers = [row['id'] for row in exchange]
             if all(supports_recovery(identifier,speaker,witness) for identifier in identifiers):
                 verified.update((identifier,(speaker,witness)) for identifier in identifiers)

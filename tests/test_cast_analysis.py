@@ -3622,3 +3622,66 @@ def test_narrated_check_in_and_follow_up_keep_the_named_subject(case):
         assert all(row['speaker'] is None for row in quotes)
     assert all(row['cast']['speaker']=='narrator' for row in result['utterances']
                if any(wording in row['text'] for wording in ('he asked.', 'looked toward', 'He nodded,')))
+
+
+@pytest.mark.parametrize(
+    ('case','asker','respondent'),
+    [('continuous','dev','mira'), ('interrupted',None,'mira'), ('unproved_lead',None,'mira'), ('changed_context',None,'mira'),
+     ('spoken_pause','dev',None), ('different_retort_subject','dev',None), ('different_observer',None,None)],
+)
+def test_directed_reaction_links_established_speakers_across_narration_and_a_pause(case, asker, respondent):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    interruption = 'Owen entered. ' if case=='interrupted' else ''
+    observer = 'Owen' if case=='different_observer' else 'Mira'
+    retort_subject = 'he' if case=='different_retort_subject' else 'she'
+    paragraphs = {
+        'prior':'“Put it on the workbench,” he said.',
+        'activity':interruption+'He sorted the bottles by size and put the jar away.',
+        'look':f'He lifted his sleeve. He noticed {observer} looking at him, wide-eyed.',
+        'question':'“What is it?”',
+        'answer':'She flinched. “Sorry.” she pointed at him. “Your sleeve.”',
+        'pause':'“Oh.”' if case=='spoken_pause' else '“…”',
+        'retort':f'“Really?” {retort_subject} said, blushing. “I knew you would notice.”',
+    }
+    doc = Document('The workshop','text','directed-reactions',
+                   [Block(block,line,{}) for block,line in paragraphs.items()])
+    config = {'roles':{name.casefold():{'label':name} for name in ('Dev','Mira','Owen')}}
+    analysis = Analysis(doc,config,shared_speech=True,identity_revision=for_rules(RULES))
+    source = [{'block':block,'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+              for block,line in paragraphs.items()]
+    choices = {}
+    lead = None
+    for target in cast_analysis.targets(analysis):
+        block,identifier = target['parts'][0]['block'],target['id']
+        if block=='pause':
+            continue
+        owner = 'dev' if block in ('prior','question') else 'mira'
+        review = {'verdict':'tentative','proposed_speaker':owner,'reviewed_speaker':owner}
+        if block=='prior':
+            lead = identifier
+            if case!='unproved_lead':
+                review.update(verdict='supported',witness=source[0])
+        elif block in ('question','retort'):
+            review.update(verdict='conflict',reviewed_speaker='owen')
+            owner = None
+        choices[identifier] = {'parts':target['proof'],'speaker':owner,
+                               'request_sha256':'lead' if block=='prior' else 'request','attribution_review':review}
+    assert sum(choice['speaker'] is None for choice in choices.values())==3
+    assert lead
+    lead_source = [source[0],{**source[1],'visible_sha256':'0'*64}] if case=='changed_context' else source[:2]
+    runs = [{'request_sha256':'lead','targets':[lead],'source':lead_source},
+            {'request_sha256':'request','targets':[item for item in choices if item!=lead],'source':source}]
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'profile':None,
+               'decisions':choices,'runs':runs,'oversized':[]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    for block,expected in [('question',asker),('retort',respondent)]:
+        quotes = [row for row in result['full_cast']['quotation_fragments'] if row['parts'][0]['block']==block]
+        assert [row['speaker'] for row in quotes]==[expected]*(1 if block=='question' else 2)
+        if expected:
+            assert all(row['basis']=='cast_exchange' for row in quotes)
+    narration = [row['cast']['speaker'] for row in result['utterances'] if 'said, blushing' in row['text']]
+    assert narration==['narrator']
