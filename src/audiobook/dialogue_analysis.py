@@ -115,6 +115,11 @@ DELIBERATIVE_QUESTION = re.compile(
 NAMED_DELIVERY_REPORT = re.compile(
     rf'[ \t]+(?P<verb>laughed|gushed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\b'
     r'(?=[ \t]*\.)')
+NAMED_VOCAL_SIGH = re.compile(
+    rf'[ \t]+(?P<verb>sighed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})(?=[ \t]*\.)')
+FACIAL_REPORTING_MANNER = re.compile(
+    r',[ \t]+(?:(?:wryly|faintly|slightly|broadly)[ \t]+)?'
+    r'(?:smiling|smirking|grinning|wincing|frowning|scowling|grimacing)\.[ \t]*')
 NAMED_INSISTENCE = re.compile(
     rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[ \t]+(?P<verb>insisted)\.[ \t]*')
 REPORTED_QUOTE_RESUMPTION = re.compile(
@@ -961,7 +966,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     hesitant_questions=False,grumbled_reports=False,vocal_effort_reports=False,
                     deliberative_questions=False,derisive_reports=False,effortful_completion=False,
                     interposed_comparatives=False,clarification_reports=False,possessive_voice_beats=False,
-                    named_insistence=False,addressed_resumption=False):
+                    named_insistence=False,addressed_resumption=False,delivery_asides=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1249,6 +1254,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             if suffix_match is None and attached:
                 suffix_match = next((candidate for pattern in complete_tags
                                      if (candidate:=reporting_actor(pattern.match(suffix)))),None)
+                if (suffix_match is None and delivery_asides and quote_words.endswith(',')
+                        and (candidate:=NAMED_VOCAL_SIGH.match(suffix))
+                        and person_name(candidate['actor']) and candidate['actor'] not in DAYS
+                        and re.fullmatch(r'[ 	]*\.[ 	]*',suffix[candidate.end():])):
+                    suffix_match = candidate
                 if (suffix_match is None and named_insistence and (candidate:=NAMED_INSISTENCE.fullmatch(suffix))
                         and candidate['actor'] not in DAYS and person_name(candidate['actor'])):
                     suffix_match = candidate
@@ -1412,6 +1422,13 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             if reporting_cues and index+1<len(outer):
                 if '\n\n' not in text[quote.end:following]:
                     attachment = VOICE_APPOSITION.fullmatch(suffix,report_last)
+                if (delivery_asides and not (attachment or voice_source or speaking_form)
+                        and match['verb'] in ('said','answered','replied','added','continued')
+                        and person_name(actor) and text[quote.end-2]==','
+                        and seam==following and text[following]==text[quote.start]
+                        and text[outer[index+1].end-2] in '.!?'
+                        and PARAGRAPH_TAIL.match(text,outer[index+1].end)):
+                    attachment = FACIAL_REPORTING_MANNER.fullmatch(suffix,report_last)
                 if comparative_reporting_manner and not (attachment or voice_source or speaking_form):
                     start = offset+report_last
                     if manner_attachment:=COMPARATIVE_REPORTING_MANNER.fullmatch(text,start,following):
@@ -1949,7 +1966,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  effortful_completion=identity_revision>=166,
                                  interposed_comparatives=identity_revision>=167,
                                  clarification_reports=identity_revision>=167,possessive_voice_beats=identity_revision>=188,
-                                 named_insistence=identity_revision>=188,addressed_resumption=identity_revision>=197)
+                                 named_insistence=identity_revision>=188,addressed_resumption=identity_revision>=197,
+                                 delivery_asides=identity_revision>=199)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
