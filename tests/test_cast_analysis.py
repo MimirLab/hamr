@@ -3893,3 +3893,66 @@ def test_named_two_person_exchange_replaces_only_tentative_speaker_choices(case)
             assert quote['attribution_witness']['parts'][0]['block']=='reference'
     assert all(row['cast']['speaker']=='narrator' for row in result['utterances']
                if 'She stared at him' in row['text'] or 'explained.' in row['text'])
+
+
+@pytest.mark.parametrize('case', ['linked', 'other_addressee', 'new_topic', 'other_chair'])
+def test_commissioned_report_resumes_after_the_chairs_brief_approval(case):
+    from audiobook.core import Block, Document
+
+    addressee = 'Ellis' if case=='other_addressee' else 'Park'
+    chair = 'Ellis' if case=='other_chair' else 'Morgan'
+    addition = ('“And by now, the trains should be here.”' if case=='new_topic'
+                else '“And by now, the filters should be ready for the second test.”')
+    paragraphs = {
+        'call':f'“Chief {addressee},” said Morgan. “Please begin your report.”',
+        'beat':'Park straightened his notebook.',
+        'report':'“The pumps are running,” said Park. “I checked the filters during the night.”',
+        'approval':'“Very good.”',
+        'addition':addition,
+        'closing':f'“Excellent,” said {chair}.',
+    }
+    source = Document('The plant','text','commissioned-report-after-approval',
+                      [Block(block,line,{}) for block,line in paragraphs.items()])
+    config = {'roles':{name.lower():{'label':name} for name in ('Morgan','Park','Ellis')}}
+    result = plan(source,{'full_cast':config})
+    quote, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='addition']
+    if case=='linked':
+        assert quote['speaker']=='park' and quote['basis']=='verified_cast_report'
+        assert [part['block'] for part in quote['attribution_witness']['parts']]==list(paragraphs)
+    else:
+        assert quote.get('basis')!='verified_cast_report'
+
+
+@pytest.mark.parametrize('case', ['linked', 'same_name_new_paragraph', 'different_pronoun', 'different_pause'])
+def test_named_reporter_resumes_after_their_pause_without_model_choices(case):
+    from audiobook.core import Block, Document
+    from audiobook.dialogue_explanations import witnessed_named_report_after_pause
+    from audiobook.full_cast import Analysis
+
+    pronoun = 'she' if case=='different_pronoun' else 'he'
+    pauses = 'Price' if case=='different_pause' else 'Hale'
+    paragraphs = {
+        'first':'Hale swallowed. “We reached the bridge,” he said quietly. “The rope won’t hold.”',
+        'pause':f'{pauses} trailed off. Price waited.',
+        'resumes':f'Hale started to sweat. But {pronoun} said quickly, “I’ll bring another rope.”',
+    }
+    if case=='same_name_new_paragraph':
+        del paragraphs['pause']
+    source = Document('The bridge','text','named-reporter-resumes-after-pausing',
+                      [Block(block,line,{}) for block,line in paragraphs.items()])
+    config = {'roles':{'hale':{'label':'Hale'},'price':{'label':'Price'}}}
+    analysis = Analysis(source,config)
+    fragments = analysis.discovery['quotation_fragments']
+    # The opener has already been identified from the earlier exchange.
+    for quote in fragments:
+        if quote['parts'][0]['block']=='first':
+            quote.update(speaker='hale',basis='explicit_reporting_clause')
+    matches = list(witnessed_named_report_after_pause(
+        fragments,analysis.roles,analysis.document.blocks,analysis.block_order,lambda quote:quote['speaker']))
+    if case in ('linked','same_name_new_paragraph'):
+        assignments,proof = matches[0]
+        (quote,owner), = assignments
+        assert len(matches)==1 and quote['parts'][0]['block']=='resumes' and owner=='hale'
+        assert [part['block'] for part in proof]==list(paragraphs)
+    else:
+        assert not matches

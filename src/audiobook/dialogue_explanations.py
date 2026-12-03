@@ -9,7 +9,7 @@ from .dialogue_actions import DIRECTED_WATCH_ASIDE, REPORT_NAME
 from .dialogue_analysis import ADVERBIAL_PRONOUN_REPORT, ALTERED_VOICE_REPORT, OUTCRY_AND_RECOIL, visible_source
 from .dialogue_context import addressed_owners, compatible, named_roles, protected_ownership, vocative
 from .dialogue_exchange import EMBARRASSED_BEAT, NEW_PARTICIPANT, OBJECTION, SECOND_PERSON, VISIT_BREAK
-from .dialogue_identity import heading, normalize_name
+from .dialogue_identity import PERSON_TOKEN, heading, normalize_name
 from .dialogue_visits import ENTRY
 
 
@@ -480,6 +480,27 @@ NAMED_DISBELIEF = re.compile(
 CHALLENGES_REFUSAL = re.compile(r'(?:do you (?:understand|know|realize) what|how can you|you would dare)\b',re.I)
 
 
+FORMAL_REPORT_REQUEST = re.compile(
+    r"\b(?:begin|start|give|present|deliver|read|let['’]s hear)\s+(?:us\s+)?(?:your|the)\s+report\b",re.I)
+REPORT_ADDRESSEE = re.compile(
+    r'(?:(?:general|captain|commander|chief|colonel|lieutenant|director|minister|chair|inspector|sergeant) )?'
+    r'(?P<name>[^,.!?;:]+),',re.I)
+BRIEF_REPORT_APPROVAL = re.compile(
+    r'(?:very good|good|excellent|well done|thank you|understood|indeed|quite right)[,.!]',re.I)
+REPORT_ADDENDUM = re.compile(
+    r"(?:ah|oh|right)?(?:[—–,-][ \t]*)?"
+    r"(?:and (?:by (?:now|this time)|one more thing|we also|I should add)|also|I should (?:add|mention)|"
+    r"one more thing)\b",re.I)
+REPORT_PERSON = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+NAMED_REPORT_PAUSE = re.compile(
+    rf'(?P<name>{REPORT_PERSON}) (?:trailed off|fell silent|stopped speaking|hesitated|paused|swallowed)\.')
+NAMED_REPORT_RESTART = re.compile(
+    rf'(?P<name>{REPORT_PERSON}) (?:started to (?:sweat|shake|tremble|fidget)|'
+    r'swallowed|paused|hesitated|took (?:a|another) breath|looked (?:up|down|away))\.[ \t]+'
+    r'(?:(?:But|Then|Still|Nevertheless),?[ \t]+)?(?P<actor>(?i:he|she)) '
+    r'(?:said|added|continued|resumed|insisted)(?: [a-z]+ly)?,[ \t]*')
+
+
 @dataclass(frozen=True)
 class Paragraph:
     block: Block
@@ -590,6 +611,90 @@ def _uninterrupted_proof(blocks, manual):
     context = [(block,_body_source(block,manual)) for block in blocks]
     if not any(text is None or ENTRY.search(text) or VISIT_BREAK.search(text) for _,text in context):
         return _paragraph_proof(Paragraph(block,text,()) for block,text in context)
+
+
+def witnessed_commissioned_report_resumption(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Continue a named person’s report after the chair briefly acknowledges it."""
+    from .dialogue_context import narration_index
+
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for call,initial,approval,supplement,closing in zip(groups,groups[1:],groups[2:],groups[3:],groups[4:]):
+        if len(call)!=2 or not 1<=len(initial)<=3 or tuple(map(len,(approval,supplement,closing)))!=(1,1,1):
+            continue
+        chair,reporter = speaker(call[0]),speaker(initial[0])
+        if (not chair or not reporter or chair==reporter or speaker(closing[0])!=chair
+                or any(row.get('basis')!='explicit_reporting_clause' for row in (call[0],initial[0],closing[0]))
+                or call[-1].get('speaker')!=chair or any(q.get('speaker')!=reporter for q in initial)
+                or speaker(approval[0]) not in (None,chair) or speaker(supplement[0]) is not None
+                or reporter in supplement[0].get('excluded_speakers',())):
+            continue
+        scene = initial[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual)
+                for group in (call,initial,approval,supplement,closing)]
+        if any(row is None for row in rows):
+            continue
+        request,report,praise,addition,conclusion = rows
+        a,b,c,d,e = (order[row.block.id] for row in rows)
+        if (b-a not in (1,2) or (c,d,e)!=(b+1,b+2,b+3)
+                or any(row.before.strip() for row in rows) or any(row.after.strip() for row in rows[:-1])):
+            continue
+        addressee = REPORT_ADDRESSEE.fullmatch(request.words(0))
+        if (not addressee or not FORMAL_REPORT_REQUEST.search(request.words())
+                or not BRIEF_REPORT_APPROVAL.fullmatch(praise.words())
+                or not BRIEF_REPORT_APPROVAL.fullmatch(conclusion.words())
+                or not REPORT_ADDENDUM.match(addition.words())):
+            continue
+        names = named_roles(roles,scene)
+        if (addressed_owners(request.words(0).rstrip(','),names) or addressed_owners(addressee['name'],names))!={reporter}:
+            continue
+        if b==a+2:
+            transition = _body_source(blocks[a+1],manual)
+            if (not transition or not any(start==0 and owner==reporter
+                                          for start,_,owner in narration_index(transition,(),names))):
+                continue
+        topic = {word.removesuffix('s') for n in range(len(initial)) for word in
+                 ECHO_WORDS.findall(report.words(n).casefold()) if len(word)>=6}
+        added = {word.removesuffix('s') for word in ECHO_WORDS.findall(addition.words().casefold()) if len(word)>=6}
+        if topic.isdisjoint(added):
+            continue
+        if proof:=_uninterrupted_proof(blocks[a:e+1],manual):
+            yield [(supplement[0],reporter)],proof
+
+
+def witnessed_named_report_after_pause(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Resume a source-identified speaker after their named pause and a matching pronoun tag."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for opening,next_turn in pairwise(groups):
+        if len(opening) not in (1,2) or len(next_turn)!=1:
+            continue
+        origin = opening[0]
+        resumed = next_turn[0]
+        who = speaker(origin)
+        if (not who or origin.get('basis')!='explicit_reporting_clause' or any(speaker(q)!=who for q in opening)
+                or speaker(resumed) is not None or who in resumed.get('excluded_speakers',())):
+            continue
+        scene = origin['scene']
+        first = _source_paragraph(opening,scene,blocks,order,manual)
+        second = _source_paragraph(next_turn,scene,blocks,order,manual)
+        if first is None or second is None:
+            continue
+        a,b = (order[row.block.id] for row in (first,second))
+        if b-a not in (1,2) or second.after.strip():
+            continue
+        tag = first.tag()
+        restart = NAMED_REPORT_RESTART.fullmatch(second.before)
+        if not tag or not restart or tag['actor'].casefold()!=restart['actor'].casefold():
+            continue
+        names = named_roles(roles,scene)
+        if addressed_owners(restart['name'],names)!={who}:
+            continue
+        if b==a+2:
+            transition = _body_source(blocks[a+1],manual)
+            pause = NAMED_REPORT_PAUSE.match(transition) if transition else None
+            if not pause or addressed_owners(pause['name'],names)!={who}:
+                continue
+        if proof:=_uninterrupted_proof(blocks[a:b+1],manual):
+            yield [(resumed,who)],proof
 
 
 def witnessed_conditions(fragments, roles, blocks, order, speaker, *, manual=None):

@@ -3254,7 +3254,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                             witnessed_difficulty_followup, witnessed_clarified_expectation,
                                             witnessed_considered_reply, witnessed_echoed_term_questions,
                                             witnessed_capability_exchange, witnessed_membership_request,
-                                            witnessed_object_instruction, witnessed_negotiation_dialogue)
+                                            witnessed_object_instruction, witnessed_negotiation_dialogue,
+                                            witnessed_commissioned_report_resumption, witnessed_named_report_after_pause)
 
         recoveries = (witnessed_explanations,)
         if identity_revision>=174:
@@ -3301,6 +3302,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             recoveries += (witnessed_object_instruction,)
         if identity_revision>=197:
             recoveries += (witnessed_negotiation_dialogue,)
+        if identity_revision>=214:
+            recoveries += (witnessed_commissioned_report_resumption,witnessed_named_report_after_pause)
         for recover in recoveries:
             allow_pronoun_tags = recover in (witnessed_action_exchange,witnessed_named_resumption,
                                              witnessed_renewed_offer,witnessed_rephrased_request,
@@ -3309,7 +3312,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                              witnessed_search_realization,witnessed_guided_descent,witnessed_rescue_warning,
                                              witnessed_fainting_dialogue,witnessed_perception_exchange,
                                              witnessed_difficulty_followup,witnessed_clarified_expectation,witnessed_capability_exchange,
-                                             witnessed_object_instruction, witnessed_negotiation_dialogue)
+                                             witnessed_object_instruction, witnessed_negotiation_dialogue,
+                                             witnessed_named_report_after_pause)
             for assignments,proof in recover(list(turns.values()),roles,document.blocks,block_order,attributed_name):
                 observations = [reports.get(q['id']) for q,_ in assignments]
                 pronouns = ('he','she','it') if recover is witnessed_altered_form_dialogue else ('he','she')
