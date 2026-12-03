@@ -1,5 +1,6 @@
 # hamr development
 
+- Full Cast refreshes stale automatic voice designs when a character has only the narrator reference. Chapter synthesis waits for the refreshed cast. The refresh keeps the saved speaker assignments and reading layout and retains its checkpoint when the local model needs setup.
 - Full Cast can save a fresh book and scan its cast tickets when printed evidence resolves a passage outside the saved model review. A verified correction in a saved model review records both speaker identities in its ticket.
 
 - In development, `hamr series` keeps ordered source editions, links roles after editorial review, and shows the per-volume biographies and citations together. Append a volume and use `series link --extends` to add an appearance while preserving the earlier dossier. Export a cast recipe to reuse a linked actor's exact reference while naming the role as it appears in the destination book.

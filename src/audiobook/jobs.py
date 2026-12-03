@@ -121,6 +121,29 @@ def needs_preparation(job):
     return job.get('intake',{}).get('state')=='pending' or bool(job.get('cast_dossier_refresh'))
 
 
+def prepare_for_speech(store, job, *, refresh_actors=True):
+    from .cast_reference import stale_roles
+
+    jid = job['id']
+    if needs_preparation(job):
+        result = finish_intake(store,jid)
+        if result['status']!='queued':
+            return result
+        job = store.get(jid)
+    if not refresh_actors or job['status'] in ('ready','cancelled') or not stale_roles(job):
+        return None
+    with store.lock('pipeline'), store.lock():
+        job = store.get(jid)
+        roles = stale_roles(job)
+        if not roles or job['status'] in ('ready','cancelled'):
+            return None
+        if not needs_preparation(job):
+            job['cast_dossier_refresh'] = {'state':'pending','roles':roles,'voice_only':True}
+            store.save(job)
+    result = finish_intake(store,jid)
+    return result if result['status']!='queued' else None
+
+
 def finish_dossier_repair(store,jid):
     from .cast_dossier_repair import refresh
 
@@ -131,8 +154,10 @@ def finish_dossier_repair(store,jid):
         stamp = job['updated']
         try:
             plan = job['plan']
+            pending = job['cast_dossier_refresh']
             cast = refresh(store,document(job),plan['policy']['full_cast'],plan['rule_revision'],
-                           store.path(job)/'cast-dossier-repair.json')
+                           store.path(job)/'cast-dossier-repair.json',
+                           actor_roles=pending['roles'] if pending.get('voice_only') else ())
             return repair(store,jid,cast_policy=cast,_dossier_refresh_from=stamp)
         except Error as exc:
             with store.lock(wait=True):
@@ -712,6 +737,8 @@ RENDER_PROGRESS_INTERVAL = 10
 
 def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_session=None,
            *, record_run_metrics=None):
+    from .cast_reference import require_current_actors
+
     if max_new_takes is not None and (type(max_new_takes) is not int or not 1<=max_new_takes<=4096):
         raise Error('render_budget','Choose one to4096 new takes per render batch.')
     if needs_preparation(store.get(jid)):
@@ -731,6 +758,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
             j['status']='ready'; j['error']=None; store.save(j); return summary(store,j)
         if final.exists(): raise Error('output_collision',f'An existing folder at {final} does not match this audiobook job.','Choose another existing output directory and pass it with --output when resuming.')
         if not j['voice']: raise Error('voice_required','Job requires one saved narrator.','Use hamr voice design/clone, then repair JOB --voice NAME.')
+        require_current_actors(j)
         if filehash(Path(j['snapshot']))!=j['document']['source_sha256']: raise Error('snapshot_changed','Immutable source snapshot has changed.')
         if bind_speech(store,j):writejson(store.path(j)/'plan.json',j['plan'])
         started=time.monotonic(); reused=0; rendered=0; retries=0
@@ -1241,6 +1269,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         check_revision(j,expect_revision)
         if _dossier_refresh_from is not None and j['updated']!=_dossier_refresh_from:
             raise Error('pipeline_plan_changed','The saved cast changed during dossier repair.')
+        voice_only = _dossier_refresh_from is not None and j.get('cast_dossier_refresh',{}).get('voice_only')
         if cast_preview or expected_cast_preview is not None:
             from copy import deepcopy
             cast_before=deepcopy(j)
@@ -1440,11 +1469,16 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         replan = reading_changed or (retake is not None and not seed_only)
         reference_refresh=set()
         if replan:
+            from .cast_dossier_repair import pending_attributions, pending_roles, reading_layout
+
             bind_verified_readings(selected_policy,j['repairs'],doc.source_sha256,block_id)
             prior_cast = j['plan'].get('full_cast',{})
+            prior_layout = reading_layout(j['plan']) if voice_only else None
             j['document']=doc.json(); j['plan']=plan(doc,selected_policy,aliases,rule_revision=revision,
                                                    context_reviewer=context_reviewer,automatic_prose=automatic_prose,
                                                    delivery_context=delivery_context)
+            if voice_only and reading_layout(j['plan'])!=prior_layout:
+                raise Error('cast_dossier_attribution_changed','Voice design refresh changed the saved speaker or reading layout.')
             if upgrade_rules and 'full_cast' in j['plan']:
                 j['continued_dialogue_contract'] = continued_dialogue.REVISION
                 j['speech_text_revision'] = speech_text.REVISION
@@ -1453,11 +1487,13 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
 
                 reference_refresh = discard_edited_references(j,prior_cast)
             full_cast.bind(store,j,preserve_choices=cast_policy is None or _dossier_refresh_from is not None)
-            from .cast_dossier_repair import pending_attributions, pending_roles
-
-            attributions = pending_attributions(j['plan'])
+            attributions = [] if voice_only else pending_attributions(j['plan'])
             if cast_policy is not None or upgrade_rules or j.get('cast_dossier_refresh') or attributions:
                 roles = pending_roles(j['plan'])
+                if voice_only:
+                    from .cast_reference import stale_roles
+
+                    roles = sorted(set(roles)|set(stale_roles(j)))
                 if roles or attributions:
                     j['cast_dossier_refresh'] = {'state':'pending','roles':roles,
                                                **({'attributions':attributions} if attributions else {})}

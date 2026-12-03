@@ -43,6 +43,25 @@ def proposed(job, role):
     return proposal if proposal.get('status')=='proposed' else None
 
 
+def stale_roles(job):
+    """Find automatic speakers that need a fresh design before using the narrator binding."""
+    cast = job['plan'].get('full_cast',{})
+    dossiers = cast.get('dossiers',{})
+    speaking = {unit['cast']['speaker'] for unit in job['plan']['utterances'] if 'cast' in unit}
+    narrator = (job.get('voice') or {}).get('reference_sha256')
+    voices = job.get('cast_voices',{})
+    return sorted(role for role in speaking
+                  if dossiers.get(role,{}).get('actor_proposal',{}).get('status')=='needs_refresh'
+                  and automatic(job,role)
+                  and (voices.get(role) or {}).get('reference_sha256') in (None,narrator))
+
+
+def require_current_actors(job):
+    if stale_roles(job):
+        raise Error('cast_actor_refresh', 'Some character voice designs need to be refreshed.',
+                    'Resume the book to refresh the character voices before rendering.')
+
+
 def discard_edited_references(job, prior_cast):
     """Release only automatic bindings explicitly redirected by a role brief."""
     previous = {role['id']:role.get('brief','') for role in prior_cast.get('roles',())}

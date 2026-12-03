@@ -760,12 +760,10 @@ def dispatch(argv=None):
             else:
                 from . import cast_reference, jobs
                 current=s.get(a.job)
-                if jobs.needs_preparation(current):
-                    result=jobs.finish_intake(s,a.job)
-                    if result['status']!='queued':
-                        emit(result,jm)
-                        return 3 if result['status']=='needs_review' else 0
-                    current=s.get(a.job)
+                if result := jobs.prepare_for_speech(s,current,refresh_actors=not a.no_synthesis):
+                    emit(result,jm)
+                    return 3 if result['status']=='needs_review' else 0
+                current=s.get(a.job)
                 if not a.no_synthesis and not current['plan']['issues']:
                     cast_reference.prepare_request(s,current)
                 with s.lock('pipeline'):

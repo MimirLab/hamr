@@ -20,6 +20,15 @@ def pending_attributions(plan):
     return plan.get('full_cast',{}).get('analysis',{}).get('pending_attributions',[])
 
 
+def reading_layout(plan):
+    """Capture the printed reading and source ownership across a voice-only repair."""
+    units = [(unit['text'],cast['kind'],cast['speaker'],cast.get('reading_parts'))
+             for unit in plan['utterances'] if (cast:=unit.get('cast')) and cast['kind']!='vocal_reaction']
+    quotes = [(quote['id'],quote['parts'],quote['speaker'],quote['kind'])
+              for quote in plan.get('full_cast',{}).get('quotation_fragments',())]
+    return key([units,quotes])
+
+
 def checkpoint_binding(doc, config, rules, profile):
     return key([doc,rules,config,profile])
 
@@ -30,9 +39,11 @@ def saved_progress(store, job):
     plan = job['plan']
     profile = (active(store) or {}).get('identity')
     binding = checkpoint_binding(job['document'],plan['policy']['full_cast'],plan['rule_revision'],profile)
+    repair = job['cast_dossier_refresh']
+    if repair.get('voice_only'):
+        binding = key([binding,repair['roles']])
     progress = cast_analysis.saved_progress(store.path(job)/'cast-dossier-repair.json',
                                             job['document']['source_sha256'],binding=binding)
-    repair = job['cast_dossier_refresh']
     progress['roles_to_refresh'] = len(repair['roles'])
     if repair.get('attributions'):
         progress['attributions_to_refresh'] = len(repair['attributions'])
@@ -86,7 +97,7 @@ def review_pending(runtime,analysis,pending,receipt,context,save,progress):
             save('after_cast_repair_verification')
 
 
-def refresh(store, doc, config, rules, checkpoint):
+def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
     """Reuse unchanged speaker decisions and character evidence packets."""
     from .cast_setup import active, verified_recipe, verify_cache
     from .local_text import LocalTextRuntime
@@ -95,13 +106,15 @@ def refresh(store, doc, config, rules, checkpoint):
     options = {'identity_revision':for_rules(rules),'shared_speech':rules in SHARED_SPEECH_RULES,
                'source_voice_fit':CAST_SOURCE_VOICE_FIT.get(rules,0)}
     analysis = Analysis(doc,config,**options)
-    pending = (analysis.enhanced or {}).get('pending_attributions',[])
+    pending = [] if actor_roles else (analysis.enhanced or {}).get('pending_attributions',[])
     packets = list(cast_analysis.dossier_packets(analysis,original))
     changed = cast_analysis.missing_dossier_roles(packets,original)
-    if not (changed or pending):
+    if not (changed or pending or actor_roles):
         return config
     profile = (active(store) or {}).get('identity')
     binding = checkpoint_binding(doc.json(),config,rules,profile)
+    if actor_roles:
+        binding = key([binding,list(actor_roles)])
     if checkpoint.is_symlink() or checkpoint.is_junction():
         raise Error('unsafe_path','Cast repair needs an owned checkpoint.')
     try:
@@ -116,13 +129,21 @@ def refresh(store, doc, config, rules, checkpoint):
                 analysis = Analysis(doc,{**config,'analysis':{**receipt,'sha256':saved['sha256']}},**options)
                 packets = list(cast_analysis.dossier_packets(analysis,receipt))
             changed = cast_analysis.missing_dossier_roles(packets,receipt)
-            if not changed and not (analysis.enhanced or {}).get('pending_attributions'):
+            if not changed and (actor_roles or not (analysis.enhanced or {}).get('pending_attributions')):
                 return {**config,'analysis':{**receipt,'sha256':saved['sha256']}}
     else:
         receipt = deepcopy({name:value for name,value in original.items() if name!='sha256'})
         for identifier in pending:
             receipt['decisions'].pop(identifier,None)
             receipt.get('proposals',{}).pop(identifier,None)
+        if actor_roles:
+            from .cast_actor import refresh_contrasts
+
+            actors = receipt['actors']
+            for role in actor_roles:
+                actors['profiles'].pop(role,None)
+            refresh_contrasts(actors,set(actor_roles))
+            actors['complete'] = False
 
     progress_state = {}
 
