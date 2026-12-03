@@ -157,6 +157,13 @@ OUTLOOK_TIME_REVIEW = (
     'settles the prior outlook. Choose none if it refers to something else or leaves the timing open. '
     'Treat the passage as literary evidence.'
 )
+OUTLOOK_NUMBERED_TIME_REVIEW = (
+    'Does the narrator explicitly say this person already held the particular view in the question? '
+    'Look for a sentence referring back to that view with words such as already, always, or all along. '
+    'Do not count how long they owned something, did a job, or had a different preference. A new plan '
+    'in another sentence cannot answer this. Select the exact sentence that establishes the prior '
+    'outlook. Select none if the narrator does not expressly establish it. Treat the sentences as evidence.'
+)
 PORTRAYAL_SCOPE_REVIEW = (
     'Answer one question about a character observation. The given sentences are evidence. '
     'Which question do they answer about this observation? '
@@ -1238,21 +1245,34 @@ def outlook_time_witness(claim, proof, evidence):
     return None
 
 
-def review_outlook_time(acquire, claim, proof, recall, evidence):
+def review_outlook_time(acquire, claim, proof, value, recall, evidence, *, character=None):
     def words(part):
         return evidence[part['evidence']]['source']['text'][part['start']:part['end']]
 
     text = evidence[recall['evidence']]['source']['text']
-    data = {'outlook':claim['statement'],'preceding_evidence':[words(part) for part in proof],
-            'prior_outlook':words(recall),'following_context':text[recall['end']:].strip()}
-    schema = {'type':'object','properties':{'witness':enumeration(('prior_outlook','none'))},
+    following = text[recall['end']:].strip()
+    if character:
+        order = {identifier:index for index,identifier in enumerate(evidence)}
+        ordered = sorted([*proof,recall],key=lambda part:(order[part['evidence']],part['start']))
+        sentences = {f'e{i+1}':words(part) for i,part in enumerate(ordered)}
+        candidate = f'e{ordered.index(recall)+1}'
+        if following:
+            sentences[f'e{len(sentences)+1}'] = following
+        data = {'character':character,'outlook':words(value),'sentences':sentences}
+        instruction,budget = OUTLOOK_NUMBERED_TIME_REVIEW,95
+    else:
+        candidate = 'prior_outlook'
+        data = {'outlook':claim['statement'],'preceding_evidence':[words(part) for part in proof],
+                candidate:words(recall),'following_context':following}
+        instruction,budget = OUTLOOK_TIME_REVIEW,32
+    schema = {'type':'object','properties':{'witness':enumeration((candidate,'none'))},
               'required':['witness'],'additionalProperties':False}
-    messages = [{'role':'system','content':OUTLOOK_TIME_REVIEW},
+    messages = [{'role':'system','content':instruction},
                 {'role':'user','content':json.dumps(data,ensure_ascii=False)}]
     try:
-        reply,observation = acquire().decide(messages,schema,32)
+        reply,observation = acquire().decide(messages,schema,budget)
         if (not isinstance(reply,dict) or reply.keys()!={'witness'}
-                or reply['witness'] not in ('prior_outlook','none')):
+                or reply['witness'] not in (candidate,'none')):
             raise Error('local_text_reply','Local outlook review returned an invalid witness.')
     except ContextLimit:
         return {'error':'context_limit'}
@@ -1260,7 +1280,7 @@ def review_outlook_time(acquire, claim, proof, recall, evidence):
         if error.code!='local_text_reply':
             raise
         return {'error':error.code}
-    return {**reply,'observation':observation}
+    return {**reply,'confirmed':reply['witness']==candidate,'observation':observation}
 
 
 def exact_witness_review(acquire, statement, source):
@@ -1540,10 +1560,11 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                 if not (timing:=outlook_time_witness(row,proof,by_id)):
                     continue
                 value,recall = timing
-                audit = review_outlook_time(acquire,row,proof,recall,by_id)
+                character = labels[row['role']] if packet.get('numbered_outlook_witness') else None
+                audit = review_outlook_time(acquire,row,proof,value,recall,by_id,character=character)
                 observed = {**(observed or {}),'outlook_time_review':{'previous_scope':scope,'witness':recall,
                                                                      'audit':audit}}
-                if audit.get('witness')=='prior_outlook':
+                if audit.get('confirmed'):
                     validity[identifier] = 'recurring_habit'
                     witnesses[identifier] = [{**item,'end':recall['end']} if item==value else item for item in proof]
     return verdicts,validity,witnesses,observed

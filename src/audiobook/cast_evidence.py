@@ -9,7 +9,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 33
+ROLE_EVIDENCE_REVISION = 34
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -998,6 +998,9 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                         previous.pop('extraction_packet',None)
                         boundary['outlook_commitment'] = True
                         boundary['review_outlook_time'] = True
+                    if role_evidence_revision>=34:
+                        previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                        boundary['numbered_outlook_witness'] = True
                 yield {'id':key([*packet_binding,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
                        'labels':labels,**boundary,**previous,

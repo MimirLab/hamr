@@ -4710,6 +4710,11 @@ def test_characterization_retrieves_a_printed_source_of_satisfaction(tmp_path):
             claim, = claims
             assert claim['stance']==('asserted' if expected=='narrator_assertion' else 'claimed')
             assert 'extraction_packet' not in packet
+    reviewed = list(packets(graph,4096,role_evidence_revision=34))
+    assert older == [packet for packet in reviewed if packet['group']!='outlook']
+    previous = {packet['role']:packet['id'] for packet in final if packet['group']=='outlook'}
+    assert {packet['role']:packet['extraction_packet'] for packet in reviewed
+            if packet['group']=='outlook'}==previous
 
 
 @pytest.mark.parametrize('later,standing',[
@@ -4717,7 +4722,8 @@ def test_characterization_retrieves_a_printed_source_of_satisfaction(tmp_path):
     ('He had known it all along.',False),
     ('Until today she had only cared about the salary.',False),
 ])
-def test_temporal_outlook_review_requires_a_recall_of_the_same_view(later,standing):
+@pytest.mark.parametrize('numbered',[False,True])
+def test_temporal_outlook_review_requires_a_recall_of_the_same_view(later,standing,numbered):
     from audiobook import cast_claims
 
     view = 'Helping the pupils, she thought, was the real reward.'
@@ -4725,7 +4731,8 @@ def test_temporal_outlook_review_requires_a_recall_of_the_same_view(later,standi
     card = {'id':'school','source':{'text':story},'chapter':'The promotion','scene':1,'speech':[],
             'mentions':[{'role':'inez','start':0,'end':4}]}
     packet = {'id':'outlook','group':'outlook','role':'inez','labels':{'inez':'Inez'},'evidence':[card],
-              'check_episode_actor':True,'claim_scope':True,'review_outlook_time':True}
+              'check_episode_actor':True,'claim_scope':True,'review_outlook_time':True,
+              'numbered_outlook_witness':numbered}
     claim = {'role':'inez','statement':'Inez considers helping the pupils the real reward.',
              'scope':'narrative_phase','facet':'wants_and_costs','basis':'narrator_assertion',
              'stance':'asserted','support':[card['id']],'related_role':None}
@@ -4737,7 +4744,7 @@ def test_temporal_outlook_review_requires_a_recall_of_the_same_view(later,standi
         def decide(self,messages,schema,budget):
             calls.append(json.loads(messages[-1]['content']))
             if 'witness' in schema['properties']:
-                return {'witness':'prior_outlook'},{}
+                return {'witness':'e3' if numbered else 'prior_outlook'},{}
             return {'c1':{'verdict':'supported','scope':'narrative_phase','witnesses':['l1','l2']}},{}
 
     verdicts,validity,proof,receipt = cast_claims.review(Reader,packet,[card],[claim])
@@ -4746,8 +4753,12 @@ def test_temporal_outlook_review_requires_a_recall_of_the_same_view(later,standi
     assert len(calls)==(2 if standing else 1)
     assert ('outlook_time_review' in receipt)==standing
     if standing:
-        assert calls[1]['preceding_evidence']==['Inez took the promotion.',view]
-        assert calls[1]['prior_outlook']==later
+        if numbered:
+            assert calls[1]=={'character':'Inez','outlook':view,
+                              'sentences':{'e1':'Inez took the promotion.','e2':view,'e3':later}}
+        else:
+            assert calls[1]['preceding_evidence']==['Inez took the promotion.',view]
+            assert calls[1]['prior_outlook']==later
         assert story[proof[claim_id][1]['start']:proof[claim_id][1]['end']]==f'{view} {later}'
     window = {'evidence':['school'],'claims':[claim],'validity':validity,'witnesses':proof,'verdicts':verdicts}
     ledger = {'revision':cast_claims.REVISION,'packets':{'outlook':{'windows':{'all':window}}}}
