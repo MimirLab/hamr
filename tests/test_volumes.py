@@ -327,6 +327,85 @@ def test_a_reviewed_presentation_uses_the_linked_role_and_preserves_the_book(
         volume_dossier.actor_file(store,series,'code',2,[],presentations=[choice])
 
 
+@pytest.mark.parametrize('form,expected,resonance',(
+    ('ancient lich','lich','hollow and deep'),
+    ('gentle minotaur','minotaur','chest-centered'),
+    ('gigantic demon','giant-demon','hollow and deep'),
+))
+def test_reviewed_later_form_routes_the_earlier_voice(tmp_path,capsys,form,expected,resonance):
+    from audiobook import volume_cast, volume_dossier
+    from audiobook.planner import plan
+
+    first,second = (tmp_path / name for name in ('first.txt','second.txt'))
+    first.write_text('“Open the gate,” said the envoy.',encoding='utf-8')
+    second.write_text(f'The envoy was Mara Vale.\n\nMara Vale had always been a {form}.\n\n'
+                      'Mara Vale was a siren for the role.\n\nMara Vale was a golem in a dream.\n\n'
+                      '“I was a dragon,” said Mara Vale in her usual high-pitched voice.',encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store,'The Envoy',[first,second])
+    prepared = volume_cast.prepare(store,series,'code')
+    earlier,later = (row['roles'][0]['id'] for row in prepared['volumes'])
+    (_, book), (_, sequel) = volumes.documents(store,series)
+    witness = sequel.blocks[0]
+    link = volume_dossier.link(store,series,'code',[earlier,later],
+                               [f'2:{witness.id}:0:{len(witness.source)}'])
+    origins = volume_dossier.dossier(store,series,'code',link['id'])['appearances']
+    assert 'embodiment_observations' not in origins[0]
+    cue, = origins[1]['embodiment_observations']
+    assert cue['form']==expected
+    assert cue['sources'][0]['text']==f'Mara Vale had always been a {form}'
+    assert cue['sources'][0]['source_sha256']==series['volumes'][1]['source_sha256']
+    register, = origins[1]['register_observations']
+    choice = f'{link["id"]}={cue["id"]}'
+    cmd = ['--home',str(store.root),'series','cast-file',series['id'],'1','--cast-analysis','code']
+    assert main([*cmd,'--embodiment',choice,'--register',f'{link["id"]}={register["id"]}'])==0
+    recipe = json.loads(capsys.readouterr().out)
+    role = earlier.partition(':')[2]
+    assert recipe['series_embodiment'][role]=={'link':link['id'],'observation':cue['id'],'form':expected}
+    assert 'Mara Vale' not in json.dumps(recipe)
+    original = plan(book,{'full_cast':{}})
+    final = plan(book,{'full_cast':recipe})
+    cast = final['full_cast']['dossiers'][role]['actor_proposal']
+    assert cast['voice_routes']['embodiment']==expected
+    assert cast['profile']['pitch']=='high' and cast['profile']['resonance']==resonance
+    assert cast['series_embodiment']==recipe['series_embodiment'][role]
+    assert [(item['text'],item['cast']) for item in final['utterances']]==[
+        (item['text'],item['cast']) for item in original['utterances']]
+    older = plan(sequel,{'full_cast':{}},rule_revision='faithful-312')
+    assert all('form_evidence' not in dossier for dossier in older['full_cast']['dossiers'].values())
+    with pytest.raises(Error,match='verified embodiment observation'):
+        volume_dossier.actor_file(store,series,'code',2,[],embodiments=[choice])
+    with pytest.raises(Error,match='one form observation'):
+        volume_dossier.actor_file(store,series,'code',1,[],embodiments=[choice,choice])
+
+
+@pytest.mark.parametrize('location,phrase',(
+    ('first','The envoy was human.'),
+    ('first','The envoy was an old dragon.'),
+    ('second','Mara Vale was a human being.'),
+))
+def test_series_form_rejects_a_conflicting_appearance(tmp_path,location,phrase):
+    from audiobook import volume_cast, volume_dossier
+
+    first,second = (tmp_path / name for name in ('first.txt','second.txt'))
+    first.write_text((f'{phrase}\n\n' if location=='first' else '')+
+                     '“Open the gate,” said the envoy.',encoding='utf-8')
+    second.write_text('The envoy was Mara Vale.\n\nMara Vale was a lich.\n\n'
+                      +(f'{phrase}\n\n' if location=='second' else '')+
+                      '“I have returned,” said Mara Vale.',encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store,'The Envoy',[first,second])
+    cast = volume_cast.prepare(store,series,'code')
+    members = [row['roles'][0]['id'] for row in cast['volumes']]
+    (_, _), (_, later) = volumes.documents(store,series)
+    proof = later.blocks[0]
+    link = volume_dossier.link(store,series,'code',members,[f'2:{proof.id}:0:{len(proof.source)}'])
+    origin = volume_dossier.dossier(store,series,'code',link['id'])['appearances'][1]
+    lich, = [row for row in origin['embodiment_observations'] if row['form']=='lich']
+    with pytest.raises(Error,match='compatible form'):
+        volume_dossier.actor_file(store,series,'code',1,[],embodiments=[f'{link["id"]}={lich["id"]}'])
+
+
 def test_reviewed_later_portrayal_reaches_only_the_linked_actor(tmp_path, capsys):
     from audiobook import cast_actor, cast_analysis, cast_claims, volume_cast, volume_dossier
     from audiobook.full_cast import Analysis

@@ -188,10 +188,15 @@ class Analysis:
         self.document = document
         self.config = config
         self.series_portrayal = {}
+        self.series_embodiment = {}
         if 'series_portrayal' in config:
             from .cast_actor import series_inputs
 
             self.series_portrayal = series_inputs(config)
+        if 'series_embodiment' in config:
+            from .cast_embodiment import series_forms
+
+            self.series_embodiment = series_forms(config)
         self.source_voice_fit = source_voice_fit
         self.shared_speech = shared_speech
         self.roles = {NARRATOR:{'id':NARRATOR, 'label':'Narrator', 'voice':None}}
@@ -277,6 +282,9 @@ class Analysis:
                         or requires_direct_selection(config,role['id'],voice)):
                     role.pop('voice',None)
         self.palette = palette
+        for role in self.series_embodiment:
+            if role not in self.roles or self.roles[role].get('voice'):
+                raise Error('series_embodiment_role','Choose an original actor for the exact linked role in this edition.')
 
     def apply_role_merges(self):
         if 'role_merges' not in self.config:
@@ -615,6 +623,15 @@ class Analysis:
         return result
 
     @cached_property
+    def narrated_forms(self):
+        from .cast_descriptions import linked_bodies, named_descriptions
+
+        result = named_descriptions(self,series_forms=True)
+        for role,clues in linked_bodies(self).items():
+            result.setdefault(role,[]).extend(clues)
+        return result
+
+    @cached_property
     def source_presentations(self):
         from .cast_dossier import source_presentation
 
@@ -644,6 +661,10 @@ class Analysis:
                                               if row['scope'] in ('resolved_reporting_pronoun','reporting_action',
                                                                   'portrayal_age')]):
                 dossiers[role].setdefault('voice_fit_evidence',[]).extend(reports)
+        if self.source_voice_fit>=26:
+            for role,descriptions in self.narrated_forms.items():
+                if role in dossiers:
+                    dossiers[role]['form_evidence'] = descriptions
         receipt = self.config.get('analysis',{})
         scene_direction = None
         biographies = {}
@@ -665,7 +686,8 @@ class Analysis:
                                                           if receipt.get('role_evidence_revision',0)>=26 else {}),
                                                source_age=self.source_voice_fit>=9,
                                                source_voice_fit=self.source_voice_fit,
-                                               series=self.series_portrayal.get(role,())):
+                                               series=self.series_portrayal.get(role,()),
+                                               series_body=self.series_embodiment.get(role)):
                     field = ('actor_analysis' if self.source_voice_fit>=17
                              and proposal['status'] in ('context_limit','local_text_reply')
                              else 'actor_proposal')
@@ -698,7 +720,8 @@ class Analysis:
                 bodies = self.named_bodies.get(role,())
                 descriptions = [*dossier.get('voice_fit_evidence',()),*bodies]
                 if proposal:=source_proposal(self.roles[role],descriptions,recurring,
-                                             allow_placement=self.source_voice_fit>=6):
+                                             allow_placement=self.source_voice_fit>=6,
+                                             series_body=self.series_embodiment.get(role)):
                     dossier['actor_proposal'] = proposal
         if self.source_voice_fit>=7:
             from .cast_actor import complete_source_portrayals

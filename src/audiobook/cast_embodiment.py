@@ -1,6 +1,8 @@
 """Derive an actor's durable vocal body from source-backed descriptions."""
 import re
 
+from .core import Error
+
 
 # These are casting choices. The dossier establishes the body, while the
 # director chooses an audible realization for properties the book leaves open.
@@ -19,16 +21,36 @@ PROFILES = {
 }
 BODY_ALIASES = {'gigantic-demon':'giant-demon'}
 BODY = r'(?:'+'|'.join(name.replace('-',r'[-\u2011 ]') for name in (*PROFILES,*BODY_ALIASES))+r')'
-DESCRIPTION = re.compile(
-    r'\s+(?:is|was)\s+(?P<description>an?\s+'
+BODY_ADJECTIVES = (
     r'(?:(?:old|older|young|ancient|enormous|large|small|tall|stocky|burly|slender|'
     r'weathered|scarred|fearsome|gentle|quiet|grizzled)(?:,\s*|\s+)){0,4}'
-    rf'(?P<body>{BODY}))\b(?=\s*(?:[.!?;,]|$|and\b|from\b))',re.I)
+)
+FORM_END = r')\b(?=\s*(?:[.!?;,]|$|and\b|from\b))'
+DESCRIPTION = re.compile(rf'\s+(?:is|was)\s+(?P<description>an?\s+{BODY_ADJECTIVES}(?P<body>{BODY})'+FORM_END,re.I)
+SERIES_FORM = re.compile(
+    rf'\s+(?:is|was|had always been|has always been)\s+(?P<description>'
+    rf'(?:an?\s+{BODY_ADJECTIVES}(?P<body>{BODY})|(?:an?\s+)?(?P<human>human)(?:\s+being)?)'
+    r'(?:\s+all along)?'+FORM_END,re.I)
+FORM_WORD = re.compile(rf'\b(?:{BODY}|human)\b',re.I)
 LIMITED_BODY = re.compile(
     r"\b(?:only (?:a|an)|once (?:a|an)|in (?:the|a|that|his|her|their) "
     r"(?:play|disguise|dream|vision|portrait|story|costume)|as a child|"
     r"wasn't|was not|never|used to|until|pretend\w*|or so (?:I|we|he|she|they) thought|"
     r"turned (?:back )?into|transformed|no longer)\b",re.I)
+OBSERVATION_ID = re.compile(r'[a-f0-9]{64}')
+
+
+def series_forms(config):
+    forms = config.get('series_embodiment',{})
+    if not isinstance(forms,dict) or (forms and not config.get('source_sha256')):
+        raise Error('series_embodiment_policy','Use a source-bound cast file from hamr series cast-file.')
+    for role, form in forms.items():
+        if (not isinstance(role,str) or not role or role=='narrator' or not isinstance(form,dict)
+                or form.keys()!={'link','observation','form'} or not all(isinstance(item,str) for item in form.values())
+                or form['form'] not in PROFILES
+                or not all(OBSERVATION_ID.fullmatch(form[name]) for name in ('link','observation'))):
+            raise Error('series_embodiment_policy','A selected form observation is invalid.')
+    return forms
 
 
 def body_name(value, source_voice_fit):

@@ -40,6 +40,8 @@ To design an original actor using a habitual register disclosed in another volum
 
 To carry an explicitly narrated presentation into another appearance, read `presentation_observations` and confirm which cue applies during the destination book. Pass `--presentation LINK=OBSERVATION` to `series cast-file`. A source or destination with conflicting explicit cues needs a separate casting choice.
 
+To design a voice for a fantasy form revealed in another volume, read `embodiment_observations` and confirm the form already applies in the destination. Pass `--embodiment LINK=OBSERVATION` to `series cast-file`. A conflicting form or explicit human description requires a separate casting choice.
+
 For a durable motive, public manner or relationship, look for `portrayal_observations` in the enhanced dossier. Check the exact witness and confirm the portrayal also applies in the destination. Pass `--portrayal LINK=OBSERVATION` to `series cast-file` to let the enhanced analysis use it when choosing recurring phrasing for the original actor.
 
 If a later book gives evidence about a linked character without adding a speaking role, use `series link ID --extends LINK --cite VOLUME:BLOCK:START:END` to add the evidence to the dossier.

@@ -265,6 +265,8 @@ The recipe carries a pitch direction and the observation ID. The audiobook keeps
 
 When a linked volume explicitly describes a character's presentation, the dossier lists it under `presentation_observations` with an exact citation. After confirming that the description applies in the destination volume, choose it with `--presentation LINK_ID=OBSERVATION_ID`. The exported cast file can combine it with `--register` for an original actor. The recipe keeps the destination role ID and applies only the selected voice properties. Conflicting explicit presentations in the two appearances require separate casting decisions. The narrator can establish a local presentation by using a title that uniquely identifies the speaking role within the scene.
 
+The `embodiment_observations` list gives exact citations for narrated forms such as lich, minotaur, and giant demon. After confirming the character already has that form in the destination, pass `--embodiment LINK_ID=OBSERVATION_ID` to `series cast-file`. A conflicting form or explicit human description requires a separate casting choice. Hamr uses its built-in acoustic directions for the selected form. You can combine it with `--register`, `--presentation`, and `--portrayal` for an original voice. The exported file binds the selected form to the destination role and includes the observation ID for production review.
+
 With enhanced analysis, the linked dossier also lists `portrayal_observations` for enduring motives, public demeanor, and relationships that have narrator witnesses. Read the citations and choose observations that already apply in the destination volume. A revelation may explain an earlier appearance even when the earlier book gives little to work with.
 
 ```sh

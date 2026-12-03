@@ -81,9 +81,10 @@ def linked_bodies(analysis):
     return results
 
 
-def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False, numerical_ages=False):
+def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False, numerical_ages=False,
+                       series_forms=False):
     """Collect exact subject and description spans for uniquely named speakers."""
-    from .cast_embodiment import DESCRIPTION as BODY_DESCRIPTION, LIMITED_BODY, body_name
+    from .cast_embodiment import DESCRIPTION as BODY_DESCRIPTION, FORM_WORD, LIMITED_BODY, SERIES_FORM, body_name
     from .full_cast import authored_ownership
 
     by_name = defaultdict(set)
@@ -124,6 +125,8 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
         if block.role!='body' or block.issue:
             if groups_possible:
                 narrative.append(None)
+            continue
+        if series_forms and not FORM_WORD.search(block.source):
             continue
         text = visible_source(block)
         scene = scenes[block.id]
@@ -172,10 +175,14 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
                 dimension,value = 'age',AGES[match['noun'].casefold()]
             elif not initial:
                 continue
-            elif bodies:
-                match = BODY_DESCRIPTION.match(text,subject.end(),end)
-                if (not match or LIMITED_BODY.search(text,match.end(),end)
-                        or not (value := body_name(match['body'],analysis.source_voice_fit))):
+            elif bodies or series_forms:
+                pattern = SERIES_FORM if series_forms else BODY_DESCRIPTION
+                match = pattern.match(text,subject.end(),end)
+                if not match or LIMITED_BODY.search(text,match.end(),end):
+                    continue
+                value = ('human' if series_forms and match['human'] else
+                         body_name(match['body'],analysis.source_voice_fit))
+                if not value:
                     continue
                 dimension = 'body'
             elif (match := PORTRAYAL.match(text,subject.end(),end) or (

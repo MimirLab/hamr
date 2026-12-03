@@ -380,7 +380,8 @@ def repeated_pronunciation(reply, accent):
     return echoed
 
 
-def project(role, biography, revision=REVISION, *, narration=(), registers=None, source_age=False, source_voice_fit=0):
+def project(role, biography, revision=REVISION, *, narration=(), registers=None, source_age=False,
+            source_voice_fit=0, series_body=None):
     """Use accepted biography and claims, without copying excerpts or other dossiers."""
     claims = {row['id']:row for row in biography['claims']}
     durable = {}
@@ -456,7 +457,9 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
         ]
     if revision>=5:
         observations = {identifier:row for identifier,row in claims.items() if row['scope'] in STABLE}
-        if body:=actor_body(role,observations,source_voice_fit):
+        if series_body:
+            result['body'] = {'name':series_body['form'],'sources':[series_body['observation']]}
+        elif body:=actor_body(role,observations,source_voice_fit):
             result['body'] = body
         if source_age:
             phase_ages = defaultdict(list)
@@ -519,7 +522,7 @@ def series_inputs(config):
 
 def voice_biographies(analysis, biographies):
     series = getattr(analysis,'series_portrayal',{})
-    for role in series:
+    for role in series.keys() | getattr(analysis,'series_embodiment',{}).keys():
         if role not in analysis.roles or analysis.roles[role].get('voice'):
             raise Error('series_portrayal_role', 'Choose an original actor for the exact linked role in this edition.')
         biographies.setdefault(role, {'claims':[],'sections':[]})
@@ -947,7 +950,7 @@ SOURCE_TRAITS = {
 }
 
 
-def source_proposal(role, descriptions, recurring, *, allow_placement=False):
+def source_proposal(role, descriptions, recurring, *, allow_placement=False, series_body=None):
     """Build a sparse voice direction from exact narrated properties."""
     observations = defaultdict(lambda: defaultdict(list))
     witnesses = {}
@@ -984,6 +987,8 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
     fixed = {name:{'value':value,'sources':sources} for name,options in observations.items()
              if len(options)==1 for value,sources in options.items()}
     body = fixed.pop('body',None)
+    if series_body:
+        body = {'value':series_body['form'],'sources':[series_body['observation']]}
     edition = fixed_properties({'revision':REVISION,'character':role['label'],
                                 'edition_direction':role.get('brief',''),'durable_facts':{},
                                 'narrated_ages':observations.get('age',{})})
@@ -993,7 +998,7 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
     embodiment = body['value'] if body else None
     properties = {name:value for name,value in BODY_PROFILES.get(embodiment,{}).items()
                   if name not in observations and name not in fixed}
-    if (embodiment=='sand-fairy' and 'gesture' in properties
+    if (not series_body and embodiment=='sand-fairy' and 'gesture' in properties
             and any(row['scope']=='narrated_descriptor' and row['value']==embodiment for row in descriptions)):
         properties['gesture'] = 'connected sweep'
     profile = {**properties,**{name:item['value'] for name,item in fixed.items()}}
@@ -1014,6 +1019,7 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False):
             'input_sha256':key([role['id'],profile,body,fixed,witnesses]),
             'profile':profile,**reference_direction(profile,embodiment,' '.join(directions),brief=role.get('brief','')),
             'explicit_voice_properties':fixed,'source_evidence':witnesses,
+            **({'series_embodiment':series_body} if series_body else {}),
             **({'conflicting_voice_properties':conflicts} if conflicts else {}),
             **({'embodiment':{'name':embodiment,'sources':body['sources'],
                               'portrayal_properties':properties}} if body else {})}
@@ -1131,13 +1137,16 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
     projections = {}
     fit = getattr(analysis,'source_voice_fit',0)
     series = getattr(analysis,'series_portrayal',{})
+    series_bodies = getattr(analysis,'series_embodiment',{})
     for identifier,biography in voice_biographies(analysis,dict(biographies)).items():
-        if identifier not in analysis.roles or not (biography['claims'] or identifier in series):
+        if identifier not in analysis.roles or not (biography['claims'] or identifier in series
+                                                    or identifier in series_bodies):
             continue
         role = analysis.roles[identifier]
         registers = analysis.source_registers.get(identifier) if source_registers else None
         projection,_ = project(role,biography,narration=analysis.source_presentations.get(identifier,()),
-                               registers=registers,source_age=fit>=9,source_voice_fit=fit)
+                               registers=registers,source_age=fit>=9,source_voice_fit=fit,
+                               series_body=series_bodies.get(identifier))
         projections[identifier] = projection
         binding = key(projection)
         row = ledger['profiles'].get(identifier,{})
@@ -1246,11 +1255,11 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
 
 
 def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), registers=None, source_age=False,
-            source_voice_fit=0, series=()):
+            source_voice_fit=0, series=(), series_body=None):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
     projection,scene = project(role,biography,ledger['revision'],narration=narration,registers=registers,source_age=source_age,
-                               source_voice_fit=source_voice_fit)
+                               source_voice_fit=source_voice_fit,series_body=series_body)
     row = ledger['profiles'][role['id']]
     if row['input_sha256']!=key(projection):
         return {'status':'needs_refresh','scene_evidence':scene}
@@ -1308,6 +1317,7 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
             **({'portrayal_observations':projection['portrayal_observations']}
                if 'portrayal_observations' in projection else {}),
             **({'series_portrayal':series_receipt} if series_receipt else {}),
+            **({'series_embodiment':series_body} if series_body else {}),
             **({'explicit_voice_properties':fixed} if fixed else {}),
             **({'narrator_presentation':projection['narrator_presentation']}
                if 'narrator_presentation' in projection else {}),
