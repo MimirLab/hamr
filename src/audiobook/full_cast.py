@@ -678,11 +678,11 @@ class Analysis:
         biographies = {}
         if ledger := receipt.get('dossier'):
             from . import cast_actor, cast_claims, cast_persona
-            from .cast_analysis import actor_source_fit, dossier_packets
+            from .cast_analysis import accepted_dossier_evidence, actor_source_fit, dossier_packets
 
             if ledger.get('revision') not in cast_claims.READABLE_REVISIONS:
                 raise Error('cast_analysis_receipt','This character dossier has an unsupported revision.')
-            evidence = cast_claims.accepted(dossier_packets(self,receipt),ledger)
+            evidence = accepted_dossier_evidence(self,dossier_packets(self,receipt),ledger)
             biographies = dict(cast_persona.biographies(evidence,ledger,series=self.series_portrayal))
             actors = receipt.get('actors',{})
             pronunciation = cast_actor.source_pronunciation(self,actors)

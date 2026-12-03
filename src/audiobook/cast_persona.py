@@ -10,7 +10,7 @@ from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 17
+REVISION = 18
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -156,14 +156,56 @@ def witnessed_evidence(claim):
     return claim.get('support',())
 
 
-def evidence_sites(claim, evidence):
-    return tuple(dict.fromkeys((row['chapter'],row['scene']) for identifier in witnessed_evidence(claim)
+def use_repeated_memories(analysis, results, *, revision=REVISION):
+    """Reuse a source-confirmed replay only for its represented performer."""
+    from .cast_dossier import source_part
+
+    if revision<18:
+        return
+    scenes = analysis.discovery['block_scenes']
+    for link in analysis.discovery['identity_links']:
+        if link.get('basis')!='repeated_memory':
+            continue
+        role = analysis.role_redirects.get(link['role'],link['role'])
+        if (dossier:=results.get(role)) is None:
+            continue
+        earlier,later = link['scenes']
+        original = [part for part in link['evidence'] if scenes[part['block']]==earlier]
+        # The first later part is the narrator's replay cue. It belongs to
+        # the later frame and is not part of the original performance.
+        _,*repeated = [part for part in link['evidence'] if scenes[part['block']]==later]
+        performance = [*original,*repeated]
+        if any(not source_part(analysis.blocks,part) or any(
+                span['speaker']!=role and span['start']<part['end'] and part['start']<span['end']
+                for span in analysis.manual.get(part['block'],()))
+               for part in performance):
+            continue
+        block = analysis.blocks[original[0]['block']]
+        origin = (block.locator.get('chapter_id') or block.chapter,earlier)
+        sites = dossier.setdefault('repeated_sites',{})
+        for identifier,card in dossier['evidence'].items():
+            source = card['source']
+            if any(source['block']==part['block'] and source['start']<part['end']
+                   and part['start']<source['end'] for part in original):
+                origin = sites.get(identifier,origin)
+        for identifier,card in dossier['evidence'].items():
+            source = card['source']
+            if any(source['block']==part['block'] and source['start']<part['end']
+                   and part['start']<source['end'] for part in repeated):
+                sites[identifier] = origin
+
+
+def evidence_sites(claim, evidence, *, repeated_sites=None):
+    repeated_sites = repeated_sites or {}
+    return tuple(dict.fromkeys(repeated_sites.get(identifier,(row['chapter'],row['scene']))
+                               for identifier in witnessed_evidence(claim)
                                if (row:=evidence.get(identifier))))
 
 
-def owned_dialogue(claims, evidence, *, limit=4):
+def owned_dialogue(claims, evidence, *, limit=4, repeated_sites=None):
     """Show the writer how this person actually speaks across scenes."""
     samples = {}
+    repeated_sites = repeated_sites or {}
     for claim in claims.values():
         role = claim.get('role')
         if not role:
@@ -173,7 +215,8 @@ def owned_dialogue(claims, evidence, *, limit=4):
             if not card:
                 continue
             site = (card.get('chapter'),card.get('scene'))
-            if site in samples or not (text:=card.get('source',{}).get('text')):
+            occasion = repeated_sites.get(identifier,site)
+            if occasion in samples or not (text:=card.get('source',{}).get('text')):
                 continue
             for mark in card.get('speech',()):
                 if mark.get('speaker')!=role:
@@ -182,7 +225,7 @@ def owned_dialogue(claims, evidence, *, limit=4):
                 if len(original.split())<4:
                     continue
                 excerpt = original if len(original)<=160 else (original[:161].rsplit(maxsplit=1)[0])
-                samples[site] = {'words':excerpt,'chapter':site[0],'scene':site[1]}
+                samples[occasion] = {'words':excerpt,'chapter':site[0],'scene':site[1]}
                 if len(samples)==limit:
                     return list(samples.values())
                 break
@@ -265,7 +308,7 @@ def body_outcome(card, evidence=None, *, revision=REVISION):
                      or revision>=17 and evidence and incoming_contact(card,evidence)))
 
 
-def relevant_topic(topic, cards, evidence):
+def relevant_topic(topic, cards, evidence, *, repeated_sites=None):
     cards = tuple(cards)
     if topic in HABITUAL_TOPICS and any(body_outcome(card,evidence) for card in cards):
         return False
@@ -288,16 +331,23 @@ def relevant_topic(topic, cards, evidence):
     if topic=='contradictions_and_change' and any(card['scope']=='narrative_phase' and
             card['facet'] in ('narrative_change','speech_behavior','embodiment') for card in cards):
         return True
-    sites = {site for card in relevant for site in evidence_sites(card,evidence)}
+    sites = {site for card in relevant
+             for site in evidence_sites(card,evidence,repeated_sites=repeated_sites)}
     return len(sites)>=2
 
 
-def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS):
+def depends_on_repetition(topic, cards, evidence, repeated_sites):
+    return (repeated_sites and relevant_topic(topic,cards,evidence)
+            and not relevant_topic(topic,cards,evidence,repeated_sites=repeated_sites))
+
+
+def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS, repeated_sites=None):
     evidence = evidence or {}
     guidance = WRITE if topics==TOPICS else WRITE_SUPPORTING
     habitual_claims = [claim for claim in claims.values() if not body_outcome(claim,evidence)]
     topics = tuple(topic for topic in topics if relevant_topic(
-        topic,habitual_claims if topic in HABITUAL_TOPICS else claims.values(),evidence))
+        topic,habitual_claims if topic in HABITUAL_TOPICS else claims.values(),evidence,
+        repeated_sites=repeated_sites))
     if not topics:
         return [],None
     section_limit = min(7,len(topics))
@@ -307,7 +357,7 @@ def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS):
     for slot,identifier in ids.items():
         claim = claims[identifier]
         card = {name:claim[name] for name in ('facet','basis','stance','scope','statement')}
-        sites = evidence_sites(claim,evidence)
+        sites = evidence_sites(claim,evidence,repeated_sites=repeated_sites)
         if sites:
             card['scenes'] = [dict(chapter=chapter,scene=scene) for chapter,scene in sites]
         cards[slot] = card
@@ -317,7 +367,7 @@ def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS):
         'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}}},
         'required':['sections'],'additionalProperties':False}
     state = {'character':labels[role],'accepted_claims':cards}
-    if speech:=owned_dialogue(claims,evidence):
+    if speech:=owned_dialogue(claims,evidence,repeated_sites=repeated_sites):
         state['character_dialogue'] = speech
     messages = [{'role':'system','content':guidance},
                 {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
@@ -337,7 +387,7 @@ def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS):
         topic = row['topic']
         references = list(dict.fromkeys(ids[slot] for slot in row['claims']))
         selected = [claims[identifier] for identifier in references]
-        if topic in written_topics or not relevant_topic(topic,selected,evidence):
+        if topic in written_topics or not relevant_topic(topic,selected,evidence,repeated_sites=repeated_sites):
             continue
         text = ' '.join(row['text'].split())
         if text and not COMPLETE_SENTENCE.search(text):
@@ -356,7 +406,7 @@ def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS):
     return sections,observation
 
 
-def archetype_claims(claims, evidence):
+def archetype_claims(claims, evidence, *, repeated_sites=None):
     """Keep recurring character evidence and give independent situations room in the request."""
     candidates = [claim for claim in claims.values()
                   if claim['facet'] in TOPIC_FACETS['archetype']
@@ -370,7 +420,7 @@ def archetype_claims(claims, evidence):
     for claim in candidates:
         if claim['facet'] not in CHARACTER_FACETS:
             break
-        sites = set(evidence_sites(claim,evidence))
+        sites = set(evidence_sites(claim,evidence,repeated_sites=repeated_sites))
         if sites-seen or claim['scope'] in DURABLE_SCOPE:
             selected[claim['id']] = claim
             seen.update(sites)
@@ -392,7 +442,7 @@ def archetype_proof(claim, evidence):
     return excerpts
 
 
-def write_archetype(runtime, character, claims, evidence, *, series=()):
+def write_archetype(runtime, character, claims, evidence, *, series=(), repeated_sites=None):
     ids = {f'c{index+1}':identifier for index,identifier in enumerate(claims)}
     linked = {f'l{index+1}':card for index,card in enumerate(series)}
     cards = {}
@@ -407,7 +457,8 @@ def write_archetype(runtime, character, claims, evidence, *, series=()):
     if linked:
         fields['linked_observations'] = {'type':'array','maxItems':len(linked),'items':enumeration(linked)}
     schema = {'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
-    state = {'character':character,'accepted_claims':cards,'character_dialogue':owned_dialogue(claims,evidence)}
+    state = {'character':character,'accepted_claims':cards,
+             'character_dialogue':owned_dialogue(claims,evidence,repeated_sites=repeated_sites)}
     if linked:
         context = {slot:{name:card[name] for name in ('facet','scope','statement')}
                    for slot,card in linked.items()}
@@ -430,13 +481,14 @@ def write_archetype(runtime, character, claims, evidence, *, series=()):
             or not COMPLETE_SENTENCE.search(sentence) or WORKING_NOTE.search(sentence)
             or EVIDENCE_COMMENT.search(sentence)):
         return [],{**observation,'archetype_result':'incomplete_portrait'}
-    if not series_refs and not relevant_topic('archetype',[claims[identifier] for identifier in references],evidence):
+    if not series_refs and not relevant_topic('archetype',[claims[identifier] for identifier in references],
+                                               evidence,repeated_sites=repeated_sites):
         return [],{**observation,'archetype_result':'insufficient_cited_support'}
     return [{'topic':'archetype','text':sentence,'claims':references,
              **({'series_observations':series_refs} if series_refs else {})}],observation
 
 
-def verify(acquire, sections, claims, evidence=None, *, character=None, series=()):
+def verify(acquire, sections, claims, evidence=None, *, character=None, series=(), repeated_sites=None):
     state = {}
     exact = set()
     cited = set()
@@ -444,6 +496,7 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
     estimated_ages = set()
     projected_adulthood = set()
     body_outcomes = set()
+    repeated = set()
     def claim_summary(card):
         return {name:card[name] for name in ('statement','scope','basis','stance')}
 
@@ -451,6 +504,9 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
         cards = [claims[identifier] for identifier in row['claims']]
         if row['topic'] in HABITUAL_TOPICS and any(body_outcome(card,evidence) for card in cards):
             body_outcomes.add(index)
+            continue
+        if not row.get('series_observations') and depends_on_repetition(row['topic'],cards,evidence,repeated_sites):
+            repeated.add(index)
             continue
         if character and biography_age_uses_estimate(row['text'],character,cards):
             estimated_ages.add(index)
@@ -492,7 +548,7 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
         context.sort(key=lambda card: card['basis'] not in ('self_report','narrator_assertion'))
         if context:
             state['other_character_evidence'] = [claim_summary(card) for card in context[:6]]
-        if speech:=owned_dialogue(claims,evidence or {}):
+        if speech:=owned_dialogue(claims,evidence or {},repeated_sites=repeated_sites):
             state['character_dialogue'] = speech
     guidance = REVIEW_GUIDANCE
     if any('confirmed_for_this_edition' in row for row in state.values() if isinstance(row,dict)):
@@ -510,7 +566,9 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
         observed = {**(observed or {}),'unwitnessed_adulthood':sorted(projected_adulthood)}
     if body_outcomes:
         observed = {**(observed or {}),'episode_body_outcomes':sorted(body_outcomes)}
-    withheld = unsettled | estimated_ages | projected_adulthood | body_outcomes
+    if repeated:
+        observed = {**(observed or {}),'repeated_occasion':sorted(repeated)}
+    withheld = unsettled | estimated_ages | projected_adulthood | body_outcomes | repeated
     return [('unsettled' if index in withheld else 'supported' if index in exact else reply[f's{index+1}'])
             for index in range(len(sections))],observed
 
@@ -530,6 +588,7 @@ def complete(acquire, results, labels, ledger, checkpoint, *, series=None):
         if not claims and not linked:
             continue
         persona = ledger['personas'].setdefault(role,{})
+        repeated_sites = row.get('repeated_sites')
 
         def section_group(group, *, archetype=False):
             identifier = key(['archetype',group,linked] if archetype else group)[:24]
@@ -546,13 +605,14 @@ def complete(acquire, results, labels, ledger, checkpoint, *, series=None):
                 if 'sections' not in item:
                     if archetype:
                         item['sections'],item['writing'] = write_archetype(acquire(),labels[role],group,row['evidence'],
-                                                                          series=linked)
+                                                                          series=linked,repeated_sites=repeated_sites)
                     else:
                         item['sections'],item['writing'] = write(acquire(),labels,role,group,row['evidence'],
-                                                                topics=SUPPORTING_TOPICS)
+                                                                topics=SUPPORTING_TOPICS,repeated_sites=repeated_sites)
                     checkpoint('after_cast_persona')
                 item['verdicts'],item['judgment'] = verify(acquire,item['sections'],group,row['evidence'],
-                                                           character=labels[role],series=linked if archetype else ())
+                                                           character=labels[role],series=linked if archetype else (),
+                                                           repeated_sites=repeated_sites)
             except ContextLimit:
                 if middle and not archetype:
                     item['split'] = True
@@ -567,8 +627,8 @@ def complete(acquire, results, labels, ledger, checkpoint, *, series=None):
                 item['error'] = error.code
             checkpoint()
 
-        candidates = archetype_claims(claims,row['evidence'])
-        if linked or relevant_topic('archetype',candidates.values(),row['evidence']):
+        candidates = archetype_claims(claims,row['evidence'],repeated_sites=repeated_sites)
+        if linked or relevant_topic('archetype',candidates.values(),row['evidence'],repeated_sites=repeated_sites):
             section_group(candidates,archetype=True)
         if claims:
             section_group(claims)
@@ -611,6 +671,9 @@ def biographies(results, ledger, *, series=None):
                     verdict = 'unsettled'
                 if (verdict=='supported' and revision>=14 and section['topic'] in HABITUAL_TOPICS
                         and any(body_outcome(card,row['evidence'],revision=revision) for card in cards)):
+                    verdict = 'unsettled'
+                if (verdict=='supported' and revision>=18 and not linked and depends_on_repetition(
+                        section['topic'],cards,row['evidence'],row.get('repeated_sites'))):
                     verdict = 'unsettled'
                 if verdict=='supported':
                     text = ' '.join(section['text'].casefold().split())

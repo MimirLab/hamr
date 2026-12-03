@@ -2437,6 +2437,14 @@ def dossier_packets(analysis, receipt):
                    role_evidence_revision=receipt.get('role_evidence_revision',0))
 
 
+def accepted_dossier_evidence(analysis, packets, ledger):
+    from . import cast_claims, cast_persona
+
+    evidence = cast_claims.accepted(packets,ledger)
+    cast_persona.use_repeated_memories(analysis,evidence,revision=ledger.get('persona_revision',0))
+    return evidence
+
+
 def actor_source_fit(analysis, receipt):
     """Select the casting rules independently of the frozen source planner."""
     if receipt.get('role_evidence_revision',0)>=27:
@@ -2482,7 +2490,7 @@ def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None
         progress('dossiers',len(packets))
     cast_claims.complete_packets(acquire,packets,ledger,save,
                                  reuse_review_prefix=cast_claims.review_prefix_fit(profile))
-    evidence = cast_claims.accepted(packets,ledger)
+    evidence = accepted_dossier_evidence(analysis,packets,ledger)
     series = getattr(analysis,'series_portrayal',{})
     if not ledger.get('complete') and (series or any(row['claims'] for row in evidence.values())):
         if progress:

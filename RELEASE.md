@@ -17,6 +17,7 @@
 - A printed warning can direct the same speaker's next attributed precaution when it addresses the named hazard in the same scene.
 - Full Cast can recover printed pronunciation when a screen caption identifies the speaker or a named speech tag splits the quotation. Source-only casting uses unambiguous printed pronunciation and honors supported edition instructions.
 - Character dossiers retain fatal events and bare incoming blows as source observations. A character's response to an attack can inform their portrayal when the text describes it.
+- Full Cast counts a source-confirmed replay as one occasion for the person in the remembered scene. The viewer's later actions and both printed passages keep their own source locations.
 - Full Cast can assign a short name reply when another speaker immediately confirms the same name. It can also use a named reaction in the next paragraph to identify an answer to the preceding question.
 - A named listener's request for clarification can identify the answer when the original speaker restates the same question with more detail.
 - Full Cast can keep a proven actor through an attached laugh or a narrated self-correction. A named introduction can establish the speaker of a following pronoun-tagged gasp and reply.

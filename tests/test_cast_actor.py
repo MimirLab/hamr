@@ -403,6 +403,71 @@ def test_archetype_selection_keeps_independent_scenes_and_other_playable_facts()
     assert list(result)==['dismissal','retreat','motive','rank']
 
 
+@pytest.mark.parametrize('override',[False,True])
+def test_repeated_memory_combines_portrayal_occasions_only_for_the_original_speaker(override):
+    from audiobook import cast_evidence
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import RULES
+
+    original = ('Mira leaned in. “Is this where the road ends?” said the man. '
+                '“They picked the oldest road through the hills and left us waiting by the old stone bridge until dawn.”')
+    replay = ('Mira leaned in again. “Is this where the road ends?” whispered the man. '
+              '“They picked the oldest road through the hills and kept us waiting by the old stone bridge until dawn.”')
+    blocks = [Block(str(i),text,{}) for i,text in enumerate(
+        [original,'***','The same memory played out again.',replay])]
+    document = Document('The crossing','text','memory-replay',blocks)
+    policy = {'roles':{'mira':{'label':'Mira'}}}
+    if override:
+        start = replay.index('“')
+        policy['spans'] = [{'block':'3','start':start,'end':len(replay),'speaker':'mira','reason':'Reader correction',
+                            'expected_source_sha256':digest(replay[start:].encode())}]
+    analysis = Analysis(document,policy,identity_revision=for_rules(RULES))
+    link, = (row for row in analysis.discovery['identity_links'] if row.get('basis')=='repeated_memory')
+    role = link['role']
+    _,corpus = cast_evidence.scan(analysis,whole_edition=True)
+    evidence = {row['id']:row for row in corpus}
+    original_id,replay_id = (next(row['id'] for row in corpus if row['source']['block']==block)
+                             for block in ('0','3'))
+
+    def dossier(person,action):
+        claims = {identifier:{'id':identifier,'role':person,'facet':'speech_behavior','scope':'event',
+                              'basis':'narrator_assertion','stance':'asserted','statement':action,
+                              'support':[identifier]} for identifier in (original_id,replay_id)}
+        return {'claims':claims,'evidence':evidence,'unresolved':[],'review':{}}
+
+    accepted = {role:dossier(role,'The man lamented waiting for dawn.'),
+                'mira':dossier('mira','Mira leaned in to watch.')}
+    cards = accepted[role]['claims']
+    cast_persona.use_repeated_memories(analysis,accepted)
+    repeated_sites = accepted[role].get('repeated_sites')
+    assert 'repeated_sites' not in accepted['mira']
+    assert cast_persona.relevant_topic('archetype',accepted['mira']['claims'].values(),evidence)
+    assert cast_persona.relevant_topic('archetype',cards.values(),evidence,repeated_sites=repeated_sites)==override
+    if override:
+        assert not repeated_sites
+        return
+    assert repeated_sites=={replay_id:(evidence[original_id]['chapter'],evidence[original_id]['scene'])}
+    assert len(cast_persona.owned_dialogue(cards,evidence))==2
+    assert len(cast_persona.owned_dialogue(cards,evidence,repeated_sites=repeated_sites))==1
+    assert cast_persona.relevant_topic('archetype',[
+        {**cards[replay_id],'scope':'recurring_habit'}],evidence,repeated_sites=repeated_sites)
+    section = {'topic':'archetype','text':'He greets setbacks with dismay and asks others what hope remains.',
+               'claims':list(cards)}
+    verdicts,receipt = cast_persona.verify(lambda:pytest.fail('One recalled performance reached portrait review'),
+                                          [section],cards,evidence,repeated_sites=repeated_sites)
+    assert verdicts==['unsettled'] and receipt['repeated_occasion']==[0]
+    personas = {role:{'saved':{'sections':[section],'verdicts':['supported'],'claims':list(cards)}}}
+    saved = lambda revision: dict(cast_persona.biographies(
+        accepted,{'personas':personas,'persona_revision':revision}))[role]
+    old,new = saved(17),saved(cast_persona.REVISION)
+    assert old['sections']==[section] and new['sections']==[]
+    assert old['claims']==new['claims'] and old['evidence']==new['evidence']
+    model = Model([])
+    ledger = {'personas':{},'persona_revision':cast_persona.REVISION}
+    cast_persona.complete(lambda:model,{role:accepted[role]},{role:'the man'},ledger,lambda *stages:None)
+    assert model.calls==[]
+
+
 @pytest.mark.parametrize(('statement','legacy_admitted'),[
     ("Rook's body is destroyed by fire.",False),
     ('Rook was killed by the opponent, with no intact bones remaining.',True),
