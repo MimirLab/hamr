@@ -1,5 +1,6 @@
 # hamr development
 
+- Full Cast refreshes stale automatic voice designs when a character has only the narrator reference. Chapter synthesis waits for the refreshed cast. The refresh keeps the saved speaker assignments and reading layout and retains its checkpoint when the local model needs setup.
 - Full Cast can save a fresh book and scan its cast tickets when printed evidence resolves a passage outside the saved model review. A verified correction in a saved model review records both speaker identities in its ticket.
 
 - Full Cast combines the reviewed quotation and speaker-recovery rules with the source-grounded character story and casting stages. Saved plans keep their original reader revision.

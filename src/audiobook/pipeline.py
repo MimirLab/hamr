@@ -96,10 +96,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
     if type(overlap_batch_rest) is not bool or (overlap_batch_rest and not (resident and batch_rest_seconds)):
         raise Error('pipeline_budget','Overlapping CPU review with rest requires resident mode and a positive batch rest.')
     job = store.get(jid)
-    if jobs.needs_preparation(job):
-        result = jobs.finish_intake(store,jid)
-        if result['status']!='queued':
-            return result
+    if result := jobs.prepare_for_speech(store,job):
+        return result
     path=store.path(job)/'pipeline.json'
     started = time.monotonic()
     generated = retries = 0
@@ -116,6 +114,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
         actors_prepared=False
         if (not job['plan']['issues'] or prepare_clear) and job['status']!='cancelled':
             from . import cast_reference
+
+            cast_reference.require_current_actors(job)
 
             def reference_progress():
                 latest=store.get(jid)

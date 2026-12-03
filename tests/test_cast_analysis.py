@@ -1715,6 +1715,93 @@ def test_source_only_character_dossier_survives_the_handoff_to_speech(tmp_path,l
     assert job['intake']['state']=='complete'
 
 
+@pytest.mark.parametrize('outcome', ['refreshed', 'missing_model', 'changed_reading'])
+def test_speech_resumes_only_after_stale_automatic_actors_refresh(
+        tmp_path,local_model,monkeypatch,outcome):
+    from copy import deepcopy
+    from audiobook import cast_dossier_repair, cast_reference, pipeline
+    from audiobook.core import Error
+
+    source = tmp_path/'dialogue.txt'
+    source.write_text('Mira had a low-pitched voice.\n\n“Bring the lantern inside,” Mira said.\n\n'
+                      'Jon had a high-pitched voice.\n\n“I will light it,” Jon replied.',encoding='utf-8')
+    original = local_text.LocalTextRuntime.decide
+
+    def model(self,messages,schema,limit):
+        payload = json.loads(messages[1]['content'])
+        if 'accepted_claims' in payload:
+            return {'sections':[]},{}
+        if payload.get('pronunciation_fixed'):
+            return {name:field['enum'][0] for name,field in schema['properties'].items()},{}
+        return original(self,messages,schema,limit)
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',model)
+    store = Store(tmp_path/'state')
+    earlier = jobs.create(store,source,'cast:james-burke',{'full_cast':{}},cast_analysis='auto')
+    config = deepcopy(store.get(earlier['job'])['plan']['policy']['full_cast'])
+    receipt = config['analysis']
+    mira = next(role['id'] for role in store.get(earlier['job'])['plan']['full_cast']['roles']
+                if role['label']=='Mira')
+    receipt['actors']['profiles'][mira]['input_sha256'] = 'a'*64
+    receipt['sha256'] = key({name:value for name,value in receipt.items() if name!='sha256'})
+    jid = jobs.create(store,source,'cast:james-burke',{'full_cast':config})['job']
+    saved = store.get(jid)
+    layout = cast_dossier_repair.reading_layout(saved['plan'])
+    assert cast_reference.stale_roles(saved)==[mira]
+    explicit = deepcopy(saved)
+    explicit['plan']['policy']['full_cast']['roles'] = {mira:{'voice':'narrator'}}
+    assert cast_reference.stale_roles(explicit)==[]
+    existing_actor = deepcopy(saved)
+    existing_actor['cast_voices'][mira] = {'reference_sha256':'b'*64}
+    assert cast_reference.stale_roles(existing_actor)==[]
+    with pytest.raises(Error) as blocked:
+        jobs.render(store,jid,max_new_takes=1)
+    assert blocked.value.code=='cast_actor_refresh'
+
+    class ReachedSpeech(Exception):
+        pass
+
+    def inspect_before_speech(state,job):
+        assert outcome=='refreshed'
+        assert cast_reference.proposed(job,mira)
+        assert cast_reference.stale_roles(job)==[]
+        assert cast_dossier_repair.reading_layout(job['plan'])==layout
+        assert job['plan']['policy']['full_cast']['analysis']['decisions']==receipt['decisions']
+        assert not jobs.needs_preparation(job)
+        raise ReachedSpeech
+
+    monkeypatch.setattr(jobs,'bind_speech',inspect_before_speech)
+    if outcome=='missing_model':
+        monkeypatch.setattr(cast_setup,'active',lambda store:None)
+
+        def unavailable(store):
+            raise Error('cast_analysis_setup','Set up the local text model to finish the cast.')
+
+        monkeypatch.setattr(cast_setup,'verified_recipe',unavailable)
+    elif outcome=='changed_reading':
+        plan_source = jobs.plan
+
+        def changed_plan(*args,**kwargs):
+            result = plan_source(*args,**kwargs)
+            result['utterances'][0]['text'] += ' Extra words.'
+            return result
+
+        monkeypatch.setattr(jobs,'plan',changed_plan)
+    if outcome=='refreshed':
+        with pytest.raises(ReachedSpeech):
+            pipeline.run(store,jid,'python','observer')
+        assert store.get(jid)['revision']==saved['revision']
+    else:
+        result = pipeline.run(store,jid,'python','observer')
+        assert result['status']=='needs_review'
+        expected = 'cast_analysis_setup' if outcome=='missing_model' else 'cast_dossier_attribution_changed'
+        assert result['error']['code']==expected
+        stopped = store.get(jid)
+        assert stopped['plan']==saved['plan']
+        assert stopped['cast_dossier_refresh']=={'state':'pending','roles':[mira],'voice_only':True}
+    assert not list((store.root/'clips').iterdir())
+
+
 @pytest.mark.parametrize('error', ['context_limit', 'local_text_reply'])
 def test_finished_actor_design_error_keeps_the_source_voice(tmp_path, local_model, monkeypatch, capsys, error):
     from audiobook.cast_reference import pending

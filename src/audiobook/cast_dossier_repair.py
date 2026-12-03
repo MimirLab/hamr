@@ -16,6 +16,15 @@ def pending_roles(plan):
         issue['reason']=='evidence_changed' for issue in row.get('biography',{}).get('unresolved',())))
 
 
+def reading_layout(plan):
+    """Capture the printed reading and source ownership across a voice-only repair."""
+    units = [(unit['text'],cast['kind'],cast['speaker'],cast.get('reading_parts'))
+             for unit in plan['utterances'] if (cast:=unit.get('cast')) and cast['kind']!='vocal_reaction']
+    quotes = [(quote['id'],quote['parts'],quote['speaker'],quote['kind'])
+              for quote in plan.get('full_cast',{}).get('quotation_fragments',())]
+    return key([units,quotes])
+
+
 def checkpoint_binding(doc, config, rules, profile):
     return key([doc,rules,config,profile])
 
@@ -26,13 +35,16 @@ def saved_progress(store, job):
     plan = job['plan']
     profile = (active(store) or {}).get('identity')
     binding = checkpoint_binding(job['document'],plan['policy']['full_cast'],plan['rule_revision'],profile)
+    repair = job['cast_dossier_refresh']
+    if repair.get('voice_only'):
+        binding = key([binding,repair['roles']])
     progress = cast_analysis.saved_progress(store.path(job)/'cast-dossier-repair.json',
                                             job['document']['source_sha256'],binding=binding)
-    progress['roles_to_refresh'] = len(job['cast_dossier_refresh']['roles'])
+    progress['roles_to_refresh'] = len(repair['roles'])
     return progress
 
 
-def refresh(store, doc, config, rules, checkpoint):
+def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
     """Reuse exact approved attribution and all unchanged evidence packets."""
     from .cast_setup import active, verified_recipe, verify_cache
     from .local_text import LocalTextRuntime
@@ -43,10 +55,12 @@ def refresh(store, doc, config, rules, checkpoint):
                         source_voice_fit=CAST_SOURCE_VOICE_FIT.get(rules,0))
     packets = list(cast_analysis.dossier_packets(analysis,original))
     changed = cast_analysis.missing_dossier_roles(packets,original)
-    if not changed:
+    if not (changed or actor_roles):
         return config
     profile = (active(store) or {}).get('identity')
     binding = checkpoint_binding(doc.json(),config,rules,profile)
+    if actor_roles:
+        binding = key([binding,list(actor_roles)])
     if checkpoint.is_symlink() or checkpoint.is_junction():
         raise Error('unsafe_path','Cast repair needs an owned checkpoint.')
     try:
@@ -61,6 +75,14 @@ def refresh(store, doc, config, rules, checkpoint):
             return {**config,'analysis':{**receipt,'sha256':saved['sha256']}}
     else:
         receipt = deepcopy({name:value for name,value in original.items() if name!='sha256'})
+        if actor_roles:
+            from .cast_actor import refresh_contrasts
+
+            actors = receipt['actors']
+            for role in actor_roles:
+                actors['profiles'].pop(role,None)
+            refresh_contrasts(actors,set(actor_roles))
+            actors['complete'] = False
     cast_analysis.refresh_dossier_work(packets,receipt,changed)
     prior = receipt.get('last_dossier_repair',{}).get('roles',())
     receipt['last_dossier_repair'] = {'roles':sorted(changed|set(prior)),'profile':profile}
