@@ -7146,3 +7146,14 @@ def test_a_named_trailing_report_preserves_a_different_explicit_speaker():
     roles = {row['id']:row['label'] for row in full_cast['roles']}
     assert roles[full_cast['quotation_fragments'][0]['speaker']]=='Mara'
     assert all(roles.get(q['speaker'])!='Felix' for q in full_cast['quotation_fragments'])
+
+
+@pytest.mark.parametrize('tag',['Nora drawled.','drawled Nora.'])
+def test_a_named_drawl_retains_its_reporting_words_in_prose(tag):
+    text = f'"I see," {tag} She put down the letter.'
+    source = Document('A passage','text','drawled-report',[Block('body',text,{})])
+    result = plan(source,{'full_cast':True})
+    cast = result['full_cast']
+    quote, = cast['quotation_fragments']
+    assert next(role['label'] for role in cast['roles'] if role['id']==quote['speaker'])=='Nora'
+    assert [u['cast']['speaker'] for u in result['utterances'] if tag in u['text']]==['narrator']

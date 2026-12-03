@@ -728,3 +728,52 @@ def test_named_vocal_manner_can_confirm_a_paragraph_final_mixed_closer():
     scanned = quotations(source,mixed_top_level=True,corroborated_double_closers=True,structured_mixed_quotes=True)
     assert not scanned.unresolved
     assert [(source[q.start:q.end],q.depth) for q in scanned.quotations]==[(first,0),(following,0)]
+
+
+def test_a_mixed_closer_can_follow_a_lexical_elision_with_no_inner_quote():
+    sources = (
+        '"Go get ‘em.”',
+        '“We can wait here ‘till he comes back."',
+    )
+    for first in sources:
+        text = f'{first}\n\n"Let me look," said Mira.'
+        found = quotations(text,mixed_top_level=True,interrupted_mixed_speech=True)
+        assert not found.unresolved
+        assert [text[q.start:q.end] for q in found.quotations]==[first,'"Let me look,"']
+    nested = '“I heard him say ‘till we return’ twice.”'
+    assert quotations(nested,interrupted_mixed_speech=True)==quotations(nested)
+
+
+def test_mixed_interruption_keeps_the_bracketed_gesture_with_prose():
+    first,tail = '“This—"', '"works better than the old one.”'
+    text = f'{first} she waved the new card—{tail}'
+    scan = quotations(text,mixed_top_level=True,interrupted_mixed_speech=True)
+    assert not scan.unresolved
+    assert [text[q.start:q.end] for q in scan.quotations]==[first,tail]
+    uncertain = text.replace('she waved the new card','she called and asked about the new card')
+    assert quotations(uncertain,mixed_top_level=True,interrupted_mixed_speech=True)==quotations(
+        uncertain,mixed_top_level=True)
+
+
+def test_nominal_vocal_reporting_excludes_its_description_from_the_quote():
+    text = '"Stay here!” cried a tall woman in a blue coat. Her hand shook.\n\n“Why?”'
+    options = {'mixed_top_level':True,'corroborated_double_closers':True}
+    scan = quotations(text,**options,interrupted_mixed_speech=True)
+    assert not scan.unresolved
+    assert [text[q.start:q.end] for q in scan.quotations]==['"Stay here!”','“Why?”']
+    for ending in ('he spat.','he spat on the floor.'):
+        phrasing = f'"I had it,” {ending}\n\n"Here."'
+        scoped = quotations(phrasing,**options,interrupted_mixed_speech=True)
+        assert not scoped.unresolved if ending=='he spat.' else scoped==quotations(phrasing,**options)
+
+
+def test_reversed_mark_at_a_cutoff_needs_a_new_narrated_scene_beat():
+    first = '"I think the rope’s about to—“'
+    tail = 'Ten feet away, a startled worker ducked.\n\nHe grabbed the rope. “Help!”'
+    text = f'{first}\n\n{tail}'
+    options = {'mixed_top_level':True,'corroborated_double_closers':True}
+    scan = quotations(text,**options,interrupted_mixed_speech=True)
+    assert not scan.unresolved
+    assert [text[q.start:q.end] for q in scan.quotations]==[first,'“Help!”']
+    unsupported = text.removesuffix(' “Help!”')
+    assert quotations(unsupported,**options,interrupted_mixed_speech=True)==quotations(unsupported,**options)
