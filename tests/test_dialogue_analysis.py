@@ -571,3 +571,18 @@ def test_mixed_quote_closes_before_the_explicit_altered_voice_and_its_pickup():
     assert [(text[q.start:q.end],q.mixed_delimiters) for q in scan.quotations]==[(first,True),(second,False)]
     no_report = text.replace('it asked in a voice like grinding stone.','the walls were made of stone.')
     assert quotations(no_report,**options,altered_voice_reports=True)==quotations(no_report,**options)
+
+
+def test_named_voice_separates_two_complete_quotes_with_original_delimiters():
+    first,second = '"Hold on.”','"We can fix this."'
+    beat = 'Mara’s muffled voice came from the cellar.'
+    source = f'{first} {beat} {second}\n\nThe latch was broken.'
+    options = {'mixed_top_level':True,'postposed_mixed_reports':True}
+    scanned = quotations(source,**options,possessive_voice_beats=True)
+    assert [(source[q.start:q.end],q.depth,q.mixed_delimiters) for q in scanned.quotations]==[
+        (first,0,True),(second,0,False)]
+    assert not scanned.unresolved
+    for uncertain in (source.replace(beat,'Mara moved toward the cellar.'),
+                      source.replace(second,second[:-1]),
+                      source.replace(second,second+' said Ivo.')):
+        assert quotations(uncertain,**options,possessive_voice_beats=True)==quotations(uncertain,**options)

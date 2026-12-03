@@ -6654,3 +6654,40 @@ def test_recovery_exchange_keeps_rebuff_and_assent_with_the_two_established_spea
         assert [p['block'] for p in selected[-1]['attribution_witness']['parts']]==list(map(str,range(len(strings))))
         assert any(u['text']==reaction and u['cast']['speaker']=='narrator' for u in result['utterances'])
         assert any(u['text']==next_action and u['cast']['speaker']=='narrator' for u in result['utterances'])
+
+
+@pytest.mark.parametrize(('case','owner'),[
+    ('exact_echo','mara'),
+    ('different_echo',None),
+    ('different_actor',None),
+    ('third_participant',None),
+    ('different_request',None),
+])
+def test_named_voice_and_prompted_echo_keep_prose_in_narrator(case, owner):
+    answer = 'Stay close.' if case=='different_echo' else 'Stand together.'
+    hesitation = 'She started away. She sighed.' if case=='different_actor' else 'He started away. He sighed.'
+    if case=='third_participant':
+        hesitation = 'He started away. Nora entered. He sighed.'
+    command = 'Go to the gate,' if case=='different_request' else 'Repeat it,'
+    beat = 'Mara’s faint voice drifted from the loft.'
+    gesture = 'She waited for him. Finally, he nodded.'
+    strings = (
+        f'"Watch out.” {beat} "Stand together!"',
+        gesture,
+        f'“{command}” Mara insisted.',
+        hesitation,
+        f'“{answer}”',
+        '"That’s it!”',
+        'He listened by the stairs.',
+    )
+    doc = Document('The loft','text','stand-together',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    result = plan(doc,{'full_cast':{'roles':{'mara':{'label':'Mara'},'nora':{'label':'Nora'}}}})
+    fragments = result['full_cast']['quotation_fragments']
+    assert [q['speaker'] for q in fragments if q['parts'][0]['block']=='0']==['mara','mara']
+    reaction, = [q for q in fragments if q['parts'][0]['block']=='5']
+    assert reaction['speaker']==owner
+    assert any(beat in u['text'] and u['cast']['speaker']=='narrator' for u in result['utterances'])
+    assert any(gesture==u['text'] and u['cast']['speaker']=='narrator' for u in result['utterances'])
+    if owner:
+        assert reaction['basis']=='verified_cast_report'
+        assert [part['block'] for part in reaction['attribution_witness']['parts']]==list(map(str,range(6)))

@@ -309,6 +309,19 @@ ACCEPTS_DIRECTION = re.compile(
 RESUME_TOGETHER = re.compile(
     r'They (?:[^.!?\r\n]{1,65} and )?(?:went|headed|walked|moved|set off|carried on)\b[^.!?\r\n]*\.')
 
+PROMPTS_REPETITION = re.compile(
+    r"(?:come on, )?(?:say (?:the thing|it(?: again)?|what I said)|repeat (?:it|after me))[,!.]",re.I)
+APPROVES_REPETITION = re.compile(
+    r"(?:hell yeah|that's it|that’s it|now we[’']re talking|that[’']s more like it|there you go)[.!]",re.I)
+AWAITS_RESPONSE = re.compile(
+    r'(?P<actor>he|she) (?:(?:seemed to be|was) waiting|waited) for (?P<partner>him|her)\.[ \t]+'
+    r'(?:(?:finally|reluctantly|after a pause),[ \t]+)?(?P<respondent>he|she) [^.!?\r\n]{1,85}\.$',re.I)
+PARTNER_HESITATES = re.compile(
+    r'(?P<actor>He|She) (?:(?:started|stopped|began) (?:to )?[a-z]+|hesitated|waited|paused|'
+    r'shook (?:his|her) head)\b[^.!?\r\n]*\.'
+    r'(?:[ \t]+[^.!?\r\n]{1,75}\.)?[ \t]+(?P=actor) (?:sighed|relented|looked back|gave in)\.')
+ECHO_WORDS = re.compile(r"[^\W\d_]+(?:[’'-][^\W\d_]+)*")
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -1366,6 +1379,49 @@ def witnessed_recovery_exchange(fragments, roles, blocks, order, speaker, *, man
                 if proof:=_uninterrupted_proof(blocks[first_witness:b+2],manual):
                     yield [(acceptance[0],rescuer)],proof
             break
+
+
+def witnessed_prompted_repetition(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Keep a reaction to an exact prompted echo with the named prompter."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for opener,prompt,echo,reaction in zip(groups,groups[1:],groups[2:],groups[3:]):
+        if tuple(map(len,(opener,prompt,echo,reaction)))!=(2,1,1,1):
+            continue
+        owner = speaker(prompt[0])
+        if (not owner or not all(speaker(q)==owner for q in opener)
+                or any(q.get('basis')!='explicit_reporting_clause' for q in (*opener,*prompt))
+                or echo[0]['speaker']==owner or reaction[0]['speaker'] is not None or speaker(reaction[0]) is not None
+                or owner in reaction[0].get('excluded_speakers',())):
+            continue
+        scene = prompt[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in (opener,prompt,echo,reaction)]
+        if any(row is None for row in rows):
+            continue
+        original,request,repetition,approval = rows
+        a,b,c,d = (order[row.block.id] for row in rows)
+        if (b,c,d)!=(a+2,a+4,a+5) or any(row.before.strip() for row in rows):
+            continue
+        if (any(row.after.strip() for row in (original,repetition,approval))
+                or not PROMPTS_REPETITION.fullmatch(request.words())
+                or not APPROVES_REPETITION.fullmatch(approval.words())):
+            continue
+        phrase = re.split(r'[.!?…]+[ \t]+',original.words())[-1]
+        words = ECHO_WORDS.findall(phrase.casefold())
+        if not 2<=len(words)<=8 or ECHO_WORDS.findall(repetition.words().casefold())!=words:
+            continue
+        cue = _body_source(blocks[a+1],manual)
+        hesitation = _body_source(blocks[a+3],manual)
+        waiting = AWAITS_RESPONSE.search(cue) if cue else None
+        responds = PARTNER_HESITATES.fullmatch(hesitation) if hesitation else None
+        if not waiting or not responds:
+            continue
+        actor = waiting['actor'].casefold()
+        partner = SUBJECT[waiting['partner'].casefold()]
+        if (actor==partner or waiting['respondent'].casefold()!=partner or responds['actor'].casefold()!=partner
+                or not compatible(roles[owner],actor)):
+            continue
+        if proof:=_uninterrupted_proof(blocks[a:d+1],manual):
+            yield [(reaction[0],owner)],proof
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):
