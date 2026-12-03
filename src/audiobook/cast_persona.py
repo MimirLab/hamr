@@ -3,7 +3,7 @@ import json
 import re
 
 from .boundaries import sentence_spans
-from .cast_age import biography_age_uses_estimate
+from .cast_age import biography_age_uses_estimate, biography_projects_adulthood
 from .cast_claims import EVIDENCE_COMMENT, PREDICATE_FUNCTION_WORDS, enumeration
 from .core import Error, key
 from .local_judgment import choose
@@ -222,6 +222,7 @@ def verify(acquire, sections, claims, evidence=None, *, character=None):
     cited = set()
     unsettled = set()
     estimated_ages = set()
+    projected_adulthood = set()
     def claim_summary(card):
         return {name:card[name] for name in ('statement','scope','basis','stance')}
 
@@ -229,6 +230,9 @@ def verify(acquire, sections, claims, evidence=None, *, character=None):
         cards = [claims[identifier] for identifier in row['claims']]
         if character and biography_age_uses_estimate(row['text'],character,cards):
             estimated_ages.add(index)
+            continue
+        if character and biography_projects_adulthood(row['text'],character,cards):
+            projected_adulthood.add(index)
             continue
         if unsupported_opposition(row,cards,evidence):
             unsettled.add(index)
@@ -265,7 +269,9 @@ def verify(acquire, sections, claims, evidence=None, *, character=None):
         observed = {**(observed or {}),'unlinked_opposition':sorted(unsettled)}
     if estimated_ages:
         observed = {**(observed or {}),'attributed_age_estimates':sorted(estimated_ages)}
-    withheld = unsettled | estimated_ages
+    if projected_adulthood:
+        observed = {**(observed or {}),'unwitnessed_adulthood':sorted(projected_adulthood)}
+    withheld = unsettled | estimated_ages | projected_adulthood
     return [('unsettled' if index in withheld else 'supported' if index in exact else reply[f's{index+1}'])
             for index in range(len(sections))],observed
 
@@ -332,7 +338,8 @@ def biographies(results, ledger):
                 cards = [claims[identifier] for identifier in section['claims']]
                 if (verdict=='supported' and ledger.get('persona_revision',0)>=10
                         and (character:=item.get('character'))
-                        and biography_age_uses_estimate(section['text'],character,cards)):
+                        and (biography_age_uses_estimate(section['text'],character,cards)
+                             or biography_projects_adulthood(section['text'],character,cards))):
                     verdict = 'unsettled'
                 if (verdict=='supported' and ledger.get('persona_revision',0)>=9
                         and unsupported_opposition(section,cards,row['evidence'])):

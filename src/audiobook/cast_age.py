@@ -42,6 +42,10 @@ BIOGRAPHY_HYPHENATED_AGE = re.compile(
     rf'\s+(?:is|was)\s+(?:(?:a|an|the)\s+(?:[\w-]+\s+){{0,4}})?'
     rf'{AGE_NUMBER}[-‑]year[-‑]old\b',re.I)
 AGE_REPORT_END = r'(?:\s+years?\s+old)?(?=\s*(?:[,.;!?]|$))'
+ADULTHOOD_PHASE = re.compile(
+    r'\b(?:as an adult|(?:into|through(?:out)?|during|in)\s+(?:(?:her|his|their)\s+)?adulthood)\b',re.I)
+ADULT_PREDICATE = re.compile(
+    r'\s+(?:(?:is|was|became|grew into)\s+(?:(?:already|now)\s+)?an adult|(?:entered|reached) adulthood)\b',re.I)
 
 
 def attributed_age(text, character):
@@ -86,6 +90,10 @@ def biography_age_uses_estimate(text, character, cards):
     estimated = {age for card in cards for age in attributed_age(card['statement'],character)}
     if not ages & estimated:
         return False
+    return bool(ages & (estimated-grounded_claim_years(character,cards)))
+
+
+def grounded_claim_years(character, cards):
     grounded = set()
     for card in cards:
         if (card['basis']=='narrator_assertion' and card['stance']=='asserted'
@@ -97,7 +105,34 @@ def biography_age_uses_estimate(text, character, cards):
         elif card['basis']=='self_report' and card['stance'] in ('asserted','claimed'):
             if match:=self_reported_age(card['statement'],character):
                 grounded.add(years_old(match))
-    return bool(ages & (estimated-grounded))
+    return grounded
+
+
+def biography_projects_adulthood(text, character, cards):
+    """Require evidence of the character's own adult phase before extending a child's portrayal."""
+    if not ADULTHOOD_PHASE.search(text):
+        return False
+    years = grounded_claim_years(character,cards)
+    if years and max(years)>=18:
+        return False
+    label = re.escape(character)
+    named = re.compile(rf'^\s*{label}\b',re.I)
+    adult_frame = re.compile(rf'^\s*(?:as an adult|in adulthood)\s*,?\s*{label}\b',re.I)
+    child = bool(years)
+    for card in cards:
+        if (card['basis']!='narrator_assertion' or card['stance']!='asserted'
+                or card['scope'] not in ('identity','narrative_phase')):
+            continue
+        for sentence in sentence_spans(card['statement']):
+            line = sentence['text']
+            if adult_frame.match(line):
+                return False
+            if name:=named.match(line):
+                if ADULT_PREDICATE.match(line,name.end()):
+                    return False
+                description = DESCRIPTION.match(line,name.end())
+                child |= bool(description and AGES[description['noun'].casefold()]!='adult')
+    return child
 
 
 def age_after_name(text, start, end):
