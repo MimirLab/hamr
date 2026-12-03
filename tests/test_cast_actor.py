@@ -233,6 +233,28 @@ def test_native_archetype_and_phrasing_are_independent_checked_decisions():
     assert 'Lift lightly into an aside' in proposal['reference_direction']
 
 
+def test_biography_writer_offers_only_sections_supported_by_its_claim_group():
+    claim = {'id':'guiding','facet':'wants_and_costs','scope':'narrative_phase','stance':'asserted',
+             'basis':'self_report','statement':'Rook says enthusiasm still needs careful judgment.','support':[]}
+    text = 'Rook holds that enthusiasm works best with careful judgment.'
+
+    class SparseWriter(Model):
+        def decide(self,messages,schema,limit):
+            sections = schema['properties']['sections']
+            assert sections['maxItems']==1
+            fields = sections['items']['properties']
+            assert fields['topic']['enum']==['wants_and_costs']
+            assert fields['claims']['maxItems']==1
+            return super().decide(messages,schema,limit)
+
+    model = SparseWriter([{'sections':[{'topic':'wants_and_costs','text':text,'claims':['c1']}]}])
+    rows,_ = cast_persona.write(model,{'rook':'Rook'},'rook',{'guiding':claim},
+                                topics=cast_persona.SUPPORTING_TOPICS)
+    assert rows==[{'topic':'wants_and_costs','text':text,'claims':['guiding']}]
+    rows,_ = cast_persona.write(Model([]),{'rook':'Rook'},'rook',{'guiding':claim},topics=('speech_behavior',))
+    assert rows==[]
+
+
 def test_archetype_selection_keeps_independent_scenes_and_other_playable_facts():
     evidence = {'one':{'chapter':1,'scene':1},'two':{'chapter':2,'scene':2}}
     claims = {identifier:{'id':identifier,'facet':facet,'scope':scope,'support':[source],

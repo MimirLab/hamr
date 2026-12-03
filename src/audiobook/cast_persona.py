@@ -10,7 +10,7 @@ from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 14
+REVISION = 15
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -247,8 +247,16 @@ def relevant_topic(topic, cards, evidence):
 
 
 def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS):
-    ids = {f'c{index+1}':identifier for index,identifier in enumerate(claims)}
     evidence = evidence or {}
+    guidance = WRITE if topics==TOPICS else WRITE_SUPPORTING
+    habitual_claims = [claim for claim in claims.values() if not body_outcome(claim)]
+    topics = tuple(topic for topic in topics if relevant_topic(
+        topic,habitual_claims if topic in HABITUAL_TOPICS else claims.values(),evidence))
+    if not topics:
+        return [],None
+    section_limit = min(7,len(topics))
+    claim_limit = min(4,len(claims))
+    ids = {f'c{index+1}':identifier for index,identifier in enumerate(claims)}
     cards = {}
     for slot,identifier in ids.items():
         claim = claims[identifier]
@@ -258,22 +266,22 @@ def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS):
             card['scenes'] = [dict(chapter=chapter,scene=scene) for chapter,scene in sites]
         cards[slot] = card
     fields = {'topic':enumeration(topics),'text':{'type':'string','maxLength':360},
-              'claims':{'type':'array','minItems':1,'maxItems':4,'items':enumeration(ids)}}
-    schema = {'type':'object','properties':{'sections':{'type':'array','maxItems':7,'items':{
+              'claims':{'type':'array','minItems':1,'maxItems':claim_limit,'items':enumeration(ids)}}
+    schema = {'type':'object','properties':{'sections':{'type':'array','maxItems':section_limit,'items':{
         'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}}},
         'required':['sections'],'additionalProperties':False}
     state = {'character':labels[role],'accepted_claims':cards}
     if speech:=owned_dialogue(claims,evidence):
         state['character_dialogue'] = speech
-    messages = [{'role':'system','content':WRITE if topics==TOPICS else WRITE_SUPPORTING},
+    messages = [{'role':'system','content':guidance},
                 {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
     reply,observation = runtime.decide(messages,schema,min(640,96*len(claims)+112))
     rows = reply.get('sections')
-    if reply.keys()!={'sections'} or not isinstance(rows,list) or len(rows)>7 or any(
+    if reply.keys()!={'sections'} or not isinstance(rows,list) or len(rows)>section_limit or any(
         not isinstance(row,dict) or row.keys()!=fields.keys() or row['topic'] not in topics
         or not isinstance(row['text'],str)
         or (row['text'] and not 4<=len(row['text'].strip())<=360)
-        or not isinstance(row['claims'],list) or not 1<=len(row['claims'])<=4
+        or not isinstance(row['claims'],list) or not 1<=len(row['claims'])<=claim_limit
         or any(not isinstance(value,str) or value not in ids for value in row['claims']) for row in rows
     ):
         raise Error('local_text_reply','A local biography section did not cite its declared claim IDs.')
