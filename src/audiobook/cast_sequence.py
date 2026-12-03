@@ -1,0 +1,366 @@
+"""Source witnesses for short replies and speakers who continue across narration."""
+from collections import defaultdict
+import re
+
+from .cast_conversation import NOTICES_CHANGE, _tag
+from .dialogue_context import named_roles, narration_index
+from .dialogue_exchange import NEW_PARTICIPANT, SECOND_PERSON
+from .dialogue_explanations import FIRST_PERSON, _body_source, _source_paragraph, _uninterrupted_proof
+from .dialogue_visits import EXIT, narrative
+
+
+REPORT = re.compile(
+    r'[ \t]*(?P<actor>he|she) (?:said|asked|replied|answered|added|croaked|whispered|breathed|insisted)'
+    r'(?: [a-z]+ly)?[.,][ \t]*',re.I)
+REPORT_WITH_GESTURE = re.compile(
+    r'[ \t]*(?P<actor>he|she) (?:said|replied|answered|added),[ \t]*(?:waving|smiling|shrugging|nodding)'
+    r'(?: [a-z]+ly)?\.[ \t]*',re.I)
+REACTS_TO_PERSON = re.compile(
+    r'[ \t]+(?:looked|seemed|appeared) [^.!?]{2,55} (?:as|when) (?:he|she) (?:came|walked|stepped) back\.[ \t]*$')
+INTENT = re.compile(r"\bI(?:['’]m (?:going|about) to|['’]ll| will| intend to| plan to)\b",re.I)
+MOVES_TO_ACT = re.compile(
+    r"(?P<actor>He|She) (?:(?:was|had been) )?(?:already )?(?:strid(?:ing|ed)|stepp(?:ing|ed)|"
+    r"walk(?:ing|ed)|mov(?:ing|ed)|start(?:ing|ed)|head(?:ing|ed))\b[^.!?]{0,110}\.[ \t]*")
+DIRECTIVE = re.compile(r"(?:please |and )?(?:don['’]t|do not|stay|wait|keep|stand|come|go|let)\b",re.I)
+ACKNOWLEDGMENT = re.compile(r'(?:mm+|mh+m|hm+|yes|yeah|no|right|good|all right|okay|very well)[.!?]',re.I)
+RISING_QUESTION = re.compile(r'(?:you(?:[’\x27]ll| will)?\s+[^.!?]{1,55}|what|how)[?]',re.I)
+HUSH = re.compile(r'(?:sh+h+|hush|quiet)[.!]',re.I)
+CUT_SHORT = re.compile(r'(?:what|wait|but|how|why)[ \t]*(?:—|–|--)',re.I)
+ASKS_WHAT_HAPPENED = re.compile(r"(?:what|what (?:is it|happened|did you hear)|what['’]s wrong)\?",re.I)
+WATCHES_REACTION = re.compile(
+    r'(?P<actor>He|She) (?:stood|watched|stared|looked)\b[^.!?]{0,150}\b(?:watching|looking at|watched|saw) '
+    r'(?:him|her|his|her)\b',re.I)
+SENSORY_REPORT = re.compile(r"\b(?:hear|heard|see|saw|felt|feel|smell|smelled|sense|sensed|detected|noticed)\b",re.I)
+VOICE_STATE = re.compile(r'[ \t]*(?:His|Her) voice (?:was|grew|became|sounded|shook|trembled)\b[^.!?]{0,85}\.[ \t]*',re.I)
+WAKES = re.compile(r'[ \t]+(?:woke(?: up)?|awoke|stirred|opened (?:his|her) eyes)\.[ \t]*$',re.I)
+EMERGES_FROM_SLEEP = re.compile(
+    r'(?:She|He) (?:rubbed (?:her|his) eyes|blinked|squinted|groaned|stirred|sat up)\b[^.!?]{0,95}\.[ \t]*$',re.I)
+WAKING_QUESTION = re.compile(r'(?:what (?:happened|was that)|where am I|how long (?:was I out|have I been asleep))\?',re.I)
+AWAKE_ACKNOWLEDGMENT = re.compile(r"you(?:['’]re| are) (?:awake|back|all right|okay)[.!?]",re.I)
+SELF_ASSESSMENT = re.compile(
+    r"\bI(?:['’]m| am) (?:alive|fine|okay|all right|alright|still (?:alive|here|kicking))\b|"
+    r"\bI feel (?:fine|okay|all right|alright|better)\b",re.I)
+EMBARRASSED_ACTION = re.compile(
+    r'(?P<actor>he|she) (?:blinked|flinched|blushed|hesitated|winced|scratched (?:his|her) head)'
+    r'(?:,? (?:then |and )(?:blinked|flinched|blushed|hesitated|winced|scratched (?:his|her) head))?'
+    r'(?: [a-z]+ly)?\.[ \t]*',re.I)
+NAMED_REACTION = re.compile(r'[ \t]+(?:flinched|looked up|turned|blinked|nodded)(?: [a-z]+ly)?\.[ \t]*$',re.I)
+NEWS_QUESTION = re.compile(r'(?:any (?:news|word|updates?)|what (?:has|have|happened)|what[’\x27]s (?:new|happened))\b[^.!?]{0,95}\?',re.I)
+RESUMES = re.compile(r'(?:yes|right|well|anyway)(?:,[ \t]+(?:well|yes|right))?[,.!]\s+\S',re.I)
+SELF_REFERENCE = re.compile(r'\b(?:I|me|my|we|us|our)\b',re.I)
+HESITATION = re.compile(
+    r'[ \t]*(?P<actor>He|She) (?:sighed|took a breath|nodded|paused|hesitated)\.',re.I)
+NEGATIVE_OUTLOOK = re.compile(r"\bwe (?:can['’]t|cannot|won['’]t|are not able to)\b",re.I)
+REASSURANCE = re.compile(r"(?:we|you) (?:will|can|shall)[.!]",re.I)
+REFINES = re.compile(r"(?:(?:no|wait)[,.!][ \t]*)?I (?:mean|meant)\b",re.I)
+TIME_LIMIT = re.compile(r"\b(?:there(?:['’]s| is) no time|(?:I|we) (?:need|don['’]t have|do not have) (?:more )?time)\b",re.I)
+BUYS_TIME = re.compile(r"\bI(?:['’]ll| will| can) (?:give you (?:more )?time|hold|stop|slow|delay|distract)\b",re.I)
+TRUST_REQUEST = re.compile(r'(?:please )?trust me[.!?]',re.I)
+TRUST_REPLY = re.compile(r'(?:yes[,.][ \t]+)?I trust you[.!]',re.I)
+
+
+class SourceSequence:
+    """Keep the exact paragraphs, scene boundaries, and source protections for an exchange."""
+
+    def __init__(self, analysis, fragments, speaker, contenders, grounded):
+        self.analysis = analysis
+        self.blocks = analysis.document.blocks
+        self.scenes = analysis.discovery['block_scenes']
+        self.turns = defaultdict(list)
+        self.positions = defaultdict(list)
+        self.speaker = speaker
+        self.contenders = contenders
+        self.grounded = grounded
+        for fragment in fragments:
+            self.turns[analysis.block_order[fragment['parts'][0]['block']]].append(fragment)
+            for part in fragment['parts']:
+                self.positions[part['block']].append(part)
+
+    def text(self, index):
+        if 0<=index<len(self.blocks):
+            return _body_source(self.blocks[index],self.analysis.manual)
+
+    def row(self, index, scene, count):
+        group = self.turns.get(index,())
+        if len(group)==count:
+            return _source_paragraph(tuple(group),scene,self.blocks,self.analysis.block_order,self.analysis.manual)
+
+    def owner(self, row):
+        if row:
+            owners = {self.speaker(q) for q in row.quotes}
+            if len(owners)==1:
+                return next(iter(owners))
+
+    def pair(self, row, known):
+        if row and known:
+            candidates = [set(self.contenders(q['id'])) for q in row.quotes]
+            if candidates and all(known in pair and len(pair)==2 for pair in candidates):
+                alternative = set.intersection(*candidates)-{known}
+                if len(alternative)==1:
+                    return next(iter(alternative))
+
+    def names(self, scene):
+        return named_roles(self.analysis.roles,scene)
+
+    def subjects(self, index, scene):
+        text = self.text(index)
+        if text:
+            return list(narration_index(text,self.positions[self.blocks[index].id],self.names(scene)))
+        return []
+
+    def proof(self, first, last, scene, actors):
+        if first<0 or last>=len(self.blocks):
+            return None
+        blocks = self.blocks[first:last+1]
+        if any(self.scenes.get(block.id)!=scene for block in blocks):
+            return None
+        proof = _uninterrupted_proof(blocks,self.analysis.manual)
+        if not proof:
+            return None
+        names = self.names(scene)
+        for block in blocks:
+            source = _body_source(block,self.analysis.manual)
+            quotes = self.positions[block.id]
+            if any(owner not in actors for _,_,owner in narration_index(source,quotes,names)):
+                return None
+            prose = narrative(source,quotes,0,len(source))
+            if NEW_PARTICIPANT.search(prose) or EXIT.search(prose):
+                return None
+        return proof
+
+
+def tagged(row):
+    if len(row.quotes)==1:
+        return REPORT.fullmatch(row.after)
+    if len(row.quotes)==2:
+        left,right = row.parts
+        return _tag(row) or REPORT_WITH_GESTURE.fullmatch(row.text,left['end'],right['start'])
+
+
+def bare(row):
+    return row and not row.before.strip() and not row.after.strip()
+
+
+def assignments(role, *rows):
+    return [(q,role) for row in rows for q in row.quotes]
+
+
+def short_exchange(sequence, pos, scene):
+    """Use a named questioner or an observed returning partner to ground a short turn."""
+    ask = sequence.row(pos,scene,1)
+    reply = sequence.row(pos+1,scene,1)
+    react = sequence.row(pos+2,scene,1)
+    finish = sequence.row(pos+3,scene,1)
+    asker = sequence.owner(ask)
+    partner = sequence.pair(reply,asker)
+    if (partner and ask.quotes[0].get('basis')=='explicit_reporting_clause'
+            and ask.words().endswith('?') and not reply.before.strip() and tagged(reply)
+            and INTENT.search(reply.words()) and bare(react) and sequence.owner(react)==asker
+            and RISING_QUESTION.fullmatch(react.words()) and finish and not finish.after.strip()
+            and (motion:=MOVES_TO_ACT.fullmatch(finish.before))
+            and motion['actor'].casefold()==tagged(reply)['actor'].casefold()
+            and DIRECTIVE.match(finish.words()) and sequence.pair(finish,asker)==partner
+            and (proof:=sequence.proof(pos,pos+3,scene,{asker,partner}))):
+        yield assignments(partner,reply,finish),proof,set()
+
+    observation = sequence.row(pos,scene,2)
+    observer = sequence.owner(observation)
+    partner = sequence.pair(reply,observer)
+    stage = sequence.text(pos-1)
+    if (partner and stage and observation and _tag(observation) and not observation.after.strip()
+            and FIRST_PERSON.search(observation.words(0)) and SECOND_PERSON.search(observation.words())
+            and bare(reply) and ACKNOWLEDGMENT.fullmatch(reply.words()) and bare(react)
+            and FIRST_PERSON.search(react.words()) and SECOND_PERSON.search(react.words())
+            and any(role==observer and REACTS_TO_PERSON.match(stage,end)
+                    for _,end,role in sequence.subjects(pos-1,scene))
+            and (proof:=sequence.proof(pos-1,pos+2,scene,{observer,partner}))):
+        yield [*assignments(partner,reply),*assignments(observer,react)],proof,set()
+
+
+def warning_sequence(sequence,pos,scene):
+    """Keep the person who notices a disturbance through the listener's questions."""
+    first,question,hush,whisper,repeat,report = (
+        sequence.row(pos+offset,scene,count)
+        for offset,count in ((0,1),(1,1),(2,1),(4,2),(5,1),(6,1)))
+    observer = sequence.owner(first)
+    listener = sequence.owner(question)
+    observed = sequence.text(pos+3) or ''
+    if (not observer or not listener or listener==observer or not sequence.grounded(first.quotes[0])
+            or not NOTICES_CHANGE.match(first.words()) or not bare(question) or not CUT_SHORT.fullmatch(question.words())
+            or not bare(hush) or not HUSH.fullmatch(hush.words()) or not WATCHES_REACTION.match(observed)
+            or not whisper or whisper.before.strip() or whisper.after.strip()
+            or not (tag:=_tag(whisper)) and not REPORT.fullmatch(whisper.text,whisper.parts[0]['end'],whisper.parts[1]['start'])
+            or not bare(repeat) or sequence.owner(repeat)!=listener or not ASKS_WHAT_HAPPENED.fullmatch(repeat.words())
+            or not bare(report) or not FIRST_PERSON.search(report.words()) or not SENSORY_REPORT.search(report.words())):
+        return
+    tag = tag or REPORT.fullmatch(whisper.text,whisper.parts[0]['end'],whisper.parts[1]['start'])
+    for offset in range(8,12):
+        end = sequence.row(pos+offset,scene,2)
+        if not end:
+            if sequence.turns.get(pos+offset):
+                break
+            continue
+        close = sequence.row(pos+offset+1,scene,1)
+        if (not close or sequence.owner(close)!=listener or end.after.strip()
+                or not end.before.startswith(('He ', 'She '))
+                or any(sequence.turns.get(i) for i in range(pos+7,pos+offset))):
+            break
+        left,right = end.parts
+        first_report = REPORT.match(end.text,left['end'],right['start'])
+        if (not first_report or first_report['actor'].casefold()!=tag['actor'].casefold()
+                or not VOICE_STATE.fullmatch(end.text,first_report.end(),right['start'])):
+            break
+        if proof:=sequence.proof(pos,pos+offset+1,scene,{observer,listener}):
+            yield assignments(observer,hush,whisper,report,end),proof,{q['id'] for row in (hush,whisper) for q in row.quotes}
+        break
+
+
+def waking_speech(sequence,pos,scene):
+    """Connect a named waking or returning person to their attached report or action."""
+    waking = sequence.text(pos-2)
+    stirred = sequence.text(pos-1)
+    question = sequence.row(pos,scene,2)
+    reply = sequence.row(pos+1,scene,1)
+    if (waking and stirred and question and not question.before.strip() and not question.after.strip()
+            and WAKING_QUESTION.fullmatch(question.words(0)) and FIRST_PERSON.search(question.words())
+            and (tag:=REPORT.fullmatch(question.text,question.parts[0]['end'],question.parts[1]['start']))
+            and (waking_action:=EMERGES_FROM_SLEEP.search(stirred))
+            and waking_action[0].casefold().startswith(tag['actor'].casefold()+' ')
+            and reply and AWAKE_ACKNOWLEDGMENT.fullmatch(reply.words()) and (listener:=sequence.owner(reply))):
+        names = {role for _,end,role in sequence.subjects(pos-2,scene) if WAKES.match(waking,end)}
+        if len(names)==1 and listener not in names:
+            revived, = names
+            if proof:=sequence.proof(pos-2,pos+1,scene,{revived,listener}):
+                yield assignments(revived,question),proof,set()
+
+    stated = sequence.row(pos,scene,1)
+    prior = sequence.row(pos-1,scene,1)
+    report = sequence.row(pos-2,scene,2)
+    later = sequence.row(pos+2,scene,2)
+    subject = sequence.owner(report)
+    other = sequence.owner(prior)
+    if (subject and other and subject!=other and stated and not stated.after.strip()
+            and (beat:=EMBARRASSED_ACTION.fullmatch(stated.before)) and SELF_ASSESSMENT.search(stated.words())
+            and bare(prior) and (tag:=tagged(report)) and tag['actor'].casefold()==beat['actor'].casefold()
+            and later and sequence.speaker(later.quotes[0])==subject
+            and later.quotes[0].get('basis')=='explicit_reporting_clause'
+            and (proof:=sequence.proof(pos-2,pos+1,scene,{subject,other}))
+            and (named:=_uninterrupted_proof((later.block,),sequence.analysis.manual))):
+        yield assignments(subject,stated),[*proof,*named],set()
+
+
+def handoff(sequence,pos,scene):
+    """Identify a question after a named handoff and a return after an attributed aside."""
+    lead = sequence.row(pos-2,scene,2)
+    named_beat = sequence.text(pos-1)
+    question = sequence.row(pos,scene,1)
+    response = sequence.row(pos+1,scene,2)
+    prior = sequence.speaker(lead.quotes[0]) if lead else None
+    respondent = sequence.owner(response)
+    if (lead and question and response and prior and respondent and prior!=respondent and named_beat
+            and lead.quotes[0].get('basis')=='explicit_reporting_clause'
+            and lead.quotes[1]['speaker'] in (None,prior)
+            and sequence.speaker(lead.quotes[1]) in (None,prior)
+            and bare(question) and NEWS_QUESTION.fullmatch(question.words()) and FIRST_PERSON.search(question.words())
+            and any(role==respondent and NAMED_REACTION.match(named_beat,end)
+                    for _,end,role in sequence.subjects(pos-1,scene))
+            and lead.words().endswith('?')
+            and any(owner==respondent and lead.words().endswith(' '+name+'?')
+                    for name,owner in sequence.names(scene).items())
+            and any(role==respondent and end<response.parts[0]['start']
+                    for _,end,role in sequence.subjects(pos+1,scene))
+            and (proof:=sequence.proof(pos-2,pos+1,scene,{prior,respondent}))):
+        yield assignments(prior,question),proof,set()
+
+    response = sequence.row(pos-2,scene,2)
+    aside = sequence.row(pos-1,scene,1)
+    resumed = sequence.row(pos,scene,1)
+    respondent = sequence.owner(response)
+    third = sequence.owner(aside)
+    if (respondent and third and respondent!=third and bare(resumed)
+            and aside.quotes[0].get('basis')=='explicit_reporting_clause'
+            and response.words().count('?')>=1 and SECOND_PERSON.search(response.words())
+            and SELF_REFERENCE.search(response.words()) and RESUMES.match(resumed.words())
+            and SELF_REFERENCE.search(resumed.words()) and not resumed.words().endswith('?')
+            and any(role==respondent and end<response.parts[0]['start']
+                    for _,end,role in sequence.subjects(pos-2,scene))
+            and (proof:=sequence.proof(pos-2,pos,scene,{respondent,third}))):
+        yield assignments(respondent,resumed),proof,set()
+
+    question = sequence.row(pos-2,scene,1)
+    nod = sequence.text(pos-1)
+    reply = sequence.row(pos,scene,1)
+    asker = sequence.owner(question)
+    if (asker and question.quotes[0].get('basis')=='explicit_reporting_clause' and question.words().endswith('?')
+            and nod and reply and not reply.before.strip() and ACKNOWLEDGMENT.fullmatch(reply.words().rstrip(',.!?')+'.')
+            and (report:=REPORT.match(reply.after)) and (motion:=HESITATION.match(reply.after,report.end()))
+            and report['actor'].casefold()==motion['actor'].casefold()):
+        nodders = {role for _,end,role in sequence.subjects(pos-1,scene)
+                   if re.fullmatch(r' nodded(?: [a-z]+ly)?\.',nod[end:])}
+        if len(nodders)==1 and asker not in nodders and (proof:=sequence.proof(pos-2,pos,scene,nodders|{asker})):
+            yield assignments(asker,reply),proof,set()
+
+
+def decisions_under_pressure(sequence,pos,scene):
+    """Resolve a reassurance, a request for time, and its recipient's follow-up."""
+    declared = sequence.row(pos,scene,1)
+    companion = sequence.row(pos-2,scene,1)
+    brief = sequence.row(pos+1,scene,1)
+    clarified = sequence.row(pos+2,scene,1)
+    proposer = sequence.owner(declared)
+    partner = sequence.owner(companion)
+    if (proposer and partner and proposer!=partner and declared.quotes[0].get('basis')=='explicit_reporting_clause'
+            and NEGATIVE_OUTLOOK.search(declared.words()) and companion.words().endswith('?')
+            and bare(brief) and REASSURANCE.fullmatch(brief.words()) and bare(clarified)
+            and sequence.owner(clarified)==proposer and REFINES.match(clarified.words())
+            and (proof:=sequence.proof(pos-2,pos+2,scene,{proposer,partner}))):
+        yield assignments(partner,brief),proof,{brief.quotes[0]['id']}
+        for offset in (3,4,5):
+            requests = sequence.row(pos+offset,scene,2)
+            offer = sequence.row(pos+offset+1,scene,2)
+            if (requests and offer and _tag(requests) and not requests.before.strip()
+                    and not requests.after.strip() and TIME_LIMIT.search(requests.words(0))
+                    and TIME_LIMIT.search(requests.words()) and sequence.owner(offer)==proposer
+                    and BUYS_TIME.search(offer.words(0))):
+                if proof:=sequence.proof(pos-2,pos+offset+1,scene,{proposer,partner}):
+                    yield assignments(partner,requests),proof,set()
+                break
+
+    offered = sequence.row(pos-1,scene,2)
+    short = sequence.row(pos,scene,1)
+    detail = sequence.row(pos+1,scene,2)
+    helper = sequence.owner(offered)
+    listener = sequence.pair(short,helper)
+    if (listener and bare(short) and short.words().casefold() in ('how?','how so?')
+            and sequence.owner(detail)==helper and BUYS_TIME.search(offered.words(0))
+            and BUYS_TIME.search(detail.words()) and SECOND_PERSON.search(detail.words())
+            and detail.parts[0]['end']<detail.parts[1]['start']
+            and re.match(r'[ \t]*(?:he|she) (?:pointed|gestured|motioned)\b',
+                         detail.text[detail.parts[0]['end']:detail.parts[1]['start']],re.I)
+            and (proof:=sequence.proof(pos-1,pos+1,scene,{helper,listener}))):
+        yield assignments(listener,short),proof,set()
+
+    invitation = sequence.row(pos-1,scene,2)
+    accepts = sequence.row(pos,scene,1)
+    asks = sequence.row(pos+1,scene,1)
+    answers = sequence.row(pos+2,scene,1)
+    trusting = sequence.owner(invitation)
+    trusted = sequence.owner(answers)
+    if (trusting and trusted and trusting!=trusted and accepts and bare(asks) and sequence.owner(asks)==trusting
+            and TRUST_REQUEST.fullmatch(invitation.words(0)) and TRUST_REPLY.fullmatch(accepts.words())
+            and not accepts.after.strip() and (motion:=HESITATION.match(accepts.before))
+            and asks.words().endswith('?')
+            and re.search(rf"\b{motion['actor']}\b",answers.after,re.I)
+            and (proof:=sequence.proof(pos-1,pos+2,scene,{trusting,trusted}))):
+        yield assignments(trusted,accepts),proof,set()
+
+
+def source_sequences(analysis,fragments,speaker,contenders,grounded):
+    sequence = SourceSequence(analysis,fragments,speaker,contenders,grounded)
+    for pos,turns in sequence.turns.items():
+        scene = turns[0]['scene']
+        yield from short_exchange(sequence,pos,scene)
+        yield from warning_sequence(sequence,pos,scene)
+        yield from decisions_under_pressure(sequence,pos,scene)
+        yield from waking_speech(sequence,pos,scene)
+        yield from handoff(sequence,pos,scene)

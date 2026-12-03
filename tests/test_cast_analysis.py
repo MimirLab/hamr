@@ -3791,6 +3791,108 @@ def test_pronoun_conversation_uses_a_named_pair_and_continuous_action(case):
                    for row in result['utterances'] if substring in row['text'])
 
 
+@pytest.mark.parametrize('scenario', ['resolved_plan','clipped_plan','news_handoff','named_nod','waking','reassurance','alarm'])
+def test_source_sequences_follow_printed_turns_instead_of_model_roster_order(scenario):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    fixtures = {
+        'resolved_plan': (
+            {'ask':'“How will we cross?” asked Vera.',
+             'plan':'“I’m going to lower the bridge,” he said.',
+             'surprise':'“You’ll do what?”',
+             'order':'He was already stepping onto the ledge. “Stay here.”'},
+            {'surprise':'vera'}, {'plan':'kai','order':'kai'}),
+        'news_handoff': (
+            {'lead':'“Anyway,” said Kai. “Tell us what happened. Vera?”',
+             'pause':'Vera looked up.',
+             'question':'“Any word while I was on the train?”',
+             'response':'It took Vera a moment to look up. “Oh,” she said. “What did you tell them? I got three calls.”',
+             'aside':'“He called them back,” said Dana.',
+             'resumes':'“Yes, well. They called us again this morning.”'},
+            {'lead':'kai','response':'vera'}, {'question':'kai','resumes':'vera'}),
+        'named_nod': (
+            {'question':'“Can you manage that?” said Kai.',
+             'gesture':'Vera nodded firmly.',
+             'confirmation':'“Good,” he said. He sighed. The matter was settled.'},
+            {}, {'confirmation':'kai'}),
+        'waking': (
+            {'wakes':'Kai sat by the desk when Vera awoke.',
+             'moves':'He looked up. She rubbed her eyes against the light.',
+             'question':'“How long was I out?” she whispered. “I feel dizzy.”',
+             'reply':'“You are awake.” He sounded relieved.'},
+            {'reply':'kai'}, {'question':'vera'}),
+        'reassurance': (
+            {'check':'“Are you hurt?” he asked.',
+             'narration':'She brushed the dirt off her hands.',
+             'doubt':'“We cannot reach the station,” said Vera.',
+             'reply':'“We will.”',
+             'clarifies':'“No, I mean we have missed the last train!”'},
+            {'check':'kai','clarifies':'vera','reply':'vera'}, {'reply':'kai'}),
+        'alarm': (
+            {'warning':'“Something sounds wrong,” Vera said.',
+             'hush_prompt':'“Wait—”',
+             'hush':'“Quiet!”',
+             'watch':'He stood in the hall, watching her expression.',
+             'whisper':'“Oh,” she whispered. “Listen.”',
+             'ask':'“What is it?”',
+             'perception':'“I heard a click. Something moved near the gate.”',
+             'pause':'The stones grated once more.',
+             'report':'He turned toward the passage. “It was right here,” she said. Her voice trembled. “Come closer!”',
+             'closes':'“I’m coming.”'},
+            {'hush_prompt':'kai','hush':'dana','whisper':'dana','ask':'kai','closes':'kai'},
+            {'hush':'vera','whisper':'vera','perception':'vera','report':'vera'}),
+    }
+    paragraphs, settled, expected = fixtures['resolved_plan' if scenario=='clipped_plan' else scenario]
+    document = Document('The station','text','source-sequence-fixture',
+                        [Block(block,text,{}) for block,text in paragraphs.items()])
+    config = {'roles':{name.casefold():{'label':name} for name in ('Vera','Kai','Dana')}}
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    source = [{'block':block,'start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+              for block,text in paragraphs.items()]
+    runs = []
+    decisions = {}
+    for target in cast_analysis.targets(analysis):
+        block = target['parts'][0]['block']
+        role = settled.get(block)
+        if role is None and block not in expected:
+            continue
+        identifier = target['id']
+        window = source[1:] if scenario=='clipped_plan' and block=='order' else source
+        runs.append({'request_sha256':identifier,'source':window,'targets':[identifier]})
+        if block=='confirmation':
+            review = {'proposed_speaker':'kai','reviewed_speaker':'kai','verdict':'tentative',
+                      'reason':'disagrees_with_source_candidate'}
+        elif role:
+            review = {'proposed_speaker':role,'reviewed_speaker':role,'verdict':'tentative'}
+        else:
+            rival = 'kai' if expected[block]=='vera' else 'vera'
+            proposed = expected[block]
+            if scenario=='news_handoff' and block=='question':
+                proposed,rival = 'vera','dana'
+            review = {'proposed_speaker':proposed,'reviewed_speaker':rival,'verdict':'conflict'}
+        decisions[identifier] = {'parts':target['proof'],'speaker':role,'request_sha256':identifier,
+                                 'attribution_review':review}
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+               'decisions':decisions,'runs':runs,'oversized':[]}
+    result = plan(document,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    seen = set()
+    for quote in result['full_cast']['quotation_fragments']:
+        block = quote['parts'][0]['block']
+        if block not in expected:
+            continue
+        seen.add(block)
+        assert quote['speaker']==(None if scenario=='clipped_plan' else expected[block]),block
+        if scenario!='clipped_plan':
+            assert quote.get('basis')=='cast_exchange',block
+            assert any(part['block']==block for part in quote['attribution_witness']['parts'])
+    assert seen==set(expected)
+    assert all(line['cast']['speaker']=='narrator' for line in result['utterances']
+               if any(words in line['text'] for words in ('he said','she whispered','He turned','He sighed')))
+
+
 @pytest.mark.parametrize('case', ['matched', 'known_offer', 'clipped_window', 'new_participant', 'competing_named_actor',
                                   'switched_pronoun', 'missing_anchor_from_review'])
 def test_narrated_check_in_and_follow_up_keep_the_named_subject(case):

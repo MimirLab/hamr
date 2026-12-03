@@ -2134,6 +2134,45 @@ def apply(analysis, receipt=None):
         source_resolved.update(recovered)
         unavailable.difference_update(recovered)
         flagged = [row for row in flagged if row['fragment'] not in recovered]
+    if analysis.discovery['identity_revision']>=220:
+        from .cast_sequence import source_sequences
+
+        def supports_sequence(identifier, speaker, override, witness):
+            row = eligible.get(identifier)
+            choice = choices.get(identifier)
+            if (not row or speaker not in row['roles'] or not choice
+                    or identifier in stale or identifier in context_changed
+                    or not covers_attribution_witness(window_sources.get(choice['request_sha256'],{}),witness)):
+                return False
+            if identifier in conflicts:
+                return identifier not in verified
+            if agreed_abstentions.get(identifier)==speaker:
+                return identifier not in verified
+            current = attributed_name(fragments[identifier])
+            review = choice.get('attribution_review',{})
+            return (identifier in override and current and verified.get(identifier)==(current,None)
+                    and review.get('verdict')=='tentative'
+                    and review.get('proposed_speaker')==review.get('reviewed_speaker')==current
+                    and not any(review.get(key) for key in ('witness','reason','family_report')))
+
+        def grounded(fragment):
+            return (fragment.get('basis') in ('explicit_reporting_clause','verified_cast_report','cast_exchange')
+                    or bool(verified_source_proof(fragment,attributed_name,verified)))
+
+        recovered = set()
+        for assignments,proof,override in source_sequences(
+                analysis,list(fragments.values()),attributed_name,lambda identifier: conflicts.get(identifier,()),grounded):
+            witness = {'kind':'exchange','parts':proof}
+            pending = [(q['id'],speaker) for q,speaker in assignments if attributed_name(q)!=speaker]
+            if not pending or not all(supports_sequence(identifier,speaker,override,witness)
+                                      for identifier,speaker in pending):
+                continue
+            verified.update((identifier,(speaker,witness)) for identifier,speaker in pending)
+            applied_sequence = {identifier for identifier,_ in pending}
+            unavailable.difference_update(applied_sequence)
+            recovered.update(applied_sequence)
+        source_resolved.update(recovered)
+        flagged = [row for row in flagged if row['fragment'] not in recovered]
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier
