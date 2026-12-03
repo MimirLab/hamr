@@ -6817,3 +6817,54 @@ def test_clarified_expectation_uses_names_in_its_own_scene(case):
         assert [p['block'] for p in chosen[-1]['attribution_witness']['parts']]==list(map(str,range(len(strings))))
     else:
         assert not any(q.get('basis')=='verified_cast_report' for q in chosen)
+
+
+@pytest.mark.parametrize('case',['finds_piece','different_searcher','different_withdrawal','different_rejoinder'])
+def test_named_reconsideration_continues_into_a_container_discovery(case):
+    acted = 'He reached into the box.' if case=='different_searcher' else 'She reached into the box.'
+    withdrew = 'He lifted the piece out.' if case=='different_withdrawal' else 'She lifted the piece out.'
+    opening = '“Can you open the lid?”' if case=='different_rejoinder' else '“Looks too intricate, doesn’t it?”'
+    beat = 'Mara bit her lower lip.'
+    strings = (
+        '“You think it’s fake?” He said. “Mass produced?”',
+        f'{opening} {beat} “I suspect the maker hid a mark.”',
+        acted,
+        '“I can feel something—”',
+        withdrew,
+    )
+    doc = Document('The cedar box','text','reconsidered-reply',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    result = plan(doc,{'full_cast':{'roles':{'mara':{'label':'Mara'},'ivo':{'label':'Ivo'}}}})
+    quotes = result['full_cast']['quotation_fragments']
+    leading,continuation = [q for q in quotes if q['parts'][0]['block']=='1']
+    discovery, = [q for q in quotes if q['parts'][0]['block']=='3']
+    assert (continuation.get('basis')=='verified_cast_report')==(case!='different_rejoinder')
+    assert (discovery.get('basis')=='verified_cast_report')==(case=='finds_piece')
+    if case=='finds_piece':
+        assert leading['speaker']==continuation['speaker']==discovery['speaker']=='mara'
+        assert [p['block'] for p in discovery['attribution_witness']['parts']]==list(map(str,range(len(strings))))
+        assert any(u['text']==beat and u['cast']['speaker']=='narrator' for u in result['utterances'])
+
+
+@pytest.mark.parametrize('case',['echoed','different_label','unrelated_question','different_listener'])
+def test_named_reaction_between_a_printed_term_and_its_followup_questions(case):
+    plate = 'The plate read Cauldron Depot.' if case=='different_label' else 'The plate read Caldera Station.'
+    followup = 'Is anyone coming?' if case=='unrelated_question' else 'There are other stations?'
+    listener = 'Lina' if case=='different_listener' else 'Mara'
+    reaction = 'Ivo blinked.'
+    strings = (
+        plate,
+        '“That’s strange,” said Mara.',
+        f'“Caldera Station?” {reaction} “{followup}”',
+        f'{listener} looked at him. “Of course. There’s one on the other side of town.”',
+    )
+    doc = Document('The plate','text','echoed-term',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    roles = {name.lower():{'label':name} for name in ('Ivo','Mara','Lina')}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    questions = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='2']
+    if case=='echoed':
+        assert [q['speaker'] for q in questions]==['ivo','ivo']
+        assert all(q['basis']=='verified_cast_report' for q in questions)
+        assert [p['block'] for p in questions[-1]['attribution_witness']['parts']]==list(map(str,range(len(strings))))
+        assert any(u['text']==reaction and u['cast']['speaker']=='narrator' for u in result['utterances'])
+    else:
+        assert not any(q.get('basis')=='verified_cast_report' for q in questions)

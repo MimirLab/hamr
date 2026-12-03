@@ -375,6 +375,29 @@ NAMED_INSPECTION = re.compile(
 NAMED_UNDERSTANDING = re.compile(
     rf'(?P<name>{REPORT_NAME}) (?:knew|understood|realized|realised) what (?P<actor>he|she) meant[.!]')
 
+NAMED_THOUGHTFUL_BITE = re.compile(
+    rf'[ \t]+(?P<name>{REPORT_NAME}) (?:chewed|bit|nibbled)(?: on)? (?P<possessive>his|her) (?:lower )?lip\.[ \t]+')
+RHETORICAL_REJOINDER = re.compile(
+    r"\b(?:(?:doesn[’']t|isn[’']t|wouldn[’']t|wasn[’']t) (?:it|that)|don[’']t you think)\?$",re.I)
+RECONSIDERS_ANSWER = re.compile(
+    r"\bI (?:bet|think|reckon|suspect|suppose|doubt|imagine|figure)\b",re.I)
+REACHES_INTO_CONTAINER = re.compile(
+    r'(?P<actor>He|She) (?:reached(?: down)? into|rummaged (?:in|through)|groped in) '
+    r'(?:the|a|his|her) (?:[a-z-]+ ){0,2}(?:bag|box|pocket|drawer|case|container|basket|chest)\.')
+ANNOUNCES_CONTENTS = re.compile(
+    r"(?:there(?:[’']s| is| are) [^.!?\r\n]{1,55} in here|I (?:found|can feel|feel) something)"
+    r'[ \t]*(?:—|–|--|…|\.\.\.)',re.I)
+TAKES_CONTENTS_OUT = re.compile(
+    r'(?P<actor>He|She) (?:pulled|lifted|drew|took|fished|yanked|brought) [^.!?\r\n]{1,85} out\.')
+NAMED_STARTLED_BEAT = re.compile(
+    rf'[ \t]+(?P<name>{REPORT_NAME}) (?:blinked|flinched|frowned|froze|stared)\.[ \t]+')
+NAMED_INFORMED_REACTION = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:looked|stared|glanced) at (?P<target>him|her)'
+    r'(?: [a-z]+(?: [a-z]+)?)?\.[ \t]+')
+AFFIRMS_KNOWLEDGE = re.compile(r'(?:of course|yes|obviously|certainly|everyone knows that)[,.!]',re.I)
+ECHOED_SOURCE_TERM = re.compile(
+    r"(?P<term>[A-Z][^\W_]*(?:[ \t]+[^\W_]+(?:[’'-][^\W_]+)*){0,4})\?")
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -1722,6 +1745,104 @@ def witnessed_clarified_expectation(fragments, roles, blocks, order, speaker, *,
             if proof:=_uninterrupted_proof(blocks[a-1:d+2],manual):
                 yield [(q,who) for q,who in assignments if q['speaker'] is None and speaker(q) is None],proof
             break
+
+
+def witnessed_considered_reply(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Identify a considered reply and a discovery during the same speaker’s action."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i,(question,rebuttal) in enumerate(pairwise(groups)):
+        if (len(question),len(rebuttal))!=(2,2):
+            continue
+        scene = rebuttal[0]['scene']
+        asked = _source_paragraph(question,scene,blocks,order,manual)
+        reply = _source_paragraph(rebuttal,scene,blocks,order,manual)
+        if not asked or not reply or any(row.before.strip() or row.after.strip() for row in (asked,reply)):
+            continue
+        a,b = order[asked.block.id],order[reply.block.id]
+        if b!=a+1 or not asked.words(0).endswith('?') or not asked.words().endswith('?'):
+            continue
+        first,last = reply.parts
+        named = NAMED_THOUGHTFUL_BITE.fullmatch(reply.text,first['end'],last['start'])
+        tag = asked.tag()
+        if (not named or not tag or POSSESSIVE[tag['actor'].casefold()]==named['possessive']
+                or not RHETORICAL_REJOINDER.search(reply.words(0)) or not RECONSIDERS_ANSWER.search(reply.words())):
+            continue
+        owners = addressed_owners(named['name'],named_roles(roles,scene))
+        if len(owners)!=1:
+            continue
+        owner, = owners
+        actor = SUBJECT[named['possessive']]
+        if (not compatible(roles[owner],actor) or any(speaker(q)==owner or q['speaker']==owner for q in question)
+                or any(speaker(q) not in (None,owner) or q['speaker'] not in (None,owner)
+                       or owner in q.get('excluded_speakers',()) for q in rebuttal)):
+            continue
+        if not (proof:=_uninterrupted_proof(blocks[a:b+1],manual)):
+            continue
+        if assignments:=[(q,owner) for q in rebuttal if speaker(q) is None and q['speaker'] is None]:
+            yield assignments,proof
+        if i+2>=len(groups) or len(groups[i+2])!=1 or b+3>=len(blocks):
+            continue
+        revealed = _source_paragraph(groups[i+2],scene,blocks,order,manual)
+        if (not revealed or order[revealed.block.id]!=b+2 or revealed.before.strip() or revealed.after.strip()
+                or not ANNOUNCES_CONTENTS.fullmatch(revealed.words())):
+            continue
+        search = _body_source(blocks[b+1],manual)
+        extraction = _body_source(blocks[b+3],manual)
+        reached = REACHES_INTO_CONTAINER.fullmatch(search) if search else None
+        withdrew = TAKES_CONTENTS_OUT.match(extraction) if extraction else None
+        found = revealed.quotes[0]
+        if (not (reached and withdrew) or any(beat['actor'].casefold()!=actor for beat in (reached,withdrew))
+                or speaker(found) is not None or found['speaker'] is not None or owner in found.get('excluded_speakers',())):
+            continue
+        if proof:=_uninterrupted_proof(blocks[a:b+4],manual):
+            yield [(found,owner)],proof
+
+
+def witnessed_echoed_term_questions(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Keep a repeated printed term and the question it prompts with the named speaker."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for previous,questions,response in zip(groups,groups[1:],groups[2:]):
+        if tuple(map(len,(previous,questions,response)))!=(1,2,1):
+            continue
+        listener = speaker(previous[0])
+        if not listener or previous[0].get('basis')!='explicit_reporting_clause':
+            continue
+        scene = previous[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in (previous,questions,response)]
+        if any(row is None for row in rows):
+            continue
+        aside,inquiry,reply = rows
+        a,b,c = (order[row.block.id] for row in rows)
+        if ((b,c)!=(a+1,a+2) or inquiry.before.strip() or inquiry.after.strip() or reply.after.strip()
+                or not inquiry.words().endswith('?') or not AFFIRMS_KNOWLEDGE.match(reply.words())):
+            continue
+        term = ECHOED_SOURCE_TERM.fullmatch(inquiry.words(0))
+        first,last = inquiry.parts
+        startled = NAMED_STARTLED_BEAT.fullmatch(inquiry.text,first['end'],last['start'])
+        reaction = NAMED_INFORMED_REACTION.fullmatch(reply.before)
+        if not term or not startled or not reaction or speaker(response[0]) not in (None,listener):
+            continue
+        echoed = {word.lower().removesuffix('s') for word in ECHO_WORDS.findall(term['term']) if len(word)>=4}
+        elaborated = {word.lower().removesuffix('s') for word in ECHO_WORDS.findall(inquiry.words()) if len(word)>=4}
+        if not echoed.intersection(elaborated):
+            continue
+        names = named_roles(roles,scene)
+        owners = addressed_owners(startled['name'],names)
+        if len(owners)!=1 or listener in owners or addressed_owners(reaction['name'],names)!={listener}:
+            continue
+        owner, = owners
+        if (not compatible(roles[owner],SUBJECT[reaction['target']])
+                or any(speaker(q) not in (None,owner) or q['speaker'] not in (None,owner)
+                       or owner in q.get('excluded_speakers',()) for q in questions)):
+            continue
+        for start in range(a-1,max(-1,a-5),-1):
+            source = _body_source(blocks[start],manual)
+            if not source or any(mark in source for mark in '"“”'):
+                break
+            if re.search(r'\b'+re.escape(term['term'])+r'\b',source):
+                if proof:=_uninterrupted_proof(blocks[start:c+1],manual):
+                    yield [(q,owner) for q in questions if speaker(q) is None and q['speaker'] is None],proof
+                break
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):
