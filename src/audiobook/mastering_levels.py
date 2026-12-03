@@ -12,6 +12,12 @@ from .performance import QUOTATION
 
 POLICY_FILE = Path(__file__).with_suffix('.json')
 SPEECH_METER = 'bs1770-bounded-speech-short-pad-1'
+SPEECH_WINDOW = RATE * 2 // 5
+ABSOLUTE_GATE_LUFS = -70
+
+
+def speech_padding_lu(samples):
+    return 10*math.log10(SPEECH_WINDOW/samples) if samples<SPEECH_WINDOW else 0
 
 
 def pcm_region(path, first, last):
@@ -43,14 +49,13 @@ def observe_chunks(source, samples, *, floating=False):
     This is a labeled short-region estimate, not programme integrated loudness.
     """
     from .mastering import FLOAT_INPUT, PCM_INPUT, meter
-    window = RATE * 2 // 5
     def chunks():
         yield from source
-        if samples<window:
-            yield bytes((window-samples)*(4 if floating else 2))
+        if samples<SPEECH_WINDOW:
+            yield bytes((SPEECH_WINDOW-samples)*(4 if floating else 2))
     reading = meter(chunks=chunks(),pcm_input=FLOAT_INPUT if floating else PCM_INPUT)
-    if samples<window and reading['integrated_lufs'] is not None:
-        reading = {**reading,'integrated_lufs':round(reading['integrated_lufs']+10*math.log10(window/samples),3)}
+    if samples<SPEECH_WINDOW and reading['integrated_lufs'] is not None:
+        reading = {**reading,'integrated_lufs':round(reading['integrated_lufs']+speech_padding_lu(samples),3)}
     return reading
 
 
@@ -425,6 +430,12 @@ def verify_decoded(book, segments, edits, programme_gain):
                             'deviation_lu':round(deviation,3) if deviation is not None else None,
                             'measurement':'short_energy_estimate' if last-first<RATE*2//5 else 'integrated_speech_loudness'})
                         tolerance = 1.5 if last-first<RATE*2//5 else 1
+                        # The absolute gate also applies to the padded input of
+                        # the short-speech meter. Allow its tolerance at the floor.
+                        floor = ABSOLUTE_GATE_LUFS+speech_padding_lu(last-first)
+                        if observed is None and expected is not None and expected>floor+tolerance:
+                            raise Error('mastering_level_drift',
+                                f'Decoded speech for {uid} is unmeasurable; expected {expected:.2f} LUFS.')
                         if deviation is not None and abs(deviation)>tolerance:
                             raise Error('mastering_level_drift',
                                 f'Decoded speech level for {uid} changed by {deviation:+.2f} LU during export.')

@@ -300,6 +300,34 @@ def test_actual_aac_export_verifies_owned_region_level_and_detects_drift(tmp_pat
         control.verify_decoded(book,[{'id':'u','start_sample':0,'end_sample':len(signal)}],{'u':edit},3)
 
 
+@pytest.mark.parametrize('speech_samples',[RATE,RATE//5])
+def test_decoded_missing_speech_cannot_pass_with_correct_aac_duration(tmp_path,speech_samples):
+    from audiobook.core import Error
+
+    original = (3000*np.sin(np.arange(RATE*5)*2*np.pi*311/RATE)).astype('<i2')
+    path = tmp_path/'accepted.pcm'
+    path.write_bytes(original.tobytes())
+    first,last = RATE*2,RATE*2+speech_samples
+    broken = original.copy()
+    broken[RATE:RATE*4] = 0
+    book = tmp_path/'interrupted.m4b'
+    mastering.run_audio(['ffmpeg','-v','error',*mastering.PCM_INPUT,'-c:a','aac','-b:a','96k',str(book)],
+                        [broken.tobytes()],error_code='test_encode',message='AAC control encoding failed.')
+    expected = control.observe_region(path,first,last)['integrated_lufs']
+    edit = {'gain_db':0,'input_speech_lufs':expected,'gain_regions':[
+        {'start':first,'end':last,'gain_db':0,'input_lufs':expected,'kind':'delivery'}]}
+    timeline = [{'id':'u','start_sample':0,'end_sample':len(original)}]
+    with pytest.raises(Error,match='Decoded speech.*unmeasurable') as error:
+        control.verify_decoded(book,timeline,{'u':edit},0)
+    assert error.value.code=='mastering_level_drift'
+
+    # This second request expects speech at the absolute gate of the
+    # meter, where a missing loudness result is within tolerance.
+    edit['gain_regions'][0]['gain_db'] = -70 + control.speech_padding_lu(speech_samples) - expected
+    report = control.verify_decoded(book,timeline,{'u':edit},0)
+    assert report['regions'][0]['decoded_lufs'] is None
+
+
 def test_consumer_preview_does_not_normalize_a_whisper_back_to_ordinary_volume(tmp_path):
     import wave
     from audiobook.backend import validate_pcm
