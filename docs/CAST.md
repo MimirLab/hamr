@@ -259,6 +259,15 @@ hamr open "Book one.epub" --cast-file cast.json --voice cast:the-stanley-parable
 
 The recipe carries a pitch direction and the observation ID. The audiobook keeps the destination's words and speaker label. Short-lived vocal changes stay with their own scenes. Choose either a saved actor or a register observation for each role.
 
+With enhanced analysis, the linked dossier also lists `portrayal_observations` for enduring motives, public demeanor, and relationships that have narrator witnesses. Read the citations and choose observations that already apply in the destination volume. A revelation may explain an earlier appearance even when the earlier book gives little to work with.
+
+```sh
+hamr series cast-file SERIES_ID 1 --cast-analysis enhanced --portrayal LINK_ID=OBSERVATION_ID --json >cast.json
+hamr open "Book one.epub" --cast-file cast.json --voice cast:the-stanley-parable-narrator
+```
+
+Repeat `--portrayal` to select up to two observations for each role. It can accompany `--register` when designing an original actor. The local text model chooses a recurring phrasing gesture from the supported voice directions. It can keep the existing gesture if the observation adds little or conflicts with the local portrayal. The reference design keeps its age, presentation, register, and pronunciation. The production dossier records the observation IDs. The book and its public companion use their own text and role names.
+
 ### Review uncertain speakers locally
 
 ```sh

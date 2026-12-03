@@ -48,6 +48,8 @@ def add_commands(sub):
     actor_file.add_argument('--actor', action='append', default=[], metavar='LINK_ID=JOB')
     actor_file.add_argument('--register', action='append', default=[], metavar='LINK_ID=OBSERVATION_ID',
                             help='Confirm that this habitual voice register applies to the destination volume')
+    actor_file.add_argument('--portrayal', action='append', default=[], metavar='LINK_ID=OBSERVATION_ID',
+                            help='Confirm that this character observation should inform phrasing in the destination volume')
     for command in (create, append, inspect, recover, prepare, cast, evidence, link, dossier, actor_file):
         command.add_argument('--json', action='store_true', default=argparse.SUPPRESS)
 
@@ -82,6 +84,7 @@ def execute(store, args):
         if args.series_command == 'link':
             return volume_dossier.link(store, series, args.cast_analysis, args.members, args.cite, extends=args.extends)
         if args.series_command == 'cast-file':
-            return volume_dossier.actor_file(store, series, args.cast_analysis, args.volume, args.actor, args.register)
+            return volume_dossier.actor_file(store, series, args.cast_analysis, args.volume, args.actor,
+                                            args.register, args.portrayal)
         return volume_dossier.dossier(store, series, args.cast_analysis, args.link, number=args.volume)
     return volumes.inspect(store, args.series, revision=args.revision, content=args.content)

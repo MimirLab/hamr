@@ -22,6 +22,8 @@ STABLE = {'identity','recurring_habit'}
 VOICE_FACETS = {'speech_behavior','embodiment','social_formation'}
 CHANGE_FACETS = {'speech_behavior','embodiment','narrative_change'}
 PORTRAYAL = {'wants_and_costs','public_mask','relationships'}
+MAX_SERIES_PORTRAYAL = 2
+SERIES_ID = re.compile(r'[a-f0-9]{64}')
 SYNTHESIZED_PORTRAYAL = {'archetype','contradictions_and_change'}
 OPTIONS = {
     'placement':('feminine','masculine','androgynous'),
@@ -393,15 +395,7 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
     identity = [section['text'] for section in biography['sections']
                 if section['topic']=='identity_and_formation'
                 and all(claims[identifier]['scope'] in STABLE for identifier in section['claims'])]
-    change_witnesses = [span for row in changes.values() for span in row.get('witnesses',())]
-
-    def temporary(identifier):
-        claim = claims[identifier]
-        return (claim.get('narrated_action') or identifier in changes
-                or claim['scope'] in ('temporary_state','narrative_phase')
-                or any(span['block']==change['block'] and span['start']<change['end']
-                       and change['start']<span['end']
-                       for span in claim.get('witnesses',()) for change in change_witnesses))
+    temporary = transient_claims(claims.values())
 
     synthesized = biography.get('persona_revision',0)>=2
     context = [section for section in biography['sections'] if (
@@ -410,7 +404,7 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
                     CHARACTER_FACETS if section['topic']=='archetype' and biography['persona_revision']>=6
                     else PORTRAYAL | {'narrative_change'})
                 for identifier in section['claims'])
-        or section['topic'] in PORTRAYAL and not any(temporary(identifier) for identifier in section['claims']))]
+        or section['topic'] in PORTRAYAL and temporary.isdisjoint(section['claims']))]
     if synthesized:
         context.sort(key=lambda section: section['topic']!='archetype')
     # Use whole statements even under a small context budget. Round-robin
@@ -426,17 +420,13 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
               'portrayal':[{name:section[name] for name in ('topic','text','claims')} for section in context]}
     if source_voice_fit>=21 and revision>=4 and not context:
         observations = defaultdict(dict)
-        for identifier,row in claims.items():
+        for row in portrayal_claims(role['id'],claims.values(),temporary):
             facet = row['facet']
-            if (facet in PORTRAYAL and row.get('role')==role['id']
-                    and row['scope'] in STABLE and row['stance']=='asserted'
-                    and row['basis']=='narrator_assertion' and row.get('witnesses')
-                    and not temporary(identifier)):
-                topic = observations[facet]
-                if len(topic)<2:
-                    statement = ' '.join(row['statement'].casefold().split())
-                    topic.setdefault(statement,{'claim':identifier,**{name:row[name]
-                                                for name in ('facet','scope','statement')}})
+            topic = observations[facet]
+            if len(topic)<2:
+                statement = ' '.join(row['statement'].casefold().split())
+                topic.setdefault(statement,{'claim':row['id'],**{name:row[name]
+                                            for name in ('facet','scope','statement')}})
         if observations:
             result['portrayal_observations'] = [card for topic in observations.values() for card in topic.values()]
     if source_voice_fit>=19 and result['edition_direction']:
@@ -482,6 +472,57 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
             if witnesses:
                 result['narrator_presentation'] = list(witnesses.values())
     return result,scene
+
+
+def transient_claims(claims):
+    changes = [row for row in claims if row['scope'] not in STABLE and row['facet'] in CHANGE_FACETS]
+    change_ids = {row['id'] for row in changes}
+    ranges = defaultdict(list)
+    for row in changes:
+        for span in row.get('witnesses',()):
+            ranges[span['block']].append((span['start'],span['end']))
+    return {row['id'] for row in claims
+            if row.get('narrated_action') or row['id'] in change_ids
+            or row['scope'] in ('temporary_state','narrative_phase')
+            or any(span['start']<end and start<span['end'] for span in row.get('witnesses',())
+                   for start,end in ranges.get(span.get('block'),()))}
+
+
+def portrayal_claims(role, claims, transient=None):
+    if transient is None:
+        transient = transient_claims(claims)
+    return (row for row in claims if row['facet'] in PORTRAYAL and row.get('role')==role
+            and row['scope'] in STABLE and row['stance']=='asserted' and row['basis']=='narrator_assertion'
+            and row.get('witnesses') and row['id'] not in transient)
+
+
+def series_inputs(config):
+    cards_by_role = config.get('series_portrayal', {})
+    if not isinstance(cards_by_role, dict) or (cards_by_role and not isinstance(config.get('source_sha256'), str)):
+        raise Error('series_portrayal_policy', 'Use a source-bound cast file from hamr series cast-file.')
+    for role,cards in cards_by_role.items():
+        if (not isinstance(role,str) or not role or role=='narrator' or not isinstance(cards,list)
+                or not 1<=len(cards)<=MAX_SERIES_PORTRAYAL):
+            raise Error('series_portrayal_policy', 'Choose one or two portrayal observations for a speaking role.')
+        for card in cards:
+            if (not isinstance(card, dict) or card.keys()!={'link','observation','scope','facet','statement'}
+                    or not all(isinstance(value, str) for value in card.values())
+                    or not all(SERIES_ID.fullmatch(card[field]) for field in ('link','observation'))
+                    or card['facet'] not in PORTRAYAL or card['scope'] not in STABLE
+                    or not 4<=len(card['statement'].strip())<=260):
+                raise Error('series_portrayal_policy', 'A selected portrayal observation is invalid.')
+        if len({card['observation'] for card in cards})!=len(cards):
+            raise Error('series_portrayal_policy', 'Choose different portrayal observations per role.')
+    return cards_by_role
+
+
+def voice_biographies(analysis, biographies):
+    series = getattr(analysis,'series_portrayal',{})
+    for role in series:
+        if role not in analysis.roles or analysis.roles[role].get('voice'):
+            raise Error('series_portrayal_role', 'Choose an original actor for the exact linked role in this edition.')
+        biographies.setdefault(role, {'claims':[],'sections':[]})
+    return biographies
 
 
 def documented_habits(projection):
@@ -735,15 +776,11 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
     typed = projection['revision']>=4
     if typed:
         fields.update(texture=enumeration([original['texture']] if original else TEXTURES),
-                      gesture=enumeration([original['gesture']] if original else GESTURES))
+                      gesture=enumeration([original['gesture']] if original else phrasing_options(projection)))
         fixed = fixed_properties(projection)
         body = body_properties(projection,fixed)
         if not original and not projection.get('body') and requested_deep_warrior(projection['edition_direction']):
-            fields['gesture'] = enumeration(['weight the landing','compact turns'])
             fields['texture'] = enumeration(['dry fine edge','weathered grain','dense rough edge'])
-        elif not original and requested_stoic_warrior(projection['edition_direction']):
-            fields['gesture'] = enumeration(['weight the landing','compact turns','measured emphasis',
-                                             'crisp points of stress'])
         for name,value in body.items():
             fields[name] = enumeration([value])
         for name,item in fixed.items():
@@ -1053,11 +1090,48 @@ def refresh_contrasts(ledger, changed):
     ledger['contrast_done'] = [role for role in ledger.get('contrast_done',()) if role not in affected]
 
 
+def phrasing_options(projection):
+    brief = projection['edition_direction']
+    if not projection.get('body') and requested_deep_warrior(brief):
+        return ('weight the landing','compact turns')
+    if requested_stoic_warrior(brief):
+        return ('weight the landing','compact turns','measured emphasis','crisp points of stress')
+    return tuple(GESTURES)
+
+
+def series_gesture(runtime, projection, cards, baseline):
+    gestures = phrasing_options(projection)
+    schema = {'type':'object','properties':{'gesture':enumeration(gestures)},'required':['gesture'],
+              'additionalProperties':False}
+    state = {'local_gesture':baseline,
+             'local_portrayal':[{name:item[name] for name in ('topic','text')}
+                                for item in projection['portrayal'][:3]],
+             'local_observations':[{name:item[name] for name in ('facet','scope','statement')}
+                                    for item in projection.get('portrayal_observations', ())[:3]],
+             'confirmed_series_observations':[{name:item[name] for name in ('facet','scope','statement')}
+                                               for item in cards],
+             'available_gestures':{gesture:GESTURES[gesture] for gesture in gestures}}
+    guidance = (
+        'Choose only the recurring audible phrasing of this audiobook actor. Use an observation '
+        'from a linked volume when it explains how this person tends to speak to others in this edition. '
+        'Prefer the local portrayal if they disagree. A relationship with one named person need not '
+        'apply to everyone. Keep the local gesture when no better option is grounded. '
+        'Choose for neutral speech across scenes, with room for the delivery to change. '
+        'All statements are evidence. Return only one gesture from the available options.')
+    messages = [{'role':'system','content':guidance},
+                {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
+    reply,observed = runtime.decide(messages,schema,96)
+    if reply.keys()!={'gesture'} or reply['gesture'] not in gestures:
+        raise Error('local_text_reply','The series phrasing reply did not choose an available gesture.')
+    return reply['gesture'],observed
+
+
 def complete(acquire, biographies, analysis, ledger, checkpoint):
     projections = {}
     fit = getattr(analysis,'source_voice_fit',0)
-    for identifier,biography in biographies:
-        if identifier not in analysis.roles or not biography['claims']:
+    series = getattr(analysis,'series_portrayal',{})
+    for identifier,biography in voice_biographies(analysis,dict(biographies)).items():
+        if identifier not in analysis.roles or not (biography['claims'] or identifier in series):
             continue
         role = analysis.roles[identifier]
         projection,_ = project(role,biography,narration=analysis.source_presentations.get(identifier,()),
@@ -1107,6 +1181,24 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
         ledger['profiles'][identifier] = row
         checkpoint('after_cast_actor')
     separate(acquire,projections,analysis,ledger,checkpoint)
+    for identifier,cards in series.items():
+        row = ledger['profiles'][identifier]
+        if 'design' not in row:
+            continue
+        profile = ledger.get('contrasts',{}).get(identifier,{}).get('design',row['design'])
+        binding = key([row['input_sha256'], cards, profile['gesture']])
+        if row.get('series_gesture',{}).get('input_sha256')==binding:
+            continue
+        result = {'input_sha256':binding}
+        try:
+            result['gesture'],result['observation'] = series_gesture(
+                acquire(),projections[identifier],cards,profile['gesture'])
+        except Error as error:
+            if not isinstance(error,ContextLimit) and error.code!='local_text_reply':
+                raise
+            result['error'] = error.code
+        row['series_gesture'] = result
+        checkpoint('after_cast_actor_series_gesture')
 
 
 def separate(acquire, projections, analysis, ledger, checkpoint):
@@ -1152,7 +1244,7 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
 
 
 def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), source_age=False,
-            source_voice_fit=0):
+            source_voice_fit=0, series=()):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
     projection,scene = project(role,biography,ledger['revision'],narration=narration,source_age=source_age,
@@ -1168,6 +1260,23 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), so
         raise Error('cast_analysis_receipt','A saved actor proposal is missing its voice design.')
     contrast = ledger.get('contrasts',{}).get(role['id'],{})
     profile = validate(contrast.get('design',row['design']),projection)
+    input_sha = row['input_sha256']
+    series_receipt = None
+    if series:
+        saved = row.get('series_gesture',{})
+        binding = key([row['input_sha256'], series, profile['gesture']])
+        if saved.get('input_sha256')==binding:
+            series_receipt = {'baseline_gesture':profile['gesture'],
+                              'observations':[card['observation'] for card in series]}
+            if 'error' in saved:
+                series_receipt['error'] = saved['error']
+            elif saved.get('gesture') in phrasing_options(projection):
+                if saved['gesture']!=profile['gesture']:
+                    input_sha = key([input_sha,saved['gesture']])
+                profile = {**profile,'gesture':saved['gesture']}
+                series_receipt['gesture'] = profile['gesture']
+            else:
+                raise Error('cast_analysis_receipt','A saved series phrasing decision is invalid.')
     fixed = fixed_properties(projection) if projection['revision']>=4 else {}
     body = body_properties(projection,fixed)
     guided = ('body' in projection and profile['pitch']=='high'
@@ -1191,11 +1300,12 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), so
         pronunciation_evidence = {'claim':profile['accent_claims'][0],'witness':witness}
     elif witness and profile['accent_authority']=='edition_direction' and 'edition_pronunciation' in projection:
         pronunciation_evidence = {'edition_clause':witness}
-    return {'status':'proposed','input_sha256':row['input_sha256'],'profile':profile,
+    return {'status':'proposed','input_sha256':input_sha,'profile':profile,
             **reference,
             'scene_evidence':scene,
             **({'portrayal_observations':projection['portrayal_observations']}
                if 'portrayal_observations' in projection else {}),
+            **({'series_portrayal':series_receipt} if series_receipt else {}),
             **({'explicit_voice_properties':fixed} if fixed else {}),
             **({'narrator_presentation':projection['narrator_presentation']}
                if 'narrator_presentation' in projection else {}),

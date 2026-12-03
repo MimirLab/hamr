@@ -93,6 +93,10 @@ def mode(store, policy, requested=None):
     enabled = cast is True or isinstance(cast,dict)
     if requested and not enabled:
         raise Error('cast_required','Select --full-cast or --cast-file with a cast analysis mode.')
+    if isinstance(cast,dict) and cast.get('series_portrayal') and 'analysis' not in cast:
+        if requested=='code':
+            raise Error('series_portrayal_analysis','Reviewed series portrayal uses enhanced cast analysis.')
+        return 'enhanced'
     if requested=='code':
         return None
     if requested=='enhanced':

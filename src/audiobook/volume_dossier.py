@@ -271,6 +271,18 @@ def register_observations(appearance):
     return list(unique.values())
 
 
+def portrayal_observations(appearance, role):
+    from .cast_actor import portrayal_claims
+
+    claims = appearance.get('biography', {}).get('claims', ())
+    observations = []
+    for claim in portrayal_claims(role, claims):
+        observation = {field: claim[field] for field in ('facet', 'scope', 'statement')}
+        observation.update(claim=claim['id'], sources=claim['witnesses'])
+        observations.append({'id': key([appearance['id'], observation]), **observation})
+    return observations
+
+
 def dossier(store, series, mode, identifier, *, number=None):
     identity, revision = read_link(store, series, mode, identifier)
     pins = {item['id']: item['record_sha256'] for item in identity['members']}
@@ -297,6 +309,8 @@ def dossier(store, series, mode, identifier, *, number=None):
                                          for description in descriptions]
         if observations := register_observations(row):
             row['register_observations'] = observations
+        if observations := portrayal_observations(row, role['id']):
+            row['portrayal_observations'] = observations
         appearances.append(row)
     result = {'schema_version': SCHEMA, 'series': series['id'], 'revision': revision}
     if number is None:
@@ -309,14 +323,14 @@ def dossier(store, series, mode, identifier, *, number=None):
             'evidence': [citation(volume, blocks, item) for item in local_evidence]}
 
 
-def actor_file(store, series, mode, number, choices, registers=()):
+def actor_file(store, series, mode, number, choices, registers=(), portrayals=()):
     """Bind chosen saved voices or reviewed directions in a source-specific cast file."""
-    from . import cast_series
+    from . import cast_actor, cast_series
 
     volume_cast.selection(series, [number])
     volume = series['volumes'][number - 1]
-    if not (choices or registers):
-        raise Error('series_actor_choice', 'Choose a saved actor or a reviewed register observation.')
+    if not (choices or registers or portrayals):
+        raise Error('series_actor_choice', 'Choose a saved actor or a reviewed register or portrayal observation.')
     selected = {}
     for choice in choices:
         identifier, separator, job_id = choice.partition('=')
@@ -336,23 +350,41 @@ def actor_file(store, series, mode, number, choices, registers=()):
         selected[target['id']] = (job, origin['id'])
     directions = {}
     provenance = {}
-    for choice in registers:
-        identifier, separator, observation_id = choice.partition('=')
-        if not separator or not ADDRESS.fullmatch(observation_id):
-            raise Error('series_register_choice', 'Use LINK_ID=OBSERVATION_ID from hamr series dossier.')
-        appearances = dossier(store, series, mode, identifier)['appearances']
-        target = next((row for row in appearances if row['volume'] == number), None)
-        observation = next((item for row in appearances for item in row.get('register_observations', ())
-                            if item['id'] == observation_id), None)
-        if target is None or observation is None:
-            raise Error('series_register_choice', 'Choose a linked destination role and a verified register observation.')
-        role = target['id'].partition(':')[2]
+    for role, identifier, observation in chosen_observations(store, series, mode, number, registers, 'register'):
         if role in directions or role in selected:
             raise Error('series_register_choice', 'Choose one register observation or saved actor for each role.')
         directions[role] = {'brief': f'Use a {observation["register"]}-pitched speaking voice.'}
-        provenance[role] = {'link': identifier, 'observation': observation_id}
+        provenance[role] = {'link': identifier, 'observation': observation['id']}
+    portrayed = {}
+    for role, identifier, observation in chosen_observations(store, series, mode, number, portrayals, 'portrayal'):
+        if role in selected:
+            raise Error('series_portrayal_choice', 'A saved actor already fixes the reference for that role.')
+        cards = portrayed.setdefault(role, [])
+        if len(cards) >= cast_actor.MAX_SERIES_PORTRAYAL or any(card['observation'] == observation['id'] for card in cards):
+            raise Error('series_portrayal_choice', 'Choose up to two different portrayal observations per role.')
+        cards.append({'link': identifier, 'observation': observation['id'],
+                      **{field: observation[field] for field in ('facet', 'scope', 'statement')}})
     with store.lock('series-cast'):
         roles = {role: {'voice': cast_series.pin(store, job, origin)}
                  for role, (job, origin) in selected.items()}
     return {'schema_version': 1, 'source_sha256': volume['source_sha256'], 'roles': {**roles, **directions},
-            **({'series_register': provenance} if provenance else {})}
+            **({'series_register': provenance} if provenance else {}),
+            **({'series_portrayal': portrayed} if portrayed else {})}
+
+
+def chosen_observations(store, series, mode, number, choices, kind):
+    by_link = {}
+    for choice in choices:
+        identifier, separator, observation_id = choice.partition('=')
+        if not separator or not ADDRESS.fullmatch(observation_id):
+            raise Error(f'series_{kind}_choice', 'Use LINK_ID=OBSERVATION_ID from hamr series dossier.')
+        if identifier not in by_link:
+            by_link[identifier] = dossier(store, series, mode, identifier)['appearances']
+        appearances = by_link[identifier]
+        target = next((row for row in appearances if row['volume'] == number), None)
+        observation = next((item for row in appearances
+                            if kind != 'portrayal' or row['volume'] != number
+                            for item in row.get(f'{kind}_observations', ()) if item['id'] == observation_id), None)
+        if target is None or observation is None:
+            raise Error(f'series_{kind}_choice', f'Choose a linked destination role and a verified {kind} observation.')
+        yield target['id'].partition(':')[2], identifier, observation

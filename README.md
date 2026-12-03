@@ -95,7 +95,7 @@ Use `--full-cast` to give speaking roles individual voices while keeping a narra
 
 For a sequel, choose **Link series actor** in cast review to carry a character's exact voice into the next book. [Voice continuity across books](docs/CAST.md#carry-a-voice-into-another-book)
 
-Use `hamr series` in development builds to register volumes in order, connect characters revealed under another name, and review the evidence from each book together. [Series dossiers](docs/CAST.md#build-a-series-dossier)
+Use `hamr series` in development builds to register volumes in order, connect characters revealed under another name, and review the evidence from each book together. A reviewed revelation can inform how an original actor phrases speech in an earlier book. [Series dossiers](docs/CAST.md#build-a-series-dossier)
 
 ### Scans and archives
 
