@@ -26,6 +26,26 @@ def acoustic_reply(revision=cast_actor.REVISION):
     }
 
 
+def test_enhanced_actor_keeps_printed_habitual_pitch_independent_of_biography(tmp_path):
+    from audiobook.full_cast import Analysis
+    from audiobook.intake import inspect_source
+
+    source = tmp_path/'register.txt'
+    source.write_text('“Take your time,” said Mara Vale in her usual low-pitched voice.\n\n'
+                      '“Go now,” said Mara Vale in a high-pitched voice for a moment.\n\n'
+                      '“Go now,” said Eli Rowan in his usual high-pitched voice.',encoding='utf-8')
+    analysis = Analysis(inspect_source(source),{},source_voice_fit=24)
+    role = next(row for row in analysis.roles.values() if row['label']=='Mara Vale')
+    registers = analysis.source_registers[role['id']]
+    witness, = registers
+    assert registers[witness]=='low'
+
+    projection,_ = cast_actor.project(role,{'claims':[],'sections':[]},registers=registers)
+    assert cast_actor.fixed_properties(projection)['pitch']=={'value':'low','sources':[witness]}
+    manual = {**projection,'edition_direction':'Use a high-pitched speaking voice.'}
+    assert cast_actor.fixed_properties(manual)['pitch']=={'value':'high','sources':['edition']}
+
+
 class Model:
     def __init__(self, replies):
         self.replies = iter(replies)

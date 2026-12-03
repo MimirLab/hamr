@@ -620,6 +620,12 @@ class Analysis:
 
         return source_presentation(self)
 
+    @cached_property
+    def source_registers(self):
+        from .cast_dossier import source_registers
+
+        return source_registers(self)
+
     def report(self, utterances, *, breeze_actions=False):
         from .cast import palette_profiles
         from .cast_allocator import assign
@@ -655,6 +661,8 @@ class Analysis:
                 if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{}),
                                                source_portrayal=self.source_voice_fit>=3,
                                                narration=self.source_presentations.get(role,()),
+                                               registers=(self.source_registers.get(role,{})
+                                                          if receipt.get('role_evidence_revision',0)>=26 else {}),
                                                source_age=self.source_voice_fit>=9,
                                                source_voice_fit=self.source_voice_fit,
                                                series=self.series_portrayal.get(role,())):

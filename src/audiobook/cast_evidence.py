@@ -8,7 +8,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 25
+ROLE_EVIDENCE_REVISION = 26
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -838,6 +838,10 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 )):
                     # Recheck existing exact witnesses without reacquiring their claims.
                     previous['check_dialogue_addressee'] = True
+                if (role_evidence_revision>=26
+                        and any(has_role_narration(row,role,outside_dialogue=True) for row in evidence)):
+                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    boundary['review_exact_witnesses'] = True
                 yield {'id':key([*packet_binding,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
                        'labels':labels,**boundary,**previous,

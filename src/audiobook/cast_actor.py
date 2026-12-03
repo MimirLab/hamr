@@ -380,7 +380,7 @@ def repeated_pronunciation(reply, accent):
     return echoed
 
 
-def project(role, biography, revision=REVISION, *, narration=(), source_age=False, source_voice_fit=0):
+def project(role, biography, revision=REVISION, *, narration=(), registers=None, source_age=False, source_voice_fit=0):
     """Use accepted biography and claims, without copying excerpts or other dossiers."""
     claims = {row['id']:row for row in biography['claims']}
     durable = {}
@@ -445,6 +445,7 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
             if row['facet']=='speech_behavior' and row['stance']=='asserted'
             and row['basis']=='narrator_assertion'
             and claims[identifier].get('source_observation',{}).get('register') in ('low','high')}
+        narrated_register.update(registers or {})
         if narrated_register:
             result['narrated_register'] = narrated_register
         result['vocal_range'] = [
@@ -1126,7 +1127,7 @@ def series_gesture(runtime, projection, cards, baseline):
     return reply['gesture'],observed
 
 
-def complete(acquire, biographies, analysis, ledger, checkpoint):
+def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_registers=False):
     projections = {}
     fit = getattr(analysis,'source_voice_fit',0)
     series = getattr(analysis,'series_portrayal',{})
@@ -1134,8 +1135,9 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
         if identifier not in analysis.roles or not (biography['claims'] or identifier in series):
             continue
         role = analysis.roles[identifier]
+        registers = analysis.source_registers.get(identifier) if source_registers else None
         projection,_ = project(role,biography,narration=analysis.source_presentations.get(identifier,()),
-                               source_age=fit>=9,source_voice_fit=fit)
+                               registers=registers,source_age=fit>=9,source_voice_fit=fit)
         projections[identifier] = projection
         binding = key(projection)
         row = ledger['profiles'].get(identifier,{})
@@ -1243,11 +1245,11 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
         checkpoint('after_cast_actor_contrast')
 
 
-def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), source_age=False,
+def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), registers=None, source_age=False,
             source_voice_fit=0, series=()):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
-    projection,scene = project(role,biography,ledger['revision'],narration=narration,source_age=source_age,
+    projection,scene = project(role,biography,ledger['revision'],narration=narration,registers=registers,source_age=source_age,
                                source_voice_fit=source_voice_fit)
     row = ledger['profiles'][role['id']]
     if row['input_sha256']!=key(projection):

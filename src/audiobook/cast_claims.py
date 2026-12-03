@@ -16,6 +16,13 @@ from .local_text import ContextLimit
 REVISION = 3
 READABLE_REVISIONS = (2, REVISION)
 PORTRAYAL_SCOPE_FACETS = {'wants_and_costs','public_mask','relationships'}
+EXACT_WITNESS_REVIEW = (
+    'Decide if the exact supplied source words establish this observation. Check that the same '
+    'person did, wanted, knew or said the same thing. A reason or related circumstance does not '
+    'prove the act happened. One desire does not prove what someone did or held as a separate belief. '
+    'A quoted utterance with an explicit speaker supports that they said those words. '
+    'Printed wording may be paraphrased in the observation. Use only the supplied source words. '
+    'If any material part of the observation could be false with those words still true, answer no.')
 KNOWS = re.compile(r"\b(?:knows?|knew|(?:is|was|were|became) aware)\b", re.I)
 NO_KNOWLEDGE = re.compile(
     r"(?:\b(?:not|never|hardly|scarcely|nobody|no one)|n['’]t)\s+(?:(?:yet|really|truly|quite)\s+)?$",
@@ -421,11 +428,15 @@ def witness_narration(row, start, end, spans):
     return ' '.join(pieces)
 
 
-def has_role_narration(row, role):
+def has_role_narration(row, role, *, outside_dialogue=False):
     if (row.get('viewpoint',{}).get('speaker')!=role and row.get('narrative_link',{}).get('role')!=role
             and not any(mark['role']==role for mark in row['mentions'])):
         return False
     speech = [*row['speech'],*row.get('reporting',()),*row.get('unresolved_reports',())]
+    if outside_dialogue:
+        return any(re.search(r'\w',sentence['text']) and not any(
+            sentence['start']<span['end'] and span['start']<sentence['end'] for span in speech
+        ) for sentence in sentence_spans(row['source']['text']))
     return any(re.search(r'\w',witness_narration(row,start,end,speech))
                for start,end in witness_spans(row,source_roles=True))
 
@@ -1080,6 +1091,59 @@ def review_portrayal_scope(acquire, claim, proof, evidence):
     return {'answer':reply['answer'],'observation':observation}
 
 
+def exact_witness_review(acquire, statement, source):
+    schema = {'type':'object','properties':{'supported':enumeration(('yes','no'))},
+              'required':['supported'],'additionalProperties':False}
+    messages = [{'role':'system','content':EXACT_WITNESS_REVIEW},
+                {'role':'user','content':json.dumps({'statement':statement,'source':source},ensure_ascii=False)}]
+    try:
+        reply,observed = acquire().decide(messages,schema,32)
+        if (not isinstance(reply,dict) or reply.keys()!={'supported'}
+                or reply['supported'] not in ('yes','no')):
+            raise Error('local_text_reply','Local witness review returned an invalid answer.')
+    except ContextLimit:
+        return {'error':'context_limit'}
+    except Error as error:
+        if error.code!='local_text_reply':
+            raise
+        return {'error':error.code}
+    return {'supported':reply['supported'],'observation':observed}
+
+
+def review_reused_witnesses(acquire, claims, verdicts, validity, witnesses, evidence):
+    """Check distinct lasting claims that the batch judged from the same exact spans."""
+    order = {identifier:index for index,identifier in enumerate(evidence)}
+    groups = defaultdict(list)
+    for claim in claims:
+        identifier = claim['id']
+        if (verdicts[identifier]!='supported' or validity.get(identifier) not in ('identity','recurring_habit')
+                or claim['basis']!='narrator_assertion' or claim['stance']!='asserted'):
+            continue
+        parts = {(part['evidence'],part['start'],part['end']) for part in witnesses[identifier]}
+        if parts:
+            proof = tuple(sorted(parts,key=lambda part:(order[part[0]],part[1],part[2])))
+            groups[proof].append(claim)
+
+    def sentence(text):
+        return ' '.join(text.casefold().split()).rstrip('.!?')
+
+    checks = {}
+    for parts,rows in groups.items():
+        if len({sentence(row['statement']) for row in rows})<2:
+            continue
+        source = [evidence[identifier]['source']['text'][start:end] for identifier,start,end in parts]
+        literal = {sentence(text) for text in [*source,' '.join(source)]}
+        for row in rows:
+            if sentence(row['statement']) in literal:
+                continue
+            identifier = row['id']
+            audit = exact_witness_review(acquire,row['statement'],source)
+            checks[identifier] = audit
+            if audit.get('supported')!='yes':
+                verdicts[identifier] = 'ambiguous'
+    return checks
+
+
 def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_repair=None):
     state,slots,_ = evidence_state(packet,evidence)
     source_roles = packet.get('source_role_witnesses',False)
@@ -1265,6 +1329,10 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             observed = {**(observed or {}),'subject_scope_retry':{
                 'attempted':list(unanchored),'accepted':accepted,'verdicts':reconsidered,
                 'observation':measurement}}
+        if packet.get('review_exact_witnesses') and not subject_repair:
+            checks = review_reused_witnesses(acquire,eligible.values(),verdicts,validity,witnesses,by_id)
+            if checks:
+                observed = {**(observed or {}),'exact_witness_review':checks}
         if packet.get('review_portrayal_scope') and not subject_repair:
             scope_review = {}
             for row in eligible.values():
@@ -1313,7 +1381,7 @@ def complete_packets(acquire, packets, ledger, checkpoint, *, reuse_review_prefi
                 raise
             result = review(acquire,packet,evidence,claims)
         primed = full_window and result[-1] is not None and not (
-            {'subject_scope_retry','portrayal_scope_review'} & result[-1].keys())
+            {'subject_scope_retry','portrayal_scope_review','exact_witness_review'} & result[-1].keys())
         return result
 
     for _,group in groupby(packets,itemgetter('role')):
@@ -1332,11 +1400,12 @@ def complete(acquire, packet, ledger, checkpoint, *, extract_only=False, review_
     """Save extraction and judgment separately, retrying with smaller complete windows."""
     packets = ledger['packets']
     if packet['id'] not in packets:
-        prior = packets.get(packet.get('extraction_packet'),{})
+        earlier = packets.get(packet.get('formation_prior_packet'),{})
+        prior = packets.get(packet.get('extraction_packet')) or earlier
         extracted = {identifier:{field:value for field,value in row.items()
                                  if field in ('evidence','claims','extraction','split','formation_only')}
                      for identifier,row in prior.get('windows',{}).items() if 'claims' in row or 'split' in row}
-        if earlier := packets.get(packet.get('formation_prior_packet')):
+        if earlier and not packet.get('review_exact_witnesses'):
             extracted = deepcopy(earlier['windows'])
         packets[packet['id']] = {'role':packet['role'],'completed':False,'windows':extracted}
     entry = packets[packet['id']]

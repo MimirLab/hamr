@@ -15,6 +15,8 @@
 - Series evidence search finds a prepared role alongside a literal phrase in later sources. It can use the exact cast saved with a linked identity.
 - A linked series dossier can show one volume’s local appearance and citations for cast review.
 - A reviewed, lasting portrayal observation from another volume can guide an original actor's recurring phrasing. The destination edition keeps its source text, role name, and established vocal properties. [Series dossiers](docs/CAST.md#build-a-series-dossier)
+- When different lasting narrator claims reuse the same witness, enhanced cast analysis checks paraphrases against the selected source lines and withholds claims that need stronger evidence.
+- Explicit habitual register in a verified reporting clause can constrain the actor's pitch independently of the biography.
 - Full Cast retrieves turning points and relationship evidence for character portraits and carries the supported character concept into voice design.
 - Full Cast checks whether biography details matter to the portrayal. A narrator’s direct introduction of a named little girl or boy can supply child speaking age.
 - A character claim can recover a missing subject reference from the same source paragraph. The second review must keep an original witness and cite the printed subject.

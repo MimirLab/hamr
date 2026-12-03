@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import re
 from statistics import median
 
-from .core import Error, digest
+from .core import Error, digest, key
 
 
 NARRATOR = 'narrator'
@@ -201,6 +201,29 @@ def source_presentation(analysis):
     return {role:[row for row in evidence
                   if row['dimension']=='presentation' or row['scope']=='portrayal_age']
             for role,evidence in rows.items()}
+
+
+def source_registers(analysis):
+    """Return only habitual pitch from verified reporting clauses."""
+    from .dialogue_analysis import visible_source
+
+    discovery = analysis.discovery
+    owners = {row['id']:{row['speaker']} for row in discovery['dialogue_turns']}
+    descriptions = recurring_traits(analysis.blocks,discovery['quotation_fragments'],owners)
+    visible = {}
+    registers = defaultdict(dict)
+    for role,rows in descriptions.items():
+        for row in rows:
+            source = row['source']
+            block = source['block']
+            if block not in visible:
+                visible[block] = visible_source(analysis.blocks[block])
+            if visible[block][source['start']:source['end']]!=source['text']:
+                continue
+            for trait in row['traits']:
+                if trait in PITCH:
+                    registers[role][key([source,trait])[:24]] = PITCH[trait]
+    return registers
 
 
 def build(blocks, units, block_scenes, fragments, *, fit_sources=False):

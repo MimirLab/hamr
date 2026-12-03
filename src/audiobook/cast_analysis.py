@@ -596,7 +596,8 @@ def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None
     if actors.get('revision')==cast_actor.REVISION and not actors.get('complete'):
         if progress:
             progress('voices')
-        cast_actor.complete(acquire,biographies,analysis,actors,save)
+        cast_actor.complete(acquire,biographies,analysis,actors,save,
+                            source_registers=receipt.get('role_evidence_revision',0)>=26)
         actors['complete'] = True
     if scenes.get('revision')==cast_scene.REVISION and not scenes.get('complete'):
         if progress:

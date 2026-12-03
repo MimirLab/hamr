@@ -2498,6 +2498,61 @@ def test_portrayal_review_preserves_an_exact_named_narrator_chain(opening,middle
         assert saved.shown==current.shown and verdicts['trust']!='supported'
 
 
+def test_reused_witness_review_preserves_compound_proof_and_holds_a_wrong_sentence():
+    from audiobook import cast_claims
+
+    motive = 'Inez wanted apprentices to feel safe asking questions.'
+    action = 'Inez always gave apprentices time to think before answering.'
+    history = 'Inez and Cam ran the workshop together for twelve years.'
+    practice = 'She never signed a contract until Cam had read it.'
+    evidence = [{'id':identifier,'source':{'block':identifier,'start':0,'text':text},
+                 'chapter':'shop','scene':1,'speech':[],'mentions':[]}
+                for identifier,text in (('training',f'{motive} {action}'),('shop',f'{history} {practice}'))]
+    claims = []
+    for statement,facet,support in (
+        (motive,'wants_and_costs','training'),
+        (action,'speech_behavior','training'),
+        ("Inez relied on Cam to review contracts throughout their twelve years running the workshop.",
+         'relationships','shop'),
+        ("Inez waited for Cam, her longtime business partner, to read contracts before signing.",'relationships','shop'),
+    ):
+        claim = {'role':'inez','related_role':None,'statement':statement,'scope':'recurring_habit',
+                 'facet':facet,'basis':'narrator_assertion','stance':'asserted','support':[support]}
+        claims.append({**claim,'id':key(claim)[:24]})
+    packet = {'id':'p','role':'inez','labels':{'inez':'Inez','cam':'Cam'},'evidence':evidence}
+
+    class Reader:
+        def __init__(self):
+            self.audits = []
+
+        def decide(self,messages,schema,budget):
+            state = json.loads(messages[-1]['content'])
+            if 'claims' in state:
+                return {f'c{number}':{'verdict':'supported','scope':'recurring_habit','witnesses':spans}
+                        for number,spans in enumerate((['l1'],['l1'],['l4','l3'],['l3','l4']),1)},{}
+            self.audits.append(state)
+            return {'supported':'no' if state['statement']==action else 'yes'},{}
+
+    baseline,checked = Reader(),Reader()
+    prior = cast_claims.review(lambda:baseline,packet,evidence,claims)
+    guarded = {**packet,'review_exact_witnesses':True}
+    verdicts,scopes,witnesses,notes = cast_claims.review(lambda:checked,guarded,evidence,claims)
+    suspect = claims[1]['id']
+    assert prior[0][suspect]=='supported' and not baseline.audits
+    assert verdicts=={**prior[0],suspect:'ambiguous'}
+    assert (scopes,witnesses)==prior[1:3]
+    assert checked.audits==[{'statement':action,'source':[motive]},
+                            *[{'statement':row['statement'],'source':[history,practice]} for row in claims[2:]]]
+    assert notes['exact_witness_review'][suspect]['supported']=='no'
+    window = {'evidence':[row['id'] for row in evidence],'claims':claims,'verdicts':verdicts,
+              'validity':scopes,'witnesses':witnesses}
+    ledger = {'revision':cast_claims.REVISION,'packets':{'p':{'windows':{'shop':window}}}}
+    accepted = cast_claims.accepted([guarded],ledger)['inez']
+    assert {row['statement'] for row in accepted['claims'].values()}=={
+        row['statement'] for index,row in enumerate(claims) if index!=1}
+    assert accepted['unresolved'][0]['claim']['statement']==action
+
+
 def test_portrayal_scope_review_preserves_events_and_standing_relationships():
     from audiobook import cast_claims, cast_persona
 
