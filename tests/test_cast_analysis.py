@@ -632,6 +632,7 @@ def test_dossier_origins_require_the_right_person_and_place(statement,text,speak
         assert current['unresolved'][0]['reason']=='unwitnessed_origin'
 
 
+@pytest.mark.parametrize('facet',['wants_and_costs','narrative_change'])
 @pytest.mark.parametrize(('text','semantic','speaker','supported'),[
     ('What he lived for was to fight and grow stronger.',True,None,False),
     ('Aron lived to fight and grow stronger.',True,None,False),
@@ -639,7 +640,7 @@ def test_dossier_origins_require_the_right_person_and_place(statement,text,speak
     ('“I live to fight and grow stronger.”',True,'mira',True),
     ('What she lived for was to fight and grow stronger.',False,None,True),
 ])
-def test_semantically_retrieved_motives_need_the_actors_witness(text,semantic,speaker,supported):
+def test_retrieved_or_reflective_portrayal_needs_the_actors_witness(facet,text,semantic,speaker,supported):
     from audiobook import cast_claims
 
     labels = {'mira':'Mira','aron':'Aron'}
@@ -649,8 +650,11 @@ def test_semantically_retrieved_motives_need_the_actors_witness(text,semantic,sp
               if speaker else [])
     row = {'id':'line','source':{'text':text},'mentions':mentions,'speech':speech}
     if semantic:
-        row['retrieval'] = {'channel':'semantic','character_link':'candidate'}
-    claim = {'role':'mira','facet':'wants_and_costs','basis':'self_report' if speaker else 'narrator_assertion',
+        if facet=='wants_and_costs':
+            row['retrieval'] = {'channel':'semantic','character_link':'candidate'}
+        else:
+            row['narrative_link'] = {'role':'mira','anchors':['before','after']}
+    claim = {'role':'mira','facet':facet,'basis':'self_report' if speaker else 'narrator_assertion',
              'stance':'asserted','scope':'recurring_habit','statement':'Mira lives to fight and grow stronger.',
              'support':['line'],'related_role':None}
     claim['id'] = key(claim)[:24]
@@ -660,12 +664,40 @@ def test_semantically_retrieved_motives_need_the_actors_witness(text,semantic,sp
               'named_subject_witnesses':True,'check_portrayal_owner':semantic}
     ledger = {'revision':cast_claims.REVISION,'packets':{'packet':{'windows':{'all':window}}}}
     prior = cast_claims.accepted([packet],{**ledger,'persona_revision':21})['mira']
-    current = cast_claims.accepted([packet],{**ledger,'persona_revision':22})['mira']
+    intermediate = cast_claims.accepted([packet],{**ledger,'persona_revision':22})['mira']
+    current = cast_claims.accepted([packet],{**ledger,'persona_revision':23})['mira']
     assert set(prior['claims'])=={claim['id']}
+    assert bool(intermediate['claims'])==(supported or facet=='narrative_change')
     assert bool(current['claims'])==supported
     assert prior['evidence']==current['evidence']=={'line':row}
     if not supported:
-        assert current['unresolved'][0]['reason']=='unanchored_retrieved_motive'
+        reason = 'unanchored_retrieved_motive' if facet=='wants_and_costs' else 'unanchored_reflection'
+        assert current['unresolved'][0]['reason']==reason
+
+
+@pytest.mark.parametrize(('experience','linked'),[
+    ('A thought hit Zane so hard he jerked.',False),
+    ('An idea occurred to Zane.',False),
+    ('A memory came to Javier.',True),
+])
+def test_reflection_retrieval_recognizes_the_named_experiencer(experience,linked):
+    from audiobook.cast_evidence import reflection_context
+
+    paragraphs = ['Javier smiled.', 'That was what his whole life was about.', experience, 'Javier waited.']
+    corpus = []
+    for index,text in enumerate(paragraphs):
+        mentions = [{'role':name.lower(),'start':text.index(name),'end':text.index(name)+len(name)}
+                    for name in ('Javier','Zane') if name in text]
+        corpus.append({'id':str(index),'source':{'text':text,'block':str(index)},'mentions':mentions,
+                       'speech':[],'scene':1,'chapter':'chapter'})
+    positions = {row['id']:index for index,row in enumerate(corpus)}
+    prior = reflection_context(corpus,positions)
+    result = reflection_context(corpus,positions,experiences=True)
+    assert prior['javier'][0][1]['narrative_link']['anchors']==['0','3']
+    if linked:
+        assert result['javier'][0][1]['narrative_link']['anchors']==['0','2']
+    else:
+        assert not result
 
 
 def test_a_narrated_turn_toward_the_voice_keeps_the_reporting_witness():

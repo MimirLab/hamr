@@ -766,6 +766,17 @@ def supported_reflection(row, role, proof, evidence):
     return set(link['anchors'])<=named
 
 
+def unanchored_reflection(claim, proof, evidence):
+    """A reflection alone cannot identify the actor when its anchors are missing."""
+    role = claim['role']
+    for part in proof:
+        row = evidence[part['evidence']]
+        if (not row.get('narrative_link') or supported_reflection(row,role,proof,evidence)
+                or explicit_subject_participation(row,part['start'],part['end'],role)):
+            return False
+    return True
+
+
 def proof_scope(claim, proof, evidence, labels, *, keep_pronoun_bridges=False, follow_subject=False,
                 follow_description=False):
     """Retain the exact support for a pronoun, and check what a speech act proves."""
@@ -1881,10 +1892,12 @@ def accepted(packets, ledger):
                     if (persona_revision>=21
                             and has_unwitnessed_origin({**claim,'scope':scope},proof,evidence,packet['labels'])):
                         review_reason = 'unwitnessed_origin'
-                    elif (persona_revision>=22 and claim['facet']=='wants_and_costs'
-                          and scope in ('identity','recurring_habit','narrative_phase')
-                          and not retrieved_portrayal_supported(claim,proof,evidence,one_witness=True)):
-                        review_reason = 'unanchored_retrieved_motive'
+                    elif scope in ('identity','recurring_habit','narrative_phase'):
+                        if persona_revision>=23 and unanchored_reflection(claim,proof,evidence):
+                            review_reason = 'unanchored_reflection'
+                        elif (persona_revision>=22 and claim['facet']=='wants_and_costs'
+                              and not retrieved_portrayal_supported(claim,proof,evidence,one_witness=True)):
+                            review_reason = 'unanchored_retrieved_motive'
                 if review_reason:
                     verdict = 'ambiguous'
                 if verdict in ('supported','ambiguous','contradicted'):

@@ -345,13 +345,18 @@ def test_biography_receives_only_the_character_own_dialogue_from_each_scene():
     response = 'That makes me more nervous.'
     evidence = {
         'exchange':{'chapter':'One','scene':1,'source':{'text':opening+' '+response},
-                    'speech':[{'start':0,'end':len(opening),'speaker':'bea'},
-                              {'start':len(opening)+1,'end':len(opening)+len(response)+1,'speaker':'other'}]},
+                    'speech':[{'start':0,'end':len(opening),'speaker':'bea','basis':'explicit_reporting_clause'},
+                              {'start':len(opening)+1,'end':len(opening)+len(response)+1,'speaker':'other',
+                               'basis':'explicit_reporting_clause'}]},
         'departure':{'chapter':'Two','scene':2,'source':{'text':'You can take the slow way home.'},
-                     'speech':[{'start':0,'end':31,'speaker':'bea'}]},
+                     'speech':[{'start':0,'end':31,'speaker':'bea','basis':'manual'}]},
+        'reading':{'chapter':'Three','scene':3,'source':{'text':'I came here for revenge.'},
+                   'speech':[{'start':0,'end':23,'speaker':'bea','basis':'performed_text'}]},
+        'guessed':{'chapter':'Four','scene':4,'source':{'text':'We should close the door.'},
+                   'speech':[{'start':0,'end':25,'speaker':'bea','basis':'contextual_speaker'}]},
     }
     claims = {'first':{'role':'bea','support':['exchange']},
-              'second':{'role':'bea','support':['exchange','departure']}}
+              'second':{'role':'bea','support':['exchange','departure','reading','guessed']}}
     samples = cast_persona.owned_dialogue(claims,evidence)
     assert [sample['words'] for sample in samples]==[opening,'You can take the slow way home.']
 

@@ -9,7 +9,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 37
+ROLE_EVIDENCE_REVISION = 38
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -230,18 +230,25 @@ SUBJECT_LEAD = re.compile(r'\s*(?:(?:before today|until then|now|then|later|but|
 EPISODE_TIME_LEAD = re.compile(
     r'^\W*(?:from (?:now|then|that (?:day|night|point)) on|at (?:first|last)|'
     r'by then|in the end|before long|once again)\s*,?\s+', re.I)
+EXPERIENCE_LEAD = re.compile(
+    r'\s*(?:(?:a|an|the|this|that|another)\s+)?'
+    r'(?:thought|idea|realization|realisation|notion|memory|possibility)\s+'
+    r'(?:struck|hit|occurred to|came to|dawned on)\s+',re.I)
 
 
-def narrative_subjects(row, *, timed=False):
+def narrative_subjects(row, *, timed=False, experiences=False):
     text = row['source']['text']
     starts = [sentence['start'] for sentence in sentence_spans(text)]
     blocked = [*row['speech'], *row.get('reporting',())]
+    def anchor(start, mark):
+        lead = text[start:mark['start']]
+        if experiences and EXPERIENCE_LEAD.fullmatch(lead):
+            return True
+        return (bool(SUBJECT_FOLLOW.match(text,mark['end']))
+                and (SUBJECT_LEAD.fullmatch(lead) or timed and EPISODE_TIME_LEAD.fullmatch(lead)))
+
     return {mark['role'] for mark in row['mentions']
-            if any(start<=mark['start'] and (
-                       SUBJECT_LEAD.fullmatch(text[start:mark['start']])
-                       or timed and EPISODE_TIME_LEAD.fullmatch(text[start:mark['start']]))
-                   for start in starts)
-            and SUBJECT_FOLLOW.match(text,mark['end'])
+            if any(start<=mark['start'] and anchor(start,mark) for start in starts)
             and not any(span['start']<mark['end'] and mark['start']<span['end'] for span in blocked)}
 
 
@@ -283,10 +290,10 @@ def spoken_outlook_sources(rows, role, block_order):
     return sources
 
 
-def reflection_context(corpus, block_order):
+def reflection_context(corpus, block_order, *, experiences=False):
     """Retrieve pronoun-led reflections between two named narrative anchors."""
     linked = defaultdict(list)
-    subjects = [narrative_subjects(row) for row in corpus]
+    subjects = [narrative_subjects(row,experiences=experiences) for row in corpus]
 
     def nearby(index, step):
         row = corpus[index]
@@ -864,7 +871,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                            verify_ownership=role_evidence_revision>=5,verify_reporting=role_evidence_revision>=6,
                            scope_actions=role_evidence_revision>=10,verify_explanations=role_evidence_revision>=35)
     catalog = {occurrence_id(row):row for row in corpus}
-    contexts = reflection_context(corpus,analysis.block_order) if role_evidence_revision>=13 else {}
+    contexts = (reflection_context(corpus,analysis.block_order,experiences=role_evidence_revision>=38)
+                if role_evidence_revision>=13 else {})
     episodes = choice_episodes(corpus,analysis.block_order) if role_evidence_revision>=28 else {}
     context_cards = {row['id']:row for row in corpus} if contexts else {}
     if semantic:

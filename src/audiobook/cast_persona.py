@@ -7,12 +7,13 @@ from .cast_age import biography_age_uses_estimate, biography_projects_adulthood
 from .cast_claims import (EVIDENCE_COMMENT, PREDICATE_FUNCTION_WORDS, enumeration, episode_actor_witnessed,
                           printed_subject, witness_narration)
 from .cast_dossier import RECURRING_VOICE, VOICE_TRAITS
+from .cast_evidence import DIRECT
 from .core import Error, key
 from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 22
+REVISION = 23
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -331,7 +332,7 @@ def owned_dialogue(claims, evidence, *, limit=4, repeated_sites=None):
             if occasion in samples or not (text:=card.get('source',{}).get('text')):
                 continue
             for mark in card.get('speech',()):
-                if mark.get('speaker')!=role:
+                if mark.get('speaker')!=role or mark.get('basis') not in DIRECT:
                     continue
                 original = text[mark['start']:mark['end']].strip()
                 if len(original.split())<4:
