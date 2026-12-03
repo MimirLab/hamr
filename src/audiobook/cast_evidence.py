@@ -812,8 +812,8 @@ def described_actions(analysis):
 
 def named_windows(analysis, role, group, descriptions):
     """Retain compact exact descriptions even in a crowded retrieval window."""
-    dimensions = {'formation':{'presentation','body','age','age_years'},'voice_and_phases':{'register'},
-                  'character':{'presentation','register','body','age','age_years'}}
+    dimensions = {'formation':{'presentation','body','age','age_years'},'voice_and_phases':{'register','texture'},
+                  'character':{'presentation','register','texture','body','age','age_years'}}
     chosen = set()
 
     for clue in descriptions:

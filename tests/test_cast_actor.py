@@ -1439,6 +1439,52 @@ def test_reviewed_whole_turn_can_carry_a_narrated_fantasy_form(introduction,star
     assert any(row.get('source_observation')=={'body':body} for row in claims.values())
 
 
+@pytest.mark.parametrize(('tail','expected'),[
+    ('The voice that emerged was mangled, so deep the room seemed to shake.',True),
+    ('The voice that emerged was deep and gravelly.',True),
+    ('The voice that emerged was deep and rough for a moment.',False),
+    ('“The voice that emerged was deep and gravelly,” she said.',False),
+])
+def test_linked_description_of_the_voice_keeps_the_narrated_sound(tail,expected):
+    from audiobook import cast_analysis, cast_claims, planner
+    from audiobook.dialogue_identity import for_rules
+
+    speech = 'THIS IS MY HOME.'
+    doc = Document('The gate','text','edition',[
+        Block('intro','Then the minotaur opened its mouth.',{}),
+        Block('turn',speech,{}), Block('voice',tail,{}),
+    ])
+    role = 'speaker'
+    config = {'source_sha256':doc.source_sha256,'roles':{role:{'label':'Oren'}},'spans':[
+        {'block':'turn','start':0,'end':len(speech),'speaker':role,
+         'expected_source_sha256':digest(speech.encode()),'reason':'Reviewed speech'},
+    ]}
+    before = planner.plan(doc,{'full_cast':config},rule_revision='faithful-334')
+    after = planner.plan(doc,{'full_cast':config})
+    assert before['utterances']==after['utterances']
+    prior,current = [row['full_cast']['dossiers'][role]['actor_proposal'] for row in (before,after)]
+    assert current['embodiment']['name']==prior['embodiment']['name']=='minotaur'
+    if not expected:
+        assert current==prior
+        return
+    assert current['profile']['pitch']=='low'
+    assert current['profile']['texture']=='dense rough edge'
+    assert 'controlled rough edge' in current['reference_direction']
+    graph = Analysis(doc,config,identity_revision=for_rules(planner.RULES),
+                     source_voice_fit=planner.CAST_SOURCE_VOICE_FIT[planner.RULES])
+    packets = list(cast_analysis.dossier_packets(graph,{'profile':None,'role_evidence_revision':37}))
+    ledger = {'revision':cast_claims.REVISION,'persona_revision':cast_persona.REVISION,'packets':{},'personas':{}}
+    dossier = cast_analysis.accepted_dossier_evidence(graph,packets,ledger)[role]
+    biography = dict(cast_persona.biographies({role:dossier},ledger))[role]
+    projection,_ = cast_actor.project(graph.roles[role],biography)
+    fixed = cast_actor.fixed_properties(projection)
+    assert fixed['pitch']['value']=='low' and fixed['texture']['value']=='dense rough edge'
+    for field in ('pitch','texture'):
+        claim, = fixed[field]['sources']
+        assert {dossier['evidence'][part['evidence']]['source']['block']
+                for part in dossier['claims'][claim]['witnesses']}=={'intro','turn','voice'}
+
+
 @pytest.mark.parametrize('statement,brief,expected',[
     ('Bea spoke Polish at home before learning English.','','speech_history'),
     ('Bea learned Polish from their grandmother before learning English.','Use clear articulation.','speech_history'),

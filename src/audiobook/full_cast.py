@@ -618,13 +618,14 @@ class Analysis:
 
     @cached_property
     def named_bodies(self):
-        from .cast_descriptions import linked_bodies, named_descriptions, reviewed_speaking_bodies
+        from .cast_descriptions import linked_bodies, named_descriptions, reviewed_speaking_descriptions
 
         result = named_descriptions(self,bodies=True)
         for role,clues in linked_bodies(self).items():
             result.setdefault(role,[]).extend(clues)
-        if self.discovery['identity_revision']>=239:
-            for role,clues in reviewed_speaking_bodies(self).items():
+        revision = self.discovery['identity_revision']
+        if revision>=239:
+            for role,clues in reviewed_speaking_descriptions(self,voice_quality=revision>=240).items():
                 result.setdefault(role,[]).extend(clues)
         return result
 

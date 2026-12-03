@@ -48,10 +48,44 @@ GROUP_START = re.compile(r'\s*(?:(?:and|but)\s+)?',re.I)
 SPEAKING_FORM = re.compile(
     rf'\s*(?:Then\s+)?the\s+(?P<body>{BODY})\s+'
     r"(?:spoke|began to speak|opened (?:its|his|her|their) mouth)[.:]\s*",re.I)
+EMERGING_VOICE = re.compile(r"\s*The voice that emerged\s+(?:was|is)\s+",re.I)
+INTRODUCED_REGISTER = {**REGISTER,'low pitched':'low','high pitched':'high'}
+INTRODUCED_TEXTURE = dict.fromkeys(('mangled','rough','rasping','gravelly'),'dense rough edge')
+VOICE_WORDS = '|'.join(map(re.escape,(*INTRODUCED_REGISTER,*INTRODUCED_TEXTURE)))
+VOICE_QUALITY = re.compile(rf'(?:(?:so|very)\s+)?(?P<quality>{VOICE_WORDS})\b',re.I)
+VOICE_QUALITIES_JOIN = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)',re.I)
+VOICE_QUALIFIER = re.compile(
+    r'\b(?:for (?:a|the) (?:second|moment|first time)|this time|for now|just then|'
+    r'imitat\w*|pretend\w*|as a joke|back to normal|returned to normal|'
+    r'(?:with|from) (?:rage|anger|fear|pain))\b',re.I)
 
 
-def reviewed_speaking_bodies(analysis):
-    """Carry a narrated speech introduction to the owner of the reviewed turn."""
+def introduced_voice(analysis, block, witnesses):
+    """Read a direct description of the voice just introduced by narration."""
+    if visible_source(block)!=block.source:
+        return
+    first = next(iter(sentence_spans(block.source)),None)
+    if not first or not (lead:=EMERGING_VOICE.match(first['text'])) or VOICE_QUALIFIER.search(block.source):
+        return
+    traits = []
+    start = lead.end()
+    while match := VOICE_QUALITY.match(first['text'],start):
+        traits.append(match['quality'].casefold())
+        if not (join:=VOICE_QUALITIES_JOIN.match(first['text'],match.end())):
+            break
+        start = join.end()
+    if not traits:
+        return
+    source = source_part(analysis.blocks,{'block':block.id,'start':first['start'],'end':first['end']})
+    for trait in dict.fromkeys(traits):
+        dimension,value = (('register',INTRODUCED_REGISTER[trait]) if trait in INTRODUCED_REGISTER
+                           else ('texture',INTRODUCED_TEXTURE[trait]))
+        yield {'scope':'narrated_descriptor','dimension':dimension,'value':value,
+               'description':f'a {trait} voice','source':source,'related_sources':witnesses}
+
+
+def reviewed_speaking_descriptions(analysis, *, voice_quality=False):
+    """Carry a narrated introduction to the owner of the reviewed turn."""
     from .cast_embodiment import body_name
     from .full_cast import authored_ownership
 
@@ -86,6 +120,12 @@ def reviewed_speaking_bodies(analysis):
         article = 'an' if body[0] in 'aeiou' else 'a'
         results[role].append({'scope':'narrated_descriptor','dimension':'body','value':body,
                               'description':f'{article} {body}','source':source,'related_sources':[speech]})
+        if voice_quality and index+1<len(blocks):
+            detail = blocks[index+1]
+            if (detail.role=='body' and not detail.issue and scenes.get(detail.id)==scenes[block_id]
+                    and detail.id not in analysis.manual and not analysis.discovery['spans'].get(detail.id)
+                    and not any(authored_ownership(detail.source,detail.locator))):
+                results[role].extend(introduced_voice(analysis,detail,[source,speech]))
     return results
 
 

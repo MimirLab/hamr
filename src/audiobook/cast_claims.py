@@ -1732,7 +1732,7 @@ def named_portrayals(packet,dossier):
         if not (fact:=row.get('named_description')):
             continue
         name = packet['labels'][packet['role']]
-        voice = fact['dimension']=='register'
+        voice = fact['dimension'] in ('register','texture')
         age = fact['dimension']=='age_years'
         words = ' '.join(fact['description'].split())
         portrait = f'having {words}' if voice else words

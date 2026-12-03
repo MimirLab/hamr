@@ -517,6 +517,12 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
         narrated_register.update(registers or {})
         if narrated_register:
             result['narrated_register'] = narrated_register
+        if narrated_texture:={
+            identifier: value for identifier,row in durable.items()
+            if row['facet']=='speech_behavior' and row['stance']=='asserted' and row['basis']=='narrator_assertion'
+            and (value:=claims[identifier].get('source_observation',{}).get('texture')) in TEXTURES
+        }:
+            result['narrated_texture'] = narrated_texture
         result['vocal_range'] = [
             {'claim':identifier,'scope':row['scope'],'statement':row['statement']}
             for identifier,row in changes.items() if row['facet']=='speech_behavior'
@@ -656,6 +662,9 @@ def fixed_properties(projection):
         matches = defaultdict(list)
         if property_name=='pitch' and (independent or not edition):
             for identifier,value in projection.get('narrated_register',{}).items():
+                matches[value].append(identifier)
+        if property_name=='texture' and (independent or not edition):
+            for identifier,value in projection.get('narrated_texture',{}).items():
                 matches[value].append(identifier)
         if property_name=='age':
             for value,identifiers in ages.items():
@@ -1123,7 +1132,7 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False, ser
             for trait,value in SOURCE_TRAITS['texture'].items():
                 if contains_phrase(row['description'].casefold(),trait):
                     add('texture', value, row)
-        elif dimension in ('body','presentation'):
+        elif dimension in ('body','presentation','texture'):
             add('placement' if dimension=='presentation' else dimension,row['value'],row)
         elif dimension=='age':
             add('age',row['value'],row)
