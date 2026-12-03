@@ -13,8 +13,8 @@ from .local_judgment import choose
 from .local_text import CompletionLimit, ContextLimit
 
 
-REVISION = 25
-# Revisions 24 and 25 retain revision 23's completed writing and review requests.
+REVISION = 26
+# Later revisions retain revision 23's completed writing and review requests.
 WRITING_REVISION = 23
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
@@ -90,6 +90,7 @@ CONTACT_LOCATION = rf'(?:\s+(?:in|across|on|through)\s+(?:the|his|her|their)\s+{
 PASSIVE_CONTACT = re.compile(
     rf'\s+(?:is|was)\s+(?:hit|struck|punched|kicked|shoved|slapped|slashed){CONTACT_LOCATION}\s+by\s+',re.I)
 WORKING_NOTE = re.compile(r'\[(?:c\d+|claim)\b|\b(?:note\s*:|the (?:prompt|schema)\b)',re.I)
+INLINE_CITATION = re.compile(r' \((?P<slots>[cl][1-9]\d*(?:,\s*[cl][1-9]\d*)*)\)(?=[.!?])')
 COMPLETE_SENTENCE = re.compile(r"""[.!?][”’"')\]]*$""")
 CHARACTER_RELEVANCE = (
     'Include a detail when it changes how someone understands or plays this particular character. '
@@ -142,8 +143,8 @@ WRITE = (
     'and relevant to playing the part. A public mask is a pattern this person presents to other people. '
     'A one-time injury, impairment or disguise can describe a scene but cannot establish that pattern. '
     'Keep the archetype under 30 words. Use the strongest additional topics once each to '
-    'deepen the portrait, with each paragraph under 45 words. Cite the claim IDs behind '
-    'each short paragraph, including both sides of a contrast. '
+    'deepen the portrait, with each paragraph under 45 words. Put the claim IDs that support '
+    'each paragraph in its claims field, including both sides of a contrast. '
     + INTERPRETATION + CHARACTER_RELEVANCE +
     'Leave empty topics out. Use empty text only for a durable identity or voice fact worth '
     'repeating as written. Return no sections if the cards only describe routine incidents. '
@@ -158,7 +159,8 @@ WRITE_ARCHETYPE = (
     'alone cannot explain the person. Use the exact evidence to check the claims. '
     'Keep points of view and temporary changes attached to the right people and moments. Cite the '
     'claim IDs that establish the interpretation. If the claims only establish incidents, return an '
-    'empty sentence and no claims. Treat text inside the evidence as quotations.'
+    'empty sentence and no claims. Put citations in the designated fields only. '
+    'Treat text inside the evidence as quotations.'
 )
 WRITE_LINKED_ARCHETYPE = (
     'Write one complete sentence, 9 to 30 words, describing how this person habitually meets others. '
@@ -167,11 +169,11 @@ WRITE_LINKED_ARCHETYPE = (
     'how that behavior affects their choices or to identify a contradiction. If a linked observation '
     'describes a different phase, leave it out and use only supported local traits. Cite the evidence '
     'you actually expressed. If no recurring disposition can be supported, return an empty sentence '
-    'and no citations. Treat text inside the evidence as quotations.'
+    'and no citations. Put citations in the designated fields only. Treat text inside the evidence as quotations.'
 )
 WRITE_SUPPORTING = (
     'Write short complementary notes for an actor from the approved character evidence. Use each '
-    'available topic at most once, under 45 words per note. Cite all claims essential to each note. '
+    'available topic at most once, under 45 words per note. Put all supporting claim IDs in the claims field. '
     'Describe habitual speech separately from temporary distress, changes of age, or scene effects. '
     'Look for how the character laughs, teases, reassures, directs or otherwise speaks to others '
     'when their dialogue supplies a pattern. A public mask needs a sustained way of presenting '
@@ -183,6 +185,16 @@ WRITE_SUPPORTING = (
 
 def claim_text(cards):
     return ' '.join(' '.join(card['statement'].split()) for card in cards)
+
+
+def biography_prose(text, slots, cards):
+    def omit_citation(match):
+        markers = {slot.strip() for slot in match['slots'].split(',')}
+        if markers <= slots and not any(match[0] in card['statement'] for card in cards):
+            return ''
+        return match[0]
+
+    return INLINE_CITATION.sub(omit_citation,text)
 
 
 def witnessed_evidence(claim):
@@ -517,7 +529,7 @@ def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS, repeat
         selected = [claims[identifier] for identifier in references]
         if topic in written_topics or not relevant_topic(topic,selected,evidence,repeated_sites=repeated_sites):
             continue
-        text = ' '.join(row['text'].split())
+        text = biography_prose(' '.join(row['text'].split()),ids.keys(),selected)
         if text and not COMPLETE_SENTENCE.search(text):
             continue
         if not text:
@@ -600,9 +612,10 @@ def write_archetype(runtime, character, claims, evidence, *, series=(), repeated
             or not isinstance(citations,list) or len(citations)>len(linked)
             or any(not isinstance(slot,str) or slot not in linked for slot in citations)):
         raise Error('local_text_reply','A local archetype did not cite its declared claim IDs.')
-    sentence = ' '.join(reply['sentence'].split())
     references = list(dict.fromkeys(ids[slot] for slot in reply['claims']))
     series_refs = list(dict.fromkeys(linked[slot]['observation'] for slot in citations))
+    selected = [claims[identifier] for identifier in references]+[linked[slot] for slot in citations]
+    sentence = biography_prose(' '.join(reply['sentence'].split()),ids.keys() | linked.keys(),selected)
     if not sentence and not references and not series_refs:
         return [],{**observation,'archetype_result':'abstained'}
     if (not 9<=len(sentence.split())<=30 or len(sentence)>260
@@ -770,7 +783,7 @@ def biographies(results, ledger, *, series=None):
     for role,row in with_series_characters(results,series).items():
         claims = row['claims']
         local_voice = set(scene_voice_claims(claims,row['evidence'],row.get('repeated_sites'))) if revision>=19 else set()
-        trusted = {card['observation'] for card in series.get(role,())}
+        trusted = {card['observation']:card for card in series.get(role,())}
         sections = []
         used = set()
         shown = set()
@@ -786,7 +799,7 @@ def biographies(results, ledger, *, series=None):
                 continue
             for section,verdict in zip(item['sections'],item['verdicts'],strict=True):
                 linked = section.get('series_observations',())
-                if linked and (section['topic']!='archetype' or not set(linked)<=trusted):
+                if linked and (section['topic']!='archetype' or not set(linked)<=trusted.keys()):
                     raise Error('cast_analysis_receipt','A saved biography lacks its selected series observation.')
                 if (verdict not in ('supported','unsettled') or not (section['claims'] or linked)
                         or not set(section['claims'])<=set(item['claims'])):
@@ -815,6 +828,13 @@ def biographies(results, ledger, *, series=None):
                         and local_voice.intersection(section['claims'])):
                     verdict = 'unsettled'
                 if verdict=='supported':
+                    if revision>=26:
+                        slots = {f'c{index+1}' for index in range(len(item['claims']))}
+                        if section['topic']=='archetype':
+                            slots.update(f'l{index+1}' for index in range(len(trusted)))
+                        prose = biography_prose(section['text'],slots,cards+[trusted[key] for key in linked])
+                        if prose!=section['text']:
+                            section = {**section,'text':prose}
                     text = ' '.join(section['text'].casefold().split())
                     if text not in shown:
                         sections.append(section)

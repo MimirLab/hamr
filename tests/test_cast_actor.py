@@ -1359,6 +1359,26 @@ def test_biography_splits_response_topics_when_the_reply_is_truncated():
     assert receipt['completion_limit_retry']==[{'topics':['relationships']},{'topics':['speech_behavior']}]
 
 
+def test_biography_keeps_claim_links_out_of_the_prose_used_for_casting():
+    voice = {'id':'voice','scope':'identity','basis':'narrator_assertion','stance':'asserted',
+             'facet':'speech_behavior','statement':'Bea normally speaks softly.','support':[]}
+    habits = {**voice,'id':'habits','statement':'Bea makes up radio callsigns, such as Calm Two (c2).'}
+    claims = {'voice':voice,'habits':habits}
+    raw = 'Bea speaks softly and invents radio callsigns (c1, c2). One example is Calm Two (c2).'
+    expected = 'Bea speaks softly and invents radio callsigns. One example is Calm Two (c2).'
+    model = Model([{'sections':[{'topic':'speech_behavior','text':raw,'claims':['c1','c2']}]}])
+    fresh,_ = cast_persona.write(model,{'bea':'Bea'},'bea',claims,topics=('speech_behavior',))
+    assert fresh==[{'topic':'speech_behavior','text':expected,'claims':['voice','habits']}]
+
+    saved = {'claims':list(claims),'sections':[{**fresh[0],'text':raw}],'verdicts':['supported']}
+    ledger = {'persona_revision':cast_persona.REVISION,'personas':{'bea':{'saved':saved}}}
+    evidence = {'bea':{'claims':claims,'evidence':{},'review':{},'unresolved':[]}}
+    biography = dict(cast_persona.biographies(evidence,ledger))['bea']
+    projection,_ = cast_actor.project({'id':'bea','label':'Bea'},biography)
+    assert biography['sections']==projection['portrayal']==fresh
+    assert saved['sections'][0]['text']==raw
+
+
 @pytest.mark.parametrize('authority',('explicit_voice','speech_history','cultural_default'))
 def test_unnamed_english_teachers_do_not_establish_a_regional_accent(authority):
     role,biography = character()
