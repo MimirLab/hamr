@@ -130,6 +130,16 @@ ELABORATION_QUESTION = re.compile(
 ADJACENT_NAMED_REPORT = re.compile(
     rf'[ \t]*(?:(?:said|asked|answered|replied|added|explained) {EXCHANGE_NAME}'
     rf'|{EXCHANGE_NAME} (?:said|asked|answered|replied|added|explained))[.,:][ \t]*')
+PERSONAL_QUESTION = re.compile(r'(?:(?:do|did|have|can|could|would) )?you\b[^.!?]{3,100}\?',re.I)
+BRIEF_QUALIFIED_ANSWER = re.compile(
+    r'(?:a little|a bit|once or twice|sometimes|occasionally|not (?:much|often|really)|yes|yeah|no)[.?!]',re.I)
+FAMILIARITY_QUESTION = re.compile(
+    r'(?:have you (?:ever )?heard (?:of|about)|ever heard (?:of|about)|'
+    r'do you know (?:about|what)|are you familiar with)\b[^.!?]{3,100}\?',re.I)
+RECOGNITION_REACTION = re.compile(r'(?:oh(?: my (?:god|goodness)| no)?|good grief|of course|I see)[.!]',re.I)
+FACE_COVERING_REACTION = re.compile(
+    r'[ \t]*(?P<subject>he|she|they) (?:buried|hid|covered) '
+    r'(?P<possessive>his|her|their) face (?:in|with|behind) (?P=possessive) (?:palms|hands)\.[ \t]*',re.I)
 RECIPROCAL_GAZE = re.compile(
     rf'(?P<observer>{EXCHANGE_NAME}) (?:glared|looked|stared|frowned) (?:at|toward) '
     rf'(?:the (?P<head>girl|woman|boy|man|person|stranger|visitor)|(?P<observed>{EXCHANGE_NAME}))\. '
@@ -303,13 +313,14 @@ def companion_identity_questions(scenes, reports, roles, block_order):
                 yield prompt,owner,proof
 
 
+def adjacent_named_report(paragraph):
+    return ((not paragraph.before.strip() and ADJACENT_NAMED_REPORT.fullmatch(paragraph.after))
+            or (not paragraph.after.strip() and ADJACENT_NAMED_REPORT.fullmatch(paragraph.before)))
+
+
 def elaboration_questions(fragments, blocks, order, speaker, *, manual=None):
     """Identify the listener's short follow-up between a statement and its elaboration."""
     from .dialogue_explanations import FIRST_PERSON, _source_paragraph, _uninterrupted_proof
-
-    def named_report(paragraph):
-        return ((not paragraph.before.strip() and ADJACENT_NAMED_REPORT.fullmatch(paragraph.after))
-                or (not paragraph.after.strip() and ADJACENT_NAMED_REPORT.fullmatch(paragraph.before)))
 
     for opening,statement,question,reply in zip(fragments,fragments[1:],fragments[2:],fragments[3:]):
         if (opening.get('basis')!='explicit_reporting_clause' or statement.get('basis')!='explicit_reporting_clause'
@@ -330,16 +341,70 @@ def elaboration_questions(fragments, blocks, order, speaker, *, manual=None):
         start = order[first.block.id]
         if ([order[row.block.id] for row in rows]!=list(range(start,start+4))
                 or not first.words().endswith('?') or not answer.words().endswith(('.',',','!'))
-                or not named_report(first) or not named_report(answer)
+                or not adjacent_named_report(first) or not adjacent_named_report(answer)
                 or follow_up.before.strip() or follow_up.after.strip()
                 or not ELABORATION_QUESTION.fullmatch(follow_up.words())
                 or not FIRST_PERSON.search(elaboration.words()) or not elaboration.words().endswith(('.',',','!'))):
             continue
         if ((elaboration.before.strip() or elaboration.after.strip())
-                and not (reply.get('basis')=='explicit_reporting_clause' and named_report(elaboration))):
+                and not (reply.get('basis')=='explicit_reporting_clause' and adjacent_named_report(elaboration))):
             continue
         if proof:=_uninterrupted_proof(blocks[start:start+4],manual):
             yield question,asker,respondent,proof
+
+
+def questions_after_addressed_interruption(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Trace two questions and their intervening reply through a named interruption."""
+    from .dialogue_context import narration_index, vocative
+    from .dialogue_explanations import FIRST_PERSON, _source_paragraph, _uninterrupted_proof
+    from .dialogue_interjections import CUTOFF, SUBJECT
+
+    for prior,cutoff,question,answer,follow,reaction in zip(
+            fragments,fragments[1:],fragments[2:],fragments[3:],fragments[4:],fragments[5:]):
+        asker,listener = speaker(prior),speaker(cutoff)
+        if not asker or not listener or asker==listener or speaker(reaction)!=listener:
+            continue
+        turns = prior,cutoff,question,answer,follow,reaction
+        unresolved = (question,answer,follow)
+        if any(turn.get('missing_opening') or turn.get('mixed_delimiters') for turn in turns):
+            continue
+        if (any(row.get('reporting_parts') or row.get('ambiguous_name') for row in unresolved)
+                or not any(row['speaker'] is None or row.get('basis')=='contextual_speaker' for row in unresolved)):
+            continue
+        rows = [_source_paragraph((turn,),prior['scene'],blocks,order,manual) for turn in turns]
+        if any(row is None for row in rows):
+            continue
+        lead,interrupted,first,short_reply,second,response = rows
+        start = order[lead.block.id]
+        if ([order[row.block.id] for row in rows]!=list(range(start,start+len(rows)))
+                or any(row.before.strip() or row.after.strip() for row in rows[2:5])
+                or '?' not in lead.words() or not FIRST_PERSON.search(lead.words())
+                or not SECOND_PERSON.search(lead.words()) or not CUTOFF.search(interrupted.words())
+                or not SECOND_PERSON.search(interrupted.words())
+                or not PERSONAL_QUESTION.fullmatch(first.words())
+                or not BRIEF_QUALIFIED_ANSWER.fullmatch(short_reply.words())
+                or not FAMILIARITY_QUESTION.fullmatch(second.words())
+                or not RECOGNITION_REACTION.fullmatch(response.words().lstrip(' ….'))):
+            continue
+        if any((row.before.strip() or row.after.strip())
+               and not (turn.get('basis')=='explicit_reporting_clause' and adjacent_named_report(row))
+               for row,turn in ((lead,prior),(interrupted,cutoff))):
+            continue
+        names = named_roles(roles,prior['scene'])
+        if (vocative(interrupted.words(),names)!=asker or any(vocative(row.words(),names) for row in rows[2:5])):
+            continue
+        gesture = FACE_COVERING_REACTION.fullmatch(response.after)
+        if reaction.get('basis')!='explicit_reporting_clause' or not adjacent_named_report(response):
+            if (response.before.strip() or not gesture
+                    or SUBJECT[gesture['possessive'].casefold()]!=gesture['subject'].casefold()
+                    or not compatible(roles[listener],gesture['subject'].casefold())):
+                continue
+        pair = {asker,listener}
+        if (proof:=_uninterrupted_proof(blocks[start:start+len(rows)],manual)):
+            source = '\n\n'.join(row.text for row in rows)
+            if any(owner not in pair for _,_,owner in narration_index(source,(),names)):
+                continue
+            yield tuple(zip(unresolved,(asker,listener,asker),strict=True)),pair,proof
 
 
 def questions_repeated_after_silence(scenes, reports, roles, block_order):

@@ -3618,6 +3618,85 @@ def test_elaboration_questions_require_an_independently_attributed_answer(case):
     assert tags==['narrator']
 
 
+@pytest.mark.parametrize('case', ['matched', 'named_anchors', 'wrong_addressee', 'ordinary_pause',
+                                  'third_participant', 'short_window', 'mismatched_reaction', 'separate_paragraph',
+                                  'conflicting_prior_assignment'])
+def test_questions_after_addressed_interruption_use_the_established_pair(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    addressed = 'Owen' if case=='wrong_addressee' else 'Rowan'
+    interruption = f'“{addressed}, what are you—”'
+    if case=='ordinary_pause':
+        interruption = f'“{addressed}, what are you doing?”'
+    paragraphs = {
+        'prior':'“Can you hold the antenna while I test it?”',
+        'interruption':interruption,
+        'question':'“You repair old radios?”',
+        'answer':'“Sometimes?”',
+        'follow_up':'“Are you familiar with a variac?”',
+        'reaction':'“Good grief.” She covered her face with her hands.',
+    }
+    if case=='named_anchors':
+        paragraphs['prior'] += ' asked Rowan.'
+        paragraphs['interruption'] = 'Mira asked, '+interruption
+        paragraphs['reaction'] = '“Good grief!” said Mira.'
+    elif case=='third_participant':
+        paragraphs['question'] = '“You repair old radios, Owen?”'
+    elif case=='mismatched_reaction':
+        paragraphs['reaction'] = '“Good grief.” He covered her face with her hands.'
+    elif case=='separate_paragraph':
+        items = list(paragraphs.items())
+        paragraphs = dict([*items[:2],('transition','The telephone rang.'),*items[2:]])
+    document = Document('The radio','text','addressed-interruption',
+                        [Block(block,text,{}) for block,text in paragraphs.items()])
+    config = {'roles':{name.casefold():{'label':name} for name in ('Rowan','Mira','Owen')}}
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    source = [{'block':block,'start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+              for block,text in paragraphs.items()]
+    answers = {'question':'rowan','answer':'mira','follow_up':'rowan'}
+    anchors = {'prior':'rowan','interruption':'mira','reaction':'mira'}
+    decisions = {}
+    runs = []
+    for target in cast_analysis.targets(analysis):
+        block = target['parts'][0]['block']
+        if block not in anchors and block not in answers:
+            continue
+        conflict = block in answers and not (block=='question' and case=='conflicting_prior_assignment')
+        role = anchors.get(block,'mira')
+        rival = 'rowan' if block=='answer' else 'owen'
+        identifier = target['id']
+        window = source[1:] if block=='follow_up' and case=='short_window' else source
+        runs.append({'request_sha256':identifier,'source':window,'targets':[identifier]})
+        decisions[identifier] = {
+            'parts':target['proof'],'speaker':None if conflict else role,'request_sha256':identifier,
+            'attribution_review':{'proposed_speaker':role,'reviewed_speaker':rival if conflict else role,
+                                  'verdict':'conflict' if conflict else 'tentative'},
+        }
+    if case!='named_anchors':
+        receipt = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+                   'decisions':decisions,'runs':runs,'oversized':[]}
+        config['analysis'] = {**receipt,'sha256':key(receipt)}
+    result = plan(document,{'full_cast':config})
+    fragments = {row['parts'][0]['block']:row for row in result['full_cast']['quotation_fragments']}
+    actual = {block:fragments[block]['speaker'] for block in answers}
+    if case in ('matched','named_anchors'):
+        assert actual==answers
+        assert all(row['basis'] in ('verified_cast_report','cast_exchange') for row in
+                   (fragments[block] for block in answers))
+        for block in answers:
+            assert [part['block'] for part in fragments[block]['attribution_witness']['parts']]==list(paragraphs)
+    elif case=='conflicting_prior_assignment':
+        assert actual=={'question':'mira','answer':None,'follow_up':None}
+    else:
+        assert actual==dict.fromkeys(answers)
+    if case!='named_anchors':
+        action = [row['cast']['speaker'] for row in result['utterances'] if ' covered ' in row['text']]
+        assert action==['narrator']
+
+
 @pytest.mark.parametrize('case', ['matched', 'known_offer', 'clipped_window', 'new_participant', 'competing_named_actor',
                                   'switched_pronoun', 'missing_anchor_from_review'])
 def test_narrated_check_in_and_follow_up_keep_the_named_subject(case):

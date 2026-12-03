@@ -2083,6 +2083,27 @@ def apply(analysis, receipt=None):
         source_resolved.update(recovered)
         unavailable.difference_update(recovered)
         flagged = [row for row in flagged if row['fragment'] not in recovered]
+    if analysis.discovery['identity_revision']>=218 and conflicts:
+        from .dialogue_exchange import questions_after_addressed_interruption
+
+        recovered = set()
+        for assignments,pair,proof in questions_after_addressed_interruption(
+                list(fragments.values()),analysis.roles,analysis.document.blocks,
+                analysis.block_order,attributed_name,manual=analysis.manual):
+            witness = {'kind':'exchange','parts':proof}
+            pending = [(q['id'],speaker) for q,speaker in assignments if attributed_name(q)!=speaker]
+            # A closed exchange can establish a role outside this turn's two model guesses.
+            if not pending or not all(identifier in conflicts and identifier not in verified
+                                      and pair.intersection(conflicts[identifier])
+                                      and speaker in eligible[identifier]['roles']
+                                      and covers_attribution_witness(window_sources[choices[identifier]['request_sha256']],witness)
+                                      for identifier,speaker in pending):
+                continue
+            verified.update((identifier,(speaker,witness)) for identifier,speaker in pending)
+            recovered.update(identifier for identifier,_ in pending)
+        source_resolved.update(recovered)
+        unavailable.difference_update(recovered)
+        flagged = [row for row in flagged if row['fragment'] not in recovered]
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier
