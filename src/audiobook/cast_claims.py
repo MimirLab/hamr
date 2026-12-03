@@ -535,29 +535,29 @@ def action_bound(proof, evidence):
                                      part['start']:part['end']]) for part in proof)
 
 
-def retrieved_portrayal_supported(claim, proof, evidence):
+def retrieved_portrayal_supported(claim, proof, evidence, *, one_witness=False):
     """A search hit needs an exact role anchor before it supplies portrayal facts."""
-    if claim['facet'] not in ('embodiment','speech_behavior','social_formation'):
-        return True
     role = claim['role']
     named = named_subject_witnesses(proof,evidence,role)
-    for part in proof:
+
+    def anchored(part):
         row = evidence[part['evidence']]
         if row.get('retrieval',{}).get('channel')!='semantic' or row['id'] in named:
-            continue
+            return True
         start,end = part['start'],part['end']
         if any(mark['speaker']==role and mark['basis'] in DIRECT
                and mark['start']<end and start<mark['end'] for mark in row['speech']):
-            continue
+            return True
         if row.get('viewpoint',{}).get('speaker')==role and VIEWPOINT_TRAIT.search(
                 witness_narration(row,start,end,[*row['speech'],*row.get('reporting',())])):
-            continue
+            return True
         if ((introduction:=row.get('narrated_introduction')) and introduction['role']==role
                 and start<introduction['end'] and introduction['start']<end):
-            continue
-        if not supported_reflection(row,role,proof,evidence):
-            return False
-    return True
+            return True
+        return supported_reflection(row,role,proof,evidence)
+
+    witnesses = (anchored(part) for part in proof)
+    return any(witnesses) if one_witness else all(witnesses)
 
 
 def witness_supports_actor(claim, proof, evidence, *, source_roles=False, portrayal_owner=False):
@@ -565,7 +565,8 @@ def witness_supports_actor(claim, proof, evidence, *, source_roles=False, portra
     if source_roles and any(crosses_unverified_evidence(evidence[part['evidence']],part['start'],part['end'])
                             for part in proof):
         return False
-    if portrayal_owner and not retrieved_portrayal_supported(claim,proof,evidence):
+    if (portrayal_owner and claim['facet'] in ('embodiment','speech_behavior','social_formation')
+            and not retrieved_portrayal_supported(claim,proof,evidence)):
         return False
     if claim.get('scope') in ('identity','recurring_habit','narrative_phase') and action_bound(proof,evidence):
         return False
@@ -1807,7 +1808,7 @@ def accepted(packets, ledger):
     """Replay only judgments whose exact packet, stance and proof still match the source."""
     from .cast_origin import has_unwitnessed_origin
 
-    check_origin = ledger.get('persona_revision',0)>=21
+    persona_revision = ledger.get('persona_revision',0)
     results = defaultdict(lambda:{'claims':{},'evidence':{},'review':{},'unresolved':[]})
     for packet in packets:
         dossier = results[packet['role']]
@@ -1875,9 +1876,16 @@ def accepted(packets, ledger):
                     verdict = 'ambiguous'
                 if verdict=='supported' and replaces_continued_quality(claim,proof,packet):
                     verdict = 'contradicted'
-                unverified_origin = (verdict=='supported' and check_origin and proof and has_unwitnessed_origin(
-                    {**claim,'scope':scope},proof,evidence,packet['labels']))
-                if unverified_origin:
+                review_reason = None
+                if verdict=='supported' and proof:
+                    if (persona_revision>=21
+                            and has_unwitnessed_origin({**claim,'scope':scope},proof,evidence,packet['labels'])):
+                        review_reason = 'unwitnessed_origin'
+                    elif (persona_revision>=22 and claim['facet']=='wants_and_costs'
+                          and scope in ('identity','recurring_habit','narrative_phase')
+                          and not retrieved_portrayal_supported(claim,proof,evidence,one_witness=True)):
+                        review_reason = 'unanchored_retrieved_motive'
+                if review_reason:
                     verdict = 'ambiguous'
                 if verdict in ('supported','ambiguous','contradicted'):
                     dossier['evidence'].update((item,evidence[item]) for item in claim['support'])
@@ -1891,7 +1899,7 @@ def accepted(packets, ledger):
                     dossier['claims'][identifier] = {**resolved,'id':identifier,
                                                     **({'witnesses':proof} if proof else {})}
                 if verdict in ('ambiguous','contradicted'):
-                    dossier['unresolved'].append({'claim':claim,'reason':'unwitnessed_origin' if unverified_origin else verdict,
+                    dossier['unresolved'].append({'claim':claim,'reason':review_reason or verdict,
                                                   'reviewed_evidence':window['evidence']})
                     dossier['evidence'].update((item,evidence[item]) for item in window['evidence'])
                 dossier['review'][verdict] = dossier['review'].get(verdict,0)+1

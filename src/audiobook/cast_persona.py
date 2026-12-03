@@ -12,7 +12,7 @@ from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 21
+REVISION = 22
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},

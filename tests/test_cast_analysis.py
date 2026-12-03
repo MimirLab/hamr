@@ -632,6 +632,42 @@ def test_dossier_origins_require_the_right_person_and_place(statement,text,speak
         assert current['unresolved'][0]['reason']=='unwitnessed_origin'
 
 
+@pytest.mark.parametrize(('text','semantic','speaker','supported'),[
+    ('What he lived for was to fight and grow stronger.',True,None,False),
+    ('Aron lived to fight and grow stronger.',True,None,False),
+    ('Mira lived to fight and grow stronger.',True,None,True),
+    ('“I live to fight and grow stronger.”',True,'mira',True),
+    ('What she lived for was to fight and grow stronger.',False,None,True),
+])
+def test_semantically_retrieved_motives_need_the_actors_witness(text,semantic,speaker,supported):
+    from audiobook import cast_claims
+
+    labels = {'mira':'Mira','aron':'Aron'}
+    mentions = [{'role':role,'start':0,'end':len(label)} for role,label in labels.items()
+                if text.startswith(label)]
+    speech = ([{'speaker':speaker,'basis':'explicit_reporting_clause','start':0,'end':len(text)}]
+              if speaker else [])
+    row = {'id':'line','source':{'text':text},'mentions':mentions,'speech':speech}
+    if semantic:
+        row['retrieval'] = {'channel':'semantic','character_link':'candidate'}
+    claim = {'role':'mira','facet':'wants_and_costs','basis':'self_report' if speaker else 'narrator_assertion',
+             'stance':'asserted','scope':'recurring_habit','statement':'Mira lives to fight and grow stronger.',
+             'support':['line'],'related_role':None}
+    claim['id'] = key(claim)[:24]
+    window = {'evidence':['line'],'claims':[claim],'verdicts':{claim['id']:'supported'},
+              'witnesses':{claim['id']:[{'evidence':'line','start':0,'end':len(text)}]}}
+    packet = {'id':'packet','role':'mira','labels':labels,'evidence':[row],
+              'named_subject_witnesses':True,'check_portrayal_owner':semantic}
+    ledger = {'revision':cast_claims.REVISION,'packets':{'packet':{'windows':{'all':window}}}}
+    prior = cast_claims.accepted([packet],{**ledger,'persona_revision':21})['mira']
+    current = cast_claims.accepted([packet],{**ledger,'persona_revision':22})['mira']
+    assert set(prior['claims'])=={claim['id']}
+    assert bool(current['claims'])==supported
+    assert prior['evidence']==current['evidence']=={'line':row}
+    if not supported:
+        assert current['unresolved'][0]['reason']=='unanchored_retrieved_motive'
+
+
 def test_a_narrated_turn_toward_the_voice_keeps_the_reporting_witness():
     from audiobook.cast_claims import viewpoint_scope
 

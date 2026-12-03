@@ -23,6 +23,7 @@
 - Full Cast counts a source-confirmed replay as one occasion for the person in the remembered scene. The viewer's later actions and both printed passages keep their own source locations.
 - A dossier flags a repeated-action claim for review when its only witnesses show the same original performance and its replay. The source observations remain available.
 - A dossier checks that exact witnesses link a claimed place of origin to the character. Printed accents remain separate evidence for the voice.
+- A motive found through semantic retrieval needs a source witness tied to that character before it can shape the biography.
 - A single spoken scene can show how an actor sounds in that moment. Full Cast uses lasting traits such as an explicitly described usual register or accent to inform the permanent voice.
 - Full Cast offers character-specific phrasing when an accepted portrayal or edition brief supports it. Cross-volume casting can also draw on a selected, verified portrayal from another book.
 - Full Cast can assign a short name reply when another speaker immediately confirms the same name. It can also use a named reaction in the next paragraph to identify an answer to the preceding question.
