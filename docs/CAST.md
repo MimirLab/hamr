@@ -188,6 +188,8 @@ hamr series dossier SERIES_ID LINK_ID --json
 
 The dossier is for production review and can contain spoilers. It gives each appearance its local name and cites claims in the book where the evidence appears. A scene-bound change keeps its original scope. Adding books makes a new series revision. Earlier links remain usable and keep their original cast, even after you prepare newer books or update the narration rules.
 
+Use `series dossier SERIES_ID LINK_ID --volume NUMBER` for just one edition's evidence. To find a phrase alongside a confirmed character, add `--term PHRASE --link LINK_ID` to `series evidence` with one linked role ID and the volume to search. The search reopens the exact cast records stored with that link.
+
 When a new book adds another appearance or reveals a new identity, prepare that volume and extend the earlier link. Hamr saves a new link ID with the existing evidence and the new citation. Use the new ID to read the expanded dossier. The earlier ID still opens the original dossier.
 
 ```sh
@@ -214,6 +216,15 @@ hamr open "Book one.epub" --cast-file cast.json --voice cast:the-stanley-parable
 ```
 
 The recipe carries a pitch direction and the observation ID. The audiobook keeps the destination's words and speaker label. Short-lived vocal changes stay with their own scenes. Choose either a saved actor or a register observation for each role.
+
+Enhanced analysis also lists `portrayal_observations` for narrator-witnessed motives, public demeanor, and relationships. Check the source citations and choose an observation that applies in the book being cast. A later revelation can explain how the character already behaved in an earlier appearance.
+
+```sh
+hamr series cast-file SERIES_ID 1 --portrayal LINK_ID=OBSERVATION_ID --json >cast.json
+hamr open "Book one.epub" --cast-file cast.json --voice cast:the-stanley-parable-narrator
+```
+
+Repeat `--portrayal` for up to two observations per role. It can accompany `--register` when designing an original actor. The observation informs recurring phrasing. The cast report records which observation was used, and the audiobook uses the current edition's words and local role names.
 
 ### Review uncertain speakers locally
 

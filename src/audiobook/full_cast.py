@@ -187,6 +187,11 @@ class Analysis:
             document = project_illustrations(document)
         self.document = document
         self.config = config
+        self.series_portrayal = {}
+        if 'series_portrayal' in config:
+            from .cast_actor import series_inputs
+
+            self.series_portrayal = series_inputs(config)
         self.source_voice_fit = source_voice_fit
         self.shared_speech = shared_speech
         self.roles = {NARRATOR:{'id':NARRATOR, 'label':'Narrator', 'voice':None}}
@@ -670,8 +675,9 @@ class Analysis:
                 raise Error('cast_analysis_receipt','This character dossier has an unsupported revision.')
             evidence = cast_claims.accepted(dossier_packets(self,receipt),ledger)
             biographies = dict(cast_persona.biographies(evidence,ledger))
-            for role,biography in biographies.items():
-                dossiers.setdefault(role,{})['biography'] = biography
+            for role,biography in cast_actor.voice_biographies(self,dict(biographies)).items():
+                if role in biographies:
+                    dossiers.setdefault(role,{})['biography'] = biography
                 if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{}),
                                                source_portrayal=self.source_voice_fit>=3,
                                                narration=self.source_presentations.get(role,()),
@@ -679,12 +685,13 @@ class Analysis:
                                                           if receipt.get('role_evidence_revision',0)>=26 else None),
                                                source_age=self.source_voice_fit>=9,
                                                source_voice_fit=actor_source_fit(self,receipt),
+                                               series=self.series_portrayal.get(role,()),
                                                pronunciation_witnesses=self.source_pronunciation.get(role,()),
                                                identity_witnesses=self.source_voice_introductions.get(role,())):
                     field = ('actor_analysis' if self.source_voice_fit>=17
                              and proposal['status'] in ('context_limit','local_text_reply')
                              else 'actor_proposal')
-                    dossiers[role][field] = proposal
+                    dossiers.setdefault(role,{})[field] = proposal
         source_reports = self.discovery['identity_revision']>=12
         scenes = receipt.get('scenes') if biographies else None
         if scenes or source_reports:

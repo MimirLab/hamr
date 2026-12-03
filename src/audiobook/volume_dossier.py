@@ -57,20 +57,73 @@ def edition_blocks(store, series, numbers):
             for volume, doc in volumes.documents(store, series, numbers)}
 
 
-def find_evidence(store, series, mode, addresses, numbers=()):
-    """Find exact co-mentions for editorial review without assigning an identity."""
-    members = list(resolve_members(store, series, mode, addresses))
-    patterns = {}
-    for volume, _, role in members:
-        address = f'{volume["number"]}:{role["id"]}'
-        forms = {tuple(name.split()) for name in (role['label'], *role.get('aliases', ())) if name.strip()}
-        expressions = [r'\s+'.join(map(re.escape, words))
-                       for words in sorted(forms, key=lambda words: (-len(' '.join(words)), words))]
-        patterns[address] = re.compile(r'(?<![\w’\'-])(?:' + '|'.join(expressions) + r')(?![\w’\'-])', re.I)
-    if len(patterns) < 2 or len(patterns) != len(members):
-        raise Error('series_evidence_members', 'Choose at least two distinct prepared roles.')
+def mention_pattern(names):
+    forms = {tuple(name.split()) for name in names if name.strip()}
+    expressions = [r'\s+'.join(map(re.escape, words))
+                   for words in sorted(forms, key=lambda words: (-len(' '.join(words)), words))]
+    return re.compile(r'(?<![\w’\'-])(?:' + '|'.join(expressions) + r')(?![\w’\'-])', re.I)
+
+
+def term_passages(volume, document, roles, terms):
+    """Find a role and a literal clue in the same source block."""
+    for block in document.blocks:
+        names = {address: list(pattern.finditer(block.source)) for address, pattern in roles.items()}
+        if not any(names.values()):
+            continue
+        for term, pattern in terms.items():
+            clues = list(pattern.finditer(block.source))
+            for address, mentions in names.items():
+                nearest = None
+                for mention in mentions:
+                    for clue in clues:
+                        if mention.end() <= clue.start():
+                            distance = clue.start() - mention.end()
+                        elif clue.end() <= mention.start():
+                            distance = mention.start() - clue.end()
+                        else:
+                            continue
+                        pair = (distance, mention.span(), clue.span())
+                        if nearest is None or pair < nearest:
+                            nearest = pair
+                if nearest is None:
+                    continue
+                distance, mention_span, clue_span = nearest
+                anchor = {'block': block.id, 'start': 0, 'end': len(block.source)}
+                spans = [('role', mention_span), ('term', clue_span)]
+                yield {'cite': f'{volume["number"]}:{block.id}:0:{len(block.source)}',
+                       'source': citation(volume, {block.id: block}, anchor), 'members': [address],
+                       'term': term, 'distance': distance, 'mentions': [
+                           {'kind': kind, 'start': first, 'end': last}
+                           for kind, (first, last) in sorted(spans, key=lambda item: item[1])]}
+
+
+def find_evidence(store, series, mode, addresses, numbers=(), *, terms=(), link_id=None):
+    """Find exact source clues for editorial review without assigning an identity."""
+    addresses, terms = tuple(addresses), tuple(terms)
+    pins = None
+    if link_id is not None:
+        identity, _ = read_link(store, series, mode, link_id)
+        pins = {member['id']:member['record_sha256'] for member in identity['members']}
+        if any(address not in pins for address in addresses):
+            raise Error('series_cast_member', 'Choose a role belonging to the saved identity link.')
+    members = list(resolve_members(store, series, mode, addresses, pinned=pins))
+    patterns = {f'{volume["number"]}:{role["id"]}':
+                mention_pattern((role['label'], *role.get('aliases', ())))
+                for volume, _, role in members}
+    if not patterns or len(patterns) != len(members) or (not terms and len(patterns) < 2):
+        raise Error('series_evidence_members', 'Choose distinct prepared roles, or a role and a search term.')
+    normalized_terms = {}
+    for text in terms:
+        term = ' '.join(text.split())
+        if not term:
+            raise Error('series_evidence_term', 'Enter a nonempty source phrase to find alongside the role.')
+        normalized_terms.setdefault(term.casefold(), term)
+    term_patterns = {term: mention_pattern((term,)) for term in normalized_terms.values()}
     passages = []
     for volume, document in volumes.documents(store, series, volume_cast.selection(series, numbers)):
+        if term_patterns:
+            passages.extend(term_passages(volume, document, patterns, term_patterns))
+            continue
         for block in document.blocks:
             hits = [(match.start(), match.end(), address, ' '.join(match[0].casefold().split()))
                     for address, pattern in patterns.items()
@@ -93,6 +146,8 @@ def find_evidence(store, series, mode, addresses, numbers=()):
                                  'mentions': [{'start': first, 'end': left_end},
                                               {'start': right_start, 'end': end}]})
     return {'schema_version': SCHEMA, 'series': series['id'], 'revision': series['revision'], 'mode': mode,
+            **({'identity_link': link_id} if link_id is not None else {}),
+            **({'terms': list(term_patterns)} if term_patterns else {}),
             'matches': sorted(passages, key=lambda row: row['distance'])}
 
 
@@ -216,37 +271,66 @@ def register_observations(appearance):
     return list(unique.values())
 
 
-def dossier(store, series, mode, identifier):
+def portrayal_observations(appearance, role):
+    from .cast_actor import portrayal_claims
+
+    claims = appearance.get('biography', {}).get('claims', ())
+    observations = []
+    for claim in portrayal_claims(role, claims):
+        observation = {field: claim[field] for field in ('facet', 'scope', 'statement')}
+        observation.update(claim=claim['id'], sources=claim['witnesses'])
+        observations.append({'id': key([appearance['id'], observation]), **observation})
+    return observations
+
+
+def dossier(store, series, mode, identifier, *, number=None):
     identity, revision = read_link(store, series, mode, identifier)
     pins = {item['id']: item['record_sha256'] for item in identity['members']}
+    local_evidence = []
+    if number is not None:
+        volume_cast.selection(series, (number,))
+        pins = {address: checksum for address, checksum in pins.items() if address.startswith(f'{number}:')}
+        local_evidence = [item for item in identity['evidence'] if item['volume'] == number]
+        if not pins and not local_evidence:
+            raise Error('series_link_volume', f'The identity link has no appearance or citation in volume {number}.')
     members = list(resolve_members(store, series, mode, pins, pinned=pins))
-    sources = edition_blocks(store, series, {volume['number'] for volume, _, _ in members})
+    numbers = {number} if number is not None else {volume['number'] for volume, _, _ in members}
+    sources = edition_blocks(store, series, numbers)
     appearances = []
     for volume, record, role in members:
-        number = volume['number']
+        local_number = volume['number']
         local = record['dossiers'].get(role['id'], {})
-        row = {'volume': number, 'title': volume['title'], 'id': f'{number}:{role["id"]}',
+        row = {'volume': local_number, 'title': volume['title'], 'id': f'{local_number}:{role["id"]}',
                'label': role['label'], 'source_sha256': volume['source_sha256']}
         if biography := local.get('biography'):
-            row['biography'] = cited_biography(*sources[number], biography)
+            row['biography'] = cited_biography(*sources[local_number], biography)
         if descriptions := local.get('voice_descriptions'):
-            row['voice_descriptions'] = [{**description, 'source': citation(*sources[number], description['source'])}
+            row['voice_descriptions'] = [{**description, 'source': citation(*sources[local_number], description['source'])}
                                          for description in descriptions]
         if observations := register_observations(row):
             row['register_observations'] = observations
+        if observations := portrayal_observations(row, role['id']):
+            row['portrayal_observations'] = observations
         appearances.append(row)
-    return {'schema_version': SCHEMA, 'series': series['id'], 'revision': revision,
-            'identity': identity, 'appearances': appearances}
+    result = {'schema_version': SCHEMA, 'series': series['id'], 'revision': revision}
+    if number is None:
+        return {**result, 'identity': identity, 'appearances': appearances}
+    volume, blocks = sources[number]
+    if any(item['volume_id'] != volume['id'] or item['source_sha256'] != volume['source_sha256']
+           for item in local_evidence):
+        raise Error('series_evidence_changed', f'An identity citation is unavailable in volume {number}.')
+    return {**result, 'identity_link': identifier, 'volume': number, 'appearances': appearances,
+            'evidence': [citation(volume, blocks, item) for item in local_evidence]}
 
 
-def actor_file(store, series, mode, number, choices, registers=()):
+def actor_file(store, series, mode, number, choices, registers=(), portrayals=()):
     """Bind chosen saved voices or reviewed directions in a source-specific cast file."""
-    from . import cast_series
+    from . import cast_actor, cast_series
 
     volume_cast.selection(series, [number])
     volume = series['volumes'][number - 1]
-    if not (choices or registers):
-        raise Error('series_actor_choice', 'Choose a saved actor or a reviewed register observation.')
+    if not (choices or registers or portrayals):
+        raise Error('series_actor_choice', 'Choose a saved actor or a reviewed register or portrayal observation.')
     selected = {}
     for choice in choices:
         identifier, separator, job_id = choice.partition('=')
@@ -266,23 +350,41 @@ def actor_file(store, series, mode, number, choices, registers=()):
         selected[target['id']] = (job, origin['id'])
     directions = {}
     provenance = {}
-    for choice in registers:
-        identifier, separator, observation_id = choice.partition('=')
-        if not separator or not ADDRESS.fullmatch(observation_id):
-            raise Error('series_register_choice', 'Use LINK_ID=OBSERVATION_ID from hamr series dossier.')
-        appearances = dossier(store, series, mode, identifier)['appearances']
-        target = next((row for row in appearances if row['volume'] == number), None)
-        observation = next((item for row in appearances for item in row.get('register_observations', ())
-                            if item['id'] == observation_id), None)
-        if target is None or observation is None:
-            raise Error('series_register_choice', 'Choose a linked destination role and a verified register observation.')
-        role = target['id'].partition(':')[2]
+    for role, identifier, observation in chosen_observations(store, series, mode, number, registers, 'register'):
         if role in directions or role in selected:
             raise Error('series_register_choice', 'Choose one register observation or saved actor for each role.')
         directions[role] = {'brief': f'Use a {observation["register"]}-pitched speaking voice.'}
-        provenance[role] = {'link': identifier, 'observation': observation_id}
+        provenance[role] = {'link': identifier, 'observation': observation['id']}
+    portrayed = {}
+    for role, identifier, observation in chosen_observations(store, series, mode, number, portrayals, 'portrayal'):
+        if role in selected:
+            raise Error('series_portrayal_choice', 'A saved actor already fixes the reference for that role.')
+        cards = portrayed.setdefault(role, [])
+        if len(cards) >= cast_actor.MAX_SERIES_PORTRAYAL or any(card['observation'] == observation['id'] for card in cards):
+            raise Error('series_portrayal_choice', 'Choose up to two different portrayal observations per role.')
+        cards.append({'link': identifier, 'observation': observation['id'],
+                      **{field: observation[field] for field in ('facet', 'scope', 'statement')}})
     with store.lock('series-cast'):
         roles = {role: {'voice': cast_series.pin(store, job, origin)}
                  for role, (job, origin) in selected.items()}
     return {'schema_version': 1, 'source_sha256': volume['source_sha256'], 'roles': {**roles, **directions},
-            **({'series_register': provenance} if provenance else {})}
+            **({'series_register': provenance} if provenance else {}),
+            **({'series_portrayal': portrayed} if portrayed else {})}
+
+
+def chosen_observations(store, series, mode, number, choices, kind):
+    by_link = {}
+    for choice in choices:
+        identifier, separator, observation_id = choice.partition('=')
+        if not separator or not ADDRESS.fullmatch(observation_id):
+            raise Error(f'series_{kind}_choice', 'Use LINK_ID=OBSERVATION_ID from hamr series dossier.')
+        if identifier not in by_link:
+            by_link[identifier] = dossier(store, series, mode, identifier)['appearances']
+        appearances = by_link[identifier]
+        target = next((row for row in appearances if row['volume'] == number), None)
+        observation = next((item for row in appearances
+                            if kind != 'portrayal' or row['volume'] != number
+                            for item in row.get(f'{kind}_observations', ()) if item['id'] == observation_id), None)
+        if target is None or observation is None:
+            raise Error(f'series_{kind}_choice', f'Choose a linked destination role and a verified {kind} observation.')
+        yield target['id'].partition(':')[2], identifier, observation

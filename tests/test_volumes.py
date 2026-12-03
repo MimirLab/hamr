@@ -74,7 +74,17 @@ def test_series_link_keeps_later_source_and_an_earlier_role_label(tmp_path, caps
     assert main([*base, 'dossier', series['id'], identity['id'], '--cast-analysis', 'code']) == 0
     dossier = json.loads(capsys.readouterr().out)
     assert [item['label'] for item in dossier['appearances']] == [envoy['label'], 'Mara Vale']
+    assert dossier['identity'] == identity
     assert dossier['appearances'][1]['voice_descriptions'][0]['source']['volume'] == 2
+    assert main([*base, 'dossier', series['id'], identity['id'], '--cast-analysis', 'code', '--volume', '1']) == 0
+    earlier_only = json.loads(capsys.readouterr().out)
+    assert earlier_only['appearances'] == dossier['appearances'][:1]
+    assert earlier_only['identity_link'] == identity['id'] and earlier_only['volume'] == 1
+    assert earlier_only['evidence'] == [] and 'Mara Vale' not in json.dumps(earlier_only)
+    assert main([*base, 'dossier', series['id'], identity['id'], '--cast-analysis', 'code', '--volume', '2']) == 0
+    later_only = json.loads(capsys.readouterr().out)
+    assert later_only['appearances'] == dossier['appearances'][1:]
+    assert later_only['evidence'] == identity['evidence']
 
     mara_id = mara['id'].partition(':')[2]
     origin = store.get(create(store, second, voice='cast:james-burke',
@@ -181,6 +191,38 @@ def test_series_evidence_returns_exact_copyable_spans_without_joining_roles(tmp_
     assert volume_dossier.find_evidence(store, series, 'code', [mara, later_mara])['matches'] == []
 
 
+def test_series_evidence_finds_a_title_in_an_unprepared_volume(tmp_path, capsys):
+    first, later = (tmp_path / name for name in ('first.txt', 'later.txt'))
+    first.write_text('“I will return,” said Iris.', encoding='utf-8')
+    later.write_text('The Glass Weaver was Iris.\n\nIris, the Glass Weaver, took off her mask.\n\n'
+                     'Iris met the Glass Weavers.\n\nIris crossed the bridge.\n\n'
+                     'The Glass Weaver disappeared.\n', encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', [first, later])
+    base = ['--home', str(store.root), 'series']
+    assert main([*base, 'prepare', series['id'], '--cast-analysis', 'code', '--volume', '1']) == 0
+    prepared = json.loads(capsys.readouterr().out)
+    assert prepared['volumes'][1]['status'] == 'pending'
+    role = next(row['id'] for row in prepared['volumes'][0]['roles'] if row['label']=='Iris')
+    assert main([*base, 'evidence', series['id'], role, '--volume', '2', '--cast-analysis', 'code',
+                 '--term', 'Glass  Weaver', '--term', 'glass weaver']) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['terms'] == ['Glass Weaver']
+    matches = result['matches']
+    assert {row['source']['text'] for row in matches} == {
+        'The Glass Weaver was Iris.', 'Iris, the Glass Weaver, took off her mask.'}
+    assert len(matches)==2
+    for match in matches:
+        assert match['members']==[role] and match['term']=='Glass Weaver'
+        assert match['source']['source_sha256']==series['volumes'][1]['source_sha256']
+        assert match['source']['volume_id']==series['volumes'][1]['id']
+        assert {span['kind']:match['source']['text'][span['start']:span['end']]
+                for span in match['mentions']} == {'role':'Iris','term':'Glass Weaver'}
+        assert match['cite']==f"2:{match['source']['block']}:0:{len(match['source']['text'])}"
+    assert not (volumes.directory(store, series['id']) / 'cast-links').exists()
+
+
+
 def test_a_later_habitual_register_can_direct_an_earlier_actor(tmp_path, capsys):
     from audiobook import volume_cast, volume_dossier
     from audiobook.planner import plan
@@ -224,9 +266,104 @@ def test_a_later_habitual_register_can_direct_an_earlier_actor(tmp_path, capsys)
         volume_dossier.actor_file(store, series, 'code', 1, [], [f'{identity["id"]}={"0" * 64}'])
 
 
+def test_reviewed_later_portrayal_reaches_only_the_linked_actor(tmp_path, capsys):
+    from audiobook import cast_actor, cast_analysis, cast_claims, volume_cast, volume_dossier
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT, RULES, plan
+
+    first, second = (tmp_path / name for name in ('first.txt','second.txt'))
+    first.write_text('“Open the gate,” said the envoy.', encoding='utf-8')
+    second.write_text('The envoy was Mara Vale.\n\nMara Vale always gave frightened people time to answer.\n\n'
+                      '“You can wait,” said Mara Vale in her usual low-pitched voice.', encoding='utf-8')
+    store = Store(tmp_path / 'state')
+    series = volumes.create(store, 'The Envoy', [first,second])
+    (_,earlier),(volume,later) = volumes.documents(store,series)
+    original = plan(earlier,{'full_cast':{}})
+    later_plan = plan(later,{'full_cast':{}})
+    envoy, = [role['id'] for role in original['full_cast']['roles'] if role['id']!='narrator']
+    mara, = [role['id'] for role in later_plan['full_cast']['roles'] if role['id']!='narrator']
+    witness = later.blocks[1]
+    source = {'block':witness.id,'start':0,'end':len(witness.source),'text':witness.source}
+    durable = {'scope':'recurring_habit','basis':'narrator_assertion','stance':'asserted','facet':'wants_and_costs',
+               'statement':'Mara Vale gives frightened people time to answer.','role':mara,'support':['proof'],
+               'witnesses':[{**source,'evidence':'proof'}]}
+    claims = [{'id':'enduring',**durable},
+              {**durable,'id':'phase','scope':'narrative_phase'},
+              {**durable,'id':'inference','basis':'inference'},
+              {**durable,'id':'unwitnessed','witnesses':[]},
+              {**durable,'id':'different_role','role':envoy}]
+    later_plan['full_cast']['dossiers'][mara]['biography'] = {
+        'claims':claims,'evidence':[{'id':'proof','source':source}]}
+    for edition,book_plan in zip(series['volumes'],(original,later_plan),strict=True):
+        path = volume_cast.record_path(store,series,edition,'enhanced')
+        writejson(path,volume_cast.cast_record(edition,'enhanced',book_plan))
+    identity = volume_dossier.link(store,series,'enhanced',[f'1:{envoy}',f'2:{mara}'],
+                                  [f'2:{later.blocks[0].id}:0:{len(later.blocks[0].source)}'])
+    whole = volume_dossier.dossier(store,series,'enhanced',identity['id'])
+    observation, = whole['appearances'][1]['portrayal_observations']
+    register, = whole['appearances'][1]['register_observations']
+    assert observation['claim']=='enduring'
+    assert observation['sources'][0]['volume_id']==volume['id']
+    assert observation['sources'][0]['text']==witness.source
+    assert 'Mara Vale' not in json.dumps(volume_dossier.dossier(store,series,'enhanced',identity['id'],number=1))
+    select = f'{identity["id"]}={observation["id"]}'
+    assert main(['--home',str(store.root),'series','cast-file',series['id'],'1','--portrayal',select,
+                 '--register',f'{identity["id"]}={register["id"]}'])==0
+    recipe = json.loads(capsys.readouterr().out)
+    cards = recipe['series_portrayal'][envoy]
+    assert cards==[{'link':identity['id'],'observation':observation['id'],
+                    **{field:durable[field] for field in ('facet','scope','statement')}}]
+    assert cast_analysis.mode(store,{'full_cast':recipe})=='enhanced'
+    with pytest.raises(Error,match='uses enhanced'):
+        cast_analysis.mode(store,{'full_cast':recipe},'code')
+    with pytest.raises(Error,match='verified portrayal observation'):
+        volume_dossier.actor_file(store,series,'enhanced',2,[],portrayals=[select])
+    with pytest.raises(Error,match='different portrayal'):
+        volume_dossier.actor_file(store,series,'enhanced',1,[],portrayals=[select,select])
+
+    fit = CAST_SOURCE_VOICE_FIT[RULES]
+    source_analysis = Analysis(earlier,recipe,source_voice_fit=fit)
+    calls = []
+
+    class Model:
+        def decide(self,messages,schema,limit):
+            calls.append(json.loads(messages[-1]['content']))
+            if set(schema['properties'])=={'source','accent'}:
+                return {'source':'general','accent':'General'},{}
+            reply = {name:field['enum'][0] for name,field in schema['properties'].items()}
+            if reply.keys()=={'gesture'}:
+                reply['gesture'] = 'ease into emphasis'
+            return reply,{}
+
+    ledger = {'revision':cast_actor.REVISION,'profiles':{}}
+    checkpoints = []
+    cast_actor.complete(Model,[],source_analysis,ledger,checkpoints.append)
+    assert 'Mara Vale' not in json.dumps(calls[:-1])
+    assert calls[-1]['confirmed_series_observations']==[{field:durable[field] for field in ('facet','scope','statement')}]
+    assert checkpoints[-1]=='after_cast_actor_series_gesture'
+    used = len(calls)
+    cast_actor.complete(Model,[],source_analysis,ledger,checkpoints.append)
+    assert len(calls)==used
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':earlier.source_sha256,'decisions':{},'runs':[],'profile':{},
+               'oversized':[],'dossier':{'revision':cast_claims.REVISION,'packets':{},'personas':{}},'actors':ledger}
+    result = plan(earlier,{'full_cast':{**recipe,'analysis':{**receipt,'sha256':key(receipt)}}})
+    proposal = result['full_cast']['dossiers'][envoy]['actor_proposal']
+    baseline = ledger['profiles'][envoy]
+    assert proposal['profile']=={**baseline['design'],'gesture':'ease into emphasis'}
+    assert proposal['profile']['pitch']=='low'
+    assert proposal['input_sha256']!=baseline['input_sha256']
+    assert 'Mara Vale' not in proposal['reference_direction']
+    assert 'Mara Vale' not in json.dumps(result['full_cast']['roles'])
+    assert proposal['series_portrayal']['observations']==[observation['id']]
+    assert cast_actor.GESTURES['ease into emphasis'] in proposal['reference_direction']
+    assert 'Mara Vale' not in proposal['reference_direction']
+    assert [(unit['text'],unit['cast']) for unit in result['utterances']]==[
+        (unit['text'],unit['cast']) for unit in original['utterances']]
+
+
 def test_dossier_links_survive_new_planner_rules_and_reuse_an_older_job(tmp_path):
     from audiobook import jobs, volume_cast, volume_dossier
-    from audiobook.planner import RULE_NUMBER, RULES
+    from audiobook.planner import KNOWN_RULES, RULES
 
     first = tmp_path / 'first.txt'
     second = tmp_path / 'second.txt'
@@ -234,7 +371,7 @@ def test_dossier_links_survive_new_planner_rules_and_reuse_an_older_job(tmp_path
     second.write_text('“I will return,” said Mara Vale.', encoding='utf-8')
     store = Store(tmp_path / 'state')
     series = volumes.create(store, 'The Envoy', [first, second])
-    older_rules = f'faithful-{RULE_NUMBER - 1}'
+    older_rules = KNOWN_RULES[-2]
     for source, (_, document) in zip((first, second), volumes.documents(store, series), strict=True):
         queued = jobs.create(store, source, policy={'full_cast': {}})
         job = store.get(queued['job'])
@@ -252,13 +389,13 @@ def test_dossier_links_survive_new_planner_rules_and_reuse_an_older_job(tmp_path
     assert volume_dossier.dossier(store, series, 'code', saved['id']) == before
 
 
-def test_dossier_reopens_an_exact_pin_from_another_planner_branch(tmp_path):
+def test_dossier_reopens_an_exact_pin_from_another_planner_branch(tmp_path, capsys):
     from audiobook import volume_cast, volume_dossier
     from audiobook.planner import KNOWN_RULES
 
     first, second = (tmp_path / name for name in ('first.txt', 'second.txt'))
     first.write_text('“Open the gate,” said the envoy.', encoding='utf-8')
-    second.write_text('“I will return,” said Mara Vale.', encoding='utf-8')
+    second.write_text('The envoy was Mara Vale.\n\n“I will return,” said Mara Vale.', encoding='utf-8')
     store = Store(tmp_path / 'state')
     series = volumes.create(store, 'The Envoy', [first, second])
     catalog = volume_cast.prepare(store, series, 'code')
@@ -285,11 +422,24 @@ def test_dossier_reopens_an_exact_pin_from_another_planner_branch(tmp_path):
     reopened = volume_dossier.dossier(store, series, 'code', identity)
     assert reopened['appearances'] == before['appearances']
     assert volume_cast.catalog(store, series, 'code')['volumes'][0]['status'] == 'pending'
+    with pytest.raises(Error, match='Prepare Full Cast for volume 1'):
+        volume_dossier.find_evidence(store,series,'code',[addresses[0]],(2,),terms=['Mara Vale'])
+    base = ['--home',str(store.root),'series']
+    assert main([*base,'evidence',series['id'],addresses[0],'--cast-analysis','code',
+                 '--link',identity,'--volume','2','--term','Mara Vale']) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['identity_link'] == identity
+    match, = result['matches']
+    assert match['source']['text']=='The envoy was Mara Vale.'
+    with pytest.raises(Error, match='belonging to the saved identity'):
+        volume_dossier.find_evidence(store,series,'code',['1:other'],(2,),terms=['Mara Vale'],link_id=identity)
     with pytest.raises(Error, match='supports the saved series cast rules'):
         volume_cast.record_path(store, series, volume, 'code', rules)
     writejson(foreign, {**row, 'sha256': checksum, 'issues': 42})
     with pytest.raises(Error, match='saved Full Cast record'):
         volume_dossier.dossier(store, series, 'code', identity)
+    later = volume_dossier.dossier(store, series, 'code', identity, number=2)
+    assert later['appearances'] == before['appearances'][1:]
 
 
 def test_adopting_a_revised_job_keeps_the_old_link_and_uses_the_corrected_cast(tmp_path, monkeypatch):
@@ -352,6 +502,7 @@ def test_series_dossier_can_extend_a_published_identity_after_appending_a_volume
     current = volumes.append(store, original['id'], [third], expect_revision=1)
     assert volume_dossier.dossier(store, current, 'code', old_id) == before
     assert volume_dossier.dossier(store, current, 'code', saved['id'])['revision'] == 1
+    assert volume_dossier.dossier(store, current, 'code', old_id, number=1)['revision'] == 1
     later = list(volumes.documents(store, current))[2][1].blocks[0]
     proof = f'3:{later.id}:0:{len(later.source)}'
     assert main([*base, 'link', original['id'], '--extends', old_id, '--cite', proof, '--cast-analysis', 'code']) == 0
@@ -360,6 +511,10 @@ def test_series_dossier_can_extend_a_published_identity_after_appending_a_volume
     assert with_evidence['evidence'][1]['text'] == 'Mara Vale was the commander.'
     assert volume_dossier.dossier(store, current, 'code', with_evidence['id'])['appearances'] == before['appearances']
     assert volume_cast.catalog(store, current, 'code')['volumes'][2]['status'] == 'pending'
+    local = volume_dossier.dossier(store, current, 'code', with_evidence['id'], number=3)
+    assert local['appearances'] == [] and local['evidence'] == with_evidence['evidence'][1:]
+    with pytest.raises(Error, match='no appearance or citation in volume 3'):
+        volume_dossier.dossier(store, current, 'code', old_id, number=3)
 
     catalog = volume_cast.prepare(store, current, 'code', [3])
     commander = catalog['volumes'][2]['roles'][0]['id']

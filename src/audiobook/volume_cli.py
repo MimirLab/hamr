@@ -23,7 +23,7 @@ def add_commands(sub):
     recover.add_argument('--expect-revision', type=int, required=True)
     prepare = commands.add_parser('prepare', help='Prepare source-linked character dossiers for the volumes')
     cast = commands.add_parser('cast', help='List prepared roles and possible cross-volume name matches')
-    evidence = commands.add_parser('evidence', help='Find source passages that mention the selected roles together')
+    evidence = commands.add_parser('evidence', help='Find source passages that mention a role and another role or phrase')
     link = commands.add_parser('link', help='Record which prepared roles portray the same character')
     dossier = commands.add_parser('dossier', help='Read a linked character’s dossier across volumes')
     actor_file = commands.add_parser('cast-file', help='Use a saved actor or a reviewed voice direction in a volume')
@@ -36,14 +36,20 @@ def add_commands(sub):
     selection.add_argument('--from-job', metavar='JOB', help='Reuse a saved whole-volume Full Cast plan')
     evidence.add_argument('members', nargs='+', metavar='VOLUME:ROLE')
     evidence.add_argument('--volume', action='append', type=int, default=[])
+    evidence.add_argument('--term', action='append', default=[],
+                          help='Find a source phrase alongside a prepared role')
+    evidence.add_argument('--link', metavar='LINK_ID', help='Use the exact cast records saved with a series link')
     link.add_argument('members', nargs='*', metavar='VOLUME:ROLE')
     link.add_argument('--cite', action='append', default=[], metavar='VOLUME:BLOCK:START:END')
     link.add_argument('--extends', metavar='LINK', help='Keep an earlier identity and add roles or citations')
     dossier.add_argument('link')
+    dossier.add_argument('--volume', type=int, help='Show the appearance and evidence in one source edition')
     actor_file.add_argument('volume', type=int)
     actor_file.add_argument('--actor', action='append', default=[], metavar='LINK_ID=JOB')
     actor_file.add_argument('--register', action='append', default=[], metavar='LINK_ID=OBSERVATION_ID',
                             help='Confirm that this habitual voice register applies to the destination volume')
+    actor_file.add_argument('--portrayal', action='append', default=[], metavar='LINK_ID=OBSERVATION_ID',
+                            help='Confirm that this character observation should inform phrasing in the destination volume')
     for command in (create, append, inspect, recover, prepare, cast, evidence, link, dossier, actor_file):
         command.add_argument('--json', action='store_true', default=argparse.SUPPRESS)
 
@@ -73,10 +79,12 @@ def execute(store, args):
         from . import volume_dossier
 
         if args.series_command == 'evidence':
-            return volume_dossier.find_evidence(store, series, args.cast_analysis, args.members, args.volume)
+            return volume_dossier.find_evidence(store, series, args.cast_analysis, args.members, args.volume,
+                                               terms=args.term, link_id=args.link)
         if args.series_command == 'link':
             return volume_dossier.link(store, series, args.cast_analysis, args.members, args.cite, extends=args.extends)
         if args.series_command == 'cast-file':
-            return volume_dossier.actor_file(store, series, args.cast_analysis, args.volume, args.actor, args.register)
-        return volume_dossier.dossier(store, series, args.cast_analysis, args.link)
+            return volume_dossier.actor_file(store, series, args.cast_analysis, args.volume, args.actor,
+                                            args.register, args.portrayal)
+        return volume_dossier.dossier(store, series, args.cast_analysis, args.link, number=args.volume)
     return volumes.inspect(store, args.series, revision=args.revision, content=args.content)

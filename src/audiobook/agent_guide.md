@@ -38,6 +38,8 @@ Use `series prepare ID` to run the usual local cast analysis for each source, or
 
 To design an original actor using a habitual register disclosed in another volume, check the dossier's `register_observations` and confirm that the observation applies to the destination book. Pass `--register LINK=OBSERVATION` to `series cast-file` for that role.
 
+Use `series dossier ID LINK --volume NUMBER` to read a single edition. To find an exact phrase next to a linked character, use `series evidence ID VOLUME:ROLE --term PHRASE --volume NUMBER --link LINK`. The enhanced dossier's `portrayal_observations` give exact source citations for lasting motives, public demeanor, and relationships. Use `series cast-file ID NUMBER --portrayal LINK=OBSERVATION` for a reviewed observation that applies in the destination book.
+
 If a later book gives evidence about a linked character without adding a speaking role, use `series link ID --extends LINK --cite VOLUME:BLOCK:START:END` to add the evidence to the dossier.
 
 For local custom voice preparation, use `hamr setup --wash-only` and the ordinary `hamr voice clone` command. Read `voice_preparation` in `hamr doctor --json` for hardware fit. The clone result reports the selected preparation and points to the receipt for the exact original, transcript, and reusable reference.
