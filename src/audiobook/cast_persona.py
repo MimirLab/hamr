@@ -4,13 +4,14 @@ import re
 
 from .boundaries import sentence_spans
 from .cast_age import biography_age_uses_estimate, biography_projects_adulthood
-from .cast_claims import EVIDENCE_COMMENT, PREDICATE_FUNCTION_WORDS, enumeration, printed_subject
+from .cast_claims import EVIDENCE_COMMENT, PREDICATE_FUNCTION_WORDS, enumeration, printed_subject, witness_narration
+from .cast_dossier import RECURRING_VOICE, VOICE_TRAITS
 from .core import Error, key
 from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 18
+REVISION = 19
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -33,6 +34,25 @@ OPPOSITION_FUNCTION_WORDS = PREDICATE_FUNCTION_WORDS | frozenset((
 
 PORTRAYAL_TOPICS = {'archetype', 'wants_and_costs', 'public_mask', 'relationships', 'contradictions_and_change'}
 HABITUAL_TOPICS = (PORTRAYAL_TOPICS - {'contradictions_and_change'}) | {'speech_behavior'}
+VOICE_MANNER = re.compile(
+    r'\b(?:voice|speech|tone|cadence|diction|intonation|pitch|register|articulation|'
+    r'whispers?|whispered|shouts?|shouted|stutters?|stuttered|stammers?|stammered|'
+    r'(?:speaks?|spoke|talks?|talked)\s+(?:in|with))\b',re.I)
+VOICE_HABIT = re.compile(
+    r'\b(?:always|usually|habitually|normally|often)\s+'
+    r'(?:spoke|speaks?|sounds?|sounded|pronounces?|pronounced|stutter(?:s|ed)?|stammer(?:s|ed)?)\b'
+    r'|\b(?:usual|natural|familiar|normal|habitual)\s+(?:[\w-]+\s+){0,3}(?:voice|tone|register|cadence)\b',
+    re.I)
+SPEECH_IDENTITY = re.compile(
+    r'\b(?:(?:spoke|speaks?|said|asked|replied|talks?|talked)\s+(?:English\s+)?(?:in|with)|has|have|had)'
+    r'\s+an?\s+(?:[\w-]+\s+){0,5}(?:accent|dialect|stutter|stammer)\b',re.I)
+SELF_VOICE = re.compile(r'\b(?:I\s+(?:have|had|speak|spoke|pronounce|always|usually|normally)\b|my voice\b)')
+NARRATED_VOICE = re.compile(
+    rf'\b(?:voice|vocal register)\s+(?:was|is|had|has)\s+(?:an?\s+)?'
+    rf'(?:(?:naturally|inherently)\s+)?(?:{VOICE_TRAITS})\b',re.I)
+VOICE_CHANGE = re.compile(
+    r"\b(?:changed|cracked|dropped|faded|had become|rose|shook|suddenly|trembled|turned|"
+    r"right now|at that moment|for the first time|this time|today|tonight)\b",re.I)
 PERSON_NAME = r'(?:the )?(?-i:[A-Z][\w-]*(?: [A-Z][\w-]*){0,4})'
 BODY_REFERENCE = rf"(?:(?:the|his|her|their) body|{PERSON_NAME}['’]s body)"
 BODY_OUTCOME = re.compile(
@@ -200,6 +220,38 @@ def evidence_sites(claim, evidence, *, repeated_sites=None):
     return tuple(dict.fromkeys(repeated_sites.get(identifier,(row['chapter'],row['scene']))
                                for identifier in witnessed_evidence(claim)
                                if (row:=evidence.get(identifier))))
+
+
+def scene_voice_claims(claims, evidence, repeated_sites):
+    """Keep a single performance local unless the source describes ordinary delivery."""
+    for claim in claims.values():
+        proof = claim.get('witnesses')
+        if (claim['facet']!='speech_behavior' or claim['scope'] not in DURABLE_SCOPE or not proof
+                or claim.get('source_observation') or not claim.get('role')
+                or not VOICE_MANNER.search(claim['statement'])
+                or len(evidence_sites(claim,evidence,repeated_sites=repeated_sites))!=1):
+            continue
+        for part in proof:
+            role = claim['role']
+            row = evidence.get(part['evidence'],{})
+            speech = row.get('speech',())
+            if not any(mark['speaker']==role for mark in speech):
+                break
+            start,end = part['start'],part['end']
+            source = row['source']['text']
+            # A speech report may explicitly establish ordinary delivery.
+            # Check only the exact witness and exclude the quoted content here.
+            prose = witness_narration(row,start,end,speech)
+            description = witness_narration(row,start,end,[*speech,*row.get('reporting',())])
+            own_words = [source[max(start,mark['start']):min(end,mark['end'])] for mark in speech
+                         if mark['speaker']==role and start<mark['end'] and mark['start']<end]
+            if (RECURRING_VOICE.search(prose) or VOICE_HABIT.search(prose) or SPEECH_IDENTITY.search(prose)
+                    or any(SELF_VOICE.search(text) and (VOICE_HABIT.search(text) or SPEECH_IDENTITY.search(text))
+                           for text in own_words)
+                    or NARRATED_VOICE.search(description) and not VOICE_CHANGE.search(description)):
+                break
+        else:
+            yield claim['id']
 
 
 def owned_dialogue(claims, evidence, *, limit=4, repeated_sites=None):
@@ -583,12 +635,14 @@ def with_series_characters(results, series):
 def complete(acquire, results, labels, ledger, checkpoint, *, series=None):
     series = series or {}
     for role,row in with_series_characters(results,series).items():
-        claims = row['claims']
+        repeated_sites = row.get('repeated_sites')
+        local_voice = set(scene_voice_claims(row['claims'],row['evidence'],repeated_sites))
+        claims = {identifier:{**claim,'scope':'event'} if identifier in local_voice else claim
+                  for identifier,claim in row['claims'].items()}
         linked = series.get(role,())
         if not claims and not linked:
             continue
         persona = ledger['personas'].setdefault(role,{})
-        repeated_sites = row.get('repeated_sites')
 
         def section_group(group, *, archetype=False):
             identifier = key(['archetype',group,linked] if archetype else group)[:24]
@@ -639,6 +693,7 @@ def biographies(results, ledger, *, series=None):
     revision = ledger.get('persona_revision',0)
     for role,row in with_series_characters(results,series).items():
         claims = row['claims']
+        local_voice = set(scene_voice_claims(claims,row['evidence'],row.get('repeated_sites'))) if revision>=19 else set()
         trusted = {card['observation'] for card in series.get(role,())}
         sections = []
         used = set()
@@ -675,6 +730,9 @@ def biographies(results, ledger, *, series=None):
                 if (verdict=='supported' and revision>=18 and not linked and depends_on_repetition(
                         section['topic'],cards,row['evidence'],row.get('repeated_sites'))):
                     verdict = 'unsettled'
+                if (verdict=='supported' and section['topic']=='speech_behavior'
+                        and local_voice.intersection(section['claims'])):
+                    verdict = 'unsettled'
                 if verdict=='supported':
                     text = ' '.join(section['text'].casefold().split())
                     if text not in shown:
@@ -703,5 +761,6 @@ def biographies(results, ledger, *, series=None):
         yield role,{'claims':observations,'evidence':list(row['evidence'].values()),'sections':sections,
                     'unsummarized_claims':[identifier for identifier in claims if identifier not in used],
                     'unresolved':unresolved,'review':row['review'],
+                    **({'scene_voice_claims':sorted(local_voice)} if local_voice else {}),
                     **({'reviewed_series_portrayal':series[role]} if role in series else {}),
                     **({'persona_revision':ledger['persona_revision']} if 'persona_revision' in ledger else {})}

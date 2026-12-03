@@ -402,19 +402,22 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
     if revision>=7 and identity_witnesses:
         narration = (*narration,*identity_witnesses)
     claims = {row['id']:row for row in biography['claims']}
+    scene_voice = set(biography.get('scene_voice_claims',()))
     durable = {}
     seen = set()
     for identifier,row in claims.items():
         identity = row['statement'].casefold()
-        if row['scope'] in STABLE and row['facet'] in VOICE_FACETS and identity not in seen:
+        if (identifier not in scene_voice and row['scope'] in STABLE
+                and row['facet'] in VOICE_FACETS and identity not in seen):
             durable[identifier] = {name:row[name] for name in ('statement','scope','basis','stance','facet')}
             seen.add(identity)
     changes = {identifier:row for identifier,row in claims.items()
                if row['scope'] not in STABLE and row['facet'] in CHANGE_FACETS}
     identity = [section['text'] for section in biography['sections']
                 if section['topic']=='identity_and_formation'
+                and scene_voice.isdisjoint(section['claims'])
                 and all(claims[identifier]['scope'] in STABLE for identifier in section['claims'])]
-    temporary = transient_claims(claims.values())
+    temporary = transient_claims(claims.values()) | scene_voice
 
     synthesized = biography.get('persona_revision',0)>=2
     context = [section for section in biography['sections'] if (
@@ -426,6 +429,7 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
                 for identifier in section['claims']))
         or section['topic'] in PORTRAYAL and temporary.isdisjoint(section['claims'])
         or revision>=8 and biography.get('persona_revision',0)>=12 and section['topic']=='speech_behavior'
+        and scene_voice.isdisjoint(section['claims'])
         and all(claims[identifier]['scope'] not in ('temporary_state','narrative_phase')
                 for identifier in section['claims']))]
     if synthesized:

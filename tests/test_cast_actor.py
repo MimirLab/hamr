@@ -546,6 +546,48 @@ def test_archetype_distinguishes_an_incoming_blow_from_character_behavior(statem
         assert {card['id'] for card in biography['claims']}==claims.keys()
 
 
+@pytest.mark.parametrize(('text','statement','local'),[
+    ('“I will wait,” Mira whispered.','Mira has a hushed voice.',True),
+    ('“W-wait,” Mira stuttered.','Mira stutters.',True),
+    ('“What accent is that?” Mira whispered.','Mira has a hushed voice.',True),
+    ('“I will wait,” Mira said. Her voice was suddenly low-pitched.','Mira has a low-pitched voice.',True),
+    ('“I will wait,” Mira said in her usual low-pitched voice.','Mira has a low-pitched voice.',False),
+    ('“I will wait,” Mira said. Her voice was naturally low-pitched.','Mira has a low-pitched voice.',False),
+    ('“I will wait,” Mira said with a faint Spanish accent.','Mira speaks with a faint Spanish accent.',False),
+    ('“I usually speak quietly,” Mira said.','Mira has a quiet voice.',False),
+    ('“I am nine,” Mira shouted.','Mira states that she is nine years old.',False),
+])
+def test_one_spoken_moment_cannot_supply_a_baseline_without_source_support(text,statement,local):
+    quote_end = text.index('”')+1
+    report_end = text.index('.',quote_end)+1
+    evidence = {'moment':{'id':'moment','chapter':1,'scene':1,'source':{'text':text,'block':'one','start':0},
+                          'speech':[{'start':0,'end':quote_end,'speaker':'mira','basis':'explicit_reporting_clause'}],
+                          'reporting':[{'start':quote_end,'end':report_end}]}}
+    claim = {'id':'delivery','role':'mira','facet':'speech_behavior','stance':'asserted',
+             'basis':'narrator_assertion','scope':'recurring_habit','statement':statement,
+             'support':['moment'],'witnesses':[{'evidence':'moment','start':0,'end':len(text)}]}
+    section = {'topic':'speech_behavior','text':text,'claims':['delivery']}
+    dossier = {'claims':{'delivery':claim},'evidence':evidence,'review':{},'unresolved':[]}
+    personas = {'mira':{'saved':{'sections':[section],'verdicts':['supported'],'claims':['delivery']}}}
+    def cast(revision):
+        biography = dict(cast_persona.biographies({'mira':dossier},{
+            'personas':personas,'persona_revision':revision}))['mira']
+        projection,_ = cast_actor.project({'id':'mira','label':'Mira'},biography)
+        return biography,projection
+
+    previous,previous_projection = cast(18)
+    current,projection = cast(cast_persona.REVISION)
+    assert 'delivery' in previous_projection['durable_facts']
+    assert ('delivery' in projection['durable_facts'])==(not local)
+    assert current['claims']==previous['claims'] and current['evidence']==previous['evidence']
+    assert current['sections']==([] if local else [section])
+    if statement=='Mira has a low-pitched voice.':
+        assert cast_actor.fixed_properties(previous_projection)['pitch']['value']=='low'
+        assert cast_actor.fixed_properties(projection).get('pitch',{}).get('value')==(None if local else 'low')
+    if local:
+        assert current['scene_voice_claims']==['delivery']
+
+
 def test_a_pitch_only_edition_brief_keeps_printed_pronunciation():
     role = {'id':'bea','label':'Bea','brief':'Use a low-pitched speaking voice.'}
     witnesses = [{'id':'reported','authority':'explicit_voice',
