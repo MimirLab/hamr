@@ -4569,3 +4569,34 @@ def test_parallel_reported_questions_keep_the_established_questioner_and_respond
                    if 'asked him,' in u['text'] or 'to the next question' in u['text'])
     else:
         assert [q['speaker'] for q in (second,last)]==[None,None]
+
+
+def test_portrayal_choices_keep_independent_context_without_assigning_its_speaker(tmp_path):
+    from audiobook.cast_evidence import packets
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'observatory.md'
+    pawn = 'She pawned her entire set of heirlooms to keep the observatory open.'
+    rescue = 'She gave up her place on the boat so the last pupil could go.'
+    unrelated = 'Rowan deliberately refused the clerk’s offer, to everyone’s surprise.'
+    source.write_text('\n\n'.join((
+        '# The council', '“I will hear them out,” said Nessa.', 'The question went round the table.',
+        pawn, 'The pupils stared in surprise.',
+        '# The river', 'Nessa waited on the bank.', 'The ferryman lowered the ramp.',
+        rescue, 'The pupil grinned in relief.', '“I can wait,” said Nessa.',
+        '# The lobby', 'Nessa waited by the steps.', unrelated, '“Send them in,” said Rowan.',
+    )), encoding='utf-8')
+    graph = Analysis(inspect_source(source), {})
+    role = next(identifier for identifier,row in graph.roles.items() if row['label']=='Nessa')
+    previous = list(packets(graph,4096,role_evidence_revision=27))
+    candidate = list(packets(graph,4096,role_evidence_revision=28))
+    assert previous == [packet for packet in candidate if packet['group']!='choices_and_responses']
+    episodes = [packet for packet in candidate if packet['role']==role and packet['group']=='choices_and_responses']
+    assert len(episodes)==2
+    assert len({row['scene'] for packet in episodes for row in packet['evidence']})==2
+    for passage in (pawn,rescue):
+        row, = [row for packet in episodes for row in packet['evidence'] if row['source']['text']==passage]
+        assert not row['speech'] and not row['mentions'] and 'narrative_link' not in row
+        part = row['source']
+        assert graph.blocks[part['block']].source[part['start']:part['end']]==passage
+    assert all(row['source']['text']!=unrelated for packet in episodes for row in packet['evidence'])

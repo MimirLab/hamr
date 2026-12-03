@@ -1,5 +1,6 @@
 """Retrieve literal whole-edition evidence for character interpretation."""
 from collections import defaultdict
+from math import isqrt
 import re
 
 from .boundaries import sentence_spans
@@ -8,7 +9,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 27
+ROLE_EVIDENCE_REVISION = 28
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -132,6 +133,34 @@ CONTINUITY_QUESTION = (
     'Give those details priority over ranks, physical changes, or routine events.'
 )
 
+CHOICE_SIGNALS = tuple(re.compile(pattern, re.I) for pattern in (
+    r'\b(?:chose|decided|deliberately|made up (?:his|her|their) mind|insist\w*|refus\w*|'
+    r'would rather|made a point of|wouldn[’\']t let)\b',
+    r'\b(?:sacrific\w*|risk\w*|wager\w*|bet(?:ting)?|borrow\w*|saved up|'
+    r'spent(?! (?:time|the (?:rest|next|last)))|pawn\w*|sold|gave up|put .{1,25} on the line)\b',
+    r'\b(?:set out to|kept trying|went out of (?:his|her|their) way|'
+    r'hoped? to|wanted? to|figured .{1,35} could|the plan was)\b',
+    r'\b(?:stood up for|stood by|stuck with|looked after|'
+    r'offer\w*|helped|shared|reassur\w*|defied|dared)\b',
+))
+RESPONSE_SIGNALS = tuple(re.compile(pattern, re.I) for pattern in (
+    r'\b(?:shock\w*|astonish\w*|surpris\w*|startl\w*|stunn\w*|'
+    r'in disbelief|couldn[’\']t believe|stared|confus\w*|puzzl\w*|dubious)\b',
+    r'\b(?:laugh\w*|grin\w*|chuckl\w*|amused|smil\w*|'
+    r'proudly|showed .{1,15} off|to (?:his|her|their|everyone[’\']s) (?:delight|consternation))\b',
+    r'\b(?:didn[’\']t actually|instead|even though|even if|despite|'
+    r'could have|would have|the rest|the cost|all (?:of )?(?:his|her|their)|entire)\b',
+    r'\b(?:relie\w*|comfort\w*|grateful|disappoint\w*|resent\w*|'
+    r'stopped arguing|fell quiet|backed down|stepped back)\b',
+))
+CHOICE_QUESTION = (
+    'What does this character deliberately do when they have another option? '
+    'Find a distinctive decision, the cost or alternative, and an effect on others when the source shows one. '
+    'A nearby mention or utterance is a search clue. Check who actually acts, knows, or reacts. '
+    'An action in one episode is evidence for a possible pattern. Record the observed choice at its own scope '
+    'and keep another person’s reaction or the narrator’s knowledge attached to its actual source.'
+)
+
 
 # Several kinds of evidence in a paragraph make it a stronger reading
 # candidate than a single thematic keyword. The model still checks scope.
@@ -212,6 +241,58 @@ def reflection_context(corpus, block_order):
         marked = {**row,'narrative_link':link,'id':key([row['id'],link])[:24]}
         linked[role].append((row['id'],marked))
     return linked
+
+
+def choice_episodes(corpus, block_order):
+    """Keep a few independent decisions with the exact narration around each one."""
+    candidates = defaultdict(dict)
+    subjects = [narrative_subjects(row) for row in corpus]
+    speakers = [{mark['speaker'] for mark in row['speech'] if mark['basis'] in DIRECT} for row in corpus]
+    signals = []
+    for row in corpus:
+        source = row['source']['text']
+        masked = list(source)
+        for span in (*row['speech'], *row.get('reporting',()), *row.get('unresolved_reports',())):
+            masked[span['start']:span['end']] = ' '*(span['end']-span['start'])
+        narration = ''.join(masked)
+        signals.append(tuple({i for i,pattern in enumerate(patterns) if pattern.search(narration)}
+                             for patterns in (CHOICE_SIGNALS, RESPONSE_SIGNALS)))
+    witnessed = defaultdict(set)
+    for index, anchor in enumerate(corpus):
+        site = anchor['chapter'], anchor['scene']
+        participants = subjects[index] | speakers[index]
+        if not participants:
+            continue
+        for role in participants:
+            witnessed[role].add(site)
+        position = block_order[anchor['source']['block']]
+        neighbors = [i for i in range(max(0,index-5), min(len(corpus),index+6))
+                     if (corpus[i]['chapter'],corpus[i]['scene'])==site
+                     and abs(block_order[corpus[i]['source']['block']]-position)<=5]
+        for center in neighbors:
+            choices,_ = signals[center]
+            if not choices:
+                continue
+            window = [i for i in neighbors
+                      if min(center-1,index)<=i<=max(center+1,index)]
+            responses = set().union(*(signals[i][1] for i in window))
+            if not responses:
+                continue
+            # Do not borrow a named decision from a different actor.
+            # An unmarked decision stays unassigned for the source reviewer.
+            for role in participants:
+                if subjects[center] and role not in subjects[center]:
+                    continue
+                if any(subjects[i] and role not in subjects[i]
+                       for i in range(min(center,index)+1,max(center,index))):
+                    continue
+                score = (len(choices)+len(responses), len(choices), role in subjects[index],
+                         -abs(center-index), -center)
+                prior = candidates[role].get(site)
+                if prior is None or score>prior[0]:
+                    candidates[role][site] = score, [corpus[i] for i in window]
+    return {role: [window for _,window in sorted(episodes.values(),key=lambda entry:entry[0],reverse=True)
+                   [:min(5, 1+isqrt(len(witnessed[role])))]] for role,episodes in candidates.items()}
 
 
 def literal_ranges(block):
@@ -649,6 +730,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                            scope_actions=role_evidence_revision>=10)
     catalog = {occurrence_id(row):row for row in corpus}
     contexts = reflection_context(corpus,analysis.block_order) if role_evidence_revision>=13 else {}
+    episodes = choice_episodes(corpus,analysis.block_order) if role_evidence_revision>=28 else {}
     context_cards = {row['id']:row for row in corpus} if contexts else {}
     if semantic:
         from .cast_embeddings import match_ranks
@@ -693,7 +775,11 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 if role_evidence_revision>=2 and introduction is not None else None)
         if introduction is not None and not link and not FORMATION_CONTEXT.search(rows[introduction][0]['source']['text']):
             introduction = None
-        for group,(wanted,cue,prompt) in groups.items():
+        groups = [(group, question, None) for group, question in groups.items()]
+        groups.extend(('choices_and_responses',
+                       (('wants_and_costs','relationships','public_mask'),None,CHOICE_QUESTION), window)
+                      for window in episodes.get(role,()))
+        for group,(wanted,cue,prompt),episode in groups:
             candidates = rows
             signals = PORTRAYAL_SIGNALS.get(group,()) if role_evidence_revision>=13 else ()
             if group=='characterization':
@@ -708,11 +794,12 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                                                   entry[0]['source']['start']))
             context_index = introduction if group in ('formation','character') else None
             retain_self_reports = role_evidence_revision>=18 and group in ('formation','character')
-            evidence = retrieve(candidates,cue,count,context_index=context_index,link_anchor=bool(link),
-                                prefer_owned=named_subjects and group in ('formation','voice_and_phases'),
-                                formation_role=role if role_evidence_revision>=11
-                                and group in ('formation','character') else None,
-                                signals=signals,retain_self_reports=retain_self_reports)
+            evidence = episode[:] if episode is not None else retrieve(
+                candidates,cue,count,context_index=context_index,link_anchor=bool(link),
+                prefer_owned=named_subjects and group in ('formation','voice_and_phases'),
+                formation_role=role if role_evidence_revision>=11
+                and group in ('formation','character') else None,
+                signals=signals,retain_self_reports=retain_self_reports)
             reported = {row['id']:witnesses for row in evidence if retain_self_reports
                         and not authored_formation(row,role) and (witnesses:=reported_formation(row,role))}
             existing = {row['id'] for row in evidence}
@@ -793,8 +880,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
                     previous.pop('formation_prior_packet',None)
                     boundary['check_motive_owner'] = True
-                if role_evidence_revision>=17 and any(
-                        row.get('retrieval',{}).get('channel')=='semantic' for row in evidence):
+                if role_evidence_revision>=17 and (episode is not None or any(
+                        row.get('retrieval',{}).get('channel')=='semantic' for row in evidence)):
                     previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
                     previous.pop('formation_prior_packet',None)
                     boundary['check_portrayal_owner'] = True
