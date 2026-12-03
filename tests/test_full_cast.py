@@ -7697,3 +7697,59 @@ def test_recalled_parent_speech_uses_the_parent_named_in_the_later_incident(name
         assert recalled['speaker']!='arnold'
     assert [(line['text'],line['cast']['speaker']) for line in result['utterances'] if 'Dad had said' in line['text']]==[
         ('Dad had said. He meant it.','narrator')]
+
+
+@pytest.mark.parametrize('dismissed,another,links',[
+    ('Owen',False,True),('Tomas',False,False),('Owen',True,False),
+])
+def test_the_participant_in_question_keeps_their_name_when_they_return(dismissed,another,links):
+    paragraphs = {
+        'name':'“Wait,” said Owen.',
+        'early':'Owen studied him. “You look doubtful,” said the boy. “I’ll show you.”',
+        'reference':'“So,” said Niko, “Owen tells me you found a way through.”',
+        'entrance':'The door opened, and in came the boy in question. “Would you like some tea?”',
+        'thanks':'“Thank you,” said Lina.',
+        'request':'The boy waited beside the door. “Can I show you the map?”',
+        'dismissal':f'“Later, {dismissed}!” said Niko. “We’re still talking.”',
+        'departure':'“Right, sorry!” The boy hurried off.',
+        'end':'Another boy showed up.' if another else 'They finished their tea.',
+    }
+    doc = Document('The inn','text','named-participant-in-question',[
+        Block(block,line,{}) for block,line in paragraphs.items()])
+    roles = {name.lower():{'label':name} for name in ('Owen','Niko','Lina','Tomas')}
+    cast = plan(doc,{'full_cast':{'roles':roles}})['full_cast']
+    early = [q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='early']
+    alias = [link for link in cast.get('identity_links',[]) if link.get('basis')=='addressed_returning_speaker']
+    if links:
+        assert [q['speaker'] for q in early]==['owen','owen']
+        link, = alias
+        assert link['role']=='owen'
+        assert {'reference','entrance','dismissal','departure'}<={part['block'] for part in link['evidence']}
+    else:
+        assert not alias
+        assert all(q['speaker']!='owen' for q in early)
+
+
+@pytest.mark.parametrize('correct', [True,False])
+def test_a_description_is_linked_to_the_speaker_who_answers_on_both_sides(correct):
+    paragraphs = {
+        'description':('Mira was a short, stern old woman with reading glasses.' if correct else
+                       'Lina was a short, stern old woman with reading glasses.'),
+        'heading':'Chapter Two',
+        'lead':'“I looked at it,” Mira continued. “The north lock is still closed.”',
+        'gesture':'The old woman sighed. “We should wait.”',
+        'prompt':'Lina took a sip of tea. “How long?”',
+        'answer':'“A fortnight,” said Mira. “Then they can open it.”',
+        'end':'“There is no faster route,” said the old woman.',
+    }
+    doc = Document('The lock','text','named-explanatory-description',[
+        Block(block,line,{}) for block,line in paragraphs.items()])
+    roles = {name.lower():{'label':name} for name in ('Mira','Lina')}
+    cast = plan(doc,{'full_cast':{'roles':roles}})['full_cast']
+    final, = [q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='end']
+    if correct:
+        assert final['speaker']=='mira'
+        alias, = [link for link in cast['identity_links'] if link['role']=='mira']
+        assert [p['block'] for p in alias['evidence']]==['description','lead','gesture','prompt','answer']
+    else:
+        assert final['speaker']!='mira'

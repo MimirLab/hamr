@@ -2851,6 +2851,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     companion_outcries.append(([(encounter.outcry,encounter.speaker)],encounter.proof,
                                                {encounter.outcry['id']}))
                     aliases.extend((*link,'continued_injured_group') for link in recovered_companions(sequence,encounter))
+            if identity_revision>=230:
+                from .dialogue_descriptive_speakers import named_descriptive_speakers
+
+                aliases.extend(named_descriptive_speakers(sequence))
             for earlier,later,scope,proof,basis in aliases:
                 if earlier in fixed or earlier not in roles or later not in roles:
                     continue
