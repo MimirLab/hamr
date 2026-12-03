@@ -6571,3 +6571,41 @@ def test_rescue_warning_uses_the_named_listener_and_the_rescuers_own_account(cas
         assert [p['block'] for p in chosen['attribution_witness']['parts']]==list(map(str,range(len(strings))))
         assert [(u['text'],u['cast']['speaker']) for u in result['utterances'] if '3' in u['sources']]==[
             ('My turn.','narrator'),(warning,'ivo'),('he told Mira.','narrator')]
+
+
+@pytest.mark.parametrize('case',[
+    'recovered','no_collapse','different_waker','missing_observer','different_reply','new_participant',
+])
+def test_dialogue_follows_the_named_person_through_collapse_and_recovery(case):
+    collapse = 'She paused to listen.' if case=='no_collapse' else 'Then she fainted.'
+    wake = ('Eventually he came to. He glanced at her, puzzled.' if case=='different_waker'
+            else 'Eventually she came to. She glanced at him, puzzled.')
+    report = 'he said.' if case=='different_waker' else 'she said.'
+    witness = {
+        'missing_observer':'“Are you okay?”',
+        'different_reply':'“Look at the time,” said Ivo.',
+    }.get(case,'“Are you okay?” said Ivo.')
+    strings = (
+        'Mira stepped out from him, swaying and pale.',
+        '“Wait,” she gasped. “I think I might faint—”',
+        collapse,
+        *(['Nora entered the room.'] if case=='new_participant' else []),
+        'He pulled up a chair and waited.',
+        f'{wake} “Did I really faint?” {report} “I don’t remember it.”',
+        witness,
+    )
+    doc = Document('The waiting room','text','fainting-dialogue',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    config = {'roles':{'mira':{'label':'Mira'},'ivo':{'label':'Ivo'},'nora':{'label':'Nora'}}}
+    result = plan(doc,{'full_cast':config})
+    quotes = result['full_cast']['quotation_fragments']
+    before_collapse = [q for q in quotes if q['parts'][0]['block']=='1'][1]
+    on_waking = [q for q in quotes if q['parts'][0]['block']==str(len(strings)-2)]
+    assert before_collapse['speaker']==(None if case=='no_collapse' else 'mira')
+    assert [q['speaker'] for q in on_waking]==(['mira','mira'] if case=='recovered' else [None,None])
+    if case=='recovered':
+        assert before_collapse['basis']=='verified_cast_report'
+        assert [p['block'] for p in before_collapse['attribution_witness']['parts']]==['0','1','2']
+        assert all(q['basis']=='verified_cast_report' for q in on_waking)
+        assert all([p['block'] for p in q['attribution_witness']['parts']]==list(map(str,range(len(strings))))
+                   for q in on_waking)
+        assert any(u['text']=='she said.' and u['cast']['speaker']=='narrator' for u in result['utterances'])

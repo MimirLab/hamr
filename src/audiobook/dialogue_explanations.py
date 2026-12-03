@@ -269,6 +269,25 @@ RECALLS_RESCUE = re.compile(
     r'\bI (?:(?:saved|rescued|shielded|protected) you|(?:managed to )?get you out|got you out'
     r'|put [^.!?]{1,55} into (?:saving|shielding|protecting) you)\b',re.I)
 
+SHOWS_DISTRESS = re.compile(r'\b(?:tottering|swaying|staggering|dizzy|lightheaded|light-headed|pale|shaking)\b',re.I)
+DISTRESSED_TAG = re.compile(r'[ \t]+(?P<actor>he|she) (?:gasped|stammered|murmured|whispered|managed)\.[ \t]+')
+INCOMPLETE_WARNING = re.compile(r"\bI (?:think|feel|might|may|can[’']t)\b[^\r\n]{0,90}(?:—|–|--|…|\.{3})",re.I)
+LOSES_CONSCIOUSNESS = re.compile(
+    r'(?:(?:then|suddenly) )?(?P<actor>he|she) (?:(?:fainted|blacked out|passed out)'
+    r'|(?:slumped|collapsed|sagged|crumpled) [^.!?\r\n]{1,60},? and (?P<possessive>his|her) eyes '
+    r'(?:rolled back|closed|fluttered shut))\.',re.I)
+WAITS_FOR_RECOVERY = re.compile(r'(?P<actor>He|She)\b[^.!?\r\n]{0,90}\bwaited[^.!?\r\n]{0,25}\.')
+REGAINS_CONSCIOUSNESS = re.compile(
+    r'(?:(?:eventually|at last|soon|a moment later|after a while) )?(?P<actor>he|she)'
+    r' (?:woke(?: up)?|came (?:to|round|around)|opened (?P<possessive>his|her) eyes)\.[ \t]+',re.I)
+LOOKS_AT_WITNESS = re.compile(
+    r'(?P<actor>he|she) (?:blinked|looked|stared|glanced) at (?P<witness>him|her)'
+    r'(?:,? [^.!?\r\n]{1,80})?\.[ \t]+',re.I)
+RECOVERY_QUESTION = re.compile(r'(?:did I|was I|have I|what did I|how long was I|what happened to me)\b',re.I)
+WITNESS_REPLY = re.compile(
+    r"(?:don[’']t (?:die|move|stand|worry)|are you (?:all right|okay|hurt|with me)|take it easy"
+    r"|easy|you[’']re all right|you (?:passed out|fainted))[.!?,]",re.I)
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -1182,6 +1201,74 @@ def witnessed_rescue_warning(fragments, roles, blocks, order, speaker, *, manual
                 break
             if len(established)>1:
                 break
+
+
+def witnessed_fainting_dialogue(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Keep a named character’s dialogue through a printed collapse and recovery."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i,group in enumerate(groups):
+        if len(group)!=2:
+            continue
+        scene = group[0]['scene']
+        warning = _source_paragraph(group,scene,blocks,order,manual)
+        if not warning or warning.before.strip() or warning.after.strip():
+            continue
+        first,last = warning.parts
+        tag = DISTRESSED_TAG.fullmatch(warning.text,first['end'],last['start'])
+        if not tag or not INCOMPLETE_WARNING.fullmatch(warning.words()):
+            continue
+        start = order[warning.block.id]
+        if not start or start+1>=len(blocks):
+            continue
+        prior = _body_source(blocks[start-1],manual)
+        fall = _body_source(blocks[start+1],manual)
+        departing = LEAVES_PROTECTION.search(prior) if prior else None
+        collapse = LOSES_CONSCIOUSNESS.fullmatch(fall) if fall else None
+        actor = tag['actor']
+        if (not departing or not SHOWS_DISTRESS.search(prior,departing.end())
+                or SUBJECT[departing['protector']]==actor or not collapse or collapse['actor'].casefold()!=actor
+                or collapse['possessive'] not in (None,POSSESSIVE[actor])):
+            continue
+        names = named_roles(roles,scene)
+        owners = addressed_owners(departing['name'],names)
+        if len(owners)!=1:
+            continue
+        owner, = owners
+        partner = SUBJECT[departing['protector']]
+        if (not compatible(roles[owner],actor) or any(speaker(q) not in (None,owner)
+                or q.get('speaker') not in (None,owner) or owner in q.get('excluded_speakers',()) for q in group)):
+            continue
+        if not (proof:=_uninterrupted_proof(blocks[start-1:start+2],manual)):
+            continue
+        if speaker(group[-1]) is None:
+            yield [(group[-1],owner)],proof
+
+        if i+2>=len(groups) or len(groups[i+1])!=2 or len(groups[i+2]) not in (1,2):
+            continue
+        waking = _source_paragraph(groups[i+1],scene,blocks,order,manual)
+        witness = _source_paragraph(groups[i+2],scene,blocks,order,manual)
+        if not waking or not witness or waking.after.strip():
+            continue
+        end = order[waking.block.id]
+        if not 3<=end-start<=8 or order[witness.block.id]!=end+1:
+            continue
+        watching = _body_source(blocks[end-1],manual)
+        waiting = WAITS_FOR_RECOVERY.fullmatch(watching) if watching else None
+        awake = REGAINS_CONSCIOUSNESS.match(waking.before)
+        look = LOOKS_AT_WITNESS.fullmatch(waking.before,awake.end()) if awake else None
+        wake_tag = waking.tag()
+        respondent = speaker(witness.quotes[0])
+        if (not waiting or waiting['actor'].casefold()!=partner
+                or not awake or awake['actor'].casefold()!=actor or awake['possessive'] not in (None,POSSESSIVE[actor])
+                or not look or look['actor'].casefold()!=actor or SUBJECT[look['witness'].casefold()]!=partner
+                or not wake_tag or wake_tag['actor'].casefold()!=actor
+                or not RECOVERY_QUESTION.match(waking.words(0)) or not FIRST_PERSON.search(waking.words())
+                or not respondent or respondent==owner or not compatible(roles[respondent],partner)
+                or witness.quotes[0].get('basis')!='explicit_reporting_clause' or not WITNESS_REPLY.fullmatch(witness.words(0))
+                or any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',()) for q in waking.quotes)):
+            continue
+        if proof:=_uninterrupted_proof(blocks[start-1:end+2],manual):
+            yield [(q,owner) for q in waking.quotes if speaker(q) is None],proof
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):
