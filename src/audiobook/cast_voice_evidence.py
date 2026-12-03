@@ -30,6 +30,7 @@ REPORTED = re.compile(
 UNSPECIFIED = re.compile(r'\b(?:Asian|European|Foreign|Unknown|Unfamiliar)\b')
 TAG_AFTER_QUOTE = re.compile(r'^\s*[”,".!?]*\s*(?:said|asked|called|replied)\s+$',re.I)
 PERIOD_AFTER_TAG = re.compile(r'^\.\s+')
+CONTINUATION_AFTER_TAG = re.compile(r'[ \t]*,[ \t]*')
 QUOTE_END = re.compile(r'^[\s”".!?…]*$')
 INTRODUCTION = re.compile(
     r'^\s*(?:A single|A lone|A|An|The)\s+(?:(?P<age>old|elderly|young|little)\s+)?'
@@ -67,9 +68,16 @@ def pronunciation(analysis, *, reviewed_pronunciation=False):
         evidence[role][identifier] = {'id':identifier,'authority':authority,
                                          'direction':direction,'source':proof}
 
+    def reported(role, block, start):
+        if (match:=REPORTED.match(source_text(block)[start:])) and not UNSPECIFIED.search(match['place']):
+            add(role,block,start,match,'explicit_voice',f"Speak English with a {match['accent']}.")
+
     fragments = analysis.discovery['quotation_fragments']
+    named_fragments = set()
     for fragment in fragments:
-        if (fragment.get('basis') not in ('explicit_reporting_clause','direct_attribution')
+        caption_identity = (fragment.get('basis')=='verified_cast_report'
+                            and fragment.get('attribution_witness',{}).get('identity')=='screen_caption')
+        if (not caption_identity and fragment.get('basis') not in ('explicit_reporting_clause','direct_attribution')
                 or not (mention:=fragment.get('mention')) or fragment.get('speaker') not in analysis.roles
                 or any(part['start']<span['end'] and span['start']<part['end']
                        for part in fragment['parts'] for span in manual.get(part['block'],()))):
@@ -77,8 +85,28 @@ def pronunciation(analysis, *, reviewed_pronunciation=False):
         block = blocks[mention['block']]
         name = block.source[mention['start']:mention['end']].casefold()
         role = analysis.roles[fragment['speaker']]
-        if name in {value.casefold() for value in (role['label'],*role.get('aliases',()))}:
+        if caption_identity or name in {value.casefold() for value in (role['label'],*role.get('aliases',()))}:
             named[block.id].add(fragment['speaker'])
+            if 'id' in fragment:
+                named_fragments.add(fragment['id'])
+
+    attached = set()
+    if analysis.discovery.get('identity_revision',0)>=238:
+        for first,continuation in pairwise(fragments):
+            if (first['id'] not in named_fragments or continuation.get('basis')!='contextual_speaker'
+                    or first['speaker']!=continuation['speaker']
+                    or len(first['parts'])!=1 or len(continuation['parts'])!=1):
+                continue
+            initial,following = first['parts'][0],continuation['parts'][0]
+            mention = first['mention']
+            block = mention['block']
+            if initial['block']!=block or following['block']!=block:
+                continue
+            text = source_text(block)
+            if (initial['end']<=mention['start']<mention['end']<=following['start']
+                    and TAG_AFTER_QUOTE.fullmatch(text[initial['end']:mention['start']])
+                    and CONTINUATION_AFTER_TAG.fullmatch(text[mention['end']:following['start']])):
+                attached.add(continuation['id'])
 
     for fragment in fragments:
         role = fragment.get('speaker')
@@ -108,6 +136,11 @@ def pronunciation(analysis, *, reviewed_pronunciation=False):
                     add(owner,block,start,match,'cultural_default',PLACE_DIRECTIONS[match['place'].casefold()])
             if not dialogue or not known_speaker:
                 continue
+            if fragment.get('id') in attached and not edits and named[block]=={role}:
+                if QUOTE_END.fullmatch(text[end:]):
+                    final_speakers[block].add(role)
+                reported(role,block,end)
+                continue
             explicit_turn = fragment.get('basis') in ('explicit_reporting_clause','direct_attribution',
                                                        'verified_cast_report')
             if (not edits and QUOTE_END.fullmatch(text[end:])
@@ -125,8 +158,7 @@ def pronunciation(analysis, *, reviewed_pronunciation=False):
             owner = reviewed_speaker(part['start'],end,edits) if edits and start!=end else None
             if edits and (owner not in analysis.roles or owner=='narrator'):
                 continue
-            if (match:=REPORTED.match(text[start:])) and not UNSPECIFIED.search(match['place']):
-                add(owner if edits else role,block,start,match,'explicit_voice',f"Speak English with a {match['accent']}.")
+            reported(owner if edits else role,block,start)
     for block,spans in manual.items():
         text = source_text(block)
         for span in spans:
@@ -138,9 +170,8 @@ def pronunciation(analysis, *, reviewed_pronunciation=False):
         roles = final_speakers.get(first,())
         if len(roles)!=1 or scenes.get(first) is None or scenes[first]!=scenes.get(second):
             continue
-        if (match:=REPORTED.match(source_text(second))) and not UNSPECIFIED.search(match['place']):
-            role, = roles
-            add(role,second,0,match,'explicit_voice',f"Speak English with a {match['accent']}.")
+        role, = roles
+        reported(role,second,0)
     return {role:list(rows.values()) for role,rows in evidence.items()}
 
 

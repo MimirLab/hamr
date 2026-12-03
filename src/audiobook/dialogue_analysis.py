@@ -3581,11 +3581,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_identified_exchanges import identified_exchanges
 
             handoffs = chain(handoffs,identified_exchanges(sequence))
+        caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
 
             captions = list(screen_caption_handoffs(sequence))
             indefinite_descriptions.update(identifier for _,_,identifiers in captions for identifier in identifiers)
+            if identity_revision>=238:
+                caption_owners = {fragment['id']:speaker for assignments,_,_ in captions
+                                  for fragment,speaker in assignments}
             handoffs = chain(captions,handoffs)
         for assignments,proof,replaceable in handoffs:
             if not all(supports_handoff(fragment,speaker,replaceable) for fragment,speaker in assignments):
@@ -3604,6 +3608,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 attribute(fragment,speaker,'verified_cast_report',report)
                 fragment.pop('candidates',None)
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                if caption_owners.get(fragment['id'])==speaker:
+                    fragment['attribution_witness']['identity'] = 'screen_caption'
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

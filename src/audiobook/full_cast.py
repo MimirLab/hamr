@@ -740,6 +740,10 @@ class Analysis:
             from .cast_actor import complete_source_portrayals
 
             complete_source_portrayals(dossiers,self.roles,editorial_baseline=self.source_voice_fit>=16)
+        if self.discovery['identity_revision']>=238:
+            from .cast_actor import carry_source_pronunciation
+
+            carry_source_pronunciation(dossiers,self.roles,self.reviewed_source_pronunciation)
         if self.source_voice_fit>=8:
             from .cast_reference import separate_identical_directions
 

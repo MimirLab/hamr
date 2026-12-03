@@ -786,7 +786,7 @@ def routed_pronunciation(projection):
     return None
 
 
-def pronunciation(runtime, projection, *, compact=False):
+def printed_pronunciation(projection):
     if not edition_cues(projection) and (witnesses:=projection.get('printed_pronunciation')):
         choices = [row for row in witnesses if row['authority']=='explicit_voice']
         stronger_history = any(
@@ -800,6 +800,11 @@ def pronunciation(runtime, projection, *, compact=False):
             return {'accent':witness['direction'],'accent_authority':witness['authority'],
                     'accent_claims':[witness['id']]},[{'source_witness':witness['source'],
                                                       'source_resolution':'printed_pronunciation'}]
+
+
+def pronunciation(runtime, projection, *, compact=False):
+    if printed:=printed_pronunciation(projection):
+        return printed
     if routed:=routed_pronunciation(projection):
         return routed
     durable = projection['durable_facts']
@@ -1202,6 +1207,30 @@ def complete_source_portrayals(dossiers, roles, *, editorial_baseline=False):
             **reference_direction(profile,None,direction,brief=roles[role].get('brief','')),
             **({'source_portrayal':witnesses} if witnesses else {}),'editorial_acoustics':['resonance','gesture'],
             **({'reference_seed_offset':2*variant} if variant else {})}
+
+
+def carry_source_pronunciation(dossiers, roles, witnesses):
+    """Keep exact pronunciation evidence when using the source-only acoustic proposal."""
+    for role,rows in witnesses.items():
+        proposal = dossiers.get(role,{}).get('actor_proposal',{})
+        if (proposal.get('method') not in ('source_descriptions','source_portrayal','editorial_baseline')
+                or roles[role].get('voice')):
+            continue
+        projection,_ = project(roles[role],{'claims':[],'sections':[]},pronunciation_witnesses=rows)
+        chosen = routed_pronunciation(projection) if edition_cues(projection) else printed_pronunciation(projection)
+        if not chosen:
+            continue
+        accent,history = chosen
+        witness = history[-1]['source_witness']
+        evidence = ({'claim':accent['accent_claims'][0],'witness':witness} if accent['accent_claims']
+                    else {'edition_clause':witness})
+        cue = reference_direction(accent,None,accent['accent'].rstrip('. ')+'.')
+        proposal['profile'] = {**proposal['profile'],**accent}
+        proposal['reference_direction'] += ' '+cue['reference_direction']
+        if routes:=cue.get('voice_routes'):
+            proposal['voice_routes'] = {**proposal.get('voice_routes',{}),**routes}
+        proposal['pronunciation_evidence'] = evidence
+        proposal['input_sha256'] = key([proposal['input_sha256'],accent,evidence])
 
 
 def refresh_contrasts(ledger, changed):

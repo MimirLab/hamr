@@ -93,6 +93,80 @@ def test_pronunciation_reads_the_description_after_an_exact_reporting_tag():
     assert witness['source']['text']=='He had a slight Spanish accent'
 
 
+def test_pronunciation_follows_an_identity_established_by_an_attached_caption():
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import RULES
+
+    doc = Document('The broadcast','text','screen-identity-pronunciation',[
+        Block('broadcast','“Here is our update!” said a silver-haired reporter. She had a slight Portuguese accent. '
+              'The name ‘Ines Duarte’ appeared on screen.',{}),
+        Block('studio','“Back to the studio,” said Reporter Ines Duarte.',{}),
+    ])
+    old = Analysis(doc,{},identity_revision=for_rules('faithful-332'))
+    current = Analysis(doc,{},identity_revision=for_rules(RULES))
+    opening = current.discovery['quotation_fragments'][0]
+    assert opening['speaker']==old.discovery['quotation_fragments'][0]['speaker']
+    actor = opening['speaker']
+    assert current.roles[actor]['label']=='Reporter Ines Duarte'
+    assert opening['attribution_witness']['identity']=='screen_caption'
+    assert actor not in old.reviewed_source_pronunciation
+    witness, = current.source_pronunciation[actor]
+    assert current.reviewed_source_pronunciation=={actor:[witness]}
+    assert witness['direction']=='Speak English with a slight Portuguese accent.'
+    assert witness['source']['text']=='She had a slight Portuguese accent'
+
+
+@pytest.mark.parametrize(('gap','attached'),[
+    ('said Javier,',True),
+    ('said Javier.',False),
+    ('said Javier. Then Mira spoke.',False),
+])
+def test_pronunciation_after_an_interrupted_quote_uses_the_attached_named_report(gap,attached):
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import RULES
+
+    source = f'"So," {gap} "What is your name? Tell me." He spoke with a faint Spanish accent.'
+    doc = Document('Signals','text','split-speech-accent',[Block('first',source,{})])
+    roles = {'roles':{'javier':{'label':'Javier'}}}
+    current = Analysis(doc,roles,identity_revision=for_rules(RULES))
+    previous = Analysis(doc,roles,identity_revision=for_rules('faithful-332'))
+    assert 'javier' not in previous.source_pronunciation
+    if attached:
+        witness, = current.source_pronunciation['javier']
+        assert witness['source']['text'].strip()=='He spoke with a faint Spanish accent'
+        assert witness['direction']=='Speak English with a faint Spanish accent.'
+    else:
+        assert 'javier' not in current.source_pronunciation
+
+
+@pytest.mark.parametrize(('brief','second_accent','authority'),[
+    ('',False,'explicit_voice'),
+    ('Use Pacific Northwest American English.',False,'edition_direction'),
+    ('',True,None),
+])
+def test_source_only_actor_proposal_preserves_unambiguous_pronunciation(brief,second_accent,authority):
+    from audiobook.planner import plan
+
+    blocks = [Block('first','“Can you see it?” said Ivy. She spoke with a faint Spanish accent.',{})]
+    if second_accent:
+        blocks.append(Block('second','“No luck,” said Ivy. She spoke with a slight Scottish accent.',{}))
+    doc = Document('Signals','text','source-only-pronunciation',blocks)
+    role = {'label':'Ivy',**({'brief':brief} if brief else {})}
+    policy = {'full_cast':{'roles':{'ivy':role}}}
+    old = plan(doc,policy,rule_revision='faithful-332')['full_cast']['dossiers']['ivy']['actor_proposal']
+    new = plan(doc,policy)['full_cast']['dossiers']['ivy']['actor_proposal']
+    assert 'accent' not in old['profile']
+    assert new['profile'].get('accent_authority')==authority
+    if authority=='explicit_voice':
+        assert 'faint Spanish accent' in new['reference_direction']
+        assert new['pronunciation_evidence']['witness']['text']=='She spoke with a faint Spanish accent'
+    elif authority=='edition_direction':
+        assert brief in new['reference_direction'] and 'Spanish' not in new['reference_direction']
+        assert new['pronunciation_evidence']['edition_clause']==brief
+    else:
+        assert new==old
+
+
 def test_pronunciation_follows_an_exact_manual_speaker_into_its_adjacent_description():
     role = {'id':'ivy','label':'Ivy'}
     texts = {'quote':'“You rang?”','accent':'She spoke with a polished British accent.'}
