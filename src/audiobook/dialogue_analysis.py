@@ -3398,6 +3398,20 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             attribute(fragment,speaker,'verified_cast_report')
             fragment.pop('candidates',None)
             fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=222:
+        from .dialogue_interjections import self_interrupted_questions
+
+        for fragments,speaker,proof in self_interrupted_questions(
+                list(turns.values()),roles,document.blocks,block_order,block_scenes):
+            if any(fragment['id'] in reports or fragment.get('basis') not in (None,'contextual_speaker')
+                   for fragment in fragments):
+                continue
+            for fragment in fragments:
+                if fragment['speaker'] is not None:
+                    remove_owned_span(fragment)
+                attribute(fragment,speaker,'verified_cast_report')
+                fragment.pop('candidates',None)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

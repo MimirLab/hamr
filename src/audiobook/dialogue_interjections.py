@@ -55,6 +55,17 @@ PARAGRAPH_END = re.compile(r'[ \t]*(?=\n\n|\Z)')
 APPOSITIVE = r',[ \t]+(?:the|a|an)(?:[ \t]+[a-z]+(?:-[a-z]+)*){1,6},'
 SUBORDINATOR = r'(?i:after|although|as|because|before|if|once|since|though|unless|until|when|whenever|where|while|whilst)'
 EXCLUDED_WORDS = {'no','not','yes','well','perhaps','maybe','really','was','were','is','are','be','can','could','will','would'}
+STARTED_THOUGHT = re.compile(r'(?:I|we)\s+[^.!?]{3,100}',re.I)
+REACTION_AFTER_CUTOFF = re.compile(
+    r'[ \t]+(?:blinked|frowned|froze|flinched|paused|stilled|looked up|went still|'
+    r'tilted (?:his|her|their) head)(?: [a-z]+ly)?\.'
+    r'(?:[ \t]+(?:Then|And then) (?:blinked|frowned|froze|flinched|looked up|stilled)\.)?[ \t]*')
+NOTICING_QUESTION = re.compile(
+    r'(?:wait|hold on|hang on)(?:[ \t]*[,.!?…—–:-]+[ \t]*|[ \t]+)'
+    r'(?:who|what|where)\b[^.!?]{2,65}\?',re.I)
+FOCUSED_ATTENTION = re.compile(
+    r"(?P<subject>he|she|they) (?:(?:was|were|wasn['’]t|weren['’]t) (?:looking|staring|listening)|"
+    r"looked|stared|listened|peered|squinted|watched)\b[^.!?]{0,115}[.!?]",re.I)
 
 
 
@@ -248,6 +259,43 @@ def startled_questions(text, outer, reports, witness):
         if proof:=witness(previous.start,quote.end):
             reports[quote] = {**lead,'quote':quote,'reporting_end':reaction.end(),
                               'introduction_witness':proof}
+
+
+def self_interrupted_questions(fragments, roles, blocks, order, block_scenes):
+    """Link a broken-off thought to a question answered by its named actor's reaction."""
+    from .dialogue_context import compatible, named_roles, narration_index
+    from .dialogue_explanations import _body_source, _source_paragraph, _uninterrupted_proof
+
+    for lead,follow in zip(fragments,fragments[1:]):
+        scene = lead['scene']
+        if any(row.get('missing_opening') or row.get('mixed_delimiters') or row.get('reporting_parts')
+               for row in (lead,follow)):
+            continue
+        first,second = (_source_paragraph((row,),scene,blocks,order,None) for row in (lead,follow))
+        if (not first or not second or first.before.strip() or second.before.strip() or second.after.strip()
+                or not CUTOFF.search(first.words()) or not STARTED_THOUGHT.fullmatch(first.words())
+                or not NOTICING_QUESTION.fullmatch(second.words()) or ADDRESSES_LISTENER.search(second.words())):
+            continue
+        start = order[first.block.id]
+        if order[second.block.id]!=start+1 or start+2>=len(blocks):
+            continue
+        action = blocks[start+2]
+        text = _body_source(action,None)
+        if not text or block_scenes.get(action.id)!=scene or not (attention:=FOCUSED_ATTENTION.match(text)):
+            continue
+        names = named_roles(roles,scene)
+        candidates = {owner for begin,end,owner in narration_index(first.after,(),names)
+                      if not first.after[:begin].strip() and REACTION_AFTER_CUTOFF.fullmatch(first.after,end)}
+        if len(candidates)!=1:
+            continue
+        owner, = candidates
+        if (not compatible(roles[owner],attention['subject'].casefold())
+                or any(row['speaker'] not in (None,owner) or owner in row.get('excluded_speakers',())
+                       for row in (lead,follow))
+                or any(other!=owner for _,_,other in narration_index(text,(),names))):
+            continue
+        if proof:=_uninterrupted_proof(blocks[start:start+3],None):
+            yield (lead,follow),owner,proof
 
 
 def observe(text, quotes, direct, witness, *, appositive_cues=None, named_reactions=False, startled=False,

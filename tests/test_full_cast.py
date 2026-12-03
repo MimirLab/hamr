@@ -2987,6 +2987,43 @@ def test_retold_start_signal_keeps_the_original_caller(case):
         assert repeated['speaker']!='vera'
 
 
+@pytest.mark.parametrize('case',['self_interruption','complete_first_turn','other_observer',
+                                  'new_scene','addressed_question','explicit_reply'])
+def test_named_reaction_grounds_a_self_interrupted_question(case):
+    paragraphs = {
+        'lead':'“I thought we could go—” Vera blinked. Then frowned.',
+        'question':'“Hold on, what is that?”',
+        'reaction':'She stared at the ridge. He turned to look too.',
+    }
+    if case=='complete_first_turn':
+        paragraphs['lead'] = '“I thought we could go.” Vera blinked. Then frowned.'
+    elif case=='other_observer':
+        paragraphs['reaction'] = 'She stared at Nora on the ridge. He turned to look too.'
+    elif case=='new_scene':
+        paragraphs = {'lead':paragraphs['lead'],'scene_break':'***',
+                      'question':paragraphs['question'],'reaction':paragraphs['reaction']}
+    elif case=='addressed_question':
+        paragraphs['question'] = '“Wait, what did you see?”'
+    elif case=='explicit_reply':
+        paragraphs['question'] = '“Hold on, what is that?” Kai asked.'
+    document = Document('The ridge','text','named-self-interruption',
+                        [Block(block,text,{}) for block,text in paragraphs.items()])
+    roles = {label.casefold():{'label':label} for label in ('Kai','Vera','Nora')}
+    result = plan(document,{'full_cast':{'roles':roles}})
+    first,second = result['full_cast']['quotation_fragments']
+    if case=='self_interruption':
+        assert all(row['speaker']=='vera' and row['basis']=='verified_cast_report' for row in (first,second))
+        for row in (first,second):
+            assert [part['block'] for part in row['attribution_witness']['parts']]==list(paragraphs)
+        prose = [row['cast']['speaker'] for row in result['utterances']
+                 if 'Vera blinked' in row['text'] or 'She stared' in row['text']]
+        assert prose==['narrator','narrator']
+    else:
+        assert not any(row.get('basis')=='verified_cast_report' for row in (first,second))
+        if case=='explicit_reply':
+            assert second['speaker']=='kai'
+
+
 @pytest.mark.parametrize('case',['supported','another_result','different_closer','explicit_voice'])
 def test_outcome_exchange_reconciles_the_same_actor_on_both_sides(case):
     result = 'request' if case=='another_result' else 'wish'
