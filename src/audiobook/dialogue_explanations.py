@@ -116,6 +116,19 @@ CONSIDERED_DISPLAY = re.compile(
 AMOUNT_TO_SHOW = re.compile(
     r'(?:how much|what|which [a-z]+) (?:do|would) you (?:want|like) (?:to see|me to show(?: you)?)\?',re.I)
 
+ASK_TO_DEMONSTRATE = re.compile(
+    r'(?:(?:can|could|would) you (?:show|demonstrate)|what else (?:can|could|do) you (?:do|show|demonstrate))'
+    r'\b[^.!?]{0,52}\?',re.I)
+DISPLAY_AMOUNT_RESPONSE = re.compile(
+    r'(?:give me|show me|let me see) (?:(?:just|only|about) )?'
+    r'(?:\d{1,3}(?:[.,]\d+)?(?:[ \t]*%|[ \t]+percent|[ \t]+per cent)'
+    r'|half|(?:a|one) (?:half|third|quarter)|three quarters)'
+    r'(?: of it)?[.!](?:[ \t]+(?:at least at first|at first|for now|to start(?: with)?)[.!])?',re.I)
+BEGIN_DEMONSTRATION = re.compile(
+    r'(?P<actor>he|she) (?:grinned|smiled|nodded)(?: [a-z]+ly)? (?:at|to) (?P<target>him|her)\.'
+    r'[ \t]+(?:then )?(?P=actor) (?:snapped|raised|spread|lifted|held up|clapped)'
+    r' (?P<possessive>his|her) (?:fingers|hands?|arms?)\.',re.I)
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -609,6 +622,41 @@ def witnessed_question_after_display(fragments, roles, blocks, order, speaker, *
             continue
         if proof:=_uninterrupted_proof(blocks[start:start+6],manual):
             yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
+
+
+def witnessed_display_amount(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Attribute a quantified answer to the listener when the demonstrator acts on it."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for opening,question,answer in zip(groups,groups[1:],groups[2:]):
+        if any(len(group)!=1 for group in (opening,question,answer)):
+            continue
+        listener,demonstrator = speaker(opening[0]),speaker(question[0])
+        if not listener or not demonstrator or listener==demonstrator or speaker(answer[0]) is not None:
+            continue
+        scene = question[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in (opening,question,answer)]
+        if any(row is None for row in rows):
+            continue
+        prompt,asked,reply = rows
+        a,b,c = [order[row.block.id] for row in rows]
+        if (b,c)!=(a+1,a+2) or c+1>=len(blocks):
+            continue
+        if (prompt.before.strip() or reply.before.strip() or any(row.after.strip() for row in rows)
+                or not (thinking:=CONSIDERED_DISPLAY.fullmatch(asked.before))
+                or not AMOUNT_TO_SHOW.fullmatch(asked.words()) or not DISPLAY_AMOUNT_RESPONSE.fullmatch(reply.words())
+                or not any(pattern.fullmatch(prompt.words().lstrip(' .…'))
+                           for pattern in (ADDITIONAL_ABILITY,ASK_TO_DEMONSTRATE))):
+            continue
+        body = _body_source(blocks[c+1],manual)
+        if not body or not (movement:=BEGIN_DEMONSTRATION.fullmatch(body)):
+            continue
+        actor,partner = thinking['actor'].casefold(),SUBJECT[movement['target'].casefold()]
+        if (actor==partner or movement['actor'].casefold()!=actor or movement['possessive'].casefold()!=POSSESSIVE[actor]
+                or listener in answer[0].get('excluded_speakers',())
+                or not (compatible(roles[demonstrator],actor) and compatible(roles[listener],partner))):
+            continue
+        if proof:=_uninterrupted_proof(blocks[a:c+2],manual):
+            yield [(answer[0],listener)],proof
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):

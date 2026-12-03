@@ -3172,3 +3172,42 @@ def test_repeated_guidance_and_questions_after_a_display_require_printed_source_
     if case=='display':
         assert actor_rows(result,display)==['Narrator']
         assert actor_rows(result,'She considered it.')==['Narrator']
+
+
+@pytest.mark.parametrize('case',['percentage','fraction','vague_amount','different_actor','unverified_listener'])
+def test_display_amount_follows_the_confirmed_listener_and_the_demonstrators_action(case):
+    from audiobook.cast_tickets import source_target
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    quantity = {'fraction':'“Show me half. For now.”','vague_amount':'“Do whatever looks best.”'}.get(
+        case,'"Give me 25%. To start with.”')
+    movement = ('He nodded at her. Then he raised his hand.' if case=='different_actor'
+                else 'She nodded at him. Then she raised her hand.')
+    strings = ('“Could you show me the routine?”','She considered it. “How much would you like to see?”',
+               quantity,movement)
+    doc = Document('Workshop','text','display-amount',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    config = {'roles':{'mira':{'label':'Mira'},'finn':{'label':'Finn'}}}
+    raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    context = [{'block':str(i),'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+               for i,line in enumerate(strings)]
+    trusted = {'1':'mira'} if case=='unverified_listener' else {'0':'finn','1':'mira'}
+    decisions = {}
+    for target in cast_analysis.targets(raw):
+        part, = target['parts']
+        if owner:=trusted.get(part['block']):
+            decisions[target['id']] = {'speaker':owner,'parts':target['proof'],'request_sha256':'dialogue'}
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':decisions,'oversized':[],'runs':[{'request_sha256':'dialogue',
+                                                            'targets':list(decisions),'source':context}]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    *_,reply = result['full_cast']['quotation_fragments']
+    owner = 'finn' if case in ('percentage','fraction') else None
+    assert reply['speaker']==owner and reply['parts']==[{'block':'2','start':0,'end':len(quantity)}]
+    if owner:
+        assert reply['attribution_witness']['parts']==context
+        match = source_target({'document':doc.json(),'plan':result},f'2:0:{len(quantity)}')
+        assert match['speaker']=='finn' and match['parts'][0]['text']==quantity
+    assert actor_rows(result,movement)==['Narrator']
