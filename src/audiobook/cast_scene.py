@@ -21,6 +21,16 @@ ACTIONS = {
     'command':'Make the demand deliberate and decisive.',
     'explain':'Give the explanation an attentive, conversational rhythm.',
 }
+ACTION_DELIVERY = {
+    'warn':(
+        ('initiation','Start the warning promptly and give its point one clear stress.'),
+        ('focus','Give the warning one clear point of emphasis.'),
+    ),
+    'reassure':(
+        ('pace','Use a steady, connected rhythm as you reassure the listener. Let the last words land gently.'),
+        ('cadence','Let the last words of the reassurance land gently.'),
+    ),
+}
 CHANGES = {
     'hesitant_start':('initiation','Begin with a slight hesitation, then speak the complete line in order.'),
     'blocked_start':('initiation','Let the first sound catch briefly, then speak every word clearly in order.'),
@@ -50,6 +60,18 @@ ACTION_WITNESS = {
     'command':r'command\w*|order(?:ed|s|ing)|demand\w*',
     'explain':r'explain\w*|clarif\w*',
 }
+ACTION_REPORT = {
+    'warn':r'\b(?:warn(?:s|ed)|caution(?:s|ed))\b',
+    'reassure':r'\b(?:reassures?|reassured|comfort(?:s|ed))\b',
+}
+REPORTED_DELIVERY = {
+    'deliberate_pace':r'slowly|deliberately|at a (?:slow|deliberate) pace',
+    'hurried_pace':r'quickly|hurriedly|rapidly|at a (?:fast|hurried|rapid) pace',
+    'unsteady_pace':r'unsteadily|haltingly|at an unsteady pace',
+    'quiet_projection':r'quietly|softly|faintly|in a (?:quiet|soft|faint) voice',
+    'forceful_projection':r'loudly|forcefully|in a (?:loud|forceful) voice',
+}
+REPORTED_LISTENER = r'(?:him|her|them|us|me|you|(?:the|a|an|his|her|their)\s+[\w’-]+)'
 RETURN_OF_SPEECH = re.compile(
     r"\b(?:voice|speech|speaking|words)\b[^.!?;]{0,75}\b"
     r"(?:unbroken|uninterrupted|fluent|steady)(?:\s+again|\s+once more)\b",re.I)
@@ -242,7 +264,38 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
             review(entries[index:index+8])
 
 
-def scene_events(analysis, ledger, biographies):
+def grounded_action(event,witness):
+    """A reported action authorizes one turn. Check pace and projection separately."""
+    action=event['action']
+    verb=ACTION_REPORT[action]
+    reports=[]
+    for clause in re.split(r'[.!?;]',witness):
+        if (report:=re.search(verb,clause,re.I)):
+            before=clause[:report.start()]
+            if not (NONRETURN.search(before) or UNCERTAIN_RETURN.search(before)):
+                reports.append(clause[report.start():])
+    changes={}
+    for axis,change in event['changes'].items():
+        if axis not in ('pace','projection'):
+            changes[axis]=change
+            continue
+        cues=REPORTED_DELIVERY[change]
+        # Read the manner of the reporting verb. What was said, including
+        # loud things and fast things mentioned to a listener, is separate.
+        pattern=(rf'{verb}(?:\s+{REPORTED_LISTENER})?'
+                 rf'(?:\s+\w+ly\s+and)?\s+(?:{cues})\b')
+        if any(re.match(pattern,report,re.I) for report in reports):
+            changes[axis]=change
+    event={**event,'changes':changes}
+    if not reports:
+        event['action']='none'
+    elif not changes or 'duration' not in event:
+        event['extent']='turn'
+        event.pop('duration',None)
+    return event
+
+
+def scene_events(analysis, ledger, biographies, *, breeze_actions=False):
     roles={}
     if ledger.get('revision') not in READABLE_REVISIONS:
         return roles,0
@@ -258,6 +311,8 @@ def scene_events(analysis, ledger, biographies):
                 if event['claim'] not in accepted or not anchor(analysis,part):
                     continue
                 witness=analysis.blocks[part['block']].source[part['start']:part['end']]
+                if breeze_actions and event['action'] in ACTION_REPORT and not event['clears']:
+                    event=grounded_action(event,witness)
                 action=event['action']
                 if (event['extent']!='turn' or event['clears'] or action=='none'
                         or not re.search(r'\b(?:'+ACTION_WITNESS[action]+r')\b',witness,re.I)):
@@ -311,11 +366,11 @@ def report_directions(analysis, reports, roles):
             roles.setdefault(role,[]).append({**event,'id':key(event)[:24]})
 
 
-def projected(analysis, utterances, ledger, biographies, *, source_reports=False):
+def projected(analysis, utterances, ledger, biographies, *, source_reports=False, breeze_actions=False):
     """Score passages in their story time and retain their original reading order."""
     from .cast_timeline import Moment, source_time
 
-    roles,unresolved=scene_events(analysis,ledger,biographies)
+    roles,unresolved=scene_events(analysis,ledger,biographies,breeze_actions=breeze_actions)
     reports = (reported_turn_starts(analysis,analysis.roles if source_reports else roles)
                if source_reports or roles and ledger['revision']>=6 else {})
     if source_reports:
@@ -465,8 +520,17 @@ FORM_AXES = {
 }
 
 
+def action_direction(action,changes,*,breeze):
+    if breeze:
+        for axis,cue in ACTION_DELIVERY.get(action,()):
+            if axis not in changes:
+                return cue
+    return ACTIONS[action]
+
+
 def compose(plan,document,registry,disabled):
     from .performance import candidate_id
+    from .planner import BREEZE_ACTION_RULES
 
     summary=plan['performance']
     redirects={}
@@ -484,7 +548,8 @@ def compose(plan,document,registry,disabled):
             restricted=restricted|{'initiation','breath'}
         added=[CHANGES[change][1] for axis,change in score['changes'].items() if axis not in restricted]
         if not prior and score['action']!='none':
-            added.insert(0,ACTIONS[score['action']])
+            added.insert(0,action_direction(score['action'],score['changes'],
+                                            breeze=plan['rule_revision'] in BREEZE_ACTION_RULES))
         if not added:
             continue
         candidate=dict(prior) if existing else {

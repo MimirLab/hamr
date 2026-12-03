@@ -4,7 +4,7 @@ from .abbreviations import EMAIL_LOCAL
 from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=304
+RULE_NUMBER=305
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate attribution branches use the omitted revision numbers.
 RULE_NUMBERS=(*range(1,184),*range(206,221),*range(300,RULE_NUMBER+1))
@@ -43,6 +43,7 @@ VIEWPOINT_HEADING_RULES=rules_since(117)
 CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49','faithful-50','faithful-51',*SHARED_SPEECH_RULES)
 TASK_LABEL_RULES=('faithful-28','faithful-29','faithful-30','faithful-31','faithful-32',*CONTINUITY_RULES)
 PROGRESSION_RULES=rules_since(304)
+BREEZE_ACTION_RULES=rules_since(305)
 NUMBERING_RULES=('faithful-26','faithful-27',*TASK_LABEL_RULES)
 TABLE_PASSAGE_RULES=('faithful-25',*NUMBERING_RULES)
 AUTHORED_LINE_RULES=('faithful-24',*TABLE_PASSAGE_RULES)
@@ -769,7 +770,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     for issue in flow_issues:
         location=next(b.locator for b in doc.blocks if b.id==issue['block'])
         issues.append({**issue,'location':location,'repair':'Use a verified reading for this exact source occurrence.'})
-    cast_report=casting.report(utterances) if casting else None
+    cast_report=casting.report(utterances,breeze_actions=rule_revision in BREEZE_ACTION_RULES) if casting else None
     if casting and rule_revision in CONTINUED_SENTENCE_RULES:
         from .continued_dialogue import partition_following_sentences
 
