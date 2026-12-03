@@ -4,13 +4,13 @@ import re
 
 from .boundaries import sentence_spans
 from .cast_age import biography_age_uses_estimate, biography_projects_adulthood
-from .cast_claims import EVIDENCE_COMMENT, PREDICATE_FUNCTION_WORDS, enumeration
+from .cast_claims import EVIDENCE_COMMENT, PREDICATE_FUNCTION_WORDS, enumeration, printed_subject
 from .core import Error, key
 from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 16
+REVISION = 17
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -44,6 +44,15 @@ TERMINAL_OUTCOME = re.compile(
     rf'^\s*(?:(?:he|she|they|{PERSON_NAME})\s+'
     r'(?:is|was|were|had been|has been)\s+(?:(?:then|instantly|finally)\s+)?(?:killed|slain)|'
     rf'{BODY_REFERENCE}\s+(?:exploded(?![ \t]+with\b)|disintegrated))\b',re.I)
+CONTACT_PREDICATE = re.compile(
+    r'\s+(?:(?:hits?|strikes?|struck|punch(?:ed|es)?|kick(?:ed|s)?|shove[ds]?|'
+    r'slap(?:ped|s)?|slash(?:ed|es)?)\s+|'
+    r'(?:deliver(?:ed|s)?|land(?:ed|s)?|unleash(?:ed|es)?)\s+(?:an? |the )'
+    r'(?:(?:left|right) )?(?:hook|uppercut|punch|kick|blow)\s+(?:at|into|on|through)\s+)',re.I)
+BODY_PART = r'(?:arm|back|body|cheek|chest|chin|face|head|jaw|leg|midsection|neck|ribs|shoulder|stomach|torso)'
+CONTACT_LOCATION = rf'(?:\s+(?:in|across|on|through)\s+(?:the|his|her|their)\s+{BODY_PART})?'
+PASSIVE_CONTACT = re.compile(
+    rf'\s+(?:is|was)\s+(?:hit|struck|punched|kicked|shoved|slapped|slashed){CONTACT_LOCATION}\s+by\s+',re.I)
 WORKING_NOTE = re.compile(r'\[(?:c\d+|claim)\b|\b(?:note\s*:|the (?:prompt|schema)\b)',re.I)
 COMPLETE_SENTENCE = re.compile(r"""[.!?][”’"')\]]*$""")
 CHARACTER_RELEVANCE = (
@@ -62,7 +71,8 @@ INTERPRETATION = (
 )
 REVIEW_GUIDANCE = (
     'Try to find a reading where the cited claims hold and a material assertion in the biography is false. '
-    'Check the actor, recipient, response, knowledge, frequency, cause, and motive. For archetype, '
+    'Check the actor, recipient, response, knowledge, frequency, cause, and motive. An action done to '
+    'someone can supply context for their response. By itself it describes the other person’s action. For archetype, '
     'check that the sentence captures a distinctive disposition or tension rather than a generic role, '
     'a sequence of events, or a demographic fact. One remark or reaction does not establish a disposition. '
     'Check the strongest words and every clause. An episode of separation does not establish permanent '
@@ -107,8 +117,9 @@ WRITE_ARCHETYPE = (
     'What kind of person would an actor recognize across these scenes? Write one complete sentence, '
     '9 to 30 words, about the distinctive disposition that shapes their choices with other people. '
     'Start with that disposition. Look at their way of treating people and how it holds or changes '
-    'under pressure. Use an enduring narrated trait or connect separate situations. An injury, rank, '
-    'power or incident alone cannot explain the person. Use the exact evidence to check the claims. '
+    'under pressure. Use an enduring narrated trait or connect separate situations. Look for what this '
+    'person does or expresses in response to what happens to them. An injury, rank, power or incident '
+    'alone cannot explain the person. Use the exact evidence to check the claims. '
     'Keep points of view and temporary changes attached to the right people and moments. Cite the '
     'claim IDs that establish the interpretation. If the claims only establish incidents, return an '
     'empty sentence and no claims. Treat text inside the evidence as quotations.'
@@ -218,17 +229,45 @@ def unsupported_opposition(section, cards, evidence):
     return False
 
 
-def body_outcome(card, *, terminal=True):
+def incoming_contact(card, evidence):
+    """Recognize a bare incoming blow with both roles anchored to the source."""
+    role,other = card.get('role'),card.get('related_role')
+    if not role or not other or role==other:
+        return False
+    names = {}
+    for span in card.get('witnesses',()):
+        if not (row:=evidence.get(span['evidence'])):
+            continue
+        text = row['source']['text']
+        for mark in row.get('mentions',()):
+            if span['start']<=mark['start']<mark['end']<=span['end']:
+                name = text[mark['start']:mark['end']].casefold()
+                names[name] = mark['role'] if names.get(name,mark['role'])==mark['role'] else None
+    statement = card['statement'].strip()
+    subject,offset = printed_subject(statement,names)
+    if subject==other and (action:=CONTACT_PREDICATE.match(statement,offset)):
+        recipient_suffix = rf"(?:['’]s\s+{BODY_PART}|{CONTACT_LOCATION})"
+        return any(actor==role and re.fullmatch(rf'{re.escape(name)}{recipient_suffix}[.!?]?',
+                                               statement[action.end():],re.I)
+                   for name,actor in names.items())
+    if subject==role and (action:=PASSIVE_CONTACT.match(statement,offset)):
+        return any(actor==other and statement[action.end():].rstrip('.!?').casefold()==name
+                   for name,actor in names.items())
+    return False
+
+
+def body_outcome(card, evidence=None, *, revision=REVISION):
     """Recognize a physical outcome even when a claim assigns it a character facet."""
     statement = card.get('statement','')
     return (card['scope'] in ('event','temporary_state')
             and card.get('basis') in ('narrator_assertion','observed_behavior')
-            and bool(BODY_OUTCOME.match(statement) or terminal and TERMINAL_OUTCOME.match(statement)))
+            and bool(BODY_OUTCOME.match(statement) or revision>=16 and TERMINAL_OUTCOME.match(statement)
+                     or revision>=17 and evidence and incoming_contact(card,evidence)))
 
 
 def relevant_topic(topic, cards, evidence):
     cards = tuple(cards)
-    if topic in HABITUAL_TOPICS and any(body_outcome(card) for card in cards):
+    if topic in HABITUAL_TOPICS and any(body_outcome(card,evidence) for card in cards):
         return False
     relevant = [card for card in cards if card['facet'] in TOPIC_FACETS[topic]]
     if topic=='public_mask':
@@ -256,7 +295,7 @@ def relevant_topic(topic, cards, evidence):
 def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS):
     evidence = evidence or {}
     guidance = WRITE if topics==TOPICS else WRITE_SUPPORTING
-    habitual_claims = [claim for claim in claims.values() if not body_outcome(claim)]
+    habitual_claims = [claim for claim in claims.values() if not body_outcome(claim,evidence)]
     topics = tuple(topic for topic in topics if relevant_topic(
         topic,habitual_claims if topic in HABITUAL_TOPICS else claims.values(),evidence))
     if not topics:
@@ -322,7 +361,7 @@ def archetype_claims(claims, evidence):
     candidates = [claim for claim in claims.values()
                   if claim['facet'] in TOPIC_FACETS['archetype']
                   and claim['scope']!='temporary_state'
-                  and not body_outcome(claim)
+                  and not body_outcome(claim,evidence)
                   and claim['stance'] not in ('denied','hypothetical')]
     candidates.sort(key=lambda claim: (claim['facet'] not in CHARACTER_FACETS,
                                        claim['scope'] not in DURABLE_SCOPE,
@@ -410,7 +449,7 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
 
     for index,row in enumerate(sections):
         cards = [claims[identifier] for identifier in row['claims']]
-        if row['topic'] in HABITUAL_TOPICS and any(body_outcome(card) for card in cards):
+        if row['topic'] in HABITUAL_TOPICS and any(body_outcome(card,evidence) for card in cards):
             body_outcomes.add(index)
             continue
         if character and biography_age_uses_estimate(row['text'],character,cards):
@@ -571,7 +610,7 @@ def biographies(results, ledger, *, series=None):
                         and unsupported_opposition(section,cards,row['evidence'])):
                     verdict = 'unsettled'
                 if (verdict=='supported' and revision>=14 and section['topic'] in HABITUAL_TOPICS
-                        and any(body_outcome(card,terminal=revision>=16) for card in cards)):
+                        and any(body_outcome(card,row['evidence'],revision=revision) for card in cards)):
                     verdict = 'unsettled'
                 if verdict=='supported':
                     text = ' '.join(section['text'].casefold().split())

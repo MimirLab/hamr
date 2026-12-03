@@ -441,6 +441,46 @@ def test_terminal_body_outcome_cannot_turn_one_battle_into_a_habitual_portrayal(
     assert {claim['id'] for claim in bio['claims']}==claims.keys()
 
 
+@pytest.mark.parametrize(('statement','incoming'),[
+    ("Mira delivered a right hook through Rook's midsection.",True),
+    ('Mira punched Rook in the stomach.',True),
+    ('Rook was struck in the stomach by Mira.',True),
+    ('Mira struck Rook, who laughed in her face.',False),
+    ('Rook grinned after Mira struck him.',False),
+    ("Mira noticed Rook's hand shaking.",False),
+    ('Rook punched Mira in the stomach.',False),
+])
+def test_archetype_distinguishes_an_incoming_blow_from_character_behavior(statement,incoming):
+    observed = {'role':'rook','related_role':'mira','scope':'event','stance':'asserted',
+                'basis':'narrator_assertion','facet':'relationships'}
+    mentions = [{'role':name.lower(),'start':statement.index(name),'end':statement.index(name)+len(name)}
+                for name in ('Rook','Mira')]
+    row = {'id':'blow','chapter':2,'scene':2,'mentions':mentions,
+           'source':{'text':statement,'block':'second','start':0}}
+    evidence = {'blow':row,'taunt':{'id':'taunt','chapter':1,'scene':1}}
+    claim = {**observed,'id':'contact','statement':statement,'support':['blow'],
+             'witnesses':[{'evidence':'blow','start':0,'end':len(statement)}]}
+    taunt = {**observed,'id':'taunt','statement':'Rook boasted in front of Mira.','support':['taunt']}
+    claims = {'taunt':taunt,'contact':claim}
+    assert cast_persona.body_outcome(claim,evidence)==incoming
+    assert cast_persona.relevant_topic('archetype',claims.values(),evidence)==(not incoming)
+    assert ('contact' in cast_persona.archetype_claims(claims,evidence))==(not incoming)
+    if incoming:
+        section = {'topic':'archetype','text':'Rook meets trouble with boasts to make his opponents hesitate.',
+                   'claims':list(claims)}
+        verdicts,_ = cast_persona.verify(lambda:pytest.fail('A bare blow reached the portrait reviewer'),
+                                         [section],claims,evidence)
+        assert verdicts==['unsettled']
+        accepted = {'rook':{'claims':claims,'evidence':evidence,'review':{},'unresolved':[]}}
+        personas = {'rook':{'saved':{'sections':[section],'verdicts':['supported'],'claims':list(claims)}}}
+        legacy = dict(cast_persona.biographies(accepted,{'personas':personas,'persona_revision':16}))['rook']
+        assert legacy['sections']==[section]
+        biography = dict(cast_persona.biographies(accepted,{
+            'personas':personas,'persona_revision':cast_persona.REVISION}))['rook']
+        assert biography['sections']==[]
+        assert {card['id'] for card in biography['claims']}==claims.keys()
+
+
 def test_a_pitch_only_edition_brief_keeps_printed_pronunciation():
     role = {'id':'bea','label':'Bea','brief':'Use a low-pitched speaking voice.'}
     witnesses = [{'id':'reported','authority':'explicit_voice',
