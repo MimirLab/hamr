@@ -200,6 +200,65 @@ def test_biography_public_mask_requires_a_sustained_social_presentation():
     assert cast_persona.relevant_topic('public_mask',[injury,recurring],evidence)
 
 
+def test_native_archetype_and_phrasing_are_independent_checked_decisions():
+    role = {'id':'bea','label':'Bea'}
+    words = 'Bea always made the newcomers laugh before she asked them to join.'
+    evidence = {'arrival':{'id':'arrival','chapter':1,'scene':1,
+                           'source':{'text':words,'block':'one','start':0}}}
+    claim = {'id':'habit','role':'bea','facet':'public_mask','scope':'recurring_habit',
+             'basis':'narrator_assertion','stance':'asserted','statement':words,
+             'witnesses':[{'evidence':'arrival','start':0,'end':len(words)}]}
+    accepted = {'bea':{'claims':{'habit':claim},'evidence':evidence,'review':{},'unresolved':[]}}
+    persona = {'personas':{},'persona_revision':cast_persona.REVISION}
+    sentence = 'A playful host who uses humor to help newcomers feel they belong.'
+    model = Model([{'sentence':sentence,'claims':['c1']},{'s1':'supported'},{'sections':[]}])
+    cast_persona.complete(lambda:model,accepted,{'bea':'Bea'},persona,lambda *stage:None)
+    assert model.calls[0]['accepted_claims']['c1']['source'][0]['words']==words
+    assert list(model.calls[1]['questions'])==['s1']
+    assert model.calls[1]['state']['s1']['source'][0]['words']==words
+    cast_persona.complete(lambda:pytest.fail('Completed portrait was recomputed'),accepted,{'bea':'Bea'},
+                          persona,lambda *stage:None)
+    biographies = list(cast_persona.biographies(accepted,persona))
+    biography = dict(biographies)['bea']
+    assert biography['sections']==[{'topic':'archetype','text':sentence,'claims':['habit']}]
+    ledger = {'revision':cast_actor.REVISION,'profiles':{}}
+    graph = SimpleNamespace(roles={'bea':role},source_presentations={},discovery={'dialogue_turns':[]})
+    actor = Model([acoustic_reply(),{'gesture':'playful turns'}])
+    cast_actor.complete(lambda:actor,biographies,graph,ledger,lambda *stage:None)
+    assert actor.calls[1]['portrayal']==[{'topic':'archetype','text':sentence}]
+    assert actor.calls[1]['available_gestures']['playful turns']==cast_actor.PHRASING['playful turns']
+    proposal = cast_actor.inspect(role,biography,ledger)
+    assert proposal['portrayal_gesture']['choice']=='playful turns'
+    assert proposal['profile']['resonance']==acoustic_reply()['resonance']
+    assert 'Lift lightly into an aside' in proposal['reference_direction']
+
+
+def test_archetype_selection_keeps_independent_scenes_and_other_playable_facts():
+    evidence = {'one':{'chapter':1,'scene':1},'two':{'chapter':2,'scene':2}}
+    claims = {identifier:{'id':identifier,'facet':facet,'scope':scope,'support':[source],
+                          'stance':'asserted','basis':'narrator_assertion'}
+              for identifier,facet,scope,source in (
+        ('rank','social_formation','identity','one'),
+        ('dismissal','public_mask','event','one'),
+        ('motive','wants_and_costs','event','one'),
+        ('retreat','relationships','event','two'),
+    )}
+    result = cast_persona.archetype_claims(claims,evidence)
+    assert list(result)==['dismissal','retreat','motive','rank']
+
+
+def test_a_pitch_only_edition_brief_keeps_printed_pronunciation():
+    role = {'id':'bea','label':'Bea','brief':'Use a low-pitched speaking voice.'}
+    witnesses = [{'id':'reported','authority':'explicit_voice',
+                  'direction':'Speak English with a faint Spanish accent.',
+                  'source':{'text':'She spoke with a faint Spanish accent'}}]
+    projection,_ = cast_actor.project(role,{'claims':[],'sections':[]},source_voice_fit=18,
+                                     pronunciation_witnesses=witnesses)
+    assert cast_actor.fixed_properties(projection)['pitch']['value']=='low'
+    accent,_ = cast_actor.pronunciation(None,projection)
+    assert accent['accent_authority']=='explicit_voice' and accent['accent_claims']==['reported']
+
+
 def test_voice_contrast_keeps_durable_identity_and_revises_open_choices():
     role,biography = character()
     second = {'id':'lee','label':'Lee'}

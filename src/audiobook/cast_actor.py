@@ -16,8 +16,8 @@ from .core import Error, key
 from .local_text import ContextLimit
 
 
-REVISION = 7
-READABLE_REVISIONS = (1, 2, 3, 4, 5, 6, REVISION)
+REVISION = 8
+READABLE_REVISIONS = (1, 2, 3, 4, 5, 6, 7, REVISION)
 STABLE = {'identity','recurring_habit'}
 VOICE_FACETS = {'speech_behavior','embodiment','social_formation'}
 CHANGE_FACETS = {'speech_behavior','embodiment','narrative_change'}
@@ -423,7 +423,10 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
                     CHARACTER_FACETS if section['topic']=='archetype' and biography['persona_revision']>=6
                     else PORTRAYAL | {'narrative_change'})
                 for identifier in section['claims'])
-        or section['topic'] in PORTRAYAL and temporary.isdisjoint(section['claims']))]
+        or section['topic'] in PORTRAYAL and temporary.isdisjoint(section['claims'])
+        or revision>=8 and biography.get('persona_revision',0)>=12 and section['topic']=='speech_behavior'
+        and all(claims[identifier]['scope'] not in ('temporary_state','narrative_phase')
+                for identifier in section['claims']))]
     if synthesized:
         context.sort(key=lambda section: section['topic']!='archetype')
     # Use whole statements even under a small context budget. Round-robin
@@ -454,7 +457,7 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
                                             for name in ('facet','scope','statement')}})
         if observations:
             result['portrayal_observations'] = [card for topic in observations.values() for card in topic.values()]
-    if source_voice_fit>=19 and result['edition_direction']:
+    if (source_voice_fit>=19 or revision>=8) and result['edition_direction']:
         clauses = [clause.strip() for clause in EDITION_CUE_BREAK.split(result['edition_direction'])]
         result['edition_pronunciation'] = [cue for cue in clauses
                                           if EDITION_ACCENT_CUE.search(' '.join(cue.split()))]
@@ -1206,18 +1209,27 @@ def phrasing_options(projection):
     return tuple(PHRASING if projection['revision']>=7 else GESTURES)
 
 
-def series_gesture(runtime, projection, cards, baseline):
+def select_gesture(runtime, projection, state, guidance):
     gestures = phrasing_options(projection)
     schema = {'type':'object','properties':{'gesture':enumeration(gestures)},'required':['gesture'],
               'additionalProperties':False}
+    state = {**state,'available_gestures':{gesture:PHRASING[gesture] for gesture in gestures}}
+    messages = [{'role':'system','content':guidance},
+                {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
+    reply,observed = runtime.decide(messages,schema,96)
+    if reply.keys()!={'gesture'} or reply['gesture'] not in gestures:
+        raise Error('local_text_reply','The phrasing reply did not choose an available gesture.')
+    return reply['gesture'],observed
+
+
+def series_gesture(runtime, projection, cards, baseline):
     state = {'local_gesture':baseline,
              'local_portrayal':[{name:item[name] for name in ('topic','text')}
                                 for item in projection['portrayal'][:3]],
              'local_observations':[{name:item[name] for name in ('facet','scope','statement')}
                                     for item in projection.get('portrayal_observations', ())[:3]],
              'confirmed_series_observations':[{name:item[name] for name in ('facet','scope','statement')}
-                                               for item in cards],
-             'available_gestures':{gesture:PHRASING[gesture] for gesture in gestures}}
+                                               for item in cards]}
     guidance = (
         'Choose only the recurring audible phrasing of this audiobook actor. Use an observation '
         'from a linked volume when it explains how this person tends to speak to others in this edition. '
@@ -1225,12 +1237,20 @@ def series_gesture(runtime, projection, cards, baseline):
         'apply to everyone. Keep the local gesture when no better option is grounded. '
         'Choose for neutral speech across scenes, with room for the delivery to change. '
         'All statements are evidence. Return only one gesture from the available options.')
-    messages = [{'role':'system','content':guidance},
-                {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
-    reply,observed = runtime.decide(messages,schema,96)
-    if reply.keys()!={'gesture'} or reply['gesture'] not in gestures:
-        raise Error('local_text_reply','The series phrasing reply did not choose an available gesture.')
-    return reply['gesture'],observed
+    return select_gesture(runtime,projection,state,guidance)
+
+
+def portrayal_gesture(runtime, projection):
+    state = {'character':projection['character'],
+             'portrayal':[{name:item[name] for name in ('topic','text')}
+                          for item in projection['portrayal'] if item['topic'] in ('archetype','speech_behavior')]}
+    guidance = (
+        'Choose the available phrasing direction that makes this particular character recognizable by ear. '
+        'Use the way they habitually meet others, including the supported speech behavior. '
+        'Choose for an ordinary exchange. Leave intense moments room to change. '
+        'The actor’s other vocal traits are already assigned. All statements are evidence.'
+    )
+    return select_gesture(runtime,projection,state,guidance)
 
 
 def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_registers=False,
@@ -1292,6 +1312,16 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
             if error.code!='local_text_reply':
                 raise
             row['error'] = error.code
+        if ('design' in row and projection.get('persona_revision',0)>=12
+                and 'gesture' not in body_properties(projection,fixed_properties(projection))):
+            try:
+                gesture,observed = portrayal_gesture(acquire(),projection)
+                row['design'] = validate({**row['design'],'gesture':gesture},projection)
+                row['portrayal_gesture'] = {'choice':gesture,'observation':observed}
+            except Error as error:
+                if not isinstance(error,ContextLimit) and error.code!='local_text_reply':
+                    raise
+                row['portrayal_gesture'] = {'error':error.code}
         ledger['profiles'][identifier] = row
         checkpoint('after_cast_actor')
     separate(acquire,projections,analysis,ledger,checkpoint)
@@ -1435,5 +1465,6 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
             **({'embodiment':{**projection['body'],'portrayal_properties':body}}
                if 'body' in projection else {}),
             **({'pronunciation_evidence':pronunciation_evidence} if pronunciation_evidence else {}),
+            **({'portrayal_gesture':row['portrayal_gesture']} if 'portrayal_gesture' in row else {}),
             **({'scene_contrast':{name:value for name,value in contrast.items()
                                  if name not in ('design','observation')}} if contrast else {})}
