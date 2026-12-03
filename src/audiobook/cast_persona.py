@@ -10,7 +10,7 @@ from .local_judgment import choose
 from .local_text import ContextLimit
 
 
-REVISION = 13
+REVISION = 14
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -32,6 +32,12 @@ OPPOSITION_FUNCTION_WORDS = PREDICATE_FUNCTION_WORDS | frozenset((
     'though','wants','would','even','only','could','still','these','those'))
 
 PORTRAYAL_TOPICS = {'archetype', 'wants_and_costs', 'public_mask', 'relationships', 'contradictions_and_change'}
+HABITUAL_TOPICS = (PORTRAYAL_TOPICS - {'contradictions_and_change'}) | {'speech_behavior'}
+BODY_OUTCOME = re.compile(
+    r"^\s*(?:(?:the|his|her|their) body|(?:the )?(?-i:[A-Z][\w-]*(?: [A-Z][\w-]*){0,4})['’]s body)\s+"
+    r"(?:is|was|had been|has been)\s+(?:(?:then|soon|almost|completely|entirely)\s+){0,2}"
+    r"(?:destroyed|reduced to|consumed|disintegrated|burn(?:ed|t) away|(?:made |left )?unrecognizable)\b",
+    re.I)
 WORKING_NOTE = re.compile(r'\[(?:c\d+|claim)\b|\b(?:note\s*:|the (?:prompt|schema)\b)',re.I)
 COMPLETE_SENTENCE = re.compile(r"""[.!?][”’"')\]]*$""")
 CHARACTER_RELEVANCE = (
@@ -206,7 +212,17 @@ def unsupported_opposition(section, cards, evidence):
     return False
 
 
+def body_outcome(card):
+    """Recognize a physical outcome even when a claim assigns it a character facet."""
+    return (card['scope'] in ('event','temporary_state')
+            and card.get('basis') in ('narrator_assertion','observed_behavior')
+            and bool(BODY_OUTCOME.match(card.get('statement',''))))
+
+
 def relevant_topic(topic, cards, evidence):
+    cards = tuple(cards)
+    if topic in HABITUAL_TOPICS and any(body_outcome(card) for card in cards):
+        return False
     relevant = [card for card in cards if card['facet'] in TOPIC_FACETS[topic]]
     if topic=='public_mask':
         return any(card['scope'] in DURABLE_SCOPE or card['scope']=='narrative_phase' for card in relevant)
@@ -291,6 +307,7 @@ def archetype_claims(claims, evidence):
     candidates = [claim for claim in claims.values()
                   if claim['facet'] in TOPIC_FACETS['archetype']
                   and claim['scope']!='temporary_state'
+                  and not body_outcome(claim)
                   and claim['stance'] not in ('denied','hypothetical')]
     candidates.sort(key=lambda claim: (claim['facet'] not in CHARACTER_FACETS,
                                        claim['scope'] not in DURABLE_SCOPE,
@@ -372,11 +389,15 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
     unsettled = set()
     estimated_ages = set()
     projected_adulthood = set()
+    body_outcomes = set()
     def claim_summary(card):
         return {name:card[name] for name in ('statement','scope','basis','stance')}
 
     for index,row in enumerate(sections):
         cards = [claims[identifier] for identifier in row['claims']]
+        if row['topic'] in HABITUAL_TOPICS and any(body_outcome(card) for card in cards):
+            body_outcomes.add(index)
+            continue
         if character and biography_age_uses_estimate(row['text'],character,cards):
             estimated_ages.add(index)
             continue
@@ -433,7 +454,9 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
         observed = {**(observed or {}),'attributed_age_estimates':sorted(estimated_ages)}
     if projected_adulthood:
         observed = {**(observed or {}),'unwitnessed_adulthood':sorted(projected_adulthood)}
-    withheld = unsettled | estimated_ages | projected_adulthood
+    if body_outcomes:
+        observed = {**(observed or {}),'episode_body_outcomes':sorted(body_outcomes)}
+    withheld = unsettled | estimated_ages | projected_adulthood | body_outcomes
     return [('unsettled' if index in withheld else 'supported' if index in exact else reply[f's{index+1}'])
             for index in range(len(sections))],observed
 
@@ -530,6 +553,9 @@ def biographies(results, ledger, *, series=None):
                     verdict = 'unsettled'
                 if (verdict=='supported' and ledger.get('persona_revision',0)>=9
                         and unsupported_opposition(section,cards,row['evidence'])):
+                    verdict = 'unsettled'
+                if (verdict=='supported' and ledger.get('persona_revision',0)>=14
+                        and section['topic'] in HABITUAL_TOPICS and any(body_outcome(card) for card in cards)):
                     verdict = 'unsettled'
                 if verdict=='supported':
                     text = ' '.join(section['text'].casefold().split())

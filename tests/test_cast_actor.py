@@ -247,6 +247,36 @@ def test_archetype_selection_keeps_independent_scenes_and_other_playable_facts()
     assert list(result)==['dismissal','retreat','motive','rank']
 
 
+def test_terminal_body_outcome_cannot_turn_one_battle_into_a_habitual_portrayal():
+    evidence = {'battle':{'id':'battle','chapter':1,'scene':8},
+                'aftermath':{'id':'aftermath','chapter':2,'scene':1},
+                'arrival':{'id':'arrival','chapter':3,'scene':1}}
+    observed = {'scope':'event','stance':'asserted','basis':'narrator_assertion'}
+    laugh = {**observed,'id':'laugh','facet':'speech_behavior','support':['battle'],
+             'statement':'Rook laughs while defending himself.'}
+    fate = {**observed,'id':'fate','facet':'wants_and_costs','support':['aftermath'],
+            'statement':"Rook's body is destroyed by fire."}
+    fear = {**observed,'id':'fear','facet':'wants_and_costs','support':['arrival'],
+            'statement':'Rook fears his body will be destroyed.'}
+    claims = {'laugh':laugh,'fate':fate,'fear':fear}
+    assert not cast_persona.relevant_topic('archetype',[laugh,fate],evidence)
+    assert cast_persona.relevant_topic('archetype',[laugh,fear],evidence)
+    assert set(cast_persona.archetype_claims(claims,evidence))=={'laugh','fear'}
+
+    section = {'topic':'archetype','text':'Rook meets threats with a playful laugh.',
+               'claims':['laugh','fate']}
+    verdicts,receipt = cast_persona.verify(lambda:pytest.fail('Event-only proof reached the model'),
+                                          [section],claims,evidence)
+    assert verdicts==['unsettled'] and receipt['episode_body_outcomes']==[0]
+
+    accepted = {'rook':{'claims':claims,'evidence':evidence,'review':{},'unresolved':[]}}
+    personas = {'rook':{'saved':{'sections':[section],'verdicts':['supported'],
+                                'claims':['laugh','fate']}}}
+    bio = dict(cast_persona.biographies(accepted,{'personas':personas,'persona_revision':14}))['rook']
+    assert bio['sections']==[]
+    assert {claim['id'] for claim in bio['claims']}==claims.keys()
+
+
 def test_a_pitch_only_edition_brief_keeps_printed_pronunciation():
     role = {'id':'bea','label':'Bea','brief':'Use a low-pitched speaking voice.'}
     witnesses = [{'id':'reported','authority':'explicit_voice',
