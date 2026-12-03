@@ -844,6 +844,35 @@ def test_casting_biography_keeps_exact_verified_cards_and_reviews_new_interpreta
     assert not projection['portrayal']
 
 
+def test_biography_distinguishes_a_child_from_the_adults_she_encounters():
+    from audiobook import cast_age, cast_persona
+
+    age = {'id':'age','statement':'Bea stated she was nine years old.','scope':'identity',
+           'basis':'self_report','stance':'asserted','facet':'social_formation','support':[]}
+    victory = {**age,'id':'victory','basis':'narrator_assertion',
+               'statement':'Bea was still a child, but she could defeat grown adults.'}
+    future = {**victory,'id':'future','scope':'narrative_phase',
+              'statement':'As an adult, Bea remained fearless.'}
+    section = {'topic':'identity_and_formation','text':'Bea’s fearlessness persists into adulthood.',
+               'claims':['age','victory']}
+    claims = {card['id']:card for card in (age,victory)}
+
+    def no_model():
+        pytest.fail('An absent adult phase must be withheld without a second model opinion.')
+
+    verdicts,review = cast_persona.verify(no_model,[section],claims,character='Bea')
+    assert verdicts==['unsettled'] and review=={'unwitnessed_adulthood':[0]}
+    assert not cast_age.biography_projects_adulthood(victory['statement'],'Bea',[age,victory])
+    assert not cast_age.biography_projects_adulthood(section['text'],'Bea',[age,future])
+
+    saved = {'sections':[section],'verdicts':['supported'],'character':'Bea','claims':list(claims)}
+    accepted = {'bea':{'claims':claims,'evidence':{},'unresolved':[],'review':{}}}
+    ledger = {'persona_revision':10,'personas':{'bea':{'example':saved}}}
+    biography = dict(cast_persona.biographies(accepted,ledger))['bea']
+    assert not biography['sections']
+    assert {row['id'] for row in biography['claims']}==claims.keys()
+
+
 def test_biography_selects_verified_card_text_without_asking_the_model_to_rewrite_it():
     from audiobook import cast_persona
 
