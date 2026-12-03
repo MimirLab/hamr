@@ -78,6 +78,104 @@ def test_pronunciation_keeps_literal_edition_override_and_rejects_an_invented_bl
     assert output=={'accent':'London English','accent_claims':[],'accent_authority':'edition_direction'}
 
 
+def test_actor_refresh_removes_old_spurious_accent_and_reuses_other_designs():
+    roles={'dara':{'id':'dara','label':'Dara','brief':'Cast a stoic warrior.'},
+           'mina':{'id':'mina','label':'Mina'}}
+    biographies=[(role,{'claims':[{'id':role,'facet':'speech_behavior','scope':'identity',
+                                  'basis':'narrator_assertion','stance':'asserted',
+                                  'statement':f'{row["label"]} speaks plainly.'}],'sections':[]})
+                 for role,row in roles.items()]
+    analysis=SimpleNamespace(roles=roles,source_voice_fit=18,source_presentations={},
+                             discovery={'dialogue_turns':[]})
+    ledger={'revision':cast_actor.REVISION,'profiles':{}}
+    design=acoustic_reply() | {'age':'adult','gesture':'compact turns'}
+    previous=Model([{'source':'edition','accent':'Cast a stoic warrior.'},
+                    {'authority':'edition_direction'},design,acoustic_reply()])
+    cast_actor.complete(lambda:previous,biographies,analysis,ledger,lambda _:None)
+    mina=ledger['profiles']['mina']
+    legacy=cast_actor.inspect(roles['dara'],biographies[0][1],ledger,source_voice_fit=18)
+    assert legacy['profile']['accent']=='Cast a stoic warrior.'
+    assert cast_actor.inspect(roles['dara'],biographies[0][1],ledger,source_voice_fit=19)['status']=='needs_refresh'
+
+    analysis.source_voice_fit=19
+    current=Model([design])
+    cast_actor.complete(lambda:current,biographies,analysis,ledger,lambda _:None)
+    proposal=cast_actor.inspect(roles['dara'],biographies[0][1],ledger,source_voice_fit=19)
+    assert 'Cast a stoic warrior.' not in proposal['reference_direction']
+    assert proposal['voice_routes']=={'archetype':'stoic-warrior'}
+    assert len(current.calls)==1
+    assert ledger['profiles']['mina']==mina
+
+
+@pytest.mark.parametrize('brief',[
+    'Cast a stoic warrior.',
+    'Accent the first syllable. Speak   English clearly.',
+    'Speak all the words in English. Give the voice an unearthly ring.',
+])
+def test_acoustic_directions_stay_out_of_edition_pronunciation(brief):
+    from audiobook.cast_reference import reference_fields
+
+    role={'id':'dara','label':'Dara','brief':brief}
+    biography={'claims':[], 'sections':[]}
+    old,_=cast_actor.project(role,biography,source_voice_fit=18)
+    current,_=cast_actor.project(role,biography,source_voice_fit=19)
+    assert 'edition_pronunciation' not in old
+    assert current['edition_pronunciation']==[]
+    assert key(current)!=key(old)
+    assert cast_actor.pronunciation(None,current)==(cast_actor.editorial_pronunciation(),None)
+    model=Model([acoustic_reply() | {'age':'adult','gesture':'compact turns'}])
+    profile,_=cast_actor.request(model,current)
+    assert model.calls[0]['edition_direction']==brief
+    ledger={'revision':cast_actor.REVISION,'profiles':{'dara':{'input_sha256':key(current),'design':profile}}}
+    proposal=cast_actor.inspect(role,biography,ledger,source_voice_fit=19)
+    direction=reference_fields(proposal,42)['instruction']
+    assert 'accent' not in direction.casefold()
+    if brief=='Cast a stoic warrior.':
+        assert 'quiet authority' in direction and ' pitch' not in direction
+    assert cast_actor.inspect(role,biography,ledger,source_voice_fit=18)['status']=='needs_refresh'
+
+
+def test_edition_selects_only_the_written_pronunciation_clause():
+    role,biography=character()
+    role['brief']='Cast a stoic warrior; Use London English with clear articulation.'
+    projection,_=cast_actor.project(role,biography,source_voice_fit=19)
+    model=Model([
+        {'source':'edition','accent':'Cast a stoic warrior'},
+        {'source':'edition','accent':'London English'},
+        {'authority':'edition_direction'},
+    ])
+    profile,history=cast_actor.pronunciation(model,projection)
+    assert model.calls[0]['edition_instruction']=='Use London English with clear articulation.'
+    assert 'review' not in history[0]
+    assert profile=={'accent':'London English','accent_claims':[],'accent_authority':'edition_direction'}
+    design,_=cast_actor.request(Model([acoustic_reply() | {'gesture':'compact turns'}]),projection,accent=profile)
+    ledger={'revision':cast_actor.REVISION,'profiles':{role['id']:{'input_sha256':key(projection),
+            'design':design,'pronunciation_observation':history}}}
+    proposal=cast_actor.inspect(role,biography,ledger,source_voice_fit=19)
+    assert proposal['pronunciation_evidence']=={'edition_clause':'Use London English with clear articulation.'}
+
+
+def test_an_edition_acoustic_brief_does_not_block_the_characters_regional_route():
+    role,biography=character()
+    role['brief']='Cast a stoic warrior with a clear voice.'
+    biography['claims'][0]['statement']='Bea grew up in Boston.'
+    projection,_=cast_actor.project(role,biography,source_voice_fit=19)
+    profile,history=cast_actor.pronunciation(None,projection)
+    assert history==[{'source_witness':'Bea grew up in Boston.','pronunciation_route':'boston'}]
+    assert profile['accent_authority']=='cultural_default'
+
+
+def test_negative_edition_pronunciation_context_cannot_be_selected_as_a_cue():
+    role,biography=character()
+    role['brief']='Do not use London English. Cast a stoic warrior.'
+    projection,_=cast_actor.project(role,biography,source_voice_fit=19)
+    model=Model([{'source':'general','accent':'general'}])
+    profile,history=cast_actor.pronunciation(model,projection)
+    assert model.calls[0]['edition_instruction']=='Do not use London English.'
+    assert 'review' not in history[0]
+    assert profile==cast_actor.editorial_pronunciation()
+
+
 def test_pronunciation_declines_adult_language_as_an_accent_and_clears_generic_citation():
     role,biography = character()
     biography['claims'][0]['statement'] = 'Bea studied Polish in adulthood for a trip.'

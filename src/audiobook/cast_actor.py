@@ -216,6 +216,12 @@ FORMATIVE_LANGUAGE = re.compile(
     r'English\b')
 EDITION_PRONUNCIATION = re.compile(
     r'\b(?:accent\w*|dialect|pronunci\w*|(?:speak|use)\b[^.!?]*\bEnglish)\b',re.I)
+EDITION_CUE_BREAK = re.compile(
+    r'(?<=[.!?])\s+|\s*[;\n]\s*|\s+(?:and|but)\s+(?=(?:use|speak|give|keep|retain)\b)',re.I)
+EDITION_ACCENT_CUE = re.compile(
+    r'\b(?:accented|dialect|pronunci\w*)\b|\baccent\b(?!\s+(?:the|a|an|on)\b)'
+    r'|\b(?:use|speak|keep|retain) (?:[\w-]+ ){1,5}(?<!\bin )(?<!\bthe )English\b'
+    r'|\bEnglish\s+with\s+[^.!?;]+\b(?:influence|brogue|twang|drawl)\b',re.I)
 PRONUNCIATION_CLAUSE_BREAK = re.compile(
     r'(?<=[.!?;])\s+|\s+(?:but|before|although|whereas)\s+|'
     r'\s+and\s+(?=(?:(?:he|she|they)\s+)?(?:learn\w*|stud(?:ied|ying)|took\s+lessons)\b)',re.I)
@@ -238,9 +244,18 @@ def editorial_pronunciation():
     return {'accent':EDITORIAL_ACCENT,'accent_authority':'editorial','accent_claims':[]}
 
 
+def edition_cues(projection):
+    """Return pronunciation clauses for new briefs and preserve old receipt behavior."""
+    return projection.get('edition_pronunciation',
+                          [projection['edition_direction']] if projection['edition_direction'] else [])
+
+
 def default_pronunciation(projection, history):
     """A short, literal language history can survive an uncertain model choice."""
-    if projection['revision']<5 or EDITION_PRONUNCIATION.search(projection['edition_direction']):
+    explicit = projection.get('edition_pronunciation')
+    if explicit is None:
+        explicit = EDITION_PRONUNCIATION.search(projection['edition_direction'])
+    if projection['revision']<5 or explicit:
         return editorial_pronunciation(), history
     character = projection['character']
     subject = re.compile(rf'\s*(?:{re.escape(character)}|he|she|they)\s+(?:(?:first|initially)\s+)?',re.I)
@@ -397,6 +412,10 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
               'identity':identity,
               'durable_facts':{identifier:durable[identifier] for identifier in priority},
               'portrayal':[{name:section[name] for name in ('topic','text','claims')} for section in context]}
+    if source_voice_fit>=19 and result['edition_direction']:
+        result['edition_pronunciation'] = [cue for clause in EDITION_CUE_BREAK.split(result['edition_direction'])
+                                          if (cue:=clause.strip())
+                                          and EDITION_ACCENT_CUE.search(' '.join(cue.split()))]
     if biography.get('persona_revision',0)>=6 and any(section['topic']=='archetype' for section in context):
         result['persona_revision'] = biography['persona_revision']
     scene = [{'claim':identifier,**{name:row[name] for name in ('statement','scope','observed_at')}}
@@ -537,7 +556,7 @@ def validate(reply, projection):
     if (authority not in ACCENT_AUTHORITY or not isinstance(citations,list) or len(citations)>3
             or any(not isinstance(item,str) or item not in accent_facts for item in citations)
             or (authority in ('explicit_voice','speech_history','cultural_default'))!=bool(citations)
-            or authority=='edition_direction' and not projection['edition_direction']
+            or authority=='edition_direction' and not edition_cues(projection)
             or not accent_facts and not projection['edition_direction']
             and reply['accent']!=EDITORIAL_ACCENT):
         raise Error('local_text_reply','A casting reply did not ground its accent choice.')
@@ -561,8 +580,11 @@ def validate(reply, projection):
 
 def routed_pronunciation(projection):
     edition = projection['edition_direction']
-    if EDITION_PRONUNCIATION.search(edition):
+    cues = projection.get('edition_pronunciation')
+    legacy_override = cues is None and bool(EDITION_PRONUNCIATION.search(edition))
+    if legacy_override:
         cues = [row['text'] for row in sentence_spans(edition) if EDITION_PRONUNCIATION.search(row['text'])]
+    if cues or legacy_override:
         if len(cues)==1:
             cue, = cues
             if (route:=pronunciation_route(cue)) and not NEGATED.search(cue) and direction_text(cue,CUE_TEXT,17):
@@ -604,12 +626,15 @@ def pronunciation(runtime, projection, *, compact=False):
     identifiers = [identifier for identifier in durable if identifier in eligible]
     if compact:
         identifiers = identifiers[:8]
-    edition = projection['edition_direction']
+    cues = edition_cues(projection)
+    positive_cues = ([cue for cue in cues if not NEGATED.search(cue)]
+                     if 'edition_pronunciation' in projection else cues)
+    edition = ' '.join(cues)
     if not identifiers and not edition:
         return editorial_pronunciation(),None
     slots = {f'f{index+1}':identifier for index,identifier in enumerate(identifiers)}
     facts = {slot:durable[identifier] for slot,identifier in slots.items()}
-    sources = ['general',*slots,*(['edition'] if edition else [])]
+    sources = ['general',*slots,*(['edition'] if positive_cues else [])]
     schema = {'type':'object','properties':{'source':enumeration(sources),'accent':{'type':'string'}},
               'required':['source','accent'],'additionalProperties':False}
     state = {'edition_instruction':edition,'facts_about_this_person':facts,
@@ -625,7 +650,9 @@ def pronunciation(runtime, projection, *, compact=False):
             label = accent.casefold().rstrip('.').strip()
             if selected!='edition' and label in GENERAL_ENGLISH:
                 return default_pronunciation(projection,history)
-            if selected in slots or selected=='edition' and contains_phrase(edition.casefold(),label):
+            edition_witness = (next((cue for cue in positive_cues if contains_phrase(cue.casefold(),label)),None)
+                               if selected=='edition' else None)
+            if selected in slots or edition_witness:
                 authorities = ['edition_direction'] if selected=='edition' else ACCENT_AUTHORITY[1:-1]
                 review_schema = {'type':'object','properties':{
                     'authority':enumeration([*authorities,'unsupported'])},
@@ -649,6 +676,8 @@ def pronunciation(runtime, projection, *, compact=False):
                             history[-1]['source_witness'] = witness
                         else:
                             history[-1]['unsupported_witness'] = True
+                    elif 'edition_pronunciation' in projection:
+                        history[-1]['source_witness'] = edition_witness
                     if not history[-1].get('unsupported_witness'):
                         return {'accent':complete_pronunciation(accent,authority,edition),'accent_authority':authority,
                                 'accent_claims':[slots[selected]] if selected in slots else []},history
@@ -1008,7 +1037,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint):
         try:
             if 'pronunciation' not in row:
                 runtime = (acquire() if pronunciation_facts(projection['durable_facts'])
-                           or projection['edition_direction'] else None)
+                           or edition_cues(projection) else None)
                 try:
                     try:
                         row['pronunciation'],row['pronunciation_observation'] = pronunciation(runtime,projection)
@@ -1116,6 +1145,11 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), so
         # A pitch-lift cue in the conditioning reference can overrule the role's baseline.
         reference['reference_direction'] = reference['reference_direction'].replace(
             ' '+GESTURES['lift important stresses'],'',1)
+    pronunciation_evidence = None
+    if witness and profile['accent_claims']:
+        pronunciation_evidence = {'claim':profile['accent_claims'][0],'witness':witness}
+    elif witness and profile['accent_authority']=='edition_direction' and 'edition_pronunciation' in projection:
+        pronunciation_evidence = {'edition_clause':witness}
     return {'status':'proposed','input_sha256':row['input_sha256'],'profile':profile,
             **reference,
             'scene_evidence':scene,
@@ -1124,7 +1158,6 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), so
                if 'narrator_presentation' in projection else {}),
             **({'embodiment':{**projection['body'],'portrayal_properties':body}}
                if 'body' in projection else {}),
-            **({'pronunciation_evidence':{'claim':profile['accent_claims'][0],'witness':witness}}
-               if witness and profile['accent_claims'] else {}),
+            **({'pronunciation_evidence':pronunciation_evidence} if pronunciation_evidence else {}),
             **({'scene_contrast':{name:value for name,value in contrast.items()
                                  if name not in ('design','observation')}} if contrast else {})}
