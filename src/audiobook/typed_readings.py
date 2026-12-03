@@ -1,7 +1,7 @@
 """Small, explicit written forms with exact offsets into the text they edit."""
 import re
 
-from .spoken_forms import identifier, number
+from .spoken_forms import ABILITY_RARITY, identifier, number, roman
 
 LEFT = r'(?<![\w./:@#$+-])(?<![0-9],)'
 RIGHT = r'(?!\w|[./:@-]\w|\$)'
@@ -16,7 +16,21 @@ CLOCK_DESIGNATOR = re.compile(rf"{CLOCK_SPACE}+o['’]clock(?!\w)",re.I)
 # its value. The cue must be immediately adjacent to the value in its text.
 CLOCK_OBSERVATION = re.compile(r'\b((?i:departure time|arrival time|clock reads)(?:[,:]\s*|\.\s+|\s+))'
                                r'([01]?[0-9]|2[0-3])[.:]?([0-5][0-9])' + CLOCK_END)
-READINGS = re.compile('|'.join(f'(?P<{kind}>{pattern})' for kind, pattern in (
+ARROW = r'[ \t]*(?:->|→)[ \t]*'
+ROW_END = r'(?=[ \t]*[.!?]?[ \t]*(?:\n|$))'
+STAT_LABEL = r'(?i:(?:essence[ \t]+)?(?:level|rank|tier)|(?:unused[ \t]+)?points)'
+STAT_VALUE = r'(?:0|[1-9][0-9]{0,2})'
+ROMAN_VALUE = r'[IVXLCDM]{1,8}'
+RARITY_TAG = rf'\[{ABILITY_RARITY}\]'
+PROGRESSIONS = (
+    ('rank_transition', LEFT + ROMAN_VALUE + ARROW + ROMAN_VALUE + ROW_END),
+    ('stat_transition', rf'\b{STAT_LABEL}(?:[ \t]*:[ \t]*|[ \t]+){STAT_VALUE}{ARROW}{STAT_VALUE}' + RIGHT
+     + r'(?![.,][0-9])'),
+    ('rarity_transition',
+     rf'(?<=\w)[ \t]+{RARITY_TAG}{ARROW}[^\W\d_][\w’\x27() \t-]{{0,79}}?{RARITY_TAG}' + ROW_END),
+)
+PROGRESSION_KINDS = {kind for kind, _ in PROGRESSIONS}
+FORMS = (
     ('room_identifier', r'\b[Rr]oom\s+0[0-9]{1,11}' + RIGHT),
     ('clock_time', r'\b' + CLOCK + CLOCK_END),
     ('literal_clock', LEFT + r'(?:[01][0-9]|2[0-3]):[0-5][0-9]' + RIGHT),
@@ -24,7 +38,11 @@ READINGS = re.compile('|'.join(f'(?P<{kind}>{pattern})' for kind, pattern in (
     ('measurement', LEFT + AMOUNT + r'[^\S\n]*(?:mL|°[CF])' + RIGHT),
     ('decimal_precision', LEFT + r'[+-]?[0-9]{1,9}\.[0-9]{0,11}0' + RIGHT + r'(?!,[0-9])'),
     ('task_label', LEFT + r'TODO' + RIGHT),
-)))
+)
+READINGS = re.compile('|'.join(f'(?P<{kind}>{pattern})' for kind, pattern in FORMS))
+PROGRESSION_READINGS = re.compile('|'.join(
+    f'(?P<{kind}>{pattern})' for kind, pattern in (*PROGRESSIONS, *FORMS)
+))
 
 
 def decimal(raw):
@@ -62,7 +80,28 @@ def clock_observation(text):
     return CLOCK_OBSERVATION.sub(lambda m: m[1] + clock_words(m[2],m[3]), text)
 
 
+def arrow_transition(kind, raw):
+    before, after = re.split(ARROW, raw, maxsplit=1)
+    if kind == 'rarity_transition':
+        label, later = after.rsplit('[', 1)
+        earlier = before.lstrip()[1:-1]
+        later = later[:-1]
+        return f', {earlier}, to {label.rstrip()}, {later}', {'from': earlier, 'to': later}
+    if kind == 'rank_transition':
+        left, right = roman(before), roman(after)
+        if left is None or right is None or len(before) == len(after) == 1:
+            return None
+        label = ''
+    else:
+        label, first = re.fullmatch(r'(.*?)([0-9]+)', before).groups()
+        label = label.rstrip() + ' '
+        left, right = int(first), int(after)
+    return f'{label}{number(left)} to {number(right)}', {'from': left, 'to': right}
+
+
 def render(kind, raw):
+    if kind in PROGRESSION_KINDS:
+        return arrow_transition(kind, raw)
     if kind == 'room_identifier':
         label, digits = raw.split()
         return label + ' ' + identifier(digits), {'digits': digits}
@@ -87,17 +126,25 @@ def render(kind, raw):
     return decimal(raw), {'number': raw}
 
 
-def expand(text, protected=(), kinds=None, *, task_label=False):
+def expand(text, protected=(), kinds=None, *, task_label=False, progression=False):
     protected = [*protected, *(match.span() for match in re.finditer(r'(?i)\b(?:https?://|www\.)\S+', text))]
     out, edits = [], []
     cursor = output_pos = 0
-    for match in READINGS.finditer(text):
+    readings = PROGRESSION_READINGS if progression else READINGS
+    for match in readings.finditer(text):
         a, b = match.span()
         if (kinds is not None and match.lastgroup not in kinds or
                 match.lastgroup=='task_label' and not task_label or
                 any(a < end and b > start for start, end in protected)):
             continue
-        value, fields = render(match.lastgroup, match[0])
+        if match.lastgroup in PROGRESSION_KINDS:
+            line_end = text.find('\n', b)
+            line = text[text.rfind('\n', 0, a)+1:line_end if line_end >= 0 else len(text)]
+            if line.count('->') + line.count('→') != 1:
+                continue
+        if (reading := render(match.lastgroup, match[0])) is None:
+            continue
+        value, fields = reading
         out.extend((text[cursor:a], value))
         start = output_pos + (a - cursor)
         output_pos = start + len(value)

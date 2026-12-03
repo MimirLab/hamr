@@ -6,6 +6,7 @@ ONES=(*DIGITS,'ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen',
 TENS=('','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety')
 REGNAL_NAME=r'Louis|Henry|Edward|George|Charles|Elizabeth|Victoria|Philip|Pope [A-Z][a-z]+'
 REGNAL_NUMBER=re.compile(r'\b('+REGNAL_NAME+r')\s+([IVXLCDM]+)\b')
+ABILITY_RARITY = r'(?:Common|Uncommon|Rare|Epic|Legendary)'
 
 
 def number(n):

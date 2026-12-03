@@ -312,6 +312,47 @@ def test_normalization_audit_distinguishes_canonicalized_input_and_literals():
     assert normalize('Open https://example.test/?price=$12.50 and read v2.04.01.')=='Open https://example.test/?price=$12.50 and read v2.04.01.'
 
 
+def test_progressions_keep_both_values_and_original_source_spans():
+    examples = (
+        ('Shield Craft I -> II', 'Shield Craft one to two', 'rank_transition', (1, 2)),
+        ('Shield Craft IV → V.', 'Shield Craft four to five.', 'rank_transition', (4, 5)),
+        ('Essence Level: 20 -> 21.', 'Essence Level: twenty to twenty one.', 'stat_transition', (20, 21)),
+        ('Unused points: 0->1', 'Unused points: zero to one', 'stat_transition', (0, 1)),
+        ('Ward [Rare] -> Iron Ward [Epic]', 'Ward, Rare, to Iron Ward, Epic', 'rarity_transition', ('Rare', 'Epic')),
+    )
+    doc = markdown('\n\n'.join(source for source, _, _, _ in examples).encode())
+    current = plan(doc, {'full_cast': {}})
+    saved = plan(doc, {'full_cast': {}}, rule_revision='faithful-303')
+    assert not current['issues']
+    assert [d['source'] for d in current['decisions']] == [d['source'] for d in saved['decisions']]
+    assert [d['block'] for d in current['decisions']] == [d['block'] for d in saved['decisions']]
+    for decision, (source, spoken, kind, values) in zip(current['decisions'], examples, strict=True):
+        assert decision['source'] == source
+        assert decision['spoken'] == spoken and spoken in speech(current)
+        edit, = decision['normalization']['edits']
+        assert edit['kind'] == kind and edit['fields'] == dict(zip(('from', 'to'), values))
+        assert source[edit['input_start']:edit['input_end']] == edit['source']
+        assert spoken[edit['output_start']:edit['output_end']] == edit['spoken']
+    assert all('transition' not in str(d.get('normalization')) for d in saved['decisions'])
+    assert 'Shield Craft I -> II' in speech(saved)
+    assert 'Essence Level: 20 - greater than 21.' in speech(saved)
+    tokens = comparison_tokens('Shield Craft one to two')
+    assert tokens == comparison_tokens('Shield Craft 1 to 2')
+    assert tokens != comparison_tokens('Shield Craft 1-2')
+    assert tokens != comparison_tokens('Shield Craft 1 to 3')
+
+
+def test_progressions_leave_commands_and_unresolved_arrows_literal():
+    source = ('Compare with `Level 1 -> 2`.\n\nRead Pressure > 2.\n\nRun x->2.\n\n'
+              'Rule C -> D.\n\nShield Craft IIX -> III.\n\n'
+              'Shield Craft I -> II -> III.')
+    doc = markdown(source.encode())
+    spoken = speech(plan(doc))
+    assert 'Level 1 -> 2' in spoken and 'Pressure greater than 2' in spoken
+    assert 'Run x->2' in spoken and 'Rule C -> D' in spoken
+    assert 'Shield Craft IIX -> III' in spoken and 'Shield Craft I -> II -> III' in spoken
+
+
 def test_typed_reading_survives_request_packing_inside_a_long_sentence():
     before = ' '.join(['a quiet steady message']*28)+' held back while we measure '
     text = before + '0.080 mL during the pause. '

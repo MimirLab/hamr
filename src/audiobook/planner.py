@@ -4,7 +4,7 @@ from .abbreviations import EMAIL_LOCAL
 from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=303
+RULE_NUMBER=304
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate attribution branches use the omitted revision numbers.
 RULE_NUMBERS=(*range(1,184),*range(206,221),*range(300,RULE_NUMBER+1))
@@ -42,6 +42,7 @@ SPARSE_REGISTER_SCREEN_RULES=rules_since(134)
 VIEWPOINT_HEADING_RULES=rules_since(117)
 CONTINUITY_RULES=('faithful-33','faithful-34','faithful-35','faithful-36','faithful-37','faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49','faithful-50','faithful-51',*SHARED_SPEECH_RULES)
 TASK_LABEL_RULES=('faithful-28','faithful-29','faithful-30','faithful-31','faithful-32',*CONTINUITY_RULES)
+PROGRESSION_RULES=rules_since(304)
 NUMBERING_RULES=('faithful-26','faithful-27',*TASK_LABEL_RULES)
 TABLE_PASSAGE_RULES=('faithful-25',*NUMBERING_RULES)
 AUTHORED_LINE_RULES=('faithful-24',*TABLE_PASSAGE_RULES)
@@ -70,6 +71,7 @@ COUNT_RE=re.compile(r'\(\s*((?:0|[1-9]\d{0,2})|'+ '|'.join(SMALL+TENS[2:])+r')\s
 
 def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,preserve_lines=False,*,normalization_audit=None,source=None,literals=(),typed=True):
     text=text.replace('\u00ad','').replace('\u00a0',' ')
+    progression=rule_revision in PROGRESSION_RULES
     # Literal spelling is distinct from the runtime's performance-cue syntax.
     from .linguistic import literal_cues
     text=literal_cues(text,current=rule_revision in CONTEXTUAL_RULES)
@@ -80,7 +82,7 @@ def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,pres
         if rule_revision in MODERN:
             from .linguistic import technical
             from .boundaries import expand
-            text=technical(text,preserve_lines=preserve_lines)
+            text=technical(text,preserve_lines=preserve_lines,preserve_arrows=progression)
         else:
             from .abbreviations import expand
         expanded,edits,pending=expand(text,aliases)
@@ -95,7 +97,8 @@ def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,pres
             text=re.sub(r'(?<!\w)'+re.escape(src)+r'(?!\w)',lambda _:dst,text)
     if rule_revision in ('faithful-2',)+ASIDES:
         comparisons={'>=':'greater than or equal to','<=':'less than or equal to','>':'greater than','<':'less than','≥':'greater than or equal to','≤':'less than or equal to'}
-        text=re.sub(r'(?<![<>=])(?:>=|<=|>|<|≥|≤)(?=\s*[+-]?\d)',lambda m:' '+comparisons[m[0]]+' ',text)
+        boundary = r'(?<![<>=-])' if progression else r'(?<![<>=])'
+        text=re.sub(boundary+r'(?:>=|<=|>|<|≥|≤)(?=\s*[+-]?\d)',lambda m:' '+comparisons[m[0]]+' ',text)
         digits=dict(zip('0123456789',['zero','one','two','three','four','five','six','seven','eight','nine']))
         text=re.sub(r'\b(\d{1,2})/(\d{1,2})/(\d{4})\b',lambda m:' slash '.join(' '.join(digits[c] for c in group) for group in m.groups()),text)
     if rule_revision in ASIDES:
@@ -112,7 +115,8 @@ def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,pres
     text=re.sub(r'[^\S\n]+' if preserve_lines else r'\s+',' ',text).strip()
     if rule_revision in NORMALIZATION_TRACE and typed and (not literals or text==source):
         from .typed_readings import expand as typed_readings
-        revised,edits=typed_readings(text,literals,task_label=rule_revision in TASK_LABEL_RULES)
+        revised,edits=typed_readings(text,literals,task_label=rule_revision in TASK_LABEL_RULES,
+                                     progression=progression)
         if normalization_audit is not None and edits:
             normalization_audit.update(input_basis='block_source' if text==source else 'normalization_input',
                                        offsets='half-open Unicode code points',edits=edits)

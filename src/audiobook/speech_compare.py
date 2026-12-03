@@ -12,7 +12,7 @@ from .context_forms import CALENDAR_DAY, MONTH_PATTERN, MONTHS, duration_pair, m
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observation_spellings, pronunciation_roles
-from .spoken_forms import roman
+from .spoken_forms import ABILITY_RARITY, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
 
 POLICY='bounded-english-composed-scale-typed-v87-directed-notation'
@@ -26,7 +26,6 @@ HEADING_PART = re.compile(
 RANK_PART = re.compile(rf"\b(?i:tier|phase|stage)[ \t]+{ROMAN_PART}"
                        r"(?=[ \t]*(?:[.,;:—–!?]|$)|[ \t]+Powers[ \t]*:)")
 ABILITY_PART = re.compile(rf"\b{ROMAN_PART}(?=[ \t]+\((?:Active|Passive)\)[ \t]+\[[A-Z][a-z]+\])")
-ABILITY_RARITY = r'(?:Common|Uncommon|Rare|Epic|Legendary)'
 RARITY_PART = re.compile(rf"\b(?:[A-Z][a-z]+(?:['’]s)?[ \t]+){{2,5}}{ROMAN_PART}"
                          rf"(?=[ \t]+(?:\({ABILITY_RARITY}\)(?:[.,;:!?]|$)"
                          rf"|\[{ABILITY_RARITY}\]|Tier:[ \t]*{ABILITY_RARITY}\b))")

@@ -7,6 +7,7 @@
 - Speech QA corroborates isolated word disagreements in directed passages when the delivery instruction keeps the planned words intact.
 - When two speech checkers agree on a negation error in directed dialogue, Hamr can retry with the same words and delivery. Both checkers must confirm the replacement before publication.
 - Speech QA recognizes equivalent ordinal chapter labels, roman numerals next to printed rarity labels, and spoken age or level decades with the same surrounding words.
+- Printed rank, level, point, and rarity transitions use a spoken “to” while the companion preserves the original notation.
 
 - Mixed quotation marks preserve adjacent narration when a printed vocal report or a clear interruption separates two lines of speech.
 - In development, `hamr series` keeps ordered source editions, links roles after editorial review, and shows the per-volume biographies and citations together. Append a volume and use `series link --extends` to add an appearance while preserving the earlier dossier. Export a cast recipe to reuse a linked actor's exact reference while naming the role as it appears in the destination book.
