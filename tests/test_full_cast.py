@@ -2929,6 +2929,64 @@ def test_descriptive_speech_onset_across_a_paragraph(case):
         assert quote['speaker'] is None
 
 
+@pytest.mark.parametrize('case',['repeated','unmarked','different_words','second_man'])
+def test_memory_replay_links_the_same_scoped_speaker(case):
+    first = '“Is this where the road ends?” said the man. '+            '“They picked the oldest road through the hills and left us waiting by the old stone bridge until dawn.”'
+    restated = '“Is this where the road ends?” whispered the man. '+               '“They picked the oldest road through the hills and kept us waiting by the old stone bridge until dawn.”'
+    cue = 'The same memory played out again.'
+    if case=='unmarked':
+        cue = 'She wondered whether it was a new memory.'
+    elif case=='second_man':
+        cue += ' Another man stepped into the room.'
+    elif case=='different_words':
+        restated = '“Is this where the road ends?” whispered the man. '+                   '“The river rose all night and washed out every crossing for miles. It would take weeks to fix.”'
+    document = Document('The crossing','text','memory-replay',
+                        [Block(str(i),text,{}) for i,text in enumerate([first,'***',cue,restated])])
+    baseline = plan(document,{'full_cast':{}},rule_revision='faithful-314')['full_cast']
+    current = plan(document,{'full_cast':{}})['full_cast']
+    old_speaker = baseline['quotation_fragments'][0]['speaker']
+    replayed = [q for q in current['quotation_fragments'] if q['parts'][0]['block']=='3']
+    aliases = [row for row in current.get('identity_links',[]) if row['basis']=='repeated_memory']
+    assert len(replayed)==2
+    if case=='repeated':
+        assert len(aliases)==1 and all(q['speaker']==old_speaker for q in replayed)
+        assert {part['block'] for q in replayed for part in q['attribution_witness']['parts']}=={'0','2','3'}
+    else:
+        assert not aliases and all(q['speaker']!=old_speaker for q in replayed)
+
+
+@pytest.mark.parametrize('case',['retelling','rematch','different_actor','missing_caller'])
+def test_retold_start_signal_keeps_the_original_caller(case):
+    paragraphs = {
+        'call':'Vera checked both lanes. She called out—',
+        'ready':'“Runners ready?”',
+        'runners':'Kai took his mark. Nora did too.',
+        'start':'“Begin!”',
+        'scene_break':'***',
+        'viewpoint':'It was a long way to the far bank, Kai thought.',
+        'anticipation':'The track looked slick.',
+        'repeated':'“Begin!”',
+        'action':'Kai ran straight for the bridge.',
+    }
+    if case=='rematch':
+        paragraphs['anticipation'] = 'The second race would be harder.'
+    elif case=='different_actor':
+        paragraphs['action'] = 'Nora ran straight for the bridge.'
+    elif case=='missing_caller':
+        paragraphs['call'] = 'Vera walked toward the benches.'
+    document = Document('The crossing','text','retold-start',
+                        [Block(block,text,{}) for block,text in paragraphs.items()])
+    settings = {'full_cast':{'roles':{name.casefold():{'label':name} for name in ('Vera','Kai','Nora')}}}
+    current = plan(document,settings)['full_cast']
+    repeated, = [q for q in current['quotation_fragments'] if q['parts'][0]['block']=='repeated']
+    if case=='retelling':
+        assert repeated['speaker']=='vera' and repeated['basis']=='verified_cast_report'
+        assert [p['block'] for p in repeated['attribution_witness']['parts']]==[
+            'call','ready','runners','start','viewpoint','repeated','action']
+    else:
+        assert repeated['speaker']!='vera'
+
+
 @pytest.mark.parametrize('case',['supported','another_result','different_closer','explicit_voice'])
 def test_outcome_exchange_reconciles_the_same_actor_on_both_sides(case):
     result = 'request' if case=='another_result' else 'wish'

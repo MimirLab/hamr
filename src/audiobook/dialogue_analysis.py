@@ -2769,6 +2769,21 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     role['scope_scenes'] = sorted({arrival,*role['scope_scenes']})
                     approved.append({**link,'scenes':sorted({arrival,earlier,later})})
                     recognized.append((arrival,later,link['role'],visit,evidence))
+        if identity_revision>=221:
+            from .character_review import merge_alias
+            from .dialogue_replay import repeated_memories
+
+            for form,earlier,later,evidence,repeated in repeated_memories(
+                    scenes,identity_reports,bindings,roles,block_order):
+                retired = bindings[form,later]
+                if link:=merge_alias(bindings,roles,fixed,form,form,evidence,
+                                     basis='repeated_memory',redirected=redirected,scope=later,
+                                     preferred_scope=earlier,distinct=distinct,join_scopes=True):
+                    approved.append({**link,'from_role':retired,'scenes':[earlier,later]})
+                    for fragment in repeated:
+                        fragment['attribution_witness'] = {'kind':'exchange','parts':[
+                            {**{key:value for key,value in part.items() if key!='sha256'},
+                             'visible_sha256':part['sha256']} for part in evidence]}
         visits = []
         if identity_revision>=18:
             from .dialogue_visits import exchanges, reconcile
@@ -3370,6 +3385,19 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     attribute(fragment,speaker,'verified_cast_report')
                     fragment.pop('candidates',None)
                     fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+    if identity_revision>=221:
+        from .dialogue_replay import retold_start_signals
+
+        for fragment,speaker,proof in retold_start_signals(
+                list(turns.values()),document.blocks,block_order,block_scenes,roles):
+            if (fragment['id'] in reports or fragment.get('basis') not in (None,'contextual_speaker')
+                    or speaker in fragment.get('excluded_speakers',())):
+                continue
+            if fragment['speaker'] is not None:
+                remove_owned_span(fragment)
+            attribute(fragment,speaker,'verified_cast_report')
+            fragment.pop('candidates',None)
+            fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

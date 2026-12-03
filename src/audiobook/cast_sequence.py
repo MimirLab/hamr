@@ -57,6 +57,12 @@ TIME_LIMIT = re.compile(r"\b(?:there(?:['’]s| is) no time|(?:I|we) (?:need|don
 BUYS_TIME = re.compile(r"\bI(?:['’]ll| will| can) (?:give you (?:more )?time|hold|stop|slow|delay|distract)\b",re.I)
 TRUST_REQUEST = re.compile(r'(?:please )?trust me[.!?]',re.I)
 TRUST_REPLY = re.compile(r'(?:yes[,.][ \t]+)?I trust you[.!]',re.I)
+REQUESTS_PROOF = re.compile(
+    r"\bI(?:['’]ll| will| would)? (?:need|want|have) to (?:see|hear|test|check|verify)\b|"
+    r'\bI need (?:more |some )?(?:proof|evidence)\b',re.I)
+ASKS_TERMS = re.compile(r'(?:what[, ]+then|what (?:do you (?:propose|suggest)|would you (?:propose|suggest)))\?',re.I)
+STATES_TERMS = re.compile(r"\byou [^.!?]{1,75},?[ \t]+I(?:['’]ll| will| would| can)\b",re.I)
+CONSIDERS = re.compile(r'[ \t]+(?:thought about it|considered it|weighed (?:that|it|the offer)|pondered it)\.',re.I)
 
 
 class SourceSequence:
@@ -355,6 +361,29 @@ def decisions_under_pressure(sequence,pos,scene):
         yield assignments(trusted,accepts),proof,set()
 
 
+def negotiation(sequence,pos,scene):
+    prior_turns = sequence.turns.get(pos-1,())
+    if not 1<=len(prior_turns)<=3:
+        return
+    asks = sequence.row(pos,scene,1)
+    terms = sequence.row(pos+1,scene,2)
+    response = sequence.row(pos+2,scene,1)
+    offerer,listener = sequence.owner(terms),sequence.owner(response)
+    if (not offerer or not listener or offerer==listener or not bare(asks)
+            or not ASKS_TERMS.fullmatch(asks.words()) or not _tag(terms)
+            or not STATES_TERMS.search(terms.words()) or not response.words().endswith('?')):
+        return
+    prior = sequence.row(pos-1,scene,len(prior_turns))
+    if (not prior or sequence.speaker(prior.quotes[0])!=offerer
+            or not REQUESTS_PROOF.search(prior.words()) or prior.after.strip()
+            or any(sequence.speaker(q) not in (None,offerer) or q['speaker'] not in (None,offerer) for q in prior.quotes)):
+        return
+    if any(owner==listener and end<response.parts[0]['start'] and CONSIDERS.match(response.text,end)
+           for _,end,owner in sequence.subjects(pos+2,scene)):
+        if proof:=sequence.proof(pos-1,pos+2,scene,{offerer,listener}):
+            yield assignments(listener,asks),proof,set()
+
+
 def source_sequences(analysis,fragments,speaker,contenders,grounded):
     sequence = SourceSequence(analysis,fragments,speaker,contenders,grounded)
     for pos,turns in sequence.turns.items():
@@ -364,3 +393,5 @@ def source_sequences(analysis,fragments,speaker,contenders,grounded):
         yield from decisions_under_pressure(sequence,pos,scene)
         yield from waking_speech(sequence,pos,scene)
         yield from handoff(sequence,pos,scene)
+        if analysis.discovery['identity_revision']>=221:
+            yield from negotiation(sequence,pos,scene)

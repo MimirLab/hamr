@@ -1,0 +1,128 @@
+"""Source evidence for a scene repeated in memory or through another viewpoint."""
+from collections import defaultdict
+from difflib import SequenceMatcher
+from itertools import pairwise
+import re
+
+from .core import digest
+from .dialogue_callbacks import attested_continuation, own_report, source_parts, spoken
+from .dialogue_context import named_roles, narration_index, protected_ownership
+from .dialogue_identity import normalize_name
+from .dialogue_visits import narrative
+
+
+MEMORY_AGAIN = re.compile(
+    r'\b(?:the same (?:vision|memory|dream|scene|one)(?:,[ \t]+|[ \t]+)(?:repeated|again|'
+    r'(?:played out|unfolded|returned) again)|(?:relived|revisited|saw) the same (?:vision|memory|dream|scene))\b',re.I)
+WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)?")
+START_SIGNAL = re.compile(r'(?:begin|start|go)[!]',re.I)
+CHECK_READY = re.compile(
+    r'(?:(?:everyone|fighters|contestants|competitors|runners|players)[, ]+|are (?:you|both of you) )?ready\?',re.I)
+CALLED_OUT = re.compile(r'\b(?P<subject>he|she) (?:called out|called|shouted|announced)[ \t]*[—–:-][ \t]*$',re.I)
+FOCAL_THOUGHT = re.compile(r'[ \t]+(?:thought|wondered|realized|felt|could tell)\b',re.I)
+BEGINS_ACTION = re.compile(r'[ \t]+(?:activated|raised|charged|dashed|ran|lunged|moved|stepped|fired|struck)\b',re.I)
+
+
+def _words(line):
+    return tuple(WORD.findall(line.casefold().replace('’',"'")))
+
+
+def repeated_memories(scenes, reports, bindings, roles, order):
+    """Unify scoped descriptions when narration explicitly confirms a rerun."""
+    from .character_review import descriptor_multiplicity
+
+    originals = defaultdict(list)
+    for _,text,quotes,locations in scenes:
+        scene = quotes[0]['fragment']['scene']
+        prose = narrative(text,quotes,0,len(text))
+        for first,last in pairwise(quotes):
+            report = own_report(first,reports)
+            if not report or not attested_continuation(first,last,report,text,locations,order):
+                continue
+            form = normalize_name(report['actor'])
+            role = bindings.get((form,scene))
+            if not form.startswith('the ') or roles.get(role,{}).get('scope_scene')!=scene:
+                continue
+            if last['fragment'].get('speaker') not in (None,role):
+                continue
+            opening,continuation = (_words(spoken(text,row)) for row in (first,last))
+            if len(opening)<5 or len(continuation)<16 or descriptor_multiplicity((form,)).search(prose):
+                continue
+            evidence = source_parts(text,locations,(first['start'],last['end']))
+            blocks = {block.id:block for block,_,_ in locations}
+            if any(protected_ownership(blocks[part['block']],part) for part in evidence):
+                continue
+            earlier = [item for item in originals[form,opening]
+                       if 0<scene-item[0]<=3 and item[1][:5]==continuation[:5] and item[1][-5:]==continuation[-5:]
+                       and SequenceMatcher(None,item[1],continuation,autojunk=False).ratio()>=0.8]
+            if len(earlier)==1:
+                old_scene,_,old_evidence,old_order = earlier[0]
+                cue = list(MEMORY_AGAIN.finditer(prose,0,first['start']))
+                if len(cue)==1:
+                    introduction = source_parts(text,locations,cue[0].span())
+                    if (len(introduction)==1 and first['start']-cue[0].end()<=1600
+                            and order[introduction[0]['block']]>old_order
+                            and not protected_ownership(blocks[introduction[0]['block']],introduction[0])):
+                        yield form,old_scene,scene,[*old_evidence,*introduction,*evidence],(first['fragment'],last['fragment'])
+            originals[form,opening].append((scene,continuation,evidence,order[evidence[-1]['block']]))
+
+
+def retold_start_signals(fragments, blocks, order, scenes, roles):
+    """Identify the caller when a change of viewpoint retells an event's start."""
+    from .dialogue_analysis import visible_source
+    from .dialogue_explanations import _body_source, _source_paragraph
+
+    by_scene = defaultdict(list)
+    for fragment in fragments:
+        by_scene[fragment['scene']].append(fragment)
+
+    for earlier,later in pairwise(sorted(by_scene)):
+        before,after = by_scene[earlier],by_scene[later]
+        if later!=earlier+1 or len(before)<2:
+            continue
+        readiness,origin = before[-2:]
+        target = after[0]
+        if any(len(row['parts'])!=1 or row.get('missing_opening') or row.get('mixed_delimiters')
+               for row in (readiness,origin,target)):
+            continue
+        ready,start,repeated = (_source_paragraph((row,),row['scene'],blocks,order,None)
+                                for row in (readiness,origin,target))
+        if (not all((ready,start,repeated)) or not CHECK_READY.fullmatch(ready.words())
+                or not START_SIGNAL.fullmatch(start.words()) or start.words().casefold()!=repeated.words().casefold()
+                or any(row.before.strip() or row.after.strip() for row in (ready,start,repeated))):
+            continue
+        a,b,c = (order[row.block.id] for row in (ready,start,repeated))
+        if b!=a+2 or not 4<=c-b<=18 or c+1>=len(blocks) or a==0:
+            continue
+        boundary = blocks[b+1]
+        if scenes.get(boundary.id) in (earlier,later) and boundary.source.strip() not in ('***','* * *','§'):
+            continue
+        named = named_roles(roles,earlier)
+        call,acknowledgment,viewpoint,action = (_body_source(blocks[index],None) for index in (a-1,a+1,b+2,c+1))
+        if not all((call,acknowledgment,viewpoint,action)) or not (report:=CALLED_OUT.search(call)):
+            continue
+        callers = {owner for _,end,owner in narration_index(call,(),named) if end<report.start()}
+        fighters = {owner for _,_,owner in narration_index(acknowledgment,(),named)}
+        if len(callers)!=1 or len(fighters)!=2 or not callers.isdisjoint(fighters):
+            continue
+        caller, = callers
+        if origin['speaker'] not in (None,caller) or readiness['speaker'] not in (None,caller):
+            continue
+        later_names = named_roles(roles,later)
+        focal = {owner for _,end,owner in narration_index(viewpoint,(),later_names)
+                 if owner in fighters and FOCAL_THOUGHT.match(viewpoint,end)}
+        active = {owner for _,end,owner in narration_index(action,(),later_names) if BEGINS_ACTION.match(action,end)}
+        if len(focal)!=1 or focal!=active:
+            continue
+        if any(re.search(r'\b(?:second (?:round|match|race)|next (?:round|match|race)|rematch|restarted)\b',
+                         visible_source(block),re.I) for block in blocks[b+2:c]):
+            continue
+        evidence = []
+        for index in (a-1,a,a+1,b,b+2,c,c+1):
+            block = blocks[index]
+            text = _body_source(block,None)
+            if not text:
+                break
+            evidence.append({'block':block.id,'start':0,'end':len(text),'visible_sha256':digest(text.encode())})
+        else:
+            yield target,caller,evidence

@@ -3791,7 +3791,8 @@ def test_pronoun_conversation_uses_a_named_pair_and_continuous_action(case):
                    for row in result['utterances'] if substring in row['text'])
 
 
-@pytest.mark.parametrize('scenario', ['resolved_plan','clipped_plan','news_handoff','named_nod','waking','reassurance','alarm'])
+@pytest.mark.parametrize('scenario', ['resolved_plan','clipped_plan','news_handoff','named_nod','waking','reassurance',
+                                      'alarm','negotiation'])
 def test_source_sequences_follow_printed_turns_instead_of_model_roster_order(scenario):
     from audiobook.core import Block, Document, digest
     from audiobook.dialogue_identity import for_rules
@@ -3844,6 +3845,12 @@ def test_source_sequences_follow_printed_turns_instead_of_model_roster_order(sce
              'closes':'“I’m coming.”'},
             {'hush_prompt':'kai','hush':'dana','whisper':'dana','ask':'kai','closes':'kai'},
             {'hush':'vera','whisper':'vera','perception':'vera','report':'vera'}),
+        'negotiation': (
+            {'condition':'“I trust your work,” said Vera. “But I will need to see it for myself.”',
+             'asks':'“What would you suggest?”',
+             'terms':'“A trial run,” she said. “You convince the board, I will fund the work.”',
+             'reply':'Kai considered it. “Would Tuesday work?”'},
+            {'condition':'vera','terms':'vera','reply':'kai'}, {'asks':'kai'}),
     }
     paragraphs, settled, expected = fixtures['resolved_plan' if scenario=='clipped_plan' else scenario]
     document = Document('The station','text','source-sequence-fixture',
