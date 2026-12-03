@@ -2621,6 +2621,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     redirected = {}
     self_identified_redirects = set()
     identified_visitors = {}
+    companion_outcries = []
     if identity_revision>=4:
         from .dialogue_titles import reconcile_titles
 
@@ -2832,7 +2833,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             sequence = SourceSequence(document.blocks,block_order,block_scenes,roles,list(turns.values()),
                                       speaker=lambda fragment: redirected.get(fragment['speaker'],
                                                                               (fragment['speaker'],None))[0])
-            for earlier,later,scope,proof in list(visitors_traveling_to_same_place(sequence)):
+            aliases = [(*link,'repeated_named_destination') for link in visitors_traveling_to_same_place(sequence)]
+            if identity_revision>=228:
+                from .dialogue_companions import injury_encounters, recovered_companions
+
+                for encounter in injury_encounters(sequence):
+                    companion_outcries.append(([(encounter.outcry,encounter.speaker)],encounter.proof,
+                                               {encounter.outcry['id']}))
+                    aliases.extend((*link,'continued_injured_group') for link in recovered_companions(sequence,encounter))
+            for earlier,later,scope,proof,basis in aliases:
                 if earlier in fixed or earlier not in roles or later not in roles:
                     continue
                 label,canonical = roles[earlier]['label'],roles[later]['label']
@@ -2841,10 +2850,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     continue
                 evidence = [{**part,'sha256':part['visible_sha256']} for part in proof]
                 if link:=merge_alias(bindings,roles,fixed,name,form,evidence,scope=scope,
-                                     distinct=distinct,redirected=redirected,basis='repeated_named_destination'):
+                                     distinct=distinct,redirected=redirected,basis=basis):
                     roles[later]['aliases'] = [alias for alias in roles[later]['aliases'] if alias!=label]
                     self_identified_redirects.add(earlier)
-                    identified_visitors[scope] = later,label
+                    if basis=='repeated_named_destination':
+                        identified_visitors[scope] = later,label
                     approved.append({**link,'from_role':earlier,'scene':scope})
         visits = []
         if identity_revision>=18:
@@ -3478,6 +3488,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity_revision>=223:
         from .dialogue_handoffs import named_source_handoffs
 
+        outcry_ids = {identifier for _,_,ids in companion_outcries for identifier in ids}
+
         def supports_handoff(fragment, speaker, replaceable):
             current = fragment['speaker']
             if (speaker in fragment.get('excluded_speakers',()) or fragment.get('narrative_use')
@@ -3488,8 +3500,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if fragment.get('basis')=='contextual_speaker' and not fragment.get('attribution_witness'):
                 return True
             role = roles[current]
+            prefixes = ('the ','a ','an ') if fragment['id'] in outcry_ids else ('the ',)
             return (fragment['id'] in replaceable and current not in initial_roles
-                    and role.get('scope_scene')==fragment['scene'] and role['label'].casefold().startswith('the '))
+                    and role.get('scope_scene')==fragment['scene'] and role['label'].casefold().startswith(prefixes))
 
         handoffs = named_source_handoffs(
                 list(turns.values()),roles,document.blocks,block_order,block_scenes,
@@ -3508,7 +3521,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             sequence = SourceSequence(document.blocks,block_order,block_scenes,roles,list(turns.values()))
             title_handoffs = list(recognized_title_speakers(sequence))
             title_fragments.update(identifier for _,_,identifiers in title_handoffs for identifier in identifiers)
-            handoffs = chain(handoffs,title_handoffs)
+            handoffs = chain(handoffs,title_handoffs,companion_outcries)
         for assignments,proof,replaceable in handoffs:
             if not all(supports_handoff(fragment,speaker,replaceable) for fragment,speaker in assignments):
                 continue

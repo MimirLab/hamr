@@ -7613,3 +7613,45 @@ def test_full_epithet_resolves_only_the_short_title_in_the_continuing_exchange(r
                    if 'voice sounded' in line['text'] or 'raised a brow' in line['text'])
     else:
         assert all(q['speaker']!='mara' for q in affected)
+
+
+@pytest.mark.parametrize('partner,competing,binds',[
+    ('Eli',False,True),('Peter',False,False),('Eli',True,False),
+])
+def test_companions_keep_their_names_when_the_viewpoint_returns_to_the_same_group(partner,competing,binds):
+    paragraphs = {
+        'named_helper':'“There is the ferry,” said Lena.',
+        'named_patient':'“I can see it,” said Adam.',
+        'focal':'Lena kept looking for the ferry.',
+        'memory':'Eli, her sweetheart and boyfriend of six years, had booked the crossing.',
+        'runner':'The travelers scattered. It was the tall one who ran toward the gate.',
+        'fall':'He fell down hard. A red-haired girl gasped, “No!”',
+        'wounds':'The boy rolled away. He still stayed on one knee.',
+        'cut':'***',
+        'rescue':"Lena knelt by Adam’s side. “Get up, Adam. You’re okay.”",
+        'chapter':'Chapter Two',
+        'thanks':'“Thank you,” said the pretty red-haired girl.',
+        'again':'She waited until the guard looked at one of the boys, this tall, lean runner, the boy with the torn coat.',
+        'reply':'“We can help,” said the boy.',
+        'claim':f'“My boyfriend, {partner}, knew the route,” said the red-haired girl.',
+        'maybe':'Another red-haired girl joined them.' if competing else 'A bell rang in the distance.',
+        'short':'“Should we leave?” said the girl timidly.',
+        'warning':'“Use the other path,” said the red-haired girl.',
+        'continues':'He wanted to explain to the girl what had happened.',
+    }
+    doc = Document('The ferry','text','named-companions-after-injury',[
+        Block(block,line,{}) for block,line in paragraphs.items()])
+    result = plan(doc,{'full_cast':{'roles':{'lena':{'label':'Lena'},'adam':{'label':'Adam'}}}})
+    cast = result['full_cast']
+    quotes = {q['parts'][0]['block']:q for q in cast['quotation_fragments']}
+    assert quotes['fall']['speaker']=='lena'
+    assert [p['block'] for p in quotes['fall']['attribution_witness']['parts']]==[
+        'runner','fall','wounds','cut','rescue']
+    if binds:
+        assert quotes['reply']['speaker']=='adam'
+        assert all(quotes[block]['speaker']=='lena' for block in ('thanks','claim','short','warning'))
+        assert all(label not in roles.get('aliases',()) for roles in cast['roles']
+                   for label in ('the boy','the red-haired girl','the girl'))
+    else:
+        assert quotes['reply']['speaker']!='adam'
+        assert all(quotes[block]['speaker']!='lena' for block in ('thanks','claim','short','warning'))
