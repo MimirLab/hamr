@@ -135,6 +135,8 @@ With local cast analysis set up, Hamr designs a voice for each speaking role wit
 
 When the biography has no verified portrayal summary, directly witnessed narration about motives, public demeanor, or relationships can still inform the voice design. Hamr uses up to two distinct observations per topic and records their supporting claims in the actor proposal. A relationship observation keeps its original scope, including who was involved.
 
+For a narrated motive, demeanor, or relationship supported in only one scene, Hamr can recheck a proposed lasting trait against its exact evidence without showing the original scope label. A one-time event stays in the biography with event scope. A condition tied to a longer interval keeps its phase when the evidence establishes one.
+
 An edition can specify a pronunciation. Otherwise Hamr looks for the character's own accent or formative language. When the book establishes a regional or cultural background, Hamr can use it to choose a representative accent. The dossier JSON shows the supporting claim and wording for source-based choices.
 
 Use a separate clause for an edition's pronunciation direction. For example, “Cast a stoic warrior and use Boston English” gives the actor a portrayal brief and a Boston pronunciation choice. A brief about vocal weight, tempo or phrasing leaves pronunciation open to the character's own evidence. The dossier records the edition clause that supplied the pronunciation.

@@ -2495,6 +2495,67 @@ def test_portrayal_review_preserves_an_exact_named_narrator_chain(opening,middle
         assert saved.shown==current.shown and verdicts['trust']!='supported'
 
 
+def test_portrayal_scope_review_preserves_events_and_standing_relationships():
+    from audiobook import cast_claims, cast_persona
+
+    subjects = {'inez':'Inez','cam':'Cam'}
+    cases = (
+        ('count','Inez checked the lamps. Cam waited until she finished.',1),
+        ('trust','Inez depended on Cam because he told her the truth.',1),
+        ('period','During the winter closure, Inez avoided speaking to Cam.',1),
+        ('first','Inez consulted Cam before signing in spring.',1),
+        ('second','Inez asked Cam to decide with her again in autumn.',2),
+    )
+    evidence = [{'id':identifier,'source':{'block':identifier,'start':0,'text':text},
+                 'chapter':'workshop','scene':scene,'speech':[],'mentions':[]}
+                for identifier,text,scene in cases]
+    claims = []
+    for name,text,support in (
+        ('count',cases[0][1],['count']),('trust',cases[1][1],['trust']),
+        ('period',cases[2][1],['period']),('across','Inez consults Cam before deciding.',['first','second']),
+    ):
+        claim = {'role':'inez','related_role':'cam','statement':text,'scope':'recurring_habit',
+                 'facet':'relationships','basis':'narrator_assertion','stance':'asserted','support':support}
+        claims.append({**claim,'id':key(claim)[:24]})
+    packet = {'id':'p','role':'inez','labels':subjects,'evidence':evidence}
+
+    class Reader:
+        def __init__(self):
+            self.scope_cases = []
+
+        def decide(self,messages,schema,budget):
+            state = json.loads(messages[-1]['content'])
+            if 'claims' in state:
+                assert all(card['scope']=='recurring_habit' for card in state['claims'].values())
+                return {slot:{'verdict':'supported','scope':'recurring_habit',
+                              'witnesses':schema['properties'][slot]['properties']['witnesses']['items']['enum']}
+                        for slot in state['claims']},{}
+            assert set(state)=={'observation','source'}
+            index = len(self.scope_cases)
+            self.scope_cases.append(state)
+            return {'answer':('incident','standing','period')[index]},{}
+
+    baseline = Reader()
+    old = cast_claims.review(lambda:baseline,packet,evidence,claims)
+    reader = Reader()
+    guarded = {**packet,'review_portrayal_scope':True}
+    verdicts,scopes,witnesses,notes = cast_claims.review(lambda:reader,guarded,evidence,claims)
+    count,trust,period,across = [row['id'] for row in claims]
+    assert verdicts==old[0] and witnesses==old[2]
+    assert not baseline.scope_cases and len(reader.scope_cases)==3
+    assert reader.scope_cases[0]['source']==[['Inez checked the lamps.','Cam waited until she finished.']]
+    assert scopes=={count:'event',trust:'recurring_habit',period:'narrative_phase',across:'recurring_habit'}
+    assert notes['portrayal_scope_review'][count]['previous_scope']=='recurring_habit'
+    ledger = {'revision':cast_claims.REVISION,'personas':{},'packets':{'p':{'windows':{'workshop':{
+        'evidence':[row['id'] for row in evidence],'claims':claims,'verdicts':verdicts,
+        'validity':scopes,'witnesses':witnesses}}}}}
+    results = cast_claims.accepted([guarded],ledger)
+    biography = dict(cast_persona.biographies(results,ledger))['inez']
+    portrayal,_ = cast_actor.project({'id':'inez','label':'Inez'},biography,source_voice_fit=22)
+    assert [card['statement'] for card in portrayal['portrayal_observations']]==[
+        cases[1][1],'Inez consults Cam before deciding.']
+
+
 @pytest.mark.parametrize(('prior','supported'),[
     ("It didn't matter what Neil threw at him.",False),
     ('It did not matter what Neil said to him.',False),

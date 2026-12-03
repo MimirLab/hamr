@@ -623,8 +623,9 @@ def named_windows(analysis, role, group, descriptions):
 
 
 def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
-    from .cast_claims import (claim_scope_needed, continued_qualities, motive_ownership_needed, narrated_followthrough_needed,
-                              narrated_subject_needed, pronoun_bridge_needed)
+    from .cast_claims import (PORTRAYAL_SCOPE_FACETS, claim_scope_needed, continued_qualities, has_role_narration,
+                              motive_ownership_needed, narrated_followthrough_needed, narrated_subject_needed,
+                              pronoun_bridge_needed)
     from .dialogue_identity import in_scene, scene_scope
 
     questions = PORTRAYAL_QUESTIONS if role_evidence_revision>=13 else QUESTIONS
@@ -827,6 +828,11 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
                     previous.pop('formation_prior_packet',None)
                     boundary['follow_narrated_description'] = True
+                if (getattr(analysis,'source_voice_fit',0)>=22 and PORTRAYAL_SCOPE_FACETS.intersection(wanted)
+                        and any(has_role_narration(row,role) for row in evidence)):
+                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    previous.pop('formation_prior_packet',None)
+                    boundary['review_portrayal_scope'] = True
                 if (role_evidence_revision>=24 and len(labels)>1 and any(
                     mark['speaker']==role and mark['basis'] in DIRECT for row in evidence for mark in row['speech']
                 )):
