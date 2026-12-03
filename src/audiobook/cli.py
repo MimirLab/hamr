@@ -5,7 +5,7 @@ from . import __version__
 from .core import Error,Store,RATE,atomic,dumps,loadjson,writejson
 from .importers import inspect,cached_inspect
 from .planner import plan
-from .backend import Engine,doctor,save_voice,setup
+from .backend import Engine,doctor,save_voice,setup,setup_profile
 from .cast import preference
 from .jobs import bind_speech,cleanup,create,render,repair,speak,summary,excerpt
 from .installation import command, shell_command
@@ -499,7 +499,9 @@ def dispatch(argv=None):
             else:
                 selected=a.backend_profile or choose_backend(s,jm,automatic=a.auto,advanced=a.choose,
                                                             include_checks=not a.engine_only)
-                if not a.engine_only: preflight()
+                if not a.engine_only:
+                    setup_profile(selected)
+                    preflight()
                 stage=None if a.engine_only else lambda: provision(s,progress,a.cache,activate=False,**asr_options)
                 ocr_profile=a.ocr_profile
                 if not ocr_profile and not (a.engine_only or jm or a.auto) and sys.stdin.isatty():
