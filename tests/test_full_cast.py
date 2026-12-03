@@ -6872,7 +6872,7 @@ def test_named_reaction_between_a_printed_term_and_its_followup_questions(case):
 
 @pytest.mark.parametrize('case',[
     'confirmed','different_capability_actor','different_requester','ambiguous_given_name',
-    'different_status','declined','profile_has_other_name','undocumented_request',
+    'different_status','declined','profile_has_other_name','undocumented_request','prior_revision',
 ])
 def test_capability_reply_and_membership_follow_the_named_participants(case):
     tag = 'she said.' if case=='different_capability_actor' else 'he said.'
@@ -6902,11 +6902,12 @@ def test_capability_reply_and_membership_follow_the_named_participants(case):
     roles = {name.lower():{'label':name} for name in ('Ivo','Lina','Nora')}
     if case=='ambiguous_given_name':
         roles['another_lina'] = {'label':'Lina Moss'}
-    result = plan(doc,{'full_cast':{'roles':roles}})
+    policy = {'full_cast':{'roles':roles}}
+    result = plan(doc,policy,rule_revision='faithful-286') if case=='prior_revision' else plan(doc,policy)
     fragments = result['full_cast']['quotation_fragments']
     capability = [q for q in fragments if q['parts'][0]['block'] in ('4','5')]
     membership = [q for q in fragments if q['parts'][0]['block'] in ('7','14')]
-    if case=='different_capability_actor':
+    if case in ('different_capability_actor','prior_revision'):
         assert not any(q.get('basis')=='verified_cast_report' for q in capability)
     else:
         assert [q['speaker'] for q in capability]==['ivo','ivo','lina']
@@ -6920,3 +6921,52 @@ def test_capability_reply_and_membership_follow_the_named_participants(case):
                        for row in result['utterances'])
     else:
         assert not any(q.get('basis')=='verified_cast_report' for q in membership)
+
+
+@pytest.mark.parametrize('case',[
+    'continued_chapter','same_chapter','scene_break','different_inspector','different_action','no_expression',
+])
+def test_instruction_tracks_a_continued_inspection_without_inheriting_a_new_scene(case):
+    seam = 'The glass was warm.' if case=='same_chapter' else 'Chapter 2'
+    before_seam = '***' if case=='scene_break' else 'Something shifted under the lens.'
+    inspector = 'She' if case=='different_inspector' else 'He'
+    action = 'step back' if case=='different_action' else 'focus'
+    expression = 'She gathered the loose papers.' if case=='no_expression' else 'She had a funny look on her face.'
+    strings = (
+        '“I’ll see,” said Felix.',
+        'He turned his attention to the lens.',
+        before_seam,
+        seam,
+        f'{inspector} inspected it.',
+        'Its surface was scratched.',
+        '“Look…” Lina came over. “Is that the test lens?”',
+        '“How do you use it?”',
+        '“You have to practice focusing. You have to get the angle right.”',
+        f'“So I have to… {action}?” What did that even mean?',
+        '“You have to focus. A lot.” She nodded.',
+        '“Hmm,” he said.',
+        expression,
+        '“What?”',
+        '“I’m trying,” she said slowly, “Not to make a joke.”',
+    )
+    blocks = [Block(str(i),line,{},role='heading' if i==3 and case!='same_chapter' else 'body',
+                    chapter='The front room' if i<3 or case=='same_chapter' else 'The back room')
+              for i,line in enumerate(strings)]
+    doc = Document('The lens','text','object-instructions',blocks)
+    roles = {name.lower():{'label':name} for name in ('Felix','Lina')}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    quotes = result['full_cast']['quotation_fragments']
+    instruction = [q for q in quotes if 7<=int(q['parts'][0]['block'])<=11]
+    concern, = [q for q in quotes if q['parts'][0]['block']=='13']
+    if case in ('continued_chapter','same_chapter','no_expression'):
+        assert [q['speaker'] for q in instruction]==['felix','lina','felix','lina','felix']
+        assert all(q['basis']=='verified_cast_report' for q in instruction)
+        assert [p['block'] for p in instruction[-1]['attribution_witness']['parts']]==list(map(str,range(12)))
+        assert any('What did that even mean?' in u['text'] and u['cast']['speaker']=='narrator'
+                   for u in result['utterances'])
+        if case=='no_expression':
+            assert concern.get('basis')!='verified_cast_report'
+        else:
+            assert concern['speaker']=='felix' and concern['basis']=='verified_cast_report'
+    else:
+        assert not any(q.get('basis')=='verified_cast_report' for q in (*instruction,concern))

@@ -9,7 +9,7 @@ from .dialogue_actions import DIRECTED_WATCH_ASIDE, REPORT_NAME
 from .dialogue_analysis import ADVERBIAL_PRONOUN_REPORT, ALTERED_VOICE_REPORT, OUTCRY_AND_RECOIL, visible_source
 from .dialogue_context import addressed_owners, compatible, named_roles, protected_ownership, vocative
 from .dialogue_exchange import EMBARRASSED_BEAT, NEW_PARTICIPANT, OBJECTION, SECOND_PERSON, VISIT_BREAK
-from .dialogue_identity import normalize_name
+from .dialogue_identity import heading, normalize_name
 from .dialogue_visits import ENTRY
 
 
@@ -429,6 +429,32 @@ MEMBERSHIP_PICKUP = re.compile(
     r"now we can work together|now I[’']m officially (?:in|one of you))\b",re.I)
 JOINS_WITH_A_SMILE = re.compile(
     r'[ \t]+(?P<actor>he|she) (?:grinned|smiled)(?: (?:his|her) (?:[a-z]+ )?(?:grin|smile)| [a-z]+ly)?\.[ \t]+',re.I)
+
+NAMED_APPROACH_TO_HELP = re.compile(
+    rf'[ \t]+(?P<name>{REPORT_NAME}) (?:came over|walked over|stepped closer|approached|moved closer)\.[ \t]+')
+FOCUSES_ON_AN_OBJECT = re.compile(
+    r'(?P<actor>He|She) (?:(?:turned (?:his|her) (?:attention|sights|gaze) to)|looked (?:closely )?at|'
+    r'focused on|took (?:another|a closer) look at) (?:the|a|an)\b')
+INSPECTS_SAME_OBJECT = re.compile(
+    r'(?P<actor>He|She) (?:scanned|examined|inspected|studied|checked|looked at) it\b')
+ASKS_FOR_USE = re.compile(
+    r'how (?:do I|do you|can I|can you|should I|am I supposed to) (?:use|apply|handle|operate) (?:it|this|that)\?',re.I)
+NECESSARY_STEP = re.compile(r'\byou (?:have to|need to|must|should)\b',re.I)
+REPEATS_NECESSARY_STEP = re.compile(
+    r'you (?:have to|need to|must|should) (?P<step>[a-z]+)\b',re.I)
+QUERIES_NECESSARY_STEP = re.compile(
+    r'(?:so|then),? I (?:have to|need to|must|should)[ \t]*(?:…|\.\.\.|—)?[ \t]+'
+    r'(?P<step>[a-z]+)(?: [a-z]+){0,3}\?',re.I)
+CONFUSED_THOUGHT = re.compile(
+    r'[ \t]+(?:What did (?:that|it) (?:even )?mean|How was (?:he|she) supposed to do that|'
+    r'Was (?:he|she) missing something)\?')
+MENTOR_NODS = re.compile(r'[ \t]+(?P<actor>He|She) (?:nodded|gave (?:him|her) a nod)\.')
+CONSIDERS_INSTRUCTION = re.compile(r'(?:hm+|huh|right|okay|I see)[,.!]',re.I)
+UNUSUAL_EXPRESSION = re.compile(
+    r'(?P<actor>He|She) had (?:a|an) (?:odd|weird|strange|funny|puzzled|worried) look '
+    r'on (?P<possessive>his|her) face\.')
+ADMITS_RESTRAINT = re.compile(r"\bI(?:[’']m| am) trying(?: very hard)?[, ]*$",re.I)
+RESTRAINS_SPEECH = re.compile(r'(?:not to|to avoid) (?:say(?:ing)?|mak(?:e|ing)|tell(?:ing)?)\b',re.I)
 
 
 @dataclass(frozen=True)
@@ -1984,6 +2010,131 @@ def witnessed_membership_request(fragments, roles, blocks, order, speaker, *, ma
         start = min((order[p['block']] for p in prior),default=a)
         if proof:=_uninterrupted_proof(blocks[start:c+1],manual):
             yield [(q,owner) for q in (*joining,*celebrating) if speaker(q) is None and q['speaker'] is None],proof
+
+
+def _continued_inspection_proof(blocks, start, stop, inspection, actor, manual):
+    """Allow one chapter heading when a pronoun resumes inspection of the same object."""
+    if any(block.role=='scene_break' or re.fullmatch(r'(?:\*\s*){3,}',block.source.strip())
+           for block in blocks[start:stop]):
+        return None
+    seams = [i for i in range(start+1,stop)
+             if blocks[i].chapter!=blocks[i-1].chapter or blocks[i].role=='heading' or heading(blocks[i])[0]]
+    if not seams:
+        return _uninterrupted_proof(blocks[start:stop],manual)
+    if seams!=[inspection-1]:
+        return None
+    seam, = seams
+    chapter = blocks[seam]
+    text = visible_source(chapter)
+    if (chapter.issue or heading(chapter)[1] or protected_ownership(chapter,{'start':0,'end':len(text)})
+            or manual and manual.get(chapter.id)):
+        return None
+    for block in blocks[max(start,seam-3):seam]:
+        body = _body_source(block,manual)
+        focus = FOCUSES_ON_AN_OBJECT.match(body) if body else None
+        if focus and focus['actor'].casefold()==actor:
+            before = _uninterrupted_proof(blocks[start:seam],manual)
+            after = _uninterrupted_proof(blocks[seam+1:stop],manual)
+            if before and after:
+                return before+_paragraph_proof((Paragraph(chapter,text,()),))+after
+    return None
+
+
+def witnessed_object_instruction(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Track a named adviser and the observer asking what to do with an object."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(1,len(groups)-5):
+        exchange = groups[i:i+6]
+        if tuple(map(len,exchange))!=(2,1,1,1,1,1):
+            continue
+        scene = exchange[0][0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in exchange]
+        if any(row is None for row in rows):
+            continue
+        arrival,question,instruction,echo,confirmation,acknowledgment = rows
+        a = order[arrival.block.id]
+        if ([order[row.block.id]-a for row in rows]!=list(range(6))
+                or any(row.before.strip() for row in rows)
+                or any(row.after.strip() for row in (arrival,question,instruction))):
+            continue
+        first,last = arrival.parts
+        approach = NAMED_APPROACH_TO_HELP.fullmatch(arrival.text,first['end'],last['start'])
+        step = QUERIES_NECESSARY_STEP.fullmatch(echo.words())
+        persists = REPEATS_NECESSARY_STEP.match(confirmation.words())
+        nod = MENTOR_NODS.fullmatch(confirmation.after)
+        tag = acknowledgment.tag()
+        if (not approach or not ASKS_FOR_USE.fullmatch(question.words()) or not NECESSARY_STEP.search(instruction.words())
+                or not step or not persists or step['step'].casefold()!=persists['step'].casefold()
+                or not CONFUSED_THOUGHT.fullmatch(echo.after) or not nod or not tag
+                or not CONSIDERS_INSTRUCTION.fullmatch(acknowledgment.words())):
+            continue
+        verb = step['step'].casefold()
+        stem = verb.removesuffix('e')
+        related = {verb,stem+'ing',verb+'tion',verb+'ation',stem+'ion'}
+        if not related.intersection(ECHO_WORDS.findall(instruction.words().casefold())):
+            continue
+        actor,partner = tag['actor'].casefold(),nod['actor'].casefold()
+        owners = addressed_owners(approach['name'],named_roles(roles,scene))
+        if actor==partner or len(owners)!=1:
+            continue
+        guide, = owners
+        if not compatible(roles[guide],partner):
+            continue
+        for inspected in range(a-1,max(-1,a-7),-1):
+            body = _body_source(blocks[inspected],manual)
+            scan = INSPECTS_SAME_OBJECT.match(body) if body else None
+            if scan and scan['actor'].casefold()==actor:
+                break
+        else:
+            continue
+        for prior in reversed(groups[max(0,i-7):i]):
+            previous = order[prior[0]['parts'][0]['block']]
+            if a-previous>27:
+                break
+            participants = {speaker(q) for q in prior}-{None,guide}
+            if not participants:
+                continue
+            if len(participants)!=1:
+                break
+            asker, = participants
+            anchor = next(q for q in prior if speaker(q)==asker)
+            earlier = _source_paragraph(prior,anchor['scene'],blocks,order,manual)
+            earlier_tag = earlier.tag() if earlier else None
+            if (not compatible(roles[asker],actor) or anchor.get('basis')!='explicit_reporting_clause'
+                    and (not earlier_tag or earlier_tag['actor'].casefold()!=actor)):
+                break
+            source = anchor.get('attribution_witness',{}).get('parts',())
+            start = min((order[p['block']] for p in source),default=previous)
+            proof = _continued_inspection_proof(blocks,start,a+6,inspected,actor,manual)
+            if not proof:
+                break
+            assignments = [(row.quotes[0],who) for row,who in
+                           ((question,asker),(instruction,guide),(echo,asker),(confirmation,guide),(acknowledgment,asker))]
+            if (any(speaker(q) not in (None,guide) for q in arrival.quotes)
+                    or any(speaker(q) not in (None,who) or q['speaker'] not in (None,who)
+                           or who in q.get('excluded_speakers',()) for q,who in assignments)):
+                break
+            yield [(q,who) for q,who in assignments if speaker(q) is None and q['speaker'] is None],proof
+            if i+7>=len(groups) or tuple(map(len,groups[i+6:i+8]))!=(1,2) or a+8>=len(blocks):
+                break
+            concern = _source_paragraph(groups[i+6],scene,blocks,order,manual)
+            answer = _source_paragraph(groups[i+7],scene,blocks,order,manual)
+            if (not concern or not answer or order[concern.block.id]!=a+7 or order[answer.block.id]!=a+8
+                    or any(row.before.strip() or row.after.strip() for row in (concern,answer))):
+                break
+            face = _body_source(blocks[a+6],manual)
+            expression = UNUSUAL_EXPRESSION.fullmatch(face) if face else None
+            answered = answer.tag()
+            turn = concern.quotes[0]
+            if (not expression or expression['actor'].casefold()!=partner or expression['possessive']!=POSSESSIVE[partner]
+                    or not answered or answered['actor'].casefold()!=partner
+                    or not PUZZLED_REPLY.fullmatch(concern.words()) or not ADMITS_RESTRAINT.fullmatch(answer.words(0))
+                    or not RESTRAINS_SPEECH.match(answer.words()) or any(speaker(q) not in (None,guide) for q in answer.quotes)
+                    or speaker(turn) is not None or turn['speaker'] is not None or asker in turn.get('excluded_speakers',())):
+                break
+            if followthrough:=_uninterrupted_proof(blocks[a+6:a+9],manual):
+                yield [(turn,asker)],proof+followthrough
+            break
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):
