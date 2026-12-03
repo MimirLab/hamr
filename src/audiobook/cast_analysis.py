@@ -28,7 +28,7 @@ SYSTEM = (
 
 ADDRESSED_REPORT = re.compile(
     rf'[ \t]+(?P<subject>(?i:he|she|they))[ \t]+(?i:informed|told|warned|reminded)[ \t]+'
-    rf'{REPORT_RECEIVER}\.[ \t]*')
+    rf'(?P<recipient>{REPORT_RECEIVER})\.[ \t]*')
 CONTINUING_GESTURE = re.compile(
     r'[ \t]+(?P<subject>he|she|they)[ \t]+(?:shrugged|nodded|sighed|paused|hesitated)\.[ \t]*',re.I)
 ADDITIVE_SPEECH = re.compile(r'[ \t]*(?:oh,[ \t]+)?(?:and|also),?[ \t]+(?:I|we)\b',re.I)
@@ -132,6 +132,31 @@ ASKS_CONFIRMATION = re.compile(r'(?:really|seriously|for real|are you sure|is th
 LISTENER_APPROACHES = re.compile(
     r'(?P<subject>He|She) (?:came|walked|stepped|moved) (?:over|closer|forward)'
     r'[^.!?;:“”"]{0,105}\.[ \t]*')
+
+PHYSICAL_ENTRY = re.compile(
+    r'(?:^|(?<=[.!?])[ \t]+)(?:the (?:instant|moment)|as soon as|when|as) (?P<actor>he|she) '
+    r'(?:sat(?: down)?|stepped (?:in|inside|forward)|got in|stood up|took hold|lifted)\b'
+    r'[^.!?;:“”"]{0,80}[—–-][ \t]*\Z',re.I)
+STRAINED_REPORT = re.compile(
+    rf'{PRONOUN_TAG.pattern}(?:[ \t]+(?:through (?:gritted|clenched) teeth|[a-z]+ly))?[.,][ \t]*',re.I)
+WITHDRAWS_FROM_ACTIVITY = re.compile(
+    r'(?:[^.!?;:“”"]{0,50},[ \t]+)?(?P<actor>he|she) (?:shot to (?:his|her) feet|'
+    r'got to (?:his|her) feet|stood up|rose|stepped (?:out|back)|climbed out|let go)\b'
+    r'[^.!?;:“”"]{0,75}\.[ \t]*',re.I)
+DESCRIBES_WITHDRAWAL = re.compile(
+    r"\b(?:I(?: am|['’]m) done|(?:I|that) (?:can['’]t|cannot|won['’]t|couldn['’]t) "
+    r"(?:do|take|stand|continue|go on)|I (?:have|need) to stop|that['’]s enough)\b",re.I)
+PHYSICAL_SETBACK = re.compile(
+    r'(?P<observer>He|She)\b[^.!?;:“”"]{0,140}\b(?:when|while|as) (?P<actor>he|she) '
+    r'(?:pitched over|stumbled|collapsed|fell|gagged|coughed|vomited|choked|blacked out|fainted)\b',re.I)
+RECOUNTS_PHYSICAL_EFFECT = re.compile(
+    r"\b(?:black(?:ed|ing)? out|pass(?:ed|ing)? out|faint(?:ed|ing)?|throw(?:ing)? up|threw up|"
+    r"vomit(?:ed|ing)?|(?:can['’]t|couldn['’]t|could barely) breathe|"
+    r"(?:lose|lost|losing) (?:my|our) balance)\b",re.I)
+WITNESSES_DEPARTURE = re.compile(
+    r'(?P<observer>He|She) (?:watched|saw) (?P<actor>him|her) '
+    r'(?:go|leave|depart|(?:walk|head) (?:away|off|out))\b')
+CLOSING_THANKS = re.compile(r'\bthank(?:s| you)\b',re.I)
 
 PROGRESS_PHASES = {
     'source_retrieval': 'Finding character evidence',
@@ -1135,6 +1160,132 @@ def witnessed_invitation_followups(analysis, fragments, speaker, verified):
             yield assignments,proof,combined_source_proof(order,prior,proof)
 
 
+
+def physical_reaction_pair(groups, first, scene, pair, speaker, verified, order):
+    """Find recent source-backed roles for both participants in the same action."""
+    evidence = {}
+    for group in reversed(groups[max(0,first-8):first]):
+        if any(q['scene']!=scene or speaker(q) not in pair for q in group):
+            return None
+        for quote in reversed(group):
+            owner = speaker(quote)
+            if owner not in evidence and (proof:=verified_source_proof(quote,speaker,verified)):
+                evidence[owner] = order[quote['parts'][0]['block']],proof
+        if len(evidence)==2:
+            return min(at for at,_ in evidence.values()),[proof for _,proof in evidence.values()]
+
+
+def witnessed_physical_reactions(analysis, fragments, speaker, verified):
+    """Follow an established participant from reciprocal reporting into their physical reaction."""
+    from .dialogue_exchange import SECOND_PERSON
+    from .dialogue_explanations import FIRST_PERSON, SILENCE, _source_paragraph
+
+    blocks = analysis.document.blocks
+    order = analysis.block_order
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for index,(entry,exchange,withdraws) in enumerate(zip(groups,groups[1:],groups[2:])):
+        if tuple(map(len,(entry,exchange,withdraws)))!=(1,3,1):
+            continue
+        observer,affected = (speaker(q) for q in exchange[:2])
+        if not observer or not affected or observer==affected or speaker(entry[0])!=affected:
+            continue
+        scene = exchange[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,analysis.manual) for group in (entry,exchange,withdraws)]
+        if any(row is None for row in rows):
+            continue
+        begins,reported,ending = rows
+        start = order[reported.block.id]
+        if ([order[row.block.id] for row in rows]!=[start-1,start,start+1]
+                or reported.before.strip() or any(row.after.strip() for row in rows)):
+            continue
+        first,second,last = reported.parts
+        addressed = ADDRESSED_REPORT.fullmatch(reported.text,first['end'],second['start'])
+        tag = STRAINED_REPORT.fullmatch(reported.text,second['end'],last['start'])
+        entered = PHYSICAL_ENTRY.search(begins.before)
+        if not addressed or not tag or not entered:
+            continue
+        actor = (tag['before'] or tag['after']).casefold()
+        other = addressed['subject'].casefold()
+        if (other==actor or other not in ('he','she') or entered['actor'].casefold()!=actor
+                or addressed['recipient'].casefold()!=('him' if actor=='he' else 'her')):
+            continue
+        pair = {observer,affected}
+        anchor = physical_reaction_pair(groups,index,scene,pair,speaker,verified,order)
+        if not anchor:
+            continue
+        origin,earlier = anchor
+
+        def evidence_through(end):
+            return continuous_pair_proof(blocks[origin:end+1],analysis.roles,scene,pair,analysis.manual)
+
+        if (speaker(exchange[-1]) in (None,affected) and FIRST_PERSON.search(reported.words())
+                and (proof:=evidence_through(start))):
+            yield [(exchange[-1],affected,observer)],proof,combined_source_proof(order,*earlier,proof)
+
+        movement = WITHDRAWS_FROM_ACTIVITY.fullmatch(ending.before)
+        if (not movement or movement['actor'].casefold()!=actor or not DESCRIBES_WITHDRAWAL.search(ending.words())
+                or speaker(withdraws[0]) not in (None,affected)):
+            continue
+        if proof:=evidence_through(start+1):
+            yield [(withdraws[0],affected,observer)],proof,combined_source_proof(order,*earlier,proof)
+        if start+2>=len(blocks):
+            continue
+        aftermath = PHYSICAL_SETBACK.match(visible_source(blocks[start+2]))
+        if (not aftermath or aftermath['observer'].casefold()!=other or aftermath['actor'].casefold()!=actor):
+            continue
+
+        for recovery_index in (index+3,index+4):
+            if recovery_index+2>=len(groups):
+                break
+            account,prompt,explanation = groups[recovery_index:recovery_index+3]
+            if tuple(map(len,(account,prompt,explanation)))!=(1,1,2):
+                continue
+            rows = [_source_paragraph(group,scene,blocks,order,analysis.manual)
+                    for group in (account,prompt,explanation)]
+            if any(row is None for row in rows):
+                continue
+            recovered,question,clarified = rows
+            next_block = order[recovered.block.id]
+            if (next_block not in (start+3,start+4)
+                    or [order[row.block.id] for row in rows]!=list(range(next_block,next_block+3))
+                    or recovered.before.strip() or clarified.before.strip() or any(row.after.strip() for row in rows)):
+                continue
+            if next_block==start+4:
+                pause = _source_paragraph(groups[recovery_index-1],scene,blocks,order,analysis.manual)
+                if (pause is None or len(pause.parts)!=1 or order[pause.block.id]!=start+3 or pause.before.strip()
+                        or pause.after.strip() or not SILENCE.fullmatch(pause.words())):
+                    continue
+            clarification = clarified.tag()
+            if (not clarification or clarification['actor'].casefold()!=actor
+                    or not re.match(rf'{other}\b',question.before,re.I) or not question.words().endswith('?')
+                    or not SECOND_PERSON.search(question.words()) or not RECOUNTS_PHYSICAL_EFFECT.search(recovered.words())
+                    or not FIRST_PERSON.search(recovered.words()) or not SECOND_PERSON.search(recovered.words())
+                    or not FIRST_PERSON.search(clarified.words()) or not SECOND_PERSON.search(clarified.words())):
+                continue
+            during = (*account,*explanation)
+            if any(speaker(q) not in (None,affected) for q in during):
+                break
+            end = order[clarified.block.id]
+            if proof:=evidence_through(end):
+                yield [(q,affected,observer) for q in during],proof,combined_source_proof(order,*earlier,proof)
+            if recovery_index+3>=len(groups) or end+3>=len(blocks):
+                break
+            goodbye = groups[recovery_index+3]
+            if len(goodbye)!=1 or speaker(goodbye[0]) not in (None,affected):
+                break
+            farewell = _source_paragraph(goodbye,scene,blocks,order,analysis.manual)
+            sight = WITNESSES_DEPARTURE.match(visible_source(blocks[end+3]))
+            if (farewell is None or order[farewell.block.id]!=end+2 or farewell.before.strip() or farewell.after.strip()
+                    or not re.match(rf'{other}\b',visible_source(blocks[end+1]),re.I)
+                    or not sight or sight['observer'].casefold()!=other
+                    or sight['actor'].casefold()!=addressed['recipient'].casefold()
+                    or not FIRST_PERSON.search(farewell.words()) or not CLOSING_THANKS.search(farewell.words())):
+                break
+            if proof:=evidence_through(end+3):
+                yield [(goodbye[0],affected,observer)],proof,combined_source_proof(order,*earlier,proof)
+            break
+
+
 def pronoun_reply_parts(analysis, first, intervening, reply):
     """Confirm a brief reply by tracing the printed pronouns through two adjacent turns."""
     from .dialogue_context import protected_ownership
@@ -1721,7 +1872,10 @@ def apply(analysis, receipt=None):
                     and not any(review.get(key) for key in ('reason','witness','family_report')))
 
         recovered = set()
-        for recover in (witnessed_suggestion_refusals,witnessed_invitation_followups):
+        recoveries = (witnessed_suggestion_refusals,witnessed_invitation_followups)
+        if analysis.discovery['identity_revision']>=212:
+            recoveries += (witnessed_physical_reactions,)
+        for recover in recoveries:
             for assignments,proof,witness in recover(analysis,list(fragments.values()),attributed_name,verified):
                 missing = [(q,owner,other) for q,owner,other in assignments if attributed_name(q)!=owner]
                 if all(supports_witnessed_change(q,owner,other,proof) for q,owner,other in missing):

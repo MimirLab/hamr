@@ -3751,3 +3751,80 @@ def test_source_backed_decline_and_invitation_can_replace_tentative_cast(case, d
             assert all(row['basis']=='cast_exchange' for row in quotes)
             assert any(part['block']=='lead' for part in quotes[0]['attribution_witness']['parts'])
     assert [row['cast']['speaker'] for row in result['utterances'] if 'beckoned' in row['text']]==['narrator']
+
+
+@pytest.mark.parametrize(
+    ('case','continues','withdraws','explains'),
+    [('witnessed',True,True,True), ('no_pause',True,True,True),
+     ('new_arrival',True,True,False), ('wrong_report',True,True,False),
+     ('different_actor',True,False,False), ('wrong_recipient',False,False,False)],
+)
+def test_source_roles_follow_a_physical_reaction(case, continues, withdraws, explains):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    receipt_role = 'him' if case=='wrong_recipient' else 'her'
+    subject = 'He' if case=='different_actor' else 'She'
+    reporter = 'he' if case=='wrong_report' else 'she'
+    arrival = ' Owen entered.' if case=='new_arrival' else ''
+    withdrawal = '“I’m done.”' if case=='no_pause' else '“I need to stop.”'
+    paragraphs = {
+        'first':'“Should we move it?” he asked.',
+        'second':'“I could try,” she said.',
+        'entry':'So she did. The moment she lifted the lid—“Ow!”',
+        'reports':f'“Mind your fingers,” he warned {receipt_role}. '
+                  '“Right,” she said through clenched teeth. “I know.”',
+        'withdrawal':f'A moment later, {subject.lower()} stepped back. {withdrawal}',
+        'fall':f'He was still talking when she collapsed onto the bench.{arrival}',
+        'pause':'“…”',
+        'account':'“I could barely breathe, you saw me.”',
+        'question':'He frowned. “Do you want to stop?”',
+        'explanation':f'“It is sharper on this side,” {reporter} said. “It’s too much for me. You can finish.”',
+        'wait':'He merely nodded.',
+        'closing':'“I’ll leave it here. Thanks.”',
+        'departure':'He watched her leave. Then he picked up his tools.',
+    }
+    if case=='no_pause':
+        del paragraphs['pause']
+    document = Document('The workshop','text','reported-exertion-and-follow-through',
+                        [Block(block,line,{}) for block,line in paragraphs.items()])
+    config = {'roles':{name.casefold():{'label':name} for name in ('Dev','Mira','Owen')}}
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    source = [{'block':block,'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+              for block,line in paragraphs.items()]
+    choices = {}
+    conflicts = set()
+    for target in cast_analysis.targets(analysis):
+        part = target['parts'][0]
+        block,identifier = part['block'],target['id']
+        if block=='pause':
+            continue
+        wording = paragraphs[block][part['start']:part['end']]
+        role = 'dev' if block in ('first','question') or wording=='“Mind your fingers,”' else 'mira'
+        report = {'verdict':'tentative','proposed_speaker':role,'reviewed_speaker':role}
+        if block in ('first','second'):
+            report.update(verdict='supported',witness=next(x for x in source if x['block']==block))
+        if block in ('withdrawal','account','explanation','closing') or wording=='“I know.”':
+            report.update(verdict='conflict',reviewed_speaker='owen')
+            role = None
+            conflicts.add(identifier)
+        choices[identifier] = {'parts':target['proof'],'speaker':role,'request_sha256':'request',
+                               'attribution_review':report}
+    assert len(conflicts)==6
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+               'decisions':choices,'runs':[{'request_sha256':'request','targets':list(choices),'source':source}],
+               'oversized':[]}
+    result = plan(document,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    expected = {'reports':continues,'withdrawal':withdraws,'account':explains,
+                'explanation':explains,'closing':explains}
+    quotes = [q for q in result['full_cast']['quotation_fragments'] if q['id'] in conflicts]
+    assert len(quotes)==6
+    for quote in quotes:
+        if expected[quote['parts'][0]['block']]:
+            assert quote['speaker']=='mira' and quote['basis']=='cast_exchange'
+        else:
+            assert quote['speaker'] is None
+    assert [row['cast']['speaker'] for row in result['utterances']
+            if 'said through clenched teeth' in row['text']]==['narrator']
