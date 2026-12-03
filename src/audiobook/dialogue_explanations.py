@@ -6,7 +6,7 @@ import re
 
 from .core import Block, digest
 from .dialogue_actions import DIRECTED_WATCH_ASIDE, REPORT_NAME
-from .dialogue_analysis import ADVERBIAL_PRONOUN_REPORT, OUTCRY_AND_RECOIL, visible_source
+from .dialogue_analysis import ADVERBIAL_PRONOUN_REPORT, ALTERED_VOICE_REPORT, OUTCRY_AND_RECOIL, visible_source
 from .dialogue_context import addressed_owners, compatible, named_roles, protected_ownership, vocative
 from .dialogue_exchange import EMBARRASSED_BEAT, NEW_PARTICIPANT, SECOND_PERSON, VISIT_BREAK
 from .dialogue_visits import ENTRY
@@ -139,6 +139,19 @@ FACED_ONLOOKER = re.compile(
 SHARED_ASSESSMENT = re.compile(r'(?P<topic>it|that) (?:was|felt|looked|seemed|sounded|worked|had been)\b',re.I)
 BRIEF_CONFIRMATION = re.compile(
     r"(?:pretty much|more or less|basically|exactly|yes|that[’']s right|I suppose so)[.!]",re.I)
+
+STARTS_TO_TRANSFORM = re.compile(
+    r'[ \t]*(?P<actor>he|she) (?:(?:snapped (?P<possessive>his|her) fingers|clapped),? and (?P=actor) )?'
+    r'(?:started|began) to (?:warp|shift|transform|change|grow|shrink)\.[ \t]*',re.I)
+TRANSFORMED_APPEARANCE = re.compile(r'(?P<possessive>his|her) (?:skin|body|face|shape|height|eyes|hair|features)\b',re.I)
+DESCRIBED_ILLUSION = re.compile(r'\b(?:an|the) (?:illusion|mirage|glamour|disguise|projection)\b',re.I)
+ALTERED_FORM_REACTION = re.compile(
+    r'[ \t]*The(?: [a-z-]+){1,4} (?:sounded|looked|seemed) (?:[a-z-]+ ){0,3}[a-z-]+\.[ \t]*',re.I)
+RESPONSE_TAG = re.compile(r'[ \t]+(?P<actor>he|she) (?:said|offered|admitted|observed|remarked)\.[ \t]*',re.I)
+RETURNS_TO_FORM = re.compile(
+    r'(?P<actor>He|She) (?:shrank|grew|changed|transformed|shifted|warped|returned) back (?:to|into) '
+    r'(?:(?P<possessive>his|her) (?:normal|usual|original|own) (?:size|shape|form|self)'
+    r'|normal(?: (?:human )?(?:size|shape|form))?)\b')
 
 
 @dataclass(frozen=True)
@@ -710,6 +723,63 @@ def witnessed_exchange_after_exit(fragments, roles, blocks, order, speaker, *, m
         if any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',()) for q,owner in assignments):
             continue
         if proof:=_uninterrupted_proof(blocks[a-1:c+1],manual):
+            yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
+
+
+def witnessed_altered_form_dialogue(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Keep a character’s voice through a witnessed change of appearance and return."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(1,len(groups)-4):
+        prior,opening,performed,response,additional,reverted = groups[i-1:i+5]
+        if tuple(map(len,(performed,response,additional,reverted)))!=(2,1,1,1):
+            continue
+        observer,performer = speaker(prior[-1]),speaker(opening[-1])
+        if (not observer or not performer or observer==performer
+                or speaker(additional[0])!=performer or speaker(reverted[0])!=performer):
+            continue
+        scene = opening[-1]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in groups[i-1:i+5]]
+        if any(row is None for row in rows):
+            continue
+        earlier,lead,voice,reply,look,returning = rows
+        start = order[lead.block.id]
+        if [order[row.block.id] for row in rows]!=[start-1,start,start+2,start+3,start+4,start+5]:
+            continue
+        actor,partner = _attached_pronoun(lead),_attached_pronoun(earlier)
+        if (actor not in POSSESSIVE or partner not in POSSESSIVE or actor==partner
+                or not (compatible(roles[performer],actor) and compatible(roles[observer],partner))):
+            continue
+        transition = lead.after
+        if tag:=SPEECH_TAG.match(transition):
+            if tag['actor'].casefold()!=actor:
+                continue
+            transition = transition[tag.end():]
+        transform = STARTS_TO_TRANSFORM.fullmatch(transition)
+        actual_return = RETURNS_TO_FORM.match(returning.before)
+        description = _body_source(blocks[start+1],manual)
+        if (not transform or transform['actor'].casefold()!=actor
+                or transform['possessive'] not in (None,POSSESSIVE[actor])
+                or not actual_return or actual_return['actor'].casefold()!=actor
+                or actual_return['possessive'] not in (None,POSSESSIVE[actor])
+                or not description or not DESCRIBED_ILLUSION.search(description)
+                or not (appearance:=TRANSFORMED_APPEARANCE.match(description))
+                or appearance['possessive'].casefold()!=POSSESSIVE[actor]):
+            continue
+        other_pronouns = r'he|him|his' if partner=='he' else r'she|her|hers'
+        shift = re.search(rf'\b(?:{other_pronouns})\b',description,re.I)
+        body = description[:shift.start()] if shift else description
+        if sum(m[1].casefold()==POSSESSIVE[actor] for m in BODY_POSSESSOR.finditer(body))<2:
+            continue
+        first,last = voice.parts
+        if (voice.before.strip() or reply.before.strip() or not ALTERED_VOICE_REPORT.fullmatch(voice.text,first['end'],last['start'])
+                or not ALTERED_FORM_REACTION.fullmatch(voice.after) or not ALTERED_FORM_REACTION.fullmatch(look.before)
+                or not (tag:=RESPONSE_TAG.fullmatch(reply.after)) or tag['actor'].casefold()!=partner
+                or not FIRST_PERSON.search(reply.words())):
+            continue
+        assignments = [(q,performer) for q in performed]+[(response[0],observer)]
+        if any(speaker(q) not in (None,owner) or owner in q.get('excluded_speakers',()) for q,owner in assignments):
+            continue
+        if proof:=_uninterrupted_proof(blocks[start-1:start+6],manual):
             yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
 
 

@@ -3256,3 +3256,48 @@ def test_exit_dialogue_requires_a_named_onlooker_and_a_verified_reply(case):
     else:
         assert remark['speaker'] is None and lead['speaker'] is None
     assert [u['cast']['speaker'] for u in result['utterances'] if facing in u['text']]==['narrator']
+
+
+@pytest.mark.parametrize('case',['same_performer','independent_creature','no_return','unverified_observer'])
+def test_altered_form_keeps_the_performers_role_only_through_a_witnessed_return(case):
+    from audiobook.core import Block, Document, digest, key
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    change = ('She called a great owl to her.' if case=='independent_creature'
+              else 'She snapped her fingers, and she began to change.')
+    restore = ('She dismissed the owl and laughed.' if case=='no_return'
+               else 'She changed back into her usual form.')
+    words = '"Who wakes me!” it asked in a voice like grinding stone. "Are you listening?" The owl sounded curious.'
+    strings = (
+        '“Could it fool me?” he asked.',f'“Watch,” she said. {change}',
+        'Her face elongated. Her eyes glowed and her mouth became a beak. '
+        'A great owl stood before him. He knew it was an illusion.',
+        words,'“I thought so,” he offered.','The owl looked pleased. “It usually works.”',
+        f'{restore} “Glad that worked.”',
+    )
+    doc = Document('The illusion','text','performed-appearance',[
+        Block(str(i),line,{}) for i,line in enumerate(strings)
+    ])
+    config = {'roles':{'mira':{'label':'Mira'},'finn':{'label':'Finn'}}}
+    raw = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    context = [{'block':str(i),'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+               for i,line in enumerate(strings)]
+    trusted = {'1':'mira','5':'mira','6':'mira'}
+    if case!='unverified_observer':
+        trusted['0'] = 'finn'
+    decisions = {}
+    for target in cast_analysis.targets(raw):
+        part, = target['parts']
+        if owner:=trusted.get(part['block']):
+            decisions[target['id']] = {'speaker':owner,'parts':target['proof'],'request_sha256':'dialogue'}
+    receipt = {'revision':cast_analysis.REVISION,'profile':None,'source_sha256':doc.source_sha256,
+               'decisions':decisions,'oversized':[],'runs':[{'request_sha256':'dialogue',
+                                                            'targets':list(decisions),'source':context}]}
+    result = plan(doc,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    quotes = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block'] in ('3','4')]
+    assert [q['speaker'] for q in quotes]==(['mira','mira','finn'] if case=='same_performer' else [None]*3)
+    if case=='same_performer':
+        assert all(q['attribution_witness']['parts']==context for q in quotes)
+        assert all(u['cast']['speaker']=='narrator' for u in result['utterances'] if 'like grinding stone' in u['text'])

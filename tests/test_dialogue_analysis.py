@@ -560,3 +560,14 @@ def test_recoiling_outcry_closes_before_the_report_and_the_next_paragraph():
     assert [(text[q.start:q.end],q.mixed_delimiters) for q in scan.quotations]==[(words,True),('"…"',False)]
     unclear = text.replace('staggering back, holding her arm','remembering something')
     assert quotations(unclear,mixed_top_level=True,postposed_outcries=True)==quotations(unclear,mixed_top_level=True)
+
+
+def test_mixed_quote_closes_before_the_explicit_altered_voice_and_its_pickup():
+    first,second = '"Who wakes me!”','"Are you listening?"'
+    text = f'{first} it asked in a voice like grinding stone. {second} The owl sounded curious.'
+    options = {'mixed_top_level':True,'postposed_mixed_reports':True}
+    scan = quotations(text,**options,altered_voice_reports=True)
+    assert not scan.unresolved
+    assert [(text[q.start:q.end],q.mixed_delimiters) for q in scan.quotations]==[(first,True),(second,False)]
+    no_report = text.replace('it asked in a voice like grinding stone.','the walls were made of stone.')
+    assert quotations(no_report,**options,altered_voice_reports=True)==quotations(no_report,**options)
