@@ -6756,3 +6756,64 @@ def test_comparative_question_and_affirmation_follow_the_named_pair(case):
         assert [p['block'] for p in chosen[-1]['attribution_witness']['parts']]==list(map(str,range(len(strings))))
     else:
         assert not any(q.get('basis')=='verified_cast_report' for q in chosen)
+
+
+@pytest.mark.parametrize('case',['continuation','spoken_interruption','new_participant'])
+def test_comparative_exchange_can_continue_after_a_silent_beat(case):
+    motion = 'She held up her hands. He walked away to the bench.'
+    if case=='new_participant':
+        motion = 'She held up her hands. Nora entered. He walked away to the bench.'
+    pause = '“Of course.”' if case=='spoken_interruption' else '“…”'
+    strings = (
+        'Felix set his wrench on the bench.',
+        'He looked over at Lina. Lina looked back at him.',
+        '“Really?” He said. “That was surprisingly easy.”',
+        'Lina blinked at him. “What?”',
+        '“You said the lock was much harder than this?”',
+        '“… yes?”',
+        '“Good,” he murmured. “Time will tell.”',
+        motion,
+        '“Wait, you really want it to be harder?” she called.',
+        pause,
+        '“Are you serious?”',
+    )
+    doc = Document('The old lock','text','comparison-followup',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    roles = {name.lower():{'label':name} for name in ('Felix','Lina','Nora')}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    fragments = result['full_cast']['quotation_fragments']
+    continuation = [q for q in fragments if q['parts'][0]['block']=='6'][-1]
+    renewed = [q for q in fragments if q['parts'][0]['block'] in ('8','10')]
+    assert continuation['speaker']=='felix' and continuation['basis']=='verified_cast_report'
+    if case=='continuation':
+        assert [q['speaker'] for q in renewed]==['lina','lina']
+        assert [p['block'] for p in renewed[-1]['attribution_witness']['parts']]==list(map(str,range(len(strings))))
+        silence, = [q for q in fragments if q['parts'][0]['block']=='9']
+        assert not silence.get('attribution_witness')
+        assert any(u['text']=='she called.' and u['cast']['speaker']=='narrator' for u in result['utterances'])
+    else:
+        assert not any(q.get('basis')=='verified_cast_report' for q in renewed)
+
+
+@pytest.mark.parametrize('case',['clarified','unnamed_listener','new_speaker','different_report'])
+def test_clarified_expectation_uses_names_in_its_own_scene(case):
+    asker = 'He' if case=='unnamed_listener' else 'Felix'
+    closing_speaker = 'Nora' if case=='new_speaker' else 'Lina'
+    report = 'he said' if case=='different_report' else 'she said'
+    strings = (
+        'Lina was sorting through the drawings. When he examined them, he saw three signatures.',
+        '“I thought so,” she said.',
+        '“What?”',
+        f'“I had a feeling you knew the artist,” {report}, smiling. “I expected we’d find these here.”',
+        f'“I remember the old shop,” said {closing_speaker}.',
+        f'{asker} understood what she meant.',
+    )
+    doc = Document('The drawings','text','clarifying-expectation',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    roles = {name.lower():{'label':name} for name in ('Felix','Lina','Nora')}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    chosen = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block'] in ('1','2')]
+    if case=='clarified':
+        assert [q['speaker'] for q in chosen]==['lina','felix']
+        assert all(q['basis']=='verified_cast_report' for q in chosen)
+        assert [p['block'] for p in chosen[-1]['attribution_witness']['parts']]==list(map(str,range(len(strings))))
+    else:
+        assert not any(q.get('basis')=='verified_cast_report' for q in chosen)

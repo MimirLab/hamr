@@ -354,6 +354,27 @@ ACKNOWLEDGING_TAG = re.compile(
     r'[ \t]+(?P<actor>he|she) (?:said|answered|replied|grunted|murmured|nodded)\.[ \t]+',re.I)
 RECEIVES_CONFIRMATION = re.compile(r'(?:good|right|okay|fine|all right)[,.!]',re.I)
 
+EXPECTS_A_RESULT = re.compile(
+    r"(?:we(?:[’']ll| will) see|we(?:[’']ll| will) find out|I guess we(?:[’']ll| will) see|time will tell)[.!]",re.I)
+MOVES_ON = re.compile(
+    r'(?:^|(?<=[.!?])[ \t]+)(?:(?:So|Then|Finally) )?(?P<actor>he|she)\b[^.!?\r\n]{0,90}?'
+    r'\b(?:moved|walked|went|turned|headed|stepped) (?:away|off|towards?|to)\b[^.!?\r\n]*\.',re.I)
+CALLS_AFTER_PARTNER = re.compile(r'[ \t]+(?P<actor>he|she) (?:called|called out|shouted)(?: after (?:him|her))?\.[ \t]*')
+QUESTIONS_DIFFICULTY = re.compile(
+    r'\byou (?:really )?(?:want|prefer)(?: it| things?)? (?:to be )?(?:harder|easier|more difficult|simpler)\b',re.I)
+RENEWS_ADDRESS = re.compile(
+    r"\b(?:wrong with you|you know that|are you (?:serious|sure)|you (?:really|actually) (?:mean|want))\b",re.I)
+EXPECTATION_CONFIRMED = re.compile(r"(?:I knew it|I thought so|that[’']s what I thought|I was right)[,.!]",re.I)
+EXPANDS_EXPECTATION = re.compile(
+    r"\bI (?:knew|was sure|expected|thought|had a (?:good |strong )?feeling)\b",re.I)
+NAMED_INSPECTION = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:was )?(?:picking|sorting|sifting|looking|digging|rummaging) through '
+    r'[^.!?\r\n]{1,120}\.[ \t]+'
+    r'When (?P<actor>he|she) (?:inspected|examined|checked|looked at) (?:them|it),[ \t]+'
+    r'(?P=actor) (?:saw|realized|realised|noticed|found)\b')
+NAMED_UNDERSTANDING = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:knew|understood|realized|realised) what (?P<actor>he|she) meant[.!]')
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -1582,6 +1603,125 @@ def witnessed_difficulty_question(fragments, roles, blocks, order, speaker, *, m
                 if proof:=_uninterrupted_proof(blocks[anchor:start+5],manual):
                     yield [(q,owner) for q,owner in assignments if speaker(q) is None and q['speaker'] is None],proof
                 break
+
+
+def witnessed_difficulty_followup(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Preserve an immediate continuation and a called question across a silent beat."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(len(groups)-2):
+        question,answer,closing = groups[i:i+3]
+        if tuple(map(len,(question,answer,closing)))!=(1,1,2):
+            continue
+        asker,listener = speaker(question[0]),speaker(answer[0])
+        witness = question[0].get('attribution_witness',{}).get('parts')
+        if (not asker or not listener or asker==listener or not witness
+                or question[0].get('basis')!='verified_cast_report' or answer[0].get('basis')!='verified_cast_report'):
+            continue
+        scene = question[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in (question,answer,closing)]
+        if any(row is None for row in rows):
+            continue
+        inquiry,affirmation,reply = rows
+        a,b,c = (order[row.block.id] for row in rows)
+        if (b,c)!=(a+1,a+2) or any(row.before.strip() or row.after.strip() for row in rows):
+            continue
+        first,last = reply.parts
+        tag = ACKNOWLEDGING_TAG.fullmatch(reply.text,first['end'],last['start'])
+        if (not tag or not OBJECTION.match(inquiry.words())
+                or not CONFIRMS_COMPARISON.fullmatch(affirmation.words().lstrip(' .…'))
+                or not RECEIVES_CONFIRMATION.fullmatch(reply.words(0)) or not EXPECTS_A_RESULT.fullmatch(reply.words())
+                or any(speaker(q) not in (None,asker) or q['speaker'] not in (None,asker)
+                       or asker in q.get('excluded_speakers',()) for q in closing)):
+            continue
+        start = min(order[p['block']] for p in witness)
+        if not (proof:=_uninterrupted_proof(blocks[start:c+1],manual)):
+            continue
+        if closing[-1]['speaker'] is None and speaker(closing[-1]) is None:
+            yield [(closing[-1],asker)],proof
+        if i+5>=len(groups) or tuple(map(len,groups[i+3:i+6]))!=(1,1,1):
+            continue
+        rest = [_source_paragraph(group,scene,blocks,order,manual) for group in groups[i+3:i+6]]
+        if any(row is None for row in rest):
+            continue
+        call,pause,renewal = rest
+        if ([order[row.block.id]-c for row in rest]!=[2,3,4] or any(row.before.strip() for row in rest)
+                or pause.after.strip() or renewal.after.strip()):
+            continue
+        other = 'he' if tag['actor'].casefold()=='she' else 'she'
+        apart = _body_source(blocks[c+1],manual)
+        movement = MOVES_ON.search(apart) if apart else None
+        voice = CALLS_AFTER_PARTNER.fullmatch(call.after)
+        if (not movement or not voice or not apart.casefold().startswith(other+' ')
+                or movement['actor'].casefold()!=tag['actor'].casefold() or voice['actor']!=other
+                or not QUESTIONS_DIFFICULTY.search(call.words()) or not call.words().endswith('?')
+                or not SILENCE.fullmatch(pause.words()) or not RENEWS_ADDRESS.search(renewal.words())
+                or any(speaker(q) not in (None,listener) or q['speaker'] not in (None,listener)
+                       or listener in q.get('excluded_speakers',()) for q in (*call.quotes,*renewal.quotes))):
+            continue
+        if proof:=_uninterrupted_proof(blocks[start:c+5],manual):
+            yield [(q,listener) for q in (*call.quotes,*renewal.quotes)
+                   if q['speaker'] is None and speaker(q) is None],proof
+
+
+def witnessed_clarified_expectation(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Identify a recognition and its clarification from the named people in the same scene."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i in range(len(groups)-3):
+        lead,question,expanded = groups[i:i+3]
+        if tuple(map(len,(lead,question,expanded)))!=(1,1,2):
+            continue
+        scene = lead[0]['scene']
+        rows = [_source_paragraph(group,scene,blocks,order,manual) for group in (lead,question,expanded)]
+        if any(row is None for row in rows):
+            continue
+        opening,prompt,reply = rows
+        a,b,c = (order[row.block.id] for row in rows)
+        if (not a or (b,c)!=(a+1,a+2) or any(row.before.strip() for row in rows)
+                or prompt.after.strip() or reply.after.strip()):
+            continue
+        initial,resumed = opening.tag(),reply.tag()
+        inspection = _body_source(blocks[a-1],manual)
+        gaze = NAMED_INSPECTION.match(inspection) if inspection else None
+        if (not initial or not resumed or not gaze
+                or initial['actor'].casefold()!=resumed['actor'].casefold()
+                or gaze['actor']==resumed['actor'].casefold()
+                or not EXPECTATION_CONFIRMED.fullmatch(opening.words()) or not PUZZLED_REPLY.fullmatch(prompt.words())
+                or not EXPANDS_EXPECTATION.search(reply.words(0)) or not SECOND_PERSON.search(reply.words(0))
+                or not EXPANDS_EXPECTATION.search(reply.words())):
+            continue
+        names = named_roles(roles,scene)
+        owners = addressed_owners(gaze['name'],names)
+        if len(owners)!=1:
+            continue
+        owner, = owners
+        for later in groups[i+3:i+7]:
+            d = order[later[0]['parts'][0]['block']]
+            if later[0]['scene']!=scene or d>c+9 or d+1>=len(blocks):
+                break
+            identified = speaker(later[0])
+            if later[0].get('basis')!='explicit_reporting_clause':
+                if identified not in (None,owner):
+                    break
+                continue
+            if identified!=owner:
+                break
+            follow = _body_source(blocks[d+1],manual)
+            understands = NAMED_UNDERSTANDING.match(follow) if follow else None
+            if not understands or understands['actor']!=resumed['actor'].casefold():
+                break
+            partners = addressed_owners(understands['name'],names)
+            if len(partners)!=1 or owner in partners:
+                break
+            partner, = partners
+            assignments = [(lead[0],owner),(question[0],partner)]
+            if (not compatible(roles[owner],resumed['actor'].casefold()) or not compatible(roles[partner],gaze['actor'])
+                    or any(speaker(q) not in (None,who) or q['speaker'] not in (None,who)
+                           or who in q.get('excluded_speakers',()) for q,who in assignments)
+                    or any(speaker(q) not in (None,owner) for q in expanded)):
+                break
+            if proof:=_uninterrupted_proof(blocks[a-1:d+2],manual):
+                yield [(q,who) for q,who in assignments if q['speaker'] is None and speaker(q) is None],proof
+            break
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):
