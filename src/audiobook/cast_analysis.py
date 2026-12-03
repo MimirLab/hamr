@@ -660,8 +660,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         if changed:=missing_dossier_roles(packets,previous):
             refresh_dossier_work(packets,previous,changed)
             finished = False
-        if any(saved.get('source_voice_fit',0)<level<=source_voice_fit for level in (9,10,12,13,19)):
-            # New portrayal evidence can alter a voice without changing its dossier.
+        if any(saved.get('source_voice_fit',0)<level<=source_voice_fit for level in (9,10,12,13,19,20)):
+            # Reevaluate actor proposals when a new casting rule can change their inputs.
             prior_actors['complete'] = False
             finished = False
     receipt = saved.get('receipt') if finished else None

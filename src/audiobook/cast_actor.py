@@ -222,6 +222,11 @@ EDITION_ACCENT_CUE = re.compile(
     r'\b(?:accented|dialect|pronunci\w*)\b|\baccent\b(?!\s+(?:the|a|an|on)\b)'
     r'|\b(?:use|speak|keep|retain) (?:[\w-]+ ){1,5}(?<!\bin )(?<!\bthe )English\b'
     r'|\bEnglish\s+with\s+[^.!?;]+\b(?:influence|brogue|twang|drawl)\b',re.I)
+PACE_VALUE = '|'.join(map(re.escape,OPTIONS['pace']))
+EDITION_PACE = re.compile(
+    rf'(?:(?:use|speak at) (?:an? )?(?P<before>{PACE_VALUE}) (?:speaking )?pace'
+    rf'|keep (?:(?:his|her|their|the) )?(?:ordinary |usual |speaking )?pace (?P<after>{PACE_VALUE}))'
+    r'(?: for ordinary speech)?[.!]?',re.I)
 PRONUNCIATION_CLAUSE_BREAK = re.compile(
     r'(?<=[.!?;])\s+|\s+(?:but|before|although|whereas)\s+|'
     r'\s+and\s+(?=(?:(?:he|she|they)\s+)?(?:learn\w*|stud(?:ied|ying)|took\s+lessons)\b)',re.I)
@@ -248,6 +253,13 @@ def edition_cues(projection):
     """Return pronunciation clauses for new briefs and preserve old receipt behavior."""
     return projection.get('edition_pronunciation',
                           [projection['edition_direction']] if projection['edition_direction'] else [])
+
+
+def edition_pace(clauses):
+    """Read an unconditional edition instruction for the reusable actor."""
+    values = {(match['before'] or match['after']).casefold() for clause in clauses
+              if (match:=EDITION_PACE.fullmatch(' '.join(clause.split())))}
+    return next(iter(values)) if len(values)==1 else None
 
 
 def default_pronunciation(projection, history):
@@ -413,9 +425,11 @@ def project(role, biography, revision=REVISION, *, narration=(), source_age=Fals
               'durable_facts':{identifier:durable[identifier] for identifier in priority},
               'portrayal':[{name:section[name] for name in ('topic','text','claims')} for section in context]}
     if source_voice_fit>=19 and result['edition_direction']:
-        result['edition_pronunciation'] = [cue for clause in EDITION_CUE_BREAK.split(result['edition_direction'])
-                                          if (cue:=clause.strip())
-                                          and EDITION_ACCENT_CUE.search(' '.join(cue.split()))]
+        clauses = [clause.strip() for clause in EDITION_CUE_BREAK.split(result['edition_direction'])]
+        result['edition_pronunciation'] = [cue for cue in clauses
+                                          if EDITION_ACCENT_CUE.search(' '.join(cue.split()))]
+        if source_voice_fit>=20 and (pace:=edition_pace(clauses)):
+            result['edition_pace'] = pace
     if biography.get('persona_revision',0)>=6 and any(section['topic']=='archetype' for section in context):
         result['persona_revision'] = biography['persona_revision']
     scene = [{'claim':identifier,**{name:row[name] for name in ('statement','scope','observed_at')}}
@@ -533,6 +547,8 @@ def fixed_properties(projection):
         if len(matches)==1:
             value,claims = next(iter(matches.items()))
             fixed[property_name] = {'value':value,'sources':claims}
+    if pace:=projection.get('edition_pace'):
+        fixed['pace'] = {'value':pace,'sources':['edition']}
     return fixed
 
 

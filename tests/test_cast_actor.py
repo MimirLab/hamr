@@ -176,6 +176,48 @@ def test_negative_edition_pronunciation_context_cannot_be_selected_as_a_cue():
     assert profile==cast_actor.editorial_pronunciation()
 
 
+@pytest.mark.parametrize(('wording','pace'),[
+    ('Use a conversational pace.','conversational'),
+    ('Keep his ordinary pace conversational.','conversational'),
+    ('Speak at an unhurried pace for ordinary speech.','unhurried'),
+    ('Use a quick and alert speaking pace.','quick and alert'),
+    ('Use a measured pace.','measured'),
+])
+def test_edition_pace_is_bound_in_the_actor_and_breeze_request(wording,pace):
+    from audiobook.cast_reference import reference_fields
+
+    role,biography=character()
+    role['brief']='Use Pacific Northwest American English. '+wording
+    old,_=cast_actor.project(role,biography,source_voice_fit=19)
+    current,_=cast_actor.project(role,biography,source_voice_fit=20)
+    assert 'pace' not in cast_actor.fixed_properties(old)
+    assert cast_actor.fixed_properties(current)['pace']=={'value':pace,'sources':['edition']}
+    assert key(old)!=key(current)
+    other=next(value for value in cast_actor.OPTIONS['pace'] if value!=pace)
+    model=Model([acoustic_reply() | {'pace':other},acoustic_reply() | {'pace':pace}])
+    profile,_=cast_actor.request(model,current)
+    assert model.calls[0]['explicit_voice_properties']['pace']==pace
+    ledger={'revision':cast_actor.REVISION,'profiles':{role['id']:{
+        'input_sha256':key(current),'design':profile}}}
+    proposal=cast_actor.inspect(role,biography,ledger,source_voice_fit=20)
+    direction=reference_fields(proposal,42)['instruction']
+    assert f'Use a {pace} pace' in direction
+    assert proposal['voice_routes']['pronunciation']=='pacific-northwest'
+    assert 'Pronounce the r clearly' in direction
+
+
+@pytest.mark.parametrize('wording',[
+    'Use a conversational pace when the guard asks for proof.',
+    'Do not use a conversational pace.',
+    'Use a conversational pace. Use a measured pace.',
+])
+def test_edition_pace_requires_a_single_unconditional_value(wording):
+    role,biography=character()
+    role['brief']=wording
+    projection,_=cast_actor.project(role,biography,source_voice_fit=20)
+    assert 'pace' not in cast_actor.fixed_properties(projection)
+
+
 def test_pronunciation_declines_adult_language_as_an_accent_and_clears_generic_citation():
     role,biography = character()
     biography['claims'][0]['statement'] = 'Bea studied Polish in adulthood for a trip.'
