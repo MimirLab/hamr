@@ -256,7 +256,8 @@ SINGLE_SPEECH_SIBLING = re.compile(
     r'[ \t]*(?=\n\n|\Z)')
 
 
-def split_speech_report(cues, *, addressed=False, announcements=False, gesture=False, derisive_reports=False):
+def split_speech_report(cues, *, addressed=False, announcements=False, gesture=False, derisive_reports=False,
+                        addressed_resumption=False):
     """Recognize a speech tag between independently bounded quotes."""
     actor = rf"(?:he|she|they|I|we|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})"
     verb = rf"(?:{cues}|snarled|growled|barked|snapped)"
@@ -273,6 +274,11 @@ def split_speech_report(cues, *, addressed=False, announcements=False, gesture=F
     if derisive_reports:
         # A second complete quote corroborates the inverted reporting clause.
         report += rf"|{DERISIVE_TAG}(?=[ \t]*\.[ \t]+(?:{quoted})[ \t]*(?:\n\n|\Z))"
+    if addressed_resumption:
+        addressed_tail = rf"{actor}[ \t]+said[ \t]+to[ \t]+{REPORT_RECEIVER}"
+        complete = r'(?:"[^"“”\r\n]+[.!?…—–]["”]|“[^"“”\r\n]+[.!?…—–]”)'
+        report += rf"|{addressed_tail}(?=\.[ \t]+{complete}[ \t]*(?:\n\n|\Z))"
+        quoted += r'|"[^"“”\r\n]+[.!?…—–]”(?=[ \t]*(?:\n\n|\Z))'
     return re.compile(rf"[ \t]+(?:{report})[ \t]*(?P<stop>[,.;])[ \t]+(?:{quoted})")
 
 
@@ -926,7 +932,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     hesitant_questions=False,grumbled_reports=False,vocal_effort_reports=False,
                     deliberative_questions=False,derisive_reports=False,effortful_completion=False,
                     interposed_comparatives=False,clarification_reports=False,possessive_voice_beats=False,
-                    named_insistence=False):
+                    named_insistence=False,addressed_resumption=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1023,6 +1029,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     if addressed_reports:
         complete_tags.append(re.compile(rf'[ \t]+{speaker}[ \t]+(?P<verb>told)[ \t]+'
                                         rf'{REPORT_RECEIVER}(?=[ \t]*[,.;!?…]|$)'))
+    if addressed_resumption:
+        complete_tags.append(re.compile(rf'[ \t]+{speaker}[ \t]+(?P<verb>said)[ \t]+to[ \t]+'
+                                        rf'{REPORT_RECEIVER}(?=[ \t]*[.!?]|$)'))
     if announcements:
         cue = r'(?P<verb>announced)'
         complete_tags.extend(re.compile(rf'[ \t]+{tag}{adverb}(?=[ \t]*[,.;!?]|$)')
@@ -1703,7 +1712,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                        for block,match,_,_,_ in mail_headers(document.blocks)}
     recipes,cue_pattern,_ = reporting_rules
     split_report = (split_speech_report(cue_pattern,addressed=identity_revision>=130,
-                                       announcements=identity_revision>=131) if identity_revision>=125 else None)
+                                       announcements=identity_revision>=131,addressed_resumption=identity_revision>=197)
+                    if identity_revision>=125 else None)
     gesture_report = (split_speech_report(cue_pattern,addressed=True,announcements=True,gesture=True,
                                            derisive_reports=identity_revision>=152)
                       if identity_revision>=133 else None)
@@ -1910,7 +1920,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  effortful_completion=identity_revision>=166,
                                  interposed_comparatives=identity_revision>=167,
                                  clarification_reports=identity_revision>=167,possessive_voice_beats=identity_revision>=188,
-                                 named_insistence=identity_revision>=188)
+                                 named_insistence=identity_revision>=188,addressed_resumption=identity_revision>=197)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -3095,7 +3105,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                             witnessed_difficulty_followup, witnessed_clarified_expectation,
                                             witnessed_considered_reply, witnessed_echoed_term_questions,
                                             witnessed_capability_exchange, witnessed_membership_request,
-                                            witnessed_object_instruction)
+                                            witnessed_object_instruction, witnessed_negotiation_dialogue)
 
         recoveries = (witnessed_explanations,)
         if identity_revision>=174:
@@ -3140,6 +3150,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             recoveries += (witnessed_capability_exchange,witnessed_membership_request)
         if identity_revision>=194:
             recoveries += (witnessed_object_instruction,)
+        if identity_revision>=197:
+            recoveries += (witnessed_negotiation_dialogue,)
         for recover in recoveries:
             allow_pronoun_tags = recover in (witnessed_action_exchange,witnessed_named_resumption,
                                              witnessed_renewed_offer,witnessed_rephrased_request,
@@ -3148,7 +3160,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                              witnessed_search_realization,witnessed_guided_descent,witnessed_rescue_warning,
                                              witnessed_fainting_dialogue,witnessed_perception_exchange,
                                              witnessed_difficulty_followup,witnessed_clarified_expectation,witnessed_capability_exchange,
-                                             witnessed_object_instruction)
+                                             witnessed_object_instruction, witnessed_negotiation_dialogue)
             for assignments,proof in recover(list(turns.values()),roles,document.blocks,block_order,attributed_name):
                 observations = [reports.get(q['id']) for q,_ in assignments]
                 pronouns = ('he','she','it') if recover is witnessed_altered_form_dialogue else ('he','she')

@@ -1,4 +1,4 @@
-from audiobook.dialogue_analysis import mixed_sibling_report, quotations
+from audiobook.dialogue_analysis import mixed_sibling_report, quotations, split_speech_report
 
 
 def outer(text):
@@ -635,3 +635,15 @@ def test_elided_until_does_not_consume_real_single_quotation_boundaries():
         "'Till he returns,' said Leo, 'the door stays locked.'",
     ):
         assert quotations(source,elided_until=True)==quotations(source)
+
+
+def test_directed_speech_tag_separates_two_source_anchored_mixed_quotations():
+    first,tail = '"You did well,”','"The panel agrees.”'
+    source = f'{first} he said to Nara. {tail}'
+    original = split_speech_report('said|asked',addressed=True)
+    extended = split_speech_report('said|asked',addressed=True,addressed_resumption=True)
+    result = quotations(source,mixed_top_level=True,split_report=extended)
+    assert [(source[q.start:q.end],q.depth) for q in result.quotations]==[(first,0),(tail,0)]
+    for unconfirmed in (source.replace('he said to Nara.','he looked at Nara.'), source[:-1]):
+        assert quotations(unconfirmed,mixed_top_level=True,split_report=extended)==quotations(
+            unconfirmed,mixed_top_level=True,split_report=original)

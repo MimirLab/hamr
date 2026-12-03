@@ -456,6 +456,29 @@ UNUSUAL_EXPRESSION = re.compile(
 ADMITS_RESTRAINT = re.compile(r"\bI(?:[’']m| am) trying(?: very hard)?[, ]*$",re.I)
 RESTRAINS_SPEECH = re.compile(r'(?:not to|to avoid) (?:say(?:ing)?|mak(?:e|ing)|tell(?:ing)?)\b',re.I)
 
+DIRECTED_SAID_TAG = re.compile(rf'[ \t]+(?P<actor>he|she) said to (?P<listener>{REPORT_NAME})\.[ \t]+',re.I)
+NAMES_FIRST_SPEAKER = re.compile(rf'(?P<name>{REPORT_NAME}) spoke first\.')
+REFERS_TO_OWN_WORDS = re.compile(r'(?P<actor>He|She) (?:spoke|forced out|said) the words\b')
+CONTINUES_NAMED_SPEECH = re.compile(
+    rf'[ \t]+(?:(?P<first>{REPORT_NAME}) continued|continued (?P<last>{REPORT_NAME}))[,.;][ \t]+')
+PRESENTS_TERMS = re.compile(r'\b(?:I have|I bring|I can make|let me make) (?:an?|the) (?:offer|proposal)\b',re.I)
+ACKNOWLEDGES_TERMS = re.compile(r'(?:I see|I understand|right|okay|yes)[,.!]',re.I)
+FINISHES_PHRASE = re.compile(
+    r'(?P<actor>He|She) (?:spat|forced|choked|ground|got) out (?:that|the) last (?:phrase|word|sentence)\.')
+RECALLS_LISTENER_ASIDE = re.compile(
+    rf'[ \t]+said (?P<name>{REPORT_NAME}), (?:blinking|frowning) (?:as if|as though|like) '
+    r"(?P<actor>he|she)(?:[’']d| had)? (?:just )?(?:remembered|noticed|realized) "
+    r'(?P<listener>he|she) was (?:still )?(?:there|present)\.[ \t]+')
+ADDITIONAL_POINT = re.compile(
+    r'(?:this (?:raises|brings up) (?:a|one) (?:final|last|additional|further) point|one (?:last|more) (?:thing|point))[.!]',re.I)
+POINTS_AT_LISTENER = re.compile(rf'(?P<actor>He|She) pointed (?:straight |directly )?at {REPORT_NAME}\.[ \t]+')
+DEFIES_OFFER = re.compile(r"(?:then )?I (?:refuse(?: (?:that|it|too))*|won[’']t accept(?: (?:that|it))?)[.!]",re.I)
+NAMED_DISBELIEF = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:twitched|flinched|froze|stiffened)\.[ \t]+'
+    r"(?P<actor>He|She) (?:stared|looked) in disbelief, (?:as if|as though) (?:he|she) couldn[’']t believe "
+    rf'(?P<opponent>{REPORT_NAME}) had [^.!?\r\n]{{1,60}}\.[ \t]+')
+CHALLENGES_REFUSAL = re.compile(r'(?:do you (?:understand|know|realize) what|how can you|you would dare)\b',re.I)
+
 
 @dataclass(frozen=True)
 class Paragraph:
@@ -2135,6 +2158,86 @@ def witnessed_object_instruction(fragments, roles, blocks, order, speaker, *, ma
             if followthrough:=_uninterrupted_proof(blocks[a+6:a+9],manual):
                 yield [(turn,asker)],proof+followthrough
             break
+
+
+def witnessed_negotiation_dialogue(fragments, roles, blocks, order, speaker, *, manual=None):
+    """Use named reports and observed reactions to resolve the turns of an offer."""
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for before,current,after in zip(groups,groups[1:],groups[2:]):
+        scene = current[0]['scene']
+        lead,turn,reply = [_source_paragraph(group,scene,blocks,order,manual) for group in (before,current,after)]
+        if not turn or not reply:
+            continue
+        a = order[lead.block.id] if lead else None
+        b,c = (order[row.block.id] for row in (turn,reply))
+        names = named_roles(roles,scene)
+        owners = [(q,speaker(q)) for q in reply.quotes if q.get('basis')=='explicit_reporting_clause']
+        verified_reply = {owner for _,owner in owners}-{None}
+        if len(verified_reply)==1 and len(reply.quotes)==2:
+            proposer, = verified_reply
+            first,last = reply.parts
+            next_tag = CONTINUES_NAMED_SPEECH.fullmatch(reply.text,first['end'],last['start'])
+            if next_tag and addressed_owners(next_tag['first'] or next_tag['last'],names)=={proposer}:
+                if (b>=3 and c==b+2 and len(turn.quotes)==2
+                        and not turn.after.strip() and not turn.before.strip()):
+                    first,last = turn.parts
+                    tag = DIRECTED_SAID_TAG.fullmatch(turn.text,first['end'],last['start'])
+                    spoken = _body_source(blocks[b+1],manual)
+                    account = REFERS_TO_OWN_WORDS.match(spoken) if spoken else None
+                    before_opening = _body_source(blocks[b-1],manual)
+                    opener = NAMES_FIRST_SPEAKER.search(before_opening) if before_opening else None
+                    introduction = _body_source(blocks[b-3],manual)
+                    if tag and account and opener and introduction:
+                        recipients = addressed_owners(tag['listener'],names)
+                        first_name = normalize_name(opener['name'])
+                        full = first_name+' '+normalize_name(roles[proposer]['label'])
+                        if (len(recipients)==1 and proposer not in recipients and compatible(roles[proposer],tag['actor'].casefold())
+                                and tag['actor'].casefold()==account['actor'].casefold()
+                                and re.search(r'\b'+re.escape(full)+r'\b',introduction,re.I)
+                                and all(speaker(q) in (None,proposer) and q['speaker'] in (None,proposer)
+                                        and proposer not in q.get('excluded_speakers',()) for q in current)):
+                            if proof:=_uninterrupted_proof(blocks[b-3:c+1],manual):
+                                yield [(q,proposer) for q in current if speaker(q) is None and q['speaker'] is None],proof
+                if (lead and (b,c)==(a+2,a+3) and len(lead.quotes)==len(turn.quotes)==1
+                        and PRESENTS_TERMS.search(lead.words()) and ACKNOWLEDGES_TERMS.fullmatch(turn.words())):
+                    acknowledgment = speaker(current[0])
+                    ended = _body_source(blocks[a+1],manual)
+                    if (acknowledgment and acknowledgment!=proposer and current[0].get('basis')=='explicit_reporting_clause'
+                            and ended and (cadence:=FINISHES_PHRASE.fullmatch(ended))
+                            and compatible(roles[proposer],cadence['actor'].casefold())
+                            and speaker(before[0]) is None and before[0]['speaker'] is None
+                            and proposer not in before[0].get('excluded_speakers',())):
+                        if proof:=_uninterrupted_proof(blocks[a:c+1],manual):
+                            yield [(before[0],proposer)],proof
+        if (c==b+1 and len(turn.quotes)==2 and not turn.before.strip() and not turn.after.strip()
+                and ADDITIONAL_POINT.fullmatch(turn.words()) and current[0].get('basis')=='explicit_reporting_clause'):
+            proposer = speaker(current[0])
+            first,last = turn.parts
+            tag = RECALLS_LISTENER_ASIDE.fullmatch(turn.text,first['end'],last['start'])
+            pointing = POINTS_AT_LISTENER.fullmatch(reply.before)
+            continuation = current[-1]
+            if (proposer and tag and pointing and tag['actor']!=tag['listener']
+                    and tag['actor']==pointing['actor'].casefold() and addressed_owners(tag['name'],names)=={proposer}
+                    and speaker(continuation) is None and continuation['speaker'] is None
+                    and proposer not in continuation.get('excluded_speakers',())):
+                if proof:=_uninterrupted_proof(blocks[b:c+1],manual):
+                    yield [(continuation,proposer)],proof
+        if (lead and (b,c)==(a+1,a+2) and len(lead.quotes)==len(turn.quotes)==1 and len(verified_reply)==1
+                and DEFIES_OFFER.fullmatch(lead.words()) and CHALLENGES_REFUSAL.match(turn.words())
+                and not turn.after.strip()):
+            disbelief = NAMED_DISBELIEF.fullmatch(turn.before)
+            opponent, = verified_reply
+            if not disbelief or addressed_owners(disbelief['opponent'],names)!={opponent}:
+                continue
+            candidates = addressed_owners(disbelief['name'],names)
+            if len(candidates)!=1 or opponent in candidates or speaker(before[0]) not in (None,opponent):
+                continue
+            proposer, = candidates
+            if (not compatible(roles[proposer],disbelief['actor'].casefold()) or speaker(current[0]) is not None
+                    or current[0]['speaker'] is not None or proposer in current[0].get('excluded_speakers',())):
+                continue
+            if proof:=_uninterrupted_proof(blocks[a:c+1],manual):
+                yield [(current[0],proposer)],proof
 
 
 def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):

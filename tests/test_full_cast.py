@@ -6970,3 +6970,41 @@ def test_instruction_tracks_a_continued_inspection_without_inheriting_a_new_scen
             assert concern['speaker']=='felix' and concern['basis']=='verified_cast_report'
     else:
         assert not any(q.get('basis')=='verified_cast_report' for q in (*instruction,concern))
+
+
+@pytest.mark.parametrize('case',['valid','different_opener','unrelated_phrase','different_audience'])
+def test_offers_retain_their_named_speaker_across_reported_incidents(case):
+    opener = 'Neil' if case=='different_opener' else 'Miles'
+    ended = 'He waited for a reply.' if case=='unrelated_phrase' else 'He forced out that last word.'
+    objector = 'Mara' if case=='different_audience' else 'Dora'
+    strings = (
+        '“I’m listening,” said Dora.',
+        'Miles Gray crossed the office.',
+        'Gray drew a deep breath.',
+        f'{opener} spoke first. His voice was very quiet.',
+        '"You did well,” he said to Dora. "The panel agrees.”',
+        'He spoke the words reluctantly.',
+        '“There is more,” Gray continued. “Read the list.”',
+        '“I have an offer to make you. My firm will pay the travel costs.”',
+        ended,
+        '“I see,” said Dora.',
+        '“This way,” continued Gray, “everyone saves time.”',
+        '“Yes,” said Gray, blinking as though he just remembered she was there. “This raises a final point.”',
+        'He pointed at Dora. “You would need to sign today.”',
+        '“Then I refuse that too.”',
+        f'Gray twitched. He stared in disbelief, as though he couldn’t believe {objector} had refused. “Do you understand what you are risking?”',
+        '“I am ready to leave,” said Dora.',
+    )
+    doc = Document('The panel','text','offer-negotiation',[Block(str(i),line,{}) for i,line in enumerate(strings)])
+    roles = {name.lower():{'label':name} for name in ('Gray','Dora','Neil','Mara')}
+    result = plan(doc,{'full_cast':{'roles':roles}})
+    quotes = result['full_cast']['quotation_fragments']
+    by_block = {str(i):[q for q in quotes if q['parts'][0]['block']==str(i)] for i in (4,7,11,14)}
+    assert [q.get('basis')=='verified_cast_report' for q in by_block['4']]==[case!='different_opener']*2
+    assert (by_block['7'][0].get('basis')=='verified_cast_report')==(case!='unrelated_phrase')
+    assert by_block['11'][1].get('basis')=='verified_cast_report'
+    assert (by_block['14'][0].get('basis')=='verified_cast_report')==(case!='different_audience')
+    if case=='valid':
+        assert all(q['speaker']=='gray' for fragments in by_block.values() for q in fragments)
+        assert any('he said to Dora.' in row['text'] and row['cast']['speaker']=='narrator'
+                   for row in result['utterances'])
