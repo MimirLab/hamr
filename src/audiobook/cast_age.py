@@ -2,6 +2,8 @@
 import re
 from collections import defaultdict
 
+from .boundaries import sentence_spans
+
 from .spoken_forms import ONES, TENS
 
 
@@ -34,6 +36,68 @@ AGE_ELSEWHERE = re.compile(r'\s*,?\s*(?:when|before|after|by the time)\b',re.I)
 YEAR_JUMP = re.compile(
     rf'^\s*(?:{AGE_NUMBER}|many|several|some|a few)?\s*'
     r'(?:years?|decades?)\s+(?:later|earlier)\b',re.I)
+
+
+BIOGRAPHY_HYPHENATED_AGE = re.compile(
+    rf'\s+(?:is|was)\s+(?:(?:a|an|the)\s+(?:[\w-]+\s+){{0,4}})?'
+    rf'{AGE_NUMBER}[-‑]year[-‑]old\b',re.I)
+AGE_REPORT_END = r'(?:\s+years?\s+old)?(?=\s*(?:[,.;!?]|$))'
+
+
+def attributed_age(text, character):
+    target = rf'(?:{re.escape(character)}|her|him|them)'
+    subject = rf'(?:{re.escape(character)}|she|he|they)'
+    modifier = r'(?:(?:about|around|like|maybe|only)\s+)?'
+    copula = r'(?:\s+(?:is|was|are|were)|[’\'](?:s|re))'
+    report = re.compile(
+        rf'\b(?:(?:dismiss(?:es|ed)?|describ(?:es|ed)|mistak(?:es|en)|mistook)\s+{target}\s+as'
+        rf'|(?:say(?:s)?|said|guess(?:es|ed)?|think(?:s)?|thought|claim(?:s|ed)?)\s+'
+        rf'(?:that\s+)?{subject}{copula})\s+{modifier}{AGE_NUMBER}{AGE_REPORT_END}',re.I)
+    return {years_old(match) for match in report.finditer(text)}
+
+
+def asserted_age_mentions(text, character):
+    """Find plain, named age assertions in a biography or an accepted observation."""
+    label = re.compile(rf'^\s*{re.escape(character)}\b',re.I)
+    for sentence in sentence_spans(text):
+        line = sentence['text']
+        if not (name:=label.match(line)):
+            continue
+        age = age_after_name(line,name.end(),len(line)) or BIOGRAPHY_HYPHENATED_AGE.match(line,name.end())
+        if age and not re.search(r'\b(?:according to|(?:he|she|they) (?:says|said|claims|claimed))\b',
+                                 line[age.end():],re.I):
+            yield years_old(age)
+
+
+
+def self_reported_age(text, character):
+    name = re.escape(character)
+    frame = rf'^\s*{name}\s+(?:says|said|states|stated|reports|reported)\s+(?:that\s+)?'
+    subject = rf'(?:{name}|she|he|they|[“"‘\']?I)'
+    copula = r'(?:\s+(?:am|is|was|are|were)|[’\'](?:m|s|re))'
+    return re.match(frame+subject+copula+rf'\s+(?:only\s+)?{AGE_NUMBER}{AGE_REPORT_END}',text,re.I)
+
+
+def biography_age_uses_estimate(text, character, cards):
+    """Keep an attributed guess out of the character's own numeric age."""
+    ages = set(asserted_age_mentions(text,character))
+    if not ages:
+        return False
+    estimated = {age for card in cards for age in attributed_age(card['statement'],character)}
+    if not ages & estimated:
+        return False
+    grounded = set()
+    for card in cards:
+        if (card['basis']=='narrator_assertion' and card['stance']=='asserted'
+                and card['scope'] in ('identity','narrative_phase')):
+            grounded.update(asserted_age_mentions(card['statement'],character))
+            years = (card.get('source_observation') or {}).get('age_years')
+            if type(years) is int and card.get('witnesses'):
+                grounded.add(years)
+        elif card['basis']=='self_report' and card['stance'] in ('asserted','claimed'):
+            if match:=self_reported_age(card['statement'],character):
+                grounded.add(years_old(match))
+    return bool(ages & (estimated-grounded))
 
 
 def age_after_name(text, start, end):

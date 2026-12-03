@@ -2433,6 +2433,13 @@ def dossier_packets(analysis, receipt):
                    role_evidence_revision=receipt.get('role_evidence_revision',0))
 
 
+def actor_source_fit(analysis, receipt):
+    """Select the casting rules independently of the frozen source planner."""
+    if receipt.get('role_evidence_revision',0)>=27:
+        return max(27,analysis.source_voice_fit)
+    return analysis.source_voice_fit
+
+
 def missing_dossier_roles(packets, receipt):
     saved = receipt['dossier']['packets']
     return {row['role'] for row in packets if not saved.get(row['id'],{}).get('completed')}
@@ -2464,6 +2471,9 @@ def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None
     from . import cast_actor, cast_claims, cast_persona, cast_scene
 
     ledger,actors,scenes = (receipt[name] for name in ('dossier','actors','scenes'))
+    if ledger.get('persona_revision')!=cast_persona.REVISION:
+        ledger.update(personas={},persona_revision=cast_persona.REVISION,complete=False)
+        actors['complete'] = scenes['complete'] = False
     if progress:
         progress('dossiers',len(packets))
     cast_claims.complete_packets(acquire,packets,ledger,save,
@@ -2479,7 +2489,9 @@ def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None
     if actors.get('revision')==cast_actor.REVISION and not actors.get('complete'):
         if progress:
             progress('voices')
-        cast_actor.complete(acquire,biographies,analysis,actors,save)
+        cast_actor.complete(acquire,biographies,analysis,actors,save,
+                            source_registers=receipt.get('role_evidence_revision',0)>=26,
+                            source_voice_fit=actor_source_fit(analysis,receipt))
         actors['complete'] = True
     if scenes.get('revision')==cast_scene.REVISION and not scenes.get('complete'):
         if progress:
@@ -2491,7 +2503,7 @@ def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None
 def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,identity_revision=None,
                     source_voice_fit=0):
     """Acquire a stage-scoped runtime, checkpoint replies, then release it before synthesis."""
-    from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_scene, embedding_setup
+    from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_persona, cast_scene, embedding_setup
     from .cast_setup import active, verified_recipe, verify_cache
     from .character_review import read_question
     from .dialogue_identity import REVISION as IDENTITY_REVISION
@@ -2529,6 +2541,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         saved = {**saved,'receipt':upgraded,'sha256':key(upgraded)}
         writejson(checkpoint,saved)
     finished = (saved.get('complete') and prior_dossier.get('revision')==cast_claims.REVISION
+                and prior_dossier.get('persona_revision')==cast_persona.REVISION
                 and prior_actors.get('revision')==cast_actor.REVISION and prior_actors.get('complete')
                 and prior_scenes.get('revision')==cast_scene.REVISION and prior_scenes.get('complete'))
     if finished and saved.get('source_voice_fit',0)!=source_voice_fit:
@@ -2562,8 +2575,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         ledger = partial.get('dossier',{})
         if ledger.get('revision')!=cast_claims.REVISION:
             ledger = {'revision':cast_claims.REVISION,'packets':{},'personas':{}}
-        if not saved.get('complete') and 5<=evidence_revision<cast_evidence.ROLE_EVIDENCE_REVISION:
-            # Upgrade unfinished analyses without discarding speaker reviews or matching packets.
+        if 5<=evidence_revision<cast_evidence.ROLE_EVIDENCE_REVISION:
+            # Upgrade the portrayal without discarding speaker reviews or matching packets.
             evidence_revision = cast_evidence.ROLE_EVIDENCE_REVISION
             ledger = {**ledger,'complete':False}
         actors = partial.get('actors',{})
@@ -2605,7 +2618,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
 
         staged_retrieval = identity_revision>=38
         if embedding and current:
-            if 'retrieval' in partial:
+            if partial.get('retrieval',{}).get('rank_revision')==cast_embeddings.RANK_REVISION:
                 receipt['retrieval'] = partial['retrieval']
             elif not staged_retrieval:
                 progress('source_retrieval')

@@ -623,6 +623,12 @@ class Analysis:
 
         return source_presentation(self)
 
+    @cached_property
+    def source_registers(self):
+        from .cast_dossier import source_registers
+
+        return source_registers(self)
+
     def report(self, utterances):
         from .cast import palette_profiles
         from .cast_allocator import assign
@@ -646,7 +652,7 @@ class Analysis:
         biographies = {}
         if ledger := receipt.get('dossier'):
             from . import cast_actor, cast_claims, cast_persona
-            from .cast_analysis import dossier_packets
+            from .cast_analysis import actor_source_fit, dossier_packets
 
             if ledger.get('revision') not in cast_claims.READABLE_REVISIONS:
                 raise Error('cast_analysis_receipt','This character dossier has an unsupported revision.')
@@ -657,8 +663,10 @@ class Analysis:
                 if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{}),
                                                source_portrayal=self.source_voice_fit>=3,
                                                narration=self.source_presentations.get(role,()),
+                                               registers=(self.source_registers.get(role)
+                                                          if receipt.get('role_evidence_revision',0)>=26 else None),
                                                source_age=self.source_voice_fit>=9,
-                                               source_voice_fit=self.source_voice_fit):
+                                               source_voice_fit=actor_source_fit(self,receipt)):
                     field = ('actor_analysis' if self.source_voice_fit>=17
                              and proposal['status'] in ('context_limit','local_text_reply')
                              else 'actor_proposal')

@@ -1474,11 +1474,17 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             bind_verified_readings(selected_policy,j['repairs'],doc.source_sha256,block_id)
             prior_cast = j['plan'].get('full_cast',{})
             prior_layout = reading_layout(j['plan']) if voice_only else None
+            rendered_roles = {unit['cast']['speaker'] for unit in j['plan']['utterances']
+                              if 'cast' in unit and unit['id'] in j['clips']} if voice_only else ()
             j['document']=doc.json(); j['plan']=plan(doc,selected_policy,aliases,rule_revision=revision,
                                                    context_reviewer=context_reviewer,automatic_prose=automatic_prose,
                                                    delivery_context=delivery_context)
             if voice_only and reading_layout(j['plan'])!=prior_layout:
                 raise Error('cast_dossier_attribution_changed','Voice design refresh changed the saved speaker or reading layout.')
+            if voice_only:
+                from .cast_reference import discard_changed_unrendered_references
+
+                discard_changed_unrendered_references(j,prior_cast,rendered_roles)
             if upgrade_rules and 'full_cast' in j['plan']:
                 j['continued_dialogue_contract'] = continued_dialogue.REVISION
                 j['speech_text_revision'] = speech_text.REVISION

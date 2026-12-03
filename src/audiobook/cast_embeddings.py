@@ -3,6 +3,7 @@ from collections import defaultdict
 from contextlib import closing
 import heapq
 import json
+from math import isqrt
 import sqlite3
 
 import numpy as np
@@ -15,8 +16,25 @@ from .local_text import ContextLimit, LocalTextRuntime
 
 REVISION = 3
 INDEX_REVISION = 1
+RANK_REVISION = 2
 BATCH = 12
 PER_CHANNEL = 3
+FOCUSED_LINKED_QUESTIONS = {
+    'disposition': ('Someone wants them to obey or fall in line. They refuse the hierarchy '
+                    'or choose their own way forward.'),
+    'relationships': ('They risk their own safety to shield, comfort, defend or help a particular person.'),
+}
+
+
+def retrieval_budgets(linked):
+    """Spend more retrieval slots on roles established across more scenes."""
+    budgets = {}
+    for role,entries in linked.items():
+        distinct = {(row['chapter'],row['scene']) for row,weight in entries.values() if weight>=2}
+        additional = isqrt(max(0,len(distinct)-1))
+        budgets[role] = {'scenes':len(distinct),'linked':min(20,PER_CHANNEL+additional),
+                         'open':min(12,PER_CHANNEL+additional//2)}
+    return budgets
 
 
 def role_forms(role):
@@ -28,7 +46,7 @@ def match_ranks(analysis, receipt):
     result = defaultdict(dict)
     forms = {role:role_forms(row) for role,row in analysis.roles.items()}
     redirects = getattr(analysis,'role_redirects',{})
-    merged = set(redirects.values())
+    merged_roles = set(redirects.values())
     viewpoints = {
         key([row['frame'],row['form'],row['evidence']]):analysis.discovery['viewpoints'][row['frame']]['speaker']
         for row in analysis.discovery['identity_links'] if row['kind']=='viewpoint'
@@ -41,7 +59,7 @@ def match_ranks(analysis, receipt):
             eligible = [role] if role in forms else []
         elif identifier in redirects:
             eligible = [redirects[identifier]]
-        elif identifier in forms and (scene_scope(analysis.roles[identifier])==scope or identifier in merged):
+        elif identifier in forms and (scene_scope(analysis.roles[identifier])==scope or identifier in merged_roles):
             eligible = [identifier]
         else:
             eligible = [item for item,row in analysis.roles.items() if scene_scope(row)==scope
@@ -50,11 +68,11 @@ def match_ranks(analysis, receipt):
             continue
         by_group = result[eligible[0]]
         for group,hits in entry['groups'].items():
-            merged = {hit['id']:hit for hit in by_group.get(group,[])}
+            group_hits = {hit['id']:hit for hit in by_group.get(group,[])}
             for hit in hits:
-                if hit['id'] not in merged or hit['rank']<merged[hit['id']]['rank']:
-                    merged[hit['id']] = hit
-            by_group[group] = sorted(merged.values(),key=lambda hit:(hit['rank'],hit['id']))
+                if hit['id'] not in group_hits or hit['rank']<group_hits[hit['id']]['rank']:
+                    group_hits[hit['id']] = hit
+            by_group[group] = sorted(group_hits.values(),key=lambda hit:(hit['rank'],hit['id']))
     return result
 
 
@@ -110,10 +128,12 @@ def embed_windows(db,runtime,row,corpus,keys,title,head):
             fault('after_cast_embedding_batch')
 
 
-def rank(db, corpus, linked, vectors, queries, frames):
+def rank(db, corpus, linked, vectors, queries, frames, budgets):
     # Read a few hundred vectors at a time. More chapters affect disk space and
     # duration while the scoring workspace stays bounded.
     heaps = [[[],[]] for _ in queries]
+    limits = [(entry['linked'],entry['open']) if (entry:=budgets.get(role))
+              else (PER_CHANNEL,PER_CHANNEL) for role,*_ in queries]
     cursor = db.execute('SELECT position,occurrence,vector FROM windows WHERE vector IS NOT NULL ORDER BY position')
     while rows:=cursor.fetchmany(256):
         matrix = np.stack([np.frombuffer(blob,dtype='<f4') for _,_,blob in rows])
@@ -130,7 +150,7 @@ def rank(db, corpus, linked, vectors, queries, frames):
                 channel = 0 if source['id'] in linked.get(role,{}) else 1
                 heap = heaps[query_no][channel]
                 candidate = (float(row_scores[query_no]),-position,occurrence)
-                if len(heap)<PER_CHANNEL:
+                if len(heap)<limits[query_no][channel]:
                     heapq.heappush(heap,candidate)
                 else:
                     heapq.heappushpop(heap,candidate)
@@ -142,7 +162,7 @@ def rank(db, corpus, linked, vectors, queries, frames):
     return results
 
 
-def query_batches(db, runtime, row, corpus, linked, queries, head, binding, frames):
+def query_batches(db, runtime, row, corpus, linked, queries, head, binding, frames, budgets):
     for start in range(0,len(queries),BATCH):
         batch = queries[start:start+BATCH]
         query_key = key([binding,batch])
@@ -151,7 +171,7 @@ def query_batches(db, runtime, row, corpus, linked, queries, head, binding, fram
             found = json.loads(cached[0])
         else:
             vectors,_ = embedding_setup.embed(runtime,row,[item[2] for item in batch],query=True,head=head)
-            found = rank(db,corpus,linked,vectors,batch,frames)
+            found = rank(db,corpus,linked,vectors,batch,frames,budgets)
             with db:
                 db.execute('INSERT INTO query_batches VALUES (?,?)',(query_key,json.dumps(found)))
             fault('after_cast_embedding_queries')
@@ -167,6 +187,7 @@ def collect(store,analysis,record,checkpoint,*,discovery=False):
         # Adjacency alone is a search lead, not an already established link.
         linked = {role:{identifier:entry for identifier,entry in entries.items() if entry[1]}
                   for role,entries in linked.items()}
+    budgets = retrieval_budgets(linked)
     keys = [cast_evidence.occurrence_id(entry) for entry in corpus]
     edition = analysis.document
     binding = key([INDEX_REVISION,record['identity'],edition.json()])
@@ -191,20 +212,35 @@ def collect(store,analysis,record,checkpoint,*,discovery=False):
             roles = {entry['role']:entry for entry,_ in seeds}
             queries = [(entry['role'],group,f'In the story, evidence about {character}. {question}',
                         entry['scene_scope'],entry['viewpoint'][0] if 'viewpoint' in entry else None)
-                       for entry,character in seeds for group,(_,_,question) in cast_evidence.QUESTIONS.items()]
+                       for entry,character in seeds for group,(_,_,question) in cast_evidence.PORTRAYAL_QUESTIONS.items()]
+            focused = [(entry['role'],group,f'In the story, evidence about {character}. {question}',
+                        entry['scene_scope'],None)
+                       for entry,character in seeds if discovery and budgets.get(entry['role'],{}).get('scenes',0)>1
+                       for group,question in FOCUSED_LINKED_QUESTIONS.items()
+                       if group in cast_evidence.PORTRAYAL_QUESTIONS]
             if corpus:
                 with LocalTextRuntime(recipe,store.root/'runtime') as runtime:
                     embed_windows(db,runtime,row,corpus,keys,edition.title,head)
                     # Speaker overrides can change rank eligibility without
                     # changing the vectors for this edition.
-                    query_binding = key([REVISION,binding,[entry['id'] for entry in corpus],
+                    query_binding = key([REVISION,RANK_REVISION,binding,[entry['id'] for entry in corpus],
                                          {role:sorted(entries) for role,entries in linked.items()},
+                                         budgets,
                                          *(['discovery'] if discovery else [])])
                     for (role,group,_,_,_),hits in query_batches(
-                        db,runtime,row,corpus,linked,queries,head,query_binding,analysis.discovery['frames_by_scene']
+                        db,runtime,row,corpus,linked,queries,head,query_binding,analysis.discovery['frames_by_scene'],budgets
                     ):
-                        entry = results.setdefault(role,{**roles[role],'groups':{}})
+                        entry = results.setdefault(role,{**roles[role],'groups':{},
+                            'retrieval_budget':budgets.get(role,{'scenes':0,'linked':PER_CHANNEL,'open':PER_CHANNEL})})
                         entry['groups'][group] = hits
+                    for (role,group,_,_,_),hits in query_batches(
+                        db,runtime,row,corpus,linked,focused,head,query_binding,analysis.discovery['frames_by_scene'],budgets
+                    ):
+                        groups = results[role]['groups']
+                        # The narrower questions can use established names and
+                        # relationships. Broad retrieval still supplies open leads.
+                        groups[group] = [hit for hit in hits if hit['channel']=='linked'] + [
+                            hit for hit in groups[group] if hit['channel']=='open']
             for block in edition.blocks:
                 chapter = block.locator.get('chapter_id') or block.chapter
                 count = coverage.setdefault(chapter,{'title':block.chapter,'indexed':0,'unavailable':0,'excluded_blocks':0})
@@ -215,6 +251,6 @@ def collect(store,analysis,record,checkpoint,*,discovery=False):
     except (sqlite3.Error, json.JSONDecodeError) as error:
         raise Error('embedding_index','The saved character evidence index could not be read or committed.',
                     'Check free space and the job state before resuming.') from error
-    return {'revision':REVISION,'profile':row['profile'],'binding':binding,
+    return {'revision':REVISION,'rank_revision':RANK_REVISION,'profile':row['profile'],'binding':binding,'portrayal_queries':True,
             **({'purpose':'additional_evidence'} if discovery else {}),
             'source_sha256':edition.source_sha256,'chapters':dict(coverage),'roles':list(results.values())}

@@ -673,3 +673,90 @@ def test_general_choice_keeps_literal_formative_language_on_its_own_axis(stateme
         assert 'Polish' in profile['accent']
         assert profile['accent_claims']==['origin']
         assert history[-1]['source_resolution']=='formative_language'
+
+
+@pytest.mark.parametrize(('statements','route','witness'),[
+    (('Bea was born in Boston but grew up in Seattle.',),'pacific-northwest','grew up in Seattle.'),
+    (('Bea was born in Seattle and was raised in Boston.',),'boston','was raised in Boston.'),
+    (('Bea was born in Boston but grew up in Seattle and now works in Dublin.',),
+     'pacific-northwest','grew up in Seattle'),
+    (('Bea was born in Boston.','Bea had lived in Seattle her whole life.'),
+     'pacific-northwest','Bea had lived in Seattle her whole life.'),
+    (('Bea was born in Boston and her sister grew up in Seattle.',),'boston',
+     'Bea was born in Boston and her sister grew up in Seattle.'),
+    (('Bea grew up in Seattle and Boston.',),None,None),
+    (('Bea grew up in Boston until she was nine, then grew up in Seattle.',),None,None),
+    (('Bea was born in Boston and raised in an unnamed town.',),None,None),
+    (('Bea was born in Boston.','Bea grew up in Seattle.','Bea was raised in Boston.'),None,None),
+])
+def test_regional_route_uses_own_upbringing_and_preserves_uncertainty(statements,route,witness):
+    from audiobook.cast_analysis import actor_source_fit
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT, RULES
+
+    role,biography = character()
+    claim = biography['claims'][0]
+    biography['claims'] = [{**claim,'statement':statement,'id':f'origin-{index}'}
+                            for index,statement in enumerate(statements)]
+    planner = SimpleNamespace(source_voice_fit=CAST_SOURCE_VOICE_FIT[RULES])
+    fit = actor_source_fit(planner,{'role_evidence_revision':27})
+    projection,_ = cast_actor.project(role,biography,source_voice_fit=fit)
+    profile,history = cast_actor.pronunciation(None,projection)
+    if route:
+        assert history==[{'source_witness':witness,'pronunciation_route':route}]
+        assert profile['accent_authority']=='cultural_default'
+        assert profile['accent_claims']==[
+            f'origin-{index}' for index,statement in enumerate(statements) if witness in statement]
+        assert cast_actor.pronunciation_route(profile['accent'])==route
+    else:
+        assert profile==cast_actor.editorial_pronunciation()
+        assert history==[{'source_resolution':'unsettled_formative_region'}]
+
+
+def test_stoic_warrior_keeps_pitch_open_and_preserves_the_regional_route():
+    role,biography = character()
+    role['brief'] = 'Cast a stoic barbarian. Use Pacific Northwest American English.'
+    projection,_ = cast_actor.project(role,biography)
+    assert 'pitch' not in cast_actor.fixed_properties(projection)
+    accent,_ = cast_actor.pronunciation(None,projection)
+    model = Model([{**acoustic_reply(),'age':'adult','pitch':'mid','gesture':'compact turns'}])
+    profile,_ = cast_actor.request(model,projection,accent=accent)
+    assert profile['pitch']=='mid'
+    ledger = {'revision':cast_actor.REVISION,'profiles':{'bea':{'input_sha256':key(projection),'design':profile}}}
+    candidate = cast_actor.inspect(role,biography,ledger)
+    assert candidate['voice_routes']=={'archetype':'stoic-warrior','pronunciation':'pacific-northwest'}
+    assert 'quiet authority' in candidate['reference_direction']
+    assert candidate['reference_direction'].count('Pacific Northwest American English')==1
+    assert 'pitch' not in candidate['reference_direction']
+    assert candidate['reference_pitch_open']
+
+    role['brief'] += ' Use a high speaking voice.'
+    projection,_ = cast_actor.project(role,biography)
+    profile['pitch'] = 'high'
+    ledger['profiles']['bea']['input_sha256'] = key(projection)
+    explicit = cast_actor.inspect(role,biography,ledger)
+    assert 'high pitch' in explicit['reference_direction']
+    assert not explicit.get('reference_pitch_open')
+
+
+@pytest.mark.parametrize(('embodiment','expected','detail'),[
+    ('minotaur','minotaur','broad, deliberate shapes'),
+    ('gigantic demon','giant-demon','cavernous resonance'),
+    ('lich','lich','quiet, exact precision'),
+])
+def test_fantasy_body_routes_require_source_ownership_and_compose_with_an_archetype(embodiment,expected,detail):
+    role,biography = character()
+    role['brief'] = 'Cast a stoic warrior.'
+    claim = {**biography['claims'][0],'id':'body','facet':'embodiment','statement':f'Bea is a {embodiment}.'}
+    biography['claims'].append(claim)
+    projection,_ = cast_actor.project(role,biography)
+    assert projection['body']=={'name':expected,'sources':['body']}
+    defaults = cast_actor.body_properties(projection,{})
+    profile = {**acoustic_reply(),**defaults,'age':'adult','pitch':'mid'}
+    proposal = cast_actor.reference_direction(profile,expected,'The initial direction.',brief=role['brief'])
+    assert proposal['voice_routes']=={'archetype':'stoic-warrior','embodiment':expected}
+    assert detail in proposal['reference_direction']
+    assert 'deep speaking register' not in proposal['reference_direction']
+    for text in (f'Bea resembles a {embodiment}.',f'Bea fought a {embodiment}.',f'Bea is a {embodiment} in the play.'):
+        claim['statement'] = text
+        excluded,_ = cast_actor.project(role,biography)
+        assert 'body' not in excluded

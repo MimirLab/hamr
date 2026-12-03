@@ -78,6 +78,20 @@ def discard_edited_references(job, prior_cast):
     return refreshed
 
 
+def discard_changed_unrendered_references(job, prior_cast, rendered_roles):
+    """Give an updated automatic direction its own reference before first dialogue."""
+    direction_fields = ('reference_direction','reference_guidance','reference_seed_offset','reference_pitch_open')
+    for role,record in tuple(job.get('actor_references',{}).items()):
+        if role in rendered_roles or record['status']!='verified' or not automatic(job,role):
+            continue
+        previous = prior_cast.get('dossiers',{}).get(role,{}).get('actor_proposal',{})
+        current = proposed(job,role)
+        if current and any(previous.get(field)!=current.get(field) for field in direction_fields):
+            job['actor_references'].pop(role)
+            job.get('cast_voices',{}).pop(role,None)
+            job.get('cast_voice_selections',{}).pop(role,None)
+
+
 def pending(job, only=None):
     from .full_cast import requires_direct_selection
 

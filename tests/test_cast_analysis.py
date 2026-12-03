@@ -331,7 +331,8 @@ def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_
         verified, = [row for row in analysis.discovery['quotation_fragments'] if row.get('basis')=='verified_cast_report']
         assert analysis.roles[verified['speaker']]['label']=='Mira'
         calls.append('embedding')
-        return {'profile':'fixture-encoder','purpose':'additional_evidence','roles':[],'chapters':{}}
+        return {'profile':'fixture-encoder','purpose':'additional_evidence',
+                'rank_revision':cast_embeddings.RANK_REVISION,'roles':[],'chapters':{}}
 
     if with_embedding:
         monkeypatch.setattr(embedding_setup,'active',lambda _: {'identity':{'profile':'fixture-encoder'}})

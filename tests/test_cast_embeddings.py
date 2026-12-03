@@ -1,3 +1,4 @@
+import sqlite3
 from types import SimpleNamespace
 
 import numpy as np
@@ -234,3 +235,63 @@ def test_encoder_prepares_evidence_for_a_viewpoint_named_during_text_review(tmp_
     legacy = next(packet for packet in cast_evidence.packets(resolved,4096,{**receipt,'revision':1})
                   if packet['role']==role and packet['group']=='formation')
     assert all('viewpoint' not in row for row in legacy['evidence'])
+
+
+def test_retrieval_expands_for_roles_in_many_scenes_and_keeps_foreign_matches_out():
+    def card(identifier,scene,role=None):
+        return {'id':identifier,'scene':scene,'chapter':'book','speech':[],
+                'mentions':[{'role':role}] if role else []}
+
+    major = [card(f'lead-{index}',index,'lead') for index in range(26)]
+    minor = [card(f'once-{index}',30,'once') for index in range(26)]
+    open_cards = [card(f'open-{index}',31+index) for index in range(12)]
+    linked = {'lead':{row['id']:(row,2) for row in major},
+              'once':{row['id']:(row,2) for row in minor}}
+    budgets = cast_embeddings.retrieval_budgets(linked)
+    assert budgets['lead']=={'scenes':26,'linked':8,'open':5}
+    assert budgets['once']=={'scenes':1,'linked':3,'open':3}
+    corpus = [*major,*minor,*open_cards]
+    db = sqlite3.connect(':memory:')
+    try:
+        db.execute('CREATE TABLE windows (position INTEGER, occurrence TEXT, vector BLOB)')
+        db.executemany('INSERT INTO windows VALUES (?,?,?)',[
+            (index,row['id'],np.asarray([1,index],dtype='<f4').tobytes())
+            for index,row in enumerate(corpus)])
+        queries = [(role,'characterization','question',None,None) for role in ('lead','once')]
+        vectors = np.asarray([(0,1),(0,1)],dtype='<f4')
+        first,last = cast_embeddings.rank(db,corpus,linked,vectors,queries,{},budgets)
+    finally:
+        db.close()
+    assert [hit['id'] for hit in first if hit['channel']=='linked']==[row['id'] for row in major[-1:-9:-1]]
+    assert [hit['id'] for hit in last if hit['channel']=='linked']==[row['id'] for row in minor[-1:-4:-1]]
+    assert sum(hit['channel']=='open' for hit in first)==5
+    assert sum(hit['channel']=='open' for hit in last)==3
+    assert all(not hit['id'].startswith('once-') for hit in first)
+
+
+def test_semantic_ranking_can_supply_unsampled_linked_evidence_for_a_recurring_role():
+    doc = Document('The gate','text','edition',[
+        *[Block(f'p{i}',f'“We should go before noon,” said Mira. The lantern showed door number {i}.',
+                {},chapter=f'Visit {i}') for i in range(9)],
+        Block('other','“No one stayed on the pier,” said Jon.',{},chapter='Visit 9'),
+    ])
+    analysis = Analysis(doc,{})
+    role = next(role for role,row in analysis.roles.items() if row['label']=='Mira')
+    baseline = next(packet for packet in cast_evidence.packets(
+        analysis,4096,role_evidence_revision=22) if packet['role']==role and packet['group']=='formation')
+    initial = {row['source']['block'] for row in baseline['evidence']}
+    _,corpus = cast_evidence.scan(analysis,whole_edition=True,viewpoint_evidence=True,exact_named_subjects=True,
+                                  authored_quotations=True,verify_ownership=True,verify_reporting=True)
+    available = {row['source']['block']:cast_evidence.occurrence_id(row) for row in corpus}
+    omitted = [block for block in available if block.startswith('p') and block not in initial]
+    assert len(omitted)>=3
+    hits = [{'id':available[block],'rank':rank,'channel':'linked'}
+            for rank,block in enumerate(('other',*omitted),1)]
+    retrieval = {'purpose':'additional_evidence','roles':[{
+        'role':role,'scene_scope':None,'forms':['mira'],'groups':{'formation':hits}}]}
+    for revision in (1,2):
+        packet = next(item for item in cast_evidence.packets(
+            analysis,4096,{**retrieval,'rank_revision':revision},role_evidence_revision=22)
+            if item['role']==role and item['group']=='formation')
+        supplemented = [row['source']['block'] for row in packet['evidence'] if row.get('retrieval')]
+        assert supplemented==(omitted[:3] if revision==2 else [])
