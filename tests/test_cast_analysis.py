@@ -585,6 +585,53 @@ def test_review_and_saved_dossier_keep_a_foreign_viewpoint_with_its_owner():
     assert {row['claim']['id'] for row in dossier['unresolved']}=={wrong,borrowed}
 
 
+@pytest.mark.parametrize(('statement','text','speaker','basis','scope','supported'),[
+    ('Mira speaks about her origin planet being D-ranked.',
+     '“I was trapped by a local hegemon! Of a D-ranked Planet, no less!”',
+     'mira','explicit_reporting_clause','narrative_phase',False),
+    ('Mira is from a D-ranked planet.','“My home planet is D-ranked.”',
+     'mira','explicit_reporting_clause','identity',True),
+    ('Mira is from Seattle.','“I’m an Aries, I’m twenty, and I’m from Seattle.”',
+     'mira','self_introduction','identity',True),
+    ('Mira is from Cork.','“I grew up in Cork.”','lyra','explicit_reporting_clause','identity',False),
+    ('Mira is from Cork.','“Mira is from Cork.”','lyra','explicit_reporting_clause','identity',True),
+    ('Mira is from Lisbon.','“I grew up in Lisbon.”','mira','performed_text','identity',False),
+    ('Mira is from Boston.','Mira arrived in Boston just as the lamps came on.',None,None,'identity',False),
+    ('Mira was born in Toronto.','Mira grew up in Toronto.',None,None,'identity',False),
+    ('Mira was born in Boston and raised in Seattle.','“I was born in Boston and grew up in Seattle.”',
+     'mira','explicit_reporting_clause','identity',True),
+    ('Mira came from San Antonio.','“We didn’t come all the way from San Antonio today to turn back.”',
+     'mira','explicit_reporting_clause','event',True),
+    ('Mira speaks with a faint Spanish accent.','Mira spoke with a faint Spanish accent.',
+     None,None,'identity',True),
+    ('Mira grew up in Prague.','Mira sat down. She grew up in Prague.',None,None,'identity',True),
+])
+def test_dossier_origins_require_the_right_person_and_place(statement,text,speaker,basis,scope,supported):
+    import re
+
+    from audiobook import cast_claims
+
+    labels = {'mira':'Mira','lyra':'Lyra'}
+    mentions = [{'role':role,'start':match.start(),'end':match.end()} for role,name in labels.items()
+                for match in re.finditer(re.escape(name),text)]
+    speech = [{'speaker':speaker,'basis':basis,'start':0,'end':len(text)}] if speaker else []
+    row = {'id':'line','source':{'text':text},'mentions':mentions,'speech':speech}
+    claim = {'role':'mira','facet':'social_formation','basis':'self_report' if speaker else 'narrator_assertion',
+             'stance':'asserted','scope':scope,'statement':statement,'support':['line'],'related_role':None}
+    claim['id'] = key(claim)[:24]
+    window = {'evidence':['line'],'claims':[claim],'verdicts':{claim['id']:'supported'},
+              'witnesses':{claim['id']:[{'evidence':'line','start':0,'end':len(text)}]}}
+    packet = {'id':'packet','role':'mira','labels':labels,'evidence':[row]}
+    ledger = {'revision':cast_claims.REVISION,'packets':{'packet':{'windows':{'all':window}}}}
+    legacy = cast_claims.accepted([packet],{**ledger,'persona_revision':20})['mira']
+    current = cast_claims.accepted([packet],{**ledger,'persona_revision':21})['mira']
+    assert set(legacy['claims'])=={claim['id']}
+    assert bool(current['claims'])==supported
+    assert legacy['evidence']==current['evidence']=={'line':row}
+    if not supported:
+        assert current['unresolved'][0]['reason']=='unwitnessed_origin'
+
+
 def test_a_narrated_turn_toward_the_voice_keeps_the_reporting_witness():
     from audiobook.cast_claims import viewpoint_scope
 

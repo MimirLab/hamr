@@ -1805,6 +1805,9 @@ def retain_continued_qualities(packet,dossier):
 
 def accepted(packets, ledger):
     """Replay only judgments whose exact packet, stance and proof still match the source."""
+    from .cast_origin import has_unwitnessed_origin
+
+    check_origin = ledger.get('persona_revision',0)>=21
     results = defaultdict(lambda:{'claims':{},'evidence':{},'review':{},'unresolved':[]})
     for packet in packets:
         dossier = results[packet['role']]
@@ -1872,6 +1875,10 @@ def accepted(packets, ledger):
                     verdict = 'ambiguous'
                 if verdict=='supported' and replaces_continued_quality(claim,proof,packet):
                     verdict = 'contradicted'
+                unverified_origin = (verdict=='supported' and check_origin and proof and has_unwitnessed_origin(
+                    {**claim,'scope':scope},proof,evidence,packet['labels']))
+                if unverified_origin:
+                    verdict = 'ambiguous'
                 if verdict in ('supported','ambiguous','contradicted'):
                     dossier['evidence'].update((item,evidence[item]) for item in claim['support'])
                 if verdict=='supported':
@@ -1884,7 +1891,7 @@ def accepted(packets, ledger):
                     dossier['claims'][identifier] = {**resolved,'id':identifier,
                                                     **({'witnesses':proof} if proof else {})}
                 if verdict in ('ambiguous','contradicted'):
-                    dossier['unresolved'].append({'claim':claim,'reason':verdict,
+                    dossier['unresolved'].append({'claim':claim,'reason':'unwitnessed_origin' if unverified_origin else verdict,
                                                   'reviewed_evidence':window['evidence']})
                     dossier['evidence'].update((item,evidence[item]) for item in window['evidence'])
                 dossier['review'][verdict] = dossier['review'].get(verdict,0)+1
