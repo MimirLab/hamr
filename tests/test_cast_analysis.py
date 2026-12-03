@@ -386,19 +386,21 @@ def test_source_identification_repairs_nomination_before_dossier(tmp_path,local_
 
 
 @pytest.mark.parametrize('interruption', [None,'other_subject','scene_break','different_speaker',
-                                         'speaker_named','full_vocative'])
+                                         'speaker_named','full_vocative','no_reason'])
 def test_checked_character_evidence_can_follow_a_named_explanation(tmp_path, interruption):
-    from audiobook import cast_evidence
+    from audiobook import cast_evidence, cast_scene
     from audiobook.full_cast import Analysis
 
     source = tmp_path/'keys.txt'
     action = 'He touched his temple.' if interruption=='other_subject' else 'She touched her temple.'
     addressee = 'Mara Venn' if interruption=='speaker_named' else 'Talia Voss'
     listener = 'Talia' if interruption=='full_vocative' else 'Talia Voss'
+    account = ('“I always leave a spare.”' if interruption=='no_reason'
+               else '“I always leave a spare in case a key breaks.”')
     separator = '\n\n***\n\n' if interruption=='scene_break' else '\n\n'
     source.write_text(
         f'“We can start,” said {listener}.\n\n'
-        '“One precaution!” said Mara Venn, smiling. “I always leave a spare. It helps when a key breaks.” '
+        f'“One precaution!” said Mara Venn, smiling. {account} '
         'She rubbed her chin. “That’s the thing about people like us.”'
         f'{separator}{action} “You understand, {addressee}. I have done this before.”',encoding='utf-8')
     analysis = Analysis(inspect_source(source),{})
@@ -409,7 +411,7 @@ def test_checked_character_evidence_can_follow_a_named_explanation(tmp_path, int
     for index,quote in enumerate(continuations):
         assigned = next(role for role,item in analysis.roles.items() if item['label']=='Talia Voss') \
             if interruption=='different_speaker' and index==1 else speaker
-        quote.update(basis='enhanced_cast',speaker=assigned)
+        quote.update(basis='enhanced_cast',speaker=assigned,turn=quote['id'])
         part, = quote['parts']
         spans = analysis.discovery['spans'].setdefault(part['block'],[])
         spans[:] = [span for span in spans if span.get('fragment')!=quote['id']]
@@ -423,14 +425,26 @@ def test_checked_character_evidence_can_follow_a_named_explanation(tmp_path, int
 
     legacy,checked = ownership(34),ownership(35)
     assert cast_evidence.EXPLANATION_SPEECH not in legacy.values()
-    if interruption in (None,'full_vocative'):
+    if interruption in (None,'full_vocative','no_reason'):
         assert {line for line,basis in checked.items() if basis==cast_evidence.EXPLANATION_SPEECH}=={
-            '“I always leave a spare. It helps when a key breaks.”',
-            '“That’s the thing about people like us.”',
+            account,'“That’s the thing about people like us.”',
             '“You understand, Talia Voss. I have done this before.”'}
     else:
         assert checked==legacy
     assert {quote['basis'] for quote in continuations}=={'enhanced_cast'}
+    passages = [{'cast':{'speaker':quote['speaker'],'source_turns':[quote['turn']],
+                         'occurrence':quote['id'],'evidence':quote['parts']}} for quote in continuations]
+    ledger = {'revision':cast_scene.REVISION}
+    assert cast_scene.projected(analysis,passages,ledger,{})['scored_passages']==0
+    result = cast_scene.projected(analysis,passages,ledger,{},source_explanations=True)
+    if interruption in (None,'full_vocative'):
+        assert result['scored_passages']==1
+        cue = passages[0]['cast']['scene_score']
+        assert cue['action']=='explain' and cue['turn']==[continuations[0]['id']]
+        assert cue['source_explanation']['block']==continuations[0]['parts'][0]['block']
+    else:
+        assert result['scored_passages']==0
+    assert all('scene_score' not in passage['cast'] for passage in passages[1:])
 
 
 @pytest.mark.parametrize(('scenario','expected'), [

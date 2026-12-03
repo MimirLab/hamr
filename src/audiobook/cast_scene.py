@@ -50,6 +50,7 @@ ACTION_WITNESS = {
     'command':r'command\w*|order(?:ed|s|ing)|demand\w*',
     'explain':r'explain\w*|clarif\w*',
 }
+SPOKEN_REASON = re.compile(r'\b(?:because|in case|so that|which (?:is|was) why)\b',re.I)
 RETURN_OF_SPEECH = re.compile(
     r"\b(?:voice|speech|speaking|words)\b[^.!?;]{0,75}\b"
     r"(?:unbroken|uninterrupted|fluent|steady)(?:\s+again|\s+once more)\b",re.I)
@@ -311,7 +312,26 @@ def report_directions(analysis, reports, roles):
             roles.setdefault(role,[]).append({**event,'id':key(event)[:24]})
 
 
-def projected(analysis, utterances, ledger, biographies, *, source_reports=False):
+def explanation_directions(analysis, roles):
+    from .boundaries import sentence_spans
+    from .cast_evidence import attested_explanations
+
+    for role,(account,_,_) in attested_explanations(analysis,analysis.discovery['quotation_fragments']):
+        [part] = account['parts']
+        block = analysis.blocks[part['block']]
+        words = block.source[part['start']:part['end']]
+        reason = next((row for row in sentence_spans(words) if SPOKEN_REASON.search(row['text'])),None)
+        if reason is None or not account.get('turn'):
+            continue
+        witness = anchor(analysis,{'block':block.id,'start':part['start']+reason['start'],
+                                   'end':part['start']+reason['end']})
+        if witness is not None:
+            event = {'anchor':witness,'extent':'turn','action':'explain','changes':{},'clears':[],
+                     'target_turn':account['turn'],'turn_start':part,'source_explanation':True}
+            roles.setdefault(role,[]).append({**event,'id':key(event)[:24]})
+
+
+def projected(analysis, utterances, ledger, biographies, *, source_reports=False, source_explanations=False):
     """Score passages in their story time and retain their original reading order."""
     from .cast_timeline import Moment, source_time
 
@@ -320,6 +340,8 @@ def projected(analysis, utterances, ledger, biographies, *, source_reports=False
                if source_reports or roles and ledger['revision']>=6 else {})
     if source_reports:
         report_directions(analysis,reports,roles)
+    if source_explanations:
+        explanation_directions(analysis,roles)
     frames,transitions=(source_time(analysis,unstyled=ledger['revision']>=5)
                         if roles and ledger['revision']>=2 else ({},[]))
     ordinary=Moment()
@@ -425,7 +447,8 @@ def score_sequence(role, passages, events, time_of, scope_of, start_of):
                         continuing[axis]=[event]
             elif applies:
                 layers[event['extent']].update({axis:event for axis in event['changes']})
-            if event['action']!='none' and source_scene==scene:
+            if (event['action']!='none' and source_scene==scene
+                    and (not event.get('source_explanation') or 'action' not in layers['turn'])):
                 layers['turn']['action']=event
         current_scene=scene
         current_turn=turn
@@ -453,6 +476,8 @@ def score_sequence(role, passages, events, time_of, scope_of, start_of):
                'claims':list(dict.fromkeys(event['claim'] for event in values.values() if 'claim' in event))}
         if source := {event['id']:event['anchor'] for event in values.values() if event.get('source_report')}:
             score['source_reports']=list(source.values())
+        if action and action.get('source_explanation'):
+            score['source_explanation']=action['anchor']
         cast['scene_score']={**score,'id':key(score)[:24]}
         count+=1
     return count

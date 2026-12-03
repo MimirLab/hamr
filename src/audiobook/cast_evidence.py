@@ -9,7 +9,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 36
+ROLE_EVIDENCE_REVISION = 37
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -391,13 +391,12 @@ def literal_ranges(block):
         start = max(start,last)
 
 
-def explanation_owners(analysis, fragments):
-    """Confirm a named speaker's uninterrupted explanation for character evidence."""
+def attested_explanations(analysis, fragments):
+    """Yield the source-owned continuations of a named speaker’s explanation."""
     from .dialogue_context import addressed_owners, compatible, named_roles
     from .dialogue_explanations import _source_paragraph
     from .dialogue_identity import address, normalize_name
 
-    verified = {}
     blocks = analysis.document.blocks
     order = analysis.block_order
     for opening,account,pickup,closing in zip(fragments,fragments[1:],fragments[2:],fragments[3:]):
@@ -440,8 +439,12 @@ def explanation_owners(analysis, fragments):
             if any(normalize_name(label)==first for label in names):
                 listeners = {role for label,role in names.items() if normalize_name(label).split()[:1]==[first]}
         if len(listeners)==1 and speaker not in listeners:
-            verified.update((row['id'],speaker) for row in continuation)
-    return verified
+            yield speaker,continuation
+
+
+def explanation_owners(analysis, fragments):
+    return {row['id']:speaker for speaker,continuation in attested_explanations(analysis,fragments)
+            for row in continuation}
 
 
 def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False,
