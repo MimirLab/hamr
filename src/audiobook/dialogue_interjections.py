@@ -124,7 +124,7 @@ def restates_speaker(text, quote, report, subject=None):
                 and subject in (None,beat['subject'].casefold()))
 
 
-def appositive_speech(text, outer, reports, witness, cues):
+def appositive_speech(text, outer, reports, witness, cues, *, embedded_appositive=False):
     """Follow a named speech onset through attached reporting and a brief gesture."""
     from .cast_quotation_use import witness as prose_witness
 
@@ -132,6 +132,14 @@ def appositive_speech(text, outer, reports, witness, cues):
         rf'(?:^|(?<=[.!?])|(?<=\n\n))[ \t]*(?:(?:Then|Finally|Presently)[ \t]+)?'
         rf'(?!{SUBORDINATOR}\b)(?P<actor>{NAME}){APPOSITIVE}[ \t]+'
         rf'(?P<verb>piped up|spoke|{cues})[ \t]*(?:{DASH}|:)[ \t]*$')
+    named_description = re.compile(
+        r'(?:^|(?<=[.!?])|(?<=\n\n))[ \t]*(?:The|Their|Our|Her|His|Its) [a-z-]+(?: [a-z-]+){0,3},'
+        r'[ \t]+(?:a|an) (?:[a-z-]+ ){1,6}(?:named|called) '
+        rf'(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})'
+        r'(?:[ \t]+(?:in|with|wearing) [a-z][a-z’\x27 -]{0,70})?,[ \t]+'
+        r'(?:(?:took (?:one|a) look at (?:him|her|them|me|us)|smiled|nodded|shrugged)'
+        r'[ \t]+and[ \t]+)?'
+        r'(?P<verb>said|asked|answered|replied|added|called)[ \t]*[, :][ \t]*$')
     lead = previous = subject = None
     for quote in outer:
         before = previous
@@ -143,6 +151,8 @@ def appositive_speech(text, outer, reports, witness, cues):
         prefix_start = max(before.end if before else 0,quote.start-220)
         attached = reports.get(quote)
         start = onset.search(text,prefix_start,quote.start)
+        if not start and embedded_appositive:
+            start = named_description.search(text,prefix_start,quote.start)
         if start and person_name(start['actor']) and restates_speaker(text,quote,attached):
             if proof:=witness(start.start(),quote.end):
                 lead = report_from_match(quote,start)
@@ -219,11 +229,12 @@ def startled_questions(text, outer, reports, witness):
                               'introduction_witness':proof}
 
 
-def observe(text, quotes, direct, witness, *, appositive_cues=None, named_reactions=False, startled=False):
+def observe(text, quotes, direct, witness, *, appositive_cues=None, named_reactions=False, startled=False,
+            embedded_appositive=False):
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
     if appositive_cues is not None:
-        appositive_speech(text,outer,reports,witness,appositive_cues)
+        appositive_speech(text,outer,reports,witness,appositive_cues,embedded_appositive=embedded_appositive)
     if named_reactions:
         named_reaction_speech(text,outer,reports,witness)
     if startled:

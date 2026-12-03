@@ -117,6 +117,8 @@ DELIBERATIVE_QUESTION = re.compile(
 NAMED_DELIVERY_REPORT = re.compile(
     rf'[ \t]+(?P<verb>laughed|gushed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\b'
     r'(?=[ \t]*\.)')
+NAMED_SPAT_REPORT = re.compile(
+    rf'[ \t]+(?P<verb>spat)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})(?=[ \t]*\.)')
 NAMED_VOCAL_SIGH = re.compile(
     rf'[ \t]+(?P<verb>sighed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})(?=[ \t]*\.)')
 FACIAL_REPORTING_MANNER = re.compile(
@@ -999,7 +1001,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     hesitant_questions=False,grumbled_reports=False,vocal_effort_reports=False,
                     deliberative_questions=False,derisive_reports=False,effortful_completion=False,
                     interposed_comparatives=False,clarification_reports=False,possessive_voice_beats=False,
-                    named_insistence=False,addressed_resumption=False,delivery_asides=False):
+                    named_insistence=False,addressed_resumption=False,delivery_asides=False,named_spat=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1287,6 +1289,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             if suffix_match is None and attached:
                 suffix_match = next((candidate for pattern in complete_tags
                                      if (candidate:=reporting_actor(pattern.match(suffix)))),None)
+                if (suffix_match is None and named_spat and quote_words.endswith(('!','?',','))
+                        and (candidate:=NAMED_SPAT_REPORT.match(suffix))
+                        and person_name(candidate['actor']) and candidate['actor'] not in DAYS
+                        and re.fullmatch(r'[ \t]*\.[ \t]*',suffix[candidate.end():])):
+                    suffix_match = candidate
                 if (suffix_match is None and delivery_asides and quote_words.endswith(',')
                         and (candidate:=NAMED_VOCAL_SIGH.match(suffix))
                         and person_name(candidate['actor']) and candidate['actor'] not in DAYS
@@ -2001,7 +2008,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  interposed_comparatives=identity_revision>=167,
                                  clarification_reports=identity_revision>=167,possessive_voice_beats=identity_revision>=188,
                                  named_insistence=identity_revision>=188,addressed_resumption=identity_revision>=197,
-                                 delivery_asides=identity_revision>=199)
+                                 delivery_asides=identity_revision>=199,named_spat=identity_revision>=203)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
@@ -2037,7 +2044,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             direct = observe_interjections(text,scan.quotations,direct,exchange_source,
                                            appositive_cues=cue_pattern if identity_revision>=132 else None,
-                                           named_reactions=identity_revision>=134,startled=identity_revision>=140)
+                                           named_reactions=identity_revision>=134,startled=identity_revision>=140,
+                                           embedded_appositive=identity_revision>=203)
         if identity_revision>=136:
             from .dialogue_anonymous import observations as described_speakers
 
@@ -2536,7 +2544,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         fixed = (set(initial_roles)|replaced_roles|{row['speaker'] for row in viewpoint_roles.values()}
                  |{row['role'] for row in approved if 'role' in row})
         titled,redirected,local_titles = reconcile_titles(scenes,reports,bindings,roles,fixed,distinct=distinct,
-                                             origin_roles=origin_roles,bracketed_names=identity_revision>=104)
+                                             origin_roles=origin_roles,bracketed_names=identity_revision>=104,
+                                             elder_title=identity_revision>=203)
         approved.extend(titled)
         for report,owner,evidence in local_titles:
             fragment = turns[report['turn']]

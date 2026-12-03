@@ -7089,3 +7089,33 @@ def test_report_manner_does_not_create_an_extra_character(description,label):
     roles = {row['id']:row['label'] for row in cast['roles']}
     assert [roles.get(q['speaker']) for q in cast['quotation_fragments']]==[label,label]
     assert [u['cast']['speaker'] for u in result['utterances'] if description in u['text']]==['narrator']
+
+
+@pytest.mark.parametrize(('text','expected'), [
+    ('Their captain, a wiry woman named Elise in a blue coat, took one look at him and said, "Stay there."', 'Elise'),
+    ('His guide, a young man named Ezra, replied: “There is another way.”', 'Ezra'),
+    ('Their captain, a woman named Elise in a blue coat, nodded. "Stay there," said Rosa.', 'Rosa'),
+    ('“Silence!” spat Nadia. “Listen carefully.”', 'Nadia'),
+    ('“Try again,” said Nadia. Roz spat on the floor.', 'Nadia'),
+])
+def test_printed_name_in_an_appositive_or_vocal_report_is_an_exact_speaker(text,expected):
+    source = Document('A warning','text','embedded-speaker-description',[Block('body',text,{})])
+    result = plan(source,{'full_cast':True})
+    full_cast = result['full_cast']
+    roles = {r['id']:r['label'] for r in full_cast['roles']}
+    assert full_cast['quotation_fragments']
+    assert all(roles.get(q['speaker'])==expected for q in full_cast['quotation_fragments'])
+    for row in result['utterances']:
+        if row['text'].startswith(('Their captain','His guide','spat Nadia','said Nadia','Roz spat')):
+            assert row['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize('disambiguation', ['', 'Elder Vale turned to Vale. '])
+def test_an_elder_title_requires_a_locally_printed_name_and_no_distinct_participant(disambiguation):
+    text = '“Hold,” spat Vale. '+disambiguation+'“Hear me out,” said Elder Vale.'
+    source = Document('A council','text','elder-title',[Block('body',text,{})])
+    result = plan(source,{'full_cast':True})
+    full_cast = result['full_cast']
+    quotes = full_cast['quotation_fragments']
+    assert len(quotes)==2
+    assert (quotes[0]['speaker']==quotes[1]['speaker'])==(not disambiguation)

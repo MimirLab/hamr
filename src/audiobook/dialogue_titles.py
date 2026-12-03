@@ -19,6 +19,7 @@ ABBREVIATIONS = {'capt','col','dr','mr','mrs','ms','prof','sgt'}
 STYLE = re.compile(r'(?<![\w’\x27-])(?:'+ '|'.join(
     form+r'\.?' if form in ABBREVIATIONS else form for form in sorted(TITLES,key=lambda item:(-len(item),item))
 )+r')(?=\s)',re.I)
+STYLE_WITH_ELDER = re.compile(rf"(?:{STYLE.pattern}|(?<![\w’'\-])elder(?=\s))",re.I)
 PERSON = r'[^\W\d_]+(?:[-\x27’][^\W\d_]+)*'
 NAME_SEQUENCE = re.compile(r'\s+('+PERSON+r')')
 INLINE_TITLE_WRAP = re.compile(STYLE.pattern+r'[ \t]*\n[ \t]*(?P<name>'+PERSON+r')',re.I)
@@ -29,9 +30,9 @@ NAME_RELATION = re.compile(
     r"\b(?:father|mother|son|daughter|brother|sister|wife|husband|junior|senior|namesake)\b",re.I)
 
 
-def styled(form):
+def styled(form, *, elder_title=False):
     first,_,rest = form.partition(' ')
-    title = TITLES.get(first.rstrip('.'))
+    title = 'elder' if elder_title and first=='elder' else TITLES.get(first.rstrip('.'))
     return (title,rest) if title and rest else None
 
 
@@ -49,14 +50,16 @@ def fold_title_wraps(text):
     return INLINE_TITLE_WRAP.sub(fold,text)
 
 
-def printed_styles(text, quotes, locations):
+def printed_styles(text, quotes, locations, *, elder_title=False):
     """Yield only title-name compounds in visible narration."""
     offsets = [start for _,start,_ in locations]
     blocks = {block.id:block.source for block,_,_ in locations}
     cursor = 0
+    style_pattern = STYLE_WITH_ELDER if elder_title else STYLE
     for first,last in [*((row['start'],row['end']) for row in quotes),(len(text),len(text))]:
-        for match in STYLE.finditer(text,cursor,first):
-            title = TITLES[match[0].casefold().rstrip('.')]
+        for match in style_pattern.finditer(text,cursor,first):
+            form = match[0].casefold().rstrip('.')
+            title = 'elder' if form=='elder' else TITLES[form]
             stop = match.end()
             words = []
             for _ in range(3):
@@ -240,14 +243,14 @@ def bracketed_surname_reports(text, name, full_label, by_label, printings):
 
 
 def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, origin_roles=frozenset(),
-                     bracketed_names=False):
+                     bracketed_names=False, elder_title=False):
     """Use the exact name in title compounds and limit bare offices to one scene."""
     forms = defaultdict(set)
     families = defaultdict(set)
     for (label,scope),role in bindings.items():
         if scope is not None:
             continue
-        if style:=styled(label):
+        if style:=styled(label,elder_title=elder_title):
             forms[style].add((label,role))
             families[style[1].split()[-1]].add(style)
         else:
@@ -264,7 +267,7 @@ def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, 
                 by_label[report['actor'].casefold()].append(report)
         spoken_scenes.append((text,by_label))
         printings = defaultdict(list)
-        for style,proof in printed_styles(text,quotes,locations):
+        for style,proof in printed_styles(text,quotes,locations,elder_title=elder_title):
             printings[style].append(proof)
             all_styles[style[1].split()[-1]].add(style)
         if printings and (by_label.keys() & titled_labels
