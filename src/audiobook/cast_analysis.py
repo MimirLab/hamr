@@ -112,6 +112,27 @@ REACTION_SPEECH_TAG = re.compile(
     rf'{PRONOUN_TAG.pattern}(?:[ \t]+[a-z]+ly|,[ \t]+(?:blushing|flushing|smiling|grinning|frowning|'
     r'sighing|nodding|hesitating|stammering)(?:[ \t]+[a-z]+ly)?)?[.!][ \t]*',re.I)
 
+PERSONAL_SUGGESTION = re.compile(
+    r"\b(?:how about|what about|what if|suppose)\s+I\b",re.I)
+DECLINES_SUGGESTION = re.compile(
+    r"(?:…|\.\.\.)?[ \t]*(?:let['’]s not|I['’]d rather not|I['’]d prefer not|"
+    r"maybe not|not now|no(?:[, ]+thanks)?)[.!,…]?",re.I)
+RESPONSE_FOLLOWTHROUGH = re.compile(
+    r'(?P<subject>He|She) (?:sighed|shrugged|nodded|shook (?:his|her) head|'
+    r'turned|went|walked|stood|looked away)\b')
+INVITES_NAMED_LISTENER = re.compile(
+    rf'(?P<subject>He|She) (?:(?:stood(?: up)?|turned(?: around)?|stepped (?:forward|back)|looked up) and )?'
+    rf'(?:waved|gestured|called|beckoned|nodded) (?:to|at|towards?) '
+    rf'(?P<listener>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\.'
+    r'(?:[ \t]+(?P=subject) [^.!?;:“”"]{1,100}\.)?[ \t]*')
+INVITES_EXPERIENCE = re.compile(
+    r'(?:just[ \t]+)?(?:try(?: (?:it|this|that))?|give (?:it|this|that) a try|'
+    r'come (?:and )?(?:see|look|try)(?: (?:it|this|that))?)[,.!]',re.I)
+ASKS_CONFIRMATION = re.compile(r'(?:really|seriously|for real|are you sure|is that true|it does|it did)\?',re.I)
+LISTENER_APPROACHES = re.compile(
+    r'(?P<subject>He|She) (?:came|walked|stepped|moved) (?:over|closer|forward)'
+    r'[^.!?;:“”"]{0,105}\.[ \t]*')
+
 PROGRESS_PHASES = {
     'source_retrieval': 'Finding character evidence',
     'identity': 'Checking character identities',
@@ -979,6 +1000,141 @@ def directed_reaction_witnesses(analysis, fragments, speaker, verified, conflict
             yield unresolved,partner,{'kind':'exchange','parts':proof}
 
 
+def verified_source_proof(fragment, speaker, verified):
+    """Return evidence from a settled assignment in the current analysis."""
+    actor,witness = verified.get(fragment['id'],(None,None))
+    if witness and actor==speaker(fragment):
+        return witness['parts'] if witness.get('kind')=='exchange' else [witness]
+    return ()
+
+
+def combined_source_proof(order, *groups):
+    """Retain the exact source ranges from upstream evidence and the local exchange."""
+    parts = {(part['block'],part['start'],part['end']):part for group in groups for part in group}
+    return {'kind':'exchange','parts':sorted(parts.values(),key=lambda part: (
+        order[part['block']],part['start'],part['end']))}
+
+
+def continuous_pair_proof(blocks, roles, scene, pair, manual):
+    from .dialogue_context import named_roles, narration_index
+    from .dialogue_exchange import NEW_PARTICIPANT
+    from .dialogue_explanations import _uninterrupted_proof
+
+    if proof:=_uninterrupted_proof(blocks,manual):
+        text = '\n\n'.join(visible_source(block) for block in blocks)
+        if (not NEW_PARTICIPANT.search(text) and not ANONYMOUS_PERSON.search(text)
+                and all(owner in pair for _,_,owner in narration_index(text,(),named_roles(roles,scene)))):
+            return proof
+
+
+def witnessed_suggestion_refusals(analysis, fragments, speaker, verified):
+    """Follow a suggestion to its other participant’s refusal and immediate action."""
+    from .dialogue_exchange import SECOND_PERSON
+    from .dialogue_explanations import SILENCE, _source_paragraph
+
+    blocks = analysis.document.blocks
+    order = analysis.block_order
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for i,(offer,decline) in enumerate(pairwise(groups)):
+        if len(offer)!=2 or len(decline)!=1 or not (offered:=speaker(offer[-1])):
+            continue
+        if speaker(offer[0])!=offered or not (offered_proof:=verified_source_proof(offer[-1],speaker,verified)):
+            continue
+        scene = offer[-1]['scene']
+        proposal = _source_paragraph(offer,scene,blocks,order,analysis.manual)
+        refusal = _source_paragraph(decline,scene,blocks,order,analysis.manual)
+        if proposal is None or refusal is None:
+            continue
+        a,b = (order[row.block.id] for row in (proposal,refusal))
+        if (b!=a+1 or b+1>=len(blocks) or proposal.before.strip() or proposal.after.strip()
+                or refusal.before.strip() or refusal.after.strip() or not DECLINES_SUGGESTION.fullmatch(refusal.words())
+                or not PERSONAL_SUGGESTION.search(proposal.words()) or not SECOND_PERSON.search(proposal.words())):
+            continue
+        left,right = proposal.parts
+        tag = REACTION_SPEECH_TAG.fullmatch(proposal.text,left['end'],right['start'])
+        response = RESPONSE_FOLLOWTHROUGH.match(visible_source(blocks[b+1]))
+        if not tag or not response or response['subject'].casefold()==(tag['before'] or tag['after']).casefold():
+            continue
+        for preceding in reversed(groups[max(0,i-5):i]):
+            row = _source_paragraph(preceding,scene,blocks,order,analysis.manual)
+            if row is None:
+                break
+            if len(preceding)==1 and not row.before.strip() and not row.after.strip() and SILENCE.fullmatch(row.words()):
+                continue
+            owners = {speaker(q) for q in preceding}
+            if owners=={offered}:
+                continue
+            if len(owners)==1 and None not in owners and (other_proof:=verified_source_proof(
+                    preceding[-1],speaker,verified)):
+                other, = owners
+                if proof:=continuous_pair_proof(blocks[order[row.block.id]:b+2],analysis.roles,
+                                                 scene,{offered,other},analysis.manual):
+                    yield [(decline[0],other,offered)],proof,combined_source_proof(
+                        order,offered_proof,other_proof,proof)
+            break
+
+
+def witnessed_invitation_followups(analysis, fragments, speaker, verified):
+    """Follow a named invitation through the listener’s question and the inviter’s answer."""
+    from .dialogue_context import addressed_owners, named_roles, vocative
+    from .dialogue_exchange import SECOND_PERSON
+    from .dialogue_explanations import FIRST_PERSON, _source_paragraph
+
+    blocks = analysis.document.blocks
+    order = analysis.block_order
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for previous,opening,question,answer,reaction,approach in zip(
+            groups,groups[1:],groups[2:],groups[3:],groups[4:],groups[5:]):
+        if tuple(map(len,(opening,question,answer,reaction,approach)))!=(2,1,1,1,1):
+            continue
+        origin = previous[-1]
+        inviter = speaker(origin)
+        if not inviter or not (prior:=verified_source_proof(origin,speaker,verified)):
+            continue
+        scene = opening[0]['scene']
+        if origin['scene']!=scene:
+            continue
+        rows = [_source_paragraph(group,scene,blocks,order,analysis.manual)
+                for group in (opening,question,answer,reaction,approach)]
+        if any(row is None for row in rows):
+            continue
+        invitation,query,explanation,surprise,arrival = rows
+        a = order[invitation.block.id]
+        start = order[origin['parts'][-1]['block']]+1
+        if (not 1<=a-start<=12 or [order[row.block.id] for row in rows]!=list(range(a,a+5))
+                or any(row.after.strip() for row in rows)
+                or any(row.before.strip() for row in (query,explanation,surprise))):
+            continue
+        summons = INVITES_NAMED_LISTENER.fullmatch(invitation.before)
+        tag = invitation.tag()
+        response = RESPONSE_FOLLOWTHROUGH.match(visible_source(blocks[start]))
+        joins = LISTENER_APPROACHES.fullmatch(arrival.before)
+        if (not summons or not tag or not response or not joins
+                or not INVITES_EXPERIENCE.fullmatch(invitation.words(0))
+                or not ASKS_CONFIRMATION.fullmatch(query.words())
+                or not FIRST_PERSON.search(explanation.words()) or not SECOND_PERSON.search(explanation.words())):
+            continue
+        subject = tag['actor'].casefold()
+        if (summons['subject'].casefold()!=subject or response['subject'].casefold()!=subject
+                or joins['subject'].casefold()==subject or not any(
+                    part['block']==blocks[start].id and part['start']==0 and part['end']>=response.end()
+                    for part in prior)):
+            continue
+        names = named_roles(analysis.roles,scene)
+        listeners = addressed_owners(summons['listener'],names)
+        if len(listeners)!=1 or inviter in listeners:
+            continue
+        listener, = listeners
+        if (speaker(reaction[0])!=listener or speaker(approach[0])!=listener
+                or vocative(explanation.words(),names) not in (None,listener)
+                or vocative(query.words(),names) not in (None,inviter)):
+            continue
+        if proof:=continuous_pair_proof(blocks[start:a+5],analysis.roles,scene,{inviter,listener},analysis.manual):
+            assignments = [(q,inviter,listener) for q in (*opening,*answer)]
+            assignments.append((question[0],listener,inviter))
+            yield assignments,proof,combined_source_proof(order,prior,proof)
+
+
 def pronoun_reply_parts(analysis, first, intervening, reply):
     """Confirm a brief reply by tracing the printed pronouns through two adjacent turns."""
     from .dialogue_context import protected_ownership
@@ -1545,6 +1701,35 @@ def apply(analysis, receipt=None):
                 recovered.update(identifiers)
         source_resolved.update(recovered)
         unavailable.difference_update(recovered)
+        flagged = [row for row in flagged if row['fragment'] not in recovered]
+    if analysis.discovery['identity_revision']>=211:
+        def supports_witnessed_change(fragment, owner, other, local_proof):
+            identifier = fragment['id']
+            target = eligible.get(identifier)
+            if (not target or owner not in target['roles'] or identifier in stale
+                    or identifier in context_changed or not (choice:=choices.get(identifier))):
+                return False
+            # Earlier assignments supply their own verified ranges. This window must cover the new evidence.
+            request = window_sources.get(choice['request_sha256'])
+            if not request or not covers_attribution_witness(request,{'parts':local_proof}):
+                return False
+            if contenders:=conflicts.get(identifier):
+                return identifier not in verified and owner in contenders
+            review = choice.get('attribution_review',{})
+            return (verified.get(identifier)==(other,None) and review.get('verdict')=='tentative'
+                    and review.get('proposed_speaker')==review.get('reviewed_speaker')==other
+                    and not any(review.get(key) for key in ('reason','witness','family_report')))
+
+        recovered = set()
+        for recover in (witnessed_suggestion_refusals,witnessed_invitation_followups):
+            for assignments,proof,witness in recover(analysis,list(fragments.values()),attributed_name,verified):
+                missing = [(q,owner,other) for q,owner,other in assignments if attributed_name(q)!=owner]
+                if all(supports_witnessed_change(q,owner,other,proof) for q,owner,other in missing):
+                    for q,owner,_ in missing:
+                        verified[q['id']] = owner,witness
+                        recovered.add(q['id'])
+            unavailable.difference_update(recovered)
+        source_resolved.update(recovered)
         flagged = [row for row in flagged if row['fragment'] not in recovered]
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]

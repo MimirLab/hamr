@@ -3685,3 +3685,69 @@ def test_directed_reaction_links_established_speakers_across_narration_and_a_pau
             assert all(row['basis']=='cast_exchange' for row in quotes)
     narration = [row['cast']['speaker'] for row in result['utterances'] if 'said, blushing' in row['text']]
     assert narration==['narrator']
+
+
+@pytest.mark.parametrize(
+    ('case','declines','inviter','listener'),
+    [('both','dev','dev','mira'), ('new_arrival','dev','mira',None),
+     ('different_addressee','dev','mira',None), ('reviewed_source','dev','mira',None),
+     ('changed_turn','dev','mira',None), ('different_decliner','mira','mira',None)],
+)
+def test_source_backed_decline_and_invitation_can_replace_tentative_cast(case, declines, inviter, listener):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    subject = 'She' if case=='different_decliner' else 'He'
+    invitation_subject = 'She' if case=='changed_turn' else 'He'
+    listener_name = 'Owen' if case=='different_addressee' else 'Mira'
+    paragraphs = {
+        'lead':'“Leave these here,” he said.',
+        'offer':'“What a mess,” she said, sighing. “What if I stack your crates, and you move the bench?”',
+        'decline':'“…I’d rather not.”',
+        'action':f'{subject} shrugged and bent to pull on a pair of gloves.',
+        'work':('Owen entered. ' if case=='new_arrival' else '')+'A few minutes passed.',
+        'invitation':f'{invitation_subject} stood and beckoned to {listener_name}. '
+                     f'“Give it a try,” {invitation_subject.casefold()} said. “The handle is padded.”',
+        'confirmation':'“Are you sure?”',
+        'explanation':'“It won’t scratch your coat. I checked it earlier.”',
+        'reaction':'“Oh, good.”',
+        'approach':'She stepped closer and examined it. “I see.”',
+    }
+    document = Document('The storeroom','text','invitation-after-a-witnessed-decline',
+                        [Block(block,line,{}) for block,line in paragraphs.items()])
+    config = {'roles':{name.casefold():{'label':name} for name in ('Dev','Mira','Owen')}}
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    source = [{'block':block,'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+              for block,line in paragraphs.items()]
+    reviews = {'roots':source[:2], 'decline':source[:4], 'invitation':source[3:]}
+    choices = {}
+    batches = {request:[] for request in reviews}
+    for target in cast_analysis.targets(analysis):
+        block = target['parts'][0]['block']
+        request = 'roots' if block in ('lead','offer') else 'decline' if block=='decline' else 'invitation'
+        role = 'dev' if block=='lead' else 'mira'
+        report = {'verdict':'tentative','proposed_speaker':role,'reviewed_speaker':role}
+        if block in ('lead','offer') or case=='reviewed_source' and block=='explanation':
+            report.update(verdict='supported',witness=next(x for x in source if x['block']==block))
+        if block=='confirmation':
+            report.update(verdict='conflict',reviewed_speaker='owen')
+            role = None
+        identifier = target['id']
+        choices[identifier] = {'parts':target['proof'],'speaker':role,'request_sha256':request,
+                               'attribution_review':report}
+        batches[request].append(identifier)
+    runs = [{'request_sha256':request,'targets':identifiers,'source':reviews[request]}
+            for request,identifiers in batches.items()]
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+               'decisions':choices,'runs':runs,'oversized':[]}
+    result = plan(document,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    expectations = {'decline':declines,'invitation':inviter,'confirmation':listener,'explanation':inviter}
+    for block,expected in expectations.items():
+        quotes = [row for row in result['full_cast']['quotation_fragments'] if row['parts'][0]['block']==block]
+        assert [row['speaker'] for row in quotes]==[expected]*(2 if block=='invitation' else 1)
+        if block=='invitation' and inviter=='dev':
+            assert all(row['basis']=='cast_exchange' for row in quotes)
+            assert any(part['block']=='lead' for part in quotes[0]['attribution_witness']['parts'])
+    assert [row['cast']['speaker'] for row in result['utterances'] if 'beckoned' in row['text']]==['narrator']
