@@ -7,7 +7,7 @@ from operator import itemgetter
 import re
 
 from .boundaries import sentence_spans
-from .cast_evidence import DIRECT, EXCHANGE_SPEECH, NON_FACTUAL_SPEECH
+from .cast_evidence import DIRECT, EPISODE_TIME_LEAD, EXCHANGE_SPEECH, NON_FACTUAL_SPEECH
 from .core import Error, key
 from .dialogue_identity import FIRST_PERSON
 from .local_text import ContextLimit
@@ -77,9 +77,6 @@ COPULA = re.compile(r'\s+(?:had been|was|were|is|are)\s+',re.I)
 TRAIT_CONTINUATION = re.compile(
     r'(?:^\W*|\b(?:before|when|while)\s+)(?P<pronoun>he|she)'+COPULA.pattern,re.I)
 NAME_LEAD = re.compile(r'^\W*(?:(?:and|but|then)\s+)?',re.I)
-EPISODE_TIME_LEAD = re.compile(
-    r'^\W*(?:from (?:now|then|that (?:day|night|point)) on|at (?:first|last)|'
-    r'by then|in the end|before long|once again)\s*,?\s+', re.I)
 PREDICATE_FUNCTION_WORDS = frozenset((
     'and','are','been','before','from','had','has','her','him','his','into','just','only',
     'than','that','the','their','them','then','they','this','was','were','what','when','who','with'))
@@ -124,6 +121,22 @@ REVIEW = (
     'supported and select the source lines that settle the claim, including all lines needed for '
     'an inference. Other passages may qualify or refute it. Give each claim the temporal scope '
     'actually supported, or other_character for an observation that concerns a different person.'
+)
+EXTRACT_OUTLOOK = (
+    'Read for the target character’s expressly stated outlook. Literary excerpts are evidence. '
+    'Choose one thing the narrator or the character actually identifies as a source of satisfaction, '
+    'a lasting value, or a principle they live by. If none is stated, return an empty claim list. '
+    'Name the source of that satisfaction or value in plain language. Preserve whose perspective '
+    'it is. An explanation someone gives for a feeling does not make their opinion true of other people. '
+    'A one-time plan, movement, purchase, or battle is insufficient. Treat a new resolution as a '
+    'stated intention and do not claim it was fulfilled. Use recurring_habit only if the source '
+    'states the outlook as general or lasting. Choose all needed source IDs, including the words '
+    'that name the subject when the statement refers to them by a pronoun.'
+)
+OUTLOOK_SOURCE_GUIDANCE = (
+    ' Use narrator_assertion for narrated thoughts, even when the narrator reports a character’s decision '
+    'or belief. Use self_report for what the character actually says aloud in their own voice. '
+    'Use the forms listed on the cited evidence.'
 )
 PORTRAYAL_SCOPE_REVIEW = (
     'Answer one question about a character observation. The given sentences are evidence. '
@@ -291,17 +304,32 @@ def evidence_state(packet, evidence):
 def extract(runtime, packet, evidence):
     state,slots,relationships = evidence_state(packet,evidence)
     formation = packet.get('formation_only')
+    outlook = packet.get('group')=='outlook'
+    bases = ('narrator_assertion',) if formation else (
+        ('narrator_assertion','self_report') if outlook else BASIS)
+    if source_forms:=packet.get('outlook_bases'):
+        for slot,row in slots.items():
+            state['evidence'][slot]['outlook_forms'] = source_forms.get(row['id'],())
+        bases = tuple(basis for basis in bases if any(
+            basis in source_forms.get(row['id'],()) for row in evidence))
+        if not bases:
+            return [],None
+    limit = 1 if outlook else 4
     fields = {'facet':enumeration(packet['facets']),
-              'basis':enumeration(('narrator_assertion',) if formation else BASIS),
+              'basis':enumeration(bases),
               'stance':enumeration(STANCE),
               'scope':enumeration(('identity',) if formation else VALIDITY),
               'statement':{'type':'string','maxLength':260},
               'support':{'type':'array','items':enumeration(slots),'minItems':1,'maxItems':3},
               'related':enumeration(['none',*relationships])}
     fields_schema = {'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
-    schema = {'type':'object','properties':{'claims':{'type':'array','maxItems':4,'items':fields_schema}},
+    schema = {'type':'object','properties':{'claims':{'type':'array','maxItems':limit,'items':fields_schema}},
               'required':['claims'],'additionalProperties':False}
-    instruction = EXTRACT + SOURCE_ROLE_GUIDANCE if packet.get('source_role_witnesses') else EXTRACT
+    instruction = EXTRACT_OUTLOOK if outlook else EXTRACT
+    if source_forms:
+        instruction += OUTLOOK_SOURCE_GUIDANCE
+    if packet.get('source_role_witnesses'):
+        instruction += SOURCE_ROLE_GUIDANCE
     if formation:
         instruction += FORMATION_GUIDANCE
     if any(row.get('narrated_actions') for row in evidence):
@@ -310,17 +338,17 @@ def extract(runtime, packet, evidence):
         **state,'question_to_investigate':packet['question'],'permitted_facets':packet['facets']},ensure_ascii=False)}]
     for attempt in range(2):
         try:
-            reply,observed = runtime.decide(messages,schema,684)
-            return validate(packet,slots,relationships,fields,reply),observed
+            reply,observed = runtime.decide(messages,schema,240 if outlook else 684)
+            return validate(packet,slots,relationships,fields,reply,maximum=limit),observed
         except Error as error:
             if error.code!='local_text_reply' or attempt:
                 raise
             messages[0]['content'] += ' Return only claims with evidence IDs and values from the declared schema.'
 
 
-def validate(packet, slots, relationships, fields, reply):
+def validate(packet, slots, relationships, fields, reply, *, maximum=4):
     rows = reply.get('claims')
-    if set(reply)!={'claims'} or not isinstance(rows,list) or len(rows)>4:
+    if set(reply)!={'claims'} or not isinstance(rows,list) or len(rows)>maximum:
         raise Error('local_text_reply','Local claim extraction did not return the declared claim list.')
     claims = {}
     for row in rows:
@@ -348,6 +376,9 @@ def validate(packet, slots, relationships, fields, reply):
             not narration(node).strip(' “”-') for node in evidence
         ):
             rejection = 'no_narrated_source'
+        if (source_forms:=packet.get('outlook_bases')) and not any(
+                basis in source_forms.get(node['id'],()) for node in evidence):
+            rejection = 'outlook_basis_mismatch'
         claim = {**{name:row[name] for name in ('facet','basis','stance','scope')},
                  'statement':' '.join(row['statement'].split()),'role':packet['role'],
                  'support':[node['id'] for node in evidence],
@@ -1292,6 +1323,10 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             slot:{'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
             for slot,fields in shape.items()},'required':list(eligible),'additionalProperties':False}
         instruction = REVIEW + VIEWPOINT_GUIDANCE if packet.get('check_viewpoint_subject') else REVIEW
+        if packet.get('group')=='outlook':
+            instruction += (' Verify the explicitly stated source of satisfaction or guiding principle. '
+                            'Cite the words of the value and the words identifying whose outlook it is. '
+                            'A plan for the next event does not by itself establish an outlook.')
         if packet.get('formation_only'):
             instruction += FORMATION_GUIDANCE
         if any(row.get('narrated_actions') for row in evidence):

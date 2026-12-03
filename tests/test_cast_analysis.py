@@ -4651,14 +4651,16 @@ def test_choice_review_rejects_a_bystander_and_an_unrelated_owned_line():
 
 
 def test_characterization_retrieves_a_printed_source_of_satisfaction(tmp_path):
+    from audiobook import cast_claims
     from audiobook.cast_evidence import packets
     from audiobook.full_cast import Analysis
 
     source = tmp_path/'return.md'
     outlook = 'From that day on, Tomas resolved to teach any pupil who came. True happiness came from seeing them learn.'
+    i_reply = '“True freedom means leaving before anyone can ask for an explanation,” said Inez to Tomas.'
     source.write_text('\n\n'.join((
         '“The lesson is over,” said Tomas.', 'The old classroom had stone walls.', '“Wait here,” said Tomas.',
-        outlook, 'Tomas locked the door.', 'A dog lay under a tree.', '“Let us go,” said Tomas.',
+        outlook, 'Tomas locked the door.', 'A dog lay under a tree.', '“Let us go,” said Tomas.', i_reply,
     )), encoding='utf-8')
     graph = Analysis(inspect_source(source), {})
     role = next(identifier for identifier,row in graph.roles.items() if row['label']=='Tomas')
@@ -4669,3 +4671,27 @@ def test_characterization_retrieves_a_printed_source_of_satisfaction(tmp_path):
 
     assert outlook not in characterizing(29)
     assert outlook in characterizing(30)
+    older = list(packets(graph,4096,role_evidence_revision=30))
+    current = list(packets(graph,4096,role_evidence_revision=31))
+    assert older == [packet for packet in current if packet['group']!='outlook']
+    by_role = {graph.roles[packet['role']]['label']:[row['source']['text'] for row in packet['evidence']]
+               for packet in current if packet['group']=='outlook'}
+    assert by_role=={'Tomas':[outlook], 'Inez':[i_reply]}
+    routed = list(packets(graph,4096,role_evidence_revision=32))
+    assert older == [packet for packet in routed if packet['group']!='outlook']
+
+    class Extractor:
+        def __init__(self, expected):
+            self.expected = expected
+
+        def decide(self,messages,schema,budget):
+            claims = schema['properties']['claims']
+            assert claims['maxItems']==1
+            assert claims['items']['properties']['basis']['enum']==[self.expected]
+            assert json.loads(messages[-1]['content'])['evidence']['e1']['outlook_forms']==[self.expected]
+            return {'claims':[]},{}
+
+    for packet in routed:
+        if packet['group']=='outlook':
+            expected = 'narrator_assertion' if packet['role']==role else 'self_report'
+            assert cast_claims.extract(Extractor(expected),packet,packet['evidence'])==([], {})

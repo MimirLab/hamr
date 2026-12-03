@@ -9,7 +9,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 30
+ROLE_EVIDENCE_REVISION = 32
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 FORMATION_CONTEXT = re.compile(
@@ -137,6 +137,11 @@ OUTLOOK_QUESTION = (
     'in other situations intelligible. A new resolution establishes their intention '
     'at that point. Look for separate conduct before calling it a habit.'
 )
+FOCUSED_OUTLOOK_QUESTION = (
+    'What does this person say or think makes life worthwhile, satisfying, or meaningful? '
+    'Find an expressly stated value, source of enjoyment, or guiding principle. Preserve what they '
+    'say it consists of and whether it is an enduring outlook or a newly adopted resolution.'
+)
 CONTINUITY_QUESTION = (
     ' Preserve an explicit lasting trait when the narrator contrasts what stayed the same with '
     'what changed. Include the character’s own reaction or choice if it shows that trait in this '
@@ -208,17 +213,39 @@ REFLECTION = re.compile(
     r'never knew|from now on|whole life|any more|no longer|until then)\b', re.I)
 SUBJECT_FOLLOW = re.compile(r'[ \t]+[^\W\d_]')
 SUBJECT_LEAD = re.compile(r'\s*(?:(?:before today|until then|now|then|later|but|and)[, ]+)?',re.I)
+EPISODE_TIME_LEAD = re.compile(
+    r'^\W*(?:from (?:now|then|that (?:day|night|point)) on|at (?:first|last)|'
+    r'by then|in the end|before long|once again)\s*,?\s+', re.I)
 
 
-def narrative_subjects(row):
+def narrative_subjects(row, *, timed=False):
     text = row['source']['text']
     starts = [sentence['start'] for sentence in sentence_spans(text)]
     blocked = [*row['speech'], *row.get('reporting',())]
     return {mark['role'] for mark in row['mentions']
-            if any(start<=mark['start'] and SUBJECT_LEAD.fullmatch(text[start:mark['start']])
+            if any(start<=mark['start'] and (
+                       SUBJECT_LEAD.fullmatch(text[start:mark['start']])
+                       or timed and EPISODE_TIME_LEAD.fullmatch(text[start:mark['start']]))
                    for start in starts)
             and SUBJECT_FOLLOW.match(text,mark['end'])
             and not any(span['start']<mark['end'] and mark['start']<span['end'] for span in blocked)}
+
+
+def ascribed_outlook_bases(row,role,cue, *, verify_reports=False):
+    text = row['source']['text']
+    narrates = role==row.get('viewpoint',{}).get('speaker') or role in narrative_subjects(row,timed=True)
+    bases = set()
+    for match in cue.finditer(text):
+        if verify_reports and any(part['start']<match.end() and match.start()<part['end']
+                                  for part in row.get('unresolved_reports',())):
+            continue
+        spans = [part for part in row['speech'] if part['start']<match.end() and match.start()<part['end']]
+        if not spans and narrates:
+            bases.add('narrator_assertion')
+        if any(part['speaker']==role and part['basis'] in DIRECT
+               and part['start']<=match.start()<match.end()<=part['end'] for part in spans):
+            bases.add('self_report')
+    return sorted(bases)
 
 
 def reflection_context(corpus, block_order):
@@ -788,6 +815,17 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
         if introduction is not None and not link and not FORMATION_CONTEXT.search(rows[introduction][0]['source']['text']):
             introduction = None
         groups = [(group, question, None) for group, question in groups.items()]
+        outlook = [(row,weight) for row,weight in rows if weight>=2 and outlook_cue
+                   and outlook_cue.search(row['source']['text'])
+                   and has_role_narration(row,role,outside_dialogue=True)]
+        if role_evidence_revision>=31:
+            outlook_bases = {row['id']:bases for row,weight in rows if weight>=2
+                             and outlook_cue.search(row['source']['text'])
+                             and (bases:=ascribed_outlook_bases(
+                                 row,role,outlook_cue,verify_reports=role_evidence_revision>=32))}
+            ascribed = [(row,weight) for row,weight in rows if row['id'] in outlook_bases]
+            if ascribed:
+                groups.append(('outlook',(('wants_and_costs',),None,FOCUSED_OUTLOOK_QUESTION),None))
         groups.extend(('choices_and_responses',
                        (('wants_and_costs','relationships','public_mask'),None,CHOICE_QUESTION), window)
                       for window in episodes.get(role,()))
@@ -795,15 +833,15 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             candidates = rows
             signals = PORTRAYAL_SIGNALS.get(group,()) if role_evidence_revision>=13 else ()
             if group=='characterization':
-                outlook = {row['id'] for row,weight in rows if weight>=2 and outlook_cue
-                           and outlook_cue.search(row['source']['text'])
-                           and has_role_narration(row,role,outside_dialogue=True)}
+                outlook_ids = {row['id'] for row,_ in outlook}
                 candidates = [(row,weight) for row,weight in rows
-                              if weight>=2 and (row['id'] in outlook or characterization_cue.search(row['source']['text']))]
+                              if weight>=2 and (row['id'] in outlook_ids or characterization_cue.search(row['source']['text']))]
                 signals = characterization_signals
                 if outlook:
                     signals += OUTLOOK_SIGNALS
                     prompt += OUTLOOK_QUESTION
+            if group=='outlook':
+                candidates,signals = ascribed,OUTLOOK_SIGNALS
             if group in ('relationships','turning_points') and role in contexts:
                 additions = dict(contexts[role])
                 candidates = [entry for entry in rows if entry[0]['id'] not in additions]
@@ -813,7 +851,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             context_index = introduction if group in ('formation','character') else None
             retain_self_reports = role_evidence_revision>=18 and group in ('formation','character')
             evidence = episode[:] if episode is not None else retrieve(
-                candidates,cue,count,context_index=context_index,link_anchor=bool(link),
+                candidates,cue,min(3,count) if group=='outlook' else count,
+                context_index=context_index,link_anchor=bool(link),
                 prefer_owned=named_subjects and group in ('formation','voice_and_phases'),
                 formation_role=role if role_evidence_revision>=11
                 and group in ('formation','character') else None,
@@ -950,6 +989,11 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 if role_evidence_revision>=29 and episode is not None:
                     previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
                     boundary['check_episode_actor'] = True
+                if group=='outlook':
+                    boundary['check_episode_actor'] = True
+                    if role_evidence_revision>=32:
+                        boundary['outlook_bases'] = {row['id']:outlook_bases[row['id']] for row in evidence
+                                                     if row['id'] in outlook_bases}
                 yield {'id':key([*packet_binding,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
                        'labels':labels,**boundary,**previous,
