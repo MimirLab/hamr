@@ -556,12 +556,20 @@ def series_inputs(config):
     return cards_by_role
 
 
-def voice_biographies(analysis, biographies):
+def source_pronunciation(analysis, ledger):
+    field = 'reviewed_source_pronunciation' if ledger.get('reviewed_pronunciation') else 'source_pronunciation'
+    return getattr(analysis,field,{})
+
+
+def voice_biographies(analysis, biographies, *, pronunciation=()):
     series = getattr(analysis,'series_portrayal',{})
     for role in series.keys() | getattr(analysis,'series_embodiment',{}).keys():
         if role not in analysis.roles or analysis.roles[role].get('voice'):
             raise Error('series_portrayal_role', 'Choose an original actor for the exact linked role in this edition.')
         biographies.setdefault(role, {'claims':[],'sections':[]})
+    for role in pronunciation:
+        if role in analysis.roles and not analysis.roles[role].get('voice'):
+            biographies.setdefault(role, {'claims':[],'sections':[]})
     return biographies
 
 
@@ -1268,16 +1276,20 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
     fit = getattr(analysis,'source_voice_fit',0) if source_voice_fit is None else source_voice_fit
     series = getattr(analysis,'series_portrayal',{})
     series_bodies = getattr(analysis,'series_embodiment',{})
-    for identifier,biography in voice_biographies(analysis,dict(biographies)).items():
+    # Keep older saved actor inputs reproducible when rendering a pinned plan.
+    ledger['reviewed_pronunciation'] = True
+    witnesses = source_pronunciation(analysis,ledger)
+    for identifier,biography in voice_biographies(analysis,dict(biographies),pronunciation=witnesses).items():
         if identifier not in analysis.roles or not (biography['claims'] or identifier in series
-                                                    or identifier in series_bodies):
+                                                    or identifier in series_bodies
+                                                    or witnesses.get(identifier)):
             continue
         role = analysis.roles[identifier]
         registers = analysis.source_registers.get(identifier) if source_registers else None
         projection,_ = project(role,biography,narration=analysis.source_presentations.get(identifier,()),
                                registers=registers,source_age=fit>=9,source_voice_fit=fit,
                                series_body=series_bodies.get(identifier),
-                               pronunciation_witnesses=getattr(analysis,'source_pronunciation',{}).get(identifier,()),
+                               pronunciation_witnesses=witnesses.get(identifier,()),
                                identity_witnesses=getattr(analysis,'source_voice_introductions',{}).get(identifier,()))
         projections[identifier] = projection
         binding = key(projection)

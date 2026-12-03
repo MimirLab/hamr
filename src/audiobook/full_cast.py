@@ -644,6 +644,12 @@ class Analysis:
         return pronunciation(self)
 
     @cached_property
+    def reviewed_source_pronunciation(self):
+        from .cast_voice_evidence import pronunciation
+
+        return pronunciation(self,reviewed_pronunciation=True)
+
+    @cached_property
     def source_voice_introductions(self):
         from .cast_voice_evidence import introductions
 
@@ -678,10 +684,14 @@ class Analysis:
                 raise Error('cast_analysis_receipt','This character dossier has an unsupported revision.')
             evidence = cast_claims.accepted(dossier_packets(self,receipt),ledger)
             biographies = dict(cast_persona.biographies(evidence,ledger,series=self.series_portrayal))
-            for role,biography in cast_actor.voice_biographies(self,dict(biographies)).items():
+            actors = receipt.get('actors',{})
+            pronunciation = cast_actor.source_pronunciation(self,actors)
+            design_biographies = cast_actor.voice_biographies(
+                self,dict(biographies),pronunciation=pronunciation if actors.get('reviewed_pronunciation') else ())
+            for role,biography in design_biographies.items():
                 if role in biographies:
                     dossiers.setdefault(role,{})['biography'] = biography
-                if proposal:=cast_actor.inspect(self.roles[role],biography,receipt.get('actors',{}),
+                if proposal:=cast_actor.inspect(self.roles[role],biography,actors,
                                                source_portrayal=self.source_voice_fit>=3,
                                                narration=self.source_presentations.get(role,()),
                                                registers=(self.source_registers.get(role)
@@ -689,7 +699,7 @@ class Analysis:
                                                source_age=self.source_voice_fit>=9,
                                                source_voice_fit=actor_source_fit(self,receipt),
                                                series=self.series_portrayal.get(role,()),
-                                               pronunciation_witnesses=self.source_pronunciation.get(role,()),
+                                               pronunciation_witnesses=pronunciation.get(role,()),
                                                identity_witnesses=self.source_voice_introductions.get(role,())):
                     field = ('actor_analysis' if self.source_voice_fit>=17
                              and proposal['status'] in ('context_limit','local_text_reply')

@@ -41,7 +41,7 @@ POST_QUOTE_INTRO = re.compile(
     r'(?P<person>man|woman|girl|boy)\b',re.I)
 
 
-def pronunciation(analysis):
+def pronunciation(analysis, *, reviewed_pronunciation=False):
     blocks = analysis.blocks
     visible = {}
     evidence = defaultdict(dict)
@@ -53,6 +53,9 @@ def pronunciation(analysis):
         if block not in visible:
             visible[block] = visible_source(blocks[block])
         return visible[block]
+
+    def reviewed_speaker(start, end, edits):
+        return next((span['speaker'] for span in edits if span['start']<=start<end<=span['end']),None)
 
     def add(role, block, start, match, authority, direction):
         first,last = (start+offset for offset in match.span())
@@ -79,31 +82,51 @@ def pronunciation(analysis):
 
     for fragment in fragments:
         role = fragment.get('speaker')
-        if role not in analysis.roles or role=='narrator' or fragment['kind']!='dialogue':
+        known_speaker = role in analysis.roles and role!='narrator'
+        dialogue = fragment['kind']=='dialogue'
+        if not reviewed_pronunciation and not (dialogue and known_speaker):
+            continue
+        if not dialogue and ('narrative_use' in fragment or 'spoken_form' in fragment):
             continue
         for part in fragment['parts']:
             block = part['block']
             start,end = part['start'],part['end']
-            if any(start<span['end'] and span['start']<end for span in manual.get(block,())):
+            edits = [span for span in manual.get(block,()) if start<span['end'] and span['start']<end]
+            if ((edits and not reviewed_pronunciation) or not (known_speaker or edits)
+                    or not dialogue and not reviewed_speaker(start,end,edits)):
                 continue
             text = source_text(block)
             for match in ORIGIN.finditer(text[start:end]):
-                if not CONDITIONAL.search(text[start:start+match.start()]):
-                    add(role,block,start,match,'cultural_default',PLACE_DIRECTIONS[match['place'].casefold()])
+                if CONDITIONAL.search(text[start:start+match.start()]):
+                    continue
+                owner = role
+                if edits:
+                    # A correction can cover only part of a quotation. Require
+                    # ownership of the entire first-person statement.
+                    owner = reviewed_speaker(start+match.start(),start+match.end(),edits)
+                if owner in analysis.roles and owner!='narrator':
+                    add(owner,block,start,match,'cultural_default',PLACE_DIRECTIONS[match['place'].casefold()])
+            if not dialogue or not known_speaker:
+                continue
             explicit_turn = fragment.get('basis') in ('explicit_reporting_clause','direct_attribution',
                                                        'verified_cast_report')
-            if QUOTE_END.fullmatch(text[end:]) and (fragment.get('basis')=='manual'
-                                                   or explicit_turn and named[block]=={role}):
+            if (not edits and QUOTE_END.fullmatch(text[end:])
+                    and (fragment.get('basis')=='manual' or explicit_turn and named[block]=={role})):
                 final_speakers[block].add(role)
-            if (named[block]!={role} or not explicit_turn
+            if (not explicit_turn or not edits and named[block]!={role}
                     or not (mention:=fragment.get('mention')) or mention['block']!=block):
                 continue
             start = end
             if mention['start']>=end and TAG_AFTER_QUOTE.fullmatch(text[end:mention['start']]):
                 if period:=PERIOD_AFTER_TAG.match(text[mention['end']:]):
                     start = mention['end']+period.end()
+            # The exact reporting tag still describes the speaker of this turn
+            # when source review changes the role to which the turn belongs.
+            owner = reviewed_speaker(part['start'],end,edits) if edits and start!=end else None
+            if edits and (owner not in analysis.roles or owner=='narrator'):
+                continue
             if (match:=REPORTED.match(text[start:])) and not UNSPECIFIED.search(match['place']):
-                add(role,block,start,match,'explicit_voice',f"Speak English with a {match['accent']}.")
+                add(owner if edits else role,block,start,match,'explicit_voice',f"Speak English with a {match['accent']}.")
     for block,spans in manual.items():
         text = source_text(block)
         for span in spans:

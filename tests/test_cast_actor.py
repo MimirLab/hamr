@@ -4,7 +4,8 @@ from types import SimpleNamespace
 import pytest
 
 from audiobook import cast_actor, cast_persona, cast_voice_evidence
-from audiobook.core import key
+from audiobook.core import Block, Document, digest, key
+from audiobook.full_cast import Analysis
 
 
 def character():
@@ -105,6 +106,65 @@ def test_pronunciation_follows_an_exact_manual_speaker_into_its_adjacent_descrip
     assert witness['source']['block']=='accent'
     report.discovery['block_scenes']['accent'] = 2
     assert cast_voice_evidence.pronunciation(report)=={}
+
+
+@pytest.mark.parametrize('coverage,speaker,expected',[
+    ('full','ivy',True),('partial','ivy',False),('full','narrator',False),
+])
+def test_reviewed_origin_requires_one_speaker_for_the_entire_statement(coverage,speaker,expected):
+    text = '“If I am from Seattle, explain this. I grew up in Idaho,” Ivy said.'
+    doc = Document('Origin','text','reviewed-origin',[Block('intro',text,{})])
+    end = text.index('”')+1 if coverage=='full' else text.index('Idaho')
+    span = {'block':'intro','start':0,'end':end,'speaker':speaker,'reason':'Source review',
+            'expected_source_sha256':digest(text[:end].encode())}
+    graph = Analysis(doc,{'roles':{'ivy':{'label':'Ivy'}},'spans':[span]})
+    assert not graph.source_pronunciation
+    witnesses = graph.reviewed_source_pronunciation
+    if expected:
+        witness, = witnesses['ivy']
+        assert witness['source']['text']=='I grew up in Idaho'
+    else:
+        assert not witnesses
+
+
+def test_reviewed_origin_reaches_the_actor_request_with_no_biography():
+    text = '“I’m from Seattle.”'
+    doc = Document('Origin','text','source-only-actor',[Block('intro',text,{})])
+    role = {'id':'ivy','label':'Ivy'}
+    end = text.index('”')+1
+    span = {'block':'intro','start':0,'end':end,'speaker':'ivy','reason':'Source review',
+            'expected_source_sha256':digest(text[:end].encode())}
+    graph = Analysis(doc,{'roles':{'ivy':{'label':'Ivy'}},'spans':[span]})
+    ledger = {'revision':cast_actor.REVISION,'profiles':{}}
+    actor = Model([acoustic_reply()])
+    cast_actor.complete(lambda:actor,[],graph,ledger,lambda _:None)
+    pronunciation = cast_actor.source_pronunciation(graph,ledger)
+    biography, = cast_actor.voice_biographies(graph,{},pronunciation=pronunciation).values()
+    proposal = cast_actor.inspect(role,biography,ledger,pronunciation_witnesses=pronunciation['ivy'])
+    assert proposal['profile']['accent_authority']=='cultural_default'
+    assert cast_voice_evidence.NORTHWEST in proposal['reference_direction']
+    assert proposal['pronunciation_evidence']['witness']['text']=='I’m from Seattle'
+    assert len(actor.calls)==1
+    assert not cast_actor.source_pronunciation(graph,{})
+
+
+@pytest.mark.parametrize('whole_turn',[True,False])
+def test_reviewed_speaker_owns_the_accent_in_the_turns_exact_reporting_tag(whole_turn):
+    text = '“We are live!” said the reporter. He had a slight Spanish accent.'
+    doc = Document('News','text','named-reporter',[Block('news',text,{})])
+    end = text.index('”') + 1 if whole_turn else text.index('live')
+    span = {'block':'news','start':0,'end':end,'speaker':'teo','reason':'The caption names Teo',
+            'expected_source_sha256':digest(text[:end].encode())}
+    graph = Analysis(doc,{'roles':{'teo':{'label':'Teo'}},'spans':[span]})
+    assert 'teo' not in graph.source_pronunciation
+    witnesses = graph.reviewed_source_pronunciation
+    if whole_turn:
+        assert set(witnesses)=={'teo'}
+        witness, = witnesses['teo']
+        assert witness['source']['text'].strip()=='He had a slight Spanish accent'
+        assert witness['direction']=='Speak English with a slight Spanish accent.'
+    else:
+        assert not witnesses
 
 
 @pytest.mark.parametrize(('place','route'),[
