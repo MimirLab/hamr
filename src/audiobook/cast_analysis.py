@@ -79,6 +79,22 @@ CONTACT_BEAT = re.compile(
     r'[ \t]+(?P<subject>he|she) (?:[a-z]+ly )?(?:patted|tapped|nudged) (?P<partner>him|her)'
     r'(?: [a-z]+ly)?(?: (?:on the (?:back|arm|shoulder|hand|knee)|in the (?:arm|ribs|side)))?\.[ \t]*',re.I)
 
+SHORT_CHECK_IN = re.compile(r'you (?:ok(?:ay)?|all right|alright|hurt|fine)\?',re.I)
+ELIDED_OFFER = re.compile(r'(?:want|care|like) to .+\?',re.I)
+CONCEDES_CHOICE = re.compile(
+    r"(?:suit yourself|as you (?:like|wish)|do what you (?:like|want)|"
+    r"(?:all right|alright|okay|sure|fine|of course|go ahead)(?:[, ]+(?:then|go ahead|why not))?)[.!,…]?",re.I)
+UNNAMED_PARTICIPANT = re.compile(r'\b(?:somebody|someone|strangers?)\b',re.I)
+SPEAKER_GESTURE = re.compile(
+    r'(?:^|(?<=[.!?]))[ \t]*(?P<subject>he|she)[ \t]+(?:shrugged|nodded|sighed|smiled)'
+    r'(?:[ \t]+[a-z]+ly)?[,.:][ \t]*\Z',re.I)
+NAMED_PRONOUN_CONTINUATION = re.compile(
+    r'[ \t]+[a-z][^.!?;:“”"\r\n]{0,120}\.[ \t]+(?P<subject>He|She)[ \t]+'
+    r'(?P<clause>[^.!?;:“”"\r\n]{1,150})[.!?]')
+ANONYMOUS_PERSON = re.compile(
+    r'\b(?:an?|the|another|some|this|that) (?:stranger|person|visitor|guest|'
+    r'man|woman|boy|girl|fellow|gentleman|lady)\b',re.I)
+
 PROGRESS_PHASES = {
     'source_retrieval': 'Finding character evidence',
     'identity': 'Checking character identities',
@@ -745,6 +761,106 @@ def directed_rejoinder_witnesses(analysis, fragments, speaker, conflicts):
             yield reply,actor,{'kind':'exchange','parts':proof}
 
 
+def narrated_pronoun_anchor(blocks, names, partner, subject, manual):
+    """Find a printed name followed by the same narrative subject's pronoun."""
+    from .dialogue_context import narration_index
+    from .dialogue_exchange import VISIT_BREAK
+    from .dialogue_explanations import _body_source
+    from .dialogue_visits import ENTRY, EXIT
+
+    possessive = 'his' if subject=='he' else 'her'
+    other_names = set()
+    for offset,block in reversed(list(enumerate(blocks))):
+        line = _body_source(block,manual)
+        if (not line or ENTRY.search(line) or EXIT.search(line) or VISIT_BREAK.search(line)
+                or UNNAMED_PARTICIPANT.search(line) or ANONYMOUS_PERSON.search(line)):
+            return None
+        references = list(narration_index(line,(),names,protect_titles=True))
+        other_names.update(actor for _,_,actor in references if actor!=partner)
+        for start,end,actor in reversed(references):
+            prefix = line[:start].rstrip()
+            if actor==partner or (prefix and prefix[-1] not in '.!?'):
+                continue
+            if ((cue:=NAMED_PRONOUN_CONTINUATION.match(line,end))
+                    and cue['subject'].casefold()==subject and re.search(rf'\b{possessive}\b',cue['clause'],re.I)):
+                if other_names=={actor}:
+                    return offset,max(0,len(prefix)-1),actor
+                return None
+
+
+def narrated_exchange_witnesses(analysis, fragments, speaker, conflicts):
+    """Follow an established narrated subject from a check-in through a response to a choice."""
+    from .dialogue_context import EXCHANGE_MOVEMENT, named_roles, narration_index, vocative
+    from .dialogue_exchange import NEW_PARTICIPANT, SECOND_PERSON
+    from .dialogue_explanations import FIRST_PERSON, _source_paragraph, _uninterrupted_proof
+
+    blocks = analysis.document.blocks
+    order = analysis.block_order
+    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
+    for prior,check_in,answer,offer,closing in zip(groups,groups[1:],groups[2:],groups[3:],groups[4:]):
+        if tuple(map(len,(check_in,answer,offer)))!=(1,1,1) or len(closing) not in (2,3):
+            continue
+        turns = check_in[0],offer[0],closing[-1]
+        known_owners = tuple(speaker(row) for row in turns)
+        unresolved = tuple(row for row,owner in zip(turns,known_owners,strict=True)
+                           if owner is None and row['id'] in conflicts)
+        if not unresolved:
+            continue
+        partner = speaker(answer[0])
+        if not partner or speaker(prior[-1])!=partner or any(speaker(q)!=partner for q in closing[:-1]):
+            continue
+        scene = check_in[0]['scene']
+        paragraphs = [_source_paragraph(group,scene,blocks,order,analysis.manual)
+                      for group in (check_in,answer,offer,closing)]
+        if any(row is None for row in paragraphs):
+            continue
+        query,response,invitation,decision = paragraphs
+        origin = order[query.block.id]
+        if (prior[-1]['scene']!=scene
+                or [order[row.block.id] for row in paragraphs]!=list(range(origin,origin+4))
+                or query.before.strip() or response.before.strip() or response.after.strip()
+                or invitation.after.strip() or decision.before.strip() or decision.after.strip()):
+            continue
+        report = query.tag()
+        action = EXCHANGE_MOVEMENT.fullmatch(invitation.before)
+        bridge = decision.text[decision.parts[-2]['end']:decision.parts[-1]['start']]
+        gesture = SPEAKER_GESTURE.search(bridge)
+        if (not report or not action or not gesture
+                or not any(pattern.fullmatch(query.words()) for pattern in (WELLBEING_QUESTION,SHORT_CHECK_IN))
+                or not FIRST_PERSON.search(response.words())
+                or not invitation.words().endswith('?')
+                or not (SECOND_PERSON.search(invitation.words()) or ELIDED_OFFER.fullmatch(invitation.words()))
+                or not REFUSAL.search(decision.words(0)) or not decision.words(-2).endswith('?')
+                or not FIRST_PERSON.search(decision.words(-2)) or not CONCEDES_CHOICE.fullmatch(decision.words())):
+            continue
+        subject = report['actor'].casefold()
+        other = 'she' if subject=='he' else 'he'
+        if (action['subject'].casefold()!=subject or gesture['subject'].casefold()!=subject
+                or not re.match(rf'\s*{other}\b',bridge[:gesture.start()],re.I)):
+            continue
+        names = named_roles(analysis.roles,scene)
+        start = max(order[prior[-1]['parts'][-1]['block']]+1,origin-20)
+        anchor = narrated_pronoun_anchor(blocks[start:origin],names,partner,subject,analysis.manual)
+        if not anchor:
+            continue
+        offset,source_start,actor = anchor
+        if (any(owner!=actor if owner else actor not in conflicts.get(row['id'],())
+                for row,owner in zip(turns,known_owners,strict=True))
+                or any(vocative(words,names) not in (None,partner)
+                       for words in (query.words(),invitation.words(),decision.words()))):
+            continue
+        narration = '\n'.join([invitation.before, *(
+            decision.text[left['end']:right['start']] for left,right in pairwise(decision.parts))])
+        if (NEW_PARTICIPANT.search(narration) or ANONYMOUS_PERSON.search(narration)
+                or any(owner not in (actor,partner) for _,_,owner in narration_index(narration,(),names))):
+            continue
+        evidence = blocks[start+offset:origin+4]
+        if proof:=_uninterrupted_proof(evidence,analysis.manual):
+            proof[0]['start'] = source_start
+            proof[0]['visible_sha256'] = digest(visible_source(evidence[0])[source_start:].encode())
+            yield unresolved,actor,{'kind':'exchange','parts':proof}
+
+
 def pronoun_reply_parts(analysis, first, intervening, reply):
     """Confirm a brief reply by tracing the printed pronouns through two adjacent turns."""
     from .dialogue_context import protected_ownership
@@ -1287,6 +1403,17 @@ def apply(analysis, receipt=None):
             if supports_recovery(identifier,speaker,witness):
                 verified[identifier] = speaker,witness
                 recovered.add(identifier)
+        source_resolved.update(recovered)
+        unavailable.difference_update(recovered)
+        flagged = [row for row in flagged if row['fragment'] not in recovered]
+    if analysis.discovery['identity_revision']>=209 and conflicts:
+        recovered = set()
+        for exchange,speaker,witness in narrated_exchange_witnesses(
+                analysis,list(fragments.values()),attributed_name,conflicts):
+            identifiers = [row['id'] for row in exchange]
+            if all(supports_recovery(identifier,speaker,witness) for identifier in identifiers):
+                verified.update((identifier,(speaker,witness)) for identifier in identifiers)
+                recovered.update(identifiers)
         source_resolved.update(recovered)
         unavailable.difference_update(recovered)
         flagged = [row for row in flagged if row['fragment'] not in recovered]

@@ -3551,3 +3551,74 @@ def test_directed_rejoinder_requires_an_established_pair_and_a_matching_gesture(
         assert quote['basis']=='cast_exchange'
         assert [part['block'] for part in quote['attribution_witness']['parts']]==list(paragraphs)
     assert [row['cast']['speaker'] for row in result['utterances'] if 'tapped ' in row['text']]==['narrator']
+
+
+@pytest.mark.parametrize('case', ['matched', 'known_offer', 'clipped_window', 'new_participant', 'competing_named_actor',
+                                  'switched_pronoun', 'missing_anchor_from_review'])
+def test_narrated_check_in_and_follow_up_keep_the_named_subject(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    interruption = {
+        'new_participant':'A stranger entered. ',
+        'competing_named_actor':'Owen brought his own rope. ',
+    }.get(case,'')
+    offer_actor = 'She' if case=='switched_pronoun' else 'He'
+    paragraphs = {
+        'prior':'“Watch the steps!” said Mira.',
+        'anchor':'The boards tilted. Dev was struggling with the hinge. He could barely feel his fingers.',
+        'notice':'Reminder: Gate closing!',
+        'movement':interruption+'His foothold gave way.',
+        'aftermath':'He stepped back to catch his breath. Mira was winded too—her hands were shaking.',
+        'check':'“You okay?” he asked.',
+        'answer':'“I’m fine now.”',
+        'offer':f'{offer_actor} looked toward the empty stairs. “Want to go on ahead?”',
+        'end':'“No.” She took out her keys. “I need to rest. Mind if I wait here?” '
+              'She put down her pack. He nodded, “Go ahead.”',
+    }
+    document = Document('The gate','text','narrated-check-in-and-choice',
+                        [Block(block,line,{}) for block,line in paragraphs.items()])
+    config = {'roles':{name.casefold():{'label':name} for name in ('Dev','Mira','Owen')}}
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    source = [{'block':block,'start':0,'end':len(line),'visible_sha256':digest(line.encode())}
+              for block,line in paragraphs.items()]
+    anchor_start = paragraphs['anchor'].index('. Dev')
+    source_clipped = [{**row,'start':anchor_start,
+                       'visible_sha256':digest(paragraphs['anchor'][anchor_start:].encode())}
+                      if row['block']=='anchor' else row for row in source]
+    choices = {}
+    runs = []
+    for target in cast_analysis.targets(analysis):
+        part = target['parts'][0]
+        block,identifier = part['block'],target['id']
+        known_offer = case=='known_offer' and block=='offer'
+        conflict = (block=='check' or block=='offer' and not known_offer or
+                    block=='end' and paragraphs['end'][part['start']:part['end']]=='“Go ahead.”')
+        window = source_clipped if case=='clipped_window' else source
+        if conflict and case=='missing_anchor_from_review':
+            window = [row for row in window if row['block']!='anchor']
+        runs.append({'request_sha256':identifier,'source':window,'targets':[identifier]})
+        accepted = 'dev' if known_offer else 'mira'
+        choices[identifier] = {
+            'parts':target['proof'],'speaker':None if conflict else accepted,'request_sha256':identifier,
+            'attribution_review':{'proposed_speaker':'dev' if conflict else accepted,
+                                  'reviewed_speaker':'owen' if conflict else accepted,
+                                  'verdict':'conflict' if conflict else 'tentative'},
+        }
+    affected = {identifier for identifier,choice in choices.items() if choice['speaker'] is None}
+    assert len(affected)==(2 if case=='known_offer' else 3)
+    payload = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+               'decisions':choices,'runs':runs,'oversized':[]}
+    result = plan(document,{'full_cast':{**config,'analysis':{**payload,'sha256':key(payload)}}})
+    quotes = [row for row in result['full_cast']['quotation_fragments'] if row['id'] in affected]
+    assert len(quotes)==len(affected)
+    if case in ('matched','known_offer','clipped_window'):
+        assert all(row['basis']=='cast_exchange' and row['speaker']=='dev' for row in quotes)
+        assert all((row['attribution_witness']['parts'][0]['block'],
+                    row['attribution_witness']['parts'][0]['start'])==('anchor',anchor_start) for row in quotes)
+    else:
+        assert all(row['speaker'] is None for row in quotes)
+    assert all(row['cast']['speaker']=='narrator' for row in result['utterances']
+               if any(wording in row['text'] for wording in ('he asked.', 'looked toward', 'He nodded,')))
