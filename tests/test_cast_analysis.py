@@ -3448,3 +3448,51 @@ def test_self_introduced_full_name_reuses_an_approved_first_name_attribution(cas
         assert quoted['speaker']==(full if case=='proved' else None)
     else:
         assert not links and quoted['speaker']==short
+
+
+@pytest.mark.parametrize('case', ['valid', 'another_speaker', 'different_tag', 'short_review_window'])
+def test_tagged_check_in_reply_uses_the_established_speaker_after_a_narrated_action(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    introduction = 'A stranger entered. ' if case=='another_speaker' else ''
+    pronoun = 'she' if case=='different_tag' else 'he'
+    paragraphs = {
+        'question':'“Are you okay?”',
+        'response':'“Mostly,” he said.',
+        'action':introduction+'As they walked, he brushed the dust off his coat.',
+        'follow':f'A few sparks flew toward Mira, and she quickly stepped behind him. '
+                 f'“Can you put them out?” {pronoun} asked, worried.',
+    }
+    document = Document('The trail','text','checked-reply-with-continuing-action',
+                        [Block(block,wording,{}) for block,wording in paragraphs.items()])
+    config = {'roles':{'mira':{'label':'Mira'},'ivo':{'label':'Ivo'}}}
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    source = [{'block':block,'start':0,'end':len(wording),'visible_sha256':digest(wording.encode())}
+              for block,wording in paragraphs.items()]
+    choices = {}
+    runs = []
+    for target in cast_analysis.targets(analysis):
+        block = target['parts'][0]['block']
+        identifier = target['id']
+        conflict = block=='response'
+        speaker = 'mira' if block=='question' else 'ivo'
+        window = source[1:2] if conflict and case=='short_review_window' else source
+        runs.append({'request_sha256':identifier,'source':window,'targets':[identifier]})
+        choices[identifier] = {'parts':target['proof'],'speaker':None if conflict else speaker,
+                               'request_sha256':identifier,
+                               'attribution_review':{'proposed_speaker':speaker,
+                                                     'reviewed_speaker':'mira' if conflict else speaker,
+                                                     'verdict':'conflict' if conflict else 'tentative'}}
+    assert len(choices)==3
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+               'decisions':choices,'runs':runs,'oversized':[]}
+    result = plan(document,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    quote, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='response']
+    assert quote['speaker']==('ivo' if case=='valid' else None)
+    if case=='valid':
+        assert quote['basis']=='cast_exchange'
+        assert [part['block'] for part in quote['attribution_witness']['parts']]==list(paragraphs)
+        assert [row['cast']['speaker'] for row in result['utterances'] if 'he said.' in row['text']]==['narrator']

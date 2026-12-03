@@ -63,6 +63,16 @@ CHECK_IN_QUESTION = re.compile(
     r"(?:what (?:is|was) (?:it|wrong|the matter)|what['’]s (?:wrong|the matter)|"
     r"is (?:anything|something) wrong|are you (?:okay|all right|alright))\?",re.I)
 DISMISSES_CONCERN = re.compile(r'nothing(?: at all)?,',re.I)
+WELLBEING_QUESTION = re.compile(
+    r'(?:are you (?:ok(?:ay)?|all right|alright|hurt|fine)|how are you (?:doing|feeling))\?',re.I)
+WELLBEING_REPLY = re.compile(
+    r"(?:pretty much|more or less|mostly|yes|no|not really|I(?:[’']m| am) "
+    r"(?:ok(?:ay)?|all right|alright|fine|hurt))[,.!]",re.I)
+NAMED_PARTNER_REACTION = re.compile(
+    rf"(?<![\w’'])\b(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})[.,][ \t]+(?:and[ \t]+)?"
+    r'(?P<subject>(?i:he|she))[ \t]+(?:[a-z]+ly[ \t]+)?'
+    r'(?:hid|ducked|stood|stepped|stayed|moved|walked|ran|crouched|sat)[ \t]+'
+    r'(?:behind|beside|near|towards?)[ \t]+(?P<partner>him|her)\b')
 
 PROGRESS_PHASES = {
     'source_retrieval': 'Finding character evidence',
@@ -635,6 +645,55 @@ def reaction_question_witnesses(analysis, eligible, fragments, verified, unavail
             yield identifier,caller,{'kind':'exchange','parts':proof}
 
 
+def wellbeing_reply_witnesses(analysis, fragments, speaker, conflicts):
+    '''Link a brief check-in response to a later, attributed report by the same pair.'''
+    from .dialogue_context import addressed_owners, named_roles, narration_index
+    from .dialogue_exchange import NEW_PARTICIPANT, SECOND_PERSON
+    from .dialogue_explanations import _source_paragraph, _uninterrupted_proof
+
+    blocks = analysis.document.blocks
+    order = analysis.block_order
+    for question,reply,follow in zip(fragments,fragments[1:],fragments[2:]):
+        if reply['id'] not in conflicts:
+            continue
+        asker,respondent = speaker(question),speaker(follow)
+        if not asker or not respondent or asker==respondent or respondent not in conflicts[reply['id']]:
+            continue
+        scene = question['scene']
+        rows = [_source_paragraph((q,),scene,blocks,order,analysis.manual) for q in (question,reply,follow)]
+        if any(row is None for row in rows):
+            continue
+        inquiry,answer,next_turn = rows
+        a,b,c = (order[row.block.id] for row in rows)
+        if (b!=a+1 or c-b not in (2,3) or inquiry.before.strip() or inquiry.after.strip()
+                or answer.before.strip() or not WELLBEING_QUESTION.fullmatch(inquiry.words())
+                or not WELLBEING_REPLY.fullmatch(answer.words()) or not SECOND_PERSON.search(next_turn.words())):
+            continue
+        tag = answer.tag()
+        pronoun = tag['actor'].casefold() if tag else None
+        if pronoun not in ('he','she') or reported_pronoun(analysis,(follow,))!=pronoun:
+            continue
+        names = named_roles(analysis.roles,scene)
+        opposite,object_pronoun = ('she','him') if pronoun=='he' else ('he','her')
+        reactions = list(NAMED_PARTNER_REACTION.finditer(next_turn.before))
+        if len(reactions)!=1:
+            continue
+        reaction, = reactions
+        if (reaction['subject'].casefold()!=opposite or reaction['partner']!=object_pronoun
+                or addressed_owners(reaction['name'],names)!={asker}):
+            continue
+        proof = _uninterrupted_proof(blocks[a:c+1],analysis.manual)
+        if not proof:
+            continue
+        bridge = '\n\n'.join(visible_source(block) for block in blocks[b+1:c])
+        prose = bridge+'\n\n'+next_turn.before
+        if (NEW_PARTICIPANT.search(prose) or any(mark in bridge for mark in ('"','“','”'))
+                or not re.search(rf'\b{pronoun}\b',bridge,re.I) or re.search(rf'\b{opposite}\b',bridge,re.I)
+                or any(owner not in (asker,respondent) for _,_,owner in narration_index(prose,(),names))):
+            continue
+        yield reply,respondent,{'kind':'exchange','parts':proof}
+
+
 def pronoun_reply_parts(analysis, first, intervening, reply):
     """Confirm a brief reply by tracing the printed pronouns through two adjacent turns."""
     from .dialogue_context import protected_ownership
@@ -1158,6 +1217,17 @@ def apply(analysis, receipt=None):
             unavailable.difference_update(resolved)
         source_resolved.update(resolved)
         flagged = [row for row in flagged if row['fragment'] not in resolved]
+    if analysis.discovery['identity_revision']>=207 and conflicts:
+        recovered = set()
+        for fragment,speaker,witness in wellbeing_reply_witnesses(
+                analysis,list(fragments.values()),attributed_name,conflicts):
+            identifier = fragment['id']
+            if supports_recovery(identifier,speaker,witness):
+                verified[identifier] = speaker,witness
+                recovered.add(identifier)
+        source_resolved.update(recovered)
+        unavailable.difference_update(recovered)
+        flagged = [row for row in flagged if row['fragment'] not in recovered]
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier
