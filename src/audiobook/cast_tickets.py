@@ -87,7 +87,8 @@ def recovered_speakers(job):
     for fragment in cast['quotation_fragments']:
         if fragment['id'] not in applied:
             continue
-        review = decisions[fragment['id']].get('attribution_review', {})
+        # Printed evidence can resolve a fragment outside the saved model review.
+        review = decisions.get(fragment['id'], {}).get('attribution_review', {})
         prior, current = review.get('proposed_speaker'), fragment['speaker']
         witness = fragment.get('attribution_witness')
         if (review.get('verdict') != 'recovered' or not witness or current != review.get('reviewed_speaker')

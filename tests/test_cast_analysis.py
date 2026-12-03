@@ -2651,6 +2651,7 @@ def test_reaction_question_uses_the_observer_and_leaves_the_answer_with_the_list
 
 @pytest.mark.parametrize('case',['matched','different_speakers','stale_sibling','other_speaker_enters'])
 def test_reviewed_turns_ground_the_definite_description_in_a_continuation(case):
+    from audiobook.cast_tickets import recovered_speakers
     from audiobook.core import Block, Document, digest
     from audiobook.dialogue_identity import for_rules
     from audiobook.full_cast import Analysis
@@ -2691,6 +2692,9 @@ def test_reviewed_turns_ground_the_definite_description_in_a_continuation(case):
         assert quote['basis']=='cast_exchange'
         assert [part['block'] for part in quote['attribution_witness']['parts']]==list(paragraphs)
         assert [u['cast']['speaker'] for u in result['utterances'] if 'the man continued.' in u['text']]==['narrator']
+        assert quote['id'] in cast['analysis']['applied'] and quote['id'] not in choices
+        job = {'id':'fixture','revision':1,'document':doc.json(),'plan':result}
+        assert recovered_speakers(job)==[]
 
 
 @pytest.mark.parametrize('case',['confirmed','different_reaction','review_window_ends_early'])
