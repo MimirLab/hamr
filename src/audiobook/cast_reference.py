@@ -13,10 +13,11 @@ from .speech_compare import comparison_tokens, residual_edits
 
 
 REVISION = 1
-TRANSCRIPT_REVIEW = 2
+TRANSCRIPT_REVIEW = 3
 DETERMINERS = {'a','an','the','this','that'}
-SCRIPT = ('The window is open. We can talk when the others arrive. Bring the small wooden chair '
-          'over here and close the door behind you.')
+SCRIPT_OPENING = 'The window is open. We can talk when the others arrive.'
+SCRIPT = SCRIPT_OPENING + ' Bring the small wooden chair over here and close the door behind you.'
+VERIFIED_PREFIX = 'verified_sentence_prefix'
 SEEDS = (42, 43)
 SIGNAL_REJECTIONS = {'invalid_pcm', 'take_duration', 'silent_take', 'clipped_take', 'take_pacing',
                      'cast_reference_duration'}
@@ -153,7 +154,8 @@ def actor_report(record):
         return {'status':'verified','name':record['voice']['name'],
                 'reference_sha256':record['voice']['reference_sha256'],
                 **({'reference_settings':record['reference_settings']} if 'reference_settings' in record else {}),
-                **({'transcript_verification':verification} if verification=='consensus_determiner' else {})}
+                **({'transcript_verification':verification}
+                   if verification in ('consensus_determiner',VERIFIED_PREFIX) else {})}
     return {'status':'palette_fallback','reason':record['reason']}
 
 
@@ -264,7 +266,7 @@ def candidate(directory, seed, synthesize, expected, *, reference_sha256=None, m
     return receipt,path
 
 
-def verify(python, model, roles, takes, scratch):
+def verify(python, model, roles, takes, scratch, expected=SCRIPT):
     if not roles:
         return {}
     from .qa_cache import observer_identity
@@ -281,18 +283,18 @@ def verify(python, model, roles, takes, scratch):
         for role,row in zip(batch,qa_cache.recognize(python,model,inputs),strict=True):
             heard = qa_cache.audible_text(row,takes[role][0]['seconds'])
             checked[role] = {'observer_sha256':identity,'text':heard,
-                             'matched':comparison_tokens(heard)==comparison_tokens(SCRIPT)}
+                             'matched':comparison_tokens(heard)==comparison_tokens(expected)}
     return checked
 
 
-def reference_observations(store, python, model, second_model, takes):
+def reference_observations(store, python, model, second_model, takes, *, expected=SCRIPT, confirm_all=False):
     roles = [role for role,(_,path) in takes.items() if path is not None]
     if not roles:
         return {}
     with TemporaryDirectory(dir=store.root/'runtime',prefix='cast-reference-check-') as folder:
-        primary = verify(python,model,roles,takes,Path(folder))
-        disputed = [role for role in roles if not primary[role]['matched']]
-        secondary = verify(python,second_model,disputed,takes,Path(folder)) if second_model is not None else {}
+        primary = verify(python,model,roles,takes,Path(folder),expected)
+        disputed = roles if confirm_all else [role for role in roles if not primary[role]['matched']]
+        secondary = verify(python,second_model,disputed,takes,Path(folder),expected) if second_model is not None else {}
     return {role:[primary[role]]+([secondary[role]] if role in secondary else []) for role in roles}
 
 
@@ -333,6 +335,65 @@ def verified_transcript(evidence):
     return ' '.join(evidence[0]['text'].split()),'consensus_determiner'
 
 
+def both_read(evidence, expected):
+    return (len(evidence)==2 and evidence[0]['observer_sha256']!=evidence[1]['observer_sha256']
+            and all(comparison_tokens(row['text'])==expected for row in evidence))
+
+
+def prefix_cuts(pcm):
+    """Find quiet interior boundaries for a bounded check of complete sentences."""
+    import numpy as np
+
+    samples = np.frombuffer(pcm,dtype='<i2').astype(np.int32)
+    quiet = np.abs(samples)<=round(32768*10**(-38/20))
+    edges = np.flatnonzero(np.diff(np.pad(quiet,(1,1))))
+    gaps = [(int(start),int(end)) for start,end in zip(edges[::2],edges[1::2],strict=True)
+            if start>=2*RATE and end-start>=RATE*.1 and end<=len(samples)-RATE//2]
+    gaps.sort(key=lambda gap:gap[1]-gap[0],reverse=True)
+    return [start+min((end-start)//2,round(RATE*.16)) for start,end in gaps[:4]]
+
+
+def recover_reference_prefix(store, directory, attempts, python, model, second_model, used):
+    if second_model is None:
+        return None
+    expected = comparison_tokens(SCRIPT_OPENING)
+    missing_ending = comparison_tokens(SCRIPT)[:-1]
+    for attempt in reversed(attempts):
+        full_readings = attempt['observations']
+        if attempt.get('rejection') or not both_read(full_readings,missing_ending):
+            continue
+        full = {name:value for name,value in attempt.items() if name!='observations'}
+        seed = full['seed']
+        pcm = read_take(directory/f'{seed}.wav',full)
+        with TemporaryDirectory(dir=store.root/'runtime',prefix='cast-prefix-check-') as folder:
+            candidates = {}
+            for cut in prefix_cuts(pcm):
+                head = pcm[:cut*2]
+                try:
+                    _,signal = validate_pcm(head,SCRIPT_OPENING)
+                except Error as error:
+                    if error.code not in SIGNAL_REJECTIONS:
+                        raise
+                    continue
+                wav = wav_bytes(head)
+                if (wave_sha:=digest(wav)) in used:
+                    continue
+                path = Path(folder)/f'{cut}.wav'
+                atomic(path,wav)
+                take = {**full,'samples':cut,'seconds':signal['seconds'],
+                        'pcm_sha256':signal['sha256'],'wav_sha256':wave_sha}
+                candidates[str(cut)] = take,path
+            verified = reference_observations(store,python,model,second_model,candidates,
+                                              expected=SCRIPT_OPENING,confirm_all=True)
+            for identifier,(take,path) in candidates.items():
+                if not both_read(verified[identifier],expected):
+                    continue
+                saved = owned_file(directory/f'{seed}-prefix.wav')
+                atomic(saved,path.read_bytes())
+                return take,saved,verified[identifier],{'take':full,'observations':full_readings}
+    return None
+
+
 def read_reference(directory, role, recipe, settings, proposal):
     row = loadjson(owned_file(directory/'verified.json'))
     if (row['recipe_sha256']!=recipe or row['role']!=role or row.get('reference_settings')!=settings):
@@ -344,7 +405,19 @@ def read_reference(directory, role, recipe, settings, proposal):
         take = directory/f'{seed}.wav'
         verified = verified_transcript(row['observations'])
         seeds = {choice+proposal.get('reference_seed_offset',0) for choice in SEEDS}
-        if (seed not in seeds or not request_matches(receipt,reference_fields(proposal,seed),None)
+        expected = reference_fields(proposal,seed)
+        if row.get('transcript_verification')==VERIFIED_PREFIX:
+            parent = row['prefix_source']
+            full = read_take(take,parent['take'])
+            take = directory/f'{seed}-prefix.wav'
+            if (parent['take']['seed']!=seed or not request_matches(parent['take'],expected,None)
+                    or not both_read(parent['observations'],comparison_tokens(SCRIPT)[:-1])
+                    or not both_read(row['observations'],comparison_tokens(SCRIPT_OPENING))
+                    or receipt['samples'] not in prefix_cuts(full)
+                    or read_take(take,receipt)!=full[:receipt['samples']*2]):
+                raise ValueError('Invalid derived actor reference')
+            verified = SCRIPT_OPENING,VERIFIED_PREFIX
+        if (seed not in seeds or not request_matches(receipt,expected,None)
                 or receipt['wav_sha256']!=voice['reference_sha256'] or str(take)!=voice['reference']
                 or verified!=(voice['transcript'],row.get('transcript_verification','script'))):
             raise ValueError('Incomplete voice provenance')
@@ -471,6 +544,21 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
         return engine.speech(SCRIPT,instruction=style,seed=take_seed,**controls)
 
     history={role:[] for role in designs}
+
+    def commit(role, receipt, path, evidence, transcript, method, ancestry=None):
+        used.add(receipt['wav_sha256'])
+        row = {'role':role,'status':'verified','recipe_sha256':recipes[role],'take':receipt,
+               'observations':evidence,'transcript_review':TRANSCRIPT_REVIEW,
+               **({'reference_settings':reference_settings[role]} if role in reference_settings else {}),
+               **({'prefix_source':ancestry} if ancestry else {}),
+               'transcript_verification':method,'voice':{'origin':'book_actor','name':labels[role],
+                   'reference':str(path),'reference_sha256':receipt['wav_sha256'],
+                   'transcript':transcript,'seconds':receipt['seconds']}}
+        writejson(cache[role]/'verified.json',row)
+        records[role] = row
+        del designs[role]
+        fault('after_cast_reference_verified')
+
     for seed in SEEDS:
         if not designs:
             break
@@ -502,20 +590,16 @@ def prepare(store,job,python,model,second_model,engine_factory,*,only=None,guard
                                   **({'rejection':'reference_in_use'} if duplicate else {})})
             if duplicate or (verified:=verified_transcript(evidence)) is None:
                 continue
-            transcript,method=verified
-            used.add(receipt['wav_sha256'])
-            row={'role':role,'status':'verified','recipe_sha256':recipes[role],'take':receipt,
-                 'observations':evidence,'transcript_review':TRANSCRIPT_REVIEW,
-                 **({'reference_settings':reference_settings[role]} if role in reference_settings else {}),
-                 'transcript_verification':method,'voice':{'origin':'book_actor','name':labels[role],
-                    'reference':str(path),'reference_sha256':receipt['wav_sha256'],
-                    'transcript':transcript,'seconds':receipt['seconds']}}
-            writejson(cache[role]/'verified.json',row)
-            records[role]=row
-            del designs[role]
-            fault('after_cast_reference_verified')
+            commit(role,receipt,path,evidence,*verified)
 
-    for role in designs:
+    for role in tuple(designs):
+        guard()
+        recovered = recover_reference_prefix(store,cache[role],history[role],python,model,second_model,used)
+        if recovered:
+            take,path,evidence,parent = recovered
+            guard()
+            commit(role,take,path,evidence,SCRIPT_OPENING,VERIFIED_PREFIX,parent)
+            continue
         row={'role':role,'status':'palette_fallback','recipe_sha256':recipes[role],
              'transcript_review':TRANSCRIPT_REVIEW,
              **({'reference_settings':reference_settings[role]} if role in reference_settings else {}),

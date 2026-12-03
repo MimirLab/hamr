@@ -270,6 +270,7 @@ def qualify(store, job, records, eligible, cache, recipes, engine_factory, backe
         if replace:
             take,path,_ = alternate
             used.add(take['wav_sha256'])
+            row.pop('prefix_source',None)
             row.update(take=take,observations=observe[role],transcript_verification='script',
                        voice={**row['voice'],'reference':str(path),'reference_sha256':take['wav_sha256'],
                               'transcript':SCRIPT,'seconds':take['seconds']})
