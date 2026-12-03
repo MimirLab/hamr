@@ -1,5 +1,6 @@
 """Retrieve literal whole-edition evidence for character interpretation."""
 from collections import defaultdict
+from itertools import pairwise
 from math import isqrt
 import re
 
@@ -9,16 +10,23 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 38
+ROLE_EVIDENCE_REVISION = 39
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
+REACTION_SPEECH = 'attested_reaction_and_reply'
 EXPLANATION_REPORT = re.compile(r'\s*(?:said|added|explained|continued)\s+',re.I)
 EXPLANATION_TAG_END = re.compile(r'\s*(?:,\s*(?:laughing|giggling|chuckling|smiling|grinning))?\.\s*',re.I)
 OWN_GESTURE = re.compile(
     r'\s*(?P<actor>he|she) (?:licked|tapped|rubbed|scratched|touched|pressed) '
     r'(?P<possessor>his|her) (?:lips|skull|head|chin|temple|forehead|hands?)\.\s*',re.I)
 EXPLANATION_PICKUP = re.compile(r"that(?:['’]s| is) (?:the thing|the point|why)\b",re.I)
+COMPLETED_ACTION = re.compile(
+    r"(?P<actor>He|She)(?:['’]d| had) (?:finished|stopped) [a-z]+ing (?:off |up |down |out )?"
+    r"(?:the|his|her) (?:[a-z-]+ ){0,5}[a-z-]+\.")
+PUT_AWAY = re.compile(
+    r'(?P<actor>He|She) (?:[a-z]+ly )?(?:pocketed|sheathed|put away|set aside|folded) '
+    r'(?P<possessive>his|her) (?:[a-z-]+ ){0,4}[a-z-]+\.')
 SELF_REFERENCE = re.compile(r'\b(?:I|me|my|we|us|our)\b',re.I)
 FORMATION_CONTEXT = re.compile(
     r'\b(?:born|grew up|years? old|older than|younger than|learning English|'
@@ -59,7 +67,8 @@ AGE_STATED = re.compile(
     r"|(?=\s*(?:[,.;!?]|$|\b(?:stood|sat|waited|smiled)\b)))",re.I)
 DIRECT = {'explicit_reporting_clause', 'direct_attribution', 'first_person_viewpoint', 'self_introduction', 'manual',
           'authored', 'tei_speech', 'epub_speech', 'docx_speech', 'html_speech','shared_reporting_clause',
-          'verified_cast_report', 'narrated_monologue_continuation', 'parenthetical_continuation', EXPLANATION_SPEECH}
+          'verified_cast_report', 'narrated_monologue_continuation', 'parenthetical_continuation',
+          EXPLANATION_SPEECH, REACTION_SPEECH}
 QUESTIONS = {
     'formation': (
         ('embodiment', 'social_formation'),
@@ -454,9 +463,53 @@ def explanation_owners(analysis, fragments):
             for row in continuation}
 
 
+def reaction_owners(analysis, fragments):
+    """Corroborate tentative speech through its narrated actor and separately named reply."""
+    from .dialogue_actions import LAUGH_BEFORE_SPEECH, REPORT_NAME
+    from .dialogue_analysis import REPORT_VERB
+    from .dialogue_context import addressed_owners, compatible, named_roles
+    from .dialogue_exchange import SECOND_PERSON
+    from .dialogue_explanations import _source_paragraph
+
+    actor = rf'(?P<actor>{REPORT_NAME})'
+    tags = [re.compile(rf'[ \t]+{tag}(?:, (?:smiling|grinning|nodding))?\.[ \t]*(?=["“]|$)')
+            for tag in (rf'{REPORT_VERB} {actor}',rf'{actor} {REPORT_VERB}')]
+    owners = {}
+    blocks,order = analysis.document.blocks,analysis.block_order
+    for fragment,reply in pairwise(fragments):
+        speaker,listener = fragment['speaker'],reply['speaker']
+        if (fragment.get('basis')!='enhanced_cast' or fragment.get('reporting_parts')
+                or reply.get('basis') not in ('explicit_reporting_clause','enhanced_cast')
+                or not speaker or not listener or speaker==listener):
+            continue
+        scene = fragment['scene']
+        lead = _source_paragraph((fragment,),scene,blocks,order,analysis.manual)
+        answer = _source_paragraph((reply,),scene,blocks,order,analysis.manual)
+        if (not lead or not answer or order[answer.block.id]!=order[lead.block.id]+1
+                or lead.after.strip() or answer.before.strip() or '?' not in lead.words()
+                or '?' not in answer.words() or not SECOND_PERSON.search(lead.words())):
+            continue
+        beats = [row['text'].strip() for row in sentence_spans(lead.before)]
+        if (len(beats)!=3 or not (laugh:=LAUGH_BEFORE_SPEECH.fullmatch(beats[0]))
+                or not (done:=COMPLETED_ACTION.fullmatch(beats[1]))
+                or not (stowed:=PUT_AWAY.fullmatch(beats[2]))):
+            continue
+        pronoun = done['actor'].casefold()
+        if (stowed['actor']!=done['actor'] or stowed['possessive']!={'he':'his','she':'her'}[pronoun]
+                or not compatible(analysis.roles[speaker],pronoun)):
+            continue
+        if not (tag:=next((match for pattern in tags if (match:=pattern.match(answer.after))),None)):
+            continue
+        names = named_roles(analysis.roles,scene)
+        if (addressed_owners(laugh['actor'],names)=={speaker}
+                and addressed_owners(tag['actor'],names)=={listener}):
+            owners[fragment['id']] = speaker
+    return owners
+
+
 def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False,
          authored_quotations=False, verify_ownership=False, verify_reporting=False, scope_actions=False,
-         verify_explanations=False):
+         verify_explanations=False, verify_reactions=False):
     from .cast_analysis import weak_context
     from .dialogue_identity import in_scene, scene_scope
     from .full_cast import NARRATOR
@@ -486,6 +539,7 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
     action_context = defaultdict(list)
     fragments = discovery['quotation_fragments']
     explanations = explanation_owners(analysis,fragments) if verify_ownership and verify_explanations else {}
+    reactions = reaction_owners(analysis,fragments) if verify_ownership and verify_reactions else {}
     action_turns = {row['turn'] or row['id'] for row in fragments if row.get('narrated_actions')} if scope_actions else set()
     for fragment in fragments:
         if use:=fragment.get('narrative_use'):
@@ -552,6 +606,8 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
                 basis = 'performed_text' if quoted else owner.get('basis','authored')
                 if basis=='enhanced_cast' and speaker is not None and explanations.get(owner.get('fragment'))==speaker:
                     basis = EXPLANATION_SPEECH
+                if basis=='enhanced_cast' and speaker is not None and reactions.get(owner.get('fragment'))==speaker:
+                    basis = REACTION_SPEECH
                 if verify_ownership and (basis=='enhanced_cast' or owner and owner.get('fragment') in uncertain):
                     speaker,basis = None,'unverified_dialogue'
                 if authored_quotations and basis=='tei_who':
@@ -869,7 +925,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                            viewpoint_evidence=named_subjects or bool(semantic and semantic.get('revision',0)>=3),
                            exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4,
                            verify_ownership=role_evidence_revision>=5,verify_reporting=role_evidence_revision>=6,
-                           scope_actions=role_evidence_revision>=10,verify_explanations=role_evidence_revision>=35)
+                           scope_actions=role_evidence_revision>=10,verify_explanations=role_evidence_revision>=35,
+                           verify_reactions=role_evidence_revision>=39)
     catalog = {occurrence_id(row):row for row in corpus}
     contexts = (reflection_context(corpus,analysis.block_order,experiences=role_evidence_revision>=38)
                 if role_evidence_revision>=13 else {})

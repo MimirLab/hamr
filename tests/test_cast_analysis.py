@@ -447,6 +447,48 @@ def test_checked_character_evidence_can_follow_a_named_explanation(tmp_path, int
     assert all('scene_score' not in passage['cast'] for passage in passages[1:])
 
 
+@pytest.mark.parametrize('switch', [None,'pronoun','second_actor','same_reply','other_assignment',
+                                    'wrong_reply_assignment','scene_break','modified_report'])
+def test_character_evidence_requires_a_named_reaction_and_distinct_reply(tmp_path,switch):
+    from audiobook import cast_evidence
+    from audiobook.full_cast import Analysis
+
+    source = tmp_path/'visit.txt'
+    last_beat = {'pronoun':'He folded his coat.','second_actor':'Tomas folded his coat.'}.get(
+        switch,'She folded her coat.')
+    respondent = 'Mara' if switch=='same_reply' else 'Tomas'
+    report = f'breathed {respondent}, grinning' if switch=='modified_report' else f'said {respondent}'
+    separator = '\n\n***\n\n' if switch=='scene_break' else '\n\n'
+    source.write_text('“You came back,” said Mara.\n\n“Only to visit,” said Tomas.\n\n'
+                      f'Mara laughed. She’d finished rinsing out the cups. {last_beat} '
+                      f'“You really want to stay? Who invited you?”{separator}'
+                      f'“What makes you ask?” {report}.',encoding='utf-8')
+    analysis = Analysis(inspect_source(source),{})
+    first,second,turn,reply = analysis.discovery['quotation_fragments']
+    if switch in ('wrong_reply_assignment','modified_report'):
+        reply.update(basis='enhanced_cast',speaker=(first if switch=='wrong_reply_assignment' else second)['speaker'])
+    speaker = second['speaker'] if switch=='other_assignment' else first['speaker']
+    turn.update(basis='enhanced_cast',speaker=speaker,turn=turn['id'])
+    part, = turn['parts']
+    spans = analysis.discovery['spans'].setdefault(part['block'],[])
+    spans[:] = [span for span in spans if span.get('fragment')!=turn['id']]
+    spans.append({**part,'basis':'enhanced_cast','speaker':speaker,'fragment':turn['id']})
+
+    def speech(verify_reactions):
+        _,corpus = cast_evidence.scan(analysis,whole_edition=True,verify_ownership=True,
+                                      verify_reactions=verify_reactions)
+        return next(row['speech'] for row in corpus if row['source']['block']==part['block'])
+
+    legacy, = speech(False)
+    assert legacy['speaker'] is None and legacy['basis']=='unverified_dialogue'
+    expected = ({**legacy,'speaker':speaker,'basis':cast_evidence.REACTION_SPEECH}
+                if switch in (None,'modified_report') else legacy)
+    assert speech(True)==[expected]
+    assert turn['basis']=='enhanced_cast'
+    assert reply['basis']==('enhanced_cast' if switch in ('wrong_reply_assignment','modified_report') else
+                            'explicit_reporting_clause')
+
+
 @pytest.mark.parametrize(('scenario','expected'), [
     ('stated_motto',1),('framed_advice',2),('ordinary_orders',0),
     ('different_speaker',0),('interrupting_turn',0),('residence',0),
