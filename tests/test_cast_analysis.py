@@ -3697,6 +3697,100 @@ def test_questions_after_addressed_interruption_use_the_established_pair(case):
         assert action==['narrator']
 
 
+@pytest.mark.parametrize('case', ['matched', 'third_person_in_quote', 'third_person_enters', 'third_present_in_account',
+                                  'mismatched_pronoun', 'clipped_window', 'current_partner',
+                                  'no_named_anchor', 'incomplete_account', 'opposite_pronouns'])
+def test_pronoun_conversation_uses_a_named_pair_and_continuous_action(case):
+    import re
+
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    paragraphs = {
+        'presence':'They stepped under the arch. Nora sighed softly.',
+        'request':'“Tell me about the station,” she said. “I want to know where I will work.”',
+        'account':'He paused. “I work in the east wing.” He thought for a moment. He was unsure. “We have a depot.”',
+        'summary':'He realized he was rambling. “You will see soon.”',
+        'clarification':'“I meant, is there a desk?”',
+        'confirmation':'“Yes. We have desks.”',
+        'remark':'“Good, I thought you worked on the floor.” She grinned at him.',
+        'offer':'He shrugged. “You can share a desk.”',
+        'refusal':'“No, I’m not sharing. I’ll work in the store room.”',
+        'walking':'They walked on through a long hall.',
+        'reason':'“I need my own space,” she said, folding her arms. “I—wait.”',
+        'alert':'She froze. “Something feels wrong.”',
+    }
+    if case=='third_person_in_quote':
+        paragraphs['account'] = paragraphs['account'].replace('We have a depot.', 'We have a depot, and Clara owns it.')
+    elif case=='third_person_enters':
+        paragraphs['walking'] = 'They walked on through a long hall. Clara joined them.'
+    elif case=='third_present_in_account':
+        paragraphs['account'] = paragraphs['account'].replace('He was unsure.', 'Clara listened. He was unsure.')
+    elif case=='mismatched_pronoun':
+        paragraphs['alert'] = 'He froze. “Something feels wrong.”'
+    elif case=='no_named_anchor':
+        paragraphs['presence'] = 'They stepped under the arch. The corridor was cold.'
+    elif case=='incomplete_account':
+        paragraphs['summary'] = 'The wind rattled the windows. “You will see soon.”'
+    elif case=='opposite_pronouns':
+        pronouns = {'he':'she','she':'he','him':'her','her arms':'his arms'}
+
+        def swap_pronoun(match):
+            original = match[0]
+            swapped = pronouns[original.casefold()]
+            return swapped.capitalize() if original[0].isupper() else swapped
+
+        paragraphs = {block:re.sub(r'\b(?:he|she|him|her arms)\b',swap_pronoun,text,flags=re.I)
+                      for block,text in paragraphs.items()}
+    document = Document('The station','text','bounded-pronoun-conversation',
+                        [Block(block,text,{}) for block,text in paragraphs.items()])
+    config = {'roles':{name.casefold():{'label':name} for name in ('Nora','Ivo','Clara')}}
+    analysis = Analysis(document,config,shared_speech=True,identity_revision=for_rules(RULES))
+    source = [{'block':block,'start':0,'end':len(text),'visible_sha256':digest(text.encode())}
+              for block,text in paragraphs.items()]
+    accepted = {'confirmation':'ivo','remark':'nora','offer':'ivo',
+                'alert':'ivo' if case=='current_partner' else 'clara'}
+    answers = {'request':'nora','account':'ivo','summary':'ivo','clarification':'nora',
+               'refusal':'nora','reason':'nora','alert':'nora'}
+    decisions = {}
+    runs = []
+    for target in cast_analysis.targets(analysis):
+        identifier = target['id']
+        block = target['parts'][0]['block']
+        role = accepted.get(block)
+        proposed = role or answers.get(block)
+        if not proposed:
+            continue
+        window = source[1:] if block=='reason' and case=='clipped_window' else source
+        runs.append({'request_sha256':identifier,'source':window,'targets':[identifier]})
+        decisions[identifier] = {
+            'parts':target['proof'],'speaker':role,'request_sha256':identifier,
+            'attribution_review':{'proposed_speaker':proposed,'reviewed_speaker':role or 'clara',
+                                  'verdict':'tentative' if role else 'conflict'},
+        }
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':document.source_sha256,'profile':None,
+               'decisions':decisions,'runs':runs,'oversized':[]}
+    result = plan(document,{'full_cast':{**config,'analysis':{**receipt,'sha256':key(receipt)}}})
+    backward = case not in ('no_named_anchor','incomplete_account','third_present_in_account')
+    forward = case in ('matched','third_person_in_quote','incomplete_account','opposite_pronouns')
+    backward_blocks = {'request','account','summary','clarification'}
+    for row in result['full_cast']['quotation_fragments']:
+        block = row['parts'][0]['block']
+        if block not in answers:
+            continue
+        grounded = backward if block in backward_blocks else forward
+        expected = answers[block] if grounded else accepted.get(block)
+        assert row['speaker']==expected,block
+        if grounded:
+            assert row['basis']=='cast_exchange'
+            assert row['attribution_witness']['parts'][0]['block']=='presence'
+    for substring in ('she said', 'He realized', 'She froze'):
+        assert all(row['cast']['speaker']=='narrator'
+                   for row in result['utterances'] if substring in row['text'])
+
+
 @pytest.mark.parametrize('case', ['matched', 'known_offer', 'clipped_window', 'new_participant', 'competing_named_actor',
                                   'switched_pronoun', 'missing_anchor_from_review'])
 def test_narrated_check_in_and_follow_up_keep_the_named_subject(case):

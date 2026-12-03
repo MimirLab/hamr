@@ -2104,6 +2104,36 @@ def apply(analysis, receipt=None):
         source_resolved.update(recovered)
         unavailable.difference_update(recovered)
         flagged = [row for row in flagged if row['fragment'] not in recovered]
+    if analysis.discovery['identity_revision']>=219 and conflicts:
+        from .cast_conversation import witnessed_pronoun_conversation
+
+        def supports_conversation(identifier, speaker, pair, replaceable, witness):
+            if supports_recovery(identifier,speaker,witness):
+                return True
+            if (identifier!=replaceable or identifier not in eligible or identifier in unavailable
+                    or speaker not in eligible[identifier]['roles'] or not (choice:=choices.get(identifier))):
+                return False
+            before = attributed_name(fragments[identifier])
+            review = choice.get('attribution_review',{})
+            return (before is not None and before not in pair and verified.get(identifier)==(before,None)
+                    and review.get('verdict')=='tentative'
+                    and review.get('proposed_speaker')==review.get('reviewed_speaker')==before
+                    and not any(review.get(key) for key in ('witness','reason','family_report'))
+                    and covers_attribution_witness(window_sources.get(choice['request_sha256'],{}),witness))
+
+        recovered = set()
+        for assignments,pair,proof,replaceable in witnessed_pronoun_conversation(
+                analysis,list(fragments.values()),attributed_name):
+            witness = {'kind':'exchange','parts':proof}
+            pending = [(q['id'],speaker) for q,speaker in assignments if attributed_name(q)!=speaker]
+            if not all(supports_conversation(identifier,speaker,pair,replaceable,witness)
+                       for identifier,speaker in pending):
+                continue
+            verified.update((identifier,(speaker,witness)) for identifier,speaker in pending)
+            recovered.update(identifier for identifier,_ in pending)
+        source_resolved.update(recovered)
+        unavailable.difference_update(recovered)
+        flagged = [row for row in flagged if row['fragment'] not in recovered]
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier
