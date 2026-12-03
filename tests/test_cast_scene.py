@@ -52,6 +52,40 @@ def heard_changes(utterances, role):
             for row in utterances if row['cast']['speaker']==role]
 
 
+@pytest.mark.parametrize(('witness','interruption','dialogue','speaker','expected'),[
+    ('Mira Reed warned Ben that the upper rail had come loose.','','Take the lower rail. Keep one hand free.','Mira Reed',True),
+    ('Mira Reed cautioned Ben that the bridge could collapse.','','Avoid the bridge. Use the path.','Mira Reed',True),
+    ('Mira Reed warned Ben that the upper rail had come loose.','','Take the torch.','Mira Reed',False),
+    ('Mira Reed warned Ben that the upper rail had come loose.','','The lower rail feels firmer.','Mira Reed',False),
+    ('Mira Reed warned Ben that the upper rail had come loose.','','Take the lower rail.','Ben',False),
+    ('Mira Reed warned Ben that the upper rail had come loose.','\n\n# The next morning','Take the lower rail.','Mira Reed',False),
+    ('Mira Reed warned Ben that the upper rail had come loose.','\n\nBen checked the gate.','Take the lower rail.','Mira Reed',False),
+    ('“Mira Reed warned Ben that the upper rail had come loose.”','','Take the lower rail.','Mira Reed',False),
+])
+def test_printed_warning_reaches_only_its_speakers_adjacent_precaution(
+        tmp_path,witness,interruption,dialogue,speaker,expected):
+    source = tmp_path/'warning.md'
+    source.write_text(f'{witness}{interruption}\n\n“{dialogue}” {speaker} said.\n\n'
+                      '“Tell me when the last person is through,” Mira Reed said.\n',encoding='utf-8')
+    doc = inspect_source(source)
+    old = plan(doc,{'full_cast':{}},rule_revision='faithful-331')
+    result = plan(doc,{'full_cast':{}})
+    assert [(u['text'],u['cast']['speaker']) for u in result['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in old['utterances']]
+    directed = [u for u in result['utterances'] if u['cast'].get('scene_score',{}).get('action')=='warn']
+    if expected:
+        unit, = directed
+        assert dialogue in unit['text']
+        cue = unit['cast']['scene_score']['source_warning']
+        block = next(b for b in doc.blocks if b.id==cue['block'])
+        assert block.source[cue['start']:cue['end']]==witness
+        candidate = unit['performance_candidate']
+        assert candidate['instruction']==cast_scene.ACTIONS['warn']
+        assert candidate['synthesis']==unit['text']
+    else:
+        assert not directed
+
+
 def test_postposed_vocal_report_applies_to_its_turn_through_a_flashback(tmp_path):
     report='Mira said hoarsely'
     unrelated='Mira looked worried.'

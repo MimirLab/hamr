@@ -14,6 +14,7 @@
 - A printed speaker tag can anchor a multi-paragraph quotation whose final mark uses a different glyph. Named reporting clauses also separate adjacent narration from mixed quotation marks.
 - Full Cast recognizes a named speaker who pipes up before a quotation or whose printed tag says they laughed or gushed.
 - A self-introduction immediately after a reported reassurance can identify the speaker of both lines.
+- A printed warning can direct the same speaker's next attributed precaution when it addresses the named hazard in the same scene.
 - Full Cast can assign a short name reply when another speaker immediately confirms the same name. It can also use a named reaction in the next paragraph to identify an answer to the preceding question.
 - A named listener's request for clarification can identify the answer when the original speaker restates the same question with more detail.
 - Full Cast can keep a proven actor through an attached laugh or a narrated self-correction. A named introduction can establish the speaker of a following pronoun-tagged gasp and reply.

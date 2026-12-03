@@ -5,6 +5,7 @@ import re
 
 from .cast_claims import enumeration
 from .core import Error, digest, key
+from .dialogue_identity import PERSON_TOKEN
 
 
 REVISION = 6
@@ -51,6 +52,13 @@ ACTION_WITNESS = {
     'explain':r'explain\w*|clarif\w*',
 }
 SPOKEN_REASON = re.compile(r'\b(?:because|in case|so that|which (?:is|was) why)\b',re.I)
+PERSON = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+INDIRECT_WARNING = re.compile(
+    rf'[ \t]*(?P<speaker>{PERSON}) (?i:warned|cautioned) {PERSON} (?i:that (?:the|a|an) '
+    r'(?P<object>[\w-]+(?:[ \t]+[\w-]+){0,4}?) (?:is|are|was|were|had|has|could|might|would|will) '
+    r'[^.!?;:“”"\n]{1,100})\.[ \t]*')
+PRECAUTION = re.compile(
+    r"(?:please[ \t]+)?(?:take|use|hold|keep|stay|avoid|leave|watch|mind|never|don['’]t|do not)\b",re.I)
 RETURN_OF_SPEECH = re.compile(
     r"\b(?:voice|speech|speaking|words)\b[^.!?;]{0,75}\b"
     r"(?:unbroken|uninterrupted|fluent|steady)(?:\s+again|\s+once more)\b",re.I)
@@ -331,7 +339,49 @@ def explanation_directions(analysis, roles):
             roles.setdefault(role,[]).append({**event,'id':key(event)[:24]})
 
 
-def projected(analysis, utterances, ledger, biographies, *, source_reports=False, source_explanations=False):
+def warning_directions(analysis, roles):
+    """Carry a printed warning into the same speaker's immediate precaution."""
+    from .dialogue_context import named_roles
+    from .dialogue_explanations import _body_source, _source_paragraph
+    from .dialogue_identity import normalize_name
+
+    grouped = defaultdict(list)
+    for fragment in analysis.discovery['quotation_fragments']:
+        grouped[fragment['parts'][0]['block']].append(fragment)
+    blocks,order = analysis.document.blocks,analysis.block_order
+    scenes = analysis.discovery['block_scenes']
+    for block,group in grouped.items():
+        if len(group)!=1 or not order[block]:
+            continue
+        fragment, = group
+        if fragment.get('basis')!='explicit_reporting_clause' or not fragment.get('turn'):
+            continue
+        scene = fragment['scene']
+        prior = blocks[order[block]-1]
+        if scenes[prior.id]!=scene or not (source:=_body_source(prior,analysis.manual)):
+            continue
+        if not (report:=INDIRECT_WARNING.fullmatch(source)):
+            continue
+        speaker = normalize_name(report['speaker'])
+        owners = {role for name,role in named_roles(analysis.roles,scene).items() if normalize_name(name)==speaker}
+        if owners!={fragment['speaker']}:
+            continue
+        row = _source_paragraph(group,scene,blocks,order,analysis.manual)
+        if not row or row.before.strip():
+            continue
+        opening = re.split(r'[.!?;]',row.words(),maxsplit=1)[0]
+        subject = report['object'].split()[-1]
+        if not PRECAUTION.match(opening) or not re.search(rf'\b{re.escape(subject)}\b',opening,re.I):
+            continue
+        witness = anchor(analysis,{'block':prior.id,'start':report.start(),'end':report.end(),'text':source})
+        if witness:
+            event = {'anchor':witness,'extent':'turn','action':'warn','changes':{},'clears':[],
+                     'target_turn':fragment['turn'],'turn_start':fragment['parts'][0],'source_warning':True}
+            roles.setdefault(fragment['speaker'],[]).append({**event,'id':key(event)[:24]})
+
+
+def projected(analysis, utterances, ledger, biographies, *, source_reports=False, source_explanations=False,
+              source_warnings=False):
     """Score passages in their story time and retain their original reading order."""
     from .cast_timeline import Moment, source_time
 
@@ -342,6 +392,8 @@ def projected(analysis, utterances, ledger, biographies, *, source_reports=False
         report_directions(analysis,reports,roles)
     if source_explanations:
         explanation_directions(analysis,roles)
+    if source_warnings:
+        warning_directions(analysis,roles)
     frames,transitions=(source_time(analysis,unstyled=ledger['revision']>=5)
                         if roles and ledger['revision']>=2 else ({},[]))
     ordinary=Moment()
@@ -478,6 +530,8 @@ def score_sequence(role, passages, events, time_of, scope_of, start_of):
             score['source_reports']=list(source.values())
         if action and action.get('source_explanation'):
             score['source_explanation']=action['anchor']
+        if action and action.get('source_warning'):
+            score['source_warning']=action['anchor']
         cast['scene_score']={**score,'id':key(score)[:24]}
         count+=1
     return count

@@ -712,7 +712,8 @@ class Analysis:
 
             scene_direction = cast_scene.projected(self,utterances,scenes or {'revision':cast_scene.REVISION},
                                                    biographies,source_reports=source_reports,
-                                                   source_explanations=receipt.get('role_evidence_revision',0)>=37)
+                                                   source_explanations=receipt.get('role_evidence_revision',0)>=37,
+                                                   source_warnings=self.discovery['identity_revision']>=237)
             if not scenes and not scene_direction['events']:
                 scene_direction = None
         if self.source_voice_fit>=3:
