@@ -261,7 +261,7 @@ def document_reference(document_path,href):
     if not u.path and not u.scheme and not u.netloc:return document_path,unquote(u.fragment)
     return archive_path(posixpath.dirname(document_path),href)
 
-def epub(data:bytes|Path)->Document:
+def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
     from .html_table import read_grid, requires_grid
     from .table_grid import passages, source_rows, source_text
     from .epub_obfuscation import font_references, verify_font_manifest
@@ -492,6 +492,11 @@ def epub(data:bytes|Path)->Document:
                     table_cells=[r.find_all(['th','td']) for r in node.find_all('tr')]
                     loc['rows']=[[html_text(c).strip() for c in row] for row in table_cells]
             out.append(block(text,loc,role,chapter,['EPUB spine occurrence and DOM element'],issue,links)); found+=1
+            if paragraph_styles is not None and role=='body' and node.name=='p':
+                styles = ' '.join(sorted(set(node.get('class','').split())))
+                styled = any(child.name in ('b','strong') or child.get('class')
+                             for child in node.find_all(('span','b','strong'),recursive=False))
+                paragraph_styles[(occurrence,path,ranks[id(node)])] = styles,styled
             if role in ('body','heading') and id(node) in grouped:
                 loc['heading_group'] = grouped[id(node)]
             bind_ordered(out[-1],node,ordered_items)

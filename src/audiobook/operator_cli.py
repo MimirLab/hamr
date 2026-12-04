@@ -95,6 +95,8 @@ def capabilities(parser):
                           'whole_book_roster_before_chapter_selection':True,
                           'attribution':'Authored owners, reporting subjects and ranked evidence from nearby turns',
                           'inspection':'hamr cast inspect JOB','editable_recipe':'hamr cast export JOB',
+                          'display_suggestions':'hamr cast displays JOB',
+                          'display_suggestions':'hamr cast displays JOB',
                           'dossier':'hamr cast dossier JOB --role NAME --json',
                           'review':'hamr cast review JOB --serve',
                           'review_data':'hamr cast review JOB --json',

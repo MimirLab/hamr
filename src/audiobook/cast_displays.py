@@ -1,0 +1,121 @@
+"""Propose exact game-interface spans from the saved edition's EPUB paragraphs."""
+from collections import defaultdict
+from pathlib import Path
+import re
+
+from .core import Error, digest
+from .dialogue_identity import CHAPTER
+from .importers import epub
+
+
+ROLE = 'system:game-interface'
+GAME_ROW = re.compile(r'^(?:Vitality|Regeneration|Strength|Dexterity|Speed|Health|Essence Level|Class|Race)\s*:',re.I)
+GAME_CUE = re.compile(
+    r'^(?:Warning\s*!|Level[- ]up\s*!|(?:Initializing|Scanning|Terraforming)\b|'
+    r'(?:Essence|Soul|Class) (?:Level|Skill|Weapon)\b|Law comprehended\s*!|'
+    r'You have entered\b|Health (?:effect|under)\b|'
+    r'.{1,90}\((?:Monster|Item|Active|Passive)\)(?:\s*\[|[.!:\s]*$))',re.I)
+OPEN_QUOTE = ('"', '“', '‘', '«')
+
+
+def protected_blocks(plan):
+    protected = {part['block'] for fragment in plan['full_cast']['quotation_fragments'] for part in fragment['parts']}
+    for unit in plan['utterances']:
+        cast = unit.get('cast')
+        if cast and cast['speaker']!='narrator':
+            protected.update(part['block'] for part in cast['reading_parts'])
+    config = plan['policy']['full_cast']
+    if isinstance(config,dict):
+        protected.update(span['block'] for span in config.get('spans',()))
+        protected.update(span['block'] for role in config.get('roles',{}).values() if isinstance(role,dict)
+                         for span in role.get('displayed_spans',()))
+    return protected
+
+
+def paragraphs(job):
+    saved = job['document']
+    if saved['format']!='epub':
+        raise Error('cast_display_format','Display suggestions use the original EPUB paragraph layout.')
+    styles = {}
+    fresh = epub(Path(job['snapshot']),paragraph_styles=styles)
+    if fresh.source_sha256!=saved['source_sha256'] or fresh.source_sha256!=job['plan']['source_sha256']:
+        raise Error('snapshot_changed','The saved reading and EPUB source checksum must agree.')
+    paragraphs = {block.id:block for block in fresh.blocks if block.role=='body' and not block.issue}
+    protected = protected_blocks(job['plan'])
+    groups = defaultdict(list)
+    for saved_block in saved['blocks']:
+        block = paragraphs.get(saved_block['id'])
+        if not block or saved_block['role']!='body' or saved_block.get('issue') or block.source!=saved_block['source']:
+            continue
+        loc = block.locator
+        layout = styles.get((loc.get('occurrence'),loc.get('path'),loc.get('dom_rank')))
+        if layout is None:
+            continue
+        name,styled = layout
+        source = block.source.strip()
+        held = (block.id in protected or source.startswith(OPEN_QUOTE) or CHAPTER.match(source)
+                or not any(character.isalnum() for character in source)
+                or any(span['kind']=='hidden' for span in loc.get('inline_semantics',())))
+        anchor = bool(GAME_CUE.match(source) or GAME_ROW.match(source))
+        groups[name].append((block, bool(held), anchor, styled or loc.get('block_quote',False)))
+    return groups
+
+
+def proposed_group(rows):
+    readable = sum(not held for _,held,_,_ in rows)
+    cues = sum(not held and anchor for _,held,anchor,_ in rows)
+    return cues>=4 and cues*3>=readable
+
+
+def inspect(job, *, styles=(), voice=None):
+    if styles and not voice:
+        raise Error('cast_display_voice','Choose a voice when exporting displayed speech assignments.')
+    selected = {' '.join(sorted(set(name.split()))) for name in styles}
+    if '' in selected:
+        raise Error('cast_display_style','Select a named EPUB paragraph style.')
+    groups = paragraphs(job)
+    if selected - groups.keys():
+        raise Error('cast_display_style','A selected EPUB paragraph style is absent from this saved reading.')
+
+    if not voice:
+        report = []
+        for name,rows in groups.items():
+            cues = sum(not held and anchor for _,held,anchor,_ in rows)
+            if not cues:
+                continue
+            examples = [{'block':block.id,'chapter':block.chapter,'text':block.source.strip(),'cue':anchor}
+                        for block,held,anchor,_ in rows if not held]
+            report.append({'style':name,'eligible':sum(not held for _,held,_,_ in rows),
+                           'protected':sum(held for _,held,_,_ in rows),'cue_count':cues,
+                           'suggested_style':bool(name and proposed_group(rows)),
+                           'examples':[*[row for row in examples if row['cue']][:2],
+                                       *[row for row in examples if not row['cue']][:2]]})
+        report.sort(key=lambda row:(not row['suggested_style'],-row['cue_count'],row['style']))
+        return {'schema_version':1,'job':job['id'],'revision':job['revision'],
+                'source_sha256':job['document']['source_sha256'],'styles':report}
+
+    spans = []
+    for name,rows in groups.items():
+        whole_style = name in selected if selected else bool(name and proposed_group(rows))
+        for block,held,anchor,styled in rows:
+            if held or not (whole_style or not selected and anchor and styled):
+                continue
+            start = len(block.source)-len(block.source.lstrip())
+            end = len(block.source.rstrip())
+            spans.append({'block':block.id,'start':start,'end':end,
+                          'expected_source_sha256':digest(block.source[start:end].encode()),
+                          'reason':f'Printed game-interface paragraph in EPUB style {name}.'
+                                    if whole_style and name else 'Game-interface wording in a formatted EPUB paragraph.'})
+    if not spans:
+        raise Error('cast_display_empty','The saved EPUB has no eligible displays for this selection.')
+    order = {block['id']:index for index,block in enumerate(job['document']['blocks'])}
+    spans.sort(key=lambda row:order[row['block']])
+    config = job['plan']['policy']['full_cast']
+    recipe = dict(config) if isinstance(config,dict) else {}
+    roles = dict(recipe.get('roles',{}))
+    existing = roles.get(ROLE)
+    if existing is not None and (not isinstance(existing,dict) or 'displayed_spans' not in existing):
+        raise Error('cast_display_role','The game interface role ID already belongs to another cast role.')
+    role = existing or {'label':'Game interface','displayed_spans':[]}
+    roles[ROLE] = {**role,'voice':voice,'displayed_spans':[*role['displayed_spans'],*spans]}
+    return {**recipe,'schema_version':1,'source_sha256':job['document']['source_sha256'],'roles':roles}

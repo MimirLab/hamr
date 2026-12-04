@@ -4466,6 +4466,60 @@ def test_displayed_speech_rejects_conflicts_and_edited_source(conflict):
         plan(doc,{'full_cast':config})
 
 
+def test_epub_display_suggestions_export_exact_spans_with_an_explicit_voice(tmp_path,capsys):
+    from audiobook import jobs
+    from audiobook.core import Store,digest
+    from audiobook.full_cast import effective_voice
+    from audiobook.pronunciation import words
+    from test_upstream_epub import book
+
+    displays = ['Initializing System…','Health: 52','Strength: 8','Level-up!','Reward pending.']
+    body = ''.join(f'<p class="overlay frame">{line}</p>' for line in displays)
+    body += ('<p class="frame overlay">“I can still walk,” said Mara.</p>'
+             '<p class="overlay frame">Hidden <span hidden="hidden">ledger</span> entry.</p>'
+             '<p class="overlay frame">***</p>'
+             '<p class="mixed"><strong>Class Skill unlocked!</strong></p>'
+             '<p class="mixed">Warning! The bridge is slippery.</p>'
+             '<p class="mixed">The crew listened to the wind.</p>'
+             '<p class="mixed">They walked beside the river.</p>'
+             '<p class="mixed">Rain fell on the stones.</p>'
+             '<p class="mixed">Ships rested in the harbor.</p>'
+             '<p class="mixed">Mara looked past the hills.</p>')
+    source = tmp_path/'panels.epub'
+    source.write_bytes(book({'c':body},['c']))
+    store = Store(tmp_path/'state')
+    created = jobs.create(store,source,voice='cast:brock-samson',policy={'full_cast':True})
+    job = store.get(created['job'])
+    cmd = ['--home',str(store.root),'cast','displays',job['id']]
+
+    assert main(cmd)==0
+    report = json.loads(capsys.readouterr().out)
+    assert [(row['style'],row['eligible'],row['suggested_style']) for row in report['styles']]==[
+        ('frame overlay',5,True),('mixed',7,False)]
+    assert report['styles'][0]['protected']>=2
+    assert main([*cmd,'--voice','cast:hal-9000'])==0
+    recipe = json.loads(capsys.readouterr().out)
+    assert store.get(job['id'])==job
+    saved = {block['id']:block['source'] for block in job['document']['blocks']}
+    spans = recipe['roles']['system:game-interface']['displayed_spans']
+    assert [saved[row['block']][row['start']:row['end']] for row in spans]==displays+['Class Skill unlocked!']
+    assert all(row['expected_source_sha256']==digest(saved[row['block']][row['start']:row['end']].encode()) for row in spans)
+
+    assert main([*cmd,'--voice','cast:hal-9000','--style','overlay frame'])==0
+    selected = json.loads(capsys.readouterr().out)
+    assert selected['roles']['system:game-interface']['displayed_spans']==spans[:-1]
+    jobs.repair(store,job['id'],cast_policy=recipe,expect_revision=job['revision'])
+    revised = store.get(job['id'])
+    before,after = job['plan'],revised['plan']
+    assert before['full_cast']['quotation_fragments']==after['full_cast']['quotation_fragments']
+    assert [word for row in before['utterances'] for word in words(row['text'])]==[
+        word for row in after['utterances'] for word in words(row['text'])]
+    displayed = [row for row in after['utterances'] if row['cast']['kind']=='displayed_speech']
+    assert {part['block'] for row in displayed for part in row['cast']['reading_parts']}=={
+        span['block'] for span in spans}
+    assert all(effective_voice(revised,row)['character']=='hal-9000' for row in displayed)
+
+
 def test_boundary_inside_replacement_is_unresolved():
     assert SpanProjection('57','fifty-seven').span(0,2) == (0,11)
     assert SpanProjection('57','fifty-seven').span(1,2) is None
