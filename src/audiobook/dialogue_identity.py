@@ -52,6 +52,7 @@ RULE_REVISIONS['faithful-336'] = 241
 RULE_REVISIONS['faithful-337'] = RULE_REVISIONS['faithful-336']
 RULE_REVISIONS['faithful-338'] = RULE_REVISIONS['faithful-337']
 RULE_REVISIONS['faithful-339'] = 242
+RULE_REVISIONS['faithful-340'] = 243
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',

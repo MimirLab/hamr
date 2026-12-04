@@ -5,6 +5,7 @@ from .boundaries import sentence_spans
 from .cast_sequence import ACKNOWLEDGMENT, ASKS_WHAT_HAPPENED, REPORT, assignments, bare
 from .dialogue_actions import NAMED_OUTCRY
 from .dialogue_context import compatible
+from .dialogue_continuity import verified_parts
 from .dialogue_reactions import gap, started_by
 from .dialogue_identity import PERSON_TOKEN, scene_scope
 
@@ -64,6 +65,19 @@ DIRECTED_REACTION = re.compile(r'[ \t]*(?:Then[ \t]+)?(?P<subject>he|she) '
 OCCURRENCE_QUESTION = re.compile(
     r"(?:[^!.?\n]{1,25}![ \t]+)?how(?:['’]d| (?:did|could)) you (?:know|hear|see|notice|spot|find)\b"
     r"[^.!?\n]{0,55}\b(?:I|me|my)\b[^.!?\n]{0,55}\?",re.I)
+QUIET_REPLY = re.compile(r'(?:…|\.{3})')
+GREETING_INTERJECTION = re.compile(r'(?:pfft|hmph|hmm|ugh|ah)[.!]',re.I)
+GREETING_GESTURE = re.compile(
+    r'[ \t]*(?P<subject>he|she) (?:blew|brushed|pushed|swept|tucked) (?:a (?:strand|lock) of )?hair '
+    r'(?:out of|away from|behind) (?P<possessive>his|her) (?:face|eyes|ear)'
+    r'(?: and (?:grinned|smiled|frowned|smirked))?\.[ \t]*',re.I)
+GREETING_RESUMPTION = re.compile(r'(?:(?:…|\.{3})[ \t]*)?(?:anyway|well|so)[.,!][ \t]+',re.I)
+GREETING_QUESTION = re.compile(r"\bhow(?:['’]ve| have| are) you(?: been| doing)?\b[^.!?\n]{0,50}\?$",re.I)
+RETURNED_GREETING = re.compile(r'(?:mm+\.[ \t]+)?(?:me too|so have I|I have too)[.!]',re.I)
+INTERRUPTING_ARRIVAL = re.compile(
+    rf'(?:At that (?:point|moment)|Just then|Then),?[ \t]+(?P<entrant>{NAME}) '
+    r'(?:emerged|stepped|came) from behind (?:him|her)\.[ \t]+'
+    rf'(?:And |Then )?(?P<actor>{NAME}) (?:gasped|blinked|started|turned|stiffened)\.')
 SURPRISED_ELAPSED = re.compile(r"It(?:['’]s| has) been (?:like |only |just )?[^.!?\n]{4,60}[.!]",re.I)
 RECOGNIZES_CONFUSION = re.compile(r"[ \t]+didn['’]t understand\.[ \t]+[^“”\"\n]{3,90}\bconfusion\.[ \t]*",re.I)
 LOOKS_WORRIED = re.compile(r'[ \t]+(?:looked|glanced|stared) at (?:him|her), '
@@ -459,6 +473,48 @@ def questions_after_a_startled_outcry(sequence,pos,scene):
             yield assignments(actor,row),proof,set()
 
 
+def greeting_after_silence(sequence,pos,scene):
+    """Follow the same speaker across the listener's silent beat and answered greeting."""
+    row = sequence.row(pos,scene,2)
+    if (not row or not bare(row) or not GREETING_INTERJECTION.fullmatch(row.words(0))
+            or not GREETING_RESUMPTION.match(row.words()) or not GREETING_QUESTION.search(row.words())):
+        return
+    quiet = sequence.row(pos-1,scene,1)
+    prior = sequence.row(pos-2,scene,1)
+    if (not bare(quiet) or not QUIET_REPLY.fullmatch(quiet.words()) or not prior
+            or prior.quotes[0].get('basis')!='verified_cast_report' or not prior.quotes[0].get('attribution_witness')):
+        return
+    speaker = sequence.owner(prior)
+    final = list(sentence_spans(prior.before))
+    motion = DIRECTED_REACTION.fullmatch(final[-1]['text']) if final else None
+    bridge = GREETING_GESTURE.fullmatch(gap(row))
+    if (not speaker or not motion or not bridge or motion['subject'].casefold()!=bridge['subject'].casefold()
+            or bridge['possessive'].casefold()!={'he':'his','she':'her'}[motion['subject'].casefold()]):
+        return
+    if proof:=sequence.proof(pos-2,pos,scene,{speaker}):
+        yield assignments(speaker,row),proof,set()
+    if sequence.owner(row)!=speaker:
+        return
+    answer = sequence.row(pos+1,scene,1)
+    continues = sequence.row(pos+2,scene,1)
+    if (not bare(answer) or not ACKNOWLEDGMENT.fullmatch(answer.words()) or not bare(continues)
+            or not RETURNED_GREETING.match(continues.words()) or not continues.words().rstrip().endswith(('—','–','--'))):
+        return
+    arrival = sequence.text(pos+3)
+    if not arrival or sequence.scenes.get(sequence.blocks[pos+3].id)!=scene or sequence.turns.get(pos+3):
+        return
+    introduction = INTERRUPTING_ARRIVAL.match(arrival)
+    names = sequence.names(scene)
+    if (not introduction or names.get(introduction['actor'])!=speaker
+            or not (entrant:=names.get(introduction['entrant'])) or entrant==speaker):
+        return
+    # The addressee is still open. Include any grounded reply owner in the
+    # witness, but leave the short reply to the independent speaker check.
+    actors = {speaker,sequence.owner(answer)}
+    if proof:=sequence.proof(pos-2,pos+2,scene,actors):
+        yield assignments(speaker,continues),[*proof,*verified_parts((sequence.blocks[pos+3],))],set()
+
+
 def witnessed_turns(sequence, *, identity_revision=0):
     for pos,group in sequence.turns.items():
         scene = group[0]['scene']
@@ -479,5 +535,7 @@ def witnessed_turns(sequence, *, identity_revision=0):
         elif len(group)==2:
             yield from refuses_addressed_instruction(sequence,pos,scene)
             yield from explains_own_comparison(sequence,pos,scene)
+            if identity_revision>=243:
+                yield from greeting_after_silence(sequence,pos,scene)
         elif len(group)==3:
             yield from repeats_out_loud(sequence,pos,scene)

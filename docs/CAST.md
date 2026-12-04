@@ -47,6 +47,8 @@ When someone introduces themselves by name, Hamr can connect the introduction to
 
 Hamr can also follow a named character's outcry through their own startled movements into a directed question. When one character addresses a listener and then explicitly repeats an answer, the listener's intervening clarification can have its own voice. The cast report cites the printed action or exchange that establishes the speaker.
 
+A silent beat can fall inside an exchange. When the printed action and resumed greeting establish the same speaker on each side of that beat, Hamr keeps those lines together. A short answer from the listener still needs its own speaker evidence.
+
 When the preceding narration clearly describes that same person, Hamr can carry the description into the character dossier. An age estimate stays an estimate, and an age at death stays tied to that point in the story. The dossier gives you the source wording and the name reveal that supports the link.
 
 When a narrated sentence clearly names who laughs, that actor can give the reaction after the complete sentence. Hamr keeps all the original words. If two available speech checkers hear extra words in the reaction, Hamr retries it within the book’s retake budget. If the attempts run out, Hamr keeps the narrated sentence and lists the omitted sound under `reaction_omissions` in `companion.json`. Use the recorded utterance ID with `hamr repair JOB --retake ID`, then `hamr resume JOB`, to try that sound again.

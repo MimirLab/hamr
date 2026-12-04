@@ -8195,3 +8195,47 @@ def test_directed_question_keeps_the_subject_of_a_named_outcry(middle,question,c
     assert 'attribution_witness' not in old
     witness, = new['attribution_witness']['parts']
     assert witness=={'block':'question','start':0,'end':len(source),'visible_sha256':digest(source.encode())}
+
+
+@pytest.mark.parametrize(('quiet','subject','arrival_reaction','expected'),[
+    ('…','She','Nola',(True,True)),
+    ('Wait.','She','Nola',(False,False)),
+    ('…','He','Nola',(False,False)),
+    ('…','She','Piers',(True,False)),
+])
+def test_interrupted_greeting_keeps_the_speaker_across_a_silent_beat(quiet,subject,arrival_reaction,expected):
+    from audiobook.core import Block, Document, digest
+    from audiobook.planner import RULES, plan
+
+    possessive = 'her' if subject=='She' else 'his'
+    doc = Document('The walkway','text','greeting-after-silence',[
+        Block('opening','“Come here,” said Piers. “Wait by the door,” said Nola.',{}),
+        Block('outcry','And Nola shrieked. She stumbled backward. Then she frowned at him. “How did you spot me?”',{}),
+        Block('pause',f'“{quiet}”',{}),
+        Block('greeting',f'“Pfft." {subject} brushed a strand of hair out of {possessive} face and grinned. '
+                         '“…Anyway. How have you been?"',{}),
+        Block('answer','“Good.”',{}),
+        Block('continued','“Mm. Me too. I have so much to tell you—”',{}),
+        Block('arrival',f'Just then, Jude stepped from behind him. And {arrival_reaction} gasped.',{}),
+        Block('jude','“Hello,” said Jude.',{}),
+    ])
+    old,new = (plan(doc,{'full_cast':True},rule_revision=rules) for rules in ('faithful-339',RULES))
+    assert ' '.join(row['text'] for row in new['utterances'])==' '.join(row['text'] for row in old['utterances'])
+    fragments = new['full_cast']['quotation_fragments']
+    roles = {row['id']:row['label'] for row in new['full_cast']['roles']}
+    inputs = {block.id:block.source for block in doc.blocks}
+    prior = {row['id']:row for row in old['full_cast']['quotation_fragments']}
+    for block,supported in zip(('greeting','continued'),expected,strict=True):
+        for fragment in (row for row in fragments if row['parts'][0]['block']==block):
+            assert fragment['parts']==prior[fragment['id']]['parts']
+            if not supported:
+                assert fragment==prior[fragment['id']]
+                continue
+            assert roles[fragment['speaker']]=='Nola'
+            assert fragment['basis']=='verified_cast_report'
+            proof = fragment['attribution_witness']['parts']
+            assert all(part['visible_sha256']==digest(inputs[part['block']][part['start']:part['end']].encode())
+                       for part in proof)
+    for block in ('pause','answer'):
+        row, = [row for row in fragments if row['parts'][0]['block']==block]
+        assert row==prior[row['id']]
