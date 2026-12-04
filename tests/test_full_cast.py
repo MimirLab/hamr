@@ -8124,3 +8124,74 @@ def test_new_mixed_quote_bridge_keeps_the_saved_rule_available():
                for unit in current['utterances'])
     assert any('I meant the small one' in unit['text'] and unit['cast']['label']=='Kellan'
                for unit in current['utterances'])
+
+
+@pytest.mark.parametrize(('repeat','reaction','confirmed'),[
+    ('“Right,” he said it again. “We can leave together.”','Lena stared at him, baffled.',True),
+    ('“Sure,” he said it again. “We can leave together.”','Lena stared at him, baffled.',False),
+    ('“Right,” she said it again. “We can leave together.”','Lena stared at him, baffled.',False),
+    ('“Right,” he said it again. “We can leave together.”','Mika stared at him, baffled.',False),
+])
+def test_question_between_a_named_address_and_an_explicit_repetition(repeat,reaction,confirmed):
+    from audiobook.core import Block, Document, digest
+    from audiobook.planner import RULES, plan
+
+    doc = Document('The crossing','text','repeated-acknowledgment',[
+        Block('first','“Emmett, tell me what’s happening,” said Lena.',{}),
+        Block('answer','“Lena,” said Emmett, exasperated. “Right.”',{}),
+        Block('question','“… What?”',{}),
+        Block('repeat',repeat,{}),
+        Block('reaction',reaction,{}),
+    ])
+    prior,current = (plan(doc,{'full_cast':True},rule_revision=rules) for rules in ('faithful-338',RULES))
+    assert [row['text'] for row in current['utterances']]==[row['text'] for row in prior['utterances']]
+    old,new = (next(row for row in result['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='question')
+               for result in (prior,current))
+    assert new['parts']==old['parts']
+    if not confirmed:
+        assert new==old
+        return
+    labels = {row['id']:row['label'] for row in current['full_cast']['roles']}
+    assert labels[new['speaker']]=='Lena'
+    assert new['basis']=='verified_cast_report'
+    assert 'attribution_witness' not in old
+    proof = new['attribution_witness']['parts']
+    assert [part['block'] for part in proof]==['answer','question','repeat','reaction']
+    blocks = {block.id:block for block in doc.blocks}
+    assert all(digest(blocks[part['block']].source[part['start']:part['end']].encode())==part['visible_sha256']
+               for part in proof)
+
+
+@pytest.mark.parametrize(('middle','question','confirmed'),[
+    ('She stumbled backward. Then she frowned at him.','“Blast! How did you see me?”',True),
+    ('She flailed and fell on the floor. Then she glared at him.','“How’d you hear me?”',True),
+    ('He stumbled backward. Then she frowned at him.','“Blast! How did you see me?”',False),
+    ('She stumbled backward. Then she frowned at him.','“Blast! How did you see it?”',False),
+    ('She stumbled backward. Then she frowned at him.','“How did you see me?” asked Paolo.',False),
+])
+def test_directed_question_keeps_the_subject_of_a_named_outcry(middle,question,confirmed):
+    from audiobook.core import Block, Document, digest
+    from audiobook.planner import RULES, plan
+
+    source = f'And Mira shrieked. {middle} {question}'
+    doc = Document('The vestibule','text','outcry-and-question',[
+        Block('roles','“Keep close,” said Paolo. “I know,” said Mira.',{}),
+        Block('question',source,{}),
+    ])
+    older,newer = (plan(doc,{'full_cast':True},rule_revision=rules) for rules in ('faithful-338',RULES))
+    assert ' '.join(row['text'] for row in newer['utterances'])==' '.join(row['text'] for row in older['utterances'])
+    old,new = (next(row for row in result['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='question')
+               for result in (older,newer))
+    assert old['parts']==new['parts']
+    if not confirmed:
+        assert old==new
+        return
+    labels = {role['id']:role['label'] for role in newer['full_cast']['roles']}
+    assert labels[new['speaker']]=='Mira'
+    assert [(row['cast']['speaker'],row['text']) for row in newer['utterances']
+            if any(part['block']=='question' for part in row['cast']['reading_parts'])]==[
+        ('narrator',source.removesuffix(question).rstrip()),(new['speaker'],question)]
+    assert new['basis']=='verified_cast_report'
+    assert 'attribution_witness' not in old
+    witness, = new['attribution_witness']['parts']
+    assert witness=={'block':'question','start':0,'end':len(source),'visible_sha256':digest(source.encode())}

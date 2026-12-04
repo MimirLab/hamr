@@ -1,7 +1,9 @@
 """Identify turns whose speaker is established by the exchange around them."""
 import re
 
+from .boundaries import sentence_spans
 from .cast_sequence import ACKNOWLEDGMENT, ASKS_WHAT_HAPPENED, REPORT, assignments, bare
+from .dialogue_actions import NAMED_OUTCRY
 from .dialogue_context import compatible
 from .dialogue_reactions import gap, started_by
 from .dialogue_identity import PERSON_TOKEN, scene_scope
@@ -47,6 +49,21 @@ REFUSES = re.compile(r'[ \t]+(?:He|She) shook (?:his|her) head(?: [a-z]+ly)?\.[ 
 BAFFLED = re.compile(r'[ \t]+(?:still )?(?:looked|seemed|was) (?:baffled|puzzled|confused|perplexed)\.[ \t]*')
 PUZZLED_SOUND = re.compile(r'(?:huh|heh|eh|hmm)\?',re.I)
 REPEATED_REACTION = re.compile(r'[ \t]+(?:He|She) (?:said|asked) again\.[ \t]*')
+PRESSES_FOR_CLARITY = re.compile(r'(?:(?:…|\.\.\.)[ \t]*)?what\?',re.I)
+ECHOED_REPLY = re.compile(r'[ \t]+(?P<subject>he|she) (?:said (?:it )?again|repeated(?: it)?)\.[ \t]*',re.I)
+REACTS_TO_REPEAT = re.compile(r'[ \t]+(?:blinked|stared|gaped|looked) at (?P<other>him|her)'
+                             r'(?:, (?:stunned|startled|surprised|baffled|puzzled))?\.',re.I)
+OUTCRY_CONNECTIVE = re.compile(r'[ \t]*(?:(?:And|But) [ \t]*)?')
+STARTLED_MOVEMENT = re.compile(
+    r'[ \t]*(?:Then[ \t]+)?(?P<subject>he|she) (?:flinched|flailed|recoiled|'
+    r'staggered|stumbled|jerked back|fell)'
+    r'(?: (?:backward|sideways|back|down)|(?: and (?:fell|staggered|stumbled))?'
+    r' (?:into|onto|over|on|against|off) [^.!?;“”"\n]{1,65})?\.[ \t]*',re.I)
+DIRECTED_REACTION = re.compile(r'[ \t]*(?:Then[ \t]+)?(?P<subject>he|she) '
+                               r'(?:pouted|scowled|glared|frowned|grinned|smiled) at (?:him|her)\.[ \t]*',re.I)
+OCCURRENCE_QUESTION = re.compile(
+    r"(?:[^!.?\n]{1,25}![ \t]+)?how(?:['’]d| (?:did|could)) you (?:know|hear|see|notice|spot|find)\b"
+    r"[^.!?\n]{0,55}\b(?:I|me|my)\b[^.!?\n]{0,55}\?",re.I)
 SURPRISED_ELAPSED = re.compile(r"It(?:['’]s| has) been (?:like |only |just )?[^.!?\n]{4,60}[.!]",re.I)
 RECOGNIZES_CONFUSION = re.compile(r"[ \t]+didn['’]t understand\.[ \t]+[^“”\"\n]{3,90}\bconfusion\.[ \t]*",re.I)
 LOOKS_WORRIED = re.compile(r'[ \t]+(?:looked|glanced|stared) at (?:him|her), '
@@ -388,7 +405,61 @@ def accepts_rest(sequence,pos,scene):
         yield assignments(owner,row),proof,set()
 
 
-def witnessed_turns(sequence):
+def replies_to_repeated_acknowledgment(sequence,pos,scene):
+    """Hear the listener's question between two confirmed copies of the speaker's answer."""
+    reaction = sequence.row(pos,scene,1)
+    if not bare(reaction) or not PRESSES_FOR_CLARITY.fullmatch(reaction.words()):
+        return
+    lead = sequence.row(pos-1,scene,2)
+    repeat = sequence.row(pos+1,scene,2)
+    if (not lead or not repeat or lead.before.strip() or lead.after.strip() or repeat.before.strip()
+            or lead.quotes[0].get('basis')!='explicit_reporting_clause' or not lead.words(0).endswith(',')
+            or not ACKNOWLEDGMENT.fullmatch(lead.words()) or phrase(lead.words())!=phrase(repeat.words(0))):
+        return
+    speaker = sequence.speaker(lead.quotes[0])
+    listener = sequence.names(scene).get(lead.words(0)[:-1].strip())
+    tag = ECHOED_REPLY.fullmatch(gap(repeat))
+    if (not speaker or not listener or listener==speaker or not tag
+            or sequence.speaker(lead.quotes[1]) not in (None,speaker)
+            or any(sequence.speaker(q) not in (None,speaker) for q in repeat.quotes)
+            or not compatible(sequence.roles[speaker],tag['subject'].casefold())):
+        return
+    after = sequence.text(pos+2)
+    other = {'he':'him','she':'her'}[tag['subject'].casefold()]
+    if not after or not any(role==listener and not after[:start].strip()
+                           and (beat:=REACTS_TO_REPEAT.match(after,end)) and beat['other'].casefold()==other
+                           for start,end,role in sequence.subjects(pos+2,scene)):
+        return
+    if proof:=sequence.proof(pos-1,pos+2,scene,{speaker,listener}):
+        yield assignments(listener,reaction),proof,set()
+
+
+def questions_after_a_startled_outcry(sequence,pos,scene):
+    """Attach a directed question to the actor whose startled motion precedes it."""
+    row = sequence.row(pos,scene,1)
+    if (not row or row.after.strip() or row.quotes[0]['mixed_delimiters']
+            or not OCCURRENCE_QUESTION.fullmatch(row.words())):
+        return
+    sentences = [entry['text'] for entry in sentence_spans(row.before)]
+    if not 2<=len(sentences)<=4:
+        return
+    opening = sentences[0]
+    outcry = NAMED_OUTCRY.fullmatch(opening,OUTCRY_CONNECTIVE.match(opening).end())
+    reaction = DIRECTED_REACTION.fullmatch(sentences[-1])
+    if not outcry or not reaction:
+        return
+    subject = reaction['subject'].casefold()
+    for sentence in sentences[1:-1]:
+        movement = STARTLED_MOVEMENT.fullmatch(sentence)
+        if not movement or movement['subject'].casefold()!=subject:
+            return
+    actor = sequence.names(scene).get(outcry['actor'])
+    if actor and compatible(sequence.roles[actor],subject):
+        if proof:=sequence.proof(pos,pos,scene,{actor}):
+            yield assignments(actor,row),proof,set()
+
+
+def witnessed_turns(sequence, *, identity_revision=0):
     for pos,group in sequence.turns.items():
         scene = group[0]['scene']
         if len(group)==1:
@@ -402,6 +473,9 @@ def witnessed_turns(sequence):
             yield from coaches_breathing(sequence,pos,scene)
             yield from rehearses_affirmation(sequence,pos,scene)
             yield from accepts_rest(sequence,pos,scene)
+            if identity_revision>=242:
+                yield from replies_to_repeated_acknowledgment(sequence,pos,scene)
+                yield from questions_after_a_startled_outcry(sequence,pos,scene)
         elif len(group)==2:
             yield from refuses_addressed_instruction(sequence,pos,scene)
             yield from explains_own_comparison(sequence,pos,scene)
