@@ -55,6 +55,7 @@ audio { display: block; max-width: 100%; margin-top: .25rem; }
 #character { background: var(--panel); border: 1px solid var(--line); border-radius: .55rem; padding: 1rem 1.35rem; }
 #character h2 { font-size: 1.55rem; }
 .recording h4, .feedback h4 { margin-bottom: .35rem; }
+.casting-approval { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin: .55rem 0; }
 .feedback { margin-top: 1.2rem; border-top: 1px solid var(--line); }
 @media (max-width: 46rem) {
   .character-review .layout { grid-template-columns: 1fr; }

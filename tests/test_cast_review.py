@@ -435,10 +435,26 @@ def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):
         with urlopen(url+'characters',timeout=5) as response:
             refreshed = json.load(response)
         assert next(row for row in refreshed['roles'] if row['id']==ada['id'])['feedback']==[entry]
+        approval = {'revision':data['revision'],'role':ada['id'],'accepted':True,
+                    'reference_sha256':ada['saved_voice']['reference_sha256']}
+        assert not ada['casting_accepted']
+        assert post('accept',approval)['accepted']
+        with pytest.raises(HTTPError):
+            post('accept',{**approval,'reference_sha256':ben['saved_voice']['reference_sha256']})
+        with urlopen(url+'characters',timeout=5) as response:
+            reviewed = {row['id']:row for row in json.load(response)['roles']}
+        assert reviewed[ada['id']]['casting_accepted']
+        assert not reviewed[ben['id']]['casting_accepted']
+        assert not post('accept',{**approval,'accepted':False})['accepted']
+        assert post('accept',approval)['accepted']
         draft = post('preview',edit)
         assert draft['affected']==[] and draft['same_requests']==draft['total_requests']
         assert store.get(job['id'])==job
         assert post('apply',{**edit,'preview_sha256':draft['preview_sha256']})['revision']==2
+        with urlopen(url+'characters',timeout=5) as response:
+            assert next(row for row in json.load(response)['roles'] if row['id']==ada['id'])['casting_accepted']
+        with pytest.raises(HTTPError):
+            post('accept',approval)
         with pytest.raises(HTTPError):
             post('comment',review)
         with pytest.raises(HTTPError):

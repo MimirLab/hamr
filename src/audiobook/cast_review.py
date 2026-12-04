@@ -48,6 +48,35 @@ def role_feedback(store, job):
     return loadjson(path) if path.exists() else []
 
 
+def accepted_castings(store, job):
+    path = store.path(job) / 'cast-acceptances.json'
+    return loadjson(path) if path.exists() else {}
+
+
+def casting_accepted(acceptances, role, reference):
+    return bool(reference and acceptances.get(key([role,reference]),{}).get('accepted'))
+
+
+def accept_casting(store, job, role, reference, accepted):
+    if not isinstance(role,str) or not isinstance(reference,str) or type(accepted) is not bool:
+        raise Error('cast_feedback', 'Choose a cast voice to review.')
+    actor = next((row for row in book(job)['roles'] if row['id']==role),None)
+    voice = reference_voice(job,role) if actor else None
+    if voice is None or voice['reference_sha256']!=reference:
+        raise Error('cast_feedback', 'Reload the character to review its current voice.')
+    voice_audio(job,role)
+    entry = {'role':role,'label':actor['label'],'reference_sha256':reference,
+             'revision':job['revision'],'accepted':accepted}
+    with store.lock('cast-acceptances',wait=True):
+        entries = accepted_castings(store,job)
+        identifier = key([role,reference])
+        if entries.get(identifier,{}).get('accepted')!=accepted:
+            entries[identifier] = entry
+            store.path(job).mkdir(mode=0o700,exist_ok=True)
+            writejson(store.path(job) / 'cast-acceptances.json',entries)
+    return entry
+
+
 def comment(store, jid, revision, role, area, message):
     if type(revision) is not int:
         raise Error('cast_feedback', 'Reload the cast review before saving a comment.')
@@ -183,6 +212,7 @@ def cast_roles(store, job):
     book(job)
     envelope = dossiers(job,None,lambda uid: command(store.root,'preview',job['id'],'--utterance',uid,'--play'))
     policy = job['plan']['policy'].get('full_cast')
+    approvals = accepted_castings(store,job)
     feedback = defaultdict(list)
     for entry in role_feedback(store,job):
         feedback[entry['role']].append(entry)
@@ -195,6 +225,8 @@ def cast_roles(store, job):
         role['configured_voice'] = selected_role_voice(policy,identifier)
         if voice := reference_voice(job,identifier):
             role['saved_voice'] = {'name': voice['name'], 'audio': f'voice/{job["revision"]}/{identifier}.wav'}
+            role['saved_voice']['reference_sha256'] = voice['reference_sha256']
+            role['casting_accepted'] = casting_accepted(approvals,identifier,voice['reference_sha256'])
         if identifier in examples:
             role['saved_example'] = examples[identifier]
         role['feedback'] = feedback[identifier]

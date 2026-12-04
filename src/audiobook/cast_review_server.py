@@ -57,7 +57,7 @@ def server(store, jid):
         def do_POST(self):
             try:
                 route = self.route()
-                if route not in ('preview','apply','comment'):
+                if route not in ('preview','apply','comment','accept'):
                     self.json(404,{'error':'This cast review action does not exist.'})
                     return
                 value = self.read_json()
@@ -67,6 +67,13 @@ def server(store, jid):
                 elif route=='comment':
                     self.json(200,cast_review.comment(self.store,jid,revision,value.get('role'),
                                                       value.get('area'),value.get('comment')))
+                elif route=='accept':
+                    if type(revision) is not int:
+                        raise Error('cast_feedback','Reload the character before reviewing the current cast.')
+                    job = self.store.get(jid)
+                    check_revision(job,revision)
+                    self.json(200,cast_review.accept_casting(self.store,job,value.get('role'),
+                                                            value.get('reference_sha256'),value.get('accepted')))
                 else:
                     self.json(200,cast_review.apply(self.store,jid,revision,operation,
                                                     value.get('preview_sha256')))

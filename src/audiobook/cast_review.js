@@ -110,8 +110,33 @@ function reviewActor(card, role, example) {
   const recording = add(review, 'div', undefined, 'recording');
   add(recording, 'h4', 'Cast voice');
   if (role.saved_voice) {
+    const revision = data.revision;
     add(recording, 'p', role.saved_voice.name, 'small');
     listen(recording, role.saved_voice);
+    const approval = add(recording, 'div', undefined, 'casting-approval');
+    const state = add(approval, 'p', undefined, 'small');
+    state.setAttribute('role', 'status');
+    const button = add(approval, 'button');
+    button.type = 'button';
+    const update = () => {
+      state.textContent = role.casting_accepted ? 'Accepted' : 'Awaiting review';
+      button.textContent = role.casting_accepted ? 'Undo acceptance' : 'Accept casting';
+    };
+    update();
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        const result = await request('accept', {revision, role: role.id,
+          reference_sha256: role.saved_voice.reference_sha256, accepted: !role.casting_accepted});
+        role.casting_accepted = result.accepted;
+        update();
+        if (characterOnly) characterList();
+      } catch (error) {
+        state.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
   } else {
     add(recording, 'p', 'A voice reference has yet to be saved for this role.', 'small');
   }
@@ -191,6 +216,7 @@ function characterList() {
     const choice = add(panel, 'button', label, 'role-choice');
     choice.type = 'button';
     if (role === selectedRole) choice.setAttribute('aria-current', 'true');
+    if (role.casting_accepted) add(choice, 'span', 'Accepted', 'small');
     if (role.feedback.length) {
       const count = role.feedback.length;
       add(choice, 'span', count + (count === 1 ? ' comment' : ' comments'), 'small');

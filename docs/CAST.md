@@ -85,6 +85,8 @@ Replace `JOB` with the printed job ID and open the local link in a browser. Filt
 
 Append `#characters` to the local review URL for character auditions. Choose a role from the cast to see its biography and casting instructions, play the saved voice reference and a rendered example, and leave a comment. Saved comments appear with that character and include the revision you heard.
 
+Choose **Accept casting** after listening to a saved reference. The character list marks accepted voices, and **Undo acceptance** reopens the review. A different reference for the same role awaits its own review.
+
 ### Track speaker attribution defects
 
 Applying a speaker correction records a local development ticket. Hamr also records one when source verification recovers a different speaker from the one proposed. The ticket retains the wrong and expected labels, the saved planner revision, and the exact source ranges and available witnesses. The same correction at the same printed occurrence reuses its ticket.
