@@ -349,6 +349,41 @@ def test_source_only_actors_keep_a_named_school_roster_age_without_a_biography()
             assert proposal['explicit_voice_properties']['age']['value']=='young'
 
 
+@pytest.mark.parametrize(('lead','report','basis','expected'),[
+    ('It was a short baby-faced teenage boy sitting by the tree.','the boy whispered',
+     'verified_cast_report',True),
+    ('It was a teenage girl standing by the shed.','the girl said','explicit_reporting_clause',True),
+    ('It was a teenage boy standing next to another boy.','the boy whispered',
+     'verified_cast_report',False),
+    ('It was a teenage boy. Someone moved.','the boy whispered','verified_cast_report',False),
+    ('It was a teenage girl standing by the shed.','the boy said','verified_cast_report',False),
+    ('It was a teenage boy sitting by the tree.','the boy whispered','contextual_speaker',False),
+])
+def test_teenage_introduction_carries_age_to_the_verified_local_report(lead,report,basis,expected):
+    from audiobook.core import Block
+    from audiobook.dialogue_identity import for_rules
+
+    quote = '“I can do this,”'
+    block = Block('turn',f'{lead} {quote} {report}.',{})
+    start = len(lead)+1
+    end = start+len(quote)
+    fragment = {'speaker':'speaker','kind':'dialogue','basis':basis,
+                'parts':[{'block':'turn','start':start,'end':end}],
+                'mention':{'block':'turn','start':end+1,'end':end+1+len(report.rsplit(' ',1)[0])}}
+    role = {'id':'speaker','label':'Speaker'}
+    analysis = SimpleNamespace(roles={'speaker':role},blocks={'turn':block},
+                               discovery={'identity_revision':for_rules('faithful-355'),
+                                          'block_scenes':{'turn':'scene'},'quotation_fragments':[fragment]})
+    witnesses = cast_voice_evidence.introductions(analysis).get('speaker',[])
+    assert bool(witnesses) is expected
+    if expected:
+        projection, _ = cast_actor.project(role,{'claims':[],'sections':[]},
+                                           source_age=True,identity_witnesses=witnesses)
+        assert cast_actor.fixed_properties(projection)['age']['value']=='teenage'
+    analysis.discovery['identity_revision'] = for_rules('faithful-354')
+    assert cast_voice_evidence.introductions(analysis)=={}
+
+
 @pytest.mark.parametrize(('brief','age'), [
     ('Use a teenage voice.','teenage'),
     ('Use a lightly masculine late-teen voice.','late-teen'),

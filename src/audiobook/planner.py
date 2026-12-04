@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=353
+RULE_NUMBER=355
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -36,6 +36,7 @@ COPYRIGHT_READING_RULES=rules_since(346)
 COPYRIGHT_HEADING_RULES=rules_since(347)
 EPUB_CHAPTER_HEADING_RULES=rules_since(348)
 EPUB_CONTINUOUS_HEADING_RULES=rules_since(349)
+NUMERIC_TRANSITION_RULES=rules_since(354)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
@@ -64,6 +65,7 @@ ASIDES=('faithful-3','faithful-4','faithful-5','faithful-6','faithful-7','faithf
 BOUNDED=('faithful-4','faithful-5','faithful-6','faithful-7','faithful-8','faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE)
 KNOWN_RULES=('faithful-1','faithful-2',*ASIDES)
 PAUSE_ONLY=re.compile(r'''[\s.,…—–\-"'“”‘’!?;:]+''')
+NUMERIC_TRANSITION=re.compile(r'(?<![\w.])([+-]?\d+(?:\.\d+)?)[ \t]*(?:->|→)[ \t]*(?=[+-]?\d)')
 SCENE_MARKER=re.compile(r'(?:\*\s*){3,}')
 COPYRIGHT_NOTICE=re.compile(r'^(?:copyright[ \t]*:?[ \t]*)?©[ \t]*(?=[0-9]{4}\b(?![.,][0-9]))',re.I|re.M)
 CAPTION_ANNOUNCEMENT='Illustration caption. '
@@ -110,6 +112,8 @@ def copyright_headings(document, notices):
 
 def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,preserve_lines=False,*,normalization_audit=None,source=None,literals=(),typed=True):
     text=text.replace('\u00ad','').replace('\u00a0',' ')
+    if rule_revision in NUMERIC_TRANSITION_RULES:
+        text=NUMERIC_TRANSITION.sub(r'\1 to ',text)
     # Literal spelling is distinct from the runtime's performance-cue syntax.
     from .linguistic import literal_cues
     text=literal_cues(text,current=rule_revision in CONTEXTUAL_RULES)

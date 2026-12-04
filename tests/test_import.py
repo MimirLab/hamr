@@ -16,6 +16,20 @@ def test_annotated_literals(literal):
 def test_whitespace_emphasis_version():
     d=markdown(b'# Test\n\nUse **2**.4.10, not 0.80.\n'); assert d.blocks[1].source=='Use 2.4.10, not 0.80.'
 
+
+@pytest.mark.parametrize(('source','reading'), [
+    ('Unused points: 0->1','Unused points: 0 to 1'),
+    ('Essence: 23 -> 24','Essence: 23 to 24'),
+    ('Regeneration: 1.1→1.2','Regeneration: 1.1 to 1.2'),
+    ('Condition: 0 > 1','Condition: 0 greater than 1'),
+])
+def test_numeric_arrow_reads_as_a_transition_without_changing_source(source,reading):
+    document = markdown(('# Status\n\n'+source+'\n').encode())
+    assert document.blocks[1].source==source
+    assert plan(document)['utterances'][-1]['text']==reading
+    if '->' in source:
+        assert 'greater than' in normalize(source,rule_revision='faithful-353')
+
 def test_epub_italic_styles_retain_evidence_without_changing_block_identity():
     def book(stylesheet):
         out=io.BytesIO()

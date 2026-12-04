@@ -35,6 +35,14 @@ QUOTE_END = re.compile(r'^[\s”".!?…]*$')
 INTRODUCTION = re.compile(
     r'^\s*(?:A single|A lone|A|An|The)\s+(?:(?P<age>old|elderly|young|little)\s+)?'
     r'(?P<person>man|woman|girl|boy)\b', re.I)
+TEENAGE_INTRODUCTION_REVISION = 252
+TEENAGE_INTRODUCTION = re.compile(
+    r'^\s*It (?:was|is) an? (?:(?:short|tall|small|slight|baby-faced|round-faced)\s+){0,3}'
+    r'teenage\s+(?P<person>boy|girl)\b',re.I)
+INTRODUCTION_END = re.compile(r'^[^.!?“”"]*[.!?]\s*$')
+OTHER_PERSON = re.compile(
+    r'\b(?:a|an|the|another)\s+(?:[\w-]+\s+){0,2}(?:boy|girl|man|woman|teenager|child|person)\b',re.I)
+DEFINITE_REPORT = re.compile(r'^[ \t]+(?:said|whispered|asked|added|replied|murmured|shouted|cried)\b',re.I)
 PRESENTATION = {'man':'masculine','boy':'masculine','woman':'feminine','girl':'feminine'}
 POST_QUOTE_INTRO = re.compile(
     r'^\s*[”"]?\s*It (?:was|is) (?P<name>[^,.!?“”"]{1,48}),'
@@ -227,15 +235,17 @@ def introductions(analysis):
     scenes = analysis.discovery['block_scenes']
     evidence = defaultdict(dict)
 
-    def add(role, block, first, last, person, qualifier):
+    def add(role, block, first, last, person, qualifier, basis=None):
         source = {'block':block.id,'start':first,'end':last,'text':block.source[first:last]}
         input_id = key(source)[:24]
         evidence[role][input_id,'presentation'] = {
             'dimension':'presentation','scope':'narrated_introduction','value':PRESENTATION[person],'source':source}
-        age = 'child' if person in ('boy','girl') else ('older' if qualifier in ('old','elderly') else None)
+        age = ('teenage' if qualifier=='teenage' else 'child' if person in ('boy','girl')
+               else 'older' if qualifier in ('old','elderly') else None)
         if age:
             evidence[role][input_id,'age'] = {
-                'dimension':'age','scope':'portrayal_age','value':age,'source':source}
+                'dimension':'age','scope':'portrayal_age','value':age,'source':source,
+                **({'basis':basis} if basis else {})}
 
     for fragment in analysis.discovery['quotation_fragments']:
         role = fragment.get('speaker')
@@ -259,7 +269,21 @@ def introductions(analysis):
             continue
         index = positions[mention['block']]
         current = blocks[index]
-        pronoun = visible_source(current)[mention['start']:mention['end']].casefold()
+        text = visible_source(current)
+        subject = text[mention['start']:mention['end']].casefold()
+        if (analysis.discovery.get('identity_revision',0)>=TEENAGE_INTRODUCTION_REVISION
+                and subject in ('the boy','the girl') and fragment['kind']=='dialogue'
+                and len(fragment['parts'])==1 and (part:=fragment['parts'][0])['block']==current.id
+                and (match:=TEENAGE_INTRODUCTION.match(text[:part['start']]))
+                and subject==f"the {match['person'].casefold()}"):
+            lead = text[match.end():part['start']]
+            if (INTRODUCTION_END.fullmatch(lead) and not OTHER_PERSON.search(lead)
+                    and part['end']<=mention['start'] and re.fullmatch(r'[\s”",]*',text[part['end']:mention['start']])
+                    and DEFINITE_REPORT.match(text[mention['end']:])
+                    and text[:mention['end']]==current.source[:mention['end']]):
+                add(role,current,match.start(),match.end(),match['person'].casefold(),'teenage',
+                    'same_paragraph_teenage')
+        pronoun = subject
         if pronoun not in ('he','she'):
             continue
         expected = 'masculine' if pronoun=='he' else 'feminine'
