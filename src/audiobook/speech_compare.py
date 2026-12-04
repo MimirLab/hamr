@@ -12,7 +12,7 @@ from .context_forms import CALENDAR_DAY, MONTH_PATTERN, MONTHS, duration_pair, m
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observation_spellings, pronunciation_roles
-from .spoken_forms import identifier, roman
+from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
 POLICY='bounded-english-composed-scale-typed-v90'
@@ -29,7 +29,7 @@ RANK_PART = re.compile(rf"\b(?i:tier|phase|stage)[ \t]+{ROMAN_PART}"
                        r"(?=[ \t]*(?:[.,;:—–!?]|$)|[ \t]+Powers[ \t]*:)")
 ABILITY_PART = re.compile(rf"\b{ROMAN_PART}(?=[ \t]+\((?:Active|Passive)\)[ \t]+\[[A-Z][a-z]+\])")
 RARITY_PART = re.compile(rf"\b(?:[A-Z][a-z]+[ \t]+){{2,5}}{ROMAN_PART}"
-                         r"(?=[ \t]+\((?:Common|Uncommon|Rare|Epic|Legendary)\)(?:[.,;:!?]|$))")
+                         rf"(?=[ \t]+\({ABILITY_RARITY}\)(?:[.,;:!?]|$))")
 PART_NUMBERS = {**{word:value for word,value in SMALL_VALUES.items() if 0<value<20},
                 'twenty':20,**{str(value):value for value in range(1,21)}}
 OBSERVED_PART = re.compile(r"(?<![\w.'’])(?<![0-9][.,])(?:"

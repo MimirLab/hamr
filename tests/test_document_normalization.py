@@ -330,6 +330,53 @@ def test_copyright_mark_reads_as_a_single_word_with_the_printed_year_and_owner()
         assert edit['reading']=='Copyright '
 
 
+def test_written_progressions_preserve_the_source_and_both_endpoints():
+    examples = (
+        ('Shield Craft I -> II','Shield Craft one to two','rank_transition',(1,2)),
+        ('Shield Craft V → IV.','Shield Craft five to four.','rank_transition',(5,4)),
+        ('Tier MCMXCIX → MM','Tier one thousand nine hundred ninety nine to two thousand',
+         'rank_transition',(1999,2000)),
+        ('Ward [Rare] -> Iron Ward [Epic]','Ward, Rare, to Iron Ward, Epic','rarity_transition',('Rare','Epic')),
+    )
+    doc = markdown('\n\n'.join(source for source,_,_,_ in examples).encode())
+    current = plan(doc,{'full_cast':{}})
+    saved = plan(doc,{'full_cast':{}},rule_revision='faithful-358')
+    assert not current['issues']
+    assert current['full_cast']['quotation_fragments']==saved['full_cast']['quotation_fragments']
+    assert [d['source'] for d in current['decisions']]==[d['source'] for d in saved['decisions']]
+    for decision,(source,spoken,kind,values) in zip(current['decisions'],examples,strict=True):
+        assert decision['spoken']==spoken and spoken in speech(current)
+        edit, = decision['normalization']['edits']
+        assert edit['kind']==kind and edit['fields']==dict(zip(('from','to'),values))
+        assert source[edit['input_start']:edit['input_end']]==edit['source']
+        assert spoken[edit['output_start']:edit['output_end']]==edit['spoken']
+    assert all('transition' not in str(d.get('normalization')) for d in saved['decisions'])
+    assert 'Shield Craft I -> II' in speech(saved)
+    assert normalize('Essence Level: 20 -> 21.')==normalize('Essence Level: 20 -> 21.',rule_revision='faithful-358')
+
+
+def test_written_progressions_keep_literal_and_ambiguous_arrows():
+    source = ('Compare with `Shield Craft I -> II`.\n\nRead Pressure > 2.\n\nRun x->2.\n\n'
+              'Rule C -> D.\n\nShield Craft IIX -> III.\n\nShield Craft I -> II -> III.\n\n'
+              'Trade 2 crates -> 3 coins.\n\nHenry III kept his promise.')
+    spoken = speech(plan(markdown(source.encode())))
+    for unchanged in ('Shield Craft I -> II','Pressure greater than 2','Run x->2',
+                      'Rule C -> D','Shield Craft IIX -> III','Shield Craft I -> II -> III','Trade 2 crates -> 3 coins',
+                      'Henry the third kept his promise'):
+        assert unchanged in spoken
+
+
+def test_a_labelled_count_transition_preserves_both_unit_spellings():
+    source = 'Awakening Elixir: 1 drop -> 2 drops'
+    result = plan(markdown(source.encode()))
+    decision, = result['decisions']
+    assert decision['spoken']=='Awakening Elixir: one drop to two drops'
+    edit, = decision['normalization']['edits']
+    assert edit['kind']=='count_transition'
+    assert edit['fields']=={'from':1,'to':2,'from_unit':'drop','to_unit':'drops'}
+    assert decision['source'][edit['input_start']:edit['input_end']]=='1 drop -> 2 drops'
+
+
 def test_typed_reading_survives_request_packing_inside_a_long_sentence():
     before = ' '.join(['a quiet steady message']*28)+' held back while we measure '
     text = before + '0.080 mL during the pause. '

@@ -45,7 +45,7 @@ def safe_unicode(text):
     return unicodedata.normalize('NFC',text).translate(LIGATURES)
 
 
-def technical(text,preserve_lines=False):
+def technical(text,preserve_lines=False,*,preserve_arrows=False):
     """Explicit reversible readings of supported notation, before lowercasing.
 
     Unknown notation stays inspectable. This does not infer chemistry names,
@@ -61,7 +61,8 @@ def technical(text,preserve_lines=False):
                 lambda m:(' and ' if m.start() and text[m.start()-1].isdigit() else ' ')+FRACTIONS[m[0]]+' ',text)
     # Unicode minus is an operator/sign, unlike a lexical or CLI hyphen.
     text=text.replace('−',' minus ')
-    text=re.sub(r'(?<![<>=])(?:>=|<=|≥|≤|>|<)(?=\s*(?:[+-]|minus\s+)?\d)',
+    boundary = r'(?<![<>=-])' if preserve_arrows else r'(?<![<>=])'
+    text=re.sub(boundary+r'(?:>=|<=|≥|≤|>|<)(?=\s*(?:[+-]|minus\s+)?\d)',
                 lambda m:' '+COMPARATORS[m[0]]+' ',text)
     text=re.sub(r'(?<=\d)[–—](?=[+-]?\d)', ' to ',text)
     units='|'.join(re.escape(x) for x in sorted(UNITS,key=len,reverse=True))

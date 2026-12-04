@@ -129,7 +129,7 @@ For printed game notifications or status panels, add a role with an explicit `vo
 
 For an EPUB, `hamr cast displays JOB` reports paragraph styles containing game-interface wording. Review the examples and the counts of eligible and protected paragraphs. Export a proposed cast file with `hamr cast displays JOB --voice cast:hal-9000 > displays.json`. Add `--style STYLE` for each exact style you want to select yourself. Without a style selection, the recipe includes recurring display styles and individually formatted cues. Review the source spans before applying the recipe with `hamr repair JOB --cast-file displays.json --expect-revision REVISION`.
 
-Hamr reads numeric transitions such as `0->1` as “zero to one.” The source record retains the printed arrow.
+Hamr reads numeric transitions such as `0->1` as “zero to one.” A supported ability rank such as `Ward I -> II` reads as “Ward one to two,” and `1 drop -> 2 drops` reads both counts and their units. Paired rarity changes speak both item names and both rarities. Each typed reading preserves the printed span in the source record.
 Explicit teenage introductions inform casting when the same paragraph immediately gives the introduced figure a verified speaking turn.
 Hamr carries a printed description or reporting pronoun into casting when it belongs to the saved speaker of that quote. Conflicting clues leave the existing portrayal evidence in place.
 

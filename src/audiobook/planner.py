@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=358
+RULE_NUMBER=359
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -37,6 +37,7 @@ COPYRIGHT_HEADING_RULES=rules_since(347)
 EPUB_CHAPTER_HEADING_RULES=rules_since(348)
 EPUB_CONTINUOUS_HEADING_RULES=rules_since(349)
 NUMERIC_TRANSITION_RULES=rules_since(354)
+WRITTEN_PROGRESSION_RULES=rules_since(359)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
@@ -112,6 +113,7 @@ def copyright_headings(document, notices):
 
 def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,preserve_lines=False,*,normalization_audit=None,source=None,literals=(),typed=True):
     text=text.replace('\u00ad','').replace('\u00a0',' ')
+    progression = rule_revision in WRITTEN_PROGRESSION_RULES
     if rule_revision in NUMERIC_TRANSITION_RULES:
         text=NUMERIC_TRANSITION.sub(r'\1 to ',text)
     # Literal spelling is distinct from the runtime's performance-cue syntax.
@@ -124,7 +126,7 @@ def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,pres
         if rule_revision in MODERN:
             from .linguistic import technical
             from .boundaries import expand
-            text=technical(text,preserve_lines=preserve_lines)
+            text=technical(text,preserve_lines=preserve_lines,preserve_arrows=progression)
         else:
             from .abbreviations import expand
         expanded,edits,pending=expand(text,aliases)
@@ -139,7 +141,8 @@ def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,pres
             text=re.sub(r'(?<!\w)'+re.escape(src)+r'(?!\w)',lambda _:dst,text)
     if rule_revision in ('faithful-2',)+ASIDES:
         comparisons={'>=':'greater than or equal to','<=':'less than or equal to','>':'greater than','<':'less than','≥':'greater than or equal to','≤':'less than or equal to'}
-        text=re.sub(r'(?<![<>=])(?:>=|<=|>|<|≥|≤)(?=\s*[+-]?\d)',lambda m:' '+comparisons[m[0]]+' ',text)
+        boundary = r'(?<![<>=-])' if progression else r'(?<![<>=])'
+        text=re.sub(boundary+r'(?:>=|<=|>|<|≥|≤)(?=\s*[+-]?\d)',lambda m:' '+comparisons[m[0]]+' ',text)
         digits=dict(zip('0123456789',['zero','one','two','three','four','five','six','seven','eight','nine']))
         text=re.sub(r'\b(\d{1,2})/(\d{1,2})/(\d{4})\b',lambda m:' slash '.join(' '.join(digits[c] for c in group) for group in m.groups()),text)
     if rule_revision in ASIDES:
@@ -156,7 +159,7 @@ def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,pres
     text=re.sub(r'[^\S\n]+' if preserve_lines else r'\s+',' ',text).strip()
     if rule_revision in NORMALIZATION_TRACE and typed and (not literals or text==source):
         from .typed_readings import expand as typed_readings
-        revised,edits=typed_readings(text,literals,task_label=rule_revision in TASK_LABEL_RULES)
+        revised,edits=typed_readings(text,literals,task_label=rule_revision in TASK_LABEL_RULES,progression=progression)
         if normalization_audit is not None and edits:
             normalization_audit.update(input_basis='block_source' if text==source else 'normalization_input',
                                        offsets='half-open Unicode code points',edits=edits)
