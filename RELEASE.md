@@ -4,6 +4,7 @@
 - An experimental setup option can activate a staged Breeze CUDA runtime on Linux RTX 5090 after verifying its speech output.
 - A voice-only dossier refresh preserves verified voices when a different actor changes seed allocation for a shared casting direction.
 - Render progress reuses the planned take keys between checkpoints for the same saved job. A committed change refreshes the counts.
+- Live synthesis progress uses a small checkpoint. A resumed render still verifies and reattaches committed recordings by their take keys.
 
 - If both speech checkers recover a casting reference except for its final word, Full Cast can keep the two complete opening sentences. It uses a quiet cut, checks the excerpt with both readers, and records its relationship to the original take.
 - Full Cast refreshes stale automatic voice designs when a character has only the narrator reference. Chapter synthesis waits for the refreshed cast. The refresh keeps the saved speaker assignments and reading layout and retains its checkpoint when the local model needs setup.

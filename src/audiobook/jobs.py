@@ -501,6 +501,25 @@ def review_error(store,j):
     return error
 
 
+RENDER_PROGRESS_FILE = 'render-progress.json'
+
+
+def render_progress(job_dir, job):
+    """Read an advisory checkpoint from the current render attempt."""
+    if job['status']=='rendering':
+        path = job_dir/RENDER_PROGRESS_FILE
+        try:
+            regular_file_stamp(path)
+            recorded = loadjson(path)
+            if (recorded['job_updated']==job['updated']
+                    and recorded['plan_sha256']==job['plan']['plan_sha256']
+                    and isinstance(recorded['progress'],dict)):
+                return recorded['progress']
+        except (OSError,ValueError,KeyError,TypeError):
+            pass
+    return job.get('progress',{})
+
+
 def summary(store,j):
     resume_command = command(store.root,'resume',j['id'])
     if j['status'] in ('rendering','assembling'):
@@ -510,6 +529,7 @@ def summary(store,j):
             with store.lock():
                 current=store.get(j['id'])
                 if current['status'] in ('rendering','assembling'):
+                    current['progress']=render_progress(store.path(current),current)
                     stamp=current['updated'];current['status']='paused'
                     current['error']={'code':'worker_interrupted','message':'The rendering worker stopped; committed takes are retained.','action':resume_command}
                     store.save_if_current(current,stamp)
@@ -594,7 +614,7 @@ def summary(store,j):
                 action='Free memory and resume, or switch to the lower-memory checker.\n' + action
             error={**error,'action':action}
     metrics = {**j.get('metrics', {}), 'semantic_qa':speech_check_status(j)}
-    result={'schema_version':1,'job':j['id'],'status':j['status'],'revision':j['revision'],'title':j['document']['title'],'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'utterances':len(units),'verified_clips':len(current_pcm),'total_unique_takes':total_unique_takes,'needs_review':reviews,'listening_findings':j.get('listening_findings',[]),'error':error,'output':str(final) if j['status']=='ready' else None,'planned_output':str(final/'book.m4b'),'resume':resume_command,'metrics':metrics,'progress':j.get('progress',{}),'qa_progress':qa_progress,'pipeline_progress':pipeline_progress,'failed_take':j.get('failed_take')}
+    result={'schema_version':1,'job':j['id'],'status':j['status'],'revision':j['revision'],'title':j['document']['title'],'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'utterances':len(units),'verified_clips':len(current_pcm),'total_unique_takes':total_unique_takes,'needs_review':reviews,'listening_findings':j.get('listening_findings',[]),'error':error,'output':str(final) if j['status']=='ready' else None,'planned_output':str(final/'book.m4b'),'resume':resume_command,'metrics':metrics,'progress':render_progress(store.path(j),j),'qa_progress':qa_progress,'pipeline_progress':pipeline_progress,'failed_take':j.get('failed_take')}
     if j.get('audio_review'):
         jid=j['id']; rev=j['revision']
         first=[r['utterance'] for r in j['audio_review'][:3]]
@@ -786,6 +806,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
             parallel=j['backend'].get('settings',{}).get('parallel',1)
             j['progress']={'completed_utterances':reused,'total_utterances':len(j['plan']['utterances']),'unique_takes_rendered_this_run':0,'reused_utterances':reused,'elapsed_seconds':time.monotonic()-started,'eta_seconds':None if todo else 0,'parallel':parallel}
             store.save(j)
+            completed = reused
             next_checkpoint = time.monotonic() - started + RENDER_PROGRESS_INTERVAL
             if todo:
                 if not allow_synthesis:
@@ -816,13 +837,14 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                         for uid in occurrences[k]: j['clips'][uid]=k
                         j.pop('failed_take',None); rendered+=1
                         elapsed=time.monotonic()-started
-                        completed=sum(uid in j['clips'] for uid in (u['id'] for u in j['plan']['utterances']))
+                        completed+=len(occurrences[k])
                         j['progress']={'completed_utterances':completed,'total_utterances':len(j['plan']['utterances']),'unique_takes_rendered_this_run':rendered,'reused_utterances':reused,'elapsed_seconds':elapsed,'eta_seconds':elapsed/max(1,completed-reused)*(len(j['plan']['utterances'])-completed),'parallel':parallel}
-                        # The PCM and receipt are durable after the rename. Resume
-                        # reattaches them from the exact take key even if this UI
-                        # progress checkpoint has not been written yet.
+                        # Resume reattaches durable PCM from its exact take key.
+                        # Live display updates need only the progress counters.
                         if elapsed >= next_checkpoint:
-                            store.save(j)
+                            writejson(store.path(j)/RENDER_PROGRESS_FILE,{
+                                'job_updated':j['updated'],'plan_sha256':j['plan']['plan_sha256'],
+                                'progress':j['progress']})
                             next_checkpoint = time.monotonic() - started + RENDER_PROGRESS_INTERVAL
                         print(f'{j["id"]}: verified {completed}/{len(j["plan"]["utterances"])}; ETA {j['progress']['eta_seconds']/60:.1f} min',file=__import__('sys').stderr,flush=True)
             j['metrics']={'wall_seconds_this_run':time.monotonic()-started,'clips_reused':reused,'clips_rendered':rendered,'retries':retries,'accepted_audio_seconds':sum(valid_clip(store,k)['seconds'] for k in j['clips'].values())}

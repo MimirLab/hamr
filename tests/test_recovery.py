@@ -141,6 +141,55 @@ def test_render_budget_closes_engine_and_resumes_without_repeating_completed_tak
     assert events.count('enter')==events.count('exit')==2
 
 
+def test_live_render_progress_wakes_watch_and_survives_interruption(job, monkeypatch):
+    from contextlib import closing
+    from audiobook import jobs, operator_cli
+
+    store, original, _ = job
+    jid = original['id']
+    first,second = original['plan']['utterances']
+    first_key,second_key = (clip_key(unit,original) for unit in (first,second))
+    cache = store.root/'clips'
+    pcm = (cache/first_key/'audio.pcm').read_bytes()
+    _,receipt = validate_pcm(pcm)
+    store.safe_remove(cache/first_key)
+    store.safe_remove(cache/second_key)
+
+    class WorkerExit(BaseException):
+        pass
+
+    def interrupted(store, job, selected, parallel, engine_session):
+        with closing(operator_cli.connect(store.root)) as reader:
+            token = operator_cli.watch_token(reader,store.root,jid)
+            unit,identity = selected[0]
+            yield unit,identity,pcm,dict(receipt),0
+            update = operator_cli.watch_token(reader,store.root,jid)
+            assert update[0]==token[0] and update!=token
+            database = operator_cli.read_job(reader,jid)
+            assert database['progress']['completed_utterances']==0 and not database['clips']
+            assert operator_cli.snapshot(store.root,database)['progress']['completed_utterances']==1
+            raise WorkerExit
+
+    monkeypatch.setattr(jobs,'RENDER_PROGRESS_INTERVAL',0)
+    monkeypatch.setattr(jobs,'generate_with_timing',interrupted)
+    with pytest.raises(WorkerExit):
+        render(store,jid)
+    outcome = jobs.summary(store,store.get(jid))
+    assert outcome['status']=='paused' and outcome['verified_clips']==1
+    assert outcome['progress']['completed_utterances']==1
+
+    def resume(store, job, selected, parallel, engine_session):
+        assert selected==[(second,second_key)]
+        assert jobs.render_progress(store.path(job),job)['unique_takes_rendered_this_run']==0
+        yield second,second_key,pcm,dict(receipt),0
+
+    monkeypatch.setattr(jobs,'generate_with_timing',resume)
+    result = render(store,jid)
+    assert result['status']=='ready' and result['progress']['completed_utterances']==2
+    assert result['metrics']['clips_reused']==1
+    assert valid_clip(store,first_key,fresh=True)['sha256']==receipt['sha256']
+
+
 def test_invalid_render_budget_does_not_change_job(job):
     s,j,_=job;before=s.db.execute('SELECT payload FROM jobs WHERE id=?',(j['id'],)).fetchone()[0]
     with pytest.raises(Error,match='new takes'):render(s,j['id'],max_new_takes=0)

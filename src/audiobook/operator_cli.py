@@ -130,11 +130,13 @@ def read_job(db, job_id):
 
 
 def watch_token(db, root, job_id):
+    from .jobs import RENDER_PROGRESS_FILE
+
     row = db.execute('SELECT updated FROM jobs WHERE id = ?', (job_id,)).fetchone()
     if row is None:
         read_job(db, job_id)
     checkpoints = []
-    for name in ('qa-progress.json', 'pipeline.json'):
+    for name in ('qa-progress.json', 'pipeline.json', RENDER_PROGRESS_FILE):
         try:
             checkpoints.append((root / 'jobs' / job_id / name).stat().st_mtime_ns)
         except FileNotFoundError:
@@ -145,7 +147,7 @@ def watch_token(db, root, job_id):
 def snapshot(root, job, *, content=False, verify=False):
     from . import quote_timing
     from .performance import status as performance_status
-    from .jobs import final_path, publication_report, verify_publication
+    from .jobs import final_path, publication_report, render_progress, verify_publication
 
     jid = job['id']
     revision = job['revision']
@@ -175,7 +177,7 @@ def snapshot(root, job, *, content=False, verify=False):
         'mastering': job.get('mastering', 'off'),
         'updated': job['updated'], 'source_sha256': job['document']['source_sha256'],
         'plan_sha256': job['plan']['plan_sha256'],
-        'progress': job.get('progress', {}),
+        'progress': render_progress(root / 'jobs' / jid, job),
         'error_code': (job.get('error') or {}).get('code'),
         'reviews': reviews, 'publication_verified': verified,
         'audio': str(final / 'book.m4b') if status == 'ready' and verified is not False else None,
