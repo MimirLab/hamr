@@ -12,10 +12,10 @@ from .context_forms import CALENDAR_DAY, MONTH_PATTERN, MONTHS, duration_pair, m
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observation_spellings, pronunciation_roles
-from .spoken_forms import roman
+from .spoken_forms import identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v89'
+POLICY='bounded-english-composed-scale-typed-v90'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -554,10 +554,12 @@ def contextual_clock_observation(expected, observed):
 
 
 def copyright_account_observation(expected, observed):
-    """Keep exact spelling and digits when a transcript inserts a word break."""
+    """Keep the exact owner and digit sequence across transcript formatting."""
     if not (account:=COPYRIGHT_ACCOUNT.fullmatch(expected)):
         return observed
-    split = r"(?<![\w'’])"+re.escape(account['name'])+r'[ \t]+'+account['digits']+r"(?![\w'’])"
+    digits = account['digits']
+    spoken = r'[ \t-]+'.join(map(re.escape,identifier(digits).split()))
+    split = r"(?<![\w'’])"+re.escape(account['name'])+rf"[ \t]+(?:{digits}|{spoken})(?![\w'’])"
     joined = re.sub(split,account['name']+account['digits'],observed,flags=re.I)
     if joined!=observed and comparison_tokens(joined)==comparison_tokens(expected):
         return joined
