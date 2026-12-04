@@ -687,9 +687,11 @@ class Analysis:
         from .cast import palette_profiles
         from .cast_allocator import assign
         from .cast_dossier import build
+        from .cast_embodiment import CREATURE_VOICE_FIT
 
         from .shared_dialogue import voices
 
+        creature_frames = self.source_voice_fit>=CREATURE_VOICE_FIT
         dossiers = build(self.blocks, list(voices(utterances)), self.discovery['block_scenes'],
                          self.discovery['quotation_fragments'],fit_sources=self.source_voice_fit)
         if self.source_voice_fit>=2:
@@ -738,6 +740,7 @@ class Analysis:
                                                series=self.series_portrayal.get(role,()),
                                                series_body=self.series_embodiment.get(role),
                                                name_actor_forms=self.name_actor_forms,
+                                               creature_frames=creature_frames,
                                                pronunciation_witnesses=pronunciation.get(role,()),
                                                identity_witnesses=self.source_voice_introductions.get(role,())):
                     field = ('actor_analysis' if self.source_voice_fit>=17
@@ -774,7 +777,8 @@ class Analysis:
                 descriptions = [*dossier.get('voice_fit_evidence',()),*bodies]
                 if proposal:=source_proposal(self.roles[role],descriptions,recurring,
                                              allow_placement=self.source_voice_fit>=6,
-                                             series_body=self.series_embodiment.get(role)):
+                                             series_body=self.series_embodiment.get(role),
+                                             creature_frames=creature_frames):
                     dossier['actor_proposal'] = proposal
         if self.source_voice_fit>=7:
             from .cast_actor import complete_source_portrayals

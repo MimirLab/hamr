@@ -7,7 +7,7 @@ from .boundaries import sentence_spans
 from .cast_age import AGE_BEFORE_NAME, AGE_ELSEWHERE, AGES, age_after_name, years_old
 from .cast_age import DESCRIPTION as AGE_DESCRIPTION
 from .cast_dossier import source_part
-from .cast_embodiment import BODY
+from .cast_embodiment import BODY, CREATURE_BODY, CREATURE_VOICE_FIT
 from .dialogue_analysis import visible_source
 from .dialogue_identity import in_scene, person_name, scene_scope
 
@@ -45,9 +45,13 @@ GROUP_AGE = re.compile(r'\s+(?:are|were)\s+(?:all\s+)?(?:still\s+)?children(?=\s
 GROUP_REFERENCE = re.compile(r'\s*(?:but\s+|and\s+|however,\s+)?the children themselves\b',re.I)
 GROUP_SUBJECT = re.compile(r'\s+(?:are|were|will|would|had|have|did|shall|should|could|can|must)\b',re.I)
 GROUP_START = re.compile(r'\s*(?:(?:and|but)\s+)?',re.I)
-SPEAKING_FORM = re.compile(
-    rf'\s*(?:Then\s+)?the\s+(?P<body>{BODY})\s+'
-    r"(?:spoke|began to speak|opened (?:its|his|her|their) mouth)[.:]\s*",re.I)
+def speaking_form(body):
+    return re.compile(rf'\s*(?:Then\s+)?the\s+(?P<body>{body})\s+'
+                     r"(?:spoke|began to speak|opened (?:its|his|her|their) mouth)[.:]\s*",re.I)
+
+
+SPEAKING_FORM = speaking_form(BODY)
+SPEAKING_CREATURE = speaking_form(CREATURE_BODY)
 EMERGING_VOICE = re.compile(r"\s*The voice that emerged\s+(?:was|is)\s+",re.I)
 INTRODUCED_REGISTER = {**REGISTER,'low pitched':'low','high pitched':'high'}
 INTRODUCED_TEXTURE = dict.fromkeys(('mangled','rough','rasping','gravelly'),'dense rough edge')
@@ -90,6 +94,8 @@ def reviewed_speaking_descriptions(analysis, *, voice_quality=False):
     from .full_cast import authored_ownership
 
     results = defaultdict(list)
+    creature_frames = analysis.source_voice_fit>=CREATURE_VOICE_FIT
+    pattern = SPEAKING_CREATURE if creature_frames else SPEAKING_FORM
     scenes = analysis.discovery['block_scenes']
     blocks = tuple(analysis.blocks.values())
     for block_id, edits in analysis.manual.items():
@@ -110,8 +116,8 @@ def reviewed_speaking_descriptions(analysis, *, voice_quality=False):
             continue
         if visible_source(introduction)!=introduction.source or visible_source(turn)!=turn.source:
             continue
-        match = SPEAKING_FORM.fullmatch(introduction.source)
-        if not match or not (body:=body_name(match['body'],analysis.source_voice_fit)):
+        match = pattern.fullmatch(introduction.source)
+        if not match or not (body:=body_name(match['body'],analysis.source_voice_fit,creature_frames=creature_frames)):
             continue
         source = source_part(analysis.blocks,{'block':introduction.id,
                              'start':len(introduction.source)-len(introduction.source.lstrip()),
@@ -134,11 +140,12 @@ def linked_bodies(analysis):
     from .cast_embodiment import body_name
 
     results = defaultdict(list)
+    creature_frames = analysis.source_voice_fit>=CREATURE_VOICE_FIT
     for link in analysis.discovery['identity_links']:
         if not (descriptor:=link.get('narrated_descriptor')):
             continue
         role = analysis.role_redirects.get(link['role'],link['role'])
-        body = body_name(descriptor['form'],analysis.source_voice_fit)
+        body = body_name(descriptor['form'],analysis.source_voice_fit,creature_frames=creature_frames)
         if not body or role not in analysis.roles:
             continue
         parts = [part for group in descriptor['witnesses'] for part in group]
@@ -159,9 +166,14 @@ def linked_bodies(analysis):
 def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False, numerical_ages=False,
                        series_forms=False):
     """Collect exact subject and description spans for uniquely named speakers."""
-    from .cast_embodiment import DESCRIPTION as BODY_DESCRIPTION, FORM_WORD, LIMITED_BODY, SERIES_FORM, body_name
+    from .cast_embodiment import (CREATURE_DESCRIPTION, CREATURE_FORM_WORD, CREATURE_SERIES_FORM,
+                                  DESCRIPTION, FORM_WORD, LIMITED_BODY, SERIES_FORM, body_name)
     from .full_cast import authored_ownership
 
+    creature_frames = analysis.source_voice_fit>=CREATURE_VOICE_FIT
+    body_pattern = CREATURE_DESCRIPTION if creature_frames else DESCRIPTION
+    form_pattern = CREATURE_SERIES_FORM if creature_frames else SERIES_FORM
+    form_word = CREATURE_FORM_WORD if creature_frames else FORM_WORD
     by_name = defaultdict(set)
     for role,row in analysis.roles.items():
         if role!='narrator':
@@ -198,7 +210,7 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
             if groups_possible:
                 narrative.append(None)
             continue
-        if series_forms and not FORM_WORD.search(block.source):
+        if series_forms and not form_word.search(block.source):
             continue
         text = visible_source(block)
         scene = scenes[block.id]
@@ -237,12 +249,12 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
             elif not initial:
                 continue
             elif bodies or series_forms:
-                pattern = SERIES_FORM if series_forms else BODY_DESCRIPTION
+                pattern = form_pattern if series_forms else body_pattern
                 match = pattern.match(text,subject.end(),end)
                 if not match or LIMITED_BODY.search(text,match.end(),end):
                     continue
                 value = ('human' if series_forms and match['human'] else
-                         body_name(match['body'],analysis.source_voice_fit))
+                         body_name(match['body'],analysis.source_voice_fit,creature_frames=creature_frames))
                 if not value:
                     continue
                 dimension = 'body'

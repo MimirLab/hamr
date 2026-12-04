@@ -813,6 +813,73 @@ def test_compiled_actor_names_the_reviewed_form_in_new_plans(form):
         ' speaking voice',f' {form.replace("-", " ")} speaking voice',1)
 
 
+@pytest.mark.parametrize(('body','form','frame','cue'),[
+    ('minotaur','minotaur','minotaur','bovine bellow'),
+    ('demon','demon','demon','uncanny hollow ring'),
+    ('harpie','harpy','harpy','avian edge'),
+    ('naga','naga','serpentine','breath-led hiss'),
+    ('snake','snake','serpentine','breath-led hiss'),
+    ('serpentine','serpentine','serpentine','breath-led hiss'),
+])
+def test_creature_frame_routes_accepted_actor_evidence(body,form,frame,cue):
+    from audiobook.cast_embodiment import CREATURE_VOICE_FIT
+
+    role = {'id':'mara','label':'Mara','brief':'Use a high-pitched speaking voice.'}
+    claim = {'id':'form','statement':f'Mara is a {body}.','scope':'identity','facet':'embodiment',
+             'basis':'narrator_assertion','stance':'asserted'}
+    biography = {'claims':[claim],'sections':[]}
+    graph = SimpleNamespace(roles={'mara':role},source_presentations={},discovery={'dialogue_turns':[]},
+                            source_voice_fit=CREATURE_VOICE_FIT)
+    projection,_ = cast_actor.project(role,biography,creature_frames=True)
+    assert projection['body']=={'name':form,'sources':['form']}
+    fixed = cast_actor.fixed_properties(projection)
+    model = Model([{**acoustic_reply(),**cast_actor.body_properties(projection,fixed),
+                    'pitch':'high','gesture':'compact turns'}])
+    ledger = {'revision':cast_actor.REVISION,'profiles':{}}
+    cast_actor.complete(lambda:model,[('mara',biography)],graph,ledger,lambda *_:None)
+    result = cast_actor.inspect(role,biography,ledger,name_actor_forms=True,source_portrayal=True,
+                                creature_frames=True,source_voice_fit=CREATURE_VOICE_FIT)
+    assert result['voice_routes']['creature_frame']==frame
+    assert result['embodiment']['name']==form
+    assert result['profile']['pitch']=='high' and result['profile']['gesture']=='compact turns'
+    assert cue in result['reference_direction']
+
+
+@pytest.mark.parametrize(('narration','applies'),[
+    ('Mara was a naga.',True),
+    ('Mara was a naga in the play.',False),
+    ('Mara was human.',False),
+])
+def test_creature_frame_respects_the_source_and_saved_rules(narration,applies):
+    from audiobook.planner import RULES, plan
+
+    doc = Document('The east gate','text','creature-frame-source',[
+        Block('description',narration,{}),
+        Block('turn','“Wait at the gate,” Mara said.',{}),
+    ])
+    plans = [plan(doc,{'full_cast':True},rule_revision=rules) for rules in ('faithful-337',RULES)]
+    prior,current = plans
+    assert [(row['text'],row['cast']['speaker'],row['cast']['reading_parts']) for row in prior['utterances']]==[
+        (row['text'],row['cast']['speaker'],row['cast']['reading_parts']) for row in current['utterances']]
+    actor = next(row['id'] for row in current['full_cast']['roles'] if row['label']=='Mara')
+    old = prior['full_cast']['dossiers'][actor]
+    new = current['full_cast']['dossiers'][actor]
+    assert 'creature_frame' not in old.get('actor_proposal',{}).get('voice_routes',{})
+    assert (new.get('actor_proposal',{}).get('voice_routes',{}).get('creature_frame')=='serpentine')==applies
+    if applies:
+        assert new['form_evidence'][0]['value']=='naga'
+        assert 'breath-led hiss' in new['actor_proposal']['reference_direction']
+
+
+def test_creature_cue_yields_to_an_explicit_acoustic_property():
+    neutral = 'Use a clear, front-focused resonance. Use a slight Spanish accent.'
+    direction = cast_actor.reference_direction({},'demon',neutral,creature_frames=True,
+                                               explicit_voice_properties={'resonance'})['reference_direction']
+    assert direction.endswith(neutral)
+    assert 'coarse undertone' in direction
+    assert 'hollow ring' not in direction
+
+
 def test_voice_contrast_keeps_durable_identity_and_revises_open_choices():
     role,biography = character()
     second = {'id':'lee','label':'Lee'}
@@ -1698,7 +1765,11 @@ def test_linked_description_of_the_voice_keeps_the_narrated_sound(tail,expected)
     prior,current = [row['full_cast']['dossiers'][role]['actor_proposal'] for row in (before,after)]
     assert current['embodiment']['name']==prior['embodiment']['name']=='minotaur'
     if not expected:
-        assert current==prior
+        directions = {'reference_direction','voice_routes'}
+        assert {key:value for key,value in current.items() if key not in directions}=={
+            key:value for key,value in prior.items() if key not in directions}
+        assert current['voice_routes']=={**prior['voice_routes'],'creature_frame':'minotaur'}
+        assert 'bovine bellow' in current['reference_direction']
         return
     assert current['profile']['pitch']=='low'
     assert current['profile']['texture']=='dense rough edge'

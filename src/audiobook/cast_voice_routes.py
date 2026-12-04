@@ -1,6 +1,37 @@
 """Turn explicit casting cues into concise instructions for the actor reference."""
 from dataclasses import dataclass
+from pathlib import Path
 import re
+
+from .core import loadjson
+
+
+CREATURE_FRAMES = loadjson(Path(__file__).with_name('cast_creature_frames.json'))
+
+
+def creature_key(text):
+    return re.sub(r'[-\u2011\s]+','-',text.strip().casefold())
+
+
+def creature_aliases(frames):
+    names = {}
+    for name,frame in frames.items():
+        for label in (name,*frame.get('aliases',()),*frame.get('spellings',())):
+            alias = creature_key(label)
+            if names.setdefault(alias,name)!=name:
+                raise ValueError(f'Creature form {label!r} points to more than one frame.')
+    return names
+
+
+CREATURE_ALIASES = creature_aliases(CREATURE_FRAMES)
+CREATURE_SPELLINGS = {creature_key(spelling):name for name,frame in CREATURE_FRAMES.items()
+                      for spelling in frame.get('spellings',())}
+
+
+def creature_direction(frame, fixed):
+    """Express the creature's acoustics through properties open to direction."""
+    return ' '.join(cue for dimension,cue in CREATURE_FRAMES[frame]['cues'].items()
+                    if dimension not in fixed)
 
 
 @dataclass(frozen=True)

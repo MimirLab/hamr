@@ -7,9 +7,9 @@ import re
 from .boundaries import sentence_spans
 from .cast_age import AGE_VALUES, grounded_ages
 from .cast_claims import enumeration
-from .cast_embodiment import PROFILES as BODY_PROFILES, actor_body
+from .cast_embodiment import CREATURE_VOICE_FIT, PROFILES as BODY_PROFILES, actor_body
 from .cast_voice_routes import (BODY_DIRECTIONS, CHILD_DIRECTION, DEEP_WARRIOR, STOIC_PRESENCE, STOIC_WARRIOR,
-                                WARRIOR_DIRECTION,
+                                CREATURE_ALIASES, WARRIOR_DIRECTION, creature_direction,
                                 PRONUNCIATION as PRONUNCIATION_ROUTES, pronunciation_route)
 from .cast_persona import CHARACTER_FACETS, REVISION as PERSONA_REVISION, WRITING_REVISION
 from .core import Error, key
@@ -426,7 +426,8 @@ def repeated_pronunciation(reply, accent):
 
 
 def project(role, biography, revision=REVISION, *, narration=(), registers=None, source_age=False,
-            source_voice_fit=0, series_body=None, pronunciation_witnesses=(), identity_witnesses=()):
+            source_voice_fit=0, series_body=None, pronunciation_witnesses=(), identity_witnesses=(),
+            creature_frames=False):
     """Use accepted biography and claims, without copying excerpts or other dossiers."""
     if revision>=7 and identity_witnesses:
         narration = (*narration,*identity_witnesses)
@@ -534,7 +535,7 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
         observations = {identifier:row for identifier,row in claims.items() if row['scope'] in STABLE}
         if series_body:
             result['body'] = {'name':series_body['form'],'sources':[series_body['observation']]}
-        elif body:=actor_body(role,observations,source_voice_fit):
+        elif body:=actor_body(role,observations,source_voice_fit,creature_frames=creature_frames):
             result['body'] = body
         if source_age:
             phase_ages = defaultdict(list)
@@ -1044,7 +1045,8 @@ def compile_direction(profile, *, include_pitch=True, embodiment=None):
     return direction + ' ' + sound
 
 
-def reference_direction(profile, body, neutral, *, guided=False, brief=''):
+def reference_direction(profile, body, neutral, *, guided=False, brief='', creature_frames=False,
+                        explicit_voice_properties=()):
     """Keep the reviewed embodiment and the actor's other acoustic choices."""
     routes = {}
     accent = profile.get('accent','').rstrip('. ') + '.'
@@ -1055,9 +1057,15 @@ def reference_direction(profile, body, neutral, *, guided=False, brief=''):
         routes['age'] = 'child'
     if body!='siren':
         if body:
-            for dimension,cue in BODY_DIRECTIONS.get(body,{}).items():
-                if profile.get(dimension)==BODY_PROFILES[body][dimension]:
-                    neutral += ' ' + cue
+            if creature_frames and (frame:=CREATURE_ALIASES.get(body)):
+                cue = creature_direction(frame,explicit_voice_properties)
+                if cue:
+                    neutral = f'{cue} {neutral}'
+                    routes['creature_frame'] = frame
+            else:
+                for dimension,cue in BODY_DIRECTIONS.get(body,{}).items():
+                    if profile.get(dimension)==BODY_PROFILES[body][dimension]:
+                        neutral += ' ' + cue
             routes['embodiment'] = body
         if route := routes.get('pronunciation'):
             neutral += ' ' + PRONUNCIATION_ROUTES[route].instruction
@@ -1113,7 +1121,8 @@ SOURCE_TRAITS = {
 }
 
 
-def source_proposal(role, descriptions, recurring, *, allow_placement=False, series_body=None):
+def source_proposal(role, descriptions, recurring, *, allow_placement=False, series_body=None,
+                    creature_frames=False):
     """Build a sparse voice direction from exact narrated properties."""
     observations = defaultdict(lambda: defaultdict(list))
     witnesses = {}
@@ -1180,7 +1189,8 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False, ser
                  if len(options)>1 and name not in fixed}
     return {'status':'proposed','method':'source_descriptions',
             'input_sha256':key([role['id'],profile,body,fixed,witnesses]),
-            'profile':profile,**reference_direction(profile,embodiment,' '.join(directions),brief=role.get('brief','')),
+            'profile':profile,**reference_direction(profile,embodiment,' '.join(directions),brief=role.get('brief',''),
+                creature_frames=creature_frames,explicit_voice_properties=fixed),
             'explicit_voice_properties':fixed,'source_evidence':witnesses,
             **({'series_embodiment':series_body} if series_body else {}),
             **({'conflicting_voice_properties':conflicts} if conflicts else {}),
@@ -1372,6 +1382,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
     fit = getattr(analysis,'source_voice_fit',0) if source_voice_fit is None else source_voice_fit
     series = getattr(analysis,'series_portrayal',{})
     series_bodies = getattr(analysis,'series_embodiment',{})
+    creature_frames = getattr(analysis,'source_voice_fit',0)>=CREATURE_VOICE_FIT
     # Keep older saved actor inputs reproducible when rendering a pinned plan.
     ledger['reviewed_pronunciation'] = True
     witnesses = source_pronunciation(analysis,ledger)
@@ -1385,6 +1396,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         projection,_ = project(role,biography,narration=analysis.source_presentations.get(identifier,()),
                                registers=registers,source_age=fit>=9,source_voice_fit=fit,
                                series_body=series_bodies.get(identifier),
+                               creature_frames=creature_frames,
                                pronunciation_witnesses=witnesses.get(identifier,()),
                                identity_witnesses=getattr(analysis,'source_voice_introductions',{}).get(identifier,()))
         projections[identifier] = projection
@@ -1521,12 +1533,13 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
 
 def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), registers=None, source_age=False,
             source_voice_fit=0, series=(), series_body=None, pronunciation_witnesses=(), identity_witnesses=(),
-            name_actor_forms=False):
+            name_actor_forms=False, creature_frames=False):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
     projection,scene = project(role,biography,ledger['revision'],narration=narration,registers=registers,source_age=source_age,
                                source_voice_fit=source_voice_fit,series_body=series_body,
-                               pronunciation_witnesses=pronunciation_witnesses,identity_witnesses=identity_witnesses)
+                               pronunciation_witnesses=pronunciation_witnesses,identity_witnesses=identity_witnesses,
+                               creature_frames=creature_frames)
     row = ledger['profiles'][role['id']]
     if row['input_sha256']!=key(projection) and not matches_earlier_persona(row,projection):
         return {'status':'needs_refresh','scene_evidence':scene}
@@ -1569,7 +1582,8 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
     include_pitch = 'pitch' in fixed or not requested_stoic_warrior(brief)
     neutral = compile_direction(profile,include_pitch=include_pitch,
                                 embodiment=shape if name_actor_forms else None)
-    reference = reference_direction(profile,shape,neutral,guided=guided,brief=brief)
+    reference = reference_direction(profile,shape,neutral,guided=guided,brief=brief,creature_frames=creature_frames,
+                                    explicit_voice_properties=fixed)
     if not include_pitch:
         reference['reference_pitch_open'] = True
     if (source_voice_fit==14 and profile['pitch']=='low'
