@@ -273,11 +273,11 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         from . import performance
         from .cast_name_qa import check_spellings, name_roles
         from .chapter_spelling import body_compound_observation, body_spellings, compound_observation, title_spellings
-        from .display_speech_qa import transition_observation, transition_sources
+        from .display_speech_qa import check_statuses, display_sources, transition_observation
         roles = name_roles(j)
         chapter_spellings = title_spellings(j)
         story_spellings = body_spellings(j,chapter_spellings)
-        display_transitions = transition_sources(j)
+        displays = display_sources(j)
         if recheck: require_review=True
         if require_review: all_clips=True
         listening_keys={r['clip_key'] for r in j.get('listening_findings',[]) if r['status']=='open'}
@@ -289,12 +289,14 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         saved_name_challenger=None
         saved_retake_observer=None
         saved_word_observer=None
+        saved_status_observer=None
         if recheck:
             previous=previous_report(store,j)
             saved_name_observer=previous.get('cast_name_observer')
             saved_name_challenger=previous.get('cast_name_challenger')
             saved_retake_observer=(previous.get('replacement_opening_observer') or previous.get('replacement_ending_observer'))
             saved_word_observer=previous.get('word_site_observer') or saved_name_observer or saved_retake_observer
+            saved_status_observer=previous.get('display_status_observer') or saved_word_observer
             observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'])
             historical_challengers={(row['utterance'],row['pcm_sha256']):row['challenger_observation']
                                     for row in previous['rows'] if 'challenger_observation' in row}
@@ -321,7 +323,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             comparison_text=notation_observation(u['text'],lexical,name_roles=roles) if roles else notation_observation(u['text'],lexical)
             comparison_text,chapter_spelling=compound_observation(u,comparison_text,chapter_spellings)
             comparison_text,body_spelling=body_compound_observation(u,comparison_text,story_spellings)
-            comparison_text,display_transition=transition_observation(u,comparison_text,display_transitions)
+            comparison_text,display_transition=transition_observation(u,comparison_text,displays)
             sound=performance.authored_sound_observation(u,observed,comparison_text)
             ref=comparison_tokens(u['text']);hyp=comparison_tokens(comparison_text);edits=distance(ref,hyp);errors+=edits;words+=len(ref)
             expected_numbers=re.findall(r'(?<!\w)[+-]?\d+(?:[.,]\d+)*',u['text']); observed_numbers=re.findall(r'(?<!\w)[+-]?\d+(?:[.,]\d+)*',row['text'])
@@ -367,7 +369,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 compared=notation_observation(u['text'],performance.lexical_observation(u,challenger['text']))
                 compared,_=compound_observation(u,compared,chapter_spellings)
                 compared,_=body_compound_observation(u,compared,story_spellings)
-                compared,_=transition_observation(u,compared,display_transitions)
+                compared,_=transition_observation(u,compared,displays)
                 other=comparison_tokens(compared)
                 rows[-1]['challenger_observation']={**challenger,'comparison_text':compared,
                                                    'word_edits':distance(ref,other),'agrees_with_primary':other==hyp}
@@ -388,6 +390,14 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 rows[-1]['authored_sound_observation']=sound
         disputes = [(u, row) for u, row in zip(utterances, rows)
                     if row['flags'] in ([RESIDUAL_WORD_REVIEW], [WORD_ERROR_REVIEW])]
+        status_observer = check_statuses(store,j,disputes,displays,observer,python,second_model,
+                                        saved=saved_status_observer,recheck=recheck) if require_review else None
+        for _, row in disputes:
+            if 'display_status_resolution' in row:
+                errors -= row['word_errors']
+                row.update(flags=[], word_errors=0, wer=0)
+                row.pop('residual_word_edits', None)
+        disputes = [(u,row) for u,row in disputes if row['flags']]
         name_observer,name_challenger = check_spellings(
             store,j,disputes,roles,observer,python,second_model,saved_observer=saved_name_observer,
             saved_challenger=saved_name_challenger,recheck=recheck)
@@ -414,6 +424,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         if word_observer is not None:
             report['word_site_observer'] = word_observer
             report['word_site_resolved_passages'] = sum('word_site_resolution' in row for row in rows)
+        if status_observer is not None:
+            report['display_status_observer'] = status_observer
         if retake_observer is not None:
             for edge in ('ending','opening'):
                 if any(f'replacement_{edge}_confirmation' in row for row in rows):

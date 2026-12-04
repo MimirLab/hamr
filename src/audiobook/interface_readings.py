@@ -39,7 +39,8 @@ DETAILED_STANDALONE = re.compile(START + rf'\[[ \t]*(?P<label>{DETAILED_LABEL}|{
                                  rf'(?:{OLD_RANK}{END})?(?P<colon>:)?(?=[ \t,.!?;…]|$)')
 CLAIM_STATUS = re.compile(r'^[ \t]*(?:(?:You have entered(?: a)? safe zone)(?P<gap>[ \t]+)|'
                           r'Faction:[ \t]*)(?P<value>\[unclaimed\])(?=[ \t]*[.!?]?[ \t]*$)',re.I)
-EMPTY_FIELD = re.compile(r'^[ \t]*(?:Class|Spirit (?:Tool|Weapon)|Titles?|Laws?):[ \t]*'
+EMPTY_LABEL = r'(?:Class|Spirit (?:Tool|Weapon)|Titles?|Laws?)'
+EMPTY_FIELD = re.compile(rf'^[ \t]*(?P<label>{EMPTY_LABEL}):[ \t]*'
                          r'(?P<value>N/A)(?=[ \t]*[.!?]?[ \t]*$)',re.I)
 PARTS = re.compile(rf'(?:(?P<domain>{DOMAIN})[ \t]*[–—-][ \t]*)?'
                    rf'(?P<rarity>{RARITY})(?:[ \t]+\((?P<grade>[A-Z])\))?')

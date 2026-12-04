@@ -706,3 +706,60 @@ def test_display_count_does_not_treat_a_contested_quantity_as_a_connector():
     unit = {'text':'Treasure: one drop to two drops','cast':{'speaker':ROLE,'evidence':[witness]}}
     observed = 'Treasure, one drop, 2 two drops.'
     assert transition_observation(unit,observed,{'upgrade':source})==(observed,None)
+
+
+def test_display_panel_spellings_preserve_exact_fields_and_values(monkeypatch):
+    from audiobook import qa_cache
+    from audiobook.cast_displays import ROLE
+    from audiobook.core import digest
+    from audiobook.display_speech_qa import check_statuses,display_sources,status_observation
+
+    blocks = {'name':'Mara Reed','class':'Class: N/A','titles':'Titles: N/A',
+              'level':'Essence Level 7','points':'Unused points: 0->2'}
+    document = {'blocks':[{'id':id,'role':'body','source':source,'locator':{}}
+                          for id,source in blocks.items()]}
+    job = {'document':document,'plan':{'full_cast':True}}
+    sources = display_sources(job)
+    parts = [{'block':id,'start':0,'end':len(source)} for id,source in blocks.items()]
+    evidence = [{**part,'sha256':digest(blocks[part['block']].encode())} for part in parts]
+    expected = 'Mara Reed Class: N A. Titles: N/A Essence Level 7 Unused points: zero to two'
+    unit = {'id':'panel','text':expected,'cast':{'speaker':ROLE,'reading_parts':parts,'evidence':evidence}}
+    primary = 'Marareed, Class NA, titles NA. Essence level 7, unused points, 0 to 2.'
+    clearer = 'Mara Reed. Class N.A. Titles N.A. Essence level 7. Unused points 0 to 2.'
+    revised,edits = status_observation(unit,primary,sources)
+    assert c(revised)==c(expected)
+    assert [(edit['kind'],edit['block']) for edit in edits]==[
+        ('panel_heading','name'),('empty_field','class'),('empty_field','titles')]
+    assert c(status_observation(unit,clearer,sources)[0])==c(expected)
+    for wrong in (primary.replace('7','8'),primary.replace('0 to 2','2 to 0'),
+                  primary.replace('Class NA','Class NI'),primary.replace('Class NA','Class nah'),
+                  primary.replace('titles NA','titles'),primary.replace('Marareed','Marawreed')):
+        assert status_observation(unit,wrong,sources)==(wrong,None)
+    changed = {**evidence[1],'sha256':digest(b'old field')}
+    protected_unit = {**unit,'cast':{**unit['cast'],'evidence':[evidence[0],changed,*evidence[2:]]}}
+    assert status_observation(protected_unit,primary,sources)==(primary,None)
+    narrator = {**unit,'cast':{**unit['cast'],'speaker':'narrator'}}
+    assert status_observation(narrator,primary,sources)==(primary,None)
+    assert status_observation(unit,primary,{**sources,'class':'Class: Warrior'})==(primary,None)
+
+    first = {'model_files':{'model.bin':'primary'}}
+    second = {'model_files':{'model.bin':'independent'}}
+    initial = {'comparison_text':primary,'observation_warnings':[],'audio_seconds':8,'pcm_sha256':'exact-take'}
+    for transcription,confirmed in (
+        (clearer,True), (clearer.replace('Mara Reed','Mara Read'),False),
+        (clearer.replace('7','8'),False),(None,False),
+    ):
+        row = dict(initial)
+        raw = {'text':transcription,'timing_kind':'unavailable','segments':[]} if transcription else None
+
+        def observe(_store,_job,targets,_python,_model,excluded,**kwargs):
+            assert targets==[(unit,row)] and excluded=={'primary'}
+            return second,{'panel':raw} if raw else {}
+
+        monkeypatch.setattr(qa_cache,'observe_subset',observe)
+        check_statuses(None,job,[(unit,row)],sources,first,None,None)
+        assert ('display_status_resolution' in row)==confirmed
+        if confirmed:
+            assert row['display_status_resolution']['independent_observation']==raw
+        else:
+            assert row['comparison_text']==primary

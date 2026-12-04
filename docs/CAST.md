@@ -141,6 +141,8 @@ A Game Interface objective counter such as `Objectives met: 1/3` reads as “Obj
 
 The Game Interface also reads claim status and empty stat fields. It says “unclaimed” in a safe-zone or faction field and spells out `N/A` in class, spirit equipment, title, and law fields. A skill’s rarity, letter grade, and named mastery are spoken in print order. When an EPUB puts a skill announcement and its structured upgrade on consecutive paragraphs, Hamr can suggest both paragraphs for the Game Interface and speak both ends of the transition.
 
+Speech QA can resolve a transcript that writes `NA` for printed `N/A` or joins the words of a panel heading. Resolution requires the exact displayed source rows and a matching independent transcript of the same recording. Incorrect initials, names, and numbers stay reviewable.
+
 Explicit teenage introductions inform casting when the same paragraph immediately gives the introduced figure a verified speaking turn.
 Hamr carries a printed description or reporting pronoun into casting when it belongs to the saved speaker of that quote. Conflicting clues leave the existing portrayal evidence in place.
 
