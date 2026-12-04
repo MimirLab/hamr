@@ -16,7 +16,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v96'
+POLICY='bounded-english-composed-scale-typed-v97'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -137,6 +137,22 @@ YEAR_DECADES=('twenties','thirties','forties','fifties','sixties','seventies','e
 LEVEL_DECADES={word:10*index for index,word in enumerate(YEAR_DECADES,2)}
 SPOKEN_LEVEL_DECADE=re.compile(
     rf"(?P<prefix>\blevels?[ \t]+)(?P<decade>{'|'.join(LEVEL_DECADES)})(?![\w'’\-])",re.I)
+PLURAL_CARDINAL_WORDS = {
+    **LEVEL_DECADES,
+    **{word+'s':value for word,value in SMALL_VALUES.items() if 10 <= value < 20},
+    **{f'{tens} {digit}':value+int(last)
+       for tens,value in TENS_VALUES.items() for digit,last in DIGIT_PLURALS.items() if last!='0'},
+}
+PLURAL_NUMBER_WORDS = '|'.join(PLURAL_CARDINAL_WORDS).replace(' ',r'(?:[ \t]+|[-‐‑])')
+PLURAL_NUMBER = re.compile(
+    r"(?:(?<![\w+−./\\\-‐‑])|(?<=\bmid[-‐‑])|(?<=\bsub[-‐‑]))"
+    rf"(?:(?P<written>[1-9][0-9])['’]?s|(?P<spoken>(?i:{PLURAL_NUMBER_WORDS})))"
+    r"(?![\w'’+/\-‐‑\\]|[.,][0-9])")
+PLURAL_NUMBER_CUE = re.compile(
+    r'\b(?:the|their|his|her|my|your|our|its|few|both|early|mid|late|low|high|top|levels?|ranks?)'
+    r'(?:[ \t]+sub)?[ \t\-‐‑]*\Z',re.I)
+PLURAL_NUMBER_LIST = re.compile(r'(?:[ \t]*,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or|to)[ \t]+)',re.I)
+DURATION_AFTER_NUMBER = re.compile(r'[ \t]+(?:delays?|intervals?|pauses?|timeouts?|timers?|waits?)\b',re.I)
 YEAR_ONES='|'.join(SMALL[1:10])
 YEAR_TAIL='|'.join(SMALL[10:20])+r'|(?:'+ '|'.join(YEAR_TENS)+r')(?:[ -]+(?:'+YEAR_ONES+r'))?|oh[ -]+(?:'+YEAR_ONES+r')'
 SPOKEN_YEAR=re.compile(r'\b('+YEAR_PREFIX+r')[ -]+('+ '|'.join(YEAR_DECADES)+r'|'+YEAR_TAIL+r')\b',re.I)
@@ -199,6 +215,45 @@ def word_context(text,start,end):
         return re.sub(r'\W','',items[-1 if last else 0]).casefold() if items else ''
 
     return adjacent(text[max(0,start-90):start],True),adjacent(text[end:end+90],False)
+
+
+def plural_number_observation(expected,observed):
+    """Recover the same plural value at the corresponding printed site."""
+    sources = []
+    for match in PLURAL_NUMBER.finditer(expected):
+        start,end = match.span()
+        if not match['written'] or DURATION_AFTER_NUMBER.match(expected,end):
+            continue
+        following_list = sources and PLURAL_NUMBER_LIST.fullmatch(expected[sources[-1].end():start])
+        if following_list or PLURAL_NUMBER_CUE.search(expected[max(0,start-90):start]):
+            sources.append(match)
+    if not sources:
+        return observed
+
+    def value(match):
+        return int(match['written']) if match['written'] else PLURAL_CARDINAL_WORDS[
+            re.sub(r'[ \t\-‐‑]+',' ',match['spoken'].casefold())]
+
+    def context(text,match):
+        # Adjacent plural numbers can also appear in different notation.
+        def marker(neighbor):
+            return f'pluralnumber{value(neighbor)}'
+
+        left = PLURAL_NUMBER.sub(marker,text[max(0,match.start()-90):match.start()])
+        right = PLURAL_NUMBER.sub(marker,text[match.end():match.end()+90])
+        return word_context(left+' '+right,len(left),len(left)+1)
+
+    intended = {}
+    for match in sources:
+        neighbors = context(expected,match)
+        if any(neighbors):
+            intended.setdefault((value(match),neighbors),set()).add(match[0])
+
+    def recover(match):
+        forms = intended.get((value(match),context(observed,match)),())
+        return next(iter(forms)) if len(forms)==1 else match[0]
+
+    return PLURAL_NUMBER.sub(recover,observed)
 
 
 def roman_part_observation(expected,observed):
@@ -633,6 +688,7 @@ def notation_observation(expected, observed, *, name_roles=None):
     observed=roman_part_observation(expected,observed)
     observed=contextual_masked_years(expected,observed)
     observed=contextual_years(expected,observed)
+    observed=plural_number_observation(expected,observed)
     observed=domain_notation(expected,observed)
     observed=email_notation(expected,observed)
     observed=filename_notation(expected,observed)

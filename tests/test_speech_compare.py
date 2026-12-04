@@ -35,6 +35,32 @@ def test_rank_decades_retain_their_number_and_plural_scope():
     assert c('It took 30s to descend one level.') != c('It took thirties to descend one level.')
 
 
+def test_spoken_plural_numbers_match_the_printed_value_with_local_scope():
+    from audiobook.speech_compare import notation_observation as compare
+
+    for source,observed in (
+        ('She was in her early 20s when it started.', 'She was in her early twenties when it started.'),
+        ('They were in the low- to mid- 40s.', 'They were in the low to mid forties.'),
+        ('The team was mostly in the Level 30s and 40s.', 'The team was mostly in the level thirties and forties.'),
+        ('There were a few 47s, 48s in there.', 'There were a few forty sevens, forty-eights in there.'),
+        ("It felt like the 80's in that shop.", 'It felt like the eighties in that shop.'),
+        ('They were already in their mid-20s.', 'They were already in their mid twenties.'),
+    ):
+        assert c(compare(source,observed))==c(source)
+    for source,observed in (
+        ('She was in her late 20s when it started.', 'She was in her late thirties when it started.'),
+        ('There were a few 47s, 48s in there.', 'There were a few forty sevens, forty-sevens in there.'),
+        ('There were a few 47s, 48s in there.', 'There were a few forty sevens in there.'),
+        ('They were in the 80s at the time.', 'They were in the nineteen eighties at the time.'),
+        ('It took 30s to descend.', 'It took thirties to descend.'),
+        ('He enabled the 30s timeout.', 'He enabled the thirties timeout.'),
+        ('She signed onto the XR-47s unit.', 'She signed onto the XR forty sevens unit.'),
+        ('The 40S subunit is smaller.', 'The forties subunit is smaller.'),
+        ('She wrote those in her 20s.', 'She bought those in her twenties.'),
+    ):
+        assert c(compare(source,observed))!=c(source)
+
+
 def test_letter_grade_comparison_requires_the_exact_modifier():
     from audiobook.rank_modifiers import spoken_notation
 
