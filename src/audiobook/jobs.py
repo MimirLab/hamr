@@ -567,7 +567,8 @@ def summary(store,j):
     qa_progress=None
     try:
         recorded=loadjson(store.path(j)/'qa-progress.json')
-        if recorded['plan_sha256']==j['plan']['plan_sha256']:
+        if (recorded['plan_sha256']==j['plan']['plan_sha256']
+                and recorded.get('revision',j['revision'])==j['revision']):
             qa_progress={**recorded,'resume':resume_command}
     except (OSError,ValueError,KeyError): pass
     units = j['plan']['utterances']

@@ -337,6 +337,66 @@ def test_interrupted_batch_resumes_completed_observations(case,monkeypatch):
     monkeypatch.setattr(cache.subprocess,'run',run);before=len(calls);qa(case)
     assert len(calls)-before==len(s.get(jid)['plan']['utterances'])-1
 
+def test_word_site_progress_survives_interruption_and_resumes_exact_saved_takes(case,monkeypatch,capsys):
+    from audiobook import operator_cli
+    from audiobook.cli import main
+
+    store,jid,primary,_,_,clips = case
+    job = store.get(jid)
+    first,second = job['plan']['utterances'][0],job['plan']['utterances'][-1]
+    first['text'] = 'Careful crews guide heavy wagons over narrow roads today.'
+    second['text'] = 'Steady workers carry blue flags across the field today.'
+    store.save(job)
+    clips()
+    secondary = {'model_files':{'model.bin':'independent verifier'}}
+    monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
+                        secondary if Path(model).name=='control-second' else primary)
+    monkeypatch.setattr(cache,'BATCH_SIZE',1)
+    for unit,word,replacement in ((first,'heavy','empty'),(second,'blue','green')):
+        take = clip_key(unit,job)
+        raw = {'text':unit['text'].replace(word,replacement),'segments':[],
+               'seconds':2.9,'timing_kind':'unavailable'}
+        cache.write_observation(store,take,valid_clip(store,take),primary,raw)
+
+    path = store.path(job)/'qa-progress.json'
+    asked = []
+    interrupted = True
+    recognize = cache.recognize
+
+    def observe(python,model,batch):
+        if Path(model).name!='control-second':
+            return recognize(python,model,batch)
+        stage = loadjson(path)['supplemental']
+        assert stage['stage']=='word_sites' and stage['total_unique_takes']==2
+        assert stage['reused_observations']==(0 if interrupted else 1)
+        [request] = batch
+        identity = request['utterance']
+        asked.append(identity)
+        if interrupted and identity==second['id']:
+            raise KeyboardInterrupt
+        original = next(row['text'] for row in (first,second) if row['id']==identity)
+        return [{'text':original,'segments':[],'seconds':2.9,'timing_kind':'unavailable'}]
+
+    monkeypatch.setattr(cache,'recognize',observe)
+    with pytest.raises(KeyboardInterrupt):
+        qa(case,require_review=True,second_model=Path('/control-second'))
+    saved = loadjson(path)
+    assert saved['phase']=='interrupted_or_failed'
+    assert saved['completed_utterances']==len(job['plan']['utterances'])
+    assert saved['supplemental']['completed_unique_takes']==1
+    assert operator_cli.snapshot(store.root,job)['speech_checks']['supplemental']==saved['supplemental']
+    assert main(['--home',str(store.root),'status',jid])==0
+    assert 'Speech QA word-site checks · 1 of 2 takes saved' in capsys.readouterr().out
+    assert 'speech_checks' not in operator_cli.snapshot(store.root,{**job,'revision':job['revision']+1})
+
+    interrupted = False
+    result = qa(case,require_review=True,second_model=Path('/control-second'))
+    assert asked==[first['id'],second['id'],second['id']]
+    assert result['flagged_passages']==0
+    terminal = loadjson(path)
+    assert terminal['phase']=='checks_complete' and 'supplemental' not in terminal
+
+
 def test_changed_observer_and_retake_invalidate_cache(case):
     s,jid,profile,calls,_,clips=case;qa(case);profile['worker']='new observer';before=len(calls);qa(case);assert len(calls)>before
     old=s.get(jid);repair(s,jid,retake=old['plan']['utterances'][0]['id']);clips();before=len(calls);qa(case)

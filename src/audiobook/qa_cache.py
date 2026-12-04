@@ -113,7 +113,28 @@ def read_observation(store,k,receipt,identity):
     return _read_saved_observation(p,receipt['sha256'],key(identity))
 
 
-def observe_subset(store, job, targets, python, model, existing, *, label, saved=None, recheck=False):
+def write_verification_progress(store, job, phase, *, supplemental=None):
+    """Keep the completed primary counts beside the current verification phase."""
+    path = store.path(job)/'qa-progress.json'
+    binding = {'job':job['id'],'revision':job['revision'],'plan_sha256':job['plan']['plan_sha256']}
+    try:
+        progress = loadjson(path)
+    except (OSError,ValueError):
+        progress = {}
+    if not isinstance(progress,dict) or any(progress.get(key)!=value for key,value in binding.items()):
+        progress = {}
+    progress.update(binding,schema_version=1,phase=phase,eta_seconds=None,updated=time.time(),
+                    meaning='Last durable QA checkpoint. Worker activity and audio approval are tracked separately.')
+    if supplemental is not None:
+        progress['supplemental'] = supplemental
+    else:
+        progress.pop('supplemental',None)
+    with contextlib.suppress(OSError):
+        writejson(path,progress)
+
+
+def observe_subset(store, job, targets, python, model, existing, *, label, saved=None, recheck=False,
+                   stage=None):
     """Observe selected current takes with a distinct checker and cache each complete batch."""
     if not targets or (model is None and saved is None):
         return None, {}
@@ -141,20 +162,35 @@ def observe_subset(store, job, targets, python, model, existing, *, label, saved
                 pending[k] = ({'utterance': unit['id'], 'path': str(store.root/'clips'/k/'audio.pcm')}, receipt, unit)
         requested[unit['id']] = k
     work = list(pending.items())
-    total = len(observations)+len(work)
-    for offset in range(0, len(work), BATCH_SIZE):
-        batch = work[offset:offset+BATCH_SIZE]
-        try:
-            recognized = recognize(python, model, [clip for _,(clip,_,_) in batch])
-        except Error:
-            break
-        for (k, (_, receipt, unit)), raw in zip(batch, recognized, strict=True):
-            latest = valid_take(store, job, unit, k)
-            if not latest or latest['sha256'] != receipt['sha256']:
-                raise Error('qa_clip_changed', 'PCM changed during supplemental speech checking.')
-            write_observation(store, k, latest, identity, raw)
-            observations[k] = raw
-        print(f'{label}: {len(observations)}/{total} saved takes.', file=sys.stderr,flush=True)
+    total = len(set(requested.values()))
+    reused = len(observations)
+
+    def checkpoint(phase='supplemental_checks'):
+        if stage is not None:
+            write_verification_progress(store,job,phase,supplemental={
+                'stage':stage,'label':label,'observer_sha256':key(identity),
+                'completed_unique_takes':len(observations),'total_unique_takes':total,
+                'reused_observations':reused})
+
+    checkpoint()
+    try:
+        for offset in range(0, len(work), BATCH_SIZE):
+            batch = work[offset:offset+BATCH_SIZE]
+            try:
+                recognized = recognize(python, model, [clip for _,(clip,_,_) in batch])
+            except Error:
+                break
+            for (k, (_, receipt, unit)), raw in zip(batch, recognized, strict=True):
+                latest = valid_take(store, job, unit, k)
+                if not latest or latest['sha256'] != receipt['sha256']:
+                    raise Error('qa_clip_changed', 'PCM changed during supplemental speech checking.')
+                write_observation(store, k, latest, identity, raw)
+                observations[k] = raw
+            checkpoint()
+            print(f'{label}: {len(observations)}/{total} saved takes.', file=sys.stderr,flush=True)
+    except BaseException:
+        checkpoint('interrupted_or_failed')
+        raise
     return identity, {uid:observations[k] for uid,k in requested.items() if k in observations}
 
 

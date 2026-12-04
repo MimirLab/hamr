@@ -77,7 +77,7 @@ def check_words(store, job, disputes, roles, primary, python, model, *, saved=No
             targets.append((unit, row))
     identity, observations = observe_subset(
         store, job, targets, python, model, {model_fingerprint(primary)},
-        label='Speech QA word-site checks', saved=saved, recheck=recheck)
+        label='Speech QA word-site checks', saved=saved, recheck=recheck, stage='word_sites')
     for unit, row in targets:
         if (raw := observations.get(unit['id'])) is None:
             continue

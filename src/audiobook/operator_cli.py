@@ -193,10 +193,15 @@ def snapshot(root, job, *, content=False, verify=False):
     for name, file in (('speech_checks', 'qa-progress.json'), ('pipeline', 'pipeline.json')):
         try:
             progress = json.loads((root / 'jobs' / jid / file).read_text())
-            if progress['plan_sha256'] == result['plan_sha256']:
+            current_revision = name!='speech_checks' or progress.get('revision',revision)==revision
+            if progress['plan_sha256'] == result['plan_sha256'] and current_revision:
                 fields = ('phase', 'updated', 'observed_unique_takes', 'remaining_unique_takes',
                           'completed_utterances', 'total_utterances', 'reused_observations', 'eta_seconds')
                 result[name] = {k: progress[k] for k in fields if k in progress}
+                if name=='speech_checks' and isinstance(stage:=progress.get('supplemental'),dict):
+                    fields = ('stage','label','observer_sha256','completed_unique_takes',
+                              'total_unique_takes','reused_observations')
+                    result[name]['supplemental'] = {k:stage[k] for k in fields if k in stage}
         except (OSError, ValueError, KeyError, TypeError):
             pass
     if intake:=job.get('intake'):

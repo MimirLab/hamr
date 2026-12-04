@@ -255,7 +255,8 @@ def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,mode
             candidates.append((unit,row,attempt))
     targets = [(unit,row) for unit,row,_ in candidates]
     identity, observed = observe_subset(store,job,targets,python,model,{model_fingerprint(primary)},
-                                        label='Speech QA replacement boundaries',saved=saved,recheck=recheck)
+                                        label='Speech QA replacement boundaries',saved=saved,recheck=recheck,
+                                        stage='replacement_boundaries')
     for unit,row,(field,flag) in candidates:
         raw = observed.get(unit['id'])
         result = reading(unit,row,raw,roles,identity) if raw is not None else None
@@ -279,7 +280,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         listening_keys={r['clip_key'] for r in j.get('listening_findings',[]) if r['status']=='open'}
         if not all_clips: utterances=[u for i,u in enumerate(utterances) if i in (0,len(utterances)-1) or re.search(r'\d|\bnot\b|\bnever\b|--',u['text']) or mathematical_markers(u['text']) or clip_key(u,j) in listening_keys]
         if not utterances: raise Error('qa_empty','No eligible speech passages.')
-        from .qa_cache import audible_text, observe
+        from .qa_cache import audible_text, observe, write_verification_progress
         historical_challengers={}
         saved_name_observer=None
         saved_name_challenger=None
@@ -296,6 +297,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                                     for row in previous['rows'] if 'challenger_observation' in row}
         else:
             observations,observer,checkpoint=observe(store,j,utterances,python,model)
+        write_verification_progress(store,j,'comparing')
         from collections import defaultdict
         by_take, by_reading=defaultdict(list), defaultdict(list)
         source=j['document']['source_sha256']
@@ -412,9 +414,11 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             from .asr_fluid import screen
             from .checks_setup import configured
             if (configured(store) or {}).get('requested_profile')!='whisper':
+                write_verification_progress(store,j,'speech_diagnostic')
                 if diagnostic:=screen(store,j,rows):
                     report['speech_diagnostic']=diagnostic
         dest=store.path(j)/f'qa-r{j["revision"]}.json'
+        write_verification_progress(store,j,'finalizing')
         if not require_review:
             writejson(dest,report)
         if require_review:
@@ -446,6 +450,10 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 j['status']='needs_review' if j['plan']['issues'] else ('ready' if verify_publication(final_path(j),j) else 'queued')
             writejson(dest,report)
             store.save(j)
+        phase = 'report_complete'
+        if require_review:
+            phase = 'listening_review_required' if j['audio_review'] else 'checks_complete'
+        write_verification_progress(store,j,phase)
         result={'schema_version':1,'status':j['status'],'job':jid,'clips_checked':len(rows),'wer':report['wer'],'flagged_passages':report['flagged_passages'],'report':str(dest),'primary_profile':report['primary_profile'],'device':report['device'],'prompt':None,'planned_output':str(final_path(j)/'book.m4b'),'observation_checkpoints':checkpoint}
         if require_review and j.get('audio_review'):
             result.update(message='Flagged audio needs a listening check before publication.',

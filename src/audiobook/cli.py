@@ -52,6 +52,9 @@ def emit(value,json_mode=False):
             total = value.get('total_unique_takes')
             count = f'{verified:,} of {total:,}' if total is not None else f'{verified:,}'
             print(f'Saved audio matches {count} takes in the current plan.')
+        if (qa_progress:=value.get('qa_progress')) and (stage:=qa_progress.get('supplemental')):
+            print(f'{stage["label"]} · {stage["completed_unique_takes"]:,} of '
+                  f'{stage["total_unique_takes"]:,} takes saved')
         if cast_progress and 'roles_to_refresh' in cast_progress:
             count = cast_progress['roles_to_refresh']
             print(f'Character evidence refresh · {count:,} affected {"role" if count==1 else "roles"}')

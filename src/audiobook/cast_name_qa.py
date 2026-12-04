@@ -226,7 +226,8 @@ def check_spellings(store, job, disputes, role_names, primary, python, model, *,
             targets.append((unit,row,candidate))
     identities = {model_fingerprint(primary)}
     identity,observations = observe_subset(store,job,[(unit,row) for unit,row,_ in targets],python,model,identities,
-                                           label='Speech QA name checks',saved=saved_observer,recheck=recheck)
+                                           label='Speech QA name checks',saved=saved_observer,recheck=recheck,
+                                           stage='cast_names')
     challenged = []
     for unit,row,candidate in targets:
         if (raw:=observations.get(unit['id'])) is None:
@@ -247,7 +248,8 @@ def check_spellings(store, job, disputes, role_names, primary, python, model, *,
     if not recheck and primary.get('profile')=='fluid-int8' and (configuration:=configured(store)):
         third = Path(configuration['model'])
     challenger,observations = observe_subset(store,job,challenged,python,third,identities,
-                                             label='Speech QA name checks',saved=saved_challenger,recheck=recheck)
+                                             label='Speech QA independent name checks',saved=saved_challenger,
+                                             recheck=recheck,stage='cast_name_confirmation')
     for unit,row in challenged:
         if (raw:=observations.get(unit['id'])) is None:
             continue
