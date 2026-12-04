@@ -62,7 +62,7 @@ STARTLED_MOVEMENT = re.compile(
     r'(?: (?:backward|sideways|back|down)|(?: and (?:fell|staggered|stumbled))?'
     r' (?:into|onto|over|on|against|off) [^.!?;“”"\n]{1,65})?\.[ \t]*',re.I)
 DIRECTED_REACTION = re.compile(r'[ \t]*(?:Then[ \t]+)?(?P<subject>he|she) '
-                               r'(?:pouted|scowled|glared|frowned|grinned|smiled) at (?:him|her)\.[ \t]*',re.I)
+                               r'(?:pouted|scowled|glared|frowned|grinned|smiled) at (?P<other>him|her)\.[ \t]*',re.I)
 OCCURRENCE_QUESTION = re.compile(
     r"(?:[^!.?\n]{1,25}![ \t]+)?how(?:['’]d| (?:did|could)) you (?:know|hear|see|notice|spot|find)\b"
     r"[^.!?\n]{0,55}\b(?:I|me|my)\b[^.!?\n]{0,55}\?",re.I)
@@ -77,8 +77,25 @@ GREETING_QUESTION = re.compile(r"\bhow(?:['’]ve| have| are) you(?: been| doing
 RETURNED_GREETING = re.compile(r'(?:mm+\.[ \t]+)?(?:me too|so have I|I have too)[.!]',re.I)
 INTERRUPTING_ARRIVAL = re.compile(
     rf'(?:At that (?:point|moment)|Just then|Then),?[ \t]+(?P<entrant>{NAME}) '
-    r'(?:emerged|stepped|came) from behind (?:him|her)\.[ \t]+'
+    r'(?:emerged|stepped|came) from behind (?P<other>him|her)\.[ \t]+'
     rf'(?:And |Then )?(?P<actor>{NAME}) (?:gasped|blinked|started|turned|stiffened)\.')
+GREETING_PERSPECTIVE = re.compile(
+    r"[ \t]+(?:(?:was|wasn['’]t) (?:especially |particularly )?interested|wanted|planned|thought|considered)\b"
+    r'[^.!?\n]{1,110}[.!?][^\n]{0,360}',re.I)
+GREETING_ASIDE = re.compile(r'After that,[ \t]+[^\n]{1,160}',re.I)
+TURNS_TO_GREETER = re.compile(
+    r'(?P<focus>he|she) (?:stilled|paused|stopped)\.[ \t]*\n'
+    r'(?P=focus) (?:felt|sensed|heard) something (?:coming|moving|creeping|approaching) (?:up )?behind '
+    r'(?P<other>him|her)\.[^\n]{0,130}\n'
+    r'(?P=focus) (?:whirled|spun|turned) around(?:, [^.!?\n]{1,55})?\.',re.I)
+INSPECTS_ENTRANT = re.compile(
+    rf'(?i:[ \t]*(?P<speaker>he|she) said\.[ \t]+(?P=speaker) (?:came up close and )?'
+    rf'(?:looked at|inspected|examined) (?P<other>him|her)(?:, [a-z]+ing)?,? and )'
+    rf'(?P<entrant>{NAME}) (?i:blinked|flinched|shifted|stared)\.[ \t]*')
+ASKS_ABOUT_ENTRANT = re.compile(
+    rf'(?i:[ \t]*(?P<speaker>he|she) (?:looked|glanced) (?:up |back |over )?at )'
+    rf'(?P<listener>{NAME})\.[ \t]*')
+WHERE_FROM = re.compile(r"where(?:['’]d| did) you (?:get|find|meet) (?P<other>him|her)\?",re.I)
 SURPRISED_ELAPSED = re.compile(r"It(?:['’]s| has) been (?:like |only |just )?[^.!?\n]{4,60}[.!]",re.I)
 RECOGNIZES_CONFUSION = re.compile(r"[ \t]+didn['’]t understand\.[ \t]+[^“”\"\n]{3,90}\bconfusion\.[ \t]*",re.I)
 COST_REPORT = re.compile(
@@ -507,7 +524,7 @@ def questions_after_a_startled_outcry(sequence,pos,scene):
             yield assignments(actor,row),proof,set()
 
 
-def greeting_after_silence(sequence,pos,scene):
+def greeting_after_silence(sequence,pos,scene,*,confirm_addressee=False):
     """Follow the same speaker across the listener's silent beat and answered greeting."""
     row = sequence.row(pos,scene,2)
     if (not row or not bare(row) or not GREETING_INTERJECTION.fullmatch(row.words(0))
@@ -542,11 +559,52 @@ def greeting_after_silence(sequence,pos,scene):
     if (not introduction or names.get(introduction['actor'])!=speaker
             or not (entrant:=names.get(introduction['entrant'])) or entrant==speaker):
         return
-    # The addressee is still open. Include any grounded reply owner in the
-    # witness, but leave the short reply to the independent speaker check.
     actors = {speaker,sequence.owner(answer)}
     if proof:=sequence.proof(pos-2,pos+2,scene,actors):
         yield assignments(speaker,continues),[*proof,*verified_parts((sequence.blocks[pos+3],))],set()
+    if confirm_addressee and sequence.owner(continues)==speaker:
+        yield from greeting_addressee(sequence,pos,scene,answer,speaker,entrant,motion,introduction)
+
+
+def greeting_addressee(sequence,pos,scene,answer,speaker,entrant,motion,introduction):
+    """Bind the reply when the focal listener is also the person asked about the entrant."""
+    beats = [sequence.text(index) for index in range(pos-5,pos-2)]
+    if not all(beats) or any(sequence.turns.get(index) for index in range(pos-5,pos-2)):
+        return
+    reaction = TURNS_TO_GREETER.fullmatch('\n'.join(beat.strip() for beat in beats))
+    if not reaction:
+        return
+    other = {'he':'him','she':'her'}[reaction['focus'].casefold()]
+    if any(match['other'].casefold()!=other for match in (motion,introduction,reaction)):
+        return
+    first = pos-6
+    if GREETING_ASIDE.fullmatch((sequence.text(first) or '').strip()) and not sequence.turns.get(first):
+        first -= 1
+    listener = started_by(sequence,first,scene,GREETING_PERSPECTIVE)
+    if not listener or listener in (speaker,entrant) or sequence.turns.get(first):
+        return
+    if not sequence.proof(first,pos-3,scene,{listener}):
+        return
+
+    looks = sequence.row(pos+4,scene,1)
+    asks = sequence.row(pos+5,scene,1)
+    if not looks or looks.before.strip() or not asks or asks.after.strip():
+        return
+    inspection = INSPECTS_ENTRANT.fullmatch(looks.after)
+    address = ASKS_ABOUT_ENTRANT.fullmatch(asks.before)
+    question = WHERE_FROM.match(asks.words())
+    if not inspection or not address or not question:
+        return
+    names = sequence.names(scene)
+    if (names.get(inspection['entrant'])!=entrant or names.get(address['listener'])!=listener
+            or inspection['other'].casefold()!=question['other'].casefold()
+            or any(match['speaker'].casefold()!=motion['subject'].casefold() for match in (inspection,address))
+            or not compatible(sequence.roles[listener],reaction['focus'].casefold())
+            or not compatible(sequence.roles[entrant],{'him':'he','her':'she'}[question['other'].casefold()])
+            or any(sequence.owner(row) not in (None,speaker) for row in (looks,asks))):
+        return
+    if proof:=sequence.proof(first,pos+5,scene,{speaker,listener,entrant}):
+        yield assignments(listener,answer),proof,set()
 
 
 def price_amount(text):
@@ -645,6 +703,6 @@ def witnessed_turns(sequence, *, identity_revision=0):
             yield from refuses_addressed_instruction(sequence,pos,scene)
             yield from explains_own_comparison(sequence,pos,scene)
             if identity_revision>=243:
-                yield from greeting_after_silence(sequence,pos,scene)
+                yield from greeting_after_silence(sequence,pos,scene,confirm_addressee=identity_revision>=247)
         elif len(group)==3:
             yield from repeats_out_loud(sequence,pos,scene)

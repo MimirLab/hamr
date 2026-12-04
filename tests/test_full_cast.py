@@ -8293,6 +8293,57 @@ def test_interrupted_greeting_keeps_the_speaker_across_a_silent_beat(quiet,subje
         assert row==prior[row['id']]
 
 
+@pytest.mark.parametrize(('focus','aside','address','topic','answer','supported'),[
+    ('Piers','','Piers','him','“Good.”',True),
+    ('Piers','After that, perhaps he would see the view…','Piers','him','“Good.”',True),
+    ('Jude','','Piers','him','“Good.”',False),
+    ('Piers','','Jude','him','“Good.”',False),
+    ('Piers','','Piers','her','“Good.”',False),
+    ('Piers','After that, Jude thought he would leave.','Piers','him','“Good.”',False),
+    ('Piers','','Piers','him','“Good,” said Jude.',False),
+])
+def test_answered_greeting_keeps_the_focal_addressee(focus,aside,address,topic,answer,supported):
+    from audiobook.core import Block, Document, digest
+    from audiobook.planner import RULES, plan
+    from audiobook.pronunciation import words
+
+    blocks = [
+        Block('opening','“Come here,” said Piers. “Wait by the door,” said Nola.',{}),
+        Block('focus',f'{focus} wanted to see the map. Then he would check the stairs.',{}),
+    ]
+    if aside:
+        blocks.append(Block('aside',aside,{}))
+    blocks.extend((
+        Block('stillness','He stopped.',{}),
+        Block('approach','He heard something creeping up behind him.',{}),
+        Block('turn','He turned around.',{}),
+        Block('outcry','And Nola shrieked. She stumbled backward. Then she frowned at him. “How did you spot me?”',{}),
+        Block('pause','“…”',{}),
+        Block('greeting','“Pfft.” She brushed a strand of hair out of her face. “Anyway. How have you been?”',{}),
+        Block('answer',answer,{}),
+        Block('continued','“Mm. Me too. I have so much to show you—”',{}),
+        Block('arrival','Just then, Jude stepped from behind him. And Nola gasped.',{}),
+        Block('inspection','“Oh!” she said. She inspected him, squinting, and Jude blinked.',{}),
+        Block('question',f'She looked up at {address}. “Where did you meet {topic}?”',{}),
+        Block('jude','“Pleased to meet you,” said Jude.',{}),
+    ))
+    doc = Document('The walkway','text','confirmed-greeting-addressee',blocks)
+    old,new = (plan(doc,{'full_cast':True},rule_revision=rules) for rules in ('faithful-343',RULES))
+    old_quote,reply = (next(row for row in result['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='answer')
+                       for result in (old,new))
+    assert [word for row in new['utterances'] for word in words(row['text'])]==[
+        word for row in old['utterances'] for word in words(row['text'])]
+    assert reply['parts']==old_quote['parts']
+    if not supported:
+        assert reply==old_quote
+        return
+    speakers = {role['id']:role['label'] for role in new['full_cast']['roles']}
+    assert speakers[reply['speaker']]=='Piers' and reply['basis']=='verified_cast_report'
+    assert reply['attribution_witness']['parts']==[
+        {'block':block.id,'start':0,'end':len(block.source),'visible_sha256':digest(block.source.encode())}
+        for block in blocks[1:-1]]
+
+
 @pytest.mark.parametrize(('source','expected'),[
     ("Once she reached the 'Glass House' hotel, a uniformed receptionist checked her into an upstairs room—"
      '“Courtesy of Ms. Rowen, madam.” The curtains were open.', 'the receptionist'),
