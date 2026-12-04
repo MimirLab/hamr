@@ -174,6 +174,65 @@ def export_assignments(job):
     return result
 
 
+def reference_changes(job, proposed):
+    """Recognize an explicit reference-only edit of the saved or exported recipe."""
+    plan = job['plan']
+    if not plan.get('full_cast') or not isinstance(proposed,dict):
+        return {}
+    saved = plan['policy']['full_cast']
+    if saved is True:
+        saved = {}
+    if not isinstance(saved,dict):
+        return {}
+    configured = {r['id'] for r in plan['full_cast']['roles'] if r['id']!=NARRATOR}
+
+    def fields(settings):
+        return {'voice':settings} if isinstance(settings,str) else settings
+
+    for prior in (saved,export_assignments(job)):
+        if {k:v for k,v in prior.items() if k!='roles'}!={k:v for k,v in proposed.items() if k!='roles'}:
+            continue
+        before,after = prior.get('roles',{}),proposed.get('roles',{})
+        if not isinstance(after,dict):
+            return {}
+        changes = {}
+        for role in before.keys()|after.keys():
+            old,new = fields(before.get(role,{})),fields(after.get(role,{}))
+            if not isinstance(new,dict):
+                break
+            if old==new:
+                continue
+            if ({k:v for k,v in old.items() if k!='voice'}!={k:v for k,v in new.items() if k!='voice'}
+                    or role not in configured or not isinstance(voice:=new.get('voice'),str) or not voice.strip()):
+                break
+            changes[role] = voice
+        else:
+            complex_roles = {unit.get('cast',{}).get('speaker') for unit in plan['utterances']
+                             if unit.get('performance') or unit.get('reaction')}
+            complex_roles.update(row['unit']['cast']['speaker'] for row in job.get('reaction_omissions',())
+                                 if not row.get('restored') and row.get('unit',{}).get('cast'))
+            if changes.keys().isdisjoint(complex_roles):
+                return changes
+    return {}
+
+
+def change_references(store, job, changes):
+    """Keep the printed reading and install explicit choices on its existing roles."""
+    cast = job['plan']['full_cast']
+    policies = job['plan']['policy']
+    if policies['full_cast'] is True:
+        policies['full_cast'] = {}
+    policy = policies['full_cast']
+    selectors = policy.setdefault('roles',{})
+    for role in cast['roles']:
+        identifier = role['id']
+        if identifier in changes:
+            previous = selectors.get(identifier,{})
+            role['voice'] = changes[identifier]
+            selectors[identifier] = {**(previous if isinstance(previous,dict) else {}),'voice':role['voice']}
+    bind(store,job)
+
+
 class Analysis:
     def __init__(self, document, config, *, identity=None, identity_revision=None,
                  source_voice_fit=0, shared_speech=False, defer_role_merges=False,

@@ -1484,7 +1484,10 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                  'replacement':text,'source_sha256':doc.source_sha256})
         if voice: j['voice']=resolve_voice(store,voice)
         reading_changed = reimport or upgrade_rules or any(value is not None for value in (
-            alias,block_id,voice,document_policy,chapters,context,context_review,context_reviewer,performance_mode,cast_policy))
+            alias,block_id,voice,document_policy,chapters,context,context_review,context_reviewer,performance_mode))
+        cast_references = (full_cast.reference_changes(j,cast_policy)
+                           if not reading_changed and retake is None and _dossier_refresh_from is None else {})
+        reading_changed |= cast_policy is not None and not cast_references
         # Older cast plans need occurrence-scoped identities before one repeated request can change.
         seed_only = target is not None and legacy_target is None and restore_reaction is None and not reading_changed
         if target:
@@ -1559,7 +1562,8 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             selected_policy['document']=document_policy
             j['repairs'].append({'kind':'document_policy','policy_sha256':key(document_policy),'source_sha256':doc.source_sha256})
         if cast_policy is not None:
-            selected_policy['full_cast'] = cast_policy
+            if not cast_references:
+                selected_policy['full_cast'] = cast_policy
             if _dossier_refresh_from is None:
                 j['repairs'].append({'kind':'full_cast','policy_sha256':key(cast_policy),'source_sha256':doc.source_sha256})
         replan = reading_changed or (retake is not None and not seed_only)
@@ -1645,6 +1649,9 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                     if (newer := legacy_map.get(retake)) is None:
                         conflict()
                     takes[take_selection(newer)]=legacy_target.get('seed',42)+1
+        elif cast_references:
+            full_cast.change_references(store,j,cast_references)
+            continued_dialogue.bind(store,j)
         if rebased_takes or rebased_automatic:
             from collections import Counter
             from .source_rebase import conflict
@@ -1659,7 +1666,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                 if seed is None and 'reading_parts' in u.get('cast',{}):
                     seed=takes.get(take_selection(u,scoped=False))
                 if seed: u['seed']=seed
-        if replan or seed_only:
+        if replan or seed_only or cast_references:
             j['plan'].pop('plan_sha256',None)
             j['plan']['plan_sha256']=key(j['plan'])
         if blocked_reading and any(reading_identity(j,u)==blocked_reading for u in j['plan']['utterances']):
@@ -1694,7 +1701,11 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             # Position IDs may move after rechunking. Keep historical QA reports,
             # but expose no old-position repair commands or premature acceptances.
             j['audio_review']=[];j['audio_gate_approved_plan']=None;j['audio_gate_approved_takes']=None
-        j['clips']={}  # content keys recover all unaffected takes without positional coupling
+        if cast_references:
+            j['clips'] = {u['id']:clip for u in j['plan']['utterances']
+                          if (clip:=j['clips'].get(u['id'])) and clip==clip_key(u,j)}
+        else:
+            j['clips']={}  # content keys recover all unaffected takes without positional coupling
         j.pop('progress',None)  # A repaired plan must not display the prior run as complete.
         j.pop('failed_take',None)  # Position IDs from the former plan are stale.
         writejson(store.path(j)/'plan.json',j['plan'])

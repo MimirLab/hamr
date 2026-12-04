@@ -102,6 +102,40 @@ def test_proposal_acceptance_is_bound_to_exact_audition(saved_cast):
     assert not cast_review.casting_accepted(approvals,role,reference,proposal=proposal)
 
 
+@pytest.mark.parametrize('edit_kind',['review','saved_recipe'])
+def test_voice_repair_keeps_passages_from_an_older_context_reader(saved_cast,edit_kind):
+    from copy import deepcopy
+
+    store,job = saved_cast
+    plan = job['plan']
+    plan['policy']['context_implementation'] = 'retired-context-reader'
+    plan['plan_sha256'] = key({field:value for field,value in plan.items() if field!='plan_sha256'})
+    role = next(r['id'] for r in plan['full_cast']['roles'] if r['label']=='Ada')
+    saved = {unit['id']:clip_key(unit,job) for unit in plan['utterances']}
+    job['clips'] = saved
+    store.save(job)
+    operation = {'action':'role','role':role,'voice':'cast:garak'}
+    if edit_kind=='review':
+        with pytest.raises(Error,match='different contextual reader'):
+            cast_review.preview(store,job['id'],1,{**operation,'label':'Changed role'})
+        preview = cast_review.preview(store,job['id'],1,operation)
+        assert preview['same_requests']==sum(u['cast']['speaker']!=role for u in plan['utterances'])
+        assert {change['after']['speaker'] for change in preview['affected']}=={role}
+        assert store.get(job['id'])==job
+        cast_review.apply(store,job['id'],1,operation,preview['preview_sha256'])
+    else:
+        policy = deepcopy(plan['policy']['full_cast'])
+        policy['roles'][role] = 'cast:garak'
+        repair(store,job['id'],cast_policy=policy,expect_revision=1)
+    repaired = store.get(job['id'])
+    assert repaired['revision']==2
+    assert repaired['plan']['policy']['context_implementation']=='retired-context-reader'
+    assert repaired['plan']['utterances']==plan['utterances']
+    assert repaired['plan']['full_cast']['quotation_fragments']==plan['full_cast']['quotation_fragments']
+    assert repaired['cast_voice_selections'][role]=='cast:garak'
+    assert repaired['clips']=={u['id']:saved[u['id']] for u in plan['utterances'] if u['cast']['speaker']!=role}
+
+
 def test_speaker_ticket_can_be_reported_without_editing_the_book(saved_cast, capsys):
     store,job = saved_cast
     occurrence = next(row for row in cast_review.targets(job) if row['parts'][0]['text']=='“Yes,”')
