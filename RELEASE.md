@@ -7,7 +7,7 @@
 - Live synthesis progress uses a small checkpoint. A resumed render still verifies and reattaches committed recordings by their take keys.
 - Render progress shows when Hamr is checking the timing of a continued dialogue turn or directed quotation.
 - The staged CUDA adapter can stay loaded during CPU dialogue timing checks when the resident pipeline has enough system RAM.
-- Full Cast can propose exact EPUB game-interface passages from the edition's formatting and wording, then export the suggestion with an explicitly chosen voice. Quoted skill titles can stay within a printed item description while dialogue keeps its own cast assignment.
+- Full Cast can propose exact EPUB game-interface passages from the edition's formatting and wording, then export the suggestion with an explicitly chosen voice. Quoted skill titles can stay within a printed item description. Standalone written impacts such as “BOOM!” stay in the reading when they share the interface style.
 - EPUB chapter labels and their matching contents links read a source-confirmed Roman suffix as a spoken part number.
 - Full Cast can attribute a brief greeting reply when the same character is established as the person being greeted and is directly addressed again after a newcomer appears.
 

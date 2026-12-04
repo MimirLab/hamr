@@ -16,6 +16,8 @@ GAME_CUE = re.compile(
     r'You have entered\b|Health (?:effect|under)\b|'
     r'.{1,90}\((?:Monster|Item|Active|Passive)\)(?:\s*\[|[.!:\s]*$))',re.I)
 OPEN_QUOTE = ('"', '“', '‘', '«')
+IMPACT_WORD = r'(?:ba+n+g+|(?:ka-?)?bo{2,}m+|crack|crash|clang|thud|thump)'
+IMPACT_SOUND = re.compile(rf'{IMPACT_WORD}(?:[\s.!?…–—-]+{IMPACT_WORD})*[.!?…]+',re.I)
 ITEM_TITLE = re.compile(
     r'^(?:This|The) (?:Skill )?(?:Scroll|Tome|Manual|Manuscript) '
     r'(?:contains|teaches|grants) (?:the )?'
@@ -78,6 +80,7 @@ def paragraphs(job):
         name,styled = layout
         source = block.source.strip()
         held = (block.id in protected or source.startswith(OPEN_QUOTE) or CHAPTER.match(source)
+                or IMPACT_SOUND.fullmatch(source)
                 or not any(character.isalnum() for character in source)
                 or any(span['kind']=='hidden' for span in loc.get('inline_semantics',())))
         anchor = bool(GAME_CUE.match(source) or GAME_ROW.match(source))

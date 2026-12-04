@@ -4474,11 +4474,15 @@ def test_epub_display_suggestions_export_exact_spans_with_an_explicit_voice(tmp_
     from test_upstream_epub import book
 
     item = "This Skill Scroll contains the Rare Skill 'Rain of Fire,' a ranged Technique."
-    displays = ['Initializing System…','Health: 52','Strength: 8','Level-up!','Reward pending.',item]
+    displays = ['Initializing System…','Health: 52','Strength: 8','Level-up!','Reward pending.',item,
+                'Agree?','Begin!','Boom (Active)']
     body = ''.join(f'<p class="overlay frame">{line}</p>' for line in displays)
     body += ('<p class="frame overlay">“I can still walk,” said Mara.</p>'
              '<p class="frame overlay">This Scroll contains the Rare Spell “I will go first,” said Mara.</p>'
              '<p class="frame overlay">“Deliver the medicine,” wrote Mara.</p>'
+             '<p class="frame overlay">Bang.</p>'
+             '<p class="frame overlay">CRACK-BOOOOM!</p>'
+             '<p class="frame overlay">Thud! Thud!</p>'
              f'<p>{item}</p>'
              '<p class="overlay frame">Hidden <span hidden="hidden">ledger</span> entry.</p>'
              '<p class="overlay frame">***</p>'
@@ -4499,8 +4503,8 @@ def test_epub_display_suggestions_export_exact_spans_with_an_explicit_voice(tmp_
     assert main(cmd)==0
     report = json.loads(capsys.readouterr().out)
     assert [(row['style'],row['eligible'],row['suggested_style']) for row in report['styles']]==[
-        ('frame overlay',6,True),('mixed',7,False)]
-    assert report['styles'][0]['protected']>=4
+        ('frame overlay',9,True),('mixed',7,False)]
+    assert report['styles'][0]['protected']>=7
     assert main([*cmd,'--voice','cast:hal-9000'])==0
     recipe = json.loads(capsys.readouterr().out)
     assert store.get(job['id'])==job
