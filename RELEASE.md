@@ -12,6 +12,7 @@
 - Hamr announces the number at EPUB navigation targets with a printed decimal chapter heading. The source title and chapter destination retain their printed text.
 - Full Cast reads verified Game Interface progress counters with “out of” so the completed count and the total stay distinct.
 - Full Cast announces Roman numerals in verified Game Interface affliction notices as ranks, as in “Healing Touch, rank two.”
+- Speech verification recognizes alternate spacing and spelling for “good night” and harbor master titles at the printed phrase.
 - Full Cast can attribute a brief greeting reply when the same character is established as the person being greeted and is directly addressed again after a newcomer appears.
 
 - If both speech checkers recover a casting reference except for its final word, Full Cast can keep the two complete opening sentences. It uses a quiet cut, checks the excerpt with both readers, and records its relationship to the original take.

@@ -16,7 +16,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v98'
+POLICY='bounded-english-composed-scale-typed-v99'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -58,7 +58,8 @@ PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',r
 BOUNDARY_COMPOUNDS=(
     ('ante','room'),('any','one'),('arm','chair'),('artillery','man'),('artillery','men'),
     ('bake','house'),('crystal','back'),('every','one'),
-    ('farm','hand'),('first','rate'),('iron','work'),('jelly','fish'),('letter','press'),('man','servant'),
+    ('farm','hand'),('first','rate'),('good','night'),('harbor','master'),('harbor','masters'),
+    ('iron','work'),('jelly','fish'),('letter','press'),('man','servant'),
     ('mid','air'),('mid','day'),('mini','map'),('motor','car'),('note','paper'),('pen','holder'),
     ('pigeon','holes'),('pin','cushion'),('plain','clothes'),('plain','spoken'),
     ('pocket','book'),('port','cullis'),('pow','wow'),('rain','water'),('school','books'),
@@ -69,9 +70,12 @@ ACKNOWLEDGMENT_FORM = r'mhm|mm[-‐‑]hm{1,2}'
 ACKNOWLEDGMENT = re.compile(r'(?<![\w‐‑-])(?:'+ACKNOWLEDGMENT_FORM+r')(?![\w‐‑-])',re.I)
 # The historical adverb is hyphenated. A space can begin a different
 # reading, as in “from morning to night”.
+COMPOUND_GAP = r'(?:[^\S\r\n]+|[-‐‑])?'
+COMPOUND_SPELLINGS_AT_BOUNDARY = {'harbor':r'harbou?r'}
 COMPOUND_FORMS=re.compile(r"(?<![\w'’\-‐‑])(?<!\w[./\\])(?:"
     r'(?P<tonight>to[-‐‑]?night)|(?P<acknowledgment>'+ACKNOWLEDGMENT_FORM+r')|'+'|'.join(
-    rf'(?P<{first}{last}>{first}(?:[^\S\r\n]+|[-‐‑])?{last})' for first,last in BOUNDARY_COMPOUNDS
+    rf'(?P<{first}{last}>{COMPOUND_SPELLINGS_AT_BOUNDARY.get(first,first)}{COMPOUND_GAP}{last})'
+    for first,last in BOUNDARY_COMPOUNDS
 )+r")(?![\w'’\-‐‑])(?![./\\]\w)",re.I)
 # Cambridge /ˈhɔːrs.li/ and CMUdict HH AO1 R S L IY0 describe the same
 # speech. A recognizer may choose the surname after a speaker name.

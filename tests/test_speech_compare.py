@@ -278,6 +278,23 @@ def test_known_orthographic_compounds_do_not_permit_arbitrary_merges():
     assert c('nowhere')!=c('now here')
 
 
+def test_title_and_farewell_compounds_keep_their_neighbors_and_words():
+    from audiobook.speech_compare import notation_observation as compare
+
+    title = 'Without the Harbormasters, there would be no Luminous Faction.'
+    assert c(compare(title,'Without the harbour masters there would be no Luminous Faction.'))==c(title)
+    assert c(compare(title,'Without the harbor masters there would be no Luminous Faction.'))==c(title)
+    assert c(compare(title,'Without the harbor master there would be no Luminous Faction.'))!=c(title)
+    assert c(compare(title,'Without the harbour rangers there would be no Luminous Faction.'))!=c(title)
+    assert c(compare(title,'Without any harbour masters there would be no Luminous Faction.'))!=c(title)
+    assert compare('The harbour master waved.','The Harbormaster waved.')=='The harbour master waved.'
+
+    farewell = 'Let me bid you good night.'
+    assert c(compare(farewell,'Let me bid you goodnight.'))==c(farewell)
+    assert c(compare(farewell,'Let me bid you goodnight when I return.'))!=c(farewell)
+    assert c(compare(farewell,'Let me bid you good knight.'))!=c(farewell)
+
+
 def test_spaced_everybody_keeps_recorded_insertions_and_omissions_visible():
     from audiobook.speech_compare import residual_edits
 
