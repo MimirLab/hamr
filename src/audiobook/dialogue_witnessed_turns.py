@@ -106,6 +106,23 @@ PAUSE = re.compile(r'[ \t]*(?:A (?:short |brief )?pause|A moment passed)\.[ \t]*
 THINKS_IT_OVER = re.compile(r'[ \t]+(?:chewed on (?:the|that) thought|thought (?:it|that) over|'
                              r'considered (?:it|that))(?: [a-z]+ly)?\.[ \t]*')
 MILD_AGREEMENT = re.compile(r"(?:I guess so|I suppose so|perhaps|maybe)(?:[.!…]|\.{3})",re.I)
+THINKING_VERB = r'(?i:supposed|thought|figured|reasoned|reckoned)'
+APPROVING_THOUGHT = re.compile(
+    rf'(?:(?i:yeah|yes|well)(?:[,.]|…|\.{3})[ \t]+)?(?P<name>{NAME}) (?P<verb>{THINKING_VERB}) '
+    r'(?i:(?:it|that|this) (?:did make|makes|made) sense)\.[ \t]*')
+HYPOTHETICAL_THOUGHT = re.compile(
+    r"(?P<subject>he|she)(?:['’]d| would) (?:be|feel|have) [^.!?;:“”\"\n]{1,65}?"
+    r'\bif [^.!?;:“”\"\n]{4,110}\.[ \t]*',re.I)
+RESUMED_THOUGHT = re.compile(
+    rf'[ \t]*[^.!?;:…“”"\n]{{4,80}},[ \t]+(?P<name>{NAME}) (?P<verb>{THINKING_VERB})(?=[,.;…]|$)')
+CONCEDES = re.compile(
+    r'(?:…|\.{3})?[ \t]*(?:all right|alright|okay|fair enough|I understand)[ \t]*(?:\.|!|…|\.{3})',re.I)
+ADDRESSED_APPEAL = re.compile(
+    r'(?:(?:how (?:can|could|do)|can|could|would) you (?:ask|expect|want) me to '
+    r'[^.!?;:“”"\n]{3,100})\?',re.I)
+APPEALER_REACTION = re.compile(
+    rf'(?:(?i:but at that|at that|but then|then),?[ \t]+)?(?P<name>{NAME})[’\x27]s '
+    r'(?:anger|grief|frustration|voice) (?:spiked|flared|surged|rose|shook|broke)\.')
 NAMED_QUESTION = re.compile(r'[ \t]+(?:frowned|blinked|paused|raised an eyebrow|looked surprised)\.[ \t]*')
 REPRISES_QUESTION = re.compile(r'(?:you do|you are|you can|you will|you did|is that so|really)\?',re.I)
 SELF_COMPARISON = re.compile(r"\b(?:I'm|I’m|I am) not [^.!?]{2,45}\b(?:like you|as you)\b",re.I)
@@ -564,6 +581,45 @@ def lowers_price_after_silence(sequence,pos,scene):
         yield assignments(seller,concession),proof,set()
 
 
+def answers_from_reflection(sequence,pos,scene):
+    """Use the same named perspective on both sides of a spoken concession."""
+    reply = sequence.row(pos,scene,1)
+    if not reply or reply.before.strip() or not CONCEDES.fullmatch(reply.words()):
+        return
+    context = sequence.text(pos-1)
+    if (not context or sequence.turns.get(pos-1) or not (lead:=APPROVING_THOUGHT.match(context))
+            or not (coda:=RESUMED_THOUGHT.match(reply.after)) or lead['verb'].casefold()!=coda['verb'].casefold()):
+        return
+    names = sequence.names(scene)
+    thinker = names.get(lead['name'])
+    if not thinker or names.get(coda['name'])!=thinker:
+        return
+    tail = context[lead.end():]
+    if tail and (not (hypothesis:=HYPOTHETICAL_THOUGHT.fullmatch(tail))
+                 or not compatible(sequence.roles[thinker],hypothesis['subject'].casefold())):
+        return
+
+    count = len(sequence.turns.get(pos-2,()))
+    appeal = sequence.row(pos-2,scene,count) if 1<=count<=3 else None
+    if not appeal or not ADDRESSED_APPEAL.fullmatch(appeal.words()):
+        return
+    caller = sequence.speaker(appeal.quotes[-1])
+    first = pos-2
+    if caller is None:
+        first = pos-3
+        text = sequence.text(first)
+        if not text or sequence.turns.get(first) or not (reaction:=APPEALER_REACTION.match(text)):
+            return
+        caller = names.get(reaction['name'])
+    if (not caller or caller==thinker
+            or any(sequence.speaker(quote) not in (None,caller) for quote in appeal.quotes)):
+        return
+    before = sequence.proof(first,pos-2,scene,{caller,thinker})
+    after = sequence.proof(pos,pos,scene,{caller,thinker})
+    if before and after and sequence.scenes.get(sequence.blocks[pos-1].id)==scene:
+        yield assignments(thinker,reply),[*before,*verified_parts((sequence.blocks[pos-1],)),*after],set()
+
+
 def witnessed_turns(sequence, *, identity_revision=0):
     for pos,group in sequence.turns.items():
         scene = group[0]['scene']
@@ -583,6 +639,8 @@ def witnessed_turns(sequence, *, identity_revision=0):
                 yield from questions_after_a_startled_outcry(sequence,pos,scene)
             if identity_revision>=245:
                 yield from lowers_price_after_silence(sequence,pos,scene)
+            if identity_revision>=246:
+                yield from answers_from_reflection(sequence,pos,scene)
         elif len(group)==2:
             yield from refuses_addressed_instruction(sequence,pos,scene)
             yield from explains_own_comparison(sequence,pos,scene)

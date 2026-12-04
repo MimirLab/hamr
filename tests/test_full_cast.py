@@ -8367,3 +8367,44 @@ def test_named_seller_keeps_successive_price_concessions(bridge,new_price,closin
     proof = new_quote['attribution_witness']['parts']
     assert [part['block'] for part in proof]==['first-look','advertised','kept-looking','discount','settled']
     assert all(part['visible_sha256']==digest(blocks[part['block']].encode()) for part in proof)
+
+
+@pytest.mark.parametrize(('appeal','reflection','coda','expected'),[
+    ('“How can you ask me to forget what happened?”', ' He would be angry if someone hurt Cora too.',
+     'Nothing to add, Bram supposed… they needed an answer.',True),
+    ('“Can you expect me to walk away?” said Edwin.','',
+     'There was no point in pressing it, Bram supposed.',True),
+    ('“How can you ask me to forget what happened?”',' Cora thought Edwin must be wrong.',
+     'Nothing to add, Bram supposed… they needed an answer.',False),
+    ('“How can you ask me to forget what happened?”','',
+     'Nothing to add, Cora supposed… they needed an answer.',False),
+    ('“How can you ask me to forget what happened?” said Bram.','',
+     'Nothing to add, Bram supposed… they needed an answer.',False),
+    ('“How long will the rain last?”','',
+     'Nothing to add, Bram supposed… they needed an answer.',False),
+])
+def test_short_concession_between_named_reflections_preserves_its_speaker(appeal,reflection,coda,expected):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    doc = Document('The crossing','text','concession-after-reflection',[
+        Block('opening','“I cannot stay,” said Edwin. “Wait here,” said Bram. “I know,” said Cora.',{}),
+        Block('reaction',"But at that Edwin’s anger flared. His hands shook.",{}),
+        Block('question',appeal,{}),
+        Block('considers','Yeah… Bram supposed that did make sense.'+reflection,{}),
+        Block('answer','“... All right...” '+coda,{}),
+    ])
+    old,new = (plan(doc,{'full_cast':True},rule_revision=rules) for rules in ('faithful-342',RULES))
+    old_quote,quote = (next(row for row in result['full_cast']['quotation_fragments']
+                            if row['parts'][0]['block']=='answer') for result in (old,new))
+    assert quote['parts']==old_quote['parts']
+    assert [word for unit in old['utterances'] for word in words(unit['text'])] == [
+            word for unit in new['utterances'] for word in words(unit['text'])]
+    if not expected:
+        assert quote==old_quote
+        return
+    role = next(row for row in new['full_cast']['roles'] if row['id']==quote['speaker'])
+    assert role['label']=='Bram' and quote['basis']=='verified_cast_report'
+    assert [part['block'] for part in quote['attribution_witness']['parts']][-3:]==['question','considers','answer']
+    narration = next(unit for unit in new['utterances'] if coda in unit['text'])
+    assert narration['cast']['speaker']=='narrator'
