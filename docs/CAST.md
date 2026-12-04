@@ -153,6 +153,8 @@ The biography writer and its reviewer use short excerpts of the character's attr
 
 A printed roster of high-schoolers can supply a youthful speaking age for an unambiguously named member who speaks in that scene. This source cue sets age alone and keeps the character’s other voice properties open.
 
+A character can give their speaking age in explicitly attributed dialogue. A short answer such as “I’m nine” needs an immediately preceding age question or estimate. When a child or teenager has one supported age in the portrayal, Hamr carries the exact age into the proposed voice brief. The dossier retains the age statement and any supporting question or estimate.
+
 An edition brief can specify a teenage, late-teen, college-age, or young-adult speaking voice. That direction sets the speaking age in the actor reference while leaving any unspecified properties available to the voice designer.
 
 A reviewed note about a character's ordinary speech can guide phrasing when the biography has no supported archetype. The phrasing decision leaves the actor's established pronunciation and other vocal properties in place. Momentary delivery stays with its scene.

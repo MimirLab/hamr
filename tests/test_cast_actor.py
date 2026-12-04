@@ -1309,6 +1309,68 @@ def test_numeric_age_keeps_the_source_and_only_constrains_the_witnessed_portraya
             assert profile['placement']=='masculine'
 
 
+@pytest.mark.parametrize(('prompt','response','later','years'),[
+    ('She’s like five!', 'I’m nine, sir!', '',9),
+    ('How old are you?', 'I’m twelve.', '',12),
+    ('You’re about twelve.', 'I am thirteen!', '',13),
+    ('Tell me about yourself.', 'I am nine years old.', '',9),
+    ('Which position are you?', 'I’m nine.', '',None),
+    ('How old are you?', 'I’m nine points ahead.', '',None),
+    ('How old are you?', 'I’m nine.', 'Five years later, she returned.',None),
+    ('How old are you?', 'I’m nine.', '“I am fourteen years old,” said Mina.',None),
+    ('How old are you?', 'I’m nine.', '“I am twenty years old,” said Mina.',None),
+])
+def test_casting_keeps_exact_age_from_owned_dialogue(prompt,response,later,years):
+    from audiobook.core import Block, Document
+    from audiobook.planner import plan
+
+    blocks = [
+        Block('ask',f'“{prompt}” said Luis.',{}),
+        Block('answer',f'“{response}” said Mina.',{}),
+    ]
+    if later:
+        blocks.extend((Block('time',later,{}),Block('after','“I remember,” said Mina.',{})))
+    doc = Document('Growing up','text','edition',blocks)
+    before = plan(doc,{'full_cast':{}},rule_revision='faithful-360')
+    revised = plan(doc,{'full_cast':{}})
+    cast = revised['full_cast']
+    assert before['full_cast']['quotation_fragments']==cast['quotation_fragments']
+    assert [(u['text'],u['cast']['speaker']) for u in before['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in revised['utterances']]
+    role, = (row['id'] for row in cast['roles'] if row['label']=='Mina')
+    dossier = cast['dossiers'][role]
+    proposal = dossier['actor_proposal']
+    if years is None:
+        assert 'reported_age' not in proposal
+        return
+    witness, = proposal['reported_age']['evidence']
+    assert proposal['reported_age']['years']==years
+    assert witness['basis']=='self_report' and witness['source']['block']=='answer'
+    assert witness['source']['text']==f'“{response}”'
+    if 'years old' not in response:
+        assert witness['related_sources'][0]['text']==f'“{prompt}”'
+    projection,_ = cast_actor.project({'id':role,'label':'Mina'},{'claims':[],'sections':[]},source_age=True,
+                                      narration=dossier['voice_fit_evidence'])
+    assert projection['reported_age_years']==years
+    assert cast_actor.fixed_properties(projection)['age']['value']==('teenage' if years>=13 else 'child')
+    expected = {'9':'nine','12':'twelve','13':'thirteen'}[str(years)]
+    assert expected+'-year-old' in proposal['reference_direction']
+
+
+def test_unsigned_age_estimate_can_supply_context_without_changing_its_speaker():
+    from audiobook.core import Block, Document
+    from audiobook.planner import plan
+
+    doc = Document('Growing up','text','edition',[
+        Block('guess','“She’s like five!”',{}),
+        Block('answer','“I’m nine, sir!” shouted Mina.',{}),
+    ])
+    cast = plan(doc,{'full_cast':{}})['full_cast']
+    estimate,answer = cast['quotation_fragments']
+    assert estimate['speaker'] is None
+    assert cast['dossiers'][answer['speaker']]['actor_proposal']['reported_age']['years']==9
+
+
 def test_an_edited_speech_span_cannot_inherit_a_younger_actors_age():
     from audiobook.core import Block, Document, digest
     from audiobook.planner import plan

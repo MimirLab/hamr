@@ -36,6 +36,15 @@ AGE_ELSEWHERE = re.compile(r'\s*,?\s*(?:when|before|after|by the time)\b',re.I)
 YEAR_JUMP = re.compile(
     rf'^\s*(?:{AGE_NUMBER}|many|several|some|a few)?\s*'
     r'(?:years?|decades?)\s+(?:later|earlier)\b',re.I)
+SPOKEN_AGE_REVISION = 256
+SPOKEN_AGE = re.compile(
+    rf"^I(?:[’']m|\s+am)\s+{AGE_NUMBER}(?P<units>\s+years? old)?"
+    r"(?:,\s+[a-z][a-z'-]+)?[,.!?]*$",re.I)
+AGE_QUESTION = re.compile(r'\b(?:how old are you|what age are you)\s*\?$',re.I)
+AGE_ESTIMATE = re.compile(
+    rf"(?<!\w)(?:you[’']re|you are|(?:he|she)[’']s|(?:he|she) is)\s+(?:like|about|around)\s+"
+    rf"{AGE_NUMBER}(?:\s+years? old)?[.!?]*$",re.I)
+QUOTE_MARKS = '\'"“”‘’«»'
 
 
 BIOGRAPHY_HYPHENATED_AGE = re.compile(
@@ -155,6 +164,74 @@ def young_portrayal(years):
     if years < 18:
         return 'teenage'
     return None
+
+
+def spoken_ages(analysis):
+    """Read first-person age from an owned quote with explicit age wording or an age prompt."""
+    from .cast_dossier import source_part
+    from .cast_timeline import source_time
+    from .dialogue_analysis import visible_source
+
+    previous = None
+    observations = defaultdict(list)
+    for fragment in analysis.discovery['quotation_fragments']:
+        parts = fragment['parts']
+        current = (fragment,source_part(analysis.blocks,parts[0])) if len(parts)==1 else (fragment,None)
+        prior,previous = previous,current
+        role,proof = fragment.get('speaker'),current[1]
+        if (role not in analysis.roles or not proof or fragment.get('continued') or fragment.get('shared_dialogue')
+                or fragment.get('kind')!='dialogue'
+                or fragment.get('basis') not in ('explicit_reporting_clause','direct_attribution')):
+            continue
+        block = analysis.blocks[proof['block']]
+        if block.issue or visible_source(block)[proof['start']:proof['end']]!=proof['text']:
+            continue
+        if not (claim:=SPOKEN_AGE.fullmatch(proof['text'].strip(QUOTE_MARKS).strip())):
+            continue
+        years = years_old(claim)
+        related = []
+        if not claim['units']:
+            if not prior:
+                continue
+            prompt,context = prior
+            if (not context or prompt['scene']!=fragment['scene'] or prompt.get('speaker')==role
+                    or not 0<=analysis.block_order[block.id]-analysis.block_order[context['block']]<=1):
+                continue
+            prior_block = analysis.blocks[context['block']]
+            if visible_source(prior_block)[context['start']:context['end']]!=context['text']:
+                continue
+            line = context['text'].strip(QUOTE_MARKS).strip()
+            estimate = AGE_ESTIMATE.search(line)
+            if not AGE_QUESTION.search(line) and not (estimate and 3<=years_old(estimate)<=17):
+                continue
+            related = [context]
+        observations[role].append({'age_years':years,'source':proof,'related_sources':related})
+    if not observations:
+        return
+    time,_ = source_time(analysis)
+    phases = {}
+    jump = None
+    for block in analysis.document.blocks:
+        if not block.issue and block.role in ('heading','body') and YEAR_JUMP.match(block.source):
+            jump = block.id
+        moment = time[block.id]
+        phases[block.id] = (moment.sequence,moment.absolute,jump)
+    appearances = defaultdict(set)
+    for block in analysis.document.blocks:
+        for span in analysis.source_spans(block):
+            if span.get('speaker') in observations:
+                appearances[span['speaker']].add(phases[block.id])
+    for role,rows in observations.items():
+        years = rows[0]['age_years']
+        if (not 3<=years<=17 or len({row['age_years'] for row in rows})!=1 or len(appearances[role])!=1):
+            continue
+        descriptions = analysis.named_descriptions.get(role,())
+        if any(row['dimension']=='age_years' and row['value']!=years
+               for row in descriptions if not row.get('elsewhere')):
+            continue
+        for row in rows:
+            yield role,{**row,'dimension':'age','value':young_portrayal(years),
+                        'scope':'portrayal_age','basis':'self_report'}
 
 
 def scoped_numeric_ages(analysis):

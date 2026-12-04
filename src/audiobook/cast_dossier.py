@@ -212,6 +212,8 @@ def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal
 
 def source_presentation(analysis):
     """Keep exact narrator cues separate from the model's interpretation of a role."""
+    from .cast_age import SPOKEN_AGE_REVISION, scoped_numeric_ages, spoken_ages
+
     discovery = analysis.discovery
     if discovery['identity_revision']<35:
         return {}
@@ -232,9 +234,10 @@ def source_presentation(analysis):
             if proof:=source_part(analysis.blocks,anchor):
                 rows[role].append({'dimension':'age','value':age,'scope':'portrayal_age','source':proof})
     if analysis.source_voice_fit>=12:
-        from .cast_age import scoped_numeric_ages
-
         for role,observation in scoped_numeric_ages(analysis):
+            rows[role].append(observation)
+    if discovery['identity_revision']>=SPOKEN_AGE_REVISION:
+        for role,observation in spoken_ages(analysis):
             rows[role].append(observation)
     if discovery['identity_revision']>=EXACT_PORTRAYAL_REVISION:
         for role,evidence in rows.items():

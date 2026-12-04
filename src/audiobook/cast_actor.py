@@ -5,7 +5,7 @@ import json
 import re
 
 from .boundaries import sentence_spans
-from .cast_age import AGE_VALUES, grounded_ages
+from .cast_age import AGE_VALUES, grounded_ages, young_portrayal
 from .cast_claims import enumeration
 from .cast_embodiment import CREATURE_VOICE_FIT, PROFILES as BODY_PROFILES, actor_body
 from .cast_voice_routes import (BODY_DIRECTIONS, CHILD_DIRECTION, DEEP_WARRIOR, STOIC_PRESENCE, STOIC_WARRIOR,
@@ -14,6 +14,7 @@ from .cast_voice_routes import (BODY_DIRECTIONS, CHILD_DIRECTION, DEEP_WARRIOR, 
 from .cast_persona import CHARACTER_FACETS, REVISION as PERSONA_REVISION, WRITING_REVISION
 from .core import Error, key
 from .local_text import ContextLimit
+from .spoken_forms import number
 
 
 REVISION = 9
@@ -556,6 +557,10 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
                     phase_ages[row['value']].append(key(row['source'])[:24])
             if ages:=dict(phase_ages) or grounded_ages(role,observations):
                 result['narrated_ages'] = ages
+            reported = {row['age_years'] for row in narration if row.get('basis')=='self_report'
+                        and type(row.get('age_years')) is int}
+            if len(reported)==1:
+                result['reported_age_years'], = reported
         if narration:
             witnesses = {}
             for row in narration:
@@ -1305,6 +1310,29 @@ def carry_source_pronunciation(dossiers, roles, witnesses):
             proposal['voice_routes'] = {**proposal.get('voice_routes',{}),**routes}
         proposal['pronunciation_evidence'] = evidence
         proposal['input_sha256'] = key([proposal['input_sha256'],accent,evidence])
+
+
+def carry_reported_age(dossiers, observations):
+    """Keep the exact age in a finished brief when it agrees with the actor profile."""
+    for role,rows in observations.items():
+        proposal = dossiers.get(role,{}).get('actor_proposal',{})
+        profile = proposal.get('profile',{})
+        evidence = [row for row in rows if row.get('basis')=='self_report' and 'age_years' in row]
+        ages = {row['age_years'] for row in evidence}
+        if proposal.get('status')!='proposed' or len(ages)!=1:
+            continue
+        years, = ages
+        if profile.get('age')!=young_portrayal(years):
+            continue
+        cue = 'Use the clear, conversational speech of a '+number(years).replace(' ','-')+'-year-old.'
+        direction = proposal['reference_direction']
+        if CHILD_DIRECTION in direction:
+            direction = direction.replace(CHILD_DIRECTION,cue)
+        else:
+            direction += ' '+cue
+        proposal['reference_direction'] = direction
+        proposal['reported_age'] = {'years':years,'evidence':evidence}
+        proposal['input_sha256'] = key([proposal['input_sha256'],proposal['reported_age']])
 
 
 def refresh_contrasts(ledger, changed):

@@ -914,6 +914,12 @@ class Analysis:
             from .cast_actor import carry_source_pronunciation
 
             carry_source_pronunciation(dossiers,self.roles,self.reviewed_source_pronunciation)
+        from .cast_age import SPOKEN_AGE_REVISION
+
+        if self.discovery['identity_revision']>=SPOKEN_AGE_REVISION:
+            from .cast_actor import carry_reported_age
+
+            carry_reported_age(dossiers,self.source_presentations)
         if self.source_voice_fit>=8:
             from .cast_reference import separate_identical_directions
 
