@@ -148,6 +148,8 @@ NAMED_VOCAL_SIGH = re.compile(
 FACIAL_REPORTING_MANNER = re.compile(
     r',[ \t]+(?:(?:wryly|faintly|slightly|broadly)[ \t]+)?'
     r'(?:smiling|smirking|grinning|wincing|frowning|scowling|grimacing)\.[ \t]*')
+AFFECTIVE_REPORTING_MANNER = re.compile(
+    r',[ \t]+(?:(?:faintly|slightly|mildly|visibly)[ \t]+)?(?:amused|alarmed)\.[ \t]*')
 NAMED_INSISTENCE = re.compile(
     rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[ \t]+(?P<verb>insisted)\.[ \t]*')
 REPORTED_QUOTE_RESUMPTION = re.compile(
@@ -1113,7 +1115,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     interposed_comparatives=False,clarification_reports=False,possessive_voice_beats=False,
                     named_insistence=False,addressed_resumption=False,delivery_asides=False,named_spat=False,
                     named_drawled=False, visual_speaker_reveals=False, rumbled_reports=False,
-                    coordinated_reporting_subjects=False):
+                    coordinated_reporting_subjects=False, affective_reporting_manner=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1592,6 +1594,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                         and text[outer[index+1].end-2] in '.!?'
                         and PARAGRAPH_TAIL.match(text,outer[index+1].end)):
                     attachment = FACIAL_REPORTING_MANNER.fullmatch(suffix,report_last)
+                    if not attachment and affective_reporting_manner:
+                        attachment = AFFECTIVE_REPORTING_MANNER.fullmatch(suffix,report_last)
                 if comparative_reporting_manner and not (attachment or voice_source or speaking_form):
                     start = offset+report_last
                     if manner_attachment:=COMPARATIVE_REPORTING_MANNER.fullmatch(text,start,following):
@@ -2137,7 +2141,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  delivery_asides=identity_revision>=199,named_spat=identity_revision>=203,
                                  named_drawled=identity_revision>=205,visual_speaker_reveals=identity_revision>=225,
                                  rumbled_reports=identity_revision>=229,
-                                 coordinated_reporting_subjects=identity_revision>=233)
+                                 coordinated_reporting_subjects=identity_revision>=233,
+                                 affective_reporting_manner=identity_revision>=250)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:

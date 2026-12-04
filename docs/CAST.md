@@ -133,6 +133,8 @@ When a character is established across many distinct scenes, retrieval can inspe
 
 With local cast analysis set up, Hamr designs a voice for each speaking role with a supported actor profile. Verified scenes show the range that voice needs. Hamr uses them to choose a reusable texture and phrasing gesture, with moments like a gasp or whispered aside handled in their own scenes. A documented lasting speech habit can carry across the actor’s ordinary lines.
 
+When a named dialogue tag ends with a short description such as “faintly amused,” the narrator reads the tag. The speaker can continue in the final quote of the same paragraph. A separate reporting clause carries its own speaker.
+
 An edition can specify a pronunciation. Otherwise Hamr looks for the character's own accent, formative language, or sustained upbringing. If the evidence leaves the accent open, the reference direction omits it. The dossier JSON shows the supporting wording and any selected pronunciation route.
 
 The pronunciation router recognizes General American English, Indian English, and Mexican Spanish-influenced English. A more specific compatible route takes priority when the brief provides one. The reference directions pair the requested variety with concrete cues for the actor to audition. An established formative location can supply a route. A name or association with an organization alone leaves the accent open. [International Dialects of English Archive](https://www.dialectsarchive.com/) · [English and Spanish recordings from Mexico City](https://www.dialectsarchive.com/federal-district-mexico-city)

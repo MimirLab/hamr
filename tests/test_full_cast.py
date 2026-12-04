@@ -7626,7 +7626,8 @@ def test_offers_retain_their_named_speaker_across_reported_incidents(case):
                    for row in result['utterances'])
 
 
-@pytest.mark.parametrize('report', ['said Mira, smiling.','said Mira, wryly smirking.','sighed Mira.'])
+@pytest.mark.parametrize('report', ['said Mira, smiling.','said Mira, wryly smirking.','sighed Mira.',
+                                    'said Mira Vale, faintly amused.','said Mira, alarmed.'])
 def test_named_delivery_and_its_actions_remain_outside_the_spoken_turn(report):
     lead,rest = '“I see,”','“We can still use the stairs.”'
     passage = f'{lead} {report} {rest}'
@@ -7638,12 +7639,13 @@ def test_named_delivery_and_its_actions_remain_outside_the_spoken_turn(report):
     cast = result['full_cast']
     labels = {role['id']:role['label'] for role in cast['roles']}
     spoken = [q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='speech']
-    assert [labels.get(q['speaker']) for q in spoken]==['Mira','Mira']
+    actor = 'Mira Vale' if 'Mira Vale' in report else 'Mira'
+    assert [labels.get(q['speaker']) for q in spoken]==[actor,actor]
     assert [passage[q['parts'][0]['start']:q['parts'][0]['end']] for q in spoken]==[lead,rest]
     assert [u['cast']['speaker'] for u in result['utterances'] if report in u['text']]==['narrator']
 
 
-@pytest.mark.parametrize('report', ['Mira sighed.', 'said Mira, reaching for Vera.'])
+@pytest.mark.parametrize('report', ['Mira sighed.', 'said Mira, reaching for Vera.', 'said Mira, faintly amused.'])
 def test_delivery_asides_do_not_attach_a_different_speakers_reply(report):
     passage = f'“I see.” {report} “We can still use the stairs,” said Vera.'
     doc = Document('The tower','text','competing-delivery-aside',[Block('speech',passage,{})])
