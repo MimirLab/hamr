@@ -31,6 +31,7 @@ CHANGES = {
     'hoarse_voice':('texture','Add audible hoarseness to the same voice.'),
     'husky_voice':('texture','Give the same voice a warm, breathy grain.'),
     'gruff_voice':('texture','Give the same voice a dry, gruff grain. Keep the words clear.'),
+    'sobbing_voice':('texture','Let the words catch on a shaky breath. Keep every word clear.'),
     'trembling_voice':('texture','Give the same voice a slight tremor.'),
     'strained_voice':('texture','Let the effort of speaking be audible in the same voice.'),
     'short_breath':('breath','Use short breaths at natural phrase boundaries.'),
@@ -54,10 +55,14 @@ ACTION_WITNESS = {
 }
 SPOKEN_REASON = re.compile(r'\b(?:because|in case|so that|which (?:is|was) why)\b',re.I)
 PERSON = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+REPORT_SUBJECT = rf'(?P<subject>he|she|they|I|we|(?:[Tt]he[ \t]+)?{PERSON})'
 GRUFF_REPORT = re.compile(
-    rf'[ \t]+(?P<subject>he|she|they|I|we|(?:[Tt]he[ \t]+)?{PERSON})[ \t]+'
+    rf'[ \t]+{REPORT_SUBJECT}[ \t]+'
     r'(?:said|asked|answered|replied|added)[ \t]+gruffly[ \t]*(?:[.!?,]|$)')
+SOB_BETWEEN_QUOTES = re.compile(rf'[ \t]+(?P<report>{REPORT_SUBJECT}[ \t]+sobbed\.)[ \t]+')
 REPORT_PRONOUNS = {'he','she','they','i','we'}
+EXACT_REPORT_BASES = {'explicit_reporting_clause','direct_attribution','verified_cast_report','manual'}
+PAIRED_REPORT_BASES = EXACT_REPORT_BASES|{'enhanced_cast'}
 INDIRECT_WARNING = re.compile(
     rf'[ \t]*(?P<speaker>{PERSON}) (?i:warned|cautioned) {PERSON} (?i:that (?:the|a|an) '
     r'(?P<object>[\w-]+(?:[ \t]+[\w-]+){0,4}?) (?:is|are|was|were|had|has|could|might|would|will) '
@@ -331,20 +336,37 @@ def exact_report_directions(analysis, utterances, counts):
 
     quotes = {}
     visible = {}
-    for fragment in analysis.discovery['quotation_fragments']:
+    fragments = analysis.discovery['quotation_fragments']
+    paired_reports = analysis.discovery['identity_revision']>=255
+    bases = PAIRED_REPORT_BASES if paired_reports else EXACT_REPORT_BASES
+    for index,fragment in enumerate(fragments):
         role = fragment.get('speaker')
         if (role not in analysis.roles or role=='narrator' or fragment['kind']!='dialogue'
-                or fragment.get('basis') not in (
-                    'explicit_reporting_clause','direct_attribution','verified_cast_report','manual')
+                or fragment.get('basis') not in bases
                 or not fragment.get('turn') or len(fragment['parts'])!=1
                 or fragment.get('speakers')):
             continue
         part, = fragment['parts']
-        block,start,end = part['block'],part['start'],part['end']
+        block,end = part['block'],part['end']
         if block not in visible:
             visible[block] = visible_source(analysis.blocks[block])
         text = visible[block]
-        report = GRUFF_REPORT.match(text,end) if text[end-1:end] in ('”','"','’',"'") else None
+        if text[end-1:end] not in ('”','"','’',"'"):
+            continue
+        targets = (fragment,)
+        change = 'gruff_voice'
+        report = GRUFF_REPORT.match(text,end) if fragment['basis'] in EXACT_REPORT_BASES else None
+        if not report and paired_reports and index+1<len(fragments):
+            following = fragments[index+1]
+            if (following.get('speaker')==role and following.get('turn') and not following.get('speakers')
+                    and following['kind']=='dialogue' and following.get('basis') in bases
+                    and len(following['parts'])==1 and following['parts'][0]['block']==block
+                    and (quote_start:=following['parts'][0]['start'])>end):
+                # A bare sob between exact readings can be a separate narrated
+                # beat. Require both neighboring quotes to anchor its actor.
+                report = SOB_BETWEEN_QUOTES.fullmatch(text,end,quote_start)
+                targets = fragment,following
+                change = 'sobbing_voice'
         if not report:
             continue
         subject = report['subject'].casefold()
@@ -352,10 +374,15 @@ def exact_report_directions(analysis, utterances, counts):
         if subject not in REPORT_PRONOUNS and subject not in {
                 name.casefold() for name in (identity['label'],*identity.get('aliases',()))}:
             continue
-        witness = anchor(analysis,{'block':block,'start':report.start('subject'),
-                                  'end':report.end(),'text':text[report.start('subject'):report.end()]})
+        report_start = report.start('subject')
+        report_end = report.end() if change=='gruff_voice' else report.end('report')
+        witness = anchor(analysis,{'block':block,'start':report_start,'end':report_end,
+                                  'text':text[report_start:report_end]})
         if witness:
-            quotes[role,fragment['turn'],block,start,end] = (fragment['scene'],witness)
+            for target in targets:
+                target_part, = target['parts']
+                locator = role,target['turn'],block,target_part['start'],target_part['end']
+                quotes[locator] = (target['scene'],witness,change)
 
     applied = set()
     for unit in utterances:
@@ -368,15 +395,15 @@ def exact_report_directions(analysis, utterances, counts):
         locator = role,turn,evidence['block'],evidence['start'],evidence['end']
         if locator not in quotes:
             continue
-        scene,witness = quotes[locator]
-        event = key([role,turn,witness,'gruff_voice'])[:24]
+        scene,witness,change = quotes[locator]
+        event = key([role,turn,witness,change])[:24]
         previous = cast.get('scene_score')
         score = ({**previous} if previous else
                  {'role':role,'scene':scene,'turn':[turn],'action':'none','changes':{},'claims':[],'events':[]})
         score.pop('id',None)
         changes = dict(score['changes'])
         changes.pop('texture',None)
-        score['changes'] = dict(list({'texture':'gruff_voice',**changes}.items())[:3])
+        score['changes'] = dict(list({'texture':change,**changes}.items())[:3])
         score['events'] = [*score['events'],event]
         score['source_reports'] = [*score.get('source_reports',()),witness]
         cast['scene_score'] = {**score,'id':key(score)[:24]}

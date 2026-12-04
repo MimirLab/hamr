@@ -171,6 +171,37 @@ def test_gruff_reporting_only_scores_the_exact_quote_in_a_shared_turn(tmp_path):
     assert 'performance' not in next_quote
 
 
+@pytest.mark.parametrize(('between','second','expect_directed'),[
+    ('She sobbed.','Mira called.',True),
+    ('She sobbed.','Ben called.',False),
+    ('Ben sobbed.','Mira called.',False),
+    ('She sobbed. Ben opened the door.','Mira called.',False),
+])
+def test_an_interposed_sob_only_directs_matching_verified_quotes(tmp_path,between,second,expect_directed):
+    story = f'Mira shouted, “Help!” {between} “Please!” {second} “Then it’s settled,” said Mira.'
+    doc,analysis,current,mira = setup_scene(tmp_path,story)
+    legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-357')
+    assert current['full_cast']['quotation_fragments']==legacy['full_cast']['quotation_fragments']
+    assert [(u['text'],u['cast']['speaker']) for u in current['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in legacy['utterances']]
+    assert all('scene_score' not in unit['cast'] for unit in legacy['utterances'])
+    directed = [u for u in current['utterances'] if u['cast'].get('scene_score')]
+    if not expect_directed:
+        assert not directed
+        return
+    assert [u['text'] for u in directed]==['“Help!”','“Please!”']
+    assert all(u['cast']['speaker']==mira for u in directed)
+    assert directed[0]['cast']['source_turns']!=directed[1]['cast']['source_turns']
+    witnesses = [u['cast']['scene_score']['source_reports'] for u in directed]
+    assert witnesses[0]==witnesses[1]
+    report, = witnesses[0]
+    assert analysis.blocks[report['block']].source[report['start']:report['end']]=='She sobbed.'
+    for unit in directed:
+        candidate = unit['performance_candidate']
+        assert candidate['instruction'].endswith(cast_scene.CHANGES['sobbing_voice'][1])
+        assert candidate['neutral']==unit['text']
+
+
 def test_earlier_chapter_and_return_preserve_actor_text_and_prior_receipts(tmp_path):
     onset='The injury made Mira stumble at the beginning of every sentence.'
     _,analysis,result,mira=setup_scene(tmp_path,
