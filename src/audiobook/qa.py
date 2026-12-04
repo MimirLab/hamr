@@ -290,6 +290,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         saved_retake_observer=None
         saved_word_observer=None
         saved_status_observer=None
+        saved_rank_observer=None
         if recheck:
             previous=previous_report(store,j)
             saved_name_observer=previous.get('cast_name_observer')
@@ -297,6 +298,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             saved_retake_observer=(previous.get('replacement_opening_observer') or previous.get('replacement_ending_observer'))
             saved_word_observer=previous.get('word_site_observer') or saved_name_observer or saved_retake_observer
             saved_status_observer=previous.get('display_status_observer') or saved_word_observer
+            saved_rank_observer=previous.get('roman_rank_observer') or saved_word_observer
             observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'])
             historical_challengers={(row['utterance'],row['pcm_sha256']):row['challenger_observation']
                                     for row in previous['rows'] if 'challenger_observation' in row}
@@ -320,7 +322,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             plausible=[s for s in row['segments'] if s['start']<row['audio_seconds']+.1]
             observed=audible_text(row,row['audio_seconds'])
             lexical = performance.lexical_observation(u,observed)
-            comparison_text=notation_observation(u['text'],lexical,name_roles=roles) if roles else notation_observation(u['text'],lexical)
+            rank_evidence = {}
+            comparison_text=notation_observation(u['text'],lexical,name_roles=roles,rank_evidence=rank_evidence)
             comparison_text,chapter_spelling=compound_observation(u,comparison_text,chapter_spellings)
             comparison_text,body_spelling=body_compound_observation(u,comparison_text,story_spellings)
             comparison_text,display_transition=transition_observation(u,comparison_text,displays)
@@ -381,6 +384,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 rows[-1]['body_spelling_resolution'] = body_spelling
             if display_transition:
                 rows[-1]['display_transition_resolution'] = display_transition
+            if rank_evidence:
+                rows[-1]['roman_rank_observation'] = rank_evidence
             if event:=(u.get('performance') or {}).get('event'):
                 rows[-1]['expected_intentional_event']={k:event[k] for k in ('kind','position')}
             if reaction:=u.get('reaction'):
@@ -411,11 +416,16 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         retake_observer = check_retaken_boundaries(store,j,utterances,rows,roles,observer,python,second_model,
                                                   saved_retake_observer,recheck) if require_review else None
         word_observer = None
+        rank_observer = None
         if require_review:
-            from .qa_word_corroboration import check_words
+            from .qa_word_corroboration import check_roman_ranks, check_words
 
             word_observer = check_words(store,j,disputes,roles,observer,python,second_model,
                                         saved=saved_word_observer,recheck=recheck)
+            rank_targets = [(u,row) for u,row in zip(utterances,rows,strict=True)
+                            if row.get('roman_rank_observation') and not row['flags']]
+            rank_observer = check_roman_ranks(store,j,rank_targets,roles,observer,python,second_model,
+                                              saved=saved_rank_observer,recheck=recheck)
         report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'ASR disagreements are uncertain evidence. Recorded listening findings remain independent holds until the exact audio is accepted or replaced; a matching transcript cannot clear them.','rows':rows}
         if name_observer is not None:
             report['cast_name_observer'] = name_observer
@@ -424,6 +434,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         if word_observer is not None:
             report['word_site_observer'] = word_observer
             report['word_site_resolved_passages'] = sum('word_site_resolution' in row for row in rows)
+        if rank_observer is not None:
+            report['roman_rank_observer'] = rank_observer
         if status_observer is not None:
             report['display_status_observer'] = status_observer
         if retake_observer is not None:

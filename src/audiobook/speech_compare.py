@@ -16,7 +16,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v97'
+POLICY='bounded-english-composed-scale-typed-v98'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -36,6 +36,13 @@ PART_NUMBERS = {**{word:value for word,value in SMALL_VALUES.items() if 0<value<
 OBSERVED_PART = re.compile(r"(?<![\w.'’])(?<![0-9][.,])(?:"
                            +'|'.join(PART_NUMBERS)+r")(?![\w'’]|[.,][0-9])",re.I)
 TRANSCRIBED_CHAPTER_PART = re.compile(r'\b(?i:part)[ \t]+'+ROMAN_PART+r'(?=[.!? \t]*$)')
+LEVEL_ROMAN_PREFIX = r'\b(?i:level)[ \t]+'
+SKILL_LEVEL_TAIL = rf'(?=[ \t]+(?i:{ABILITY_RARITY})[ \t]+(?i:skills?|abilit(?:y|ies))\b|[ \t]+(?i:or above|or below)\b)'
+ROMAN_LEVEL_WORD = re.compile(LEVEL_ROMAN_PREFIX+ROMAN_PART+SKILL_LEVEL_TAIL)
+TERMINAL_ROMAN_LEVEL = re.compile(LEVEL_ROMAN_PREFIX+r'(?P<roman>[IVX]{2,8})' + r'(?=[ \t]*(?:[.!?;:—–]|$))')
+WORLD_RANK = r'\b(?i:(?:world|global|regional)[ \t]+rank)[ \t]+'
+RANK_CARDINAL = re.compile(WORLD_RANK+r'(?P<value>[1-9][0-9]?)(?![\w/]|[.,][0-9])')
+TRANSCRIBED_RANK = re.compile(WORLD_RANK+ROMAN_PART+r"(?![\w/'’])")
 PRINTED_SAINT_PLACE = re.compile(
     r"\b(?:Cape|Fort|Lake|Mount|River)[ \t]+(?P<saint>Saint)[ \t]+[A-Z][a-z]+")
 OBSERVED_SAINT = re.compile(r"\bSt\.?(?=[ \t]+[^\W\d_])",re.I)
@@ -281,6 +288,38 @@ def roman_part_observation(expected,observed):
         return next(iter(forms)) if len(forms)==1 else match[0]
 
     return OBSERVED_PART.sub(part,observed)
+
+
+def roman_rank_observation(expected,observed):
+    """Resolve either decimal or Roman rank notation at the same reading site."""
+    levels = {}
+    for pattern in (ROMAN_LEVEL_WORD,TERMINAL_ROMAN_LEVEL):
+        for match in pattern.finditer(expected):
+            label = match['roman']
+            if (value:=roman(label)) and value in PART_NUMBERS.values():
+                neighbors = word_context(expected,*match.span('roman'))
+                levels.setdefault((value,neighbors),set()).add(label)
+    ranks = {(int(m['value']),word_context(expected,*m.span('value')))
+             for m in RANK_CARDINAL.finditer(expected)}
+
+    def to_roman(match):
+        value = PART_NUMBERS[match[0].casefold()]
+        forms = levels.get((value,word_context(observed,*match.span())),())
+        return next(iter(forms)) if len(forms)==1 else match[0]
+
+    if levels:
+        observed = OBSERVED_PART.sub(to_roman,observed)
+    if not ranks:
+        return observed
+
+    def to_decimal(match):
+        value = roman(match['roman'])
+        span = match.span('roman')
+        if (value,word_context(observed,*span)) in ranks:
+            return match[0][:span[0]-match.start()]+str(value)
+        return match[0]
+
+    return TRANSCRIBED_RANK.sub(to_decimal,observed)
 
 
 def saint_place_observation(expected,observed):
@@ -680,12 +719,16 @@ def copyright_account_observation(expected, observed):
     return observed
 
 
-def notation_observation(expected, observed, *, name_roles=None):
+def notation_observation(expected, observed, *, name_roles=None, rank_evidence=None):
     """Resolve ASR formatting that represents the chosen spoken reading."""
     observed=spoken_currency_observation(expected,observed)
     observed=compound_observation(expected,observed)
     observed=saint_place_observation(expected,observed)
     observed=roman_part_observation(expected,observed)
+    ranked=roman_rank_observation(expected,observed)
+    if rank_evidence is not None and ranked!=observed:
+        rank_evidence['observed_rank_text'] = observed
+    observed=ranked
     observed=contextual_masked_years(expected,observed)
     observed=contextual_years(expected,observed)
     observed=plural_number_observation(expected,observed)

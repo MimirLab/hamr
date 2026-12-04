@@ -481,7 +481,7 @@ def test_recheck_rescores_original_observations_without_a_checker(case, monkeypa
     cache.write_observation(s, clip, receipt, identity, {'text': observed, 'segments': [], 'seconds': 0.1,
                                                         'timing_kind': 'unavailable'})
     with monkeypatch.context() as before:
-        before.setattr(checker, 'notation_observation', lambda expected, observed: observed)
+        before.setattr(checker, 'notation_observation', lambda expected, observed, **options: observed)
         assert qa(case, require_review=True)['flagged_passages'] == 1
     def unavailable(*args, **kwargs):
         raise AssertionError('Recheck loaded a verifier or ran recognition')
@@ -715,6 +715,41 @@ def test_review_prioritizes_short_cutoffs_and_shows_missing_words():
     edits = residual_edits(comparison_tokens(intended), comparison_tokens(observed))
     assert category([], [], edits, intended, {}) == 'cutoff'
     assert edits[-1]['expected'] == ['caw','rattled','twice','then','whistled']
+
+
+@pytest.mark.parametrize('readback',['matches','different_word','unavailable'])
+def test_roman_rank_readback_preserves_a_different_spoken_word(case,monkeypatch,readback):
+    store,jid,primary,_,_,add_clips = case
+    job = store.get(jid)
+    unit = job['plan']['utterances'][0]
+    unit['text'] = 'She taught us a Level IV Epic skill.'
+    job['plan']['utterances'] = [unit]
+    job['plan']['plan_sha256'] = key(job['plan'])
+    store.save(job)
+    add_clips()
+    clip = clip_key(unit,job)
+    receipt = valid_clip(store,clip)
+    secondary = {'model_files':{'model.bin':'separate weights'}}
+    observations = [(primary,'She taught us a level 4 epic skill.')]
+    if readback!='unavailable':
+        text = 'She taught us a level four epic skill.' if readback=='matches' else 'She taught him a level four epic skill.'
+        observations.append((secondary,text))
+    for observer,text in observations:
+        cache.write_observation(store,clip,receipt,observer,
+                                {'text':text,'segments':[],'seconds':3,'timing_kind':'unavailable'})
+    monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
+                        secondary if model==Path('second') else primary)
+    model = Path('second') if readback!='unavailable' else None
+    assert qa(case,require_review=True,second_model=model)['flagged_passages']==int(readback!='matches')
+    result = loadjson(store.path(job)/'qa-r1.json')['rows'][0]
+    assert 'roman_rank_observation' in result and not result['comparison_quantities_observed']
+    if readback!='unavailable':
+        assert result['roman_rank_readback']['matches_reading']==(readback=='matches')
+    if readback=='different_word':
+        from audiobook.speech_review import snapshot
+
+        [group] = snapshot(store,store.get(jid))['groups']
+        assert group['passages'][0]['second_transcript']=='She taught him a level four epic skill.'
 
 
 def test_speech_review_groups_reported_suffixes_and_preserves_priority_and_pcm(case):

@@ -56,6 +56,7 @@
 - Speech comparison recognizes matching spoken forms of numbered parts, ranks, place names and English spelling variants. It preserves changed numeric values and distinct cast names.
 - Speech comparison matches written plural numbers such as “early 20s” or “Level 30s and 40s” to their spoken forms when the values and surrounding words agree. It preserves separate checks for durations and changed values.
 - The narration planner keeps supported decorative text faces at the end of a sentence in the source companion and omits them from synthesis. Literal source spans and explicit emoji reading settings still apply.
+- Speech review compares supported Roman level and rank notation by its exact value and location. An independent readback must recover the complete passage before this equivalence clears its last review flag.
 - Full Cast can retake a short actor reply when two speech checkers corroborate the same missing opening word. Both checkers must recover the complete replacement reading.
 - The automatic retake pass checks source-loss candidates first and stops ordinary second-observer batches when enough eligible readings fill the remaining budget. The publication check still evaluates the entire reading.
 

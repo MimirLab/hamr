@@ -99,6 +99,32 @@ def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
     assert compare('I (Common).','One common.') == 'One common.'
 
 
+def test_roman_level_and_world_rank_match_only_the_same_source_value():
+    from audiobook.speech_compare import notation_observation as compare
+
+    cases = (
+        ('They had a Level IV Epic skill.', 'They had a level four epic skill.',
+         'They had a level five epic skill.'),
+        ('The instructions say Level V or above.', 'The instructions say level 5 or above.',
+         'The instructions say level 5 or below.'),
+        ('It had just reached Level III. They tested it.', 'It had just reached level three. They tested it.',
+         'It had just reached level two. They tested it.'),
+        ('Her World Rank 3 earned a prize.', 'Her world rank III earned a prize.',
+         'Her world rank IV earned a prize.'),
+    )
+    for expected,correct,wrong in cases:
+        assert c(compare(expected,correct))==c(expected)
+        assert c(compare(expected,wrong))!=c(expected)
+    for expected,observed in (
+        ('At this level I can help.', 'At this level one can help.'),
+        ('The marked switch is Level V.', 'The marked switch is level five.'),
+        ('They had a Level IV Epic skill.', 'They had a Level 04 epic skill.'),
+        ('They had a Level IV Epic skill.', 'They had a Level 4.5 epic skill.'),
+        ('She took rank 3 to the shop.', 'She took rank III to the shop.'),
+    ):
+        assert c(compare(expected,observed))!=c(expected)
+
+
 def test_saint_place_and_attested_compound_keep_surrounding_words():
     from audiobook.speech_compare import notation_observation as compare
 

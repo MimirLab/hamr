@@ -55,6 +55,22 @@ def local_word_evidence(reference, primary, secondary, named_phrases=()):
     return {'primary_source_ranges': sites[0], 'secondary_source_ranges': sites[1]}
 
 
+def check_roman_ranks(store,job,targets,roles,primary,python,model,*,saved=None,recheck=False):
+    from .qa_cache import model_fingerprint, observe_subset, reading
+
+    identity, observed = observe_subset(
+        store,job,targets,python,model,{model_fingerprint(primary)},
+        label='Speech QA Roman-rank checks',saved=saved,recheck=recheck,stage='roman_ranks')
+    for unit,row in targets:
+        if raw:=observed.get(unit['id']):
+            secondary = reading(unit,row,raw,roles,identity)
+            row['roman_rank_readback'] = {**secondary,'observation':raw}
+            if secondary['matches_reading']:
+                continue
+        row['flags'].append('Roman-rank notation matches the printed value. Verify the complete reading with an independent observer.')
+    return identity
+
+
 def check_words(store, job, disputes, roles, primary, python, model, *, saved=None, recheck=False):
     from . import performance, qa
     from .full_cast import effective_voice
