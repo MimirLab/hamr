@@ -173,6 +173,29 @@ def test_epub_copyright_heading_keeps_its_audible_boundary_and_printed_owner():
         assert repeat['spoken']=='Copyright' and 'source_copyright_heading' not in repeat
 
 
+def test_epub_navigation_target_ends_before_following_prose():
+    title = '42. The Sable Door'
+    prose = 'Clara waited by the door. “Keep watch,” she told Theo.'
+    contents = f'<p>Contents</p><p><a href="section.xhtml#sable">{title}</a></p>'
+    body = f'<p id="sable">{title}</p><p>{prose}</p><p>{title}</p><p>The words stayed in the ledger.</p>'
+    nav = f'<a href="contents.xhtml">Contents</a><a href="section.xhtml#sable">{title}</a>'
+    doc = epub(book({'contents':contents,'section':body},['contents','section'],nav))
+    target = next(block.id for block in doc.blocks if block.locator.get('anchor')=='sable')
+    for policy in ({},{'full_cast':True}):
+        prior = plan(doc,policy,rule_revision='faithful-347')
+        revised = plan(doc,policy)
+        assert any(target in unit['sources'] and 'Clara waited' in unit['text']
+                   for unit in prior['utterances'])
+        printed = [row for row in revised['decisions'] if row['source']==title]
+        assert [row['block'] for row in printed if 'source_chapter_heading' in row]==[target]
+        heading = [unit for unit in revised['utterances'] if target in unit['sources']]
+        assert heading and all(unit['sources']==[target] for unit in heading)
+        assert ' '.join(unit['text'] for unit in heading)==title
+        assert prior['chapters']==revised['chapters']
+        if policy:
+            assert prior['full_cast']['quotation_fragments']==revised['full_cast']['quotation_fragments']
+
+
 def test_epub_marks_roman_ordinals_as_spoken_headings_and_keeps_printed_labels():
     body = ('<section id="one" epub:type="chapter"><hgroup>'
             '<h2 epub:type="z3998:ordinal z3998:roman">I</h2><p>Arrival</p></hgroup>'

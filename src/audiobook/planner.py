@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=347
+RULE_NUMBER=348
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -34,6 +34,7 @@ SIGNOFF_READING_RULES=rules_since(154)
 CHAPTER_PART_READING_RULES=rules_since(345)
 COPYRIGHT_READING_RULES=rules_since(346)
 COPYRIGHT_HEADING_RULES=rules_since(347)
+EPUB_CHAPTER_HEADING_RULES=rules_since(348)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
@@ -324,6 +325,13 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     decisions=[]; utterances=[]; buffer=[]; source_ids=[]; chapter=None;chapter_id=None;flow_issues=[];captions=[];after_source_gap=False
     protected_readings={}
     heading_ids={item['source_block'] for item in document_policy.get('structure',{}).get('chapters',[])}
+    epub_headings = set()
+    if continuous and rule_revision in EPUB_CHAPTER_HEADING_RULES:
+        from .epub_navigation import chapter_title_occurrences
+
+        epub_headings = {block for block,target in chapter_title_occurrences(doc).items()
+                         if block==target and block not in overrides}
+        heading_ids.update(epub_headings)
     if rule_revision in VIEWPOINT_HEADING_RULES:
         from .dialogue_identity import heading as viewpoint_heading
 
@@ -675,6 +683,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if rule_revision in SOURCE_STRUCTURE:decisions[-1].update(chapter=block_chapter,chapter_occurrence=block_chapter_id or block_chapter)
         if label_spans and action=='speak':decisions[-1]['source_numbering']=label_spans
         if chapter_part_spans and action=='speak':decisions[-1]['source_chapter_part']=chapter_part_spans
+        if b.id in epub_headings and action=='speak': decisions[-1]['source_chapter_heading']='EPUB navigation target'
         if copyright_spans and action=='speak':decisions[-1]['source_copyright_notice']=copyright_spans
         if copyright_title and action=='speak':decisions[-1]['source_copyright_heading']=copyright_title
         if signoff_spans and action=='speak':decisions[-1]['source_signoff']=list(signoff_spans)
