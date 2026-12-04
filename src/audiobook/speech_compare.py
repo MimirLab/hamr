@@ -13,9 +13,9 @@ from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observation_spellings, pronunciation_roles
 from .spoken_forms import roman
-from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words
+from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v86'
+POLICY='bounded-english-composed-scale-typed-v87'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -32,6 +32,7 @@ PART_NUMBERS = {**{word:value for word,value in SMALL_VALUES.items() if 0<value<
                 'twenty':20,**{str(value):value for value in range(1,21)}}
 OBSERVED_PART = re.compile(r"(?<![\w.'’])(?<![0-9][.,])(?:"
                            +'|'.join(PART_NUMBERS)+r")(?![\w'’]|[.,][0-9])",re.I)
+TRANSCRIBED_CHAPTER_PART = re.compile(r'\b(?i:part)[ \t]+'+ROMAN_PART+r'(?=[.!? \t]*$)')
 PRINTED_SAINT_PLACE = re.compile(
     r"\b(?:Cape|Fort|Lake|Mount|River)[ \t]+(?P<saint>Saint)[ \t]+[A-Z][a-z]+")
 OBSERVED_SAINT = re.compile(r"\bSt\.?(?=[ \t]+[^\W\d_])",re.I)
@@ -192,6 +193,12 @@ def word_context(text,start,end):
 
 def roman_part_observation(expected,observed):
     """Read an observed number as the same printed part or ability tier."""
+    transcribed = TRANSCRIBED_CHAPTER_PART.search(observed)
+    if transcribed and (value:=roman(transcribed['roman'])):
+        cardinal_words = decimal(str(value))
+        if re.search(rf'\bpart[ \t]+(?:{cardinal_words}|{value})[ .!?\t]*\Z',expected,re.I):
+            start,end = transcribed.span('roman')
+            observed = observed[:start]+cardinal_words+observed[end:]
     intended = {}
     heading = HEADING_PART.match(expected)
     for match in (*((heading,) if heading else ()),*RANK_PART.finditer(expected),

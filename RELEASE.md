@@ -8,6 +8,7 @@
 - Render progress shows when Hamr is checking the timing of a continued dialogue turn or directed quotation.
 - The staged CUDA adapter can stay loaded during CPU dialogue timing checks when the resident pipeline has enough system RAM.
 - Full Cast can propose exact EPUB game-interface passages from the edition's formatting and wording, then export the suggestion with an explicitly chosen voice.
+- EPUB chapter labels and their matching contents links read a source-confirmed Roman suffix as a spoken part number.
 - Full Cast can attribute a brief greeting reply when the same character is established as the person being greeted and is directly addressed again after a newcomer appears.
 
 - If both speech checkers recover a casting reference except for its final word, Full Cast can keep the two complete opening sentences. It uses a quiet cut, checks the excerpt with both readers, and records its relationship to the original take.

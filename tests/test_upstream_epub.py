@@ -84,6 +84,37 @@ def test_heading_group_titles_keep_one_chapter_and_leave_the_opening_prose_separ
     assert next(b for b in doc.blocks if b.source=='HIDDEN_TITLE').role=='hidden'
 
 
+def test_epub_chapter_parts_require_a_matching_navigation_title_and_link():
+    from audiobook.speech_compare import comparison_tokens,notation_observation
+
+    title = '9. The Northern Wall (VI)'
+    contents = ('<p>Contents</p>'
+                f'<p><a href="north.xhtml#title">{title}</a></p>'
+                '<p><a href="north.xhtml#title">9. The Eastern Wall (VI)</a></p>'
+                f'<p>{title}</p>')
+    body = f'<p id="title">{title}</p><p>The mist was low.</p><p>{title}</p>'
+    nav = (f'<a href="contents.xhtml">Contents</a><a href="north.xhtml#title">{title}</a>')
+    document = epub(book({'contents':contents,'north':body},['contents','north'],nav))
+    old = plan(document,{'full_cast':True},rule_revision='faithful-344')
+    revised = plan(document,{'full_cast':True})
+    assert old['chapters']==revised['chapters']==['Contents',title]
+    prior = {row['block']:row for row in old['decisions']}
+    changes = [row for row in revised['decisions'] if row['spoken']!=prior[row['block']]['spoken']]
+    assert len(changes)==2
+    assert all(row['source']==title and row['spoken'].endswith(', part six') for row in changes)
+    link,heading = changes
+    hint, = link['source_chapter_part']
+    assert hint['chapter_title_block']==heading['block']
+    assert title[hint['source_start']:hint['source_end']]=='(VI)'
+    assert len([row for row in revised['decisions'] if row['source']==title])==4
+    expected = 'Number nine, The Northern Wall, part six'
+    assert comparison_tokens(notation_observation(expected,'Number 9, The Northern Wall, Part VI.'))==comparison_tokens(expected)
+    for other in ('Number 9, The Northern Wall, Part VII.','Number 9, The Northern Wall.'):
+        assert comparison_tokens(notation_observation(expected,other))!=comparison_tokens(expected)
+    later = 'The Northern Wall, part twenty one'
+    assert comparison_tokens(notation_observation(later,'The Northern Wall, Part XXI.'))==comparison_tokens(later)
+
+
 def test_epub_marks_roman_ordinals_as_spoken_headings_and_keeps_printed_labels():
     body = ('<section id="one" epub:type="chapter"><hgroup>'
             '<h2 epub:type="z3998:ordinal z3998:roman">I</h2><p>Arrival</p></hgroup>'

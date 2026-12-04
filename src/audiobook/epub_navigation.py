@@ -4,8 +4,64 @@ Broken/auxiliary targets remain inspectable. Prefix content and repeated source
 occurrences stay in the primary reading flow even if navigation omits them.
 """
 import copy
+import re
 from .core import Block,key,Error
 from .epub_semantics import HEADING_ORDINAL
+from .spoken_forms import roman
+from .typed_readings import decimal
+
+
+CHAPTER_PART = re.compile(r'[ \t]+\(([IVXLCDM]+)\)[ \t]*$')
+
+
+def chapter_part_readings(document):
+    """Give a Roman suffix its spoken part number when EPUB navigation anchors it."""
+    if document.format!='epub':
+        return {}
+    navigation = {(entry['path'], ' '.join(entry['label'].split()), entry['anchor'])
+                  for record in document.inventory if record.get('kind')=='navigation'
+                  for entry in record['entries'] if entry['status']=='resolved'}
+    if not navigation:
+        return {}
+    candidates = {}
+    titles = {}
+    seen = set()
+    for block in document.blocks:
+        if block.role not in ('heading','body') or block.issue or '\n' in block.source:
+            continue
+        match = CHAPTER_PART.search(block.source)
+        if not match or not block.source[:match.start()].strip() or not (value:=roman(match[1])):
+            continue
+        start,end = match.start(1)-1,match.end(1)+1
+        loc = block.locator
+        if any(span['source_start']<end and start<span['source_end'] for span in loc.get('inline_semantics',())
+               if span['kind'] in (HEADING_ORDINAL,'hidden','literal','note_reference','pronunciation_hint',
+                                    'ruby','layout_reading','typed_reading')):
+            continue
+        label = ' '.join(block.source.split())
+        span = {'kind':'layout_reading','source_start':start,'source_end':end,'source':block.source[start:end],
+                'reading':', part '+decimal(str(value)),'value':value,'origin':'EPUB chapter label with a Roman part'}
+        candidates[block.id] = (block,label,span)
+        chapter = loc.get('chapter_id','')
+        route = chapter.split(':',2)[-1] if chapter.startswith('epub:') else ''
+        path,separator,anchor = route.partition('#')
+        if (chapter not in seen and separator and path==loc.get('path') and label==' '.join(block.chapter.split())
+                and (path,label,anchor) in navigation):
+            titles[block.id] = (label,span)
+            seen.add(chapter)
+    readings = {block:[span] for block,(_,span) in titles.items()}
+    for identifier,(block,label,span) in candidates.items():
+        if identifier in readings:
+            continue
+        for link in block.links:
+            destination = link.get('destination','')
+            if link.get('kind')!='hyperlink' or ' '.join(link.get('label','').split())!=label:
+                continue
+            if destination.startswith('source.html#') and (target:=destination.removeprefix('source.html#')) in titles:
+                if titles[target][0]==label:
+                    readings[identifier] = [{**span,'chapter_title_block':target}]
+                    break
+    return readings
 
 
 def heading_group_passages(blocks, entries):

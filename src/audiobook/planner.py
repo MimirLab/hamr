@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=344
+RULE_NUMBER=345
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -31,6 +31,7 @@ CAPTION_READING_RULES=rules_since(82)
 PUBLISHER_CAPTION_RULES=rules_since(126)
 PUBLISHER_EMPHASIS_RULES=rules_since(143)
 SIGNOFF_READING_RULES=rules_since(154)
+CHAPTER_PART_READING_RULES=rules_since(345)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
@@ -313,6 +314,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     from .source_numbering import collect as source_numbering, split_numbered
 
     numbered = source_numbering(doc) if rule_revision in NUMBERING_RULES else {}
+    from .epub_navigation import chapter_part_readings
+
+    chapter_parts = chapter_part_readings(doc) if rule_revision in CHAPTER_PART_READING_RULES else {}
     from .text_evidence import repeated_mail_headers, suspect_characters
 
     character_repairs = repeated_mail_headers(doc.blocks, overrides) if rule_revision in CORROBORATED_CHARACTER_RULES else {}
@@ -465,6 +469,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         note_policy = effective.get('notes','after_paragraph')
         labels = numbered.get(b.id,()) if b.id not in overrides else ()
         label_spans = [label.span(b.source) for label in labels]
+        chapter_part_spans = chapter_parts.get(b.id,()) if b.id not in overrides else ()
         numbered_body = bool(labels) and b.role=='body'
         signoff_spans = ()
         if rule_revision in SIGNOFF_READING_RULES and b.role=='body' and b.id not in overrides:
@@ -474,7 +479,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         reading_projection = {} if casting else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
                                                       unified=unified_source,projected=projected_source,
-                                                      extra_spans=[*label_spans,*signoff_spans],
+                                                      extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans],
                                                       projection_audit=reading_projection)
         if numbered_body and any(label.start for label in labels):
             text = text.replace('\r','\n')
@@ -628,6 +633,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             decisions[-1]['spoken_prefix']=prefix
         if rule_revision in SOURCE_STRUCTURE:decisions[-1].update(chapter=block_chapter,chapter_occurrence=block_chapter_id or block_chapter)
         if label_spans and action=='speak':decisions[-1]['source_numbering']=label_spans
+        if chapter_part_spans and action=='speak':decisions[-1]['source_chapter_part']=chapter_part_spans
         if signoff_spans and action=='speak':decisions[-1]['source_signoff']=list(signoff_spans)
         if normalization_audit:
             decisions[-1]['normalization']=normalization_audit
