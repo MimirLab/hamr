@@ -769,6 +769,27 @@ def test_verified_series_observation_can_enable_phrasing_when_the_local_portrait
     assert proposal['profile']['gesture']=='playful turns'
 
 
+@pytest.mark.parametrize('brief', ['', 'Cast a stoic warrior.'])
+def test_series_portrayal_keeps_the_phrasing_established_by_the_vocal_body(brief):
+    role = {'id':'fira','label':'Fira','brief':brief}
+    biography = {'claims':[],'sections':[]}
+    body = {'form':'siren','observation':'c'*64}
+    cards = [{'link':'a'*64,'observation':'b'*64,'facet':'relationships','scope':'recurring_habit',
+              'statement':'Fira brings distracted companions back to the task with brisk corrections.'}]
+    graph = SimpleNamespace(roles={'fira':role},source_presentations={},discovery={'dialogue_turns':[]},
+                            series_portrayal={'fira':cards},series_embodiment={'fira':body})
+    ledger = {'revision':cast_actor.REVISION,'profiles':{}}
+    actor = Model([acoustic_reply() | {'texture':'bright ringing edge','gesture':'connected sweep'}])
+    cast_actor.complete(lambda:actor,[('fira',biography)],graph,ledger,lambda _:None)
+
+    proposal = cast_actor.inspect(role,biography,ledger,series=cards,series_body=body,source_portrayal=True)
+    assert len(actor.calls)==1
+    assert proposal['series_portrayal']['observations']==[cards[0]['observation']]
+    assert proposal['series_portrayal']['method']=='established_body'
+    assert proposal['profile']['gesture']==proposal['embodiment']['portrayal_properties']['gesture']=='connected sweep'
+    assert 'liquid legato' in proposal['reference_direction']
+
+
 def test_voice_contrast_keeps_durable_identity_and_revises_open_choices():
     role,biography = character()
     second = {'id':'lee','label':'Lee'}

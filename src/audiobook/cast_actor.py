@@ -1451,14 +1451,16 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         if row.get('series_gesture',{}).get('input_sha256')==binding:
             continue
         result = {'input_sha256':binding}
-        if (row.get('portrayal_gesture',{}).get('choice')
-                and set(projections[identifier].get('series_observations',()))==
-                    {card['observation'] for card in cards}):
+        projection = projections[identifier]
+        if 'gesture' in body_properties(projection,fixed_properties(projection)):
+            result.update(gesture=profile['gesture'],method='established_body')
+        elif (row.get('portrayal_gesture',{}).get('choice')
+                and set(projection.get('series_observations',()))=={card['observation'] for card in cards}):
             result.update(gesture=profile['gesture'],method='checked_portrait')
         else:
             try:
                 result['gesture'],result['observation'] = series_gesture(
-                    acquire(),projections[identifier],cards,profile['gesture'])
+                    acquire(),projection,cards,profile['gesture'])
             except Error as error:
                 if not isinstance(error,ContextLimit) and error.code!='local_text_reply':
                     raise
@@ -1546,7 +1548,8 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
                 series_receipt['method'] = saved['method']
             if 'error' in saved:
                 series_receipt['error'] = saved['error']
-            elif saved.get('gesture') in phrasing_options(projection,series=series):
+            elif ((saved.get('method')=='established_body' and saved.get('gesture')==profile['gesture'])
+                  or saved.get('gesture') in phrasing_options(projection,series=series)):
                 if saved['gesture']!=profile['gesture']:
                     input_sha = key([input_sha,saved['gesture']])
                 profile = {**profile,'gesture':saved['gesture']}
