@@ -4450,6 +4450,49 @@ def test_displayed_speech_binds_its_voice_and_preserves_quotation_ownership(tmp_
     assert all(unit['cast']['speaker']=='narrator' for unit in result['utterances'] if notice.id in unit['sources'])
 
 
+@pytest.mark.parametrize('displayed',[True,False])
+def test_game_interface_labels_keep_exact_source_and_cast_ownership(displayed):
+    from audiobook.cast_displays import ROLE
+
+    literal = 'Literal: Rule [Rare]'
+    start = literal.index('[Rare]')
+    blocks = [
+        Block('class','Class: Cartographer [Common]',{}),
+        Block('ability','Amber Shield (Active) [Epic]: It absorbs heat.',{}),
+        Block('status','Quill of Dawn [Signature].',{}),
+        Block('progress','Plain Shield [Rare] -> Amber Shield [Epic]',{}),
+        Block('literal',literal,{'inline_semantics':[{'kind':'literal','source_start':start,
+                                                     'source_end':len(literal),'source':'[Rare]'}]}),
+        Block('narration','“The file says Amber Shield [Epic],” said Mara.',{}),
+    ]
+    doc = Document('The gate','text','edition-with-labels',blocks)
+    spans = [{'block':block.id,'start':0,'end':len(block.source),
+              'expected_source_sha256':digest(block.source.encode()),'reason':'Printed interface text.'}
+             for block in blocks[:-1]]
+    role = {'label':'Interface','voice':'cast:hal-9000'}
+    cast = {'source_sha256':doc.source_sha256,'roles':{ROLE:role}}
+    if displayed:
+        role['displayed_spans'] = spans
+    else:
+        cast['spans'] = [{**row,'speaker':ROLE} for row in spans]
+    policy = {'full_cast':cast}
+    old = plan(doc,policy,rule_revision='faithful-359')
+    revised = plan(doc,policy)
+    decisions = {row['block']:row for row in revised['decisions']}
+    assert old['full_cast']['quotation_fragments']==revised['full_cast']['quotation_fragments']
+    assert {row['block'] for row in decisions.values() if 'source_display_labels' in row}=={'class','ability','status'}
+    assert decisions['class']['spoken']=='Class: Cartographer, Common.'
+    assert decisions['ability']['spoken']=='Amber Shield (Active), Epic. It absorbs heat.'
+    assert decisions['status']['spoken']=='Quill of Dawn, Signature.'
+    for block in blocks[:3]:
+        edit, = decisions[block.id]['source_display_labels']
+        assert block.source[edit['source_start']:edit['source_end']]==edit['source']
+        assert all(unit['cast']['speaker']==ROLE for unit in revised['utterances'] if block.id in unit['sources'])
+    old_decisions = {row['block']:row for row in old['decisions']}
+    for block in blocks[3:]:
+        assert decisions[block.id]['spoken']==old_decisions[block.id]['spoken']
+
+
 @pytest.mark.parametrize('conflict', ['quotation','manual','stale'])
 def test_displayed_speech_rejects_conflicts_and_edited_source(conflict):
     block = Block('notice','“I will go first,” said Mara.' if conflict=='quotation' else 'Vault unlocked.',{})

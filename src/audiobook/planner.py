@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=359
+RULE_NUMBER=360
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -38,6 +38,7 @@ EPUB_CHAPTER_HEADING_RULES=rules_since(348)
 EPUB_CONTINUOUS_HEADING_RULES=rules_since(349)
 NUMERIC_TRANSITION_RULES=rules_since(354)
 WRITTEN_PROGRESSION_RULES=rules_since(359)
+DISPLAY_LABEL_READINGS=rules_since(360)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
@@ -534,11 +535,17 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             from .epub_semantics import signoff_reading
 
             signoff_spans = signoff_reading(b)
+        display_labels = ()
+        if casting and rule_revision in DISPLAY_LABEL_READINGS and b.id not in overrides:
+            from .cast_displays import label_readings
+
+            assignments = (*casting.displayed.get(b.id,()),*casting.manual.get(b.id,()))
+            display_labels = label_readings(b,assignments)
         reading_projection = {} if casting else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
                                                       unified=unified_source,projected=projected_source,
                                                       extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans,
-                                                                   *copyright_spans,*copyright_title],
+                                                                   *copyright_spans,*copyright_title,*display_labels],
                                                       projection_audit=reading_projection)
         if numbered_body and any(label.start for label in labels):
             text = text.replace('\r','\n')
@@ -697,6 +704,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if copyright_spans and action=='speak':decisions[-1]['source_copyright_notice']=copyright_spans
         if copyright_title and action=='speak':decisions[-1]['source_copyright_heading']=copyright_title
         if signoff_spans and action=='speak':decisions[-1]['source_signoff']=list(signoff_spans)
+        if display_labels and action=='speak':decisions[-1]['source_display_labels']=display_labels
         if normalization_audit:
             decisions[-1]['normalization']=normalization_audit
         if normalization_audit or context_spans:

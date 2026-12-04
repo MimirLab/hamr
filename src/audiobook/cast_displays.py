@@ -6,6 +6,8 @@ import re
 from .core import Error, digest
 from .dialogue_identity import CHAPTER
 from .importers import epub
+from .source_math import MATH_SPANS
+from .spoken_forms import ABILITY_RARITY
 
 
 ROLE = 'system:game-interface'
@@ -18,12 +20,43 @@ GAME_CUE = re.compile(
 OPEN_QUOTE = ('"', '“', '‘', '«')
 IMPACT_WORD = r'(?:ba+n+g+|(?:ka-?)?bo{2,}m+|crack|crash|clang|thud|thump)'
 IMPACT_SOUND = re.compile(rf'{IMPACT_WORD}(?:[\s.!?…–—-]+{IMPACT_WORD})*[.!?…]+',re.I)
+PRINTED_LABEL = re.compile(rf'(?<=[\w)])[ \t]+\[(?P<label>{ABILITY_RARITY}|Mythic|Signature)\](?P<colon>:)?'
+                           r'(?=[ \t\n,.!?;…]|$)')
+LABEL_PROTECTED = {'hidden','literal','note_reference','pronunciation_hint','lexicon_hint','ruby',*MATH_SPANS}
 ITEM_TITLE = re.compile(
     r'^(?:This|The) (?:Skill )?(?:Scroll|Tome|Manual|Manuscript) '
     r'(?:contains|teaches|grants) (?:the )?'
     r'(?:(?:Common|Uncommon|Rare|Epic|Legendary|Mythic|Unique) )?'
     r"(?:Skill|Spell|Technique)\s+(?P<title>‘[^’\n]+’|'[^'\n]+')"
     r'(?:,\s+|\s+)(?:an?|the)\s+',re.I)
+
+
+def label_readings(block, assignments):
+    """Speak eligible printed labels inside a verified game-interface assignment."""
+    interface = [(row['start'],row['end']) for row in assignments if row['speaker']==ROLE]
+    if not interface:
+        return []
+    source = block.source
+    protected = [(row['source_start'],row['source_end']) for row in block.locator.get('inline_semantics',())
+                 if row['kind'] in LABEL_PROTECTED]
+    readings = []
+    for match in PRINTED_LABEL.finditer(source):
+        start,end = match.span()
+        if not any(a<=start and end<=b for a,b in interface) or any(a<end and start<b for a,b in protected):
+            continue
+        row_start = source.rfind('\n',0,start)+1
+        row_end = source.find('\n',end)
+        if row_end<0:
+            row_end = len(source)
+        row = source[row_start:row_end]
+        if '->' in row or '→' in row:
+            continue
+        tail = source[end:row_end].lstrip()
+        punctuation = '.' if match['colon'] or not tail else ('' if tail[0] in ',.!?;…' else ',')
+        readings.append({'kind':'typed_reading','source_start':start,'source_end':end,
+                         'source':match[0],'reading':', '+match['label']+punctuation,
+                         'origin':'Printed game-interface label'})
+    return readings
 
 
 def quoted_item_title(source, fragment):
