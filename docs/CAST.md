@@ -137,6 +137,8 @@ The Game Interface speaks printed Roman ranks in skill titles, class fields, and
 
 A Game Interface objective counter such as `Objectives met: 1/3` reads as “Objectives met, one of three.” The same reading applies to a parenthesized counter immediately after a clearance task in the same display.
 
+The Game Interface also reads claim status and empty stat fields. It says “unclaimed” in a safe-zone or faction field and spells out `N/A` in class, spirit tool, title, and law fields. A skill’s rarity, letter grade, and named mastery are spoken in print order. When a display shows a rank transition, Hamr reads both endpoints.
+
 Explicit teenage introductions inform casting when the same paragraph immediately gives the introduced figure a verified speaking turn.
 Hamr carries a printed description or reporting pronoun into casting when it belongs to the saved speaker of that quote. Conflicting clues leave the existing portrayal evidence in place.
 

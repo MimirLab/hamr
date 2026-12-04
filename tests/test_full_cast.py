@@ -4588,6 +4588,7 @@ def test_epub_suggestions_include_an_exact_two_line_skill_announcement(tmp_path)
     body = (
         '<p>Skill learned!<br/>Amber Shield (Passive) [Uncommon (E)]</p>'
         '<p>Skill evolved!<br/>Silver Ward [Legendary (M) -&gt; Common (E)]</p>'
+        '<p>Skill evolved!<br/>Indomitable Hide [Common (E) XII -&gt; Uncommon (E) VI]</p>'
         '<p>Under a heading in the manual, they copied Amber Shield [Uncommon (E)].</p>'
         '<p>Skill learned!<br/><code>Sample Guard [Uncommon (E)]</code></p>'
         '<p>“Skill learned!” said Ada.</p>')
@@ -4601,6 +4602,7 @@ def test_epub_suggestions_include_an_exact_two_line_skill_announcement(tmp_path)
     assert [blocks[row['block']] for row in spans]==[
         'Skill learned!\nAmber Shield (Passive) [Uncommon (E)]',
         'Skill evolved!\nSilver Ward [Legendary (M) -> Common (E)]',
+        'Skill evolved!\nIndomitable Hide [Common (E) XII -> Uncommon (E) VI]',
     ]
 
 
@@ -4691,6 +4693,53 @@ def test_game_interface_objective_counts_keep_both_numbers_and_their_task(displa
         assert new['spoken']==spoken
         edit, = new['source_display_labels']
         assert written[edit['source_start']:edit['source_end']]==edit['source']
+        assert all(unit['cast']['speaker']==ROLE for unit in after['utterances'] if new['block'] in unit['sources'])
+
+
+def test_game_interface_speaks_status_and_detailed_labels_without_changing_attribution():
+    from audiobook.cast_displays import ROLE
+
+    examples = [
+        ('You have entered safe zone [unclaimed]','You have entered safe zone, unclaimed.'),
+        ('Faction: [unclaimed]!','Faction: unclaimed!'),
+        ('Spirit Tool: N/A','Spirit Tool: N A.'),
+        ('Titles: N/A.','Titles: N A.'),
+        ('Class: N/A','Class: N A.'),
+        ('The Power of Friendship (Passive) [Signature Skill]',
+         'The Power of Friendship (Passive), Signature Skill.'),
+        ('Pseudo-Stormfire (Active) [Legendary - Basic Mastery]',
+         'Pseudo-Stormfire (Active), Legendary, Basic Mastery.'),
+        ('Pseudo Stormfire [ Mythic+ (M) ] -> True Stormfire [ Uncommon (E) — Initial Mastery ]',
+         'Pseudo Stormfire, Mythic plus, M to True Stormfire, Uncommon, E, Initial Mastery'),
+        ('Indomitable Hide [Common (E) XII -> Uncommon (E) VI]',
+         'Indomitable Hide, Common, E, twelve to Uncommon, E, six'),
+        ('Plain Shield [Rare] -> Amber Shield [Epic]',None),
+        ('Indomitable Hide [Common (E) IIX -> Uncommon (E) VI]',None),
+        ('Book says unclaimed [manuscript note].',None),
+        ('Faction: [unclaimed] route',None),
+        ('Go to station N/A.',None),
+        ('Faction: [unclaimed]',None),
+    ]
+    blocks = [Block(str(index),source,{}) for index,(source,_) in enumerate(examples)]
+    document = Document('The panel','text','panel-with-extended-labels',blocks)
+    spans = [{'block':block.id,'start':0,'end':len(block.source),
+              'expected_source_sha256':digest(block.source.encode()),'reason':'Printed interface panel.'}
+             for block in blocks[:-1]]
+    policy = {'full_cast':{'source_sha256':document.source_sha256,'roles':{
+        ROLE:{'label':'Interface','voice':'cast:hal-9000','displayed_spans':spans}}}}
+    before = plan(document,policy,rule_revision='faithful-365')
+    after = plan(document,policy)
+    assert after['full_cast']['identity_revision']>=before['full_cast']['identity_revision']
+    assert before['full_cast']['quotation_fragments']==after['full_cast']['quotation_fragments']
+    for (source,spoken),old,new in zip(examples,before['decisions'],after['decisions'],strict=True):
+        assert source==new['source']
+        if spoken is None:
+            assert new['spoken']==old['spoken']
+            assert new.get('source_display_labels')==old.get('source_display_labels')
+            continue
+        assert new['spoken']==spoken
+        [edit] = new['source_display_labels']
+        assert source[edit['source_start']:edit['source_end']]==edit['source']
         assert all(unit['cast']['speaker']==ROLE for unit in after['utterances'] if new['block'] in unit['sources'])
 
 

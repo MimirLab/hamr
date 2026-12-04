@@ -46,14 +46,14 @@ def simple_labels(source):
         yield start,end,', '+match['label']+punctuation
 
 
-def label_readings(block, assignments, *, extended=False, headings=False):
+def label_readings(block, assignments, *, extended=False, headings=False, details=False):
     """Speak eligible printed labels inside a verified game-interface assignment."""
     interface = [(row['start'],row['end']) for row in assignments if row['speaker']==ROLE]
     if not interface:
         return []
     from .interface_readings import readings
 
-    candidates = readings(block.source,headings=headings) if extended else simple_labels(block.source)
+    candidates = readings(block.source,headings=headings,details=details) if extended else simple_labels(block.source)
     return _project_readings(block,interface,candidates,'Printed game-interface label')
 
 
@@ -166,7 +166,7 @@ def proposed_group(rows):
 
 def inspect(job, *, styles=(), voice=None):
     from .interface_readings import is_skill_announcement
-    from .planner import EXTENDED_DISPLAY_READINGS
+    from .planner import DETAILED_DISPLAY_READINGS, EXTENDED_DISPLAY_READINGS
 
     if styles and not voice:
         raise Error('cast_display_voice','Choose a voice when exporting displayed speech assignments.')
@@ -178,8 +178,9 @@ def inspect(job, *, styles=(), voice=None):
         raise Error('cast_display_style','A selected EPUB paragraph style is absent from this saved reading.')
     announcements = set()
     if job['plan']['rule_revision'] in EXTENDED_DISPLAY_READINGS:
+        details = job['plan']['rule_revision'] in DETAILED_DISPLAY_READINGS
         announcements = {block.id for rows in groups.values() for block,held,_,_ in rows
-                         if not held and is_skill_announcement(block.source)
+                         if not held and is_skill_announcement(block.source,details=details)
                          and not any(span['kind'] in ('literal','note_reference')
                                      for span in block.locator.get('inline_semantics',()))}
 

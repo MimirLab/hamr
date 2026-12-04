@@ -22,6 +22,25 @@ INLINE = re.compile(START + rf'\[(?P<before>{QUALIFIED}){ARROW}(?P<after>{QUALIF
 RANKED = re.compile(START + BEFORE + OLD_RANK + ARROW + rf'(?P<new_rank>{ROMAN_VALUE})' + END)
 STANDALONE = re.compile(START + rf'\[(?P<label>{LABEL})\](?:{OLD_RANK}{END})?' +
                         r'(?P<colon>:)?(?=[ \t,.!?;…]|$)')
+MASTERY = r'(?:[A-Z][a-z]+[ \t]+){1,2}Mastery'
+DETAILED_LABEL = rf'{QUALIFIED}(?:[ \t]*[-–—][ \t]*{MASTERY})?(?:[ \t]+{ROMAN_VALUE})?'
+DETAILED_PARTS = re.compile(rf'(?P<label>{QUALIFIED})(?:[ \t]*[-–—][ \t]*(?P<mastery>{MASTERY}))?'
+                            rf'(?:[ \t]+(?P<rank>{ROMAN_VALUE}))?')
+DETAILED_BEFORE = rf'\[[ \t]*(?P<before>{DETAILED_LABEL})[ \t]*'
+DETAILED_AFTER = rf'(?P<after>{DETAILED_LABEL})[ \t]*\]'
+PADDED_BRACKETS = re.compile(r'\[[ \t]|[ \t]\]')
+DETAILED_CHANGES = (
+    re.compile(START + DETAILED_BEFORE + ARROW + DETAILED_AFTER + END),
+    re.compile(START + DETAILED_BEFORE + r'\]' + ARROW +
+               rf"(?P<title>[^\W\d_][\w’'() \t-]{{0,119}}?)[ \t]+\[[ \t]*" +
+               DETAILED_AFTER + END),
+)
+DETAILED_STANDALONE = re.compile(START + rf'\[[ \t]*(?P<label>{DETAILED_LABEL}|{LABEL}|Signature Skill)[ \t]*\]'
+                                 rf'(?:{OLD_RANK}{END})?(?P<colon>:)?(?=[ \t,.!?;…]|$)')
+CLAIM_STATUS = re.compile(r'^[ \t]*(?:(?:You have entered(?: a)? safe zone)(?P<gap>[ \t]+)|'
+                          r'Faction:[ \t]*)(?P<value>\[unclaimed\])(?=[ \t]*[.!?]?[ \t]*$)',re.I)
+EMPTY_FIELD = re.compile(r'^[ \t]*(?:Class|Spirit (?:Tool|Weapon)|Titles?|Laws?):[ \t]*'
+                         r'(?P<value>N/A)(?=[ \t]*[.!?]?[ \t]*$)',re.I)
 PARTS = re.compile(rf'(?:(?P<domain>{DOMAIN})[ \t]*[–—-][ \t]*)?'
                    rf'(?P<rarity>{RARITY})(?:[ \t]+\((?P<grade>[A-Z])\))?')
 ANNOUNCEMENT = re.compile(r'Skill (?:learned|evolved|up)!',re.I)
@@ -57,6 +76,16 @@ def label_words(label):
     return ', '.join(part for part in (match['domain'],value,match['grade']) if part)
 
 
+def detailed_words(label):
+    if not (parts := DETAILED_PARTS.fullmatch(label)):
+        return label
+    rank = roman(parts['rank']) if parts['rank'] else None
+    if parts['rank'] and rank is None:
+        return None
+    return ', '.join(value for value in (
+        label_words(parts['label']),parts['mastery'],decimal(str(rank)) if rank is not None else None) if value)
+
+
 def progression(line):
     """Match one complete progression, leaving unrecognized arrows in place."""
     if line.count('->')+line.count('→')!=1:
@@ -79,6 +108,35 @@ def progression(line):
                           decimal(str(ranks['new_rank'])) if 'new_rank' in ranks else '') if value)
         return match, f', {left} to {right}'
     return None
+
+
+def detailed_progression(line):
+    if line.count('->')+line.count('→')!=1:
+        return None
+    for pattern in DETAILED_CHANGES:
+        if match := pattern.search(line):
+            fields = (match['before'],match['after'])
+            if not PADDED_BRACKETS.search(match[0]) and not any(
+                    DETAILED_PARTS.fullmatch(field).group('mastery','rank')!=(None,None) for field in fields):
+                return None
+            left,right = map(detailed_words,fields)
+            if left is None or right is None:
+                return None
+            title = match.groupdict().get('title')
+            if title:
+                right = f'{title}, {right}'
+            return match,f', {left} to {right}'
+    return None
+
+
+def status_fields(line):
+    if claim := CLAIM_STATUS.match(line):
+        start,end = claim.span('value')
+        boundary = ', ' if claim['gap'] else ''
+        punctuation = '' if line[end:].strip() else '.'
+        yield claim.start('gap') if claim['gap'] else start,end,boundary+line[start+1:end-1]+punctuation
+    if empty := EMPTY_FIELD.match(line):
+        yield *empty.span('value'),'N A'+('' if line[empty.end():].strip() else '.')
 
 
 def heading_fields(line):
@@ -122,17 +180,23 @@ def completion_counts(source, *, after_task=False):
         offset += len(piece)
 
 
-def readings(source, *, headings=False):
+def readings(source, *, headings=False, details=False):
     offset = 0
     for piece in source.splitlines(keepends=True):
         line = piece.rstrip('\r\n')
         has_arrow = '->' in line or '→' in line
         if has_arrow:
-            pairs = [change] if (change:=progression(line)) else []
+            change = progression(line)
+            if change is None and details:
+                change = detailed_progression(line)
+            pairs = [change] if change else []
         else:
             pairs = []
-            for match in STANDALONE.finditer(line):
-                value = label_words(match['label'])
+            pattern = DETAILED_STANDALONE if details else STANDALONE
+            for match in pattern.finditer(line):
+                value = detailed_words(match['label']) if details else label_words(match['label'])
+                if value is None:
+                    continue
                 if match['old_rank']:
                     rank = roman(match['old_rank'])
                     if rank is None:
@@ -144,17 +208,19 @@ def readings(source, *, headings=False):
         changes = [(*match.span(),value) for match,value in pairs]
         if headings and not has_arrow:
             changes.extend(heading_fields(line))
+        if details and not has_arrow:
+            changes.extend(status_fields(line))
         for start,end,value in sorted(changes):
             yield offset+start,offset+end,value
         offset += len(piece)
 
 
-def is_skill_announcement(source):
+def is_skill_announcement(source, *, details=False):
     """Recognize a printed announcement followed by a complete, typed display row."""
     lines = source.strip().splitlines()
     if len(lines)!=2 or not ANNOUNCEMENT.fullmatch(lines[0].strip()):
         return False
     row = lines[1].strip()
-    edits = list(readings(row))
+    edits = list(readings(row,details=details))
     return bool(edits and TITLE.fullmatch(row[:edits[0][0]])
                 and not row[edits[-1][1]:].strip(' .!?'))
