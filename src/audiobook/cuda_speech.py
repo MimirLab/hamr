@@ -1,0 +1,114 @@
+"""Pin the locally qualified official CUDA speech recipe and verify its receipts."""
+
+from pathlib import Path
+import subprocess
+
+from .core import Error, digest, filehash, key, loadjson
+from .cuda_speech_worker import ADAPTER, MAX_FRAMES, request_digest
+
+DEVICE = 'CUDA: NVIDIA GeForce RTX 5090'
+PROFILE = 'cuda-bf16-fast-decode'
+# The local 5090 control reserved 24.67 GiB before driver and context overhead.
+DEVICE_BYTES = 27 * 1024**3
+WORKER = Path(__file__).with_name('cuda_speech_worker.py')
+
+
+def official_package():
+    catalog = loadjson(Path(__file__).with_name('catalog.json'))
+    return catalog['runtimes']['official-cuda'], catalog['packages']['official']
+
+
+def source_digest(source):
+    files = [source/'configs/fast.json']
+    for name in ('breeze_infer', 'models'):
+        files.extend((source/name).rglob('*.py'))
+    return key({str(path.relative_to(source)): filehash(path) for path in files})
+
+
+def worker_environment(source, cache, environment):
+    return {**environment, 'PYTHONPATH': str(source), 'PYTHONNOUSERSITE': '1',
+            'HF_HUB_OFFLINE': '1', 'TRANSFORMERS_OFFLINE': '1', 'TOKENIZERS_PARALLELISM': 'false',
+            'OMP_NUM_THREADS': '4', 'MKL_NUM_THREADS': '4',
+            'TRITON_CACHE_DIR': str(cache/'triton-cache'), 'TORCHINDUCTOR_CACHE_DIR': str(cache/'inductor-cache')}
+
+
+def environment_digest(python):
+    return key(subprocess.check_output([str(python), '-Im', 'pip', 'freeze'], text=True, timeout=30).splitlines())
+
+
+def validate(identity):
+    runtime, package = official_package()
+    model = Path(identity['model'])
+    for entry in package['files']:
+        path = model/entry['path']
+        if path.is_symlink() or path.stat().st_size != entry['bytes'] or filehash(path) != entry['sha256']:
+            raise ValueError(entry['path'])
+    cuda = identity['cuda']
+    python = Path(identity['binary'])
+    source = Path(cuda['source'])
+    if (identity['profile'] != PROFILE or identity['runtime_revision'] != runtime['revision']
+            or identity['model_sha256'] != key(package) or identity['settings'] != {'device':'cuda','parallel':1}
+            or filehash(WORKER) != cuda['worker_sha256'] or filehash(python) != identity['binary_sha256']
+            or source_digest(source) != cuda['source_sha256']
+            or environment_digest(python) != cuda['environment_sha256']):
+        raise ValueError('CUDA recipe identity')
+
+
+def local_identity(directory):
+    """Bind the verified checkout, weights and isolated environment of a local trial."""
+    runtime, package = official_package()
+    directory = Path(directory).resolve()
+    source = directory/'official-source'
+    model = directory/'official-weights'
+    python = directory/'python/bin/python'
+    try:
+        revision = subprocess.check_output(['git','rev-parse','HEAD'], cwd=source, text=True, timeout=10).strip()
+        changes = subprocess.check_output(['git','status','--porcelain'], cwd=source, timeout=10)
+        if revision != runtime['revision'] or changes or loadjson(directory/'official-weights-verified.json') != package:
+            raise ValueError('The local checkout or checkpoint is not the catalog pin.')
+        subprocess.run([str(python),'-Im','pip','check'], check=True, capture_output=True, timeout=30)
+        result = {'adapter': ADAPTER, 'profile': PROFILE, 'runtime_revision': revision,
+                  'binary': str(python), 'binary_sha256': filehash(python),
+                  'model': str(model), 'model_sha256': key(package),
+                  'settings': {'device':'cuda','parallel':1},
+                  'cuda': {'source': str(source), 'source_sha256': source_digest(source),
+                           'worker_sha256': filehash(WORKER), 'environment_sha256': environment_digest(python),
+                           'cache': str(directory)}}
+        validate(result)
+        return result
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        raise Error('backend_changed','The local CUDA checkout, weights or environment could not be verified.',
+                    'Restore the pinned trial assets and repeat the local CUDA qualification.') from exc
+
+
+def launch(identity, port, scratch, env):
+    try:
+        validate(identity)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        raise Error('backend_changed','The pinned CUDA worker, environment or model has changed.',
+                    'Restore the exact job assets, or create a new job.') from exc
+    cuda = identity['cuda']
+    source = Path(cuda['source'])
+    args = [identity['binary'],str(WORKER),'--model',identity['model'],'--warmup',
+            str(source/'configs/fast.json'),'--scratch',str(scratch),'--port',str(port),
+            '--identity',key(identity),'--device-bytes',str(DEVICE_BYTES)]
+    return args, worker_environment(source, Path(cuda['cache']), env)
+
+
+def verify_health(health, identity):
+    if (health.get('adapter') != ADAPTER or health.get('identity') != key(identity)
+            or health.get('actual_device') != DEVICE):
+        raise Error('device_unverified','Breeze did not confirm the requested CUDA recipe and device.')
+    return DEVICE
+
+
+def verify_take(headers, fields, data, reference_sha256):
+    try:
+        frames = int(headers.get('x-hamr-generated-frames', ''))
+    except ValueError:
+        frames = 0
+    if (not 0 < frames < MAX_FRAMES or headers.get('x-hamr-pcm-sha256') != digest(data)
+            or headers.get('x-hamr-request-sha256') != request_digest(fields, reference_sha256)):
+        raise Error('generation_failed','The CUDA worker did not confirm the complete requested take.',
+                    'Inspect the owned backend log. Verified takes from previous requests are retained.')
+    return frames

@@ -3,6 +3,7 @@ import contextlib,hashlib,http.client,json,os,platform,re,shutil,socket,stat,sub
 from pathlib import Path
 import httpx,numpy as np
 from .core import Error,RATE,atomic,digest,filehash,key,loadjson,run,writejson
+from . import cuda_speech
 from .deadlines import wall_budget
 from .setup_progress import size_text
 from .platform_support import spawn_owned,close_windows_job,stop_owned
@@ -423,20 +424,28 @@ class Engine:
         parallel=cfg.get('settings',{}).get('parallel',1)
         if type(parallel) is not int or not 1<=parallel<=4: raise Error('parallel_limit','This adapter supports one to four generation streams.')
         if parallel>1 and cfg['settings'].get('text_encoder')=='cpu': raise Error('parallel_limit','Concurrent streams with CPU text encoding are not qualified.')
-        if filehash(Path(cfg['binary']))!=cfg['binary_sha256'] or filehash(Path(cfg['model']))!=cfg['model_sha256']: raise Error('backend_changed','Pinned runtime or model has changed.','Restore the exact job assets, or create a new job.')
-        runtime=Path(cfg['binary']).parent
-        for rel,sha in cfg.get('library_sha256',{}).items():
-            candidates=[Path(cfg['runtime_root'])/rel]
-            if not candidates or filehash(candidates[0])!=sha: raise Error('backend_changed','Pinned runtime library has changed.')
         with socket.socket() as s: s.bind(('127.0.0.1',0)); self.port=s.getsockname()[1]
-        args=[cfg['binary'],cfg['model'],'--host','127.0.0.1','--port',str(self.port),'--ws-port','-1','--parallel',str(parallel),'--split-chars','0','--no-warmup','--voices-dir',str(self.store.root/'runtime'/'compiled-voices')]
-        if cfg['settings'].get('device')=='cpu': args.append('--cpu')
-        if cfg['settings'].get('text_encoder')=='cpu': args.append('--te-cpu')
-        self.log=(self.store.root/'runtime'/'backend.log').open('wb')
-        # No arbitrary transcript logs; upstream emits progress/length/settings by default.
+        runtime_dir=self.store.root/'runtime'
         env=os.environ.copy()
-        if os.name != 'nt':
-            env['LD_LIBRARY_PATH']=os.pathsep.join((str(runtime),str(runtime/'lib')))
+        adapter=cfg.get('adapter')
+        if adapter==cuda_speech.ADAPTER:
+            args,env=cuda_speech.launch(cfg,self.port,runtime_dir,env)
+        elif adapter is None:
+            if filehash(Path(cfg['binary']))!=cfg['binary_sha256'] or filehash(Path(cfg['model']))!=cfg['model_sha256']:
+                raise Error('backend_changed','Pinned runtime or model has changed.','Restore the exact job assets, or create a new job.')
+            runtime=Path(cfg['binary']).parent
+            for rel,sha in cfg.get('library_sha256',{}).items():
+                if filehash(Path(cfg['runtime_root'])/rel)!=sha:
+                    raise Error('backend_changed','Pinned runtime library has changed.')
+            args=[cfg['binary'],cfg['model'],'--host','127.0.0.1','--port',str(self.port),'--ws-port','-1','--parallel',str(parallel),'--split-chars','0','--no-warmup','--voices-dir',str(runtime_dir/'compiled-voices')]
+            if cfg['settings'].get('device')=='cpu': args.append('--cpu')
+            if cfg['settings'].get('text_encoder')=='cpu': args.append('--te-cpu')
+            if os.name != 'nt':
+                env['LD_LIBRARY_PATH']=os.pathsep.join((str(runtime),str(runtime/'lib')))
+        else:
+            raise Error('backend_adapter','This saved speech adapter is unavailable.')
+        self.log=(runtime_dir/'backend.log').open('wb')
+        # No arbitrary transcript logs; upstream emits progress/length/settings by default.
         try:
             self.process,self._windows_job=spawn_owned(args,parent_death=True,stdin=subprocess.DEVNULL,
                                                         stdout=self.log,stderr=self.log,env=env)
@@ -470,6 +479,8 @@ class Engine:
     def read_log(self):
         return (self.store.root/'runtime'/'backend.log').read_text(encoding='utf-8',errors='replace')
     def verify_device(self,logtext,*,allow_missing=False):
+        if self.identity.get('adapter') == cuda_speech.ADAPTER:
+            return cuda_speech.verify_health(self.health,self.identity)
         import re
         actual=re.search(r'^backend:\s*(\S+)',logtext,re.M)
         if not actual and allow_missing:
@@ -488,6 +499,9 @@ class Engine:
         validate_request(text,voice,instruction)
         identity = getattr(self, 'identity', {}) or {}
         health = getattr(self,'health',{})
+        cuda = identity.get('adapter') == cuda_speech.ADAPTER
+        if cuda and sampling:
+            raise Error('cuda_speech_controls','This CUDA recipe uses its pinned sampling settings.')
         applied = {}
         guidance_fields = {}
         if quote_guidance is not None:
@@ -565,7 +579,7 @@ class Engine:
         else: fields['instruction']=instruction or 'A calm, clear English audiobook narrator.'
         data=bytearray()
         progress = (SpeechProgress(logpath,log_offset,data)
-                    if logpath and identity.get('settings',{}).get('parallel',1)==1 else None)
+                    if not cuda and logpath and identity.get('settings',{}).get('parallel',1)==1 else None)
         # For the single owned stream the watchdog covers reads as well as
         # generation. Letting httpx time out first would discard live work.
         options = ({'timeout':httpx.Timeout(self.REQUEST_SECONDS,connect=2,read=None)}
@@ -596,6 +610,7 @@ class Engine:
                         self._stop_backend()
                         raise Error('generation_failed','Breeze reported a generation failure despite a normally completed HTTP stream.','Inspect the owned backend log; committed prior takes are retained. Resume explicitly after resolving the failure.')
                 actual=self.verify_device(logtext)
+                backend_frames = cuda_speech.verify_take(r.headers,fields,data,reference_sha256) if cuda else None
                 trace = None
                 if quote_guidance:
                     data, trace = guided_pcm(data,quote_guidance)
@@ -612,11 +627,15 @@ class Engine:
                                     'Compare with the undirected take or use an earlier end frame.')
                     receipt['frame_guidance'] = {**frame_guidance, 'generated_frames':frames,
                                                  'chunk_frames':FRAME_GUIDANCE_CAPABILITY['chunk_frames']}
-                request={'transport':'hoppou-http','endpoint':'/v1/audio/speech','fields':dict(fields),
+                request={'transport':cuda_speech.ADAPTER if cuda else 'hoppou-http','endpoint':'/v1/audio/speech','fields':dict(fields),
                          'reference_audio_sha256':reference_sha256,
                          'scope':'Exact logical request fields; encoding is checked independently, not a raw wire capture.'}
                 receipt['request']=request;receipt['request_sha256']=key(request)
-                receipt['completion']={'HTTP_stream_finished':True,'backend_generation_error_reported':False,'backend_log_from_byte':log_offset,'policy':'Reject newly logged pinned-server generation exceptions, including a clean HTTP EOF; content still requires unprompted verification.'}
+                if cuda:
+                    receipt['completion']={'HTTP_stream_finished':True,'generated_frames':backend_frames,
+                                           'request_and_pcm_verified':True}
+                else:
+                    receipt['completion']={'HTTP_stream_finished':True,'backend_generation_error_reported':False,'backend_log_from_byte':log_offset,'policy':'Reject newly logged pinned-server generation exceptions, including a clean HTTP EOF; content still requires unprompted verification.'}
                 if progress is not None:
                     receipt['completion']['verified_progress_ms'] = progress.verified_tenths*100
                 return data,receipt
