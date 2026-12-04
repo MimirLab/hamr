@@ -1810,6 +1810,56 @@ def test_dossiers_use_the_playback_plans_source_projection(tmp_path,local_model,
         assert local_model.count('started')==1
 
 
+@pytest.mark.parametrize('entry',('intake','reading_repair','resume'))
+def test_book_preparation_refreshes_stale_dossiers_before_speech(tmp_path,local_model,monkeypatch,entry):
+    from audiobook.cast_dossier_repair import pending_roles, reading_layout
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import RULES
+
+    source = tmp_path/'witness.txt'
+    source.write_text('“We should move,” said Mira.\n\nMira was a thoughtful child.\n\n'
+                      '“Wait for me,” said Jon.',encoding='utf-8')
+    store = Store(tmp_path/'state')
+    decide = local_text.LocalTextRuntime.decide
+
+    def model(self,messages,schema,budget):
+        payload = json.loads(messages[1]['content'])
+        if 'accepted_claims' in payload:
+            return {'sections':[]},{}
+        if 'durable_facts' in payload:
+            return {name:field['enum'][0] for name,field in schema['properties'].items()},{}
+        return decide(self,messages,schema,budget)
+
+    monkeypatch.setattr(local_text.LocalTextRuntime,'decide',model)
+    prior_policy = cast_analysis.enhanced_policy(store,inspect_source(source),{'full_cast':{}},
+                                                shared_speech=True,identity_revision=for_rules(RULES))
+    local_model.clear()
+    job_id = jobs.create(store,source,'cast:james-burke',prior_policy)['job']
+    original = store.get(job_id)
+    role, = pending_roles(original['plan'])
+    assert original['plan']['full_cast']['dossiers'][role]['biography']['unresolved']
+    assert next(row['label'] for row in original['plan']['full_cast']['roles'] if row['id']==role)=='Mira'
+    required = {'state':'pending','roles':[role]}
+    if entry=='intake':
+        assert original['cast_dossier_refresh']==required
+    else:
+        # Older jobs could save this same stale plan without pending work.
+        original.pop('cast_dossier_refresh',None)
+        store.save(original)
+        if entry=='reading_repair':
+            jobs.repair(store,job_id,alias='absent=unused')
+            assert store.get(job_id)['cast_dossier_refresh']==required
+    assert 'started' not in local_model
+
+    current = store.get(job_id)
+    assert jobs.prepare_for_speech(store,current,refresh_actors=False) is None
+    finished = store.get(job_id)
+    assert 'cast_dossier_refresh' not in finished and not pending_roles(finished['plan'])
+    assert reading_layout(finished['plan'])==reading_layout(current['plan'])
+    assert local_model.count('started')==1
+    assert not any('requested' in event for event in local_model if isinstance(event,dict))
+
+
 def test_speaker_repair_refreshes_changed_dossiers_without_rerunning_attribution(
     tmp_path,local_model,monkeypatch,capsys,
 ):

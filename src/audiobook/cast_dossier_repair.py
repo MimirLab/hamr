@@ -20,6 +20,19 @@ def pending_attributions(plan):
     return plan.get('full_cast',{}).get('analysis',{}).get('pending_attributions',[])
 
 
+def pending_refresh(plan, *, voice_only_roles=None):
+    roles = set(pending_roles(plan))
+    if voice_only_roles is None:
+        attributions = pending_attributions(plan)
+    else:
+        roles.update(voice_only_roles)
+        attributions = []
+    if roles or attributions:
+        return {'state':'pending','roles':sorted(roles),
+                **({'attributions':attributions} if attributions else {})}
+    return None
+
+
 def reading_layout(plan):
     """Capture the printed reading and source ownership across a voice-only repair."""
     units = []

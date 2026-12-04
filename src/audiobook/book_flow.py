@@ -41,7 +41,7 @@ def finish_book(store, jid, *, output=None, announce=False):
         raise Error('cancelled', 'This job was cancelled.', 'Repair the job or create a new one.')
     if jobs.needs_preparation(job):
         if announce and job.get('cast_dossier_refresh'):
-            print(f'{jid}: refreshing character evidence after a speaker edit',file=sys.stderr,flush=True)
+            print(f'{jid}: refreshing stale character evidence',file=sys.stderr,flush=True)
         result = jobs.finish_intake(store,jid)
         if result['status']!='queued':
             return result

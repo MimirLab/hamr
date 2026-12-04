@@ -101,12 +101,15 @@ def create(store,source,voice=None,policy=None,output=None,aliases=None,label=No
 
 
 def finalize_intake(store,job,doc,policy,aliases,context_reviewer,rule_revision=RULES):
+    from .cast_dossier_repair import pending_refresh
     from .cast_tickets import recovered_speakers
 
     p = plan(doc,policy,aliases,rule_revision=rule_revision,context_reviewer=context_reviewer)
     if p.get('document_title'):
         doc.title = p['document_title']
     job.update(document=doc.json(),plan=p)
+    if refresh:=pending_refresh(p):
+        job['cast_dossier_refresh'] = refresh
     full_cast.bind(store,job)
     performance.bind(p,job['backend'],job['voice'],voices=job.get('cast_voices'))
     quote_timing.bind(store,job)
@@ -122,7 +125,17 @@ def needs_preparation(job):
 
 
 def prepare_for_speech(store, job, *, refresh_actors=True):
+    from .cast_dossier_repair import pending_refresh
     from .cast_reference import stale_roles
+
+    def refresh_needed(current):
+        if current['status'] in ('ready','cancelled'):
+            return None
+        if pending:=pending_refresh(current['plan']):
+            return pending
+        if refresh_actors and (roles:=stale_roles(current)):
+            return {'state':'pending','roles':roles,'voice_only':True}
+        return None
 
     jid = job['id']
     if needs_preparation(job):
@@ -130,15 +143,14 @@ def prepare_for_speech(store, job, *, refresh_actors=True):
         if result['status']!='queued':
             return result
         job = store.get(jid)
-    if not refresh_actors or job['status'] in ('ready','cancelled') or not stale_roles(job):
+    if not refresh_needed(job):
         return None
     with store.lock('pipeline'), store.lock():
         job = store.get(jid)
-        roles = stale_roles(job)
-        if not roles or job['status'] in ('ready','cancelled'):
-            return None
         if not needs_preparation(job):
-            job['cast_dossier_refresh'] = {'state':'pending','roles':roles,'voice_only':True}
+            if not (pending:=refresh_needed(job)):
+                return None
+            job['cast_dossier_refresh'] = pending
             store.save(job)
     result = finish_intake(store,jid)
     return result if result['status']!='queued' else None
@@ -1569,7 +1581,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         replan = reading_changed or (retake is not None and not seed_only)
         reference_refresh=set()
         if replan:
-            from .cast_dossier_repair import pending_attributions, pending_roles, reading_layout
+            from .cast_dossier_repair import pending_refresh, reading_layout
 
             bind_verified_readings(selected_policy,j['repairs'],doc.source_sha256,block_id)
             prior_cast = j['plan'].get('full_cast',{})
@@ -1593,20 +1605,17 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
 
                 reference_refresh = discard_edited_references(j,prior_cast)
             full_cast.bind(store,j,preserve_choices=cast_policy is None or _dossier_refresh_from is not None)
-            attributions = [] if voice_only else pending_attributions(j['plan'])
-            if cast_policy is not None or upgrade_rules or j.get('cast_dossier_refresh') or attributions:
-                roles = pending_roles(j['plan'])
-                if voice_only:
-                    from .cast_reference import stale_roles
+            extra_roles = None
+            if voice_only:
+                from .cast_reference import stale_roles
 
-                    roles = sorted(set(roles)|set(stale_roles(j)))
-                if roles or attributions:
-                    j['cast_dossier_refresh'] = {'state':'pending','roles':roles,
-                                               **({'attributions':attributions} if attributions else {})}
-                else:
-                    j.pop('cast_dossier_refresh',None)
-                if (roles or attributions) and _dossier_refresh_from is not None:
+                extra_roles = stale_roles(j)
+            if refresh:=pending_refresh(j['plan'],voice_only_roles=extra_roles):
+                if _dossier_refresh_from is not None:
                     raise Error('cast_dossier_changed','The updated cast still has source evidence awaiting review.')
+                j['cast_dossier_refresh'] = refresh
+            else:
+                j.pop('cast_dossier_refresh',None)
             if cast_policy is not None and voice is None and not upgrade_rules:
                 candidates = {u['performance_candidate']['id']:u for u in j['plan']['utterances']
                               if 'performance_candidate' in u}

@@ -325,7 +325,7 @@ Dossier claims keep the source lines that link a pronoun to its character. A spo
 
 First-person lines keep their actor, with the listener-facing name shown from its source reveal. Authored and manual assignments take precedence. The job saves completed indexing and analysis batches for `hamr resume JOB` and releases the text model before rendering. If you set up cast analysis before retrieval was added, run setup again to enable it for new books.
 
-After you correct a speaker, `hamr resume JOB` refreshes any affected character dossiers before rendering. Hamr reuses evidence whose source and ownership still match, keeps pinned voices and reuses matching speech takes. The cast editor shows when a change needs this refresh.
+When a saved cast has stale evidence, `hamr resume JOB` refreshes the affected dossiers before rendering. Hamr checks for stale evidence during book preparation and after reading and speaker repairs. It reuses evidence whose source and ownership still match, keeps pinned voices and reuses matching speech takes. The cast editor shows when a change needs this refresh.
 
 Without a usable local model, Full Cast uses source rules. It recognizes a named reporting line ending in a colon immediately before a separate dialogue paragraph. If a configured model cannot run, Hamr reports the reason when starting the render and in `hamr status JOB`. Use `--cast-analysis enhanced` to require the model or `--cast-analysis code` to skip new model calls. Use `hamr cast inspect JOB --json` to inspect applied choices and unresolved results.
 
