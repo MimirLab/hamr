@@ -53,11 +53,15 @@ def accepted_castings(store, job):
     return loadjson(path) if path.exists() else {}
 
 
-def casting_accepted(acceptances, role, reference):
-    return bool(reference and acceptances.get(key([role,reference]),{}).get('accepted'))
+def acceptance_key(role, reference, proposal):
+    return key([role,reference] if proposal is None else [role,reference,proposal])
 
 
-def accept_casting(store, job, role, reference, accepted):
+def casting_accepted(acceptances, role, reference, *, proposal=None):
+    return bool(reference and acceptances.get(acceptance_key(role,reference,proposal),{}).get('accepted'))
+
+
+def accept_casting(store, job, role, reference, accepted, *, proposal=None):
     if not isinstance(role,str) or not isinstance(reference,str) or type(accepted) is not bool:
         raise Error('cast_feedback', 'Choose a cast voice to review.')
     actor = next((row for row in book(job)['roles'] if row['id']==role),None)
@@ -67,9 +71,11 @@ def accept_casting(store, job, role, reference, accepted):
     voice_audio(job,role)
     entry = {'role':role,'label':actor['label'],'reference_sha256':reference,
              'revision':job['revision'],'accepted':accepted}
+    if proposal is not None:
+        entry['proposal'] = proposal
     with store.lock('cast-acceptances',wait=True):
         entries = accepted_castings(store,job)
-        identifier = key([role,reference])
+        identifier = acceptance_key(role,reference,proposal)
         if entries.get(identifier,{}).get('accepted')!=accepted:
             entries[identifier] = entry
             store.path(job).mkdir(mode=0o700,exist_ok=True)

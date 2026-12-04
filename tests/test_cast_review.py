@@ -83,6 +83,25 @@ def test_reassignment_preserves_distinct_identical_lines_and_requires_exact_prev
     assert cast_tickets.inspect(store)['tickets']==[issue]
 
 
+def test_proposal_acceptance_is_bound_to_exact_audition(saved_cast):
+    store,job = saved_cast
+    role = next(row['id'] for row in job['plan']['full_cast']['roles'] if row['label']=='Ada')
+    reference = job['cast_voices'][role]['reference_sha256']
+    proposal = key(['audition',reference])
+    changed = key(['audition with a new effect',reference])
+    cast_review.accept_casting(store,job,role,reference,True)
+    approvals = cast_review.accepted_castings(store,job)
+    assert not cast_review.casting_accepted(approvals,role,reference,proposal=proposal)
+    cast_review.accept_casting(store,job,role,reference,True,proposal=proposal)
+    approvals = cast_review.accepted_castings(store,job)
+    assert cast_review.casting_accepted(approvals,role,reference,proposal=proposal)
+    assert not cast_review.casting_accepted(approvals,role,reference,proposal=changed)
+    cast_review.accept_casting(store,job,role,reference,False,proposal=proposal)
+    approvals = cast_review.accepted_castings(store,job)
+    assert cast_review.casting_accepted(approvals,role,reference)
+    assert not cast_review.casting_accepted(approvals,role,reference,proposal=proposal)
+
+
 def test_speaker_ticket_can_be_reported_without_editing_the_book(saved_cast, capsys):
     store,job = saved_cast
     occurrence = next(row for row in cast_review.targets(job) if row['parts'][0]['text']=='“Yes,”')
