@@ -1,5 +1,6 @@
 # hamr development
 
+- An experimental setup option can activate a staged Breeze CUDA runtime on Linux RTX 5090 after verifying its speech output.
 - Render progress reuses the planned take keys between checkpoints for the same saved job. A committed change refreshes the counts.
 
 - If both speech checkers recover a casting reference except for its final word, Full Cast can keep the two complete opening sentences. It uses a quiet cut, checks the excerpt with both readers, and records its relationship to the original take.

@@ -89,9 +89,15 @@ The pinned official Breeze runtime rendered design, clone, direction and long na
 
 With the same narration text, reference and seed, this configuration produced 43.28 seconds of audio in 12.99 seconds. Eager produced 45.12 seconds in 122.97 seconds. Both local word checkers matched nine of ten accelerated takes and seven of ten eager takes. The accelerated trial peaked at 24.67 GiB of PyTorch-reserved GPU memory. Measured render times exclude model loading and graph warmup. A matched Vulkan benchmark is still open.
 
-A locally staged CUDA adapter uses this configuration through Hamr's engine session. It starts Breeze in a dedicated Python environment, verifies the pinned code and model files, and requires 27 GiB of free memory on the RTX 5090 before loading the model. Hamr verifies the request, reference and returned PCM before committing a take. The setup catalog still needs an integration that stages and selects this adapter automatically.
+A locally staged CUDA adapter uses this configuration through Hamr's engine session. It starts Breeze in a dedicated Python environment, verifies the pinned code and model files, and requires 27 GiB of free memory on the RTX 5090 before loading the model. Hamr verifies the request, reference and returned PCM before committing a take.
 
-In a short two-chapter test, Hamr generated and verified an actor reference on CUDA. After a forced process exit, it preserved the reference and the first committed clip byte for byte and rendered all nine passages. The speech check retained two word discrepancies, so the job stopped for review before M4B publication. Publication qualification is still open.
+```sh
+hamr --home cuda-control setup --cuda-stage /path/to/staged-breeze --engine-only
+```
+
+The stage contains the pinned clean checkout in `official-source`, the pinned model in `official-weights`, the catalog's official package record in `official-weights-verified.json`, and the isolated CUDA Python environment at `python/bin/python`. Hamr checks the stage and synthesizes a short control before activating it. Keep the staged files available for jobs that use this engine. Omit `--engine-only` to set up the offline speech checker through the same setup command. Staging and automatic selection remain separate work.
+
+In a short two-chapter test, Hamr generated and verified an actor reference on CUDA. After a forced process exit, it preserved the reference and the first committed clip byte for byte and rendered all nine passages. A recheck of the same recordings resolved an article disagreement. The remaining compound-word check still holds M4B publication.
 
 ## Compare two builds
 

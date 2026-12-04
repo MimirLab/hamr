@@ -1,11 +1,100 @@
+from contextlib import closing
+import json
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from audiobook import cuda_speech
-from audiobook.core import Error, digest, key
+from audiobook import backend, checks_setup, cli, cuda_speech, hardware
+from audiobook.core import Error, Store, digest, key, loadjson, writejson
 from audiobook.cuda_speech_worker import MAX_SEQ_LEN, render
+
+
+@pytest.mark.parametrize(('code','output','expected'),[
+    (18,'Failed to initialize NVML: Driver/library version mismatch','cuda_driver_mismatch'),
+    (None,'',None),
+    (0,'NVIDIA GeForce RTX 4090, 30000\n','cuda_unavailable'),
+    (0,'NVIDIA GeForce RTX 5090, 27647\n','insufficient_memory'),
+    (0,'NVIDIA GeForce RTX 5090, 27648\n',None),
+    (0,'NVIDIA GeForce RTX 5090, [Not Supported]\n',None),
+])
+def test_cuda_setup_checks_driver_and_device_memory(monkeypatch,code,output,expected):
+    monkeypatch.setattr(cuda_speech.platform,'system',lambda:'Linux')
+    monkeypatch.setattr(cuda_speech.platform,'machine',lambda:'x86_64')
+    monkeypatch.setattr(hardware,'_command',lambda argv:(code,output,''))
+    if expected:
+        with pytest.raises(Error) as stopped:
+            cuda_speech.require_host()
+        assert stopped.value.code==expected
+    else:
+        cuda_speech.require_host()
+
+
+@pytest.mark.parametrize('verified',[True,False])
+def test_staged_cuda_setup_activates_only_after_verified_speech_and_staging(
+        tmp_path,monkeypatch,capsys,verified):
+    root = tmp_path/'Hamr setup'
+    stage = tmp_path/'CUDA assets'
+    settings = root/'settings.json'
+    with closing(Store(root).db):
+        writejson(settings,{'profile':'already active'})
+    original = settings.read_bytes()
+    calls = []
+
+    def identify(path):
+        assert path==stage
+        calls.append('assets')
+        return {'profile':cuda_speech.PROFILE,'adapter':cuda_speech.ADAPTER,
+                'model':str(stage/'official-weights')}
+
+    class Trial:
+        def __init__(self,store,identity):
+            assert store.root==root and identity['profile']==cuda_speech.PROFILE
+            self.health = {'actual_device':cuda_speech.DEVICE,'sample_rate':24000}
+
+        def __enter__(self):
+            calls.append('opened')
+            return self
+
+        def speech(self,text):
+            assert settings.read_bytes()==original and text
+            return b'pcm',{'actual_device':cuda_speech.DEVICE,
+                           'request':{'transport':cuda_speech.ADAPTER},
+                           'completion':{'request_and_pcm_verified':verified}}
+
+        def __exit__(self,*args):
+            calls.append('closed')
+
+    def stage_checks(store,progress,cache,*,activate):
+        assert settings.read_bytes()==original and not activate
+        calls.append('speech checks')
+        return {'test':'speech checks'}
+
+    monkeypatch.setattr(cuda_speech,'require_host',lambda:calls.append('host'))
+    monkeypatch.setattr(cuda_speech,'local_identity',identify)
+    monkeypatch.setattr(backend,'Engine',Trial)
+    monkeypatch.setattr(checks_setup,'preflight',lambda:None)
+    monkeypatch.setattr(checks_setup,'provision',stage_checks)
+    monkeypatch.setattr(checks_setup,'speech_advice',lambda store:{'active':'fixture'})
+    status = cli.main(['--home',str(root),'setup','--cuda-stage',str(stage),'--json'])
+    result = json.loads(capsys.readouterr().out)
+    assert calls[:4]==['host','assets','opened','closed'], result
+    if verified:
+        assert status==0 and calls[4:]==['speech checks']
+        assert loadjson(settings)==result['identity']
+        assert loadjson(root/'speech-checks.json')==result['speech_checks']
+    else:
+        assert status==2 and result['error']['code']=='device_unverified'
+        assert len(calls)==4 and settings.read_bytes()==original
+        assert not (root/'speech-checks.json').exists()
+
+
+def test_staged_cuda_setup_respects_an_active_pipeline(tmp_path,monkeypatch):
+    store = Store(tmp_path/'state')
+    monkeypatch.setattr(cuda_speech,'require_host',lambda:pytest.fail('Started a competing CUDA check'))
+    with closing(store.db), store.lock('pipeline'), pytest.raises(Error) as stopped:
+        backend.setup_cuda(store,tmp_path/'stage')
+    assert stopped.value.code=='busy'
 
 
 @pytest.mark.parametrize('broken', ['request', 'pcm', 'completion', None])

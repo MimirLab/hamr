@@ -206,6 +206,43 @@ def setup_profile(profile, catalog=None):
     return entry
 
 
+def _activate_backend(store, result, before_activate, before_ocr_activate):
+    # Stage both optional components before replacing their active receipts.
+    if before_activate:
+        result['speech_checks'] = before_activate()
+    if before_ocr_activate:
+        result['ocr'] = before_ocr_activate()
+    if before_activate:
+        writejson(store.root/'speech-checks.json',result['speech_checks'])
+    if before_ocr_activate:
+        writejson(store.root/'ocr-settings.json',result['ocr'])
+    writejson(store.root/'settings.json',result['identity'])
+    return result
+
+
+def setup_cuda(store,directory,*,progress=None,before_activate=None,before_ocr_activate=None):
+    """Activate a user-staged CUDA runtime through the normal engine and setup gate."""
+    with store.lock('pipeline'), store.lock():
+        cuda_speech.require_host()
+        if progress: progress.stage('Checking the staged CUDA environment and model files')
+        identity = {**cuda_speech.local_identity(directory),'sample_rate':RATE,
+                    'qualification':'experimental','runtime_platform':'linux_x86_64',
+                    'adapter_capabilities':{'languages':['en'],'voice_modes':['design','clone'],
+                                            'direction':'instruction'}}
+        if progress: progress.stage('Checking speech on the RTX 5090')
+        with Engine(store,identity) as engine:
+            health = engine.health
+            _, proof = engine.speech('This is a short speech check.')
+            if (proof.get('actual_device')!=cuda_speech.DEVICE
+                    or proof.get('request',{}).get('transport')!=cuda_speech.ADAPTER
+                    or proof.get('completion',{}).get('request_and_pcm_verified') is not True):
+                raise Error('device_unverified','The staged CUDA adapter did not verify its speech check.')
+        result = {'schema_version':1,'profile':identity['profile'],'health':health,'identity':identity,
+                  'model_terms':str(Path(identity['model'])/'LICENSE'),
+                  'runtime_platform':identity['runtime_platform']}
+        return _activate_backend(store,result,before_activate,before_ocr_activate)
+
+
 def setup(store,profile,cache=None,*,progress=None,before_activate=None,before_ocr_activate=None):
     from .performance import (FRAME_GUIDANCE_CAPABILITY, FRAME_WINDOWS_CAPABILITY,
                               NARRATION_CONDITIONING_VERSION, QUOTE_GUIDANCE_VERSION)
@@ -292,16 +329,7 @@ def setup(store,profile,cache=None,*,progress=None,before_activate=None,before_o
                 raise Error('vulkan_unavailable',f'{profile} could not start with the installed Vulkan driver.',f'{hint} Startup details: {store.root / "runtime/backend.log"}') from exc
             raise Error(exc.code,exc.message,f'{exc.action} Profile: {profile}. Startup log: {store.root / "runtime/backend.log"}. Run hamr doctor for another starting choice.') from exc
         result={'schema_version':1,'profile':profile,'health':health,'identity':identity,'model_terms':str(terms),'runtime_platform':variant}
-        if before_activate:
-            result['speech_checks']=before_activate()
-        if before_ocr_activate:
-            result['ocr']=before_ocr_activate()
-        if before_activate:
-            writejson(store.root/'speech-checks.json',result['speech_checks'])
-        if before_ocr_activate:
-            writejson(store.root/'ocr-settings.json',result['ocr'])
-        writejson(store.root/'settings.json',identity)
-        return result
+        return _activate_backend(store,result,before_activate,before_ocr_activate)
 
 def validate_request(text,voice=None,instruction=None):
     if not any(c.isalnum() for c in text):raise Error('unspeakable_text','Speech input contains only punctuation.','Upgrade the narration rules or repair this passage into a pause before rendering.')
