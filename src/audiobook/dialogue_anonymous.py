@@ -4,7 +4,7 @@ import re
 from itertools import groupby
 
 from .core import digest
-from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
+from .dialogue_identity import PERSON_TOKEN, courtesy_address, normalize_name, person_name
 from .dialogue_interjections import plain_quote, report_from_match
 
 
@@ -26,6 +26,17 @@ DISTINCT = rf'(?P<actor>(?:another|a different)[ \t]+(?P<group>{GROUP}))'
 OTHER_REPORTS = tuple(re.compile(rf'[ \t]+{clause}[ \t]*\.')
                       for clause in (rf'{VOICE}[ \t]+{DISTINCT}',rf'{DISTINCT}[ \t]+{VOICE}'))
 ANONYMOUS_REPLY = re.compile(rf'[ \t]+{VOICE}[ \t]+(?P<actor>another)\.[ \t]*(?=\n\n|\Z)')
+CHECK_IN = re.compile(
+    r'\b(?P<actor>(?:a|an) (?:[a-z-]+ ){0,4}(?P<job>concierge|receptionist|(?:front )?desk clerk)) '
+    r'(?P<verb>checked) (?:me|him|her|us|them) (?:in|(?:into|in to) (?:a|an|the|my|his|her|our|their) '
+    r'(?:[a-z0-9-]+ ){0,5}(?:room|suite))[ \t]*(?:—|–|--)[ \t]*\Z',re.I)
+SERVICE_COURTESY = re.compile(
+    r'(?i:courtesy of|compliments of) (?P<patron>[^,!?;:“”"\n]{1,60}), '
+    r"(?P<salutation>[a-z'’ ]{2,24})[.!]",re.I)
+CONDITIONAL_CHECK_IN = re.compile(r'(?:^|[.!?;])[ \t]*(?:if|unless|suppose|imagine)\b',re.I)
+PRINTED_COURTESY = re.compile(
+    r'[ \t]+(?:read|said) (?:the|a) (?:card|sign|note|placard)\b|'
+    r'[ \t]+(?:was|were) (?:printed|written|engraved)\b',re.I)
 ONE_REPORT = re.compile(r'[ \t]+(?:said|asked|answered|cried|choked|murmured|whispered) one\.[ \t]*')
 CONTINUING_DESCRIPTION = re.compile(
     r'[ \t]*(?P<label>the (?P<head>man|woman|person|boy|girl|speaker|guard|stranger)) '
@@ -297,13 +308,41 @@ def earlier_anonymous_turn(text, outer, index, reports):
     return None
 
 
-def observations(text, quotes, direct, witness, *, anonymous_replies=False):
+def service_courtesy(text, quote, previous, witness):
+    """Use a check-in action and its attached form of address to identify the clerk."""
+    if not plain_quote(quote) or PRINTED_COURTESY.match(text,quote.end):
+        return
+    address = SERVICE_COURTESY.fullmatch(text[quote.content_start:quote.end-1])
+    if not address or not person_name(address['patron']) or not courtesy_address(address['salutation']):
+        return
+    separator = text.rfind('\n\n',0,quote.start)
+    paragraph = separator+2 if separator>=0 else 0
+    start = max(paragraph,previous.end if previous else 0)
+    match = CHECK_IN.search(text,start,quote.start)
+    if not match:
+        return
+    lead = text[start:match.start()].rstrip()
+    if (lead and lead[-1] not in ',.!?;:' or CONDITIONAL_CHECK_IN.search(text,paragraph,match.start())):
+        return
+    if (proof:=witness(match.start(),quote.end)) and len(proof)==1:
+        return {**report_from_match(quote,match),'actor':f"the {match['job'].casefold()}",
+                'surface_actor':match['actor'],'basis':'verified_cast_report','source_scoped_role':True,
+                'introduction_witness':proof}
+
+
+def observations(text, quotes, direct, witness, *, anonymous_replies=False, service_exchanges=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
     introduced = {}
     for index,quote in enumerate(outer):
-        if quote in reports or text[quote.end-2] not in ',?!…':
+        if quote in reports:
+            continue
+        previous = outer[index-1] if index else None
+        if service_exchanges and (report:=service_courtesy(text,quote,previous,witness)):
+            reports[quote] = report
+            continue
+        if text[quote.end-2] not in ',?!…':
             continue
         if (anonymous_replies and not quote.continued_at
                 and (match:=ANONYMOUS_REPLY.match(text,quote.end))
@@ -331,7 +370,6 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False):
                                       'introduction_witness':expanded}
                 introduced[following] = introduced[quote]
             continue
-        previous = outer[index-1] if index else None
         if previous not in introduced:
             continue
         anchor = reports[previous]

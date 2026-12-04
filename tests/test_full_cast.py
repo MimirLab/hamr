@@ -8239,3 +8239,41 @@ def test_interrupted_greeting_keeps_the_speaker_across_a_silent_beat(quiet,subje
     for block in ('pause','answer'):
         row, = [row for row in fragments if row['parts'][0]['block']==block]
         assert row==prior[row['id']]
+
+
+@pytest.mark.parametrize(('source','expected'),[
+    ("Once she reached the 'Glass House' hotel, a uniformed receptionist checked her into an upstairs room—"
+     '“Courtesy of Ms. Rowen, madam.” The curtains were open.', 'the receptionist'),
+    ('A helpful desk clerk checked us in—“Compliments of Mr. Reed, sir.”', 'the desk clerk'),
+    ('If a receptionist checked her in—“Courtesy of Ms. Rowen, madam.”', None),
+    ('A concierge checked me in—“Courtesy of Ms. Rowen.”', None),
+    ('A concierge checked me in—“Courtesy of Ms. Rowen, madam,” said the sign.', None),
+    ('A concierge checked me in. The card said “Courtesy of Ms. Rowen, madam.”', None),
+    ('A concierge checked me in—“Courtesy of Ms. Rowen, madam,” said Piers.', None),
+])
+def test_addressed_courtesy_after_check_in_is_spoken_by_the_clerk(source,expected):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    doc = Document('The hotel','text','addressed-check-in-courtesy',[
+        Block('intake',source,{}),
+        Block('other','“I’ll be in the lobby,” said Ms. Rowen.',{}),
+    ])
+    out = [plan(doc,{'full_cast':True},rule_revision=rules) for rules in ('faithful-340',RULES)]
+    old,new = (next(row for row in result['full_cast']['quotation_fragments']
+                    if any(source[p['start']+1:p['end']].casefold().startswith(('courtesy','compliments'))
+                           for p in row['parts'] if p['block']=='intake')) for result in out)
+    assert new['parts']==old['parts']
+    spoken = [[word for unit in result['utterances'] for word in words(unit['text'])] for result in out]
+    assert spoken[0]==spoken[1]
+    if expected is None:
+        assert new==old
+        return
+    role = next(row for row in out[1]['full_cast']['roles'] if row['id']==new['speaker'])
+    assert role['label']==expected
+    assert role['scope_scene']==new['scene'] and role['discovery']=='described_speaker'
+    assert new['basis']=='verified_cast_report' and old['speaker']!=new['speaker']
+    witness, = new['attribution_witness']['parts']
+    assert witness['block']=='intake' and witness['end']==new['parts'][0]['end']
+    assert witness['visible_sha256']==digest(source[witness['start']:witness['end']].encode())
+    assert source[new['mention']['start']:new['mention']['end']].startswith(('a ', 'A '))

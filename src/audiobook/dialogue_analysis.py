@@ -2180,7 +2180,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_anonymous import observations as described_speakers
 
             direct = described_speakers(text,scan.quotations,direct,exchange_source,
-                                        anonymous_replies=identity_revision>=155)
+                                        anonymous_replies=identity_revision>=155,service_exchanges=identity_revision>=244)
         block_offsets = [start for _,start,_ in locations] if identity_revision>=19 else ()
         quote_ends = [quote.end for quote in scan.quotations if quote.depth==0] if block_offsets else ()
         open_quote = min((row['start'] for row in scan.unresolved),default=len(text))
