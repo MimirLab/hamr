@@ -4613,6 +4613,47 @@ def test_epub_suggestions_include_an_exact_two_line_skill_announcement(tmp_path)
     ]
 
 
+def test_terminal_decorative_face_keeps_printed_source_and_quote_ownership():
+    from audiobook.dialogue_identity import for_rules
+
+    assert for_rules('faithful-368')==for_rules('faithful-367')
+    face = '( ๑‾̀‿‾́)σ'
+    heading = f'102. {face}'
+    line = f'Ada said, “Meet me there! {face}”'
+    literal = f'The example is printed as {face}.'
+    explicit = f'Copy this. {face}'
+    start = explicit.index(face)
+    doc = Document('The notice','text','decorative-face-qualification',[
+        Block('heading',heading,{'inline_semantics':[
+            {'kind':'hyperlink','href':'chapter.xhtml','source_start':0,'source_end':len(heading),'source':heading}]},
+            role='heading'),
+        Block('letter',line,{'inline_semantics':[
+            {'kind':'display_case','transform':'uppercase','source_start':0,'source_end':len(line),'source':line}]}),
+        Block('reply','“The gate will be open,” said Vera.',{}),
+        Block('explanation',literal,{}),
+        Block('literal',explicit,{'inline_semantics':[
+            {'kind':'literal','source_start':start,'source_end':len(explicit),'source':face}]}),
+    ])
+    policy = {'full_cast':{'roles':{'ada':{'label':'Ada'},'vera':{'label':'Vera'}}}}
+    old = plan(doc,policy,rule_revision='faithful-367')
+    current = plan(doc,policy)
+    marked = {row['block']:row for row in current['decisions'] if row.get('source_decorative_face')}
+    assert set(marked)=={'heading','letter'}
+    assert current['chapters']==old['chapters']
+    assert current['full_cast']['quotation_fragments']==old['full_cast']['quotation_fragments']
+    for identity,expected in (('heading',heading),('letter',line)):
+        row = marked[identity]
+        [edit] = row['source_decorative_face']
+        assert row['source']==expected and row['source'][edit['source_start']:edit['source_end']]==face
+        assert face not in row['spoken']
+        assert face in next(d for d in old['decisions'] if d['block']==identity)['spoken']
+    assert [(row['source'],row['spoken']) for row in current['decisions'][-2:]]==[(literal,literal),(explicit,explicit)]
+    actors = [u for u in current['utterances'] if u['cast']['speaker']=='ada']
+    assert any('Meet me there!' in actor['text'] and face not in actor['text'] for actor in actors)
+    keep = plan(doc,{**policy,'context':{'conventions':{'emoji_speech':'literal'}}})
+    assert [row['spoken'] for row in keep['decisions']]==[row['spoken'] for row in old['decisions']]
+
+
 def test_game_interface_reads_printed_skill_class_and_volume_fields():
     from audiobook.cast_displays import ROLE
 

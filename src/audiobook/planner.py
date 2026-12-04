@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=367
+RULE_NUMBER=368
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -44,6 +44,7 @@ DISPLAY_HEADING_READINGS=rules_since(364)
 DISPLAY_COMPLETION_READINGS=rules_since(365)
 DETAILED_DISPLAY_READINGS=rules_since(366)
 RANK_MODIFIER_READINGS=rules_since(367)
+DECORATIVE_FACE_READINGS=rules_since(368)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
@@ -75,6 +76,9 @@ PAUSE_ONLY=re.compile(r'''[\s.,…—–\-"'“”‘’!?;:]+''')
 NUMERIC_TRANSITION=re.compile(r'(?<![\w.])([+-]?\d+(?:\.\d+)?)[ \t]*(?:->|→)[ \t]*(?=[+-]?\d)')
 SCENE_MARKER=re.compile(r'(?:\*\s*){3,}')
 COPYRIGHT_NOTICE=re.compile(r'^(?:copyright[ \t]*:?[ \t]*)?©[ \t]*(?=[0-9]{4}\b(?![.,][0-9]))',re.I|re.M)
+DECORATIVE_FACE = re.compile(
+    r'(?<=\s)\([ \t]*๑?(?P<eye>[¯‾])[\u0300-\u036f]{0,3}[‿⌣︶]'
+    r'(?P=eye)[\u0300-\u036f]{0,3}[ \t]*\)[σノ]?(?=[ \t]*["”’»]?[ \t]*\Z)')
 CAPTION_ANNOUNCEMENT='Illustration caption. '
 SMALL=['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen']
 TENS=['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety']
@@ -115,6 +119,23 @@ def copyright_headings(document, notices):
     return {block.id:[{'kind':'layout_reading','source_start':0,'source_end':len(block.source),
                        'source':block.source,'reading':'Copyright.','origin':'Authored copyright heading'}]
             for block in candidates if block.role=='heading' or titles.get(block.id)==block.id}
+
+
+def decorative_face_reading(block,occupied):
+    """Keep a terminal Unicode face in the source without asking TTS to read it."""
+    if block.role not in ('body','heading') or block.issue:
+        return ()
+    match = DECORATIVE_FACE.search(block.source)
+    if not match or block.source[:match.start()].rstrip()[-1:] not in {'.','!','?','…'}:
+        return ()
+    start,end = match.span()
+    authored = [s for s in block.locator.get('inline_semantics',())
+                if s['kind'] not in ('hyperlink','display_case')]
+    if any(s['source_start']<end and start<s['source_end']
+           for s in (*authored,*occupied)):
+        return ()
+    return ({'kind':'layout_reading','source_start':start,'source_end':end,'source':match[0],
+             'reading':' ','origin':'Decorative terminal face'},)
 
 
 def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,preserve_lines=False,*,normalization_audit=None,source=None,literals=(),typed=True):
@@ -556,19 +577,25 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                                             details=rule_revision in DETAILED_DISPLAY_READINGS)
             if counts := display_counts.get(b.id):
                 display_labels = sorted([*display_labels,*counts],key=lambda span:span['source_start'])
+        occupied = [*label_spans,*signoff_spans,*chapter_part_spans,*copyright_spans,*copyright_title,
+                    *display_labels,*(span for span,_ in source_readings.paragraph_spans)]
         rank_modifiers = ()
         if rule_revision in RANK_MODIFIER_READINGS and b.id not in overrides and b.role in ('body','heading'):
             from .rank_modifiers import source_spans as rank_modifier_spans
 
-            occupied = [*label_spans,*signoff_spans,*chapter_part_spans,*copyright_spans,*copyright_title,
-                        *display_labels,*(span for span,_ in source_readings.paragraph_spans)]
             rank_modifiers = rank_modifier_spans(b,assignments,occupied)
+        decorative_face = ()
+        if rule_revision in DECORATIVE_FACE_READINGS and b.id not in overrides and effective['mode']!='procedure':
+            decorative_face = decorative_face_reading(b,[*occupied,*rank_modifiers])
+            if decorative_face and any('emoji_speech' in settings
+                                       for _,settings in resolver.scoped_conventions(block_chapter,block_chapter_id,None)):
+                decorative_face = ()
         reading_projection = {} if casting else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
                                                       unified=unified_source,projected=projected_source,
                                                       extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans,
                                                                    *copyright_spans,*copyright_title,*display_labels,
-                                                                   *rank_modifiers],
+                                                                   *rank_modifiers,*decorative_face],
                                                       projection_audit=reading_projection)
         if numbered_body and any(label.start for label in labels):
             text = text.replace('\r','\n')
@@ -729,6 +756,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if signoff_spans and action=='speak':decisions[-1]['source_signoff']=list(signoff_spans)
         if display_labels and action=='speak':decisions[-1]['source_display_labels']=display_labels
         if rank_modifiers and action=='speak':decisions[-1]['source_rank_modifiers']=rank_modifiers
+        if decorative_face and action=='speak':decisions[-1]['source_decorative_face']=list(decorative_face)
         if normalization_audit:
             decisions[-1]['normalization']=normalization_audit
         if normalization_audit or context_spans:
