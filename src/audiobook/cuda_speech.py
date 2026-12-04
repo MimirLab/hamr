@@ -1,6 +1,7 @@
 """Pin the locally qualified official CUDA speech recipe and verify its receipts."""
 
 from pathlib import Path
+import platform
 import subprocess
 
 from .core import Error, digest, filehash, key, loadjson
@@ -11,6 +12,29 @@ PROFILE = 'cuda-bf16-fast-decode'
 # The local 5090 control reserved 24.67 GiB before driver and context overhead.
 DEVICE_BYTES = 27 * 1024**3
 WORKER = Path(__file__).with_name('cuda_speech_worker.py')
+
+
+def require_host():
+    """Check host driver and memory before reading a staged checkpoint."""
+    from .hardware import _command
+
+    if platform.system() != 'Linux' or platform.machine() != 'x86_64':
+        raise Error('unsupported_platform','This staged CUDA recipe requires Linux x86_64.')
+    code, output, diagnostic = _command(
+        ['nvidia-smi','--query-gpu=name,memory.free','--format=csv,noheader,nounits'])
+    if code == 18 or 'driver/library version mismatch' in (output+diagnostic).casefold():
+        raise Error('cuda_driver_mismatch','The loaded NVIDIA driver and userspace libraries differ.',
+                    'Bring the NVIDIA driver components back into alignment and repeat setup.')
+    if code != 0 or not output.strip():
+        return  # The CUDA worker can verify the device directly.
+    devices = [line.partition(',') for line in output.splitlines()]
+    free = [memory.strip() for name, _, memory in devices if f'CUDA: {name.strip()}' == DEVICE]
+    if not free:
+        raise Error('cuda_unavailable','This staged CUDA recipe requires an NVIDIA GeForce RTX 5090.')
+    if all(memory.isascii() and memory.isdecimal() for memory in free) and (
+            max(map(int,free)) * 1024**2 < DEVICE_BYTES):
+        raise Error('insufficient_memory','This staged CUDA recipe requires 27 GiB of free device memory.',
+                    'Release other GPU allocations before repeating setup.')
 
 
 def official_package():

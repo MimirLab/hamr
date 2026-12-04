@@ -5,7 +5,7 @@ from . import __version__
 from .core import Error,Store,RATE,atomic,dumps,loadjson,writejson
 from .importers import inspect,cached_inspect
 from .planner import plan
-from .backend import Engine,doctor,save_voice,setup,setup_profile
+from .backend import Engine,doctor,save_voice,setup,setup_cuda,setup_profile
 from .cast import preference
 from .jobs import bind_speech,cleanup,create,render,repair,speak,summary,excerpt
 from .installation import command, shell_command
@@ -230,11 +230,12 @@ def parser():
     q=sub('profile','Save explicit reusable listening defaults'); q.add_argument('name'); q.add_argument('--mode',choices=['listen','study','procedure'],default='listen'); q.add_argument('--tables',choices=['speak','companion'],default='speak'); q.add_argument('--code',choices=['speak','companion']); q.add_argument('--references',choices=['speak','companion']); q.add_argument('--notes',choices=['after_paragraph','inline','companion']); q.add_argument('--pronounce',action='append',default=[]); q.add_argument('--section',action='append',default=[])
     q.add_argument('--context',type=Path,help='Save reusable context settings from JSON')
     add_performance(q)
-    q=sub('setup','Download and check one speech model')
+    q=sub('setup','Prepare and check a speech engine')
     selection=q.add_mutually_exclusive_group()
     selection.add_argument('--profile',dest='backend_profile',help='Choose a specific model from hamr profiles')
     selection.add_argument('--auto',action='store_true',help='Install the recommendation if hardware fit and evidence support it')
     selection.add_argument('--choose',action='store_true',help='Show advanced model choices')
+    selection.add_argument('--cuda-stage',type=Path,help='Verify and activate an existing staged RTX 5090 CUDA runtime')
     q.add_argument('--cache',type=Path)
     scope=q.add_mutually_exclusive_group()
     scope.add_argument('--engine-only',action='store_true',help='Set up just the speech engine')
@@ -459,6 +460,9 @@ def dispatch(argv=None):
             from .setup_progress import SetupProgress
             progress=SetupProgress()
             asr_options={'asr_profile':a.asr_profile} if a.asr_profile else {}
+            staged_cuda = a.cuda_stage is not None
+            if staged_cuda and any((a.wash_only,a.ocr_only,a.checks_only,a.diagnostic_asr)):
+                raise Error('setup_scope','--cuda-stage requires speech engine setup.')
             if a.wash_profile and not a.wash_only:
                 raise Error('setup_scope','--wash-profile requires --wash-only.')
             if a.wash_only and (a.asr_profile or a.ocr_profile or a.backend_profile or a.auto or a.choose):
@@ -497,10 +501,11 @@ def dispatch(argv=None):
                         result={'schema_version':1,'speech_diagnostic':provision_diagnostic(s,progress,a.cache),
                                 'speech_diagnostic_advice':fit}
             else:
-                selected=a.backend_profile or choose_backend(s,jm,automatic=a.auto,advanced=a.choose,
-                                                            include_checks=not a.engine_only)
+                selected = None if staged_cuda else (a.backend_profile or choose_backend(
+                    s,jm,automatic=a.auto,advanced=a.choose,include_checks=not a.engine_only))
                 if not a.engine_only:
-                    setup_profile(selected)
+                    if selected is not None:
+                        setup_profile(selected)
                     preflight()
                 stage=None if a.engine_only else lambda: provision(s,progress,a.cache,activate=False,**asr_options)
                 ocr_profile=a.ocr_profile
@@ -519,7 +524,9 @@ def dispatch(argv=None):
                     from .ocr_setup import preflight as preflight_ocr
                     preflight_ocr(ocr_profile)
                     ocr_stage=lambda: provision_ocr(s,progress,a.cache,ocr_profile,activate=False)
-                result=setup(s,selected,a.cache,progress=progress,before_activate=stage,before_ocr_activate=ocr_stage)
+                options = {'progress':progress,'before_activate':stage,'before_ocr_activate':ocr_stage}
+                result = (setup_cuda(s,a.cuda_stage,**options) if staged_cuda else
+                          setup(s,selected,a.cache,**options))
             if result.get('speech_checks'):
                 result['speech_verifier']=speech_advice(s)
             if jm: emit(result,True)
