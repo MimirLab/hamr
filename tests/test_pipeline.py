@@ -273,13 +273,18 @@ def test_bounded_pipeline_resumes_cached_work_and_observations_without_resetting
     assert len(state['runs'])==2 and state['remaining_unique_takes']==0
 
 
-@pytest.mark.parametrize('partial',[False,True])
-def test_zero_new_takes_queues_corroborated_ending_loss_without_loading_speech(tmp_path,monkeypatch,partial):
+@pytest.mark.parametrize(('reason','partial'),[('tail',False),('tail',True),('quantity',False),('negation',False)])
+def test_zero_new_takes_queues_corroborated_speech_faults_with_evidence(tmp_path,monkeypatch,reason,partial):
     from audiobook import cast_reference, qa_cache
+    from audiobook.core import key
 
     complete = ('They reached the far bank with the climbing rope still looped over the rear rail, '
                 'and pulled the small boat up onto the shore.')
-    truncated = 'They reached the far bank with the climbing rope still looped over the rear rail.'
+    heard = 'They reached the far bank with the climbing rope still looped over the rear rail.'
+    if reason=='quantity':
+        complete,heard = ('She counted eight birds near the bridge.','She counted nine birds near the bridge.')
+    elif reason=='negation':
+        complete,heard = ('She did not cross the narrow bridge.','She did cross the narrow bridge.')
     source = tmp_path/'book.md'
     source.write_text(complete+'\n\nThe pilot waited beside the stone steps.')
     store,job = prepared(tmp_path,source)
@@ -294,8 +299,8 @@ def test_zero_new_takes_queues_corroborated_ending_loss_without_loading_speech(t
         rows = []
         for unit in units:
             receipt = jobs.valid_take(store,job,unit,jobs.clip_key(unit,job))
-            heard = truncated if unit['id']==passage['id'] else unit['text']
-            rows.append({'utterance':unit['id'],'pcm_sha256':receipt['sha256'],'text':heard,
+            spoken = heard if unit['id']==passage['id'] else unit['text']
+            rows.append({'utterance':unit['id'],'pcm_sha256':receipt['sha256'],'text':spoken,
                          'audio_seconds':receipt['seconds'],'timing_kind':'unavailable','segments':[]})
         return rows,{'model_files':{'model.bin':model.name}},{}
 
@@ -314,9 +319,13 @@ def test_zero_new_takes_queues_corroborated_ending_loss_without_loading_speech(t
     result = pipeline.run(store,job['id'],Path('/unused'),primary,secondary,max_retakes=2,max_new_takes=0,resident=True)
     staged = store.get(job['id'])
     [repair] = staged['automatic_retakes']
-    assert repair['utterance']==passage['id'] and repair['reasons']==['tail']
-    assert repair['previous_pcm_sha256']==original
-    assert repair['word_disagreement']['sites']==[[15,25,[]]]
+    assert repair['utterance']==passage['id'] and reason in repair['reasons']
+    assert repair['previous_clip']==clip and repair['previous_pcm_sha256']==original
+    evidence = repair['word_disagreement']
+    assert evidence['pcm_sha256']==original
+    assert evidence['observer_sha256']==[key({'model_files':{'model.bin':model.name}}) for model in (primary,secondary)]
+    if reason=='tail':
+        assert evidence['sites']==[[15,25,[]]]
     replacement,control = staged['plan']['utterances']
     assert replacement['seed']==passage.get('seed',42)+1
     assert replacement['text']==passage['text'] and control==other

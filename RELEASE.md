@@ -59,6 +59,7 @@
 - Speech review compares supported Roman level and rank notation by its exact value and location. An independent readback must recover the complete passage before this equivalence clears its last review flag.
 - Full Cast can retake a short actor reply when two speech checkers corroborate the same missing opening word. Both checkers must recover the complete replacement reading.
 - The automatic retake pass checks source-loss candidates first and stops ordinary second-observer batches when enough eligible readings fill the remaining budget. The publication check still evaluates the entire reading.
+- Automatic speech retakes retain the exact previous recording and both observer identities, including when the readers agree on a changed number or negation.
 
 ## hamr 0.4.9.dev162
 

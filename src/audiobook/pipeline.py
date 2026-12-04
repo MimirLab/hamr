@@ -406,15 +406,13 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         if shared & {'terminal_word_insertion','terminal_insertion_site'}:
                             terminal_endings={'expected_token_index':len(expected),
                                               'primary':list(extra_ending),'secondary':list(suffix)}
-                    witness = None
-                    if sites or terminal_endings:
+                    if shared:
                         witness = {'pcm_sha256':row['pcm_sha256'],
                                    'observer_sha256':[key(observer),key(confirming_observer)]}
                         if sites:
                             witness['sites']=[[start,end,list(words)] for start,end,words in sorted(sites)]
                         if terminal_endings:
                             witness['terminal_endings']=terminal_endings
-                    if shared:
                         confirmed.append((u,shared,witness))
                         # A primary source-loss lead can corroborate only an ordinary word error.
                         # That lead may not outrank an earlier ordinary candidate.
