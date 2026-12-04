@@ -4589,6 +4589,9 @@ def test_epub_suggestions_include_an_exact_two_line_skill_announcement(tmp_path)
         '<p>Skill learned!<br/>Amber Shield (Passive) [Uncommon (E)]</p>'
         '<p>Skill evolved!<br/>Silver Ward [Legendary (M) -&gt; Common (E)]</p>'
         '<p>Skill evolved!<br/>Indomitable Hide [Common (E) XII -&gt; Uncommon (E) VI]</p>'
+        '<p>Skill Evolved!</p><p>Pseudo Stormfire [ Mythic+ (M) ] -&gt; True Stormfire [ Uncommon (E) — Initial Mastery ]</p>'
+        '<p>Skill evolution requirements met!</p><p>Indomitable Hide [Common (E) XII -&gt; Uncommon (E) VI]</p>'
+        '<p>Skill Evolved!</p><p>The report continued.</p><p>Detached Ward [Common (E) XII -&gt; Uncommon (E) VI]</p>'
         '<p>Under a heading in the manual, they copied Amber Shield [Uncommon (E)].</p>'
         '<p>Skill learned!<br/><code>Sample Guard [Uncommon (E)]</code></p>'
         '<p>“Skill learned!” said Ada.</p>')
@@ -4603,6 +4606,10 @@ def test_epub_suggestions_include_an_exact_two_line_skill_announcement(tmp_path)
         'Skill learned!\nAmber Shield (Passive) [Uncommon (E)]',
         'Skill evolved!\nSilver Ward [Legendary (M) -> Common (E)]',
         'Skill evolved!\nIndomitable Hide [Common (E) XII -> Uncommon (E) VI]',
+        'Skill Evolved!',
+        'Pseudo Stormfire [ Mythic+ (M) ] -> True Stormfire [ Uncommon (E) — Initial Mastery ]',
+        'Skill evolution requirements met!',
+        'Indomitable Hide [Common (E) XII -> Uncommon (E) VI]',
     ]
 
 

@@ -44,6 +44,7 @@ EMPTY_FIELD = re.compile(r'^[ \t]*(?:Class|Spirit (?:Tool|Weapon)|Titles?|Laws?)
 PARTS = re.compile(rf'(?:(?P<domain>{DOMAIN})[ \t]*[–—-][ \t]*)?'
                    rf'(?P<rarity>{RARITY})(?:[ \t]+\((?P<grade>[A-Z])\))?')
 ANNOUNCEMENT = re.compile(r'Skill (?:learned|evolved|up)!',re.I)
+EVOLUTION_REQUIREMENTS = re.compile(r'Skill evolution requirements met!',re.I)
 TITLE = re.compile(r"[^\W\d_][\w’'() \t-]{0,119}")
 TITLE_WORD = r"[A-Z][\w’'\-]*"
 TITLE_NAME = rf"{TITLE_WORD}(?:[ \t]+(?:of|the|and|for|in|to|{TITLE_WORD})){{0,8}}"
@@ -224,3 +225,14 @@ def is_skill_announcement(source, *, details=False):
     edits = list(readings(row,details=details))
     return bool(edits and TITLE.fullmatch(row[:edits[0][0]])
                 and not row[edits[-1][1]:].strip(' .!?'))
+
+
+def is_detailed_skill_change(header, source):
+    """Recognize an announcement and a complete upgrade printed on distinct rows."""
+    header = header.strip()
+    row = source.strip()
+    if not (ANNOUNCEMENT.fullmatch(header) or EVOLUTION_REQUIREMENTS.fullmatch(header)):
+        return False
+    change = detailed_progression(row)
+    return bool(change and re.fullmatch(TITLE_NAME,row[:change[0].start()])
+                and not row[change[0].end():].strip(' .!?'))

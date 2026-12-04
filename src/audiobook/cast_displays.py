@@ -1,5 +1,6 @@
 """Propose exact game-interface spans from the saved edition's EPUB paragraphs."""
 from collections import defaultdict
+from itertools import pairwise
 from pathlib import Path
 import re
 
@@ -164,6 +165,21 @@ def proposed_group(rows):
     return cues>=4 and cues*3>=readable
 
 
+def adjacent_skill_changes(source_blocks, groups):
+    from .interface_readings import is_detailed_skill_change
+
+    readable = {block.id:block for rows in groups.values() for block,held,_,_ in rows
+                if not held and not any(span['kind'] in ('literal','note_reference')
+                                        for span in block.locator.get('inline_semantics',()))}
+    for first,second in pairwise(source_blocks):
+        header,row = readable.get(first['id']),readable.get(second['id'])
+        if (header and row and all(header.locator.get(field)==row.locator.get(field)
+                                   for field in ('occurrence','path'))
+                and is_detailed_skill_change(header.source,row.source)):
+            yield header.id
+            yield row.id
+
+
 def inspect(job, *, styles=(), voice=None):
     from .interface_readings import is_skill_announcement
     from .planner import DETAILED_DISPLAY_READINGS, EXTENDED_DISPLAY_READINGS
@@ -183,6 +199,8 @@ def inspect(job, *, styles=(), voice=None):
                          if not held and is_skill_announcement(block.source,details=details)
                          and not any(span['kind'] in ('literal','note_reference')
                                      for span in block.locator.get('inline_semantics',()))}
+        if details:
+            announcements.update(adjacent_skill_changes(job['document']['blocks'],groups))
 
     if not voice:
         report = []
