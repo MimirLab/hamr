@@ -295,6 +295,8 @@ def test_low_wer_residual_cannot_approve_a_take(tmp_path,monkeypatch,observed,op
     ('We leave at dawn.','at dawn','it Don','it done','adjacent_word_substitution',[(2,3,['it'])]),
     ('We leave at dawn.','at dawn','it Don','at dawn',None,[]),
     ('We leave at dawn.','at dawn','it Don','in daylight',None,[]),
+    ('When the bell rings.','rings','','','short_ending_loss',[(3,4,[])]),
+    ('When the bell rings.','rings','','rings',None,[]),
 ])
 def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit(
         tmp_path,monkeypatch,expected,site,first,second,reason,witness_sites):
@@ -322,6 +324,12 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
                'segments':[{'text':heard,'start':0,'end':pcm['seconds']}]}
         return [row],identity(python,model,None),{}
 
+    def observe_subset(store,job,targets,python,model,_excluded,**options):
+        if not targets or options.get('label')!='Speech QA replacement boundaries':
+            return None,{}
+        rows,checker,_ = observe(store,job,[unit for unit,_ in targets],python,model)
+        return checker,{row['utterance']:row for row in rows}
+
     class Engine:
         def __init__(self,*a): pass
         def __enter__(self): return self
@@ -332,6 +340,7 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
 
     monkeypatch.setattr(pipeline.qa_cache,'observer_identity',identity)
     monkeypatch.setattr(pipeline.qa_cache,'observe',observe)
+    monkeypatch.setattr(pipeline.qa_cache,'observe_subset',observe_subset)
     monkeypatch.setattr(jobs,'Engine',Engine)
     if reason:
         def interrupt(point):
@@ -358,6 +367,10 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
         assert len(set(witness['observer_sha256']))==2
         assert witness['sites']==[list(row) for row in witness_sites]
         assert state['audio_gate_approved_takes']==jobs.take_signature(store,state)
+        if reason=='short_ending_loss':
+            report = json.loads((store.path(state)/f'qa-r{state["revision"]}.json').read_text())
+            row, = report['rows']
+            assert row['replacement_ending_confirmation']['matches_reading']
     else:
         assert not state.get('audio_gate_approved_takes')
 

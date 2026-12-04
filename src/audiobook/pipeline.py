@@ -14,7 +14,7 @@ from .speech_compare import (aligned_substitutions, comparison_tokens, extra_fin
 from .full_cast import effective_voice
 
 
-SOURCE_LOSSES = {'tail','internal_gap','measurement_instruction','opening_loss','short_opening_loss'}
+SOURCE_LOSSES = {'tail','internal_gap','measurement_instruction','opening_loss','short_opening_loss','short_ending_loss'}
 EARLY_RETAKES = SOURCE_LOSSES | {'negation','negation_scope','reference_leakage'}
 
 
@@ -265,7 +265,10 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 alignment = None
                 extra_ending = ()
                 flags = row.get('flags')
-                residual = not directed and flags==[qa.RESIDUAL_WORD_REVIEW]
+                short_ending = (final and not directed and not row.get('observation_warnings')
+                                and flags in ([qa.RESIDUAL_WORD_REVIEW],[qa.WORD_ERROR_REVIEW])
+                                and qa.missing_short_final_word(u['text'],first))
+                residual = not directed and (flags==[qa.RESIDUAL_WORD_REVIEW] or short_ending)
                 if flags in ([qa.RESIDUAL_WORD_REVIEW], [qa.WORD_ERROR_REVIEW]):
                     receipt = jobs.valid_take(store,j,u,clip)
                     timed = (receipt or {}).get('quote_timing',{})
@@ -278,7 +281,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             extra_ending = extra_final_words(comparison_tokens(u['text']),comparison_tokens(first))
                 if mismatch or alignment or residual or extra_ending or short_opening:
                     candidates.append((row,alignment,residual,extra_ending,short_opening))
-                    if not mismatch.isdisjoint(SOURCE_LOSSES) or short_opening:
+                    if not mismatch.isdisjoint(SOURCE_LOSSES) or short_opening or short_ending:
                         priority.add(u['id'])
             confirmed=[]
             endings=[]
@@ -343,8 +346,15 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     if u.get('performance'):
                         shared &= SOURCE_LOSSES
                     sites = shared_residual_sites(u['text'],first,second) if residual else set()
-                    if sites:
+                    if (sites and final and not row.get('observation_warnings')
+                            and qa.missing_short_final_word(u['text'],first)
+                            and qa.missing_short_final_word(u['text'],second)
+                            and qa_cache.reading(u,row,other,{},confirming_observer)['timing_valid']):
+                        shared.add('short_ending_loss')
+                    elif sites and row.get('flags')==[qa.RESIDUAL_WORD_REVIEW]:
                         shared.add('residual_word_disagreement')
+                    else:
+                        sites.clear()
                     if 'tail' in shared:
                         ref = comparison_tokens(u['text'])
                         first_tokens,second_tokens = (

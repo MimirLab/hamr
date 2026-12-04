@@ -51,6 +51,14 @@ def missing_final_words(expected,observed):
     return final_word_cut(comparison_tokens(expected), comparison_tokens(observed)) is not None
 
 
+def missing_short_final_word(expected, observed):
+    """Find a missing final word after an otherwise exact short reading."""
+    reference = comparison_tokens(expected)
+    heard = comparison_tokens(notation_observation(expected, observed))
+    return (3<=len(reference)<=8 and heard==reference[:-1] and reference[-1].isalpha()
+            and reference[-1] not in heard)
+
+
 def final_word_cut(reference, heard):
     """Locate a recovered prefix even with up to two stray words at the cutoff."""
     if len(heard)<12 or len(reference)-len(heard)<4:
@@ -218,7 +226,8 @@ def retaken_boundary_checks(job):
             continue
         if {'opening_loss','short_opening_loss'}.intersection(entry.get('reasons',())):
             attempts[entry['identity'],entry['seed']] = ('replacement_opening_confirmation', RETAKEN_OPENING_REVIEW)
-        elif 'terminal_endings' in (entry.get('word_disagreement') or {}):
+        elif ('short_ending_loss' in entry.get('reasons',())
+              or 'terminal_endings' in (entry.get('word_disagreement') or {})):
             attempts[entry['identity'],entry['seed']] = ('replacement_ending_confirmation', RETAKEN_ENDING_REVIEW)
     return attempts
 

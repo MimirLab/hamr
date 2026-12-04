@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=345
+RULE_NUMBER=346
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -32,6 +32,7 @@ PUBLISHER_CAPTION_RULES=rules_since(126)
 PUBLISHER_EMPHASIS_RULES=rules_since(143)
 SIGNOFF_READING_RULES=rules_since(154)
 CHAPTER_PART_READING_RULES=rules_since(345)
+COPYRIGHT_READING_RULES=rules_since(346)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
@@ -61,6 +62,7 @@ BOUNDED=('faithful-4','faithful-5','faithful-6','faithful-7','faithful-8','faith
 KNOWN_RULES=('faithful-1','faithful-2',*ASIDES)
 PAUSE_ONLY=re.compile(r'''[\s.,…—–\-"'“”‘’!?;:]+''')
 SCENE_MARKER=re.compile(r'(?:\*\s*){3,}')
+COPYRIGHT_NOTICE=re.compile(r'^(?:copyright[ \t]*:?[ \t]*)?©[ \t]*(?=[0-9]{4}\b(?![.,][0-9]))',re.I|re.M)
 CAPTION_ANNOUNCEMENT='Illustration caption. '
 SMALL=['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen']
 TENS=['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety']
@@ -70,6 +72,22 @@ def count_words(n):
     return SMALL[n//100]+' hundred'+(' '+count_words(n%100) if n%100 else '')
 
 COUNT_RE=re.compile(r'\(\s*((?:0|[1-9]\d{0,2})|'+ '|'.join(SMALL+TENS[2:])+r')\s*\)',re.I)
+
+def copyright_readings(block):
+    """Read a notice mark as a word while keeping its exact source span."""
+    if block.role not in ('body','heading') or block.issue:
+        return []
+    protected = [span for span in block.locator.get('inline_semantics',())
+                 if span['kind'] in ('hidden','literal','note_reference','pronunciation_hint',
+                                     'ruby','layout_reading','typed_reading')]
+    readings = []
+    for match in COPYRIGHT_NOTICE.finditer(block.source):
+        start,end = match.span()
+        if not any(span['source_start']<end and start<span['source_end'] for span in protected):
+            readings.append({'kind':'layout_reading','source_start':start,'source_end':end,'source':match[0],
+                             'reading':'Copyright ','origin':'Printed copyright notice'})
+    return readings
+
 
 def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,preserve_lines=False,*,normalization_audit=None,source=None,literals=(),typed=True):
     text=text.replace('\u00ad','').replace('\u00a0',' ')
@@ -470,6 +488,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         labels = numbered.get(b.id,()) if b.id not in overrides else ()
         label_spans = [label.span(b.source) for label in labels]
         chapter_part_spans = chapter_parts.get(b.id,()) if b.id not in overrides else ()
+        copyright_spans = copyright_readings(b) if rule_revision in COPYRIGHT_READING_RULES and b.id not in overrides else ()
         numbered_body = bool(labels) and b.role=='body'
         signoff_spans = ()
         if rule_revision in SIGNOFF_READING_RULES and b.role=='body' and b.id not in overrides:
@@ -479,7 +498,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         reading_projection = {} if casting else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
                                                       unified=unified_source,projected=projected_source,
-                                                      extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans],
+                                                      extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans,*copyright_spans],
                                                       projection_audit=reading_projection)
         if numbered_body and any(label.start for label in labels):
             text = text.replace('\r','\n')
@@ -634,6 +653,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if rule_revision in SOURCE_STRUCTURE:decisions[-1].update(chapter=block_chapter,chapter_occurrence=block_chapter_id or block_chapter)
         if label_spans and action=='speak':decisions[-1]['source_numbering']=label_spans
         if chapter_part_spans and action=='speak':decisions[-1]['source_chapter_part']=chapter_part_spans
+        if copyright_spans and action=='speak':decisions[-1]['source_copyright_notice']=copyright_spans
         if signoff_spans and action=='speak':decisions[-1]['source_signoff']=list(signoff_spans)
         if normalization_audit:
             decisions[-1]['normalization']=normalization_audit

@@ -312,6 +312,24 @@ def test_normalization_audit_distinguishes_canonicalized_input_and_literals():
     assert normalize('Open https://example.test/?price=$12.50 and read v2.04.01.')=='Open https://example.test/?price=$12.50 and read v2.04.01.'
 
 
+def test_copyright_mark_reads_as_a_single_word_with_the_printed_year_and_owner():
+    original = 'Copyright © 2024 Lantern Press'
+    doc = markdown(f'{original}\n\n©1998–2002 Lark House\n\nA banner showed © 2024.\n\n`© 2024`'.encode())
+    for policy in ({},{'full_cast':True}):
+        current = plan(doc,policy)
+        prior = plan(doc,policy,rule_revision='faithful-345')
+        notice, years, quoted, literal = current['decisions']
+        assert notice['source']==prior['decisions'][0]['spoken']==original
+        assert notice['spoken']=='Copyright 2024 Lantern Press'
+        assert years['source']=='©1998–2002 Lark House'
+        assert years['spoken']=='Copyright 1998 to 2002 Lark House'
+        assert quoted['spoken']==prior['decisions'][2]['spoken']=='A banner showed © 2024.'
+        assert literal['spoken']==prior['decisions'][3]['spoken']=='© 2024'
+        edit, = notice['source_copyright_notice']
+        assert original[edit['source_start']:edit['source_end']]==edit['source']=='Copyright © '
+        assert edit['reading']=='Copyright '
+
+
 def test_typed_reading_survives_request_packing_inside_a_long_sentence():
     before = ' '.join(['a quiet steady message']*28)+' held back while we measure '
     text = before + '0.080 mL during the pause. '
