@@ -4696,13 +4696,13 @@ def test_game_interface_objective_counts_keep_both_numbers_and_their_task(displa
     from audiobook.cast_displays import ROLE
 
     examples = [
-        ('summary','Objectives met: 1/3','Objectives met: one of three'),
-        ('reversed_label','Objectives: 0/2 met','Objectives: zero of two met'),
-        ('requirements','(Prerequisites fulfilled: 1/2)','(Prerequisites fulfilled: one of two)'),
+        ('summary','Objectives met: 1/3','Objectives met: one out of three'),
+        ('reversed_label','Objectives: 0/2 met','Objectives: zero out of two met'),
+        ('requirements','(Prerequisites fulfilled: 1/2)','(Prerequisites fulfilled: one out of two)'),
         ('task','Clearance Condition: Slay the Fire Drake',None),
-        ('count','(0/1)','(zero of one)'),
+        ('count','(0/1)','(zero out of one)'),
         ('unbound','(1/2)',None),
-        ('same_block','Defeat the Guard\n(1/1)','Defeat the Guard (one of one)'),
+        ('same_block','Defeat the Guard\n(1/1)','Defeat the Guard (one out of one)'),
         ('other_section_task','Slay the Shade',None),
         ('other_section_count','(0/1)',None),
         ('fraction','Add 1/2 pint of water.',None),
@@ -4729,16 +4729,19 @@ def test_game_interface_objective_counts_keep_both_numbers_and_their_task(displa
     else:
         cast['spans'] = [{**span,'speaker':ROLE} for span in spans]
     before = plan(doc,{'full_cast':cast},rule_revision='faithful-364')
+    prior = plan(doc,{'full_cast':cast},rule_revision='faithful-369')
     after = plan(doc,{'full_cast':cast})
     assert after['full_cast']['identity_revision']>=before['full_cast']['identity_revision']
     assert before['full_cast']['quotation_fragments']==after['full_cast']['quotation_fragments']
-    for old,new,(_,written,spoken) in zip(before['decisions'],after['decisions'],examples,strict=True):
+    for old,previous,new,(_,written,spoken) in zip(
+            before['decisions'],prior['decisions'],after['decisions'],examples,strict=True):
         assert new['source']==written
         if spoken is None:
-            assert new['spoken']==old['spoken']
+            assert new['spoken']==old['spoken']==previous['spoken']
             assert 'source_display_labels' not in new
             continue
         assert new['spoken']==spoken
+        assert previous['spoken']==spoken.replace(' out of ',' of ',1)
         edit, = new['source_display_labels']
         assert written[edit['source_start']:edit['source_end']]==edit['source']
         assert all(unit['cast']['speaker']==ROLE for unit in after['utterances'] if new['block'] in unit['sources'])

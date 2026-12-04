@@ -167,9 +167,10 @@ def heading_fields(line):
         yield *match.span('mark'),'exclamation mark'
 
 
-def completion_counts(source, *, after_task=False):
+def completion_counts(source, *, after_task=False, explicit_total=False):
     """Read completed and total counts from an identified objective display."""
     offset = 0
+    separator = ' out of ' if explicit_total else ' of '
     for piece in source.splitlines(keepends=True):
         line = piece.rstrip('\r\n')
         counter = COMPLETION_COUNTER.fullmatch(line)
@@ -177,7 +178,7 @@ def completion_counts(source, *, after_task=False):
             counter = BARE_COUNTER.fullmatch(line)
         if counter and int(counter['done'])<=int(counter['total']):
             start,end = counter.span('count')
-            yield offset+start,offset+end,f"{decimal(counter['done'])} of {decimal(counter['total'])}"
+            yield offset+start,offset+end,decimal(counter['done'])+separator+decimal(counter['total'])
         after_task = bool(CLEARANCE_TASK.fullmatch(line))
         offset += len(piece)
 

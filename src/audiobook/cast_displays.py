@@ -68,7 +68,7 @@ def _project_readings(block, interface, candidates, origin):
             and not any(a<end and start<b for a,b in protected)]
 
 
-def completion_readings(blocks, casting, overrides):
+def completion_readings(blocks, casting, overrides, *, explicit_total=False):
     """Bind standalone counts to the adjacent task in the same display."""
     from .interface_readings import CLEARANCE_TASK, completion_counts
 
@@ -90,7 +90,7 @@ def completion_readings(blocks, casting, overrides):
         if not interface:
             previous_task = None
             continue
-        candidates = completion_counts(block.source,after_task=previous_task==location)
+        candidates = completion_counts(block.source,after_task=previous_task==location,explicit_total=explicit_total)
         if edits := _project_readings(block,interface,candidates,'Printed game-interface objective count'):
             result[block.id] = edits
         previous_task = location if is_task else None

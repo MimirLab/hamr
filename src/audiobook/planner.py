@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=369
+RULE_NUMBER=370
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -43,6 +43,7 @@ DISPLAY_LABEL_READINGS=rules_since(360)
 EXTENDED_DISPLAY_READINGS=rules_since(362)
 DISPLAY_HEADING_READINGS=rules_since(364)
 DISPLAY_COMPLETION_READINGS=rules_since(365)
+DISPLAY_COMPLETION_TOTAL_READINGS=rules_since(370)
 DETAILED_DISPLAY_READINGS=rules_since(366)
 RANK_MODIFIER_READINGS=rules_since(367)
 DECORATIVE_FACE_READINGS=rules_since(368)
@@ -405,7 +406,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if casting and rule_revision in DISPLAY_COMPLETION_READINGS:
         from .cast_displays import completion_readings
 
-        display_counts = completion_readings(doc.blocks,casting,overrides)
+        display_counts = completion_readings(
+            doc.blocks,casting,overrides,explicit_total=rule_revision in DISPLAY_COMPLETION_TOTAL_READINGS)
     from .text_evidence import repeated_mail_headers, suspect_characters
 
     character_repairs = repeated_mail_headers(doc.blocks, overrides) if rule_revision in CORROBORATED_CHARACTER_RULES else {}
