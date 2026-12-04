@@ -55,6 +55,9 @@ def test_legacy_book_remasters_and_recovers_without_touching_approved_takes(tmp_
     assert result['metrics']['clips_rendered'] == 0
     assert receipt['mode'] == 'natural' and receipt['analysis_cache_reused']
     assert receipt['decoded']['true_peak_dbtp'] <= mastering.BOOK['export_ceiling_dbtp']
+    assert receipt['decoded_meter'] in (mastering.OVERSAMPLED_DECODE_METER,mastering.METER)
+    canonical_peak = mastering.meter(final/'book.m4b')['true_peak_dbtp']
+    assert receipt['decoded']['true_peak_dbtp'] == pytest.approx(canonical_peak,abs=.015)
     assert receipt['applied_gain_db'] != 0
     assert filehash(cache_path) == cache_hash
     assert filehash(original / 'book.m4b') == audio_hash
@@ -133,6 +136,29 @@ def test_peak_retry_uses_same_source_with_extra_headroom(monkeypatch):
     assert receipt['decoded']['true_peak_dbtp'] == -2.17
     assert receipt['peak_limited']
     assert mastering.initial_gain({'integrated_lufs': None, 'true_peak_dbtp': -10}, mastering.BOOK) == 0
+
+
+@pytest.mark.parametrize('scan_peak,expected_meter', [
+    ('-2.405', mastering.OVERSAMPLED_DECODE_METER),
+    ('-2.045', mastering.METER),
+    ('-1.989', mastering.METER),
+    ('-inf', mastering.METER),
+])
+def test_fast_decoded_meter_confirms_peaks_near_or_above_the_ceiling(monkeypatch,scan_peak,expected_meter):
+    monkeypatch.setattr(mastering,'run_audio',lambda *args,**kwargs:
+                        f'Peak level dB: {scan_peak}\nIntegrated loudness:\n    I: -20.2 LUFS\n')
+    measured = []
+    def native(path):
+        measured.append(path)
+        return {'integrated_lufs':-20.21,'true_peak_dbtp':-2.03}
+    monkeypatch.setattr(mastering,'meter',native)
+    gains = []
+    output = mastering.encode_checked('draft.m4b',{'integrated_lufs':-20,'true_peak_dbtp':-4},
+                                      mastering.BOOK,gains.append,fast_decoded_meter=True)
+    assert gains==[1]
+    assert output['decoded_meter']==expected_meter
+    assert measured==(['draft.m4b'] if expected_meter==mastering.METER else [])
+    assert output['decoded']['true_peak_dbtp']==(-2.03 if measured else -2.405)
 
 
 def test_failed_master_stops_and_prints_working_recovery_choices(tmp_path, monkeypatch):

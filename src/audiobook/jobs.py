@@ -1108,7 +1108,7 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
             attempts = []
             for bitrate in (64,96,128):
                 mastered = mastering.encode_checked(book,input_reading,recipe,
-                    lambda gain:encode(gain,bitrate),gain_reference_lufs=reference)
+                    lambda gain:encode(gain,bitrate),gain_reference_lufs=reference,fast_decoded_meter=True)
                 if control:
                     from .mastering_levels import verify_decoded
 

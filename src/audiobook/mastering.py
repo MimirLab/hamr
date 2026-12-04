@@ -21,6 +21,8 @@ FLOAT_INPUT = ('-f', 'f32le', *PCM_INPUT[2:])
 BOOK = {'target_lufs': -19, 'max_boost_db': 6, 'input_ceiling_dbtp': -2.5, 'export_ceiling_dbtp': -2}
 GALLERY = {**BOOK, 'target_lufs': -22, 'max_boost_db': 12}
 METER = 'ffmpeg-loudnorm-input-v1'
+OVERSAMPLED_DECODE_METER = 'ffmpeg-ebur128-oversampled-peak-v1'
+DECODE_PEAK_CONFIRMATION_DB = .10
 TAKE_METER = 'rms-active-100ms-v1'
 OFFSET_DB = 6
 CHUNK = RATE * 2
@@ -101,14 +103,37 @@ def initial_gain(reading, recipe, *, gain_reference_lufs=None):
     return math.floor(gain * 100 + 1e-8) / 100
 
 
-def encode_checked(path, reading, recipe, encode, *, gain_reference_lufs=None):
+def _check_decoded_master(path, ceiling):
+    """Scan the oversampled output and confirm marginal peaks with the native meter."""
+    try:
+        log = run_audio(['ffmpeg','-hide_banner','-nostdin','-xerror','-nostats','-v','info',
+                         '-i',str(path),'-map','0:a:0','-af',
+                         'aresample=192000,ebur128=framelog=quiet,'
+                         'astats=measure_perchannel=none:measure_overall=Peak_level',
+                         '-f','null','-'], error_code='mastering_measure_failed',
+                        message='FFmpeg could not check the decoded audiobook.')
+        peak = float(re.findall(r'Peak level dB:\s+(-?[0-9]+(?:\.[0-9]+)?)',log)[-1])
+        loudness = float(re.findall(r'(?m)^\s*I:\s+(-?[0-9]+(?:\.[0-9]+)?) LUFS',log)[-1])
+    except (Error,IndexError,ValueError):
+        return meter(path),METER
+    if (math.isfinite(peak) and math.isfinite(loudness) and loudness>-70
+            and peak<=ceiling-DECODE_PEAK_CONFIRMATION_DB):
+        return {'integrated_lufs':loudness,'true_peak_dbtp':peak},OVERSAMPLED_DECODE_METER
+    return meter(path),METER
+
+
+def encode_checked(path, reading, recipe, encode, *, gain_reference_lufs=None, fast_decoded_meter=False):
     """Retry only from the approved input stream, with static gain and codec headroom."""
     gain = initial_gain(reading, recipe,gain_reference_lufs=gain_reference_lufs)
     attempts = []
     for _ in range(3):
         encode(gain)
-        measured = meter(path)
-        attempts.append({'gain_db': gain, **measured})
+        if fast_decoded_meter:
+            measured,decoded_meter = _check_decoded_master(path,recipe['export_ceiling_dbtp'])
+        else:
+            measured,decoded_meter = meter(path),METER
+        method = {'decoded_meter':decoded_meter} if fast_decoded_meter else {}
+        attempts.append({'gain_db': gain, **measured, **method})
         peak = measured['true_peak_dbtp']
         if peak is None and reading['true_peak_dbtp'] is not None:
             raise Error('mastering_measure_failed', 'The decoded export lost all measurable signal.')
@@ -118,7 +143,7 @@ def encode_checked(path, reading, recipe, encode, *, gain_reference_lufs=None):
                          recipe['max_boost_db']) - .011)
             return {'meter': METER, 'recipe': recipe, 'input': reading, 'applied_gain_db': gain,
                     **({'gain_reference':'ordinary_speech','gain_reference_lufs':gain_reference_lufs} if gain_reference_lufs is not None else {}),
-                    'decoded': measured, 'peak_limited': peak_limited, 'attempts': attempts}
+                    'decoded': measured, **method, 'peak_limited': peak_limited, 'attempts': attempts}
         gain = math.floor((gain - (peak - recipe['export_ceiling_dbtp']) - .1) * 100 + 1e-8) / 100
     raise Error('mastering_peak', f'The decoded export reached {peak:.2f} dBTP after three attempts. '
                 f'The required ceiling is {recipe["export_ceiling_dbtp"]} dBTP.')
