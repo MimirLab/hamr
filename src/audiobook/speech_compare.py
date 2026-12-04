@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v90'
+POLICY='bounded-english-composed-scale-typed-v91'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -57,10 +57,12 @@ BOUNDARY_COMPOUNDS=(
     ('spy','glasses'),('stable','yard'),('table','cloth'),('tea','pot'),('title','page'),
     ('trades','people'),('trap','door'),('two','score'),('waste','paper'),('window','sill'),
 )
+ACKNOWLEDGMENT_FORM = r'mhm|mm[-‐‑]hm{1,2}'
+ACKNOWLEDGMENT = re.compile(r'(?<![\w‐‑-])(?:'+ACKNOWLEDGMENT_FORM+r')(?![\w‐‑-])',re.I)
 # The historical adverb is hyphenated. A space can begin a different
 # reading, as in “from morning to night”.
 COMPOUND_FORMS=re.compile(r"(?<![\w'’\-‐‑])(?<!\w[./\\])(?:"
-    r'(?P<tonight>to[-‐‑]?night)|'+'|'.join(
+    r'(?P<tonight>to[-‐‑]?night)|(?P<acknowledgment>'+ACKNOWLEDGMENT_FORM+r')|'+'|'.join(
     rf'(?P<{first}{last}>{first}(?:[^\S\r\n]+|[-‐‑])?{last})' for first,last in BOUNDARY_COMPOUNDS
 )+r")(?![\w'’\-‐‑])(?![./\\]\w)",re.I)
 # Cambridge /ˈhɔːrs.li/ and CMUdict HH AO1 R S L IY0 describe the same
@@ -152,6 +154,11 @@ SPOKEN_CODE_PAIR=re.compile(
     rf'\b({SPOKEN_DIGIT}(?: {SPOKEN_DIGIT}){{0,3}}) ([A-Z](?: [A-Z]){{1,5}}), '
     rf'({SPOKEN_DIGIT}(?: {SPOKEN_DIGIT}){{1,7}}), (and|or) '
     rf'({SPOKEN_DIGIT}(?: {SPOKEN_DIGIT}){{1,7}})\b')
+CODENAME_LABEL = r'(?i:\bcodename(?:d)?)(?:[ \t]*:[ \t]*|[ \t]+)'
+CODENAME_END = r"(?![\w/'’‑–—-]|[.:,][0-9])"
+COMPACT_CODENAME = re.compile(CODENAME_LABEL+r'(?P<code>[A-Z]{2,8}[0-9]{1,9})'+CODENAME_END)
+SPLIT_CODENAME = re.compile(CODENAME_LABEL+r'(?P<letters>[A-Za-z]{2,8})[ \t]+'
+                            r'(?P<digits>[0-9]{1,9})'+CODENAME_END)
 SYSTEM_NAME = re.compile(r'\bSymPy\b')
 DIALECT_FORMS = {
     'alvays': 'always', 'bloo': 'blew', 'bordy': 'body', 'chust': 'just',
@@ -232,7 +239,7 @@ def compound_observation(expected,observed):
     intended={}
     for match in COMPOUND_FORMS.finditer(expected):
         neighbors=word_context(expected,*match.span())
-        if any(neighbors):
+        if any(neighbors) or match.lastgroup=='acknowledgment':
             intended.setdefault((match.lastgroup,neighbors),set()).add(match[0].casefold())
     if not intended:
         return observed
@@ -484,6 +491,23 @@ def revision_id_observation(expected, observed):
     return observed
 
 
+def codename_observation(expected, observed):
+    """Recover transcript spacing at an exact labelled alphanumeric site."""
+    sites = {(match['code'].casefold(),word_context(expected,*match.span('code'))[1]):match['code']
+             for match in COMPACT_CODENAME.finditer(expected)}
+    if not sites:
+        return observed
+
+    def join_code(match):
+        right = word_context(observed,match.start('letters'),match.end('digits'))[1]
+        spelling = sites.get((match['letters'].casefold()+match['digits'],right))
+        if spelling:
+            return match[0][:match.start('letters')-match.start()]+spelling
+        return match[0]
+
+    return SPLIT_CODENAME.sub(join_code,observed)
+
+
 REFERENCE_LABELS = r'lines|pages|paragraphs|verses|chapters'
 RANGE_WORDS = '|'.join((*SMALL, *filter(None,TENS), 'hundred', 'thousand'))
 RANGE_CONNECTIVE = r'(?:(?<=hundred)|(?<=thousand)) and '
@@ -583,6 +607,7 @@ def notation_observation(expected, observed, *, name_roles=None):
     observed=keyboard_observation(expected,observed,word_context)
     observed=code_pair_observation(expected,observed)
     observed=revision_id_observation(expected,observed)
+    observed=codename_observation(expected,observed)
     observed=reference_range_observation(expected,observed)
     observed=contextual_clock_observation(expected,observed)
     observed=reporting_adverb_observation(expected,observed)
@@ -1045,6 +1070,7 @@ def mathematical_markers(text):
     from .abbreviations import expand
     from .linguistic import comparison_text
     text=PENCE_COMPOUND.sub(r'\1 pence',comparison_text(text))
+    text=ACKNOWLEDGMENT.sub(' ',text)
     # Observers often transcribe a dimension's “by” as x. A written
     # length unit and two complete values own this equivalence.
     span=r'(?<![\w.])[0-9]{1,9}(?:\.[0-9]+)?(?:\s*[x×]\s*[0-9]{1,9}(?:\.[0-9]+)?){1,2}(?=\s*(?:mm|cm|km|m|(?:milli|centi|kilo)?met(?:er|re)s?)\b)'

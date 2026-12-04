@@ -462,6 +462,8 @@ The speech check can match a known pronunciation to the name printed at that pos
 
 Full Cast groups isolated name disagreements by the printed name and includes saved independent transcripts. With Fluid and both Whisper checkpoints installed, Hamr can clear a name-only discrepancy when both additional checks recover the entire planned line. A disagreement involving a different cast name stays available for review.
 
+The checker compares alternate spellings of acknowledgments at the same spoken site. It also allows a transcription space inside a printed codename when all letters and digits match, including leading zeros.
+
 Speech QA can also match a recognizer's split spelling to a joined word in a navigation-confirmed EPUB chapter title or linked contents entry. Every other word has to agree. If the book also prints the divided spelling, the surrounding name must identify a different phrase. The report retains the original transcript and the chapter title used as evidence.
 
 After a comparison-rule fix, run `hamr qa JOB --recheck` to compare the full set of saved transcripts again without synthesis or recognition. If some transcripts are missing, `hamr qa JOB --all --require-review` fills them from the recordings using the installed checker. Existing listening decisions stay bound to the audio you reviewed. Once the flags are resolved, `hamr resume JOB` publishes the book.

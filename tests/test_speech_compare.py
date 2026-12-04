@@ -67,6 +67,43 @@ def test_saint_place_and_attested_compound_keep_surrounding_words():
     assert compare('The Saint spoke.','The St. spoke.')=='The St. spoke.'
 
 
+def test_acknowledgment_spelling_preserves_the_sound_and_measurements():
+    from audiobook.speech_compare import notation_observation as compare
+
+    for expected,observed in [
+        ('“Mhm!”','Mm-hmm.'),
+        ('“Mhm. Put it by the gate.”','Mm-hm. Put it by the gate.'),
+        ('She said mm-hmm and took the key.','She said mhm and took the key.'),
+    ]:
+        assert c(compare(expected,observed))==c(expected)
+        assert math(compare(expected,observed))==math(expected)
+    assert compare('Mhm.','Uh-uh.')=='Uh-uh.'
+    assert compare('Mhm.','Hmm.')=='Hmm.'
+    assert compare('Mhm.','Yes.')=='Yes.'
+    assert compare('“Mhm.”','Mm-hmm, no.')=='Mm-hmm, no.'
+    assert compare('Cut it to 8 mm.','Cut it to 8 mm-hmm.')=='Cut it to 8 mm-hmm.'
+    assert math('Mhm. Keep it at 8 mm.')=={'unit:millimeter':1}
+    assert math('Mm-hmm. Keep it at 8 mm.')=={'unit:millimeter':1}
+    assert math('Mm-hmm. Keep it at 8 cm.')=={'unit:centimeter':1}
+
+
+def test_labelled_codename_spacing_keeps_letters_digits_and_site():
+    from audiobook.speech_compare import notation_observation as compare
+
+    expected = 'Gate, codename: JX0042, is ready.'
+    correct = 'Gate, codename jx 0042, is ready.'
+    assert c(compare(expected,correct))==c(expected)
+    assert c(compare(expected,correct.replace('codename','codenamed')))!=c(expected)
+    for observed in (
+        correct.replace('0042','42'), correct.replace('0042','0043'),
+        correct.replace('jx','js'), correct.replace('is ready','was ready'),
+        correct.replace('codename','serial'), correct.replace('0042','0042.5'),
+    ):
+        assert compare(expected,observed)==observed
+    assert compare('The plane had JX0042 on its door.','The plane had JX 0042 on its door.')==(
+        'The plane had JX 0042 on its door.')
+
+
 def test_dictionary_name_spelling_keeps_distinct_cast_names():
     from audiobook.speech_compare import notation_observation as compare
 
