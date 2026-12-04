@@ -139,6 +139,9 @@ MIXED_VOCAL_BRIDGE = re.compile(
     r'(?=[,.][ \t]+["“]\S)')
 NAMED_SPAT_REPORT = re.compile(
     rf'[ \t]+(?P<verb>spat)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})(?=[ \t]*\.)')
+NAMED_OUTCRY_REPORT = re.compile(
+    rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})[ \t]+'
+    r'(?P<verb>screeched|shrieked)(?=[ \t]*[,.!?])')
 DRAWLED_REPORTS = tuple(re.compile(rf'[ \t]+{tag}(?=[ \t]*\.)') for tag in (
     rf'(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?P<verb>drawled)',
     rf'(?P<verb>drawled) (?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})',
@@ -1115,7 +1118,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     interposed_comparatives=False,clarification_reports=False,possessive_voice_beats=False,
                     named_insistence=False,addressed_resumption=False,delivery_asides=False,named_spat=False,
                     named_drawled=False, visual_speaker_reveals=False, rumbled_reports=False,
-                    coordinated_reporting_subjects=False, affective_reporting_manner=False):
+                    coordinated_reporting_subjects=False, affective_reporting_manner=False,
+                    named_outcry_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1407,6 +1411,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             if suffix_match is None and attached:
                 suffix_match = next((candidate for pattern in complete_tags
                                      if (candidate:=reporting_actor(pattern.match(suffix)))),None)
+                if (suffix_match is None and named_outcry_reports and quote_words.endswith('!')
+                        and (candidate:=NAMED_OUTCRY_REPORT.match(suffix))
+                        and person_name(candidate['actor']) and candidate['actor'] not in DAYS):
+                    suffix_match = candidate
                 if suffix_match is None and named_drawled and quote_words.endswith(('!','?',',')):
                     suffix_match = next((tag for pattern in DRAWLED_REPORTS
                                          if (tag:=pattern.match(suffix)) and person_name(tag['actor'])),None)
@@ -2142,7 +2150,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  named_drawled=identity_revision>=205,visual_speaker_reveals=identity_revision>=225,
                                  rumbled_reports=identity_revision>=229,
                                  coordinated_reporting_subjects=identity_revision>=233,
-                                 affective_reporting_manner=identity_revision>=250)
+                                 affective_reporting_manner=identity_revision>=250,
+                                 named_outcry_reports=identity_revision>=251)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:

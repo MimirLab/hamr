@@ -7656,6 +7656,24 @@ def test_delivery_asides_do_not_attach_a_different_speakers_reply(report):
     assert [u['cast']['speaker'] for u in result['utterances'] if report in u['text']]==['narrator']
 
 
+@pytest.mark.parametrize(('first','tag','expected'), [
+    ('“Get back!”','Mira Vale screeched, her voice breaking.','Mira Vale'),
+    ('“Get back!”','Mira shrieked.','Mira'),
+    ('“Get back!”','The door screeched on its hinges.',None),
+    ('“I see.”','Mira shrieked when she saw the rat.',None),
+])
+def test_named_outcry_keeps_the_tag_with_the_narrator(first,tag,expected):
+    doc = Document('The tower','text','named-outcry',[Block('speech',f'{first} {tag}',{})])
+    prior = plan(doc,{'full_cast':True},rule_revision='faithful-352')
+    result = plan(doc,{'full_cast':True})
+    cast = result['full_cast']
+    quote, = cast['quotation_fragments']
+    labels = {row['id']:row['label'] for row in cast['roles']}
+    assert prior['full_cast']['quotation_fragments'][0]['speaker'] is None
+    assert labels.get(quote['speaker'])==expected
+    assert all(row['cast']['speaker']=='narrator' for row in result['utterances'] if tag in row['text'])
+
+
 @pytest.mark.parametrize(('text','wording','kind'), [
     ('Lena shrugged as though saying, ‘Go ahead’.','‘Go ahead’','unspoken'),
     ('She was about to say, “I can help,” but she didn’t need to.','“I can help,”','unspoken'),
