@@ -243,6 +243,7 @@ def test_reviewed_speaker_owns_the_accent_in_the_turns_exact_reporting_tag(whole
 
 @pytest.mark.parametrize(('place','route'),[
     ('Boston','boston'),('Galway','galway'),('Edinburgh','edinburgh'),('Hyderabad','hyderabad'),
+    ('India','indian-english'),('Mexico','mexican-english'),
     ('Washington D.C.',None),('Washington Heights',None),
 ])
 def test_unabridged_origin_uses_an_existing_regional_voice_route(place,route):
@@ -263,6 +264,28 @@ def test_unabridged_origin_uses_an_existing_regional_voice_route(place,route):
     accent,_ = cast_actor.pronunciation(Model([{'source':'general','accent':'General'}]),projection)
     assert accent['accent_authority']=='speech_history'
     assert 'Polish' in accent['accent']
+
+
+@pytest.mark.parametrize(('brief','route','audible_cue'),[
+    ('Use natural General American English.','general-american','door, car, and first'),
+    ('Use Indian English.','indian-english','tongue-tip curl'),
+    ('Use Mexican Spanish-influenced English.','mexican-english','single tap'),
+    ('Use Pacific Northwest American English.','pacific-northwest','door and chair'),
+    ('Use Indian English from Hyderabad.','hyderabad','separated syllables'),
+])
+def test_explicit_pronunciation_uses_a_role_local_breeze_cue(brief,route,audible_cue):
+    role, _ = character()
+    projection, _ = cast_actor.project({**role,'brief':brief},{'claims':[],'sections':[]})
+    accent, _ = cast_actor.pronunciation(None,projection)
+    assert accent['accent_authority']=='edition_direction'
+    result = cast_actor.reference_direction(accent,None,brief)
+    assert result['voice_routes']=={'pronunciation':route}
+    assert audible_cue in result['reference_direction']
+
+
+def test_competing_and_negated_accents_do_not_select_a_locale():
+    assert cast_actor.pronunciation_route('American English and Indian English') is None
+    assert cast_actor.pronunciation_route('non-American English') is None
 
 
 def test_narrated_introduction_controls_presentation_and_speaking_age():

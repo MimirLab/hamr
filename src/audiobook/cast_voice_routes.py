@@ -43,7 +43,10 @@ class PronunciationRoute:
 # Each route describes a selected interpretation. Archive recordings informed the
 # cues and are not conditioning assets. See the Literary Voice Atlas in docs/CAST.md.
 PRONUNCIATION = {
-    'pacific-northwest': PronunciationRoute(('pacific northwest', 'washington state', 'seattle'),
+    'general-american': PronunciationRoute(('general american', 'american english', 'american pronunciation',
+                                           'american accent'),
+        'Pronounce the r after vowels in words such as door, car, and first.'),
+    'pacific-northwest': PronunciationRoute(('pacific northwest', 'washington state', 'seattle', 'inland northwest'),
         'Pronounce the r clearly in words such as door and chair.'),
     'boston': PronunciationRoute(('boston', 'eastern new england'),
         'Use a broad vowel in guard and lightly release the r in door and chair.'),
@@ -55,13 +58,21 @@ PRONUNCIATION = {
         'Give selected r sounds a light tap and keep lexical stresses clear.'),
     'hyderabad': PronunciationRoute(('hyderabad',),
         'Use clearly separated syllables and deliberate consonants.'),
+    'indian-english': PronunciationRoute(('indian english', 'indian accent', 'india'),
+        'Keep each syllable clear and give selected t and d sounds a light tongue-tip curl.'),
+    'mexican-english': PronunciationRoute(('mexican spanish', 'mexican english', 'mexican accent', 'mexico'),
+        'Keep the vowels clear and steady, with a light single tap on selected r sounds.'),
 }
 
 
 def pronunciation_route(text):
-    matches = [identifier for identifier,route in PRONUNCIATION.items() if any(
-        re.search(r'(?<!\w)'+re.escape(alias)+r'(?!\w)',text,re.I) for alias in route.aliases)]
-    return matches[0] if len(matches)==1 else None
+    matches = {identifier for identifier,route in PRONUNCIATION.items() if any(
+        re.search(r'(?<!\w)(?<!non-)'+re.escape(alias)+r'(?!\w)',text,re.I) for alias in route.aliases)}
+    if matches & {'pacific-northwest','boston'}:
+        matches.discard('general-american')
+    if 'hyderabad' in matches:
+        matches.discard('indian-english')
+    return next(iter(matches)) if len(matches)==1 else None
 
 
 BODY_DIRECTIONS = {
