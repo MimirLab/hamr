@@ -38,6 +38,7 @@ TIMING_NAME_ASSETS = {'audiobook/timing_name_spellings.json', 'audiobook/timing_
 SPEECH_REVIEW_ASSETS = {f'audiobook/speech_review.{extension}' for extension in ('html', 'css', 'js')}
 CAST_REVIEW_ASSETS = {f'audiobook/cast_review.{extension}' for extension in ('html', 'css', 'js')}
 CAST_NAME_ASSET = 'audiobook/cast_name_usage.json'
+CAST_CREATURE_ASSET = 'audiobook/cast_creature_frames.json'
 
 
 INTAKE_ASSETS = {
@@ -110,7 +111,8 @@ def audit(path, version):
                                        or re.fullmatch(r'docs/listen/[a-z0-9-]+\.mp3', name)
                                        or name == 'fixtures/technical.md')
         if not (allowed_runtime or runtime in TIMING_NAME_ASSETS or runtime in SPEECH_REVIEW_ASSETS
-                or runtime in CAST_REVIEW_ASSETS or runtime==CAST_NAME_ASSET or allowed_metadata or allowed_source
+                or runtime in CAST_REVIEW_ASSETS or runtime in (CAST_NAME_ASSET, CAST_CREATURE_ASSET)
+                or allowed_metadata or allowed_source
                 or allowed_preview or allowed_manual or runtime in INTAKE_ASSETS or runtime in INTAKE_NOTICES):
             raise ReleaseError(f'Unexpected release file: {name}')
         if not name.endswith('/reference.wav') and runtime not in INTAKE_ASSETS:
@@ -149,6 +151,9 @@ def audit(path, version):
         raise ReleaseError('Missing the dialogue attribution policy.')
     if package + 'audiobook/cast_setup.py' in files and package + 'audiobook/cast_analysis_assets.json' not in files:
         raise ReleaseError('Missing the cast analysis asset registry.')
+    if (b'cast_creature_frames.json' in files.get(package + 'audiobook/cast_voice_routes.py', b'')
+            and package + CAST_CREATURE_ASSET not in files):
+        raise ReleaseError('Missing the creature voice frame catalog.')
     if package + 'audiobook/mastering_levels.py' in files and package + 'audiobook/mastering_levels.json' not in files:
         raise ReleaseError('Missing the voice and delivery level policy.')
     if any(b'timing_name_spellings.json' in files.get(package + 'audiobook/' + module,b'')
