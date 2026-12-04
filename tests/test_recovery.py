@@ -158,7 +158,7 @@ def test_live_render_progress_wakes_watch_and_survives_interruption(job, monkeyp
     class WorkerExit(BaseException):
         pass
 
-    def interrupted(store, job, selected, parallel, engine_session):
+    def interrupted(store, job, selected, parallel, engine_session, *, record_timing):
         with closing(operator_cli.connect(store.root)) as reader:
             token = operator_cli.watch_token(reader,store.root,jid)
             unit,identity = selected[0]
@@ -178,7 +178,7 @@ def test_live_render_progress_wakes_watch_and_survives_interruption(job, monkeyp
     assert outcome['status']=='paused' and outcome['verified_clips']==1
     assert outcome['progress']['completed_utterances']==1
 
-    def resume(store, job, selected, parallel, engine_session):
+    def resume(store, job, selected, parallel, engine_session, *, record_timing):
         assert selected==[(second,second_key)]
         assert jobs.render_progress(store.path(job),job)['unique_takes_rendered_this_run']==0
         yield second,second_key,pcm,dict(receipt),0
@@ -188,6 +188,56 @@ def test_live_render_progress_wakes_watch_and_survives_interruption(job, monkeyp
     assert result['status']=='ready' and result['progress']['completed_utterances']==2
     assert result['metrics']['clips_reused']==1
     assert valid_clip(store,first_key,fresh=True)['sha256']==receipt['sha256']
+
+
+@pytest.mark.parametrize('interrupt',[False,True])
+def test_watch_shows_dialogue_timing_until_take_commits_or_worker_stops(job,monkeypatch,interrupt):
+    from contextlib import closing
+    from audiobook import jobs, operator_cli
+
+    store,original,_ = job
+    jid = original['id']
+    unit = original['plan']['utterances'][0]
+    clip = store.root/'clips'/clip_key(unit,original)
+    pcm = (clip/'audio.pcm').read_bytes()
+    _,receipt = validate_pcm(pcm)
+    option = {'binding':'source-checked-turn','side':0}
+    original['continued_dialogue'] = {'units':{unit['id']:option}}
+    store.save(original)
+    checkpoints = []
+
+    class WorkerExit(BaseException):
+        pass
+
+    def check_timing(active_store, rendering, selected, synthesize):
+        assert selected==option and active_store is store
+        with closing(operator_cli.connect(store.root)) as reader:
+            token = operator_cli.watch_token(reader,store.root,jid)
+            assert token[-1] is not None
+            checkpoints.append(token)
+            saved = operator_cli.read_job(reader,jid)
+            assert 'timing' not in saved['progress']
+            live = operator_cli.snapshot(store.root,saved)['progress']
+            assert live['completed_utterances']==1
+            assert live['timing']['stage']=='continued_dialogue'
+            assert live['timing']['utterance']==unit['id'] and live['timing']['started']>0
+        if interrupt:
+            raise WorkerExit
+        return pcm,dict(receipt)
+
+    monkeypatch.setattr(jobs.continued_dialogue,'render',check_timing)
+    if interrupt:
+        with pytest.raises(WorkerExit):
+            render(store,jid)
+        result = jobs.summary(store,store.get(jid))
+        assert result['status']=='paused' and result['progress']['completed_utterances']==1
+    else:
+        result = render(store,jid)
+        assert result['status']=='ready' and result['progress']['completed_utterances']==2
+        with closing(operator_cli.connect(store.root)) as reader:
+            assert operator_cli.watch_token(reader,store.root,jid)[-1]!=checkpoints[0][-1]
+    assert 'timing' not in result['progress']
+    assert len(checkpoints)==1
 
 
 def test_invalid_render_budget_does_not_change_job(job):

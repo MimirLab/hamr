@@ -530,6 +530,7 @@ def summary(store,j):
                 current=store.get(j['id'])
                 if current['status'] in ('rendering','assembling'):
                     current['progress']=render_progress(store.path(current),current)
+                    current['progress'].pop('timing',None)
                     stamp=current['updated'];current['status']='paused'
                     current['error']={'code':'worker_interrupted','message':'The rendering worker stopped; committed takes are retained.','action':resume_command}
                     store.save_if_current(current,stamp)
@@ -702,11 +703,11 @@ def generate_takes(engine,j,todo,parallel):
     finally: pool.shutdown(wait=True,cancel_futures=True)
 
 
-def generate_with_timing(store, job, selected, parallel, engine_session):
+def generate_with_timing(store, job, selected, parallel, engine_session, *, record_timing):
     def mode(unit):
         if continued_dialogue.selection(job,unit):
-            return 'continued'
-        return 'directed' if quote_timing.active(job,unit) else None
+            return 'continued_dialogue'
+        return 'quotation_timing' if quote_timing.active(job,unit) else None
 
     if not any(mode(unit) for unit,_ in selected):
         context = engine_session.use(job['backend']) if engine_session else Engine(store,job['backend'])
@@ -734,8 +735,9 @@ def generate_with_timing(store, job, selected, parallel, engine_session):
             session.release()
             for unit,clip in units:
                 started = time.monotonic()
+                record_timing(timed,unit)
                 try:
-                    if timed=='continued':
+                    if timed=='continued_dialogue':
                         option = continued_dialogue.selection(job,unit)
                         result = continued_dialogue.render(store,job,option,synthesize)
                         if result is None:
@@ -808,6 +810,19 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
             store.save(j)
             completed = reused
             next_checkpoint = time.monotonic() - started + RENDER_PROGRESS_INTERVAL
+            timing_active = False
+
+            def save_progress(progress):
+                writejson(store.path(j)/RENDER_PROGRESS_FILE,{
+                    'job_updated':j['updated'],'plan_sha256':j['plan']['plan_sha256'],
+                    'progress':progress})
+
+            def record_timing(stage, unit):
+                nonlocal timing_active
+                timing_active = True
+                save_progress({**j['progress'],'elapsed_seconds':time.monotonic()-started,
+                               'timing':{'stage':stage,'utterance':unit['id'],'started':time.time()}})
+
             if todo:
                 if not allow_synthesis:
                     retry = command(store.root, 'resume', jid)
@@ -821,7 +836,8 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                     except Error:
                         j['failed_take']={'utterance':take['id'],'key':clip_key(take,j),'seed':take.get('seed',42)};raise
                 with closing(generate_with_timing(
-                        store,j,[(u,k) for k,u in selected],parallel,engine_session)) as takes:
+                        store,j,[(u,k) for k,u in selected],parallel,engine_session,
+                        record_timing=record_timing)) as takes:
                     for u,k,data,receipt,attempt in takes:
                         retries+=attempt
                         dest=store.root/'clips'/k
@@ -840,11 +856,10 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                         completed+=len(occurrences[k])
                         j['progress']={'completed_utterances':completed,'total_utterances':len(j['plan']['utterances']),'unique_takes_rendered_this_run':rendered,'reused_utterances':reused,'elapsed_seconds':elapsed,'eta_seconds':elapsed/max(1,completed-reused)*(len(j['plan']['utterances'])-completed),'parallel':parallel}
                         # Resume reattaches durable PCM from its exact take key.
-                        # Live display updates need only the progress counters.
-                        if elapsed >= next_checkpoint:
-                            writejson(store.path(j)/RENDER_PROGRESS_FILE,{
-                                'job_updated':j['updated'],'plan_sha256':j['plan']['plan_sha256'],
-                                'progress':j['progress']})
+                        # Stage changes and counters use the same small checkpoint.
+                        if timing_active or elapsed >= next_checkpoint:
+                            save_progress(j['progress'])
+                            timing_active = False
                             next_checkpoint = time.monotonic() - started + RENDER_PROGRESS_INTERVAL
                         print(f'{j["id"]}: verified {completed}/{len(j["plan"]["utterances"])}; ETA {j['progress']['eta_seconds']/60:.1f} min',file=__import__('sys').stderr,flush=True)
             j['metrics']={'wall_seconds_this_run':time.monotonic()-started,'clips_reused':reused,'clips_rendered':rendered,'retries':retries,'accepted_audio_seconds':sum(valid_clip(store,k)['seconds'] for k in j['clips'].values())}
