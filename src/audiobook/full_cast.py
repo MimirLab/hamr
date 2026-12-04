@@ -801,7 +801,7 @@ class Analysis:
         from .cast import palette_profiles
         from .cast_allocator import assign
         from .cast_actor import EXPLICIT_AGE_BRIEF_REVISION
-        from .cast_dossier import build
+        from .cast_dossier import EXACT_PORTRAYAL_REVISION, build
         from .cast_embodiment import CREATURE_VOICE_FIT
 
         from .shared_dialogue import voices
@@ -815,11 +815,13 @@ class Analysis:
             for role,descriptions in self.named_descriptions.items():
                 if role in dossiers:
                     dossiers[role].setdefault('voice_fit_evidence',[]).extend(descriptions)
+        speech_witnesses = {'resolved_reporting_pronoun','reporting_action','portrayal_age'}
+        if self.discovery['identity_revision']>=EXACT_PORTRAYAL_REVISION:
+            speech_witnesses.add('reported_subject')
         for role,descriptions in self.source_presentations.items():
-            if role in dossiers and (reports:=[row for row in descriptions
-                                              if row['scope'] in ('resolved_reporting_pronoun','reporting_action',
-                                                                  'portrayal_age')]):
-                dossiers[role].setdefault('voice_fit_evidence',[]).extend(reports)
+            if role in dossiers and (reports:=[row for row in descriptions if row['scope'] in speech_witnesses]):
+                evidence = dossiers[role].setdefault('voice_fit_evidence',[])
+                evidence.extend(row for row in reports if row not in evidence)
         if self.discovery['identity_revision']>=248:
             for role,introductions in self.source_voice_introductions.items():
                 if role in dossiers and (ages:=[row for row in introductions

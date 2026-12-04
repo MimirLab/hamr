@@ -31,6 +31,15 @@ POSSESSIVE_TONE = re.compile(
 DESCRIBED_SUBJECT = re.compile(
     r'(?:the|this|that)\s+(?:(?:young|old|little|elderly)\s+)?'
     r'(?P<noun>girl|woman|lady|boy|man|gentleman)', re.I)
+EXACT_PORTRAYAL_REVISION = 253
+EXACT_REPORT_BASIS = 'exact_owned_report'
+DESCRIBED_REPORTER = re.compile(
+    r'(?:a|an|the|this|that)\s+(?:(?:young|old|little|elderly|tall|short|[a-z]+-looking)\s+){0,2}'
+    r'(?P<noun>girl|woman|lady|boy|man|gentleman)',re.I)
+OWNED_REPORTING_PRONOUN = re.compile(
+    r'\s+(?P<pronoun>he|she)\s+'
+    r'(?:said|asked|replied|whispered|murmured|cried|sobbed|screamed|answered|rasped|stammered)'
+    r'(?:\s+(?:quietly|softly|quickly|gruffly|loudly))?(?=[ \t]*[,.!?…—]|[ \t]*$)',re.I)
 TITLED_PRESENTATION = {'mr':'masculine','sir':'masculine','monsieur':'masculine',
                        'mrs':'feminine','ms':'feminine','miss':'feminine',
                        'lady':'feminine','madame':'feminine'}
@@ -101,24 +110,43 @@ def recurring_traits(blocks, fragments, effective_turns):
 
 
 def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal=False,
-                       narrated_subjects=None, reporting_actions=False):
+                       narrated_subjects=None, reporting_actions=False, exact_portrayal=False):
     from .dialogue_analysis import visible_source
     from .dialogue_identity import KINSHIP_PRESENTATION, person_name
 
     evidence = defaultdict(list)
+    proposed = defaultdict(list)
     seen = set()
     visible = {}
 
-    def add(role, dimension, value, scope, part):
+    def add(role, dimension, value, scope, part, basis=None):
         identity = role,dimension,value,scope,part['block'],part['start'],part['end']
         if identity not in seen and (source:=source_part(blocks,part)):
             seen.add(identity)
-            evidence[role].append({'dimension':dimension,'value':value,'scope':scope,'source':source})
+            evidence[role].append({'dimension':dimension,'value':value,'scope':scope,'source':source,
+                                   **({'basis':basis} if basis else {})})
 
     for fragment in fragments:
         part = fragment.get('mention')
         role = fragment.get('speaker')
         direct = fragment.get('basis') in REPORT_OWNERS
+        if (exact_portrayal and role and owners.get(fragment.get('turn'))=={role}
+                and fragment['kind']=='dialogue' and len(fragment['parts'])==1
+                and fragment['basis'] in (*REPORT_OWNERS,'enhanced_cast','verified_cast_report')):
+            quote, = fragment['parts']
+            block = blocks.get(quote['block'])
+            if block is not None:
+                if block.id not in visible:
+                    visible[block.id] = visible_source(block)
+                text = visible[block.id]
+                start,end = quote['start'],quote['end']
+                if (text[start:end].startswith(('"','“')) and text[start:end].endswith(('"','”'))
+                        and (report:=OWNED_REPORTING_PRONOUN.match(text,end))
+                        and text[start:report.end()]==block.source[start:report.end()]):
+                    first,last = report.span('pronoun')
+                    value = PRONOUN_PRESENTATION[report['pronoun'].casefold()]
+                    proposed[role].append((value,'resolved_reporting_pronoun',
+                                           {'block':block.id,'start':first,'end':last}))
         linked = (fragment.get('basis')=='cast_exchange' and narrated_subjects
                   and narrated_subjects.get(fragment['id'])==role)
         if (not part or owners.get(fragment.get('turn'))!={role}
@@ -143,6 +171,10 @@ def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal
             noun = subject['noun'].casefold()
             value = 'feminine' if noun in ('girl','woman','lady') else 'masculine'
             add(role,'presentation',value,'reported_subject',part)
+        elif exact_portrayal and (subject:=DESCRIBED_REPORTER.fullmatch(label)):
+            noun = subject['noun'].casefold()
+            value = 'feminine' if noun in ('girl','woman','lady') else 'masculine'
+            proposed[role].append((value,'reported_subject',part))
         if fragment.get('kinship_report') and (value:=KINSHIP_PRESENTATION.get(label.split()[-1].casefold())):
             add(role,'presentation',value,'reported_subject',part)
         if titled_portrayal and (name:=person_name(label)):
@@ -170,6 +202,11 @@ def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal
             for trait in row['traits']:
                 if trait in PITCH:
                     add(role,'register',PITCH[trait],row['scope'],part)
+    for role,observations in proposed.items():
+        known = {row['value'] for row in evidence.get(role,()) if row['dimension']=='presentation'}
+        if len(known|{value for value,_,_ in observations})==1:
+            for value,scope,part in observations:
+                add(role,'presentation',value,scope,part,EXACT_REPORT_BASIS)
     return evidence
 
 
@@ -181,7 +218,8 @@ def source_presentation(analysis):
     owners = {row['id']:{row['speaker']} for row in discovery['dialogue_turns']}
     rows = voice_fit_evidence(analysis.blocks,discovery['quotation_fragments'],owners,{},
                               titled_portrayal=True,narrated_subjects=discovery['narrated_subjects'],
-                              reporting_actions=analysis.source_voice_fit>=10)
+                              reporting_actions=analysis.source_voice_fit>=10,
+                              exact_portrayal=discovery['identity_revision']>=EXACT_PORTRAYAL_REVISION)
     from .cast_descriptions import named_descriptions
 
     for role,descriptions in named_descriptions(analysis,possessives=True).items():
@@ -198,6 +236,10 @@ def source_presentation(analysis):
 
         for role,observation in scoped_numeric_ages(analysis):
             rows[role].append(observation)
+    if discovery['identity_revision']>=EXACT_PORTRAYAL_REVISION:
+        for role,evidence in rows.items():
+            if len({row['value'] for row in evidence if row['dimension']=='presentation'})>1:
+                rows[role] = [row for row in evidence if row.get('basis')!=EXACT_REPORT_BASIS]
     return {role:[row for row in evidence
                   if row['dimension']=='presentation' or row['scope']=='portrayal_age']
             for role,evidence in rows.items()}

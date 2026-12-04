@@ -384,6 +384,59 @@ def test_teenage_introduction_carries_age_to_the_verified_local_report(lead,repo
     assert cast_voice_evidence.introductions(analysis)=={}
 
 
+@pytest.mark.parametrize(('text','basis','sole','expected'),[
+    ('“Help me!” He sobbed.','enhanced_cast',True,'masculine'),
+    ('“Hold on,” she said quietly.','verified_cast_report',True,'feminine'),
+    ('“What now?” He said nothing.','enhanced_cast',True,None),
+    ('“What now?” He asked her to go.','enhanced_cast',True,None),
+    ('“Help me!” He sobbed.','contextual_speaker',True,None),
+    ('“Help me!” He sobbed.','enhanced_cast',False,None),
+])
+def test_exact_owned_reporting_pronoun_reaches_casting(text,basis,sole,expected):
+    from audiobook.cast_dossier import voice_fit_evidence
+    from audiobook.core import Block
+
+    block = Block('body',text,{})
+    quote = {'kind':'dialogue','basis':basis,'speaker':'lead','turn':'turn',
+             'parts':[{'block':'body','start':0,'end':text.index('”')+1}]}
+    owners = {'turn':{'lead'} if sole else {'lead','second'}}
+    before = voice_fit_evidence({'body':block},[quote],owners,{})
+    after = voice_fit_evidence({'body':block},[quote],owners,{},exact_portrayal=True)
+    assert before=={}
+    if expected:
+        item, = after['lead']
+        assert item['value']==expected
+        assert item['source']['text'].lower() in ('he','she')
+    else:
+        assert after=={}
+
+
+def test_a_source_described_reporter_gets_the_printed_presentation():
+    from audiobook.core import Block, Document
+    from audiobook.planner import plan
+
+    text = '“This is ridiculous!” cried a nerdy-looking man in a white coat.'
+    document = Document('The trial','text','described-speaker',[Block('body',text,{})])
+    cast = plan(document,{'full_cast':True},rule_revision='faithful-356')['full_cast']
+    role = next(row['id'] for row in cast['roles'] if row['label']=='a nerdy-looking man')
+    evidence = cast['dossiers'][role]['voice_fit_evidence']
+    assert [item['value'] for item in evidence if item['scope']=='reported_subject']==['masculine']
+
+
+def test_conflicting_postquote_reports_leave_the_existing_cast_evidence_intact():
+    from audiobook.cast_dossier import voice_fit_evidence
+    from audiobook.core import Block
+
+    first = Block('first','“Stop,” he answered.',{})
+    second = Block('second','“Wait,” she said.',{})
+    fragments = [{'kind':'dialogue','basis':'enhanced_cast','speaker':'lead','turn':block.id,
+                  'parts':[{'block':block.id,'start':0,'end':block.source.index('”')+1}]}
+                 for block in (first,second)]
+    blocks = {block.id:block for block in (first,second)}
+    owners = {block:{'lead'} for block in blocks}
+    assert voice_fit_evidence(blocks,fragments,owners,{},exact_portrayal=True)=={}
+
+
 @pytest.mark.parametrize(('brief','age'), [
     ('Use a teenage voice.','teenage'),
     ('Use a lightly masculine late-teen voice.','late-teen'),

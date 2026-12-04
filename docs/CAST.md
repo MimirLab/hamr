@@ -131,6 +131,7 @@ For an EPUB, `hamr cast displays JOB` reports paragraph styles containing game-i
 
 Hamr reads numeric transitions such as `0->1` as “zero to one.” The source record retains the printed arrow.
 Explicit teenage introductions inform casting when the same paragraph immediately gives the introduced figure a verified speaking turn.
+Hamr carries a printed description or reporting pronoun into casting when it belongs to the saved speaker of that quote. Conflicting clues leave the existing portrayal evidence in place.
 
 Use `hamr cast dossier JOB --role 'Mara Reed'` to see which lines and voice descriptions support the casting. Hamr shows a suggested voice brief, adjacent exchanges, and preview commands for passages in the saved selection. The dossier follows planned speaking assignments across the whole book, including chapters outside the current render. It keeps differing descriptions and their sources available so you can direct the change in delivery. Copy or adapt the suggestion into the role’s `brief` in the exported cast file. Use `--json` for the exact wording, source offsets and checksums.
 
