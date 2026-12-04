@@ -401,6 +401,8 @@ Add `--resident --batch-takes 1 --batch-rest-seconds 10` to retain one owned mod
 
 `status JOB --json` reports the pipeline phase and cumulative retake use. After interruption or reboot, invoke `run` again with the same observer options. There is no automatic boot launch.
 
+The render ETA uses the number of distinct recordings still required and carries recent synthesis measurements across batches for the same saved requests. Speech review and assembly report their own phases.
+
 Source locations, planned speech and committed takes remain inspectable through `show --content`, `excerpt` and offline `qa`. Source review and speech review are separate publication gates.
 
 The default planner keeps complete paragraphs and sentences together within its input budget. It separates an unfinished tail from preceding complete sentences and holds unfinished sentences at known source gaps. A single complete sentence can use up to 160 words and 1,000 UTF-8 bytes. A 136-word control passed speech and playback checks. Longer inputs use recorded clause or forced boundaries. Saved plans retain their rules until explicitly upgraded. Verified document policies can defer a photograph caption until its interrupted paragraph finishes, with a spoken “Illustration caption” cue, or give a synopsis a standalone boundary.

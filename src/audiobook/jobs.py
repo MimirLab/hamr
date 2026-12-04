@@ -1,5 +1,5 @@
 from __future__ import annotations
-import ctypes,errno,html,json,os,re,shutil,signal,subprocess,time,uuid
+import ctypes,errno,html,json,math,os,re,shutil,signal,subprocess,time,uuid
 from concurrent.futures import ThreadPoolExecutor,wait,FIRST_COMPLETED
 from contextlib import closing,nullcontext
 from copy import deepcopy
@@ -766,6 +766,21 @@ def generate_with_timing(store, job, selected, parallel, engine_session, *, reco
 
 
 RENDER_PROGRESS_INTERVAL = 10
+RENDER_RATE_HISTORY_TAKES = 256
+RENDER_RATE_MINIMUM_TAKES = 12
+
+
+def _render_rate_history(progress,binding,remaining):
+    rate = progress.get('synthesis_rate') if isinstance(progress,dict) else None
+    if not isinstance(rate,dict) or rate.get('binding')!=binding:
+        return 0,0.
+    previous = rate.get('remaining_takes')
+    count,seconds = rate.get('observed_takes'),rate.get('observed_seconds')
+    if (type(previous) is not int or previous<remaining or type(count) is not int or count<=0
+            or type(seconds) not in (float,int) or not math.isfinite(seconds) or seconds<=0):
+        return 0,0.
+    retained = min(count,RENDER_RATE_HISTORY_TAKES)
+    return retained,seconds*(retained/count)
 
 
 def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_session=None,
@@ -794,6 +809,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
         require_current_actors(j)
         if filehash(Path(j['snapshot']))!=j['document']['source_sha256']: raise Error('snapshot_changed','Immutable source snapshot has changed.')
         if bind_speech(store,j):writejson(store.path(j)/'plan.json',j['plan'])
+        previous_progress = render_progress(store.path(j),j)
         started=time.monotonic(); reused=0; rendered=0; retries=0
         j['status']='rendering'; j['error']=None; store.save(j)
         try:
@@ -817,9 +833,27 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                 if checked[k]: j['clips'][u['id']]=k; reused+=1
                 else: j['clips'].pop(u['id'],None); todo.setdefault(k,u)
             parallel=j['backend'].get('settings',{}).get('parallel',1)
-            j['progress']={'completed_utterances':reused,'total_utterances':len(j['plan']['utterances']),'unique_takes_rendered_this_run':0,'reused_utterances':reused,'elapsed_seconds':time.monotonic()-started,'eta_seconds':None if todo else 0,'parallel':parallel}
-            store.save(j)
+            total = len(j['plan']['utterances'])
+            backend_hash = key(j['backend'])
+            binding = key([j['revision'],j['plan']['plan_sha256'],backend_hash,list(occurrences)])
+            prior_count,prior_seconds = _render_rate_history(previous_progress,binding,len(todo))
             completed = reused
+
+            def current_progress(elapsed):
+                remaining = len(todo)-rendered
+                count = prior_count+rendered
+                seconds = prior_seconds+(elapsed if rendered else 0)
+                eta = 0 if not remaining else None
+                if remaining and count>=RENDER_RATE_MINIMUM_TAKES:
+                    eta = seconds/count*remaining
+                return {'completed_utterances':completed,'total_utterances':total,
+                        'unique_takes_rendered_this_run':rendered,'reused_utterances':reused,
+                        'elapsed_seconds':elapsed,'eta_seconds':eta,'parallel':parallel,
+                        'synthesis_rate':{'binding':binding,'remaining_takes':remaining,
+                                          'observed_takes':count,'observed_seconds':seconds}}
+
+            j['progress'] = current_progress(time.monotonic()-started)
+            store.save(j)
             next_checkpoint = time.monotonic() - started + RENDER_PROGRESS_INTERVAL
             timing_active = False
 
@@ -856,7 +890,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                         temp=scratch/k; temp.mkdir()
                         selected_voice = full_cast.effective_voice(j,u)
                         fingerprint = full_cast.voice_identity(selected_voice) if 'cast' in u else selected_voice
-                        receipt.update({'key':k,'utterance_sha256':digest(u['text'].encode()),'backend_sha256':key(j['backend']),'voice_sha256':key(fingerprint),'attempts':attempt+1})
+                        receipt.update({'key':k,'utterance_sha256':digest(u['text'].encode()),'backend_sha256':backend_hash,'voice_sha256':key(fingerprint),'attempts':attempt+1})
                         atomic(temp/'audio.pcm',data); writejson(temp/'receipt.json',receipt); syncdir(temp)
                         fault('before_clip_rename'); rename_new(temp,dest); fault('after_clip_rename')
                         if receipt.get('quote_timing'):
@@ -865,14 +899,16 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                         j.pop('failed_take',None); rendered+=1
                         elapsed=time.monotonic()-started
                         completed+=len(occurrences[k])
-                        j['progress']={'completed_utterances':completed,'total_utterances':len(j['plan']['utterances']),'unique_takes_rendered_this_run':rendered,'reused_utterances':reused,'elapsed_seconds':elapsed,'eta_seconds':elapsed/max(1,completed-reused)*(len(j['plan']['utterances'])-completed),'parallel':parallel}
+                        j['progress'] = current_progress(elapsed)
                         # Resume reattaches durable PCM from its exact take key.
                         # Stage changes and counters use the same small checkpoint.
                         if timing_active or elapsed >= next_checkpoint:
                             save_progress(j['progress'])
                             timing_active = False
                             next_checkpoint = time.monotonic() - started + RENDER_PROGRESS_INTERVAL
-                        print(f'{j["id"]}: verified {completed}/{len(j["plan"]["utterances"])}; ETA {j['progress']['eta_seconds']/60:.1f} min',file=__import__('sys').stderr,flush=True)
+                        eta = j['progress']['eta_seconds']
+                        estimate = f'; ETA {eta/60:.1f} min' if eta is not None else ' (estimating remaining time)'
+                        print(f'{j["id"]}: verified {completed}/{total}{estimate}',file=__import__('sys').stderr,flush=True)
             j['metrics']={'wall_seconds_this_run':time.monotonic()-started,'clips_reused':reused,'clips_rendered':rendered,'retries':retries,'accepted_audio_seconds':sum(valid_clip(store,k)['seconds'] for k in j['clips'].values())}
             if max_new_takes is not None and rendered<len(todo):
                 j['status']='paused';j['error']={'code':'render_batch_complete','message':'The selected speech batch is complete; verified takes are retained.','action':command(store.root,'resume',jid,'--max-new-takes',str(max_new_takes))}

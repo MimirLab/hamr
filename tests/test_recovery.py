@@ -141,6 +141,57 @@ def test_render_budget_closes_engine_and_resumes_without_repeating_completed_tak
     assert events.count('enter')==events.count('exit')==2
 
 
+def test_render_eta_reuses_recent_measurements_and_counts_distinct_takes(job,monkeypatch,tmp_path):
+    from types import SimpleNamespace
+    from audiobook import jobs
+
+    store, fixture, _ = job
+    saved_clip = clip_key(fixture['plan']['utterances'][0],fixture)
+    pcm = (store.root/'clips'/saved_clip/'audio.pcm').read_bytes()
+    _, receipt = validate_pcm(pcm)
+    source = tmp_path/'repeat.md'
+    source.write_text(''.join(f'# Chapter {i}\n\nThe same words.\n\n' for i in range(1,21)))
+    result = create(store,source,output=tmp_path/'outputs')
+    book = store.get(result['job'])
+    book['backend'] = {'test':'eta-profile'}
+    book['voice'] = fixture['voice']
+    store.save(book)
+    unique = len({clip_key(unit,book) for unit in book['plan']['utterances']})
+    assert 13<unique<len(book['plan']['utterances'])
+    elapsed = 0
+    startup_delay = 0
+    beginnings = []
+
+    def synthesize(store, book, selected, parallel, session, *, record_timing):
+        nonlocal elapsed
+        beginnings.append(jobs.render_progress(store.path(book),book)['eta_seconds'])
+        elapsed += startup_delay
+        for unit,clip in selected:
+            elapsed += 4
+            yield unit,clip,pcm,dict(receipt),0
+
+    monkeypatch.setattr(jobs,'time',SimpleNamespace(monotonic=lambda:elapsed,time=jobs.time.time))
+    monkeypatch.setattr(jobs,'generate_with_timing',synthesize)
+    first = render(store,book['id'],max_new_takes=12)['progress']
+    assert first['completed_utterances']>12
+    assert first['eta_seconds']==4*(unique-12)
+    assert first['synthesis_rate']['observed_takes']==12
+
+    startup_delay = 24
+    next_batch = render(store,book['id'],max_new_takes=1)['progress']
+    assert beginnings==[None,first['eta_seconds']]
+    assert next_batch['unique_takes_rendered_this_run']==1
+    assert next_batch['synthesis_rate']['remaining_takes']==unique-13
+    assert next_batch['eta_seconds']==pytest.approx((48+28)/13*(unique-13))
+
+    changed = store.get(book['id'])
+    changed['backend'] = {'test':'different-eta-profile'}
+    store.save(changed)
+    fresh = render(store,book['id'],max_new_takes=1)['progress']
+    assert beginnings[-1] is None and fresh['eta_seconds'] is None
+    assert fresh['synthesis_rate']['observed_takes']==1
+
+
 def test_live_render_progress_wakes_watch_and_survives_interruption(job, monkeypatch):
     from contextlib import closing
     from audiobook import jobs, operator_cli
