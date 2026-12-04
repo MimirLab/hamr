@@ -141,6 +141,8 @@ The biography writer and its reviewer use short excerpts of the character's attr
 
 A printed roster of high-schoolers can supply a youthful speaking age for an unambiguously named member who speaks in that scene. This source cue sets age alone and keeps the character’s other voice properties open.
 
+An edition brief can specify a teenage, late-teen, college-age, or young-adult speaking voice. That direction sets the speaking age in the actor reference while leaving any unspecified properties available to the voice designer.
+
 A reviewed note about a character's ordinary speech can guide phrasing when the biography has no supported archetype. The phrasing decision leaves the actor's established pronunciation and other vocal properties in place. Momentary delivery stays with its scene.
 
 If the writer reaches its reply limit, Hamr retries with fewer biography topics per request and keeps the same verified character evidence available to each request.

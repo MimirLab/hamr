@@ -349,6 +349,51 @@ def test_source_only_actors_keep_a_named_school_roster_age_without_a_biography()
             assert proposal['explicit_voice_properties']['age']['value']=='young'
 
 
+@pytest.mark.parametrize(('brief','age'), [
+    ('Use a teenage voice.','teenage'),
+    ('Use a lightly masculine late-teen voice.','late-teen'),
+    ('Use a college-age masculine voice.','college-age'),
+    ('Use a warm masculine young-adult speaking voice.','young adult'),
+    ('Use a masculine voice, not a teenage voice.',None),
+    ('Use a teenage voice or an adult voice.',None),
+    ('Her college-age sister is elsewhere. Use soft consonants.',None),
+])
+def test_specific_casting_brief_sets_only_the_requested_speaking_age(brief,age):
+    role, biography = character()
+    narration = [{
+        'scope':'portrayal_age','value':'adult',
+        'source':{'block':'portrayal','start':0,'end':17,'text':'Bea was an adult.'},
+    }] if age else ()
+    projection,_ = cast_actor.project({**role,'brief':brief},biography,narration=narration,
+                                      source_age=True,specific_edition_ages=True)
+    fixed = cast_actor.fixed_properties(projection)
+    assert fixed.get('age')==({'value':age,'sources':['edition']} if age else None)
+    if age:
+        model = Model([{**acoustic_reply(),'age':age,
+                        **{name:item['value'] for name,item in fixed.items()}}])
+        profile,_ = cast_actor.request(model,projection,accent=cast_actor.editorial_pronunciation())
+        assert cast_actor.compile_direction(profile).startswith(age.capitalize()+' ')
+
+
+def test_source_only_cast_uses_specific_age_brief_on_new_plans():
+    from audiobook.planner import plan
+
+    doc = Document('The crossing','text','student-brief',[
+        Block('turn','“I can do this,” said Liam.',{}),
+    ])
+    first = plan(doc,{'full_cast':True},rule_revision='faithful-350')
+    role = next(row['id'] for row in first['full_cast']['roles'] if row['label']=='Liam')
+    config = {'full_cast':{'roles':{role:{'label':'Liam','brief':'Use a college-age masculine voice.'}}}}
+    old = plan(doc,config,rule_revision='faithful-350')
+    fresh = plan(doc,config,rule_revision='faithful-351')
+    old_dossier = old['full_cast']['dossiers'][role]
+    proposal = fresh['full_cast']['dossiers'][role]['actor_proposal']
+    assert 'age' not in old_dossier['actor_proposal']['profile']
+    assert proposal['explicit_voice_properties']['age']=={'value':'college-age','sources':['edition']}
+    assert proposal['reference_direction'].startswith('College-age masculine speaking voice')
+    assert old['utterances']==fresh['utterances']
+
+
 def test_narrated_introduction_controls_presentation_and_speaking_age():
     role = {'id':'teacher','label':'the Teacher'}
     texts = {'figure':'A single old man sat on a stone dais.',

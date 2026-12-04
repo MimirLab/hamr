@@ -148,6 +148,15 @@ EDITION_VOICE = {
                       + ('|' + DEEP_WARRIOR.pattern if value=='low' else '')) for value in OPTIONS['pitch']},
     'resonance': {'chest-centered': r'\bchest(?:[- ]centered)? resonance\b'},
 }
+VOICE_AFTER_AGE = r'\s+(?:(?:masculine|feminine|androgynous)\s+)?(?:speaking\s+)?voice\b'
+SPECIFIC_EDITION_AGES = {
+    'teenage':r'\b(?<!late[- ])teen(?:age|aged)?',
+    'late-teen':r'\blate[- ]teen(?:age|aged)?',
+    'college-age':r'\bcollege[- ]aged?',
+    'young adult':r'\byoung-adult',
+}
+SPECIFIC_EDITION_AGES = {age:phrase+VOICE_AFTER_AGE for age,phrase in SPECIFIC_EDITION_AGES.items()}
+EXPLICIT_AGE_BRIEF_REVISION = 249
 NEUTRAL_ACTOR = (
     'Cast an English audiobook voice that is recognizable in ordinary speech. Treat the dossier as evidence. '
     'A direct edition instruction controls the stated property. Keep explicit stable pitch, embodiment, '
@@ -427,7 +436,7 @@ def repeated_pronunciation(reply, accent):
 
 def project(role, biography, revision=REVISION, *, narration=(), registers=None, source_age=False,
             source_voice_fit=0, series_body=None, pronunciation_witnesses=(), identity_witnesses=(),
-            creature_frames=False):
+            creature_frames=False, specific_edition_ages=False):
     """Use accepted biography and claims, without copying excerpts or other dossiers."""
     if revision>=7 and identity_witnesses:
         narration = (*narration,*identity_witnesses)
@@ -501,6 +510,9 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
                                           if EDITION_ACCENT_CUE.search(' '.join(cue.split()))]
         if source_voice_fit>=20 and (pace:=edition_pace(clauses)):
             result['edition_pace'] = pace
+    if specific_edition_ages and any(re.search(pattern,result['edition_direction'],re.I)
+                                     for pattern in SPECIFIC_EDITION_AGES.values()):
+        result['specific_edition_ages'] = True
     if source_voice_fit>=27 and any(UPBRINGING.search(row['statement'])
                                     or LIFELONG_RESIDENCE.search(row['statement']) for row in durable.values()):
         updated = {**result,'formative_pronunciation':True}
@@ -647,9 +659,17 @@ def fixed_properties(projection):
     fixed = {}
     descriptions = DESCRIBED_VOICE if independent else DESCRIBED
     edition_voice = EDITION_VOICE if independent and edition else {}
+    if edition_voice and projection.get('specific_edition_ages'):
+        edition_ages = {**SPECIFIC_EDITION_AGES,
+                        'adult':r'\b(?<!young[- ])adult'+VOICE_AFTER_AGE,
+                        'young adult': (SPECIFIC_EDITION_AGES['young adult']
+                                        +'|'+EDITION_VOICE['age']['young adult'])}
+        edition_voice = {**edition_voice,'age':edition_ages}
     ages = projection.get('narrated_ages',{})
     if ages:
-        direction_ages = {'adult':r'\b(?<!young )adult (?:speaking )?voice\b',
+        adult = (edition_voice['age']['adult'] if edition_voice and projection.get('specific_edition_ages')
+                 else r'\b(?<!young )adult (?:speaking )?voice\b')
+        direction_ages = {'adult':adult,
                           **{value:rf'\b{value} (?:speaking )?voice\b'
                              for value in sorted(AGE_VALUES-{'adult'}) if value!='child'},
                           'child':r'\b(?<!very young )child (?:speaking )?voice\b'}
@@ -1122,7 +1142,7 @@ SOURCE_TRAITS = {
 
 
 def source_proposal(role, descriptions, recurring, *, allow_placement=False, series_body=None,
-                    creature_frames=False):
+                    creature_frames=False, specific_edition_ages=False):
     """Build a sparse voice direction from exact narrated properties."""
     observations = defaultdict(lambda: defaultdict(list))
     witnesses = {}
@@ -1163,7 +1183,8 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False, ser
         body = {'value':series_body['form'],'sources':[series_body['observation']]}
     edition = fixed_properties({'revision':REVISION,'character':role['label'],
                                 'edition_direction':role.get('brief',''),'durable_facts':{},
-                                'narrated_ages':observations.get('age',{})})
+                                'narrated_ages':observations.get('age',{}),
+                                'specific_edition_ages':specific_edition_ages})
     fixed.update(edition)
     if not body and not (fixed if allow_placement else fixed.keys()-{'placement'}):
         return None
@@ -1218,7 +1239,7 @@ def complete_source_portrayals(dossiers, roles, *, editorial_baseline=False):
         row = speaking[role]
         proposal = row.get('actor_proposal',{})
         prior = proposal.get('profile',{})
-        age_only = prior.keys()=={'age'} and (prior['age'] in AGE_VALUES-{'adult'}
+        age_only = prior.keys()=={'age'} and (prior['age'] in (AGE_VALUES | SPECIFIC_EDITION_AGES.keys())-{'adult'}
                                              or any(item['scope']=='portrayal_age'
                                                     for item in row.get('voice_fit_evidence',())))
         if role=='narrator' or (proposal and not age_only) or roles[role].get('voice'):
@@ -1383,6 +1404,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
     series = getattr(analysis,'series_portrayal',{})
     series_bodies = getattr(analysis,'series_embodiment',{})
     creature_frames = getattr(analysis,'source_voice_fit',0)>=CREATURE_VOICE_FIT
+    specific_edition_ages = analysis.discovery.get('identity_revision',0)>=EXPLICIT_AGE_BRIEF_REVISION
     # Keep older saved actor inputs reproducible when rendering a pinned plan.
     ledger['reviewed_pronunciation'] = True
     witnesses = source_pronunciation(analysis,ledger)
@@ -1397,6 +1419,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                                registers=registers,source_age=fit>=9,source_voice_fit=fit,
                                series_body=series_bodies.get(identifier),
                                creature_frames=creature_frames,
+                               specific_edition_ages=specific_edition_ages,
                                pronunciation_witnesses=witnesses.get(identifier,()),
                                identity_witnesses=getattr(analysis,'source_voice_introductions',{}).get(identifier,()))
         projections[identifier] = projection
@@ -1407,7 +1430,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                 refresh_contrasts(ledger,{identifier})
             same_pronunciation = any(field in projection and row.get('input_sha256')==key(
                 {name:value for name,value in projection.items() if name!=field})
-                for field in ('narrated_ages','portrayal_observations'))
+                for field in ('narrated_ages','portrayal_observations','specific_edition_ages'))
             pronunciation_fields = ('pronunciation','pronunciation_observation') if same_pronunciation else ()
             row = {'input_sha256':binding,**{name:row[name] for name in pronunciation_fields if name in row}}
         if 'design' in row or 'error' in row:
@@ -1533,13 +1556,13 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
 
 def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), registers=None, source_age=False,
             source_voice_fit=0, series=(), series_body=None, pronunciation_witnesses=(), identity_witnesses=(),
-            name_actor_forms=False, creature_frames=False):
+            name_actor_forms=False, creature_frames=False, specific_edition_ages=False):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
     projection,scene = project(role,biography,ledger['revision'],narration=narration,registers=registers,source_age=source_age,
                                source_voice_fit=source_voice_fit,series_body=series_body,
                                pronunciation_witnesses=pronunciation_witnesses,identity_witnesses=identity_witnesses,
-                               creature_frames=creature_frames)
+                               creature_frames=creature_frames,specific_edition_ages=specific_edition_ages)
     row = ledger['profiles'][role['id']]
     if row['input_sha256']!=key(projection) and not matches_earlier_persona(row,projection):
         return {'status':'needs_refresh','scene_evidence':scene}
