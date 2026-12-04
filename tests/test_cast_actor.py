@@ -288,6 +288,67 @@ def test_competing_and_negated_accents_do_not_select_a_locale():
     assert cast_actor.pronunciation_route('non-American English') is None
 
 
+@pytest.mark.parametrize(('text','quoted','age_expected'),[
+    ('He felt protective, especially of the high-schoolers—Sam, Taylor, Liana…',False,True),
+    ('It was not the high-schoolers—Sam, Taylor, Liana…',False,False),
+    ('“The high-schoolers—Sam, Taylor, Liana…” said Lina.',True,False),
+])
+def test_a_printed_school_roster_carries_age_to_the_local_named_speaker(text,quoted,age_expected):
+    from audiobook.core import Block
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import RULES
+
+    blocks = [Block('roster',text,{}),Block('taylor','“Hold on,” said Taylor.',{}),
+              Block('chloe','“Stand back,” said Chloe Taylor.',{})]
+    fragments = [{'speaker':'taylor','kind':'dialogue',
+                  'parts':[{'block':'taylor','start':0,'end':10}]},
+                 {'speaker':'chloe','kind':'dialogue',
+                  'parts':[{'block':'chloe','start':0,'end':13}]}]
+    if quoted:
+        fragments.append({'speaker':None,'kind':'quotation',
+                          'parts':[{'block':'roster','start':0,'end':text.index('”')+1}]})
+    analysis = SimpleNamespace(roles={'taylor':{'id':'taylor','label':'Taylor'},
+                                     'chloe':{'id':'chloe','label':'Chloe Taylor','aliases':['Taylor']}},
+                               blocks={block.id:block for block in blocks},
+                               discovery={'identity_revision':for_rules(RULES),
+                                          'block_scenes':{'roster':'first','taylor':'first','chloe':'later'},
+                                          'quotation_fragments':fragments})
+    ages = cast_voice_evidence.introductions(analysis)
+    assert set(ages)==({'taylor'} if age_expected else set())
+    if age_expected:
+        age, = ages['taylor']
+        assert age['dimension']=='age' and age['value']=='young'
+        assert age['source']['text']=='the high-schoolers—Sam, Taylor, Liana'
+        projection, _ = cast_actor.project(analysis.roles['taylor'],{'claims':[],'sections':[]},
+                                          source_age=True,identity_witnesses=ages['taylor'])
+        assert cast_actor.fixed_properties(projection)['age']['value']=='young'
+        assert 'placement' not in cast_actor.fixed_properties(projection)
+        analysis.discovery['block_scenes']['chloe']='first'
+        assert cast_voice_evidence.introductions(analysis)=={}
+        analysis.discovery['block_scenes']['chloe']='later'
+        analysis.discovery['identity_revision']=for_rules('faithful-349')
+        assert cast_voice_evidence.introductions(analysis)=={}
+
+
+def test_source_only_actors_keep_a_named_school_roster_age_without_a_biography():
+    from audiobook.core import Block, Document
+    from audiobook.planner import plan
+
+    doc = Document('The crossing','text','school-roster',[
+        Block('roster','He tried to reassure the high-schoolers—Sam, Taylor, Liana…',{}),
+        Block('turn','“I can do this,” said Taylor.',{}),
+    ])
+    for rule, expected in (('faithful-349',None),('faithful-350','young')):
+        cast = plan(doc,{'full_cast':True},rule_revision=rule)['full_cast']
+        role = next(row['id'] for row in cast['roles'] if row['label']=='Taylor')
+        dossier = cast['dossiers'][role]
+        assert not dossier.get('biography')
+        proposal = dossier['actor_proposal']
+        assert proposal['profile'].get('age')==expected
+        if expected:
+            assert proposal['explicit_voice_properties']['age']['value']=='young'
+
+
 def test_narrated_introduction_controls_presentation_and_speaking_age():
     role = {'id':'teacher','label':'the Teacher'}
     texts = {'figure':'A single old man sat on a stone dais.',

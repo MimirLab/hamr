@@ -40,6 +40,13 @@ POST_QUOTE_INTRO = re.compile(
     r'^\s*[”"]?\s*It (?:was|is) (?P<name>[^,.!?“”"]{1,48}),'
     r'\s+(?:a|an|the)\s+(?:(?P<age>old|elderly|young|little)\s+)?'
     r'(?P<person>man|woman|girl|boy)\b',re.I)
+ROSTER_NAME = r"[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*(?:[ \t]+[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*){0,2}"
+HIGH_SCHOOL_ROSTER = re.compile(
+    rf'\b(?i:the high[- ]schoolers)[ \t]*[—–:][ \t]*'
+    rf'(?P<names>{ROSTER_NAME}(?:(?:,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+){ROSTER_NAME})+)'
+    r'(?=[ \t]*[.—–…;!?]|$)')
+ROSTER_SEPARATOR = re.compile(r',[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+')
+ROSTER_UNCERTAIN = re.compile(r'\b(?:not|never|former|alleged|pretend|if|supposed)\b',re.I)
 
 
 def pronunciation(analysis, *, reviewed_pronunciation=False):
@@ -175,8 +182,46 @@ def pronunciation(analysis, *, reviewed_pronunciation=False):
     return {role:list(rows.values()) for role,rows in evidence.items()}
 
 
+def school_roster_ages(analysis, scenes):
+    """Keep a printed age group with its named speakers in the same scene."""
+    speakers = defaultdict(set)
+    quoted = defaultdict(list)
+    for fragment in analysis.discovery['quotation_fragments']:
+        role = fragment.get('speaker')
+        for part in fragment['parts']:
+            block = part['block']
+            quoted[block].append((part['start'],part['end']))
+            if role!='narrator' and role in analysis.roles and fragment['kind']=='dialogue':
+                speakers[scenes.get(block)].add(role)
+    names = {}
+    for scene,roles in speakers.items():
+        choices = defaultdict(set)
+        for role in roles:
+            row = analysis.roles[role]
+            for form in (row['label'],*row.get('aliases',())):
+                choices[form.casefold()].add(role)
+        names[scene] = choices
+    for block_id,block in analysis.blocks.items():
+        scene = scenes.get(block_id)
+        if scene is None or scene not in names or block.role!='body' or block.issue:
+            continue
+        text = visible_source(block)
+        for match in HIGH_SCHOOL_ROSTER.finditer(text):
+            start,end = match.span()
+            if (block.source[start:end]!=match[0] or any(left<end and start<right for left,right in quoted[block_id])
+                    or ROSTER_UNCERTAIN.search(re.split(r'[.!?;…]',text[:start])[-1])):
+                continue
+            source = {'block':block_id,'start':start,'end':end,'text':match[0]}
+            for name in ROSTER_SEPARATOR.split(match['names']):
+                owners = names[scene].get(name.casefold(),())
+                if len(owners)==1:
+                    role, = owners
+                    yield role, {'dimension':'age','scope':'portrayal_age','basis':'school_roster',
+                                 'value':'young','source':source}
+
+
 def introductions(analysis):
-    """Link a nearby single-person introduction to a pronoun reporting dialogue."""
+    """Link a printed introduction to the exact actor and spoken scene."""
     blocks = list(analysis.blocks.values())
     positions = {block.id:index for index,block in enumerate(blocks)}
     scenes = analysis.discovery['block_scenes']
@@ -232,4 +277,8 @@ def introductions(analysis):
                 break
             add(role,block,match.start(),match.end(),person,(match['age'] or '').casefold())
             break
+    if analysis.discovery.get('identity_revision',0)>=248:
+        for role,row in school_roster_ages(analysis,scenes):
+            if not any(dimension=='age' for _,dimension in evidence[role]):
+                evidence[role][key(row['source'])[:24],'age'] = row
     return {role:list(rows.values()) for role,rows in evidence.items()}

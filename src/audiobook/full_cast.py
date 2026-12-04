@@ -759,6 +759,10 @@ class Analysis:
                                               if row['scope'] in ('resolved_reporting_pronoun','reporting_action',
                                                                   'portrayal_age')]):
                 dossiers[role].setdefault('voice_fit_evidence',[]).extend(reports)
+        if self.discovery['identity_revision']>=248:
+            for role,introductions in self.source_voice_introductions.items():
+                if role in dossiers and (ages:=[row for row in introductions if row.get('basis')=='school_roster']):
+                    dossiers[role].setdefault('voice_fit_evidence',[]).extend(ages)
         if self.name_actor_forms or self.series_embodiment:
             for role,descriptions in self.narrated_forms.items():
                 if (chosen:=self.series_embodiment.get(role)) and any(

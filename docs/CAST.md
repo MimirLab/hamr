@@ -139,6 +139,8 @@ The pronunciation router recognizes General American English, Indian English, an
 
 The biography writer and its reviewer use short excerpts of the character's attributed speech from different scenes. Hamr writes and checks the main character portrait separately from supporting biography sections. The portrait cites a recurring disposition or evidence from independent situations. A source statement about the speaker's pronunciation can reach voice design through an exact source range even when the biography omits it. A nearby introduction can also establish the speaking age and presentation when it clearly belongs to the person in the reporting clause.
 
+A printed roster of high-schoolers can supply a youthful speaking age for an unambiguously named member who speaks in that scene. This source cue sets age alone and keeps the character’s other voice properties open.
+
 A reviewed note about a character's ordinary speech can guide phrasing when the biography has no supported archetype. The phrasing decision leaves the actor's established pronunciation and other vocal properties in place. Momentary delivery stays with its scene.
 
 If the writer reaches its reply limit, Hamr retries with fewer biography topics per request and keeps the same verified character evidence available to each request.
