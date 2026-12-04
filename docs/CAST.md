@@ -134,6 +134,9 @@ Hamr reads numeric transitions such as `0->1` as “zero to one.” A supported 
 Source-bound game-interface readings also preserve `Mythic+`, letter grades, and Roman ranks attached to a rarity. A change within one bracketed label speaks both values in order.
 
 The Game Interface speaks printed Roman ranks in skill titles, class fields, and volume headings. When a display names the `!` glyph as a mark that conveys information, Hamr says “exclamation mark.”
+
+A Game Interface objective counter such as `Objectives met: 1/3` reads as “Objectives met, one of three.” The same reading applies to a parenthesized counter immediately after a clearance task in the same display.
+
 Explicit teenage introductions inform casting when the same paragraph immediately gives the introduced figure a verified speaking turn.
 Hamr carries a printed description or reporting pronoun into casting when it belongs to the saved speaker of that quote. Conflicting clues leave the existing portrayal evidence in place.
 

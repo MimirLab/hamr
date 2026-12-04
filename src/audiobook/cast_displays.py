@@ -51,16 +51,49 @@ def label_readings(block, assignments, *, extended=False, headings=False):
     interface = [(row['start'],row['end']) for row in assignments if row['speaker']==ROLE]
     if not interface:
         return []
-    protected = [(row['source_start'],row['source_end']) for row in block.locator.get('inline_semantics',())
-                 if row['kind'] in LABEL_PROTECTED]
     from .interface_readings import readings
 
     candidates = readings(block.source,headings=headings) if extended else simple_labels(block.source)
+    return _project_readings(block,interface,candidates,'Printed game-interface label')
+
+
+def _project_readings(block, interface, candidates, origin):
+    protected = [(row['source_start'],row['source_end']) for row in block.locator.get('inline_semantics',())
+                 if row['kind'] in LABEL_PROTECTED]
     return [{'kind':'typed_reading','source_start':start,'source_end':end,
-             'source':block.source[start:end],'reading':value,'origin':'Printed game-interface label'}
+             'source':block.source[start:end],'reading':value,'origin':origin}
             for start,end,value in candidates
             if any(a<=start and end<=b for a,b in interface)
             and not any(a<end and start<b for a,b in protected)]
+
+
+def completion_readings(blocks, casting, overrides):
+    """Bind standalone counts to the adjacent task in the same display."""
+    from .interface_readings import CLEARANCE_TASK, completion_counts
+
+    result = {}
+    previous_task = None
+    for block in blocks:
+        is_task = CLEARANCE_TASK.fullmatch(block.source.strip())
+        location = (block.locator.get('occurrence'),block.locator.get('path'))
+        if ((not is_task and '/' not in block.source) or block.id in overrides
+                or block.role!='body' or block.issue
+                or any(row['kind'] in LABEL_PROTECTED for row in block.locator.get('inline_semantics',()))):
+            previous_task = None
+            continue
+        assignments = (*casting.displayed.get(block.id,()),*casting.manual.get(block.id,()))
+        start = len(block.source)-len(block.source.lstrip())
+        end = len(block.source.rstrip())
+        interface = [(row['start'],row['end']) for row in assignments
+                     if row['speaker']==ROLE and row['start']<=start and row['end']>=end]
+        if not interface:
+            previous_task = None
+            continue
+        candidates = completion_counts(block.source,after_task=previous_task==location)
+        if edits := _project_readings(block,interface,candidates,'Printed game-interface objective count'):
+            result[block.id] = edits
+        previous_task = location if is_task else None
+    return result
 
 
 def quoted_item_title(source, fragment):

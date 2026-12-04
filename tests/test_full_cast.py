@@ -4641,6 +4641,59 @@ def test_game_interface_reads_printed_skill_class_and_volume_fields():
         assert all(left['source_end']<=right['source_start'] for left,right in zip(edits,edits[1:]))
 
 
+@pytest.mark.parametrize('displayed',[True,False])
+def test_game_interface_objective_counts_keep_both_numbers_and_their_task(displayed):
+    from audiobook.cast_displays import ROLE
+
+    examples = [
+        ('summary','Objectives met: 1/3','Objectives met: one of three'),
+        ('reversed_label','Objectives: 0/2 met','Objectives: zero of two met'),
+        ('requirements','(Prerequisites fulfilled: 1/2)','(Prerequisites fulfilled: one of two)'),
+        ('task','Clearance Condition: Slay the Fire Drake',None),
+        ('count','(0/1)','(zero of one)'),
+        ('unbound','(1/2)',None),
+        ('same_block','Defeat the Guard\n(1/1)','Defeat the Guard (one of one)'),
+        ('other_section_task','Slay the Shade',None),
+        ('other_section_count','(0/1)',None),
+        ('fraction','Add 1/2 pint of water.',None),
+        ('too_many','Objectives complete: 2/1',None),
+        ('zero_total','Objectives met: 0/0',None),
+        ('literal','Objectives met: 0/3',None),
+        ('narrator','Objectives met: 1/4',None),
+        ('quotation','“Objectives met: 1/4,” Ada read.',None),
+    ]
+    blocks = []
+    for id,written,_ in examples:
+        locator = {'path':'other.xhtml' if id=='other_section_count' else 'display.xhtml'}
+        if id=='literal':
+            locator['inline_semantics'] = [{'kind':'literal','source_start':16,'source_end':19,'source':'0/3'}]
+        blocks.append(Block(id,written,locator))
+    doc = Document('The display','text','display-with-objective-counters',blocks)
+    spans = [{'block':block.id,'start':0,'end':len(block.source),
+              'expected_source_sha256':digest(block.source.encode()),'reason':'Printed interface panel.'}
+             for block in blocks[:-2]]
+    role = {'label':'Interface','voice':'cast:hal-9000'}
+    cast = {'source_sha256':doc.source_sha256,'roles':{ROLE:role}}
+    if displayed:
+        role['displayed_spans'] = spans
+    else:
+        cast['spans'] = [{**span,'speaker':ROLE} for span in spans]
+    before = plan(doc,{'full_cast':cast},rule_revision='faithful-364')
+    after = plan(doc,{'full_cast':cast})
+    assert after['full_cast']['identity_revision']>=before['full_cast']['identity_revision']
+    assert before['full_cast']['quotation_fragments']==after['full_cast']['quotation_fragments']
+    for old,new,(_,written,spoken) in zip(before['decisions'],after['decisions'],examples,strict=True):
+        assert new['source']==written
+        if spoken is None:
+            assert new['spoken']==old['spoken']
+            assert 'source_display_labels' not in new
+            continue
+        assert new['spoken']==spoken
+        edit, = new['source_display_labels']
+        assert written[edit['source_start']:edit['source_end']]==edit['source']
+        assert all(unit['cast']['speaker']==ROLE for unit in after['utterances'] if new['block'] in unit['sources'])
+
+
 @pytest.mark.parametrize('conflict', ['quotation','manual','stale'])
 def test_displayed_speech_rejects_conflicts_and_edited_source(conflict):
     block = Block('notice','“I will go first,” said Mara.' if conflict=='quotation' else 'Vault unlocked.',{})

@@ -36,6 +36,15 @@ CLASS_RANK = re.compile(rf'^[ \t]*Class:[ \t]+{TITLE_NAME}(?P<field>[ \t]+\((?P<
 LEVEL_RANK = re.compile(rf'\b(?i:level)[ \t]+(?P<rank>{ROMAN_VALUE})'
                         r'(?=[ \t]*(?:[.!?,;:]|$)|[ \t]+or[ \t]+(?:above|below|higher|lower)\b)')
 PRINTED_MARK = re.compile(r'\b[Aa] single[ \t]+(?P<mark>!)[ \t]+(?:denotes|indicates|marks)\b')
+COUNT_PAIR = r'(?P<done>0|[1-9][0-9]{0,5})[ \t]*/[ \t]*(?P<total>[1-9][0-9]{0,5})'
+COMPLETION_COUNTER = re.compile(
+    r'[ \t]*(?P<parenthesis>\()?(?:(?:objectives?|prerequisites?)[ \t]+'
+    r'(?:met|complete[d]?|fulfilled)[ \t]*:[ \t]*|clearance objectives?(?:[ \t]*:[ \t]*|[ \t]+)|'
+    r'(?P<suffix>objectives?[ \t]*:[ \t]*))'
+    rf'(?P<count>{COUNT_PAIR})(?(suffix)[ \t]+met)(?(parenthesis)\))[.!]?[ \t]*',re.I)
+BARE_COUNTER = re.compile(rf'[ \t]*\((?P<count>{COUNT_PAIR})\)[.!]?[ \t]*')
+CLEARANCE_TASK = re.compile(r'[ \t]*(?:clearance (?:conditions?|objectives?):[ \t]*|'
+                            r'(?:slay|defeat|kill)[ \t]+)[^\W\d_][^\n\r]{0,159}',re.I)
 
 
 def label_words(label):
@@ -96,6 +105,21 @@ def heading_fields(line):
             yield *match.span('rank'),decimal(str(rank))
     for match in PRINTED_MARK.finditer(line):
         yield *match.span('mark'),'exclamation mark'
+
+
+def completion_counts(source, *, after_task=False):
+    """Read completed and total counts from an identified objective display."""
+    offset = 0
+    for piece in source.splitlines(keepends=True):
+        line = piece.rstrip('\r\n')
+        counter = COMPLETION_COUNTER.fullmatch(line)
+        if counter is None and after_task:
+            counter = BARE_COUNTER.fullmatch(line)
+        if counter and int(counter['done'])<=int(counter['total']):
+            start,end = counter.span('count')
+            yield offset+start,offset+end,f"{decimal(counter['done'])} of {decimal(counter['total'])}"
+        after_task = bool(CLEARANCE_TASK.fullmatch(line))
+        offset += len(piece)
 
 
 def readings(source, *, headings=False):
