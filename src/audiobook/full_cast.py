@@ -983,11 +983,12 @@ def cast_focus(unit, blocks, decisions, disabled, config, version):
     return phrase,evidence
 
 
-def annotate_performance(plan, document, *, owned_focus=False):
+def annotate_performance(plan, document, *, owned_focus=False, context_version=1, automatic_prose=False):
     """Keep an authored direction with the quote's actor after a cast split."""
-    from .performance import RULES_FILE, candidate_id, performance_preferences
+    from .performance import RULES_FILE, candidate_id, candidate_summary, performance_preferences
 
-    if plan['policy'].get('performance','auto')=='off':
+    mode = plan['policy'].get('performance','auto')
+    if mode=='off':
         return
     disabled, preference = performance_preferences(plan['policy'].get('document',{}),{b.id for b in document.blocks})
     if preference=='off':
@@ -996,7 +997,8 @@ def annotate_performance(plan, document, *, owned_focus=False):
     registry_sha = key(registry)
     blocks = {block.id:block for block in document.blocks}
     decisions = {row['block']:row for row in plan['decisions']}
-    version = plan.get('performance',{}).get('context_version',1) if owned_focus else 1
+    summary = plan.get('performance')
+    version = (summary or {}).get('context_version',1) if owned_focus else 1
     emphasis = registry['context']['emphasis']
     for unit in plan['utterances']:
         cast = unit['cast']
@@ -1029,12 +1031,14 @@ def annotate_performance(plan, document, *, owned_focus=False):
                 candidate['composition'] = {'delivery':recipe,'focus':phrase}
         candidate['id'] = candidate_id(document.source_sha256,candidate)
         unit['performance_candidate'] = candidate
-        plan['performance']['candidates'] += 1
-        # The ordinary analyzer can finish an empty plan before cast-owned
-        # directions exist. These new requests still need the backend binding.
-        plan['performance']['bound'] = False
+        if summary is None:
+            # Cast-only directions can be the first to need a binding.
+            summary = plan['performance'] = candidate_summary(mode,0,registry_sha,context_version=context_version,
+                                                               automatic_prose=automatic_prose)
+        summary['candidates'] += 1
+        summary['bound'] = False
 
-    if plan.get('performance'):
+    if summary:
         from .cast_scene import compose
 
         compose(plan,document,registry,disabled)

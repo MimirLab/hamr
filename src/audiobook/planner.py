@@ -881,7 +881,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if casting:
         from .full_cast import annotate_performance
         from .cadence import annotate as annotate_cadence
-        annotate_performance(result,doc,owned_focus=rule_revision in CAST_FOCUS_RULES)
+        annotate_performance(result,doc,owned_focus=rule_revision in CAST_FOCUS_RULES,
+                             context_version=performance_context if rule_revision in PERFORMANCE_RULES else 1,
+                             automatic_prose=automatic_prose and rule_revision in PERFORMANCE_RULES)
         annotate_cadence(result,typographic_cutoffs=rule_revision in TYPOGRAPHIC_CUTOFF_RULES)
         if rule_revision in SHARED_SPEECH_RULES:
             from .shared_dialogue import expand

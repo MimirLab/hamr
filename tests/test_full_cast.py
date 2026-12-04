@@ -1878,6 +1878,56 @@ def test_complete_modified_report_keeps_both_quotes_with_the_actor(tag,delivery)
     assert words(' '.join(unit['text'] for unit in candidate['utterances']))==words(text)
 
 
+@pytest.mark.parametrize('mode',[None,'off'])
+def test_cast_can_record_first_delivery_with_legacy_prose_scope(mode):
+    body = '“Go now,” Ada whispered.'
+    doc = Document('The gate','text','edition',[Block('body',body,{})])
+    policy = {'full_cast':True}
+    if mode:
+        policy['performance'] = mode
+    result = plan(doc,policy,automatic_prose=False,delivery_context=2)
+    actor,narrator = result['utterances']
+    assert actor['cast']['label']=='Ada' and actor['text']=='“Go now,”'
+    assert narrator['cast']['kind']=='reporting_clause' and narrator['text']=='Ada whispered.'
+    assert 'performance_candidate' not in narrator
+    summary = result['performance']
+    assert 'automatic_scope' not in summary
+    if mode=='off':
+        assert summary['bound'] and summary['candidates']==0
+        assert 'performance_candidate' not in actor
+    else:
+        candidate = actor['performance_candidate']
+        assert candidate['recipe']=='whisper' and candidate['synthesis']==actor['text']
+        assert candidate['source']['parts']==actor['cast']['evidence']
+        assert summary['candidates']==1 and not summary['bound']
+        assert summary['context_version']==2
+        assert summary['registry_sha256']==candidate['registry_sha256']
+
+
+def test_repair_can_introduce_a_cast_direction_in_a_saved_legacy_job(tmp_path):
+    from audiobook.jobs import document
+
+    source = tmp_path/'gate.txt'
+    source.write_text('“Go now,” Ada said.\n\nThe gate was closed.')
+    store = Store(tmp_path/'state')
+    job_id = create(store,source,'cast:brock-samson',{'full_cast':True})['job']
+    saved = store.get(job_id)
+    doc = document(saved)
+    saved['plan'] = plan(doc,saved['plan']['policy'],automatic_prose=False)
+    assert 'performance' not in saved['plan']
+    store.save(saved)
+
+    repair(store,job_id,block_id=doc.blocks[0].id,text='“Go now,” Ada whispered.',
+           expect_revision=saved['revision'])
+    updated = store.get(job_id)
+    assert updated['revision']==saved['revision']+1
+    assert updated['plan']['performance']['candidates']==1
+    actor, = (unit for unit in updated['plan']['utterances'] if 'performance_candidate' in unit)
+    assert actor['text']=='“Go now,”' and actor['cast']['label']=='Ada'
+    assert actor['performance_candidate']['recipe']=='whisper'
+    assert 'automatic_scope' not in updated['plan']['performance']
+
+
 @pytest.mark.parametrize('body',[
     '“Listen,” said Ada, nodding, “I will not,” said Ben.',
     '“Listen,” said Ada, as Ben nodded, “I will not.”',

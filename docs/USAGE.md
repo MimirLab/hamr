@@ -172,6 +172,8 @@ Authored sounds are available in the ordinary workflow. Listening evidence inclu
 
 Save plain delivery for new books with `hamr settings --performance off`. Add `--mode study` or `--mode procedure` for a technical reading policy. Use `hamr settings --mode listen --performance auto` to restore expressive listening. A per-book flag or an explicitly selected listening profile can override the saved preference. Existing jobs keep their delivery until you choose a revision. Use `hamr repair JOB --performance auto` to apply the current expressive rules to an existing job.
 
+When a repair to an older Full Cast job adds a printed speech cue, such as “whispered,” the direction stays with the actor who owns the quotation. The job keeps its saved prose delivery scope. Explicit `--performance off` disables the direction.
+
 Hamr can give a heading a measured cadence and use clear articulation for a complete table or equation in study or procedure mode. Cave Johnson’s tearful direction asks Breeze to retain his usual register and timbre.
 
 When the author names a phrase to stress, Hamr requires a single matching occurrence inside the quotation. Rising and fading delivery across two or more sentences follow an explicit attribution. Inferred distress requires local speaker evidence. Use the ordinary command to make the audiobook.

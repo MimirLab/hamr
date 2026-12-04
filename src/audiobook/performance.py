@@ -1094,6 +1094,16 @@ def add_structural_directions(units, by_id, decisions, occurrences, disabled, di
     return count
 
 
+def candidate_summary(mode, candidates, registry_sha, *, context_version, automatic_prose):
+    summary = {'mode':mode, 'bound':not candidates, 'candidates':candidates,
+               'active':0, 'registry_sha256':registry_sha}
+    if mode=='auto' and automatic_prose:
+        summary['automatic_scope'] = 'prose'
+    if context_version>=2:
+        summary['context_version'] = context_version
+    return summary
+
+
 def annotate(plan, document, *, automatic_prose=True, context_version=None, passages=None, formula_blocks=None):
     """Recognize cues only when the compiled request has one demonstrable owner."""
     mode = plan['policy'].get('performance', 'auto')
@@ -1469,12 +1479,8 @@ def annotate(plan, document, *, automatic_prose=True, context_version=None, pass
         candidates += apply_passage_instructions(plan['utterances'], instructions, by_id,
                                                 document.source_sha256, registry_sha, registry['schema_version'])
     if full_delivery or candidates or 'performance' in plan['policy']:
-        plan['performance'] = {'mode':mode, 'bound':not candidates, 'candidates':candidates,
-                               'active':0, 'registry_sha256':registry_sha}
-        if expressive_default:
-            plan['performance']['automatic_scope'] = 'prose'
-        if modern_context:
-            plan['performance']['context_version'] = version
+        plan['performance'] = candidate_summary(mode,candidates,registry_sha,context_version=version,
+                                                automatic_prose=automatic_prose)
         if document_policy.get('performance',{}).get('tuning'):
             plan['performance']['tuning_state']='active' if tuning else 'inactive'
         if instructions:
