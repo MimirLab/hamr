@@ -466,6 +466,61 @@ def test_equal_printed_voice_directions_use_distinct_recoverable_seeds(tmp_path,
     assert len({job['cast_voices'][role]['reference_sha256'] for role in actors})==2
 
 
+def test_voice_only_refresh_keeps_a_verified_take_when_an_equal_request_leaves(tmp_path,monkeypatch):
+    from audiobook.cast_dossier_repair import reading_layout
+
+    source=tmp_path/'twovoices.txt'
+    source.write_text('Mira had a low-pitched voice.\n\n“Bring the lantern,” Mira said.\n\n'
+                      'Jon had a low-pitched voice.\n\n“Keep it high,” Jon replied to Mira.\n')
+    store=Store(tmp_path/'state')
+    jid=jobs.create(store,source,'cast:nigel-thornberry',{'full_cast':{}})['job']
+    job=store.get(jid)
+    job['backend']={'test':'Breeze'}
+    actors=cast_reference.pending(job)
+    assert len(actors)==2 and len({row['reference_direction'] for row in actors.values()})==1
+    retained=next(role for role,row in actors.items() if row.get('reference_seed_offset'))
+    changed=next(role for role in actors if role!=retained)
+    events,factory=fake_transport(monkeypatch)
+    assert cast_reference.prepare(store,job,'python','asr',None,factory)
+    full_cast.bind(store,job)
+    job['cast_dossier_refresh']={'state':'pending','roles':[changed],'voice_only':True}
+    store.save(job)
+    before=store.get(jid)
+    original=jobs.plan
+
+    def updated_plan(*args,**kwargs):
+        candidate=original(*args,**kwargs)
+        dossiers=candidate['full_cast']['dossiers']
+        dossiers[changed]['actor_proposal']['reference_direction']+=' Give the words a firm attack.'
+        dossiers[retained]['actor_proposal'].pop('reference_seed_offset')
+        dossiers[retained]['actor_proposal']['input_sha256']=key('unallocated request')
+        return candidate
+
+    monkeypatch.setattr(jobs,'plan',updated_plan)
+    jobs.repair(store,jid,cast_policy=before['plan']['policy']['full_cast'],
+                _dossier_refresh_from=before['updated'])
+    after=store.get(jid)
+    assert reading_layout(after['plan'])==reading_layout(before['plan'])
+    assert after['actor_references'][retained]==before['actor_references'][retained]
+    assert after['cast_voices'][retained]==before['cast_voices'][retained]
+    assert cast_reference.proposed(after,retained)==actors[retained]
+    assert set(cast_reference.pending(after))=={changed}
+    assert cast_reference.prepare(store,after,'python','asr',None,factory)
+    assert len([row for row in events if isinstance(row,tuple) and row[0]=='take'])==3
+
+
+def test_new_equal_voice_request_avoids_the_seeds_of_a_retained_actor():
+    same_direction={'status':'proposed','input_sha256':key('common request'),
+                    'reference_direction':'Use a steady voice.'}
+    saved={**same_direction,'reference_seed_offset':4}
+    new={**same_direction,'reference_seed_offset':4}
+    dossiers={'new':{'spoken_words':7,'actor_proposal':new}}
+    cast_reference.separate_identical_directions(dossiers,{'new':{}},retained={'old':(saved,47)})
+    assert new['reference_seed_offset']==6
+    assert new['input_sha256']!=same_direction['input_sha256']
+    assert saved['reference_seed_offset']==4
+
+
 def test_other_cast_edits_retain_reference_and_explicit_voice_overrides_it(tmp_path,monkeypatch):
     store,job,roles=prepared(tmp_path)
     _,factory=fake_transport(monkeypatch)

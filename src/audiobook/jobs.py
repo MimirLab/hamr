@@ -1482,9 +1482,9 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             if voice_only and reading_layout(j['plan'])!=prior_layout:
                 raise Error('cast_dossier_attribution_changed','Voice design refresh changed the saved speaker or reading layout.')
             if voice_only:
-                from .cast_reference import discard_changed_unrendered_references
+                from .cast_reference import refresh_actor_references
 
-                discard_changed_unrendered_references(j,prior_cast,rendered_roles)
+                refresh_actor_references(j,prior_cast,rendered_roles)
             if upgrade_rules and 'full_cast' in j['plan']:
                 j['continued_dialogue_contract'] = continued_dialogue.REVISION
                 j['speech_text_revision'] = speech_text.REVISION

@@ -87,18 +87,36 @@ def discard_edited_references(job, prior_cast):
     return refreshed
 
 
-def discard_changed_unrendered_references(job, prior_cast, rendered_roles):
-    """Give an updated automatic direction its own reference before first dialogue."""
-    direction_fields = ('reference_direction','reference_guidance','reference_seed_offset','reference_pitch_open')
+def refresh_actor_references(job, prior_cast, rendered_roles):
+    """Keep recorded actors when only the allocation of equal voice requests changes."""
+    if not (cast := job['plan'].get('full_cast')):
+        return
+    direction_fields = ('reference_direction','reference_guidance','reference_pitch_open')
+    retained = {}
     for role,record in tuple(job.get('actor_references',{}).items()):
-        if role in rendered_roles or record['status']!='verified' or not automatic(job,role):
+        if record['status']!='verified' or not automatic(job,role):
             continue
         previous = prior_cast.get('dossiers',{}).get(role,{}).get('actor_proposal',{})
         current = proposed(job,role)
-        if current and any(previous.get(field)!=current.get(field) for field in direction_fields):
+        direction_changed = current and any(previous.get(field)!=current.get(field) for field in direction_fields)
+        if direction_changed and role not in rendered_roles:
             job['actor_references'].pop(role)
             job.get('cast_voices',{}).pop(role,None)
             job.get('cast_voice_selections',{}).pop(role,None)
+            continue
+        if previous.get('status')!='proposed':
+            continue
+        retained[role] = (previous,(record.get('take') or {}).get('seed'))
+        if current and not direction_changed and (
+                previous.get('reference_seed_offset',0)!=current.get('reference_seed_offset',0)):
+            proposal = cast['dossiers'][role]['actor_proposal']
+            if 'reference_seed_offset' in previous:
+                proposal['reference_seed_offset'] = previous['reference_seed_offset']
+            else:
+                proposal.pop('reference_seed_offset',None)
+            proposal['input_sha256'] = previous['input_sha256']
+    if retained:
+        separate_identical_directions(cast['dossiers'],{row['id']:row for row in cast['roles']},retained=retained)
 
 
 def pending(job, only=None):
@@ -131,30 +149,43 @@ def pending(job, only=None):
     return {role:proposal for role,proposal in designs.items() if role not in recorded and role not in existing}
 
 
-def separate_identical_directions(dossiers, roles):
-    """Give equivalent reference requests distinct seeds for the entire cast plan."""
+def separate_identical_directions(dossiers, roles, *, retained=None):
+    """Allocate separate seeds while reserving the ones bound to verified voices."""
+    retained = retained or {}
+
+    def direction(proposal):
+        return proposal['reference_direction'],proposal.get('reference_guidance',1)
+
+    def seeds(proposal):
+        return {seed+proposal.get('reference_seed_offset',0) for seed in SEEDS}
+
+    held = defaultdict(set)
+    for previous,take_seed in retained.values():
+        pool = held[direction(previous)]
+        pool.update(seeds(previous))
+        if type(take_seed) is int:
+            pool.add(take_seed)
+
     groups = defaultdict(list)
     for role,dossier in sorted(dossiers.items()):
         proposal = dossier.get('actor_proposal',{})
-        if (role!='narrator' and dossier.get('spoken_words') and not roles[role].get('voice')
+        if (role not in retained and role!='narrator' and dossier.get('spoken_words') and not roles[role].get('voice')
                 and proposal.get('status')=='proposed'):
-            direction = proposal['reference_direction'],proposal.get('reference_guidance',1)
-            groups[direction].append(proposal)
-    for group in groups.values():
-        if len(group)<2:
+            groups[direction(proposal)].append(proposal)
+    for group_direction,group in groups.items():
+        selected = set(held.get(group_direction,()))
+        if len(group)<2 and not selected:
             continue
-        reserved = {seed+proposal.get('reference_seed_offset',0) for proposal in group for seed in SEEDS}
-        selected = set()
+        reserved = selected | set().union(*(seeds(proposal) for proposal in group))
         for proposal in group:
-            offset = proposal.get('reference_seed_offset',0)
-            seeds = {seed+offset for seed in SEEDS}
-            if seeds & selected:
+            choices = seeds(proposal)
+            if choices & selected:
                 offset = max(reserved)-min(SEEDS)+1
-                seeds = {seed+offset for seed in SEEDS}
-                reserved.update(seeds)
                 proposal['reference_seed_offset'] = offset
                 proposal['input_sha256'] = key([proposal['input_sha256'],offset])
-            selected.update(seeds)
+                choices = seeds(proposal)
+                reserved.update(choices)
+            selected.update(choices)
 
 
 def reference_recipes(backend, designs):
