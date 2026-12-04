@@ -130,6 +130,54 @@ def test_dictionary_name_spelling_keeps_distinct_cast_names():
     assert c(compare(expected,'Gail lowered his sword.'))!=c(expected)
 
 
+def test_lexical_homophones_require_an_unambiguous_printed_word_site():
+    from audiobook.speech_compare import notation_observation as compare
+
+    pairs = (
+        ('He threw the orb at the Roc.', 'He through the orb at the rock.'),
+        ('The hoard held steel.', 'The horde held steal.'),
+        ('Her soul warmed the room.', 'Her sole warmed the room.'),
+        ('A boar came from the woods.', 'A bore came from the woods.'),
+    )
+    for expected,observed in pairs:
+        assert c(compare(expected,observed))==c(expected)
+    expected = 'The Roc lowered its wings.'
+    alternate = 'The Rock lowered its wings.'
+    roles = {'Thunder Roc':{'creature'},'Red Rock':{'guide'}}
+    assert compare(expected,alternate, name_roles=roles)==alternate
+    for source,observed in (
+        ('He stood on the bough.','He stood on the bow.'),
+        ('Reina stepped back.','Raina stepped back.'),
+        ('He threw the red orb.','He through the blue orb.'),
+        ('He threw the red orb.','He through a red orb.'),
+        ('He threw the red orb.','He through not the red orb.'),
+        ('He inspected five steel bars.','He inspected four steal bars.'),
+        ('Open the rock_store file.','Open the roc_store file.'),
+        ('Roc.','Rock.'),
+    ):
+        assert c(compare(source,observed))!=c(source)
+
+
+def test_letter_rank_homophones_keep_grade_words_modifiers_and_names():
+    from audiobook.speech_compare import notation_observation as compare
+
+    for source,observed in (
+        ('She opened the C-grade chest.', 'She opened the sea grade chest.'),
+        ('It reached tier C after dark.', 'It reached tier see after dark.'),
+        ('The C plus ranked dungeon sealed.', 'The sea plus ranked dungeon sealed.'),
+    ):
+        assert c(compare(source,observed))==c(source)
+    for source,observed in (
+        ('Her name was C and she carried a satchel.','Her name was Sea and she carried a satchel.'),
+        ('Scale the C-grade tower at dawn.','Scale the sea gate tower at dawn.'),
+        ('The C plus ranked dungeon sealed.','The sea ranked dungeon sealed.'),
+        ('They used C++ grade software.','They used sea grade software.'),
+        ('Her grade was C.','Her grade was D.'),
+        ('The kayak crossed a sea by night.','The kayak crossed a C by night.'),
+    ):
+        assert c(compare(source,observed))!=c(source)
+
+
 def test_book_identifier_formatting_preserves_each_digit_and_distinct_counts():
     assert c('ISBN: 9781122334455')==c('ISBN 978-1122-334455')
     assert quantities(c('ISBN: 9781122334455'))!=quantities(c('ISBN 978-1122-3344550'))

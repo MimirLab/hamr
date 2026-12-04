@@ -11,6 +11,16 @@ RANK_PREFIX = re.compile(rf'\b{RANK_WORD}[ \t]+$')
 RANK_OBJECT = re.compile(r'[ \t]+(?i:treasures?|dungeons?|boss(?:es)?|safe[ \t]+zones?|inheritances?)\b')
 COORDINATED_RANK = re.compile(rf'[ \t]+(?i:and|or)[ \t]+[A-Z]\+?{DIVIDER}{RANK_WORD}')
 GRADE_END = re.compile(r'[ \t]*(?:[.!?])?[ \t]*$')
+RANK_LETTER = re.compile(r'(?<![\w/@.+-])[A-Z](?!\w|\+\+)')
+LETTER_RANK_TAIL = re.compile(rf'(?:[+−-]|[ \t]+(?i:plus|minus))?{DIVIDER}(?={RANK_WORD})')
+
+
+def letter_rank_offsets(text):
+    """Locate printed uppercase letters with an explicit rank, grade, or tier cue."""
+    for match in RANK_LETTER.finditer(text):
+        if (LETTER_RANK_TAIL.match(text,match.end())
+                or RANK_PREFIX.search(text[:match.start()]) or RANK_FIELD.search(text[:match.start()])):
+            yield match.start()
 
 
 def readings(text, *, display=False, observation=False):

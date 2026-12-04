@@ -11,12 +11,12 @@ from .abbreviations import EMAIL_HEAD, OBSERVED_TITLES
 from .context_forms import CALENDAR_DAY, MONTH_PATTERN, MONTHS, duration_pair, masked_year_words, money_words
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
-from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observation_spellings, pronunciation_roles
-from .rank_modifiers import spoken_notation as rank_notation
+from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observation_spellings, pronunciation_roles, words
+from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notation
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v95'
+POLICY='bounded-english-composed-scale-typed-v96'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -368,6 +368,38 @@ def dialect_spelling_matches(reference, index, observed):
     return True
 
 
+LEXICAL_HOMOPHONES = {left:right for pair in (
+    # Each member has one identical reading in CMUdict 74790861.
+    ('axe','ax'),('beetles','beatles'),('boar','bore'),('grizzly','grisly'),
+    ('hoard','horde'),('hoards','hordes'),('motes','moats'),('roc','rock'),
+    ('soul','sole'),('steel','steal'),('sync','sink'),('threw','through'),('vise','vice'),
+) for left,right in (pair,pair[::-1])}
+RANK_LETTER_SPELLINGS = {'C':{'sea','see'}}
+
+
+def standalone_word(text, match):
+    sides = text[match.start()-1:match.start()] if match.start() else '',text[match.end():match.end()+1]
+    return not any(char and (char.isalnum() or char in "_/@+-‐‑") for char in sides)
+
+
+def homophone_sites(expected, observed, expected_words, heard_words, reference, heard, roles):
+    rank_offsets = (set(letter_rank_offsets(expected))
+                    if RANK_LETTER_SPELLINGS.keys() & {match[0] for match in expected_words} else set())
+    protected = {word for name in roles for word in words(name)}
+    for index,(printed,recognized) in enumerate(zip(reference,heard)):
+        source,recovered = expected_words[index],heard_words[index]
+        rank = source.start() in rank_offsets and recognized in RANK_LETTER_SPELLINGS.get(source[0],())
+        same_sound = (LEXICAL_HOMOPHONES.get(printed)==recognized and printed not in protected
+                      and recognized not in protected and standalone_word(expected,source)
+                      and standalone_word(observed,recovered))
+        if not (rank or same_sound):
+            continue
+        start = max(0,index-1)
+        if (reference[start:index]==heard[start:index] and reference[index+1:index+2]==heard[index+1:index+2]
+                and len(reference)>1):
+            yield index
+
+
 def source_spelling_observation(expected, observed, name_roles=None):
     """Resolve known phonetic renderings only at their printed word sites."""
     from .dialogue_analysis import quotations
@@ -391,6 +423,8 @@ def source_spelling_observation(expected, observed, name_roles=None):
                   and not competing_name(name,other)}
     candidates.update(i for i,other,_ in masked_letter_spellings(expected)
                       if i<len(heard) and heard[i]==other)
+    if LEXICAL_HOMOPHONES.keys() & set(reference) or any(match[0] in RANK_LETTER_SPELLINGS for match in expected_words):
+        candidates.update(homophone_sites(expected,observed,expected_words,heard_words,reference,heard,roles))
     if DIALECT_FORMS.keys() & set(reference):
         for quote in quotations(expected).quotations:
             sites = [i for i, match in enumerate(expected_words)
