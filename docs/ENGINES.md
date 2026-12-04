@@ -83,6 +83,12 @@ See the [pinned GGUF files](https://huggingface.co/HoppouAI/Breeze-TTS-2.cpp/tre
 
 These research rows describe upstream artifacts and the test that would advance each candidate. Use `hamr profiles --json` for the catalog profile and package identifiers. Their source revisions, exact files and checksums are in the [embedded catalog](../src/audiobook/catalog.json). Hamr downloads only from an implemented profile you select.
 
+### RTX 5090 CUDA trial
+
+The pinned official Breeze runtime rendered design, clone, direction and long narration on a Linux RTX 5090 with PyTorch 2.9.1 and CUDA 12.8. Its stock fast profile stopped when a narration request required a 672-token prefill graph outside the declared buckets. Using eager text encoding and prefill with graph-accelerated backbone decoding, depth decoding and codec completed the same ten controls. [Pinned runtime](https://github.com/breezeblue-ai/breeze-tts/tree/daa6cb2efe5471f09369229f322d20bb956cb3c3) · [Pinned checkpoint](https://huggingface.co/BreezeBlue/Breeze-TTS-2/tree/3e28c5151381a722f1d8661b4118c298caa77aa4)
+
+With the same narration text, reference and seed, this configuration produced 43.28 seconds of audio in 12.99 seconds. Eager produced 45.12 seconds in 122.97 seconds. Both local word checkers matched nine of ten accelerated takes and seven of ten eager takes. The accelerated trial peaked at 24.67 GiB of PyTorch-reserved GPU memory. Measured render times exclude model loading and graph warmup. A matched Vulkan benchmark and qualification through Hamr's setup, recovery and publication path are still open.
+
 ## Compare two builds
 
 Use isolated setup directories for the reference and challenger, then run the comparison from the checkout.
