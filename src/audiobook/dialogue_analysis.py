@@ -132,6 +132,11 @@ DELIBERATIVE_QUESTION = re.compile(
 NAMED_DELIVERY_REPORT = re.compile(
     rf'[ \t]+(?P<verb>laughed|gushed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\b'
     r'(?=[ \t]*\.)')
+MIXED_VOCAL_BRIDGE = re.compile(
+    rf'[ \t]+(?:(?:he|she|they|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})'
+    r'[ \t]+(?:gasped|gushed|laughed|mocked)|'
+    rf'(?:gasped|gushed|laughed|mocked)[ \t]+{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})'
+    r'(?=[,.][ \t]+["“]\S)')
 NAMED_SPAT_REPORT = re.compile(
     rf'[ \t]+(?P<verb>spat)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})(?=[ \t]*\.)')
 DRAWLED_REPORTS = tuple(re.compile(rf'[ \t]+{tag}(?=[ \t]*\.)') for tag in (
@@ -402,7 +407,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
                possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
                corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
-               interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False):
+               interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
+               mixed_quote_bridges=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -424,7 +430,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            reaction_double_closers=reaction_double_closers,structured_mixed_quotes=structured_mixed_quotes,
                            interrupted_mixed_speech=interrupted_mixed_speech,
                            malformed_speech_boundaries=malformed_speech_boundaries,
-                           interrupted_exclamations=interrupted_exclamations)
+                           interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -448,7 +454,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 reaction_double_closers=reaction_double_closers,structured_mixed_quotes=structured_mixed_quotes,
                                 interrupted_mixed_speech=interrupted_mixed_speech,
                                 malformed_speech_boundaries=malformed_speech_boundaries,
-                                interrupted_exclamations=interrupted_exclamations)
+                                interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -465,7 +471,7 @@ def mixed_double_closer(text, character, position, quote, before, *, postposed_m
                         narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
                         gesture_report=None, supplemental_mixed_reports=False,vocal_effort_reports=False,
                         anonymous_replies=False,postposed_outcries=False,altered_voice_reports=False,
-                        possessive_voice_beats=False):
+                        possessive_voice_beats=False,mixed_quote_bridges=False):
     if character not in ('“', '”'):
         return False
     opening = quote['start']
@@ -493,6 +499,8 @@ def mixed_double_closer(text, character, position, quote, before, *, postposed_m
         report = report or GROUP_MIXED_REPORT.match(text,position+1) or GRUMBLED_REPORT.match(text,position+1)
     if vocal_effort_reports and not spanning and not report:
         report = next((tag for pattern in VOCAL_EFFORT_REPORTS if (tag:=pattern.match(text,position+1))),None)
+    if mixed_quote_bridges and not spanning:
+        report = report or MIXED_VOCAL_BRIDGE.match(text,position+1)
     if anonymous_replies and not spanning and not report:
         report = ANONYMOUS_REPLY.match(text,position+1)
     if postposed_outcries and not spanning and before in '!?':
@@ -526,6 +534,9 @@ INLINE_CUTOFF_ACTION = re.compile(r'[ \t]+'+CUTOFF_ACTION+r'[ \t]+["“]')
 INLINE_CUTOFF_REACTION = re.compile(
     r'[ \t]+(?P<subject>He|She|They) (?:had )?got (?:too )?carried away'
     r'(?:;[^"“”\n]{1,240})?\.[ \t]+“')
+INLINE_INTERRUPTED_PROSE = re.compile(
+    rf'[ \t]+(?:He|She|They|{PERSON_TOKEN}) (?:had )?got (?:too |a little )?carried away'
+    r'(?:;[^.!?;"“”\r\n]{1,140})?\.[ \t]+(?=“[^“”\s][^“”\r\n]{0,380}”)')
 
 
 CUTOFF_BEFORE_COMPLETE_QUOTE = re.compile(
@@ -559,7 +570,7 @@ def unclosed_speech_before_echo(text,position,opening):
 
 
 def closes_before_action(text, position, opening, *, narrated_quote_restarts=False, named_cutoff_beats=False,
-                         paragraph_cutoff_restarts=False,adverbial_cutoff_restarts=False):
+                         paragraph_cutoff_restarts=False,adverbial_cutoff_restarts=False,mixed_quote_bridges=False):
     cutoff = text[position-1] in '—–' or named_cutoff_beats and text.endswith('--',opening,position)
     if not cutoff or '\n' in text[opening:position]:
         return False
@@ -575,8 +586,13 @@ def closes_before_action(text, position, opening, *, narrated_quote_restarts=Fal
         if (adverbial_cutoff_restarts and (next_report:=ADVERBIAL_REPORTED_QUOTE_RESTART.match(text,position+1))
                 and person_name(next_report['actor'])):
             return True
-    return character == '"' and bool(INLINE_CUTOFF_ACTION.match(text,position+1) or
-                                    narrated_quote_restarts and INLINE_CUTOFF_REACTION.match(text,position+1))
+    if character != '"':
+        return False
+    if INLINE_CUTOFF_ACTION.match(text,position+1):
+        return True
+    if mixed_quote_bridges:
+        return INLINE_INTERRUPTED_PROSE.match(text,position+1) is not None
+    return narrated_quote_restarts and INLINE_CUTOFF_REACTION.match(text,position+1) is not None
 
 
 def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=(), *,
@@ -588,7 +604,8 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
                     possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
                     corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
-                    interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False):
+                    interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
+                    mixed_quote_bridges=False):
     result = QuoteScan()
     stack = []
     sibling_ends = {}
@@ -749,13 +766,13 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                                       supplemental_mixed_reports=supplemental_mixed_reports,
                                       vocal_effort_reports=vocal_effort_reports,anonymous_replies=anonymous_replies,
                                       postposed_outcries=postposed_outcries,altered_voice_reports=altered_voice_reports,
-                                      possessive_voice_beats=possessive_voice_beats)):
+                                      possessive_voice_beats=possessive_voice_beats,mixed_quote_bridges=mixed_quote_bridges)):
             closes = mixed = True
         elif (interrupted_quote_beats and len(stack) == 1 and stack[-1]['opening'] == '“'
               and character in ('"', '“') and closes_before_action(text,position,stack[-1]['start'],
                   narrated_quote_restarts=narrated_quote_restarts,named_cutoff_beats=named_cutoff_beats,
                   paragraph_cutoff_restarts=paragraph_cutoff_restarts,
-                  adverbial_cutoff_restarts=adverbial_cutoff_restarts)):
+                  adverbial_cutoff_restarts=adverbial_cutoff_restarts,mixed_quote_bridges=mixed_quote_bridges)):
             closes = mixed = True
         if closes:
             opening = stack.pop()
@@ -2002,7 +2019,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           reaction_double_closers=identity_revision>=201,structured_mixed_quotes=identity_revision>=202,
                           interrupted_mixed_speech=identity_revision>=205,
                           malformed_speech_boundaries=identity_revision>=226,
-                          interrupted_exclamations=identity_revision>=233)
+                          interrupted_exclamations=identity_revision>=233,mixed_quote_bridges=identity_revision>=241)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines

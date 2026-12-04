@@ -283,6 +283,42 @@ def test_repeat_qa_reuses_only_raw_observations_and_rescores(case):
     assert set(loadjson(stored)['observation'])=={'text','segments','seconds'}
     cleanup(s,apply=True);assert stored.exists()
 
+
+def test_review_prioritizes_an_exact_missing_opening_without_accepting_saved_audio(case, capsys):
+    from audiobook.cli import main
+    from audiobook.core import filehash
+
+    store, jid, observer, calls, _, add_clips = case
+    job = store.get(jid)
+    readings = (
+        ('“All right,”', 'Right.'),
+        ('The last boat turned for home.', 'Last boat turned for home.'),
+        ('She took one long breath.', 'She took one breath.'),
+        ('There were two choices.', 'Were two choices.'),
+    )
+    template = job['plan']['utterances'][0]
+    units = [{**template, 'id':f'u{i:05d}', 'text':written} for i,(written,_) in enumerate(readings,1)]
+    job['plan']['utterances'] = units
+    job['plan']['plan_sha256'] = key(job['plan'])
+    store.save(job)
+    add_clips()
+    for unit, (_, heard) in zip(units,readings,strict=True):
+        clip = clip_key(unit,job)
+        cache.write_observation(store,clip,valid_clip(store,clip),observer,
+                                {'text':heard,'segments':[],'seconds':0.1,'timing_kind':'unavailable'})
+    assert qa(case,require_review=True)['flagged_passages'] == len(readings)
+    saved = store.get(jid)
+    report = store.path(saved)/'qa-r1.json'
+    before = filehash(report)
+    assert main(['--home',str(store.root),'review',jid,'--json']) == 0
+    data = json.loads(capsys.readouterr().out)
+    omission, other = data['groups']
+    assert omission['reason']=='omission' and other['reason']=='words'
+    assert [row['listen_for'] for row in omission['passages']]==[['all'],['the'],['there']]
+    assert other['passages'][0]['listen_for']==['long']
+    assert data['status']=='needs_review' and data['count']==4
+    assert store.get(jid)==saved and filehash(report)==before and not calls
+
 def test_interrupted_batch_resumes_completed_observations(case,monkeypatch):
     s,jid,profile,calls,run,_=case;monkeypatch.setattr(cache,'BATCH_SIZE',1)
     count=0
@@ -395,6 +431,75 @@ def test_recheck_rescores_original_observations_without_a_checker(case, monkeypa
     assert after['flagged_passages'] == 0
     assert after['observation_checkpoints']['recognized_unique_takes'] == 0
     assert len(calls) == 1 and valid_clip(s, clip) == receipt
+
+
+@pytest.mark.parametrize(('challenger', 'challenger_end', 'retaken', 'clears'), [
+    ('Careful crews guide heavy wagons over winding roads today.', 2.8, False, True),
+    ('Careful crews guide heavy wagons over narrow roads today.', 2.8, False, True),
+    ('Careful crews guide empty wagons over narrow roads today.', 2.8, False, False),
+    ('Careful crews do not guide heavy wagons over narrow roads today.', 2.8, False, False),
+    ('Careful crews guide heavy wagons over narrow roads.', 2.8, False, False),
+    ('Careful crews guide heavy wagons over winding roads today.', 30, False, False),
+    ('Careful crews guide heavy wagons over narrow roads today.', 2.8, True, False),
+])
+def test_independent_word_site_checks_preserve_both_transcripts_and_recheck(
+        case, monkeypatch, challenger, challenger_end, retaken, clears):
+    store, jid, primary, calls, _, clips = case
+    job = store.get(jid)
+    unit = job['plan']['utterances'][0]
+    unit['text'] = 'Careful crews guide heavy wagons over narrow roads today.'
+    if retaken:
+        from audiobook.jobs import take_selection
+
+        job['automatic_retakes'] = [{'identity':take_selection(unit), 'seed':unit.get('seed',42),
+                                    'reasons':['opening_loss']}]
+    store.save(job)
+    clips()
+    primary_text = 'Careful crews guide empty wagons over narrow roads today.'
+    secondary = {'model_files': {'model.bin': 'distinct unprompted control'}}
+    take = clip_key(unit, job)
+    receipt = valid_clip(store, take)
+    for identity, text, end in ((primary, primary_text, 2.8), (secondary, challenger, challenger_end)):
+        cache.write_observation(store,take,receipt,identity,
+            {'text':text, 'segments':[{'start':0,'end':end,'text':text,'avg_logprob':-.1}], 'seconds':.1})
+    monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
+                        secondary if Path(model).name=='control-second' else primary)
+    outcome = qa(case,require_review=True,second_model=Path('/control-second'))
+    assert outcome['flagged_passages']==int(not clears)
+    report = loadjson(Path(outcome['report']))
+    original = report['rows'][0]
+    assert original['text']==original['comparison_text']==primary_text
+    assert original['raw_word_errors']==original['word_errors']==1
+    if clears:
+        evidence = original['word_site_resolution']
+        assert evidence['primary_source_ranges']==[[3,4]]
+        assert evidence['secondary_source_ranges']==([[6,7]] if 'winding' in challenger else [])
+        assert evidence['observation']['text']==challenger and evidence['observer_sha256']==key(secondary)
+    assert not store.get(jid).get('audio_acceptances')
+    assert len(calls)==1
+
+    def unavailable(*args, **kwargs):
+        pytest.fail('Comparison-only recheck loaded a verifier')
+    monkeypatch.setattr(cache,'observer_identity',unavailable)
+    monkeypatch.setattr(cache,'recognize',unavailable)
+    again = check(store,jid,None,None,recheck=True)
+    assert again['flagged_passages']==outcome['flagged_passages']
+    assert loadjson(Path(again['report']))['rows'][0].get('word_site_resolution')==original.get('word_site_resolution')
+
+
+def test_disputed_word_witnesses_require_local_anchors_and_keep_cast_names():
+    from audiobook.qa_word_corroboration import local_word_evidence
+
+    printed = 'every crew will carry blue flags across the valley today'.split()
+    assert local_word_evidence(printed, 'every crew will carry flags across the valley today'.split(), printed)
+    assert local_word_evidence(printed, 'every crew will carry very blue flags across the valley today'.split(), printed)
+    assert not local_word_evidence(
+        printed, 'every crew will carry yellow flags across the valley today'.split(), printed, (['yellow'],))
+    repeated = 'the bright leaf fell and the bright leaf fell yesterday'.split()
+    assert not local_word_evidence(
+        repeated, 'the dark leaf fell and the bright leaf fell yesterday'.split(), repeated)
+    assert not local_word_evidence(
+        printed, 'every crew will carry red bags across the valley today'.split(), printed)
 
 
 def test_planned_reading_and_recording_findings_are_independent(case):

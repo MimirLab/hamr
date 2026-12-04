@@ -8088,3 +8088,39 @@ def test_later_prose_identifies_the_end_of_a_written_message(delivery):
         if delivery=='read_aloud':
             assert 'spoken_form' in fragment
             assert fragment['speaker']=='mira'
+
+
+def test_mixed_quote_bridges_leave_unquoted_paragraphs_with_the_narrator():
+    lines = [
+        '"Wait,” Mara gasped, "stay near the door!" She reached for the latch.',
+        'The visitors moved back.',
+        '“When I took the—" He got too carried away; the room went quiet. “I meant the small one,” said Kellan.',
+        'Mara watched a shadow move.',
+        '"Is anyone there?" asked Iona.',
+    ]
+    document = Document('A locked door','text','mixed-quote-bridges',[
+        Block(str(index),text,{}) for index,text in enumerate(lines)
+    ])
+    current = plan(document,{'full_cast':True})
+    assert ' '.join(unit['text'] for unit in current['utterances']) == ' '.join(lines)
+    reading = [(unit['text'],unit['cast']['label']) for unit in current['utterances']]
+    for prose in ('She reached for the latch.', lines[1],
+                  'He got too carried away; the room went quiet.', lines[3]):
+        assert any(prose in text and label=='Narrator' for text,label in reading)
+        assert all(prose not in text for text,label in reading if label!='Narrator')
+    assert any('Is anyone there?' in text and label=='Iona' for text,label in reading)
+    assert all(len(row['parts'])==1 for row in current['full_cast']['quotation_fragments'])
+
+
+def test_new_mixed_quote_bridge_keeps_the_saved_rule_available():
+    reaction = 'Mara got a little carried away; the room went quiet.'
+    line = f'“When I took the—" {reaction} “I meant the small one,” said Kellan.'
+    book = Document('A locked door','text','named-mixed-bridge',[Block('one',line,{})])
+    prior = plan(book,{'full_cast':True},rule_revision='faithful-335')
+    current = plan(book,{'full_cast':True},rule_revision='faithful-336')
+    assert not prior['full_cast']['quotation_fragments']
+    assert len(current['full_cast']['quotation_fragments'])==2
+    assert any(reaction in unit['text'] and unit['cast']['label']=='Narrator'
+               for unit in current['utterances'])
+    assert any('I meant the small one' in unit['text'] and unit['cast']['label']=='Kellan'
+               for unit in current['utterances'])

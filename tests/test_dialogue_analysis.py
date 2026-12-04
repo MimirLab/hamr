@@ -795,3 +795,26 @@ def test_independent_echo_and_answer_close_a_printed_quote_at_the_paragraph_end(
         '“The captain ordered a search of the tunnel.','"Tunnel?"','“Oh yes. It runs under the river.”']
     mismatch = source.replace('"Tunnel?"','"Bridge?"')
     assert quotations(mismatch,malformed_speech_boundaries=True)==quotations(mismatch)
+
+
+def test_vocal_report_resumption_keeps_two_distinct_quotes():
+    source = ('"Wait,” she gasped, "stay near the door!" She reached for the latch.\n\n'
+              'The visitors moved back.\n\n"May I enter?” mocked Mara. "I have my own key."')
+    scan = quotations(source,mixed_top_level=True,postposed_mixed_reports=True,mixed_quote_bridges=True)
+    assert not scan.unresolved
+    assert [source[q.start:q.end] for q in scan.quotations] == [
+        '"Wait,”', '"stay near the door!"', '"May I enter?”', '"I have my own key."']
+    assert not any(q.depth or q.continued_at for q in scan.quotations)
+    nested = '"She called “Wait!” then ran," said Mara.'
+    assert quotations(nested,mixed_top_level=True,mixed_quote_bridges=True) == quotations(nested)
+
+
+def test_mixed_interruption_requires_a_closed_resumption_before_reading_the_action_as_prose():
+    source = '“When I took the—" He got too carried away; the room went quiet. “I meant the small one,”'
+    scan = quotations(source,interrupted_quote_beats=True,mixed_quote_bridges=True)
+    assert not scan.unresolved
+    assert [source[q.start:q.end] for q in scan.quotations] == [
+        '“When I took the—"', '“I meant the small one,”']
+    incomplete = source.removesuffix('”')
+    assert not any(q.mixed_delimiters for q in
+                   quotations(incomplete,interrupted_quote_beats=True,mixed_quote_bridges=True).quotations)
