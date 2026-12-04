@@ -633,6 +633,28 @@ def test_prerelease_schemas_migrate_without_changing_payload(job,previous_schema
     s,j,_=job; original=s.db.execute('SELECT payload FROM jobs WHERE id=?',(j['id'],)).fetchone()[0]; s.db.execute(f'PRAGMA user_version={previous_schema}');s.db.commit();s.db.close()
     migrated=Store(s.root);assert migrated.db.execute('PRAGMA user_version').fetchone()[0]==SCHEMA;assert migrated.db.execute('SELECT payload FROM jobs WHERE id=?',(j['id'],)).fetchone()[0]==original
 
+def test_current_store_opens_without_taking_a_writer_lock(job):
+    from contextlib import closing
+
+    writer,saved,_ = job
+    writer.db.execute('BEGIN IMMEDIATE')
+    try:
+        with closing((review:=Store(writer.root)).db):
+            assert review.get(saved['id'])==saved
+    finally:
+        writer.db.rollback()
+
+
+def test_current_schema_repairs_missing_ticket_table(tmp_path):
+    from contextlib import closing
+
+    with closing((store:=Store(tmp_path/'state')).db):
+        store.db.execute('DROP TABLE cast_tickets')
+        store.db.commit()
+    with closing((repaired:=Store(tmp_path/'state')).db):
+        assert repaired.db.execute('SELECT count(*) FROM cast_tickets').fetchone()==(0,)
+
+
 def test_accepting_unchanged_old_review_cannot_approve_a_changed_other_take(job):
     from audiobook.qa import accept
     s,j,_=job;render(s,j['id']);j=s.get(j['id']);first=j['plan']['utterances'][0];last=j['plan']['utterances'][-1]

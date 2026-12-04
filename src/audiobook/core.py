@@ -127,14 +127,25 @@ class Store:
             if p.is_symlink() or p.is_junction(): raise Error('unsafe_path','App directory cannot be a symlink or junction.')
             p.mkdir(exist_ok=True,mode=0o700)
         self.db=sqlite3.connect(self.root/'state.sqlite',timeout=10)
-        self.db.execute('PRAGMA journal_mode=WAL'); self.db.execute('PRAGMA synchronous=FULL')
         version=self.db.execute('PRAGMA user_version').fetchone()[0]
-        if version>SCHEMA: raise Error('newer_state','State schema is newer than this application.','Use the newer hamr build.')
+        if version>SCHEMA:
+            self.db.close()
+            raise Error('newer_state','State schema is newer than this application.','Use the newer hamr build.')
+        if self.db.execute('PRAGMA journal_mode').fetchone()[0]!='wal':
+            self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.execute('PRAGMA synchronous=FULL')
+        # A review request can open the current store while another connection
+        # is writing. Schema creation and version stamps require a writer lock.
+        tables = self.db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' "
+                                 "AND name IN ('jobs','events','cast_tickets')").fetchone()[0]
+        if version==SCHEMA and tables==3:
+            return
         with self.db:
             self.db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,status TEXT NOT NULL,payload TEXT NOT NULL,updated REAL NOT NULL)')
             self.db.execute('CREATE TABLE IF NOT EXISTS events (job TEXT,kind TEXT,at REAL)')
             self.db.execute('CREATE TABLE IF NOT EXISTS cast_tickets (id TEXT PRIMARY KEY, job TEXT NOT NULL, payload TEXT NOT NULL)')
-            self.db.execute(f'PRAGMA user_version={SCHEMA}')
+            if version!=SCHEMA:
+                self.db.execute(f'PRAGMA user_version={SCHEMA}')
     def save(self,j,*,cast_tickets=()):
         j['updated']=time.time()
         with self.db:
