@@ -129,9 +129,9 @@ def body_spellings(job, spellings):
         for word in words:
             anchors[word].add(target)
     blocks = {}
-    rival_prefixes = defaultdict(set)
+    rival_sites = defaultdict(set)
     if not anchors:
-        return anchors,blocks,rival_prefixes
+        return anchors,blocks,rival_sites
     for block in job['document']['blocks']:
         source = block['source']
         if block['role']=='body' and block['id'] not in titles:
@@ -142,8 +142,9 @@ def body_spellings(job, spellings):
         for left,right in zip(words,words[1:]):
             pair = left[0].casefold(),right[0].casefold()
             if pair in alternates and WORD_DIVIDER.fullmatch(source[left.end():right.start()]):
-                rival_prefixes[pair].add(word_context(source,left.start(),right.end())[0])
-    return anchors,blocks,rival_prefixes
+                before,after = word_context(source,left.start(),right.end())
+                rival_sites[pair].add((before,after,right[0][0].isupper()))
+    return anchors,blocks,rival_sites
 
 
 def attached_prefix(text, position):
@@ -151,7 +152,7 @@ def attached_prefix(text, position):
     return match[1].casefold() if match else ''
 
 
-def body_compound_observation(unit, observed, spellings):
+def body_compound_observation(unit, observed, spellings, *, corroborated=False):
     """Resolve one letter-for-letter split at a unique, chapter-attested body occurrence."""
     anchors,blocks,rivals = spellings
     text = unit['text']
@@ -174,8 +175,12 @@ def body_compound_observation(unit, observed, spellings):
         if not any(context):
             continue
         prefix = attached_prefix(text,match.start())
-        if pair in rivals and (not prefix or prefix in rivals[pair]):
-            continue
+        competing = rivals.get(pair,())
+        needs_corroboration = competing and (not prefix or any(before==prefix for before,_,_ in competing))
+        if needs_corroboration:
+            if (not corroborated or not all(context)
+                    or any(named or before==context[0] or after==context[1] for before,after,named in competing)):
+                continue
         witnesses = []
         for block in sources:
             source = blocks[block]
@@ -190,7 +195,54 @@ def body_compound_observation(unit, observed, spellings):
         if restored:=restore_split(observed,expected,heard,pair,start,match[0]):
             normalized,raw = restored
             [(block,span)] = witnesses
-            return normalized, {'printed':match[0], 'observed':raw, 'source_block':block,
-                                'source_range':list(span), 'chapter_title_blocks':sorted(anchors[joined]),
-                                'original_comparison_text':observed}
+            proof = {'printed':match[0], 'observed':raw, 'source_block':block,
+                     'source_range':list(span), 'chapter_title_blocks':sorted(anchors[joined]),
+                     'original_comparison_text':observed}
+            if needs_corroboration:
+                proof['source_neighbors'] = list(context)
+                proof['rival_neighbors'] = sorted([before,after] for before,after,_ in competing)
+            return normalized,proof
     return observed, None
+
+
+def corroborated_reading(unit, split, exact, spellings):
+    """Use an exact second reading to verify a divided spelling in the same take."""
+    if (not split['timing_valid'] or not exact['timing_valid'] or not exact['matches_reading']
+            or not (split['has_timing'] or exact['has_timing'])
+            or split['observer_sha256']==exact['observer_sha256']
+            or comparison_tokens(exact['text'])!=comparison_tokens(unit['text'])):
+        return split['text'],None
+    return body_compound_observation(unit,split['text'],spellings,corroborated=True)
+
+
+def check_body_spellings(store,job,disputes,spellings,roles,primary,python,model,*,saved=None,recheck=False):
+    from .qa import boundary_confirmation, retaken_boundary_checks
+    from .qa_cache import model_fingerprint, observe_subset, reading
+
+    targets = []
+    primary_reads = {}
+    boundaries = retaken_boundary_checks(job)
+    for unit,row in disputes:
+        if (row['observation_warnings'] or unit.get('performance')
+                or unit.get('reaction') or unit.get('fragment_echo') or boundary_confirmation(job,unit,boundaries)):
+            continue
+        first = {**reading(unit,row,row,roles,primary),'has_timing':bool(row['segments'])}
+        if first['timing_valid'] and body_compound_observation(
+                unit,first['text'],spellings,corroborated=True)[1]:
+            targets.append((unit,row))
+            primary_reads[unit['id']] = first
+    observer,observations = observe_subset(
+        store,job,targets,python,model,{model_fingerprint(primary)},saved=saved,recheck=recheck,
+        label='Speech QA chapter-attested compounds',stage='body_spelling')
+    for unit,row in targets:
+        raw = observations.get(unit['id'])
+        if raw is None:
+            continue
+        first = primary_reads[unit['id']]
+        second = {**reading(unit,row,raw,roles,observer),'has_timing':bool(raw['segments'])}
+        normalized,proof = corroborated_reading(unit,first,second,spellings)
+        if proof:
+            row['comparison_text'] = normalized
+            row['body_spelling_resolution'] = {**proof,'primary_has_timing':first['has_timing'],
+                                               'independent_readback':{**second,'observation':raw}}
+    return observer

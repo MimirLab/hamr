@@ -221,6 +221,53 @@ def test_chapter_attested_compound_in_body_needs_a_unique_printed_site():
     assert body_compound_observation(unit,heard,other_body)==(heard,None)
 
 
+
+def test_independent_reading_reconciles_only_a_contextually_distinct_chapter_word():
+    from dataclasses import asdict
+
+    from audiobook.chapter_spelling import body_compound_observation,body_spellings,corroborated_reading,title_spellings
+    from audiobook.speech_compare import comparison_tokens
+
+    title = '9. Duskmantle'
+    printed = 'A ring of Duskmantle shimmered over the gate.'
+    divided = printed.replace('Duskmantle','dusk mantle')
+    nav = f'<a href="north.xhtml#title">{title}</a>'
+    exact = {'text':printed, 'timing_valid':True, 'matches_reading':True,
+             'has_timing':False, 'observer_sha256':'complete'}
+    split = {'text':divided, 'timing_valid':True, 'matches_reading':False,
+             'has_timing':True, 'observer_sha256':'separated'}
+
+    for rival, clears in (
+        ('She collected some dusk mantle during the spring.', True),
+        ('She collected more of dusk mantle during the spring.', False),
+        ('A dusting of ash and dusk mantle shimmered inside the room.', False),
+        ('They saw the Dusk Mantle Highlands during the spring.', False),
+    ):
+        document = epub(book({'north':f'<h1 id="title">{title}</h1><p>{printed}</p><p>{rival}</p>'},['north'],nav))
+        job = {'document':asdict(document)}
+        spellings = body_spellings(job,title_spellings(job))
+        unit = next(u for u in plan(document,{'full_cast':True})['utterances'] if u['text']==printed)
+        assert body_compound_observation(unit,divided,spellings)==(divided,None)
+        normalized,proof = corroborated_reading(unit,split,exact,spellings)
+        if not clears:
+            assert (normalized,proof)==(divided,None)
+            continue
+        assert comparison_tokens(normalized)==comparison_tokens(printed)
+        assert proof['printed']=='Duskmantle'
+        assert proof['source_neighbors']==['of','shimmered']
+        assert proof['rival_neighbors']==[['some','during']]
+        assert corroborated_reading(unit,{**split,'has_timing':False},exact,spellings)==(divided,None)
+        for invalid in (
+            {**exact,'text':divided},
+            {**exact,'timing_valid':False},
+            {**exact,'observer_sha256':split['observer_sha256']},
+            {**exact,'text':printed.replace('the gate','a gate')},
+        ):
+            assert corroborated_reading(unit,split,invalid,spellings)==(divided,None)
+        for altered in (divided.replace('dusk mantle','dusk mantles'),divided.replace('shimmered','shivered')):
+            assert corroborated_reading(unit,{**split,'text':altered},exact,spellings)==(altered,None)
+
+
 def test_epub_copyright_heading_keeps_its_audible_boundary_and_printed_owner():
     source = ('<p id="rights">Copyright</p><p>Copyright © 2024 LanternPress710</p>'
               '<p>Copyright</p><p>The plain title follows.</p>')

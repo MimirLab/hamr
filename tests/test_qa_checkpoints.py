@@ -547,6 +547,71 @@ def test_independent_word_site_checks_preserve_both_transcripts_and_recheck(
     assert loadjson(Path(again['report']))['rows'][0].get('word_site_resolution')==original.get('word_site_resolution')
 
 
+
+@pytest.mark.parametrize(('secondary_text','primary_timing','secondary_timing','clears'), [
+    ('A ring of Duskmantle shimmered at dawn.', False, True, True),
+    ('A ring of Duskmantle shimmered at dawn.', True, False, True),
+    ('A ring of dusk mantle shimmered at dawn.', True, True, False),
+    ('A ring of Duskmantle shimmered at dawn.', False, False, False),
+    ('A ring of Duskmantle shimmered at noon.', False, True, False),
+])
+def test_body_compound_qa_rechecks_exact_timed_reading(
+        case,monkeypatch,secondary_text,primary_timing,secondary_timing,clears):
+    from audiobook import chapter_spelling
+
+    store,jid,primary,_,_,clips = case
+    job = store.get(jid)
+    unit = job['plan']['utterances'][0]
+    unit['text'] = 'A ring of Duskmantle shimmered at dawn.'
+    (block,) = unit['sources']
+    spellings = ({'duskmantle':{'source-title'}}, {block:unit['text']},
+                 {('dusk','mantle'):{('some','during',False)}})
+    monkeypatch.setattr(chapter_spelling,'body_spellings',lambda *_:spellings)
+    store.save(job)
+    clips()
+    take = clip_key(unit,job)
+    receipt = valid_clip(store,take)
+    secondary = {'model_files':{'model.bin':'independent compound observer'}}
+    first = unit['text'].replace('Duskmantle','dusk mantle')
+
+    def observation(text, has_timing):
+        if not has_timing:
+            return {'text':text,'segments':[],'seconds':.1,'timing_kind':'unavailable'}
+        return {'text':text,'segments':[{'start':0,'end':2.8,'text':text,'avg_logprob':-.1}],'seconds':.1}
+
+    last = observation(secondary_text,secondary_timing)
+    cache.write_observation(store,take,receipt,primary,observation(first,primary_timing))
+    cache.write_observation(store,take,receipt,secondary,last)
+    monkeypatch.setattr(cache,'observer_identity',lambda _,model,worker:
+                        secondary if model==Path('/compound-second') else primary)
+    result = qa(case,require_review=True,second_model=Path('/compound-second'))
+    assert result['flagged_passages']==int(not clears)
+    report = loadjson(Path(result['report']))
+    row = report['rows'][0]
+    assert row['text']==first
+    assert report['body_spelling_observer']==secondary
+    assert row['word_errors']==(0 if clears else 2)
+    if clears:
+        proof = row['body_spelling_resolution']
+        assert proof['source_block']==block and proof['source_neighbors']==['of','shimmered']
+        assert proof['primary_has_timing']==primary_timing
+        assert proof['independent_readback']['has_timing']==secondary_timing
+        assert proof['independent_readback']['observation']==last
+        assert proof['independent_readback']['observer_sha256']==key(secondary)
+        assert row['comparison_text']==unit['text']
+    else:
+        assert 'body_spelling_resolution' not in row
+
+    def unavailable(*args, **kwargs):
+        pytest.fail('Comparison-only reread loaded a verifier')
+    monkeypatch.setattr(cache,'observer_identity',unavailable)
+    monkeypatch.setattr(cache,'recognize',unavailable)
+    rechecked = check(store,jid,None,None,recheck=True)
+    assert rechecked['flagged_passages']==result['flagged_passages']
+    reread = loadjson(Path(rechecked['report']))['rows'][0]
+    assert reread.get('body_spelling_resolution')==row.get('body_spelling_resolution')
+
+
 def test_disputed_word_witnesses_require_local_anchors_and_keep_cast_names():
     from audiobook.qa_word_corroboration import local_word_evidence
 
