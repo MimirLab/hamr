@@ -23,6 +23,7 @@ GALLERY = {**BOOK, 'target_lufs': -22, 'max_boost_db': 12}
 METER = 'ffmpeg-loudnorm-input-v1'
 OVERSAMPLED_DECODE_METER = 'ffmpeg-ebur128-oversampled-peak-v1'
 DECODE_PEAK_CONFIRMATION_DB = .10
+PROGRAMME_SCAN_MIN_SAMPLES = 300*RATE
 TAKE_METER = 'rms-active-100ms-v1'
 OFFSET_DB = 6
 CHUNK = RATE * 2
@@ -103,22 +104,33 @@ def initial_gain(reading, recipe, *, gain_reference_lufs=None):
     return math.floor(gain * 100 + 1e-8) / 100
 
 
+def _oversampled_meter(source=None, *, chunks=None, pcm_input=PCM_INPUT):
+    """Measure a decoded file or a PCM stream with the same oversampled scan."""
+    inputs = pcm_input if source is None else ('-i',str(source))
+    log = run_audio(['ffmpeg','-hide_banner','-nostdin','-xerror','-nostats','-v','info',
+                     *inputs,'-map','0:a:0','-af',
+                     'aresample=192000,ebur128=framelog=quiet,'
+                     'astats=measure_perchannel=none:measure_overall=Peak_level',
+                     '-f','null','-'], chunks,error_code='mastering_measure_failed',
+                    message='FFmpeg could not scan the complete programme audio.')
+    try:
+        peak = float(re.findall(r'(?m)Peak level dB:[ \t]+(-?[0-9]+(?:\.[0-9]+)?)[ \t]*$',log)[-1])
+        loudness = float(re.findall(r'(?m)^\s*I:\s+(-?[0-9]+(?:\.[0-9]+)?) LUFS',log)[-1])
+        if not (math.isfinite(peak) and math.isfinite(loudness) and loudness>-70):
+            raise ValueError
+    except (IndexError,ValueError) as error:
+        raise Error('mastering_measure_failed','The oversampled scan did not return measurable speech levels.') from error
+    return {'integrated_lufs':loudness,'true_peak_dbtp':peak}
+
+
 def _check_decoded_master(path, ceiling):
     """Scan the oversampled output and confirm marginal peaks with the native meter."""
     try:
-        log = run_audio(['ffmpeg','-hide_banner','-nostdin','-xerror','-nostats','-v','info',
-                         '-i',str(path),'-map','0:a:0','-af',
-                         'aresample=192000,ebur128=framelog=quiet,'
-                         'astats=measure_perchannel=none:measure_overall=Peak_level',
-                         '-f','null','-'], error_code='mastering_measure_failed',
-                        message='FFmpeg could not check the decoded audiobook.')
-        peak = float(re.findall(r'Peak level dB:\s+(-?[0-9]+(?:\.[0-9]+)?)',log)[-1])
-        loudness = float(re.findall(r'(?m)^\s*I:\s+(-?[0-9]+(?:\.[0-9]+)?) LUFS',log)[-1])
-    except (Error,IndexError,ValueError):
+        reading = _oversampled_meter(path)
+    except Error:
         return meter(path),METER
-    if (math.isfinite(peak) and math.isfinite(loudness) and loudness>-70
-            and peak<=ceiling-DECODE_PEAK_CONFIRMATION_DB):
-        return {'integrated_lufs':loudness,'true_peak_dbtp':peak},OVERSAMPLED_DECODE_METER
+    if reading['true_peak_dbtp']<=ceiling-DECODE_PEAK_CONFIRMATION_DB:
+        return reading,OVERSAMPLED_DECODE_METER
     return meter(path),METER
 
 
@@ -343,16 +355,30 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
             def source(takes):
                 return continuity.render(takes, units, edits)
 
-    identity = key({'meter': METER, 'ffmpeg': run(['ffmpeg', '-version']).stdout.decode(errors='replace'),
-                    'rate': RATE, 'recipe': BOOK, 'stream': stream})
+    programme_samples = sum(row['samples']+pause for row,(_,pause) in zip(receipts,takes,strict=True))
+    long_programme = programme_samples>=PROGRAMME_SCAN_MIN_SAMPLES
+    signature = {'ffmpeg':run(['ffmpeg','-version']).stdout.decode(errors='replace'),
+                 'rate':RATE,'recipe':BOOK,'stream':stream}
+    methods = (METER,OVERSAMPLED_DECODE_METER) if long_programme else (METER,)
+    identities = {method:key({'meter':method,**signature}) for method in methods}
+    used = next((method for method,identity in identities.items() if cache.get('program_key')==identity),None)
     reading = cache.get('program')
-    reused = (cache.get('program_key') == identity and isinstance(reading, dict)
+    reused = (used is not None and isinstance(reading, dict)
               and set(reading) == {'integrated_lufs', 'true_peak_dbtp'} and all(map(_valid_db, reading.values())))
     if not reused:
         if any(cache.get(field) != value for field, value in updated.items()):
             writejson(cache_path, updated)
-        reading = meter(chunks=source(takes), pcm_input=pcm_input)
-    updated.update(program_key=identity, program=reading)
+        used = METER
+        if long_programme:
+            try:
+                reading = _oversampled_meter(chunks=source(takes),pcm_input=pcm_input)
+                used = OVERSAMPLED_DECODE_METER
+            except Error:
+                pass
+        if used==METER:
+            reading = meter(chunks=source(takes),pcm_input=pcm_input)
+    diagnostics['programme_meter'] = used
+    updated.update(program_key=identities[used],program=reading)
     if updated != cache:
         writejson(cache_path, updated)
     return reading, diagnostics, reused

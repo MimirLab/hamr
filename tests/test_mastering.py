@@ -125,6 +125,43 @@ def test_take_diagnostics_only_compare_comparable_speech_and_reuse_unaffected_pc
     assert checked == ['2.pcm']
 
 
+def test_long_programme_meter_reuses_exact_cache_and_replays_fallback(tmp_path,monkeypatch):
+    pcm = (np.sin(np.arange(2*RATE)*2*np.pi*311/RATE)*6000).astype('<i2').tobytes()
+    path = tmp_path/'source.pcm'
+    path.write_bytes(pcm)
+    job = {'document':{'blocks':[{'id':'source','role':'body','locator':{}}]},
+           'plan':{'utterances':[{'id':'u0','chapter':'One','sources':['source']}],'decisions':[]}}
+    receipts = [{'sha256':filehash(path),'samples':2*RATE}]
+    takes = [(path,200)]
+    reference = mastering.meter(chunks=[pcm,bytes(400)])
+    old_cache = tmp_path/'native-cache.json'
+    mastering.analyze(old_cache,job,takes,receipts)
+
+    monkeypatch.setattr(mastering,'PROGRAMME_SCAN_MIN_SAMPLES',1)
+    cache = tmp_path/'fast-cache.json'
+    measured,levels,reused = mastering.analyze(cache,job,takes,receipts)
+    assert not reused and levels['programme_meter']==mastering.OVERSAMPLED_DECODE_METER
+    assert measured['true_peak_dbtp']==pytest.approx(reference['true_peak_dbtp'],abs=.015)
+    assert measured['integrated_lufs']==pytest.approx(reference['integrated_lufs'],abs=.15)
+    assert mastering.analyze(cache,job,takes,receipts)[2]
+    assert mastering.analyze(old_cache,job,takes,receipts)[1]['programme_meter']==mastering.METER
+
+    seen = []
+    def failed_scan(*, chunks, pcm_input):
+        seen.append(b''.join(chunks))
+        raise Error('mastering_measure_failed','The scan could not finish.')
+    def native(*, chunks, pcm_input):
+        seen.append(b''.join(chunks))
+        return reference
+    monkeypatch.setattr(mastering,'_oversampled_meter',failed_scan)
+    monkeypatch.setattr(mastering,'meter',native)
+    fallback = tmp_path/'fallback-cache.json'
+    measured,levels,reused = mastering.analyze(fallback,job,takes,receipts)
+    assert not reused and measured==reference and levels['programme_meter']==mastering.METER
+    assert seen==[pcm+bytes(400)]*2
+    assert mastering.analyze(fallback,job,takes,receipts)[2] and len(seen)==2
+
+
 def test_peak_retry_uses_same_source_with_extra_headroom(monkeypatch):
     measurements = iter(({'integrated_lufs': -18.8, 'true_peak_dbtp': -1.35},
                          {'integrated_lufs': -19.5, 'true_peak_dbtp': -2.17}))

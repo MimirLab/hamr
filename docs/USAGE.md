@@ -403,7 +403,7 @@ Add `--resident --batch-takes 1 --batch-rest-seconds 10` to retain one owned mod
 
 The render ETA uses the number of distinct recordings still required and carries recent synthesis measurements across batches for the same saved requests. Speech review and assembly report their own phases.
 
-Natural mastering checks the decoded AAC with an oversampled peak scan. Peaks near the output ceiling receive a full loudnorm measurement before the book is accepted or re-encoded at a lower gain. The mastering report records which meter checked the delivered file.
+Natural mastering uses an oversampled scan for long programme inputs and for decoded AAC. Peaks near the output ceiling receive a full loudnorm measurement before the book is accepted or re-encoded at a lower gain. The mastering report records the meters used for the input and the delivered file.
 
 Source locations, planned speech and committed takes remain inspectable through `show --content`, `excerpt` and offline `qa`. Source review and speech review are separate publication gates.
 

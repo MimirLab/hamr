@@ -1120,7 +1120,7 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
                             raise
                         attempts.append({'bitrate_kbps':bitrate,'code':exc.code,'message':exc.message})
                         continue
-                master_report.update(mastered,aac_bitrate_kbps=bitrate,
+                master_report.update(mastered,meter=diagnostics['programme_meter'],aac_bitrate_kbps=bitrate,
                                      analysis_cache_reused=reused,take_levels=diagnostics)
                 if attempts:
                     master_report['rejected_aac_attempts'] = attempts
