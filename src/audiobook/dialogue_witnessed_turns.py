@@ -6,8 +6,9 @@ from .cast_sequence import ACKNOWLEDGMENT, ASKS_WHAT_HAPPENED, REPORT, assignmen
 from .dialogue_actions import NAMED_OUTCRY
 from .dialogue_context import compatible
 from .dialogue_continuity import verified_parts
-from .dialogue_reactions import gap, started_by
 from .dialogue_identity import PERSON_TOKEN, scene_scope
+from .dialogue_reactions import gap, started_by
+from .spoken_forms import number
 
 
 NAME = rf'{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}'
@@ -80,6 +81,22 @@ INTERRUPTING_ARRIVAL = re.compile(
     rf'(?:And |Then )?(?P<actor>{NAME}) (?:gasped|blinked|started|turned|stiffened)\.')
 SURPRISED_ELAPSED = re.compile(r"It(?:['’]s| has) been (?:like |only |just )?[^.!?\n]{4,60}[.!]",re.I)
 RECOGNIZES_CONFUSION = re.compile(r"[ \t]+didn['’]t understand\.[ \t]+[^“”\"\n]{3,90}\bconfusion\.[ \t]*",re.I)
+COST_REPORT = re.compile(
+    rf'[ \t]+(?i:said|admitted|conceded) (?P<seller>{NAME})'
+    r'(?:, (?:coughing|sighing|shrugging|frowning|wincing))?\.[ \t]*')
+PRICE_REVISION = re.compile(
+    r"(?:^|[.!?][ \t]+)(?:it(?:['’]s| is) (?:really |actually )?(?:only|just)|make it) "
+    r'(?P<amount>[^.!?\n]{1,38})\.$',re.I)
+PRICE_CONCESSION = re.compile(
+    r"(?:fine|all right)(?:, (?:fine|then))?[.!][ \t]+you (?:caught|got) me\.[ \t]+"
+    r'(?P<amount>[^.!?\n]{1,38})\.',re.I)
+WATCHES_SELLER = re.compile(r'[ \t]+(?:stared|looked|gazed) at (?:him|her)\.')
+KEEPS_WATCHING_SELLER = re.compile(r'[ \t]+kept (?:staring|looking|gazing) at (?:him|her)\.')
+SETTLED_PRICE = re.compile(
+    r'(?:(?:Eventually|Finally),?[ \t]+they[ \t]+|They[ \t]+(?:(?:eventually|finally)[ \t]+)?)'
+    r'(?:settled|agreed) on (?P<amount>[^.!?\n]{1,38})\.')
+PRICE_WORDS = re.compile(r'\b(?:price|cost)\b',re.I)
+PRICE_VALUES = {number(value):value for value in range(1,1000)}
 LOOKS_WORRIED = re.compile(r'[ \t]+(?:looked|glanced|stared) at (?:him|her), '
                             r'(?:worried|anxious|nervous|afraid)\.[ \t]*')
 OFFERS_SUPPORT = re.compile(r"\byou(?:['’]ve| have) got this\b|\bgood luck\b|\bI believe in you\b",re.I)
@@ -515,6 +532,38 @@ def greeting_after_silence(sequence,pos,scene):
         yield assignments(speaker,continues),[*proof,*verified_parts((sequence.blocks[pos+3],))],set()
 
 
+def price_amount(text):
+    amount = ' '.join(text.casefold().replace('-',' ').split())
+    return int(amount) if re.fullmatch(r'[1-9][0-9]{0,5}',amount) else PRICE_VALUES.get(amount)
+
+
+def lowers_price_after_silence(sequence,pos,scene):
+    """Keep successive price concessions with the named seller."""
+    concession = sequence.row(pos,scene,1)
+    if not bare(concession) or not (lower:=PRICE_CONCESSION.fullmatch(concession.words())):
+        return
+    previous = sequence.row(pos-2,scene,2)
+    if (not bare(previous) or previous.quotes[0].get('basis')!='explicit_reporting_clause'
+            or not (report:=COST_REPORT.fullmatch(gap(previous)))
+            or not (revision:=PRICE_REVISION.search(previous.words()))):
+        return
+    seller = sequence.names(scene).get(report['seller'])
+    buyer = started_by(sequence,pos-1,scene,KEEPS_WATCHING_SELLER)
+    if (not seller or not buyer or seller==buyer or buyer!=started_by(sequence,pos-3,scene,WATCHES_SELLER)
+            or sequence.speaker(previous.quotes[0])!=seller
+            or sequence.speaker(previous.quotes[1]) not in (None,seller)):
+        return
+    following = sequence.text(pos+1)
+    if (not following or sequence.turns.get(pos+1) or not (settled:=SETTLED_PRICE.match(following))
+            or not PRICE_WORDS.search(following,settled.end())
+            or not any(owner==seller for _,_,owner in sequence.subjects(pos+1,scene))):
+        return
+    final, offer, earlier = map(price_amount,(settled['amount'],lower['amount'],revision['amount']))
+    if (all(amount is not None for amount in (final,offer,earlier)) and final<=offer<earlier
+            and (proof:=sequence.proof(pos-3,pos+1,scene,{buyer,seller}))):
+        yield assignments(seller,concession),proof,set()
+
+
 def witnessed_turns(sequence, *, identity_revision=0):
     for pos,group in sequence.turns.items():
         scene = group[0]['scene']
@@ -532,6 +581,8 @@ def witnessed_turns(sequence, *, identity_revision=0):
             if identity_revision>=242:
                 yield from replies_to_repeated_acknowledgment(sequence,pos,scene)
                 yield from questions_after_a_startled_outcry(sequence,pos,scene)
+            if identity_revision>=245:
+                yield from lowers_price_after_silence(sequence,pos,scene)
         elif len(group)==2:
             yield from refuses_addressed_instruction(sequence,pos,scene)
             yield from explains_own_comparison(sequence,pos,scene)

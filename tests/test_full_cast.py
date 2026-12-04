@@ -8329,3 +8329,41 @@ def test_addressed_courtesy_after_check_in_is_spoken_by_the_clerk(source,expecte
     assert witness['block']=='intake' and witness['end']==new['parts'][0]['end']
     assert witness['visible_sha256']==digest(source[witness['start']:witness['end']].encode())
     assert source[new['mention']['start']:new['mention']['end']].startswith(('a ', 'A '))
+
+
+@pytest.mark.parametrize(('bridge','new_price','closing','expected'),[
+    ('Noah kept staring at her.','Twenty-five.','Eventually they settled on eighteen. Mara regretted the final price.',True),
+    ('Noah kept looking at her.','25.','They finally agreed on 18. Mara accepted the price.',True),
+    ('Noah offered a counterproposal.','Twenty-five.','Eventually they settled on eighteen. Mara regretted the final price.',False),
+    ('Mara kept staring at him.','Twenty-five.','Eventually they settled on eighteen. Mara regretted the final price.',False),
+    ('Noah kept staring at her.','Forty.','Eventually they settled on eighteen. Mara regretted the final price.',False),
+    ('Noah kept staring at her.','Twenty-five.','Eventually they settled on eighteen. Noah regretted the final price.',False),
+    ('Noah kept staring at her.','Twenty-five.','Eventually they settled on twenty-eight. Mara regretted the final price.',False),
+])
+def test_named_seller_keeps_successive_price_concessions(bridge,new_price,closing,expected):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    doc = Document('The market','text','revised-offer',[
+        Block('buyer','“Can you do any better?” asked Noah.',{}),
+        Block('first-look','Noah looked at her.',{}),
+        Block('advertised','“All right,” said Mara, sighing. “I might have exaggerated. It’s really only thirty.”',{}),
+        Block('kept-looking',bridge,{}),
+        Block('discount',f'“Fine, then! You got me. {new_price}”',{}),
+        Block('settled',closing,{}),
+    ])
+    prior,new = (plan(doc,{'full_cast':True},rule_revision=rules) for rules in ('faithful-341',RULES))
+    old,new_quote = (next(row for row in result['full_cast']['quotation_fragments']
+                          if row['parts'][0]['block']=='discount') for result in (prior,new))
+    assert new_quote['parts']==old['parts']
+    assert [word for unit in prior['utterances'] for word in words(unit['text'])] == [
+            word for unit in new['utterances'] for word in words(unit['text'])]
+    if not expected:
+        assert new_quote==old
+        return
+    role = next(row for row in new['full_cast']['roles'] if row['id']==new_quote['speaker'])
+    assert role['label']=='Mara' and new_quote['basis']=='verified_cast_report'
+    blocks = {block.id:block.source for block in doc.blocks}
+    proof = new_quote['attribution_witness']['parts']
+    assert [part['block'] for part in proof]==['first-look','advertised','kept-looking','discount','settled']
+    assert all(part['visible_sha256']==digest(blocks[part['block']].encode()) for part in proof)

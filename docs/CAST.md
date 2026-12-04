@@ -51,6 +51,8 @@ A silent beat can fall inside an exchange. When the printed action and resumed g
 
 When the printed check-in action introduces a concierge or clerk and leads into an addressed courtesy, Hamr can cast the clerk for that line. The role is local to the scene, and the narrator reads the check-in action.
 
+In a negotiation, a named seller can keep the next concession when the buyer's silent reaction, the lower amount, and the account of the settled price support the same exchange.
+
 When the preceding narration clearly describes that same person, Hamr can carry the description into the character dossier. An age estimate stays an estimate, and an age at death stays tied to that point in the story. The dossier gives you the source wording and the name reveal that supports the link.
 
 When a narrated sentence clearly names who laughs, that actor can give the reaction after the complete sentence. Hamr keeps all the original words. If two available speech checkers hear extra words in the reaction, Hamr retries it within the book’s retake budget. If the attempts run out, Hamr keeps the narrated sentence and lists the omitted sound under `reaction_omissions` in `companion.json`. Use the recorded utterance ID with `hamr repair JOB --retake ID`, then `hamr resume JOB`, to try that sound again.
