@@ -16,10 +16,34 @@ GAME_CUE = re.compile(
     r'You have entered\b|Health (?:effect|under)\b|'
     r'.{1,90}\((?:Monster|Item|Active|Passive)\)(?:\s*\[|[.!:\s]*$))',re.I)
 OPEN_QUOTE = ('"', '“', '‘', '«')
+ITEM_TITLE = re.compile(
+    r'^(?:This|The) (?:Skill )?(?:Scroll|Tome|Manual|Manuscript) '
+    r'(?:contains|teaches|grants) (?:the )?'
+    r'(?:(?:Common|Uncommon|Rare|Epic|Legendary|Mythic|Unique) )?'
+    r"(?:Skill|Spell|Technique)\s+(?P<title>‘[^’\n]+’|'[^'\n]+')"
+    r'(?:,\s+|\s+)(?:an?|the)\s+',re.I)
 
 
-def protected_blocks(plan):
-    protected = {part['block'] for fragment in plan['full_cast']['quotation_fragments'] for part in fragment['parts']}
+def quoted_item_title(source, fragment):
+    """Identify a catalog title in an item description without assigning a speaker."""
+    if (fragment.get('speaker') is not None or fragment.get('basis') or fragment.get('turn')
+            or fragment.get('continued') or fragment.get('mixed_delimiters') or len(fragment['parts'])!=1):
+        return False
+    title = ITEM_TITLE.match(source)
+    if title is None:
+        return False
+    name = title['title'][1:-1].removesuffix(',')
+    if not name or not name[0].isupper() or any(mark in name for mark in ',.!?:;'):
+        return False
+    part, = fragment['parts']
+    return (part['start'],part['end'])==title.span('title')
+
+
+def protected_blocks(plan, paragraphs):
+    protected = {part['block'] for fragment in plan['full_cast']['quotation_fragments']
+                 for part in fragment['parts']
+                 if part['block'] not in paragraphs
+                 or not quoted_item_title(paragraphs[part['block']].source,fragment)}
     for unit in plan['utterances']:
         cast = unit.get('cast')
         if cast and cast['speaker']!='narrator':
@@ -41,7 +65,7 @@ def paragraphs(job):
     if fresh.source_sha256!=saved['source_sha256'] or fresh.source_sha256!=job['plan']['source_sha256']:
         raise Error('snapshot_changed','The saved reading and EPUB source checksum must agree.')
     paragraphs = {block.id:block for block in fresh.blocks if block.role=='body' and not block.issue}
-    protected = protected_blocks(job['plan'])
+    protected = protected_blocks(job['plan'], paragraphs)
     groups = defaultdict(list)
     for saved_block in saved['blocks']:
         block = paragraphs.get(saved_block['id'])
