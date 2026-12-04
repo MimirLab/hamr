@@ -588,3 +588,16 @@ def test_equivalent_name_spellings_preserve_adjacent_words_and_changed_sounds():
     assert c(notation_observation('Jon asked,','Joan asked.'))!=c('Jon asked,')
     assert c(notation_observation('Jon asked,','John.'))!=c('Jon asked,')
     assert c(notation_observation('Jon counted four birds.','John counted five birds.'))!=c('Jon counted four birds.')
+def test_copyright_account_spelling_requires_the_exact_name_digits_and_clause():
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'Copyright. Copyright 2024 LanternPress710'
+    recognized = 'Copyright! Copyright 2024, LanternPress 710.'
+    assert c(notation_observation(expected,recognized))==c(expected)
+    for different in ('Copyright 2024 LanternPress 710',
+                      'Copyright. Copyright 2025 LanternPress 710.',
+                      'Copyright. Copyright 2024 LanternPress 0710.',
+                      'Copyright. Copyright 2024 LanternPress 711.',
+                      'Copyright. Copyright 2024 LanternPres 710.',
+                      'Copyright. Copyright 2024 LanternPress 710. All rights reserved.'):
+        assert c(notation_observation(expected,different))!=c(expected)

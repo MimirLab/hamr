@@ -157,6 +157,22 @@ def test_epub_title_spelling_preserves_other_speech_disagreements():
         assert compound_observation(unlinked,line,spellings)==(line,None)
 
 
+def test_epub_copyright_heading_keeps_its_audible_boundary_and_printed_owner():
+    source = ('<p id="rights">Copyright</p><p>Copyright © 2024 LanternPress710</p>'
+              '<p>Copyright</p><p>The plain title follows.</p>')
+    nav = '<a href="c.xhtml#rights">Copyright</a>'
+    doc = epub(book({'c':source},['c'],nav))
+    for policy in ({},{'full_cast':True}):
+        prior = plan(doc,policy,rule_revision='faithful-346')
+        current = plan(doc,policy)
+        title,notice,repeat,_ = current['decisions']
+        assert title['source']==prior['decisions'][0]['spoken']=='Copyright'
+        assert title['spoken']=='Copyright.'
+        assert title['source_copyright_heading'][0]['source']=='Copyright'
+        assert notice['spoken']==prior['decisions'][1]['spoken']=='Copyright 2024 LanternPress710'
+        assert repeat['spoken']=='Copyright' and 'source_copyright_heading' not in repeat
+
+
 def test_epub_marks_roman_ordinals_as_spoken_headings_and_keeps_printed_labels():
     body = ('<section id="one" epub:type="chapter"><hgroup>'
             '<h2 epub:type="z3998:ordinal z3998:roman">I</h2><p>Arrival</p></hgroup>'

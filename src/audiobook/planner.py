@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=346
+RULE_NUMBER=347
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -33,6 +33,7 @@ PUBLISHER_EMPHASIS_RULES=rules_since(143)
 SIGNOFF_READING_RULES=rules_since(154)
 CHAPTER_PART_READING_RULES=rules_since(345)
 COPYRIGHT_READING_RULES=rules_since(346)
+COPYRIGHT_HEADING_RULES=rules_since(347)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
@@ -87,6 +88,22 @@ def copyright_readings(block):
             readings.append({'kind':'layout_reading','source_start':start,'source_end':end,'source':match[0],
                              'reading':'Copyright ','origin':'Printed copyright notice'})
     return readings
+
+
+def copyright_headings(document, notices):
+    """Keep a printed heading distinct from the notice that follows it."""
+    from .epub_navigation import chapter_title_occurrences
+
+    candidates = [heading for heading,following in zip(document.blocks,document.blocks[1:])
+                  if following.id in notices and notices[following.id][0]['source_start']==0
+                  and heading.chapter==following.chapter and not heading.issue
+                  and heading.source.strip().casefold()=='copyright']
+    if not candidates:
+        return {}
+    titles = chapter_title_occurrences(document)
+    return {block.id:[{'kind':'layout_reading','source_start':0,'source_end':len(block.source),
+                       'source':block.source,'reading':'Copyright.','origin':'Authored copyright heading'}]
+            for block in candidates if block.role=='heading' or titles.get(block.id)==block.id}
 
 
 def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,preserve_lines=False,*,normalization_audit=None,source=None,literals=(),typed=True):
@@ -335,6 +352,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     from .epub_navigation import chapter_part_readings
 
     chapter_parts = chapter_part_readings(doc) if rule_revision in CHAPTER_PART_READING_RULES else {}
+    copyright_notices = ({b.id:spans for b in doc.blocks if b.id not in overrides and (spans:=copyright_readings(b))}
+                         if rule_revision in COPYRIGHT_READING_RULES else {})
+    copyright_titles = copyright_headings(doc,copyright_notices) if rule_revision in COPYRIGHT_HEADING_RULES else {}
     from .text_evidence import repeated_mail_headers, suspect_characters
 
     character_repairs = repeated_mail_headers(doc.blocks, overrides) if rule_revision in CORROBORATED_CHARACTER_RULES else {}
@@ -488,7 +508,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         labels = numbered.get(b.id,()) if b.id not in overrides else ()
         label_spans = [label.span(b.source) for label in labels]
         chapter_part_spans = chapter_parts.get(b.id,()) if b.id not in overrides else ()
-        copyright_spans = copyright_readings(b) if rule_revision in COPYRIGHT_READING_RULES and b.id not in overrides else ()
+        copyright_spans = copyright_notices.get(b.id,())
+        copyright_title = copyright_titles.get(b.id,()) if b.id not in overrides else ()
         numbered_body = bool(labels) and b.role=='body'
         signoff_spans = ()
         if rule_revision in SIGNOFF_READING_RULES and b.role=='body' and b.id not in overrides:
@@ -498,7 +519,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         reading_projection = {} if casting else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
                                                       unified=unified_source,projected=projected_source,
-                                                      extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans,*copyright_spans],
+                                                      extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans,
+                                                                   *copyright_spans,*copyright_title],
                                                       projection_audit=reading_projection)
         if numbered_body and any(label.start for label in labels):
             text = text.replace('\r','\n')
@@ -654,6 +676,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if label_spans and action=='speak':decisions[-1]['source_numbering']=label_spans
         if chapter_part_spans and action=='speak':decisions[-1]['source_chapter_part']=chapter_part_spans
         if copyright_spans and action=='speak':decisions[-1]['source_copyright_notice']=copyright_spans
+        if copyright_title and action=='speak':decisions[-1]['source_copyright_heading']=copyright_title
         if signoff_spans and action=='speak':decisions[-1]['source_signoff']=list(signoff_spans)
         if normalization_audit:
             decisions[-1]['normalization']=normalization_audit

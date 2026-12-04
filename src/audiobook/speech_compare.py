@@ -15,7 +15,9 @@ from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observatio
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v88'
+POLICY='bounded-english-composed-scale-typed-v89'
+COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
+                               r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}
@@ -551,6 +553,17 @@ def contextual_clock_observation(expected, observed):
     return WRITTEN_CLOCK.sub(matching_time,observed)
 
 
+def copyright_account_observation(expected, observed):
+    """Keep exact spelling and digits when a transcript inserts a word break."""
+    if not (account:=COPYRIGHT_ACCOUNT.fullmatch(expected)):
+        return observed
+    split = r"(?<![\w'’])"+re.escape(account['name'])+r'[ \t]+'+account['digits']+r"(?![\w'’])"
+    joined = re.sub(split,account['name']+account['digits'],observed,flags=re.I)
+    if joined!=observed and comparison_tokens(joined)==comparison_tokens(expected):
+        return joined
+    return observed
+
+
 def notation_observation(expected, observed, *, name_roles=None):
     """Resolve ASR formatting that represents the chosen spoken reading."""
     observed=spoken_currency_observation(expected,observed)
@@ -571,6 +584,7 @@ def notation_observation(expected, observed, *, name_roles=None):
     observed=reference_range_observation(expected,observed)
     observed=contextual_clock_observation(expected,observed)
     observed=reporting_adverb_observation(expected,observed)
+    observed=copyright_account_observation(expected,observed)
     families = {match[1]+match[2].lower() for match in SHA_LABEL.finditer(expected)}
     if families:
         spellings = {'one':'1','two':'2','three':'3'}
