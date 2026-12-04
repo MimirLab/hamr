@@ -1587,6 +1587,9 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
     summary = plan.get('performance')
     if not summary or summary['bound'] or not backend or not voice:
         return False
+    from . import cuda_speech
+    from .dialogue_identity import for_rules
+
     registry = loadjson(RULES_FILE)
     previous = previous or {}
     current_fallbacks = [entry for entry in fallbacks if not entry.get('retired_after_reimport')]
@@ -1609,10 +1612,9 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
     backend_target = {'profile':backend.get('profile'),'runtime':backend.get('runtime_revision'),
                       'archive_sha256':archive_sha256,'model_sha256':backend.get('model_sha256'),
                       'platform':platform}
-    reference = key({'reference_sha256':voice['reference_sha256'],'transcript':voice['transcript']}) if (
-        voice.get('reference_sha256') and voice.get('transcript')) else None
-    pinned_direction = compatible_registry and reference is not None and supports_prose_direction(backend)
-    prose = pinned_direction and summary.get('automatic_scope') == 'prose'
+    supported_prose = compatible_registry and supports_prose_direction(backend)
+    cuda_instruction = (compatible_registry and for_rules(plan.get('rule_revision'))>=254
+                        and cuda_speech.matches_pinned_recipe(backend))
     automatic = registry['automatic_directions']
     full_delivery = summary.get('context_version',1)>=3
     settings = backend.get('settings',{})
@@ -1624,7 +1626,7 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
         selected_voice = (voices or {}).get(unit.get('cast',{}).get('speaker'),voice)
         reference = key({'reference_sha256':selected_voice['reference_sha256'],'transcript':selected_voice['transcript']}) if (
             selected_voice.get('reference_sha256') and selected_voice.get('transcript')) else None
-        pinned_direction = compatible_registry and reference is not None and supports_prose_direction(backend)
+        pinned_direction = supported_prose and reference is not None
         prose = pinned_direction and summary.get('automatic_scope') == 'prose'
         cid = candidate['id']
         legacy_id = None
@@ -1669,9 +1671,14 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
         legacy_direction = candidate.get('instruction') and (recipe in automatic['prose'] or
                             (recipe in automatic['direct_attribution'] and direct_attribution))
         policy_direction = any('policy_cue' in e for e in candidate.get('evidence', ()))
+        scoped_instruction = ('passage_instruction' in candidate or 'scene_score' in candidate)
+        cuda_plain_direction = (cuda_instruction and reference is not None and scoped_instruction
+                                and candidate.get('instruction') and not candidate.get('control_labels')
+                                and not candidate.get('event') and not candidate.get('tuning')
+                                and not scheduled and not candidate.get('narration_instruction')
+                                and candidate['cfg_scale']==1 and candidate['speech']==unit['text']==candidate['synthesis'])
         directed = (prose and (full_delivery or legacy_direction or policy_direction)
-                    or pinned_direction and ('passage_instruction' in candidate or 'scene_score' in candidate)
-                    or scheduled)
+                    or pinned_direction and scoped_instruction or cuda_plain_direction or scheduled)
         enabled = backend.get('runtime_revision') and (summary['mode']=='experimental' or qualified or directed)
         if enabled:
             unit['text'] = candidate['speech']

@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 import pytest
 
-from audiobook import cast_scene, cast_timeline, full_cast, performance
+from audiobook import cast_scene, cast_timeline, cuda_speech, full_cast, performance
 from audiobook.core import digest, key
 from audiobook.intake import inspect_source
 from audiobook.planner import plan
@@ -133,6 +133,42 @@ def test_written_vocal_manner_uses_its_actor_without_model_analysis(tmp_path,ext
     assert directed[0]['performance_candidate']['synthesis'].strip('“”"')=='Put the lantern out,'
     legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-56')
     assert all('scene_score' not in unit['cast'] for unit in legacy['utterances'])
+
+
+def test_gruff_reporting_only_scores_the_exact_quote_in_a_shared_turn(tmp_path):
+    story = ('“We can leave soon,” Mira said.\n\n'
+             'Mira swallowed. “Put the lantern out,” Mira said gruffly. “Pack the maps now.”\n\n'
+             '“He spoke gruffly in the story,” Mira said.\n')
+    doc,analysis,current,mira = setup_scene(tmp_path,story)
+    legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-356')
+    def reading(result):
+        return [(unit['id'],unit['text'],unit['cast']['speaker'],unit['cast']['reading_parts'])
+                for unit in result['utterances']]
+    assert reading(current)==reading(legacy)
+    assert current['full_cast']['quotation_fragments']==legacy['full_cast']['quotation_fragments']
+    quote, = [u for u in current['utterances'] if 'gruff_voice' in
+              u['cast'].get('scene_score',{}).get('changes',{}).values()]
+    next_quote, = [u for u in current['utterances'] if 'Pack the maps now' in u['text']]
+    assert quote['cast']['speaker']==next_quote['cast']['speaker']==mira
+    assert quote['cast']['source_turns']==next_quote['cast']['source_turns']
+    witness, = quote['cast']['scene_score']['source_reports']
+    assert analysis.blocks[witness['block']].source[witness['start']:witness['end']]=='Mira said gruffly.'
+    assert all('scene_score' not in unit['cast'] for unit in legacy['utterances'])
+
+    runtime,package = cuda_speech.official_package()
+    backend = {'profile':cuda_speech.PROFILE,'adapter':cuda_speech.ADAPTER,
+               'runtime_revision':runtime['revision'],'model_sha256':key(package),
+               'settings':{'device':'cuda','parallel':1}}
+    voice = {'reference_sha256':'a'*64,'transcript':'A pinned voice reference.'}
+    original = quote['text']
+    unpinned = deepcopy(current)
+    assert performance.bind(unpinned,{**backend,'model_sha256':'0'*64},voice,voices={mira:voice})
+    assert all('performance' not in unit for unit in unpinned['utterances'])
+    assert performance.bind(current,backend,voice,voices={mira:voice})
+    spoken,options = performance.request(quote)
+    assert spoken==original
+    assert options['instruction']==cast_scene.CHANGES['gruff_voice'][1]
+    assert 'performance' not in next_quote
 
 
 def test_earlier_chapter_and_return_preserve_actor_text_and_prior_receipts(tmp_path):

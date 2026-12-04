@@ -30,6 +30,7 @@ CHANGES = {
     'unsteady_pace':('pace','Let the pacing briefly falter while keeping the line intelligible.'),
     'hoarse_voice':('texture','Add audible hoarseness to the same voice.'),
     'husky_voice':('texture','Give the same voice a warm, breathy grain.'),
+    'gruff_voice':('texture','Give the same voice a dry, gruff grain. Keep the words clear.'),
     'trembling_voice':('texture','Give the same voice a slight tremor.'),
     'strained_voice':('texture','Let the effort of speaking be audible in the same voice.'),
     'short_breath':('breath','Use short breaths at natural phrase boundaries.'),
@@ -53,6 +54,10 @@ ACTION_WITNESS = {
 }
 SPOKEN_REASON = re.compile(r'\b(?:because|in case|so that|which (?:is|was) why)\b',re.I)
 PERSON = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+GRUFF_REPORT = re.compile(
+    rf'[ \t]+(?P<subject>he|she|they|I|we|(?:[Tt]he[ \t]+)?{PERSON})[ \t]+'
+    r'(?:said|asked|answered|replied|added)[ \t]+gruffly[ \t]*(?:[.!?,]|$)')
+REPORT_PRONOUNS = {'he','she','they','i','we'}
 INDIRECT_WARNING = re.compile(
     rf'[ \t]*(?P<speaker>{PERSON}) (?i:warned|cautioned) {PERSON} (?i:that (?:the|a|an) '
     r'(?P<object>[\w-]+(?:[ \t]+[\w-]+){0,4}?) (?:is|are|was|were|had|has|could|might|would|will) '
@@ -320,6 +325,67 @@ def report_directions(analysis, reports, roles):
             roles.setdefault(role,[]).append({**event,'id':key(event)[:24]})
 
 
+def exact_report_directions(analysis, utterances, counts):
+    """Apply an attached vocal manner to the quoted range that it describes."""
+    from .dialogue_analysis import visible_source
+
+    quotes = {}
+    visible = {}
+    for fragment in analysis.discovery['quotation_fragments']:
+        role = fragment.get('speaker')
+        if (role not in analysis.roles or role=='narrator' or fragment['kind']!='dialogue'
+                or fragment.get('basis') not in (
+                    'explicit_reporting_clause','direct_attribution','verified_cast_report','manual')
+                or not fragment.get('turn') or len(fragment['parts'])!=1
+                or fragment.get('speakers')):
+            continue
+        part, = fragment['parts']
+        block,start,end = part['block'],part['start'],part['end']
+        if block not in visible:
+            visible[block] = visible_source(analysis.blocks[block])
+        text = visible[block]
+        report = GRUFF_REPORT.match(text,end) if text[end-1:end] in ('”','"','’',"'") else None
+        if not report:
+            continue
+        subject = report['subject'].casefold()
+        identity = analysis.roles[role]
+        if subject not in REPORT_PRONOUNS and subject not in {
+                name.casefold() for name in (identity['label'],*identity.get('aliases',()))}:
+            continue
+        witness = anchor(analysis,{'block':block,'start':report.start('subject'),
+                                  'end':report.end(),'text':text[report.start('subject'):report.end()]})
+        if witness:
+            quotes[role,fragment['turn'],block,start,end] = (fragment['scene'],witness)
+
+    applied = set()
+    for unit in utterances:
+        cast = unit['cast']
+        if cast['kind']!='dialogue' or len(cast['evidence'])!=1 or len(cast['source_turns'])!=1:
+            continue
+        evidence, = cast['evidence']
+        role = cast['speaker']
+        turn, = cast['source_turns']
+        locator = role,turn,evidence['block'],evidence['start'],evidence['end']
+        if locator not in quotes:
+            continue
+        scene,witness = quotes[locator]
+        event = key([role,turn,witness,'gruff_voice'])[:24]
+        previous = cast.get('scene_score')
+        score = ({**previous} if previous else
+                 {'role':role,'scene':scene,'turn':[turn],'action':'none','changes':{},'claims':[],'events':[]})
+        score.pop('id',None)
+        changes = dict(score['changes'])
+        changes.pop('texture',None)
+        score['changes'] = dict(list({'texture':'gruff_voice',**changes}.items())[:3])
+        score['events'] = [*score['events'],event]
+        score['source_reports'] = [*score.get('source_reports',()),witness]
+        cast['scene_score'] = {**score,'id':key(score)[:24]}
+        applied.add(event)
+        if previous is None:
+            counts[role] += 1
+    return len(applied)
+
+
 def explanation_directions(analysis, roles):
     from .boundaries import sentence_spans
     from .cast_evidence import attested_explanations
@@ -459,8 +525,11 @@ def projected(analysis, utterances, ledger, biographies, *, source_reports=False
         events=sorted(transitions_by_role[role,sequence],key=start_of)
         passages.sort(key=lambda row:time_of(row[0]))
         counts[role]+=score_sequence(role,passages,events,time_of,scope_of,start_of)
+    exact_events = 0
+    if source_reports and analysis.discovery['identity_revision']>=254:
+        exact_events = exact_report_directions(analysis,utterances,counts)
     return {'scored_passages':sum(counts.values()),'roles':{role:count for role,count in counts.items() if count},
-            'unresolved':unresolved,'events':sum(map(len,roles.values())),
+            'unresolved':unresolved,'events':sum(map(len,roles.values()))+exact_events,
             **({'story_time':transitions} if transitions else {})}
 
 
