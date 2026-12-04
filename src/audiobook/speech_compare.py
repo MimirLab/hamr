@@ -15,7 +15,7 @@ from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observatio
 from .spoken_forms import roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v87'
+POLICY='bounded-english-composed-scale-typed-v88'
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
 SMALL_VALUES={s:n for n,s in enumerate(SMALL)}
 TENS_VALUES={s:n*10 for n,s in enumerate(TENS) if s}

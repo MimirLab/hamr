@@ -262,7 +262,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         j=store.get(jid); utterances=j['plan']['utterances']
         from . import performance
         from .cast_name_qa import check_spellings, name_roles
+        from .chapter_spelling import compound_observation, title_spellings
         roles = name_roles(j)
+        chapter_spellings = title_spellings(j)
         if recheck: require_review=True
         if require_review: all_clips=True
         listening_keys={r['clip_key'] for r in j.get('listening_findings',[]) if r['status']=='open'}
@@ -303,6 +305,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             observed=audible_text(row,row['audio_seconds'])
             lexical = performance.lexical_observation(u,observed)
             comparison_text=notation_observation(u['text'],lexical,name_roles=roles) if roles else notation_observation(u['text'],lexical)
+            comparison_text,chapter_spelling=compound_observation(u,comparison_text,chapter_spellings)
             sound=performance.authored_sound_observation(u,observed,comparison_text)
             ref=comparison_tokens(u['text']);hyp=comparison_tokens(comparison_text);edits=distance(ref,hyp);errors+=edits;words+=len(ref)
             expected_numbers=re.findall(r'(?<!\w)[+-]?\d+(?:[.,]\d+)*',u['text']); observed_numbers=re.findall(r'(?<!\w)[+-]?\d+(?:[.,]\d+)*',row['text'])
@@ -346,11 +349,14 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             rows.append({**row,'expected':u['text'],'source_blocks':u['sources'],'listening_findings':findings,'comparison_text':comparison_text,'ASR_segments_wholly_after_audio':len(row['segments'])-len(plausible),'word_errors':edits,'reference_words':len(ref),'wer':edits/max(1,len(ref)),'raw_word_errors':literal_edits,'raw_reference_words':len(literal_ref),'raw_wer':literal_edits/max(1,len(literal_ref)),'comparison_quantities_expected':quantities(ref),'comparison_quantities_observed':quantities(hyp),'expected_numbers':expected_numbers,'asr_numbers':observed_numbers,'missing_parenthetical_counts':missing_counts,'observation_warnings':warnings,'flags':flags,'retake_action':retake_action})
             if challenger:=historical_challengers.get((u['id'],row['pcm_sha256'])):
                 compared=notation_observation(u['text'],performance.lexical_observation(u,challenger['text']))
+                compared,_=compound_observation(u,compared,chapter_spellings)
                 other=comparison_tokens(compared)
                 rows[-1]['challenger_observation']={**challenger,'comparison_text':compared,
                                                    'word_edits':distance(ref,other),'agrees_with_primary':other==hyp}
             if residual:
                 rows[-1]['residual_word_edits'] = residual
+            if chapter_spelling:
+                rows[-1]['chapter_spelling_resolution'] = chapter_spelling
             if event:=(u.get('performance') or {}).get('event'):
                 rows[-1]['expected_intentional_event']={k:event[k] for k in ('kind','position')}
             if reaction:=u.get('reaction'):

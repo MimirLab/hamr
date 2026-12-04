@@ -115,6 +115,48 @@ def test_epub_chapter_parts_require_a_matching_navigation_title_and_link():
     assert comparison_tokens(notation_observation(later,'The Northern Wall, Part XXI.'))==comparison_tokens(later)
 
 
+def test_epub_title_spelling_preserves_other_speech_disagreements():
+    from dataclasses import asdict
+
+    from audiobook.chapter_spelling import compound_observation,title_spellings
+    from audiobook.speech_compare import comparison_tokens,notation_observation
+
+    title = '9. Duskmantle Warden (VI)'
+    contents = f'<h1>Contents</h1><p><a href="north.xhtml#title">{title}</a></p><h2>{title}</h2>'
+    body = f'<h1 id="title">{title}</h1><p>The Duskmantle Warden waited near the Dusk Mantle Highlands.</p>'
+    nav = f'<a href="contents.xhtml">Contents</a><a href="north.xhtml#title">{title}</a>'
+
+    def fixture(extra=''):
+        return epub(book({'contents':contents,'north':body+extra},['contents','north'],nav))
+
+    document = fixture()
+    spellings = title_spellings({'document':asdict(document)})
+    competing = [title_spellings({'document':asdict(fixture(extra))})
+                 for extra in ('<p>Dusk-Mantle Warden.</p>','<p>He saw the Dusk Mantle.</p>')]
+    for mode in ({}, {'full_cast':True}):
+        units = plan(document,mode)['utterances']
+        titles = [unit for unit in units if unit['text']=='Duskmantle Warden, part six']
+        assert len(titles)==2
+        for unit in titles:
+            original = notation_observation(unit['text'],'Dusk Mantle Warden. Part 6.')
+            compared,proof = compound_observation(unit,original,spellings)
+            assert comparison_tokens(compared)==comparison_tokens(unit['text'])
+            assert proof['chapter_title_block']==titles[1]['sources'][0]
+            assert proof['source_block']==unit['sources'][0]
+            assert proof['printed']=='Duskmantle' and proof['observed']=='Dusk Mantle'
+            assert proof['original_comparison_text']==original
+            for spellings_with_alternate in competing:
+                assert compound_observation(unit,original,spellings_with_alternate)==(original,None)
+            for altered in ('Dusk Metal Warden. Part 6.', 'Dusk Mantle Warden.',
+                            'Dusk Mantle Warden. Part 7.', 'Dusk Mantle Guard. Part 6.'):
+                compared = notation_observation(unit['text'],altered)
+                assert compound_observation(unit,compared,spellings)==(compared,None)
+        unlinked = next(unit for unit in units if unit['sources'] not in [u['sources'] for u in titles]
+                        and 'Duskmantle Warden (VI)' in unit['text'])
+        line = unlinked['text'].replace('Duskmantle','Dusk Mantle')
+        assert compound_observation(unlinked,line,spellings)==(line,None)
+
+
 def test_epub_marks_roman_ordinals_as_spoken_headings_and_keeps_printed_labels():
     body = ('<section id="one" epub:type="chapter"><hgroup>'
             '<h2 epub:type="z3998:ordinal z3998:roman">I</h2><p>Arrival</p></hgroup>'

@@ -14,8 +14,8 @@ from .typed_readings import decimal
 CHAPTER_PART = re.compile(r'[ \t]+\(([IVXLCDM]+)\)[ \t]*$')
 
 
-def chapter_part_readings(document):
-    """Give a Roman suffix its spoken part number when EPUB navigation anchors it."""
+def chapter_title_occurrences(document, eligible=None):
+    """Map printed titles and their linked copies to the navigation target block."""
     if document.format!='epub':
         return {}
     navigation = {(entry['path'], ' '.join(entry['label'].split()), entry['anchor'])
@@ -27,40 +27,56 @@ def chapter_part_readings(document):
     titles = {}
     seen = set()
     for block in document.blocks:
-        if block.role not in ('heading','body') or block.issue or '\n' in block.source:
+        if (block.role not in ('heading','body') or block.issue or '\n' in block.source
+                or (eligible is not None and block.id not in eligible)):
             continue
-        match = CHAPTER_PART.search(block.source)
-        if not match or not block.source[:match.start()].strip() or not (value:=roman(match[1])):
-            continue
-        start,end = match.start(1)-1,match.end(1)+1
         loc = block.locator
-        if any(span['source_start']<end and start<span['source_end'] for span in loc.get('inline_semantics',())
-               if span['kind'] in (HEADING_ORDINAL,'hidden','literal','note_reference','pronunciation_hint',
-                                    'ruby','layout_reading','typed_reading')):
-            continue
         label = ' '.join(block.source.split())
-        span = {'kind':'layout_reading','source_start':start,'source_end':end,'source':block.source[start:end],
-                'reading':', part '+decimal(str(value)),'value':value,'origin':'EPUB chapter label with a Roman part'}
-        candidates[block.id] = (block,label,span)
+        candidates[block.id] = (block,label)
         chapter = loc.get('chapter_id','')
         route = chapter.split(':',2)[-1] if chapter.startswith('epub:') else ''
         path,separator,anchor = route.partition('#')
         if (chapter not in seen and separator and path==loc.get('path') and label==' '.join(block.chapter.split())
                 and (path,label,anchor) in navigation):
-            titles[block.id] = (label,span)
+            titles[block.id] = label
             seen.add(chapter)
-    readings = {block:[span] for block,(_,span) in titles.items()}
-    for identifier,(block,label,span) in candidates.items():
-        if identifier in readings:
+    occurrences = {block:block for block in titles}
+    for identifier,(block,label) in candidates.items():
+        if identifier in occurrences:
             continue
         for link in block.links:
             destination = link.get('destination','')
             if link.get('kind')!='hyperlink' or ' '.join(link.get('label','').split())!=label:
                 continue
             if destination.startswith('source.html#') and (target:=destination.removeprefix('source.html#')) in titles:
-                if titles[target][0]==label:
-                    readings[identifier] = [{**span,'chapter_title_block':target}]
+                if titles[target]==label:
+                    occurrences[identifier] = target
                     break
+    return occurrences
+
+
+def chapter_part_readings(document):
+    """Give a Roman suffix its spoken part number when EPUB navigation anchors it."""
+    if document.format!='epub':
+        return {}
+    spans = {}
+    for block in document.blocks:
+        match = CHAPTER_PART.search(block.source)
+        if not match or not block.source[:match.start()].strip() or not (value:=roman(match[1])):
+            continue
+        start,end = match.start(1)-1,match.end(1)+1
+        if any(span['source_start']<end and start<span['source_end']
+               for span in block.locator.get('inline_semantics',())
+               if span['kind'] in (HEADING_ORDINAL,'hidden','literal','note_reference','pronunciation_hint',
+                                    'ruby','layout_reading','typed_reading')):
+            continue
+        spans[block.id] = {'kind':'layout_reading','source_start':start,'source_end':end,
+                           'source':block.source[start:end],'reading':', part '+decimal(str(value)),
+                           'value':value,'origin':'EPUB chapter label with a Roman part'}
+    readings = {}
+    for identifier,target in chapter_title_occurrences(document,spans).items():
+        span = spans[identifier]
+        readings[identifier] = [span if identifier==target else {**span,'chapter_title_block':target}]
     return readings
 
 
