@@ -319,6 +319,8 @@ A tag such as “came Mira’s voice from the next room” identifies the owner 
 
 An explicit vocal direction in a reporting tag follows the dialogue it describes. In “Put the lantern out,” Mira said hoarsely, Mira’s line carries the hoarseness and the narrator reads the tag. Other scenes, including an earlier telling of the same line, use their own evidence.
 
+When the narration explicitly describes terror in the same actor whose pleas surround a sob, Hamr scopes the frightened delivery to those lines and keeps the sob report with the narrator. The plan records the passage that establishes the terror.
+
 When the speaker is unverified, Hamr sets the reporting tag aside as evidence about named relationships. The dossier can still use the surrounding narration, and the tag stays in the audiobook and cast review.
 
 Dossier claims keep the source lines that link a pronoun to its character. A spoken promise supplies evidence for the promise, and a separate account of what happened can support the event itself. The dossier links each claim to the relevant passages.

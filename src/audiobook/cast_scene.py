@@ -60,6 +60,14 @@ GRUFF_REPORT = re.compile(
     rf'[ \t]+{REPORT_SUBJECT}[ \t]+'
     r'(?:said|asked|answered|replied|added)[ \t]+gruffly[ \t]*(?:[.!?,]|$)')
 SOB_BETWEEN_QUOTES = re.compile(rf'[ \t]+(?P<report>{REPORT_SUBJECT}[ \t]+sobbed\.)[ \t]+')
+TERROR_NOTICE = re.compile(
+    rf'\b{PERSON} (?:felt|sensed) from (?P<target>him|her|them|(?:[Tt]he[ \t]+)?{PERSON}) '
+    r'was (?:(?:naked|raw|sheer|pure|unmistakable) )?(?:horror|terror|panic)\.'
+    r'(?:[ \t]+(?:He|She|They) could see it (?:stark )?(?:on|in) (?P<face>his|her|their) face\.)?[ \t]*$')
+TERROR_PRONOUNS = {'him':('he','his'),'her':('she','her'),'them':('they','their')}
+PLEA = re.compile(r'\b(?:help (?:me|us)|save (?:me|us)|please|mercy)\b',re.I)
+TERROR_PLEA = 'Plead in terror. Let the first word break on a sharp, shaky breath. Keep every word intelligible.'
+TERROR_PLEA_REVISION = 257
 REPORT_PRONOUNS = {'he','she','they','i','we'}
 EXACT_REPORT_BASES = {'explicit_reporting_clause','direct_attribution','verified_cast_report','manual'}
 PAIRED_REPORT_BASES = EXACT_REPORT_BASES|{'enhanced_cast'}
@@ -330,6 +338,25 @@ def report_directions(analysis, reports, roles):
             roles.setdefault(role,[]).append({**event,'id':key(event)[:24]})
 
 
+def preceding_terror(analysis, text, first, following, subject, names):
+    block,start = first['block'],first['start']
+    if not any(PLEA.search(text[row['start']:row['end']]) for row in (first,following)):
+        return None
+    report = TERROR_NOTICE.search(text,max(0,start-200),start)
+    if not report:
+        return None
+    target = report['target'].casefold()
+    if target in TERROR_PRONOUNS:
+        pronoun,face = TERROR_PRONOUNS[target]
+        if subject!=pronoun or report['face'] not in (None,face):
+            return None
+    elif target not in names or report['face']:
+        return None
+    end = report.end()
+    return anchor(analysis,{'block':block,'start':report.start(),'end':end,
+                            'text':text[report.start():end]})
+
+
 def exact_report_directions(analysis, utterances, counts):
     """Apply an attached vocal manner to the quoted range that it describes."""
     from .dialogue_analysis import visible_source
@@ -338,6 +365,7 @@ def exact_report_directions(analysis, utterances, counts):
     visible = {}
     fragments = analysis.discovery['quotation_fragments']
     paired_reports = analysis.discovery['identity_revision']>=255
+    terror_pleas = analysis.discovery['identity_revision']>=TERROR_PLEA_REVISION
     bases = PAIRED_REPORT_BASES if paired_reports else EXACT_REPORT_BASES
     for index,fragment in enumerate(fragments):
         role = fragment.get('speaker')
@@ -371,18 +399,20 @@ def exact_report_directions(analysis, utterances, counts):
             continue
         subject = report['subject'].casefold()
         identity = analysis.roles[role]
-        if subject not in REPORT_PRONOUNS and subject not in {
-                name.casefold() for name in (identity['label'],*identity.get('aliases',()))}:
+        names = {name.casefold() for name in (identity['label'],*identity.get('aliases',()))}
+        if subject not in REPORT_PRONOUNS and subject not in names:
             continue
         report_start = report.start('subject')
         report_end = report.end() if change=='gruff_voice' else report.end('report')
         witness = anchor(analysis,{'block':block,'start':report_start,'end':report_end,
                                   'text':text[report_start:report_end]})
         if witness:
+            terror = (preceding_terror(analysis,text,part,targets[1]['parts'][0],subject,names)
+                      if terror_pleas and len(targets)==2 else None)
             for target in targets:
                 target_part, = target['parts']
                 locator = role,target['turn'],block,target_part['start'],target_part['end']
-                quotes[locator] = (target['scene'],witness,change)
+                quotes[locator] = (target['scene'],witness,change,terror)
 
     applied = set()
     for unit in utterances:
@@ -395,8 +425,8 @@ def exact_report_directions(analysis, utterances, counts):
         locator = role,turn,evidence['block'],evidence['start'],evidence['end']
         if locator not in quotes:
             continue
-        scene,witness,change = quotes[locator]
-        event = key([role,turn,witness,change])[:24]
+        scene,witness,change,terror = quotes[locator]
+        event = key([role,turn,witness,change,*([terror] if terror else [])])[:24]
         previous = cast.get('scene_score')
         score = ({**previous} if previous else
                  {'role':role,'scene':scene,'turn':[turn],'action':'none','changes':{},'claims':[],'events':[]})
@@ -406,6 +436,8 @@ def exact_report_directions(analysis, utterances, counts):
         score['changes'] = dict(list({'texture':change,**changes}.items())[:3])
         score['events'] = [*score['events'],event]
         score['source_reports'] = [*score.get('source_reports',()),witness]
+        if terror:
+            score['source_terror'] = terror
         cast['scene_score'] = {**score,'id':key(score)[:24]}
         applied.add(event)
         if previous is None:
@@ -657,8 +689,12 @@ def compose(plan,document,registry,disabled):
         restricted=FORM_AXES.get(prior.get('recipe'),set())
         if prior.get('event'):
             restricted=restricted|{'initiation','breath'}
+        if score.get('source_terror'):
+            restricted=restricted|{'texture','pace','projection'}
         added=[CHANGES[change][1] for axis,change in score['changes'].items() if axis not in restricted]
-        if not prior and score['action']!='none':
+        if score.get('source_terror'):
+            added.insert(0,TERROR_PLEA)
+        elif not prior and score['action']!='none':
             added.insert(0,ACTIONS[score['action']])
         if not added:
             continue

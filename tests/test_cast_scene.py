@@ -202,6 +202,50 @@ def test_an_interposed_sob_only_directs_matching_verified_quotes(tmp_path,betwee
         assert candidate['neutral']==unit['text']
 
 
+@pytest.mark.parametrize(('report','sob','second','expected'),[
+    ('All Mira felt from him was sheer terror. She could see it on his face.','He sobbed.','Ben',True),
+    ('All Mira sensed from Ben was raw panic.','Ben sobbed.','Ben',True),
+    ('Mira felt sheer terror herself.','He sobbed.','Ben',False),
+    ('All Mira felt from Jon was sheer terror.','Ben sobbed.','Ben',False),
+    ('All Mira felt from her was sheer terror.','He sobbed.','Ben',False),
+    ('All Mira felt from him was sheer terror. She could see it on her face.','He sobbed.','Ben',False),
+    ('All Mira felt from him was sheer terror.','He sobbed.','Jon',False),
+])
+def test_exact_terror_is_directed_at_the_actor_pleading_through_sobs(report,sob,second,expected):
+    from audiobook import cast_analysis
+    from audiobook.core import Block, Document
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import RULES
+
+    words = ('“Help me!”','“Please!”')
+    body = f'{report} {words[0]} {sob} {words[1]}'
+    doc = Document('The gate','text','terror-test',[
+        Block('intro','“It’s open,” said Ben. “I can see it,” said Jon.',{}),Block('body',body,{})])
+    discovery = full_cast.Analysis(doc,{},identity_revision=for_rules(RULES),shared_speech=True)
+    roles = {row['label']:role for role,row in discovery.roles.items()}
+    targets = [row for row in cast_analysis.targets(discovery) if row['parts'][0]['block']=='body']
+    decisions = {row['id']:{'parts':row['proof'],'request_sha256':'review','speaker':roles[role]}
+                 for row,role in zip(targets,('Ben',second),strict=True)}
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'profile':None,
+               'identity':{},'decisions':decisions,'oversized':[],
+               'runs':[{'request_sha256':'review','targets':list(decisions),'source':[
+                   {'block':'body','start':0,'end':len(body),'visible_sha256':digest(body.encode())}]}]}
+    policy = {'full_cast':{'analysis':{**receipt,'sha256':key(receipt)}}}
+    before = plan(doc,policy,rule_revision='faithful-362')
+    current = plan(doc,policy)
+    assert before['full_cast']['quotation_fragments']==current['full_cast']['quotation_fragments']
+    assert [(unit['text'],unit['cast']['speaker']) for unit in before['utterances']]==[
+        (unit['text'],unit['cast']['speaker']) for unit in current['utterances']]
+    directed = [unit for unit in current['utterances'] if unit['cast'].get('scene_score',{}).get('source_terror')]
+    assert [unit['text'] for unit in directed]==(list(words) if expected else [])
+    for unit in directed:
+        assert unit['cast']['speaker']==roles['Ben']
+        part = unit['cast']['scene_score']['source_terror']
+        assert body[part['start']:part['end']].rstrip()==report
+        assert unit['performance_candidate']['instruction']==cast_scene.TERROR_PLEA
+        assert unit['performance_candidate']['synthesis']==unit['text']
+
+
 def test_earlier_chapter_and_return_preserve_actor_text_and_prior_receipts(tmp_path):
     onset='The injury made Mira stumble at the beginning of every sentence.'
     _,analysis,result,mira=setup_scene(tmp_path,
