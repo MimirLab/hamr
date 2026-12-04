@@ -642,3 +642,51 @@ def test_copyright_account_spelling_requires_the_exact_name_digits_and_clause():
                       'Copyright. Copyright 2024 LanternPres 710.',
                       'Copyright. Copyright 2024 LanternPress 710. All rights reserved.'):
         assert c(notation_observation(expected,different))!=c(expected)
+
+
+def test_display_transition_notation_requires_the_exact_source_and_endpoints():
+    from audiobook.cast_displays import ROLE
+    from audiobook.core import digest
+    from audiobook.display_speech_qa import transition_observation, transition_sources
+
+    cases = [
+        ('Iron Guard II -> III','Iron Guard two to three','Iron Guard, 2-3.','dash_between_ranks',
+         ['Iron Guard, 2 3.', 'Iron Guard, 3-2.', 'Iron Guard, 2-4.', 'Iron Guard, 2-3-4.']),
+        ('Iron Guard [Rare] -> Steel Guard [Legendary]','Iron Guard, Rare, to Steel Guard, Legendary',
+         'Iron Guard, rare. 2 Steel Guard, Legendary.','numeral_at_connector',
+         ['Iron Guard, rare. 3 Steel Guard, Legendary.', 'Iron Guard, rare. 2 Stone Guard, Legendary.',
+          'Iron Guard, rare. 2 Steel Guard, Epic.', 'Iron Guard, rare. Steel Guard, Legendary.']),
+        ('Iron Guard [ Common (E) XII -> Uncommon (E) VI ]',
+         'Iron Guard, Common, E, twelve to Uncommon, E, six',
+         'Iron Guard Common E twelve 2 Uncommon E six.','numeral_at_connector',
+         ['Iron Guard Common E eleven 2 Uncommon E six.']),
+    ]
+    for source,planned,readback,form,incorrect in cases:
+        printed = {'id':'upgrade','role':'body','source':source,'locator':{}}
+        job = {'plan':{'full_cast':True},'document':{'blocks':[printed]}}
+        sources = transition_sources(job)
+        witness = {'block':'upgrade','start':0,'end':len(source),'sha256':digest(source.encode())}
+        unit = {'text':planned,'cast':{'speaker':ROLE,'evidence':[witness]}}
+        compared,evidence = transition_observation(unit,readback,sources)
+        assert compared==planned and evidence['transcribed_form']==form
+        for wrong in incorrect:
+            assert transition_observation(unit,wrong,sources)==(wrong,None)
+        assert transition_observation({**unit,'cast':{'speaker':'narrator','evidence':[witness]}},
+                                      readback,sources)==(readback,None)
+        changed = {**witness,'sha256':digest(b'unrelated')}
+        assert transition_observation({**unit,'cast':{'speaker':ROLE,'evidence':[changed]}},
+                                      readback,sources)==(readback,None)
+        protected = {**printed,'locator':{'inline_semantics':[{'kind':'literal'}]}}
+        assert transition_sources({**job,'document':{'blocks':[protected]}})=={}
+
+
+def test_display_count_does_not_treat_a_contested_quantity_as_a_connector():
+    from audiobook.cast_displays import ROLE
+    from audiobook.core import digest
+    from audiobook.display_speech_qa import transition_observation
+
+    source = 'Treasure: 1 drop -> 2 drops'
+    witness = {'block':'upgrade','start':0,'end':len(source),'sha256':digest(source.encode())}
+    unit = {'text':'Treasure: one drop to two drops','cast':{'speaker':ROLE,'evidence':[witness]}}
+    observed = 'Treasure, one drop, 2 two drops.'
+    assert transition_observation(unit,observed,{'upgrade':source})==(observed,None)

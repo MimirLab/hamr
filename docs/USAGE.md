@@ -464,6 +464,8 @@ Full Cast groups isolated name disagreements by the printed name and includes sa
 
 The checker compares alternate spellings of acknowledgments at the same spoken site. It also allows a transcription space inside a printed codename when all letters and digits match, including leading zeros.
 
+For a source-verified Game Interface upgrade, the speech checker can read a dash between the exact ranks as transition notation. It can also match a transcript’s “2” to the spoken “to” in a verified rarity transition. Both endpoints and all surrounding words have to agree. The report keeps the original transcript and the source evidence.
+
 During independent speech checks, `hamr status JOB` shows the last saved stage and how many takes that stage has checked. The JSON output also retains the primary observation counts. The saved checkpoint can be inspected after an interruption.
 
 Speech QA can also match a recognizer's split spelling to a joined word in a navigation-confirmed EPUB chapter title or linked contents entry. Every other word has to agree. If the book also prints the divided spelling, the surrounding name must identify a different phrase. The report retains the original transcript and the chapter title used as evidence.
