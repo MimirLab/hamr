@@ -9,6 +9,7 @@
 - The staged CUDA adapter can stay loaded during CPU dialogue timing checks when the resident pipeline has enough system RAM.
 - Full Cast can propose exact EPUB game-interface passages from the edition's formatting and wording, then export the suggestion with an explicitly chosen voice. Quoted skill titles can stay within a printed item description. Standalone written impacts such as “BOOM!” stay in the reading when they share the interface style.
 - EPUB chapter labels and their matching contents links read a source-confirmed Roman suffix as a spoken part number.
+- Hamr announces the number at EPUB navigation targets with a printed decimal chapter heading. The source title and chapter destination retain their printed text.
 - Full Cast can attribute a brief greeting reply when the same character is established as the person being greeted and is directly addressed again after a newcomer appears.
 
 - If both speech checkers recover a casting reference except for its final word, Full Cast can keep the two complete opening sentences. It uses a quiet cut, checks the excerpt with both readers, and records its relationship to the original take.

@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=368
+RULE_NUMBER=369
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -36,6 +36,7 @@ COPYRIGHT_READING_RULES=rules_since(346)
 COPYRIGHT_HEADING_RULES=rules_since(347)
 EPUB_CHAPTER_HEADING_RULES=rules_since(348)
 EPUB_CONTINUOUS_HEADING_RULES=rules_since(349)
+EPUB_NUMBERED_HEADING_RULES=rules_since(369)
 NUMERIC_TRANSITION_RULES=rules_since(354)
 WRITTEN_PROGRESSION_RULES=rules_since(359)
 DISPLAY_LABEL_READINGS=rules_since(360)
@@ -361,6 +362,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     protected_readings={}
     heading_ids={item['source_block'] for item in document_policy.get('structure',{}).get('chapters',[])}
     epub_headings = set()
+    chapter_number_cues = (rule_revision in EPUB_NUMBERED_HEADING_RULES
+                           and doc.language.casefold().partition('-')[0]=='en')
     if continuous and rule_revision in EPUB_CHAPTER_HEADING_RULES:
         from .epub_navigation import chapter_title_occurrences
 
@@ -392,7 +395,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     from .source_numbering import collect as source_numbering, split_numbered
 
     numbered = source_numbering(doc) if rule_revision in NUMBERING_RULES else {}
-    from .epub_navigation import chapter_part_readings
+    from .epub_navigation import chapter_number_reading, chapter_part_readings
 
     chapter_parts = chapter_part_readings(doc) if rule_revision in CHAPTER_PART_READING_RULES else {}
     copyright_notices = ({b.id:spans for b in doc.blocks if b.id not in overrides and (spans:=copyright_readings(b))}
@@ -579,6 +582,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                 display_labels = sorted([*display_labels,*counts],key=lambda span:span['source_start'])
         occupied = [*label_spans,*signoff_spans,*chapter_part_spans,*copyright_spans,*copyright_title,
                     *display_labels,*(span for span,_ in source_readings.paragraph_spans)]
+        chapter_number = (chapter_number_reading(b,occupied)
+                          if chapter_number_cues and b.id in epub_headings else ())
+        occupied.extend(chapter_number)
         rank_modifiers = ()
         if rule_revision in RANK_MODIFIER_READINGS and b.id not in overrides and b.role in ('body','heading'):
             from .rank_modifiers import source_spans as rank_modifier_spans
@@ -593,7 +599,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         reading_projection = {} if casting else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
                                                       unified=unified_source,projected=projected_source,
-                                                      extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans,
+                                                      extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans,*chapter_number,
                                                                    *copyright_spans,*copyright_title,*display_labels,
                                                                    *rank_modifiers,*decorative_face],
                                                       projection_audit=reading_projection)
@@ -751,6 +757,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if label_spans and action=='speak':decisions[-1]['source_numbering']=label_spans
         if chapter_part_spans and action=='speak':decisions[-1]['source_chapter_part']=chapter_part_spans
         if b.id in epub_headings and action=='speak': decisions[-1]['source_chapter_heading']='EPUB navigation target'
+        if chapter_number and action=='speak':decisions[-1]['source_chapter_number']=list(chapter_number)
         if copyright_spans and action=='speak':decisions[-1]['source_copyright_notice']=copyright_spans
         if copyright_title and action=='speak':decisions[-1]['source_copyright_heading']=copyright_title
         if signoff_spans and action=='speak':decisions[-1]['source_signoff']=list(signoff_spans)

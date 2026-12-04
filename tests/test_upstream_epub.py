@@ -136,11 +136,11 @@ def test_epub_title_spelling_preserves_other_speech_disagreements():
     for mode in ({}, {'full_cast':True}):
         units = plan(document,mode)['utterances']
         titles = [unit for unit in units if unit['text'] in (
-            'Duskmantle Warden, part six','9. Duskmantle Warden, part six')]
+            'Duskmantle Warden, part six','Chapter nine. Duskmantle Warden, part six')]
         assert [unit['text'] for unit in titles]==[
-            'Duskmantle Warden, part six','9. Duskmantle Warden, part six']
+            'Duskmantle Warden, part six','Chapter nine. Duskmantle Warden, part six']
         for unit in titles:
-            number = '9. ' if unit['text'].startswith('9. ') else ''
+            number = 'Chapter 9. ' if unit['text'].startswith('Chapter ') else ''
             original = notation_observation(unit['text'],number+'Dusk Mantle Warden. Part 6.')
             compared,proof = compound_observation(unit,original,spellings)
             assert comparison_tokens(compared)==comparison_tokens(unit['text'])
@@ -155,8 +155,9 @@ def test_epub_title_spelling_preserves_other_speech_disagreements():
                 compared = notation_observation(unit['text'],number+altered)
                 assert compound_observation(unit,compared,spellings)==(compared,None)
             if number:
-                wrong_number = notation_observation(unit['text'],'10. Dusk Mantle Warden. Part 6.')
-                assert compound_observation(unit,wrong_number,spellings)==(wrong_number,None)
+                for cue in ('Chapter 10. ', ''):
+                    wrong_number = notation_observation(unit['text'],cue+'Dusk Mantle Warden. Part 6.')
+                    assert compound_observation(unit,wrong_number,spellings)==(wrong_number,None)
         unlinked = next(unit for unit in units if unit['sources'] not in [u['sources'] for u in titles]
                         and 'Duskmantle Warden (VI)' in unit['text'])
         line = unlinked['text'].replace('Duskmantle','Dusk Mantle')
@@ -247,15 +248,23 @@ def test_epub_navigation_target_ends_before_following_prose():
     for policy in ({},{'full_cast':True}):
         prior = plan(doc,policy,rule_revision='faithful-347')
         separated = plan(doc,policy,rule_revision='faithful-348')
+        intact = plan(doc,policy,rule_revision='faithful-368')
         revised = plan(doc,policy)
         assert any(target in unit['sources'] and 'Clara waited' in unit['text']
                    for unit in prior['utterances'])
         printed = [row for row in revised['decisions'] if row['source']==title]
         assert [row['block'] for row in printed if 'source_chapter_heading' in row]==[target]
+        assert [row['block'] for row in printed if 'source_chapter_number' in row]==[target]
+        evidence, = next(row for row in printed if row['block']==target)['source_chapter_number']
+        assert title[evidence['source_start']:evidence['source_end']]==evidence['source']=='42.'
         heading = [unit for unit in revised['utterances'] if target in unit['sources']]
         assert [unit['text'] for unit in separated['utterances'] if target in unit['sources']]==[
             '42.','The Sable Door']
-        assert len(heading)==1 and heading[0]['sources']==[target] and heading[0]['text']==title
+        assert [unit['text'] for unit in intact['utterances'] if target in unit['sources']]==[title]
+        assert len(heading)==1 and heading[0]['sources']==[target]
+        assert heading[0]['text']=='Chapter forty two. The Sable Door'
+        assert [unit['text'] for unit in revised['utterances'] if target not in unit['sources']]==[
+            unit['text'] for unit in intact['utterances'] if target not in unit['sources']]
         assert heading[0]['pause_samples']==14400
         assert prior['chapters']==revised['chapters']
         if policy:

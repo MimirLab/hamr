@@ -12,6 +12,7 @@ from .typed_readings import decimal
 
 
 CHAPTER_PART = re.compile(r'[ \t]+\(([IVXLCDM]+)\)[ \t]*$')
+CHAPTER_NUMBER = re.compile(r'([1-9][0-9]{0,2})\.(?=[^\S\n]+[^\W\d_])')
 
 
 def chapter_title_occurrences(document, eligible=None):
@@ -53,6 +54,21 @@ def chapter_title_occurrences(document, eligible=None):
                     occurrences[identifier] = target
                     break
     return occurrences
+
+
+def chapter_number_reading(block, occupied):
+    """Read the leading decimal number of an EPUB navigation target."""
+    match = CHAPTER_NUMBER.match(block.source)
+    if not match:
+        return ()
+    end = match.end()
+    authored = (span for span in block.locator.get('inline_semantics', ())
+                if span['kind'] in (HEADING_ORDINAL,'hidden','literal','note_reference','pronunciation_hint',
+                                    'ruby','layout_reading','typed_reading'))
+    if any(span['source_start'] < end and span['source_end'] > 0 for span in (*authored, *occupied)):
+        return ()
+    return ({'kind':'layout_reading', 'source_start':0, 'source_end':end, 'source':match[0],
+             'reading':f'Chapter {decimal(match[1])}.', 'origin':'Numbered EPUB chapter heading'},)
 
 
 def chapter_part_readings(document):
