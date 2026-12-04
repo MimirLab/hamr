@@ -4750,6 +4750,64 @@ def test_game_interface_speaks_status_and_detailed_labels_without_changing_attri
         assert all(unit['cast']['speaker']==ROLE for unit in after['utterances'] if new['block'] in unit['sources'])
 
 
+def test_letter_grade_modifiers_preserve_exact_source_and_speakers():
+    from audiobook.cast_displays import ROLE
+
+    examples = [
+        ('clearance','C+-ranked dungeon Abyssal Crater has been cleared!',
+         'C plus ranked dungeon Abyssal Crater has been cleared!'),
+        ('entry','You have entered: Dungeon: Abyssal Crater (C+)','You have entered: Dungeon: Abyssal Crater (C plus)'),
+        ('narration','A B+ rank dungeon opened.','A B plus rank dungeon opened.'),
+        ('said','“Bring the S+-grade Inheritance,” Mara said.','“Bring the S plus grade Inheritance,” Mara said.'),
+        ('treasure','Mara brought a B+ treasure.','Mara brought a B plus treasure.'),
+        ('prefix','It was Mortal B+ Grade.','It was Mortal B plus Grade.'),
+        ('paired','Mara brought B+ and A-rank treasures.','Mara brought B plus and A-rank treasures.'),
+        ('minus','Grade: B-.','Grade: B minus.'),
+        ('minus_rank','A B--ranked dungeon opened.','A B minus ranked dungeon opened.'),
+        ('suspended','Mara cleared F- and E-rank dungeons.',None),
+        ('separated','An F- rank guard stood there.',None),
+        ('ordinary','The Appendix (C+) came next.',None),
+        ('outside','Appendix (C+).',None),
+        ('software','The C++ grade calculator ran.',None),
+        ('literal','Mara typed B+-ranked.',None),
+    ]
+    blocks = []
+    for id,source,_ in examples:
+        locator = {}
+        if id=='literal':
+            start = source.index('B+')
+            locator['inline_semantics'] = [{'kind':'literal','source_start':start,'source_end':len(source)-1,
+                                            'source':source[start:-1]}]
+        blocks.append(Block(id,source,locator))
+    document = Document('The dungeon','text','printed-grade-modifiers',blocks)
+    spans = [{'block':block.id,'start':0,'end':len(block.source),
+              'expected_source_sha256':digest(block.source.encode()),'reason':'Printed interface panel.'}
+             for block in blocks[:2]]
+    policy = {'full_cast':{'source_sha256':document.source_sha256,'roles':{
+        ROLE:{'label':'Interface','voice':'cast:hal-9000','displayed_spans':spans}}}}
+    before = plan(document,policy,rule_revision='faithful-366')
+    after = plan(document,policy)
+    assert after['full_cast']['quotation_fragments']==before['full_cast']['quotation_fragments']
+    assert after['chapters']==before['chapters']
+    for (id,source,spoken),old,new in zip(examples,before['decisions'],after['decisions'],strict=True):
+        assert new['source']==old['source']==source
+        assert new['spoken']==(old['spoken'] if spoken is None else spoken)
+        if spoken is None:
+            assert 'source_rank_modifiers' not in new
+            continue
+        [edit] = new['source_rank_modifiers']
+        assert source[edit['source_start']:edit['source_end']]==edit['source']
+        def owners(result):
+            return {unit['cast']['speaker'] for unit in result['utterances']
+                    if any(part['block']==id and part['start']<=edit['source_start']
+                           and edit['source_end']<=part['end'] for part in unit['cast']['evidence'])}
+
+        assert owners(after)==owners(before)
+        if id in ('clearance','entry'):
+            assert owners(after)=={ROLE}
+    assert plan(document)['decisions'][2]['spoken']=='A B plus rank dungeon opened.'
+
+
 @pytest.mark.parametrize('conflict', ['quotation','manual','stale'])
 def test_displayed_speech_rejects_conflicts_and_edited_source(conflict):
     block = Block('notice','“I will go first,” said Mara.' if conflict=='quotation' else 'Vault unlocked.',{})

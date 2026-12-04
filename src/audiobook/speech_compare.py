@@ -12,10 +12,11 @@ from .context_forms import CALENDAR_DAY, MONTH_PATTERN, MONTHS, duration_pair, m
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observation_spellings, pronunciation_roles
+from .rank_modifiers import spoken_notation as rank_notation
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v92'
+POLICY='bounded-english-composed-scale-typed-v93'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -879,7 +880,7 @@ def comparison_tokens(text):
         value = roman(match[2])
         return match[1]+str(value) if value is not None else match[0]
 
-    text=LEGACY_POSSESSIVE.sub("'",text)
+    text=rank_notation(LEGACY_POSSESSIVE.sub("'",text))
     text=SPOKEN_LEVEL_DECADE.sub(lambda match:f"{match['prefix']}{LEVEL_DECADES[match['decade'].casefold()]}s",text)
     text=AMENDMENT_LABEL.sub(amendment,text)
     text=EBOOK.sub('ebook',text)

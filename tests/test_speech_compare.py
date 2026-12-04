@@ -35,6 +35,22 @@ def test_rank_decades_retain_their_number_and_plural_scope():
     assert c('It took 30s to descend one level.') != c('It took thirties to descend one level.')
 
 
+def test_letter_grade_comparison_requires_the_exact_modifier():
+    from audiobook.rank_modifiers import spoken_notation
+
+    expected = 'C+-ranked dungeon Abyssal Crater has been cleared!'
+    assert c(expected)==c('C plus ranked dungeon Abyssal Crater has been cleared.')
+    assert c(expected)==c('c+ ranked dungeon abyssal crater has been cleared.')
+    assert c(expected)!=c('C ranked dungeon Abyssal Crater has been cleared.')
+    assert c(expected)!=c('C minus ranked dungeon Abyssal Crater has been cleared.')
+    assert c(expected)!=c('B plus ranked dungeon Abyssal Crater has been cleared.')
+    assert c(expected)!=c('C<unk> ranked dungeon Abyssal Crater has been cleared.')
+    assert c('Rank: B-.')==c('Rank B minus.')
+    assert c('The F- and E-rank dungeons opened.')==c('The F and E rank dungeons opened.')
+    calculation = 'The recipe calls for 2 + 1 teaspoons.'
+    assert spoken_notation(calculation)==calculation
+
+
 def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
     from audiobook.speech_compare import notation_observation as compare
 

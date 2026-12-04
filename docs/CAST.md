@@ -133,6 +133,8 @@ Hamr reads numeric transitions such as `0->1` as “zero to one.” A supported 
 
 Source-bound game-interface readings also preserve `Mythic+`, letter grades, and Roman ranks attached to a rarity. A change within one bracketed label speaks both values in order.
 
+Hamr reads `C+-ranked` as “C plus ranked” in narration, dialogue, and game-interface text. An assigned game-interface display can also carry a grade at the end, as in `Abyssal Crater (C+)`. Speech verification checks the modifier along with the letter.
+
 The Game Interface speaks printed Roman ranks in skill titles, class fields, and volume headings. When a display names the `!` glyph as a mark that conveys information, Hamr says “exclamation mark.”
 
 A Game Interface objective counter such as `Objectives met: 1/3` reads as “Objectives met, one of three.” The same reading applies to a parenthesized counter immediately after a clearance task in the same display.
