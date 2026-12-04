@@ -1,5 +1,6 @@
 # hamr development
 
+- The series dossier exposes supported fantasy forms with exact source citations. Cast files can carry a confirmed form into an earlier volume, and new Full Cast plans name that form in the Breeze actor direction.
 - An experimental setup option can activate a staged Breeze CUDA runtime on Linux RTX 5090 after verifying its speech output.
 - A voice-only dossier refresh preserves verified voices when a different actor changes seed allocation for a shared casting direction.
 - Render progress reuses the planned take keys between checkpoints for the same saved job. A committed change refreshes the counts.

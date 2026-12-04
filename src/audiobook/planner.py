@@ -4,7 +4,7 @@ from .abbreviations import EMAIL_LOCAL
 from .boundaries import GUILLEMET_END, SENTENCE_END
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=336
+RULE_NUMBER=337
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -23,6 +23,7 @@ CAST_SOURCE_VOICE_FIT = {
                              (133,152,16),(153,RULE_NUMBER,17))
     for number in RULE_NUMBERS if first<=number<=last
 }
+NAMED_ACTOR_FORMS = rules_since(337)
 TOKEN_EXACT_REPEATS=rules_since(60)
 PLAIN_EMPHASIS_RULES=rules_since(62)
 CAPTION_READING_RULES=rules_since(82)
@@ -224,6 +225,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
 
         casting = Analysis(doc,selected['full_cast'],identity_revision=for_rules(rule_revision),
                            source_voice_fit=CAST_SOURCE_VOICE_FIT.get(rule_revision,0),
+                           name_actor_forms=rule_revision in NAMED_ACTOR_FORMS,
                            shared_speech=rule_revision in SHARED_SPEECH_RULES)
     if selected.get('notes','after_paragraph') not in ('after_paragraph','inline','companion'):raise Error('note_policy','Notes must be after_paragraph, inline or companion.')
     policy={'mode':mode,'tables':'speak','code':'speak' if mode=='procedure' else 'companion','references':'speak' if mode=='study' else 'companion',**selected}

@@ -1027,7 +1027,7 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
     raise AssertionError('The casting retry must complete.')
 
 
-def compile_direction(profile, *, include_pitch=True):
+def compile_direction(profile, *, include_pitch=True, embodiment=None):
     """Build directions for a neutral reference from the locked, role-local identity."""
     if 'texture' in profile:
         sound = ' '.join([TEXTURES[profile['texture']],PHRASING[profile['gesture']],
@@ -1035,7 +1035,8 @@ def compile_direction(profile, *, include_pitch=True):
     else:
         sound = f'{profile["character_sound"]} {profile["signature"]}'
     register = f'{profile["pitch"]} pitch and ' if include_pitch else ''
-    direction = (f'{profile["age"].capitalize()} {profile["placement"]} speaking voice, '
+    form = f' {embodiment.replace("-", " ")}' if embodiment else ''
+    direction = (f'{profile["age"].capitalize()} {profile["placement"]}{form} speaking voice, '
                  f'{register}{profile["resonance"]} resonance. Use a {profile["pace"]} pace and '
                  f'{profile["articulation"]}.')
     if profile.get('accent_authority') not in (None,'editorial'):
@@ -1519,7 +1520,8 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
 
 
 def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), registers=None, source_age=False,
-            source_voice_fit=0, series=(), series_body=None, pronunciation_witnesses=(), identity_witnesses=()):
+            source_voice_fit=0, series=(), series_body=None, pronunciation_witnesses=(), identity_witnesses=(),
+            name_actor_forms=False):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
     projection,scene = project(role,biography,ledger['revision'],narration=narration,registers=registers,source_age=source_age,
@@ -1565,8 +1567,9 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
     witness = history[-1].get('source_witness') if isinstance(history,list) and history else None
     brief = projection['edition_direction']
     include_pitch = 'pitch' in fixed or not requested_stoic_warrior(brief)
-    reference = reference_direction(profile,shape,compile_direction(profile,include_pitch=include_pitch),
-                                    guided=guided,brief=brief)
+    neutral = compile_direction(profile,include_pitch=include_pitch,
+                                embodiment=shape if name_actor_forms else None)
+    reference = reference_direction(profile,shape,neutral,guided=guided,brief=brief)
     if not include_pitch:
         reference['reference_pitch_open'] = True
     if (source_voice_fit==14 and profile['pitch']=='low'

@@ -790,6 +790,29 @@ def test_series_portrayal_keeps_the_phrasing_established_by_the_vocal_body(brief
     assert 'liquid legato' in proposal['reference_direction']
 
 
+@pytest.mark.parametrize('form',['lich','minotaur','giant-demon'])
+def test_compiled_actor_names_the_reviewed_form_in_new_plans(form):
+    role = {'id':'envoy','label':'The envoy','brief':'Use a high-pitched speaking voice.'}
+    biography = {'claims':[],'sections':[]}
+    body = {'form':form,'observation':'c'*64}
+    graph = SimpleNamespace(roles={'envoy':role},source_presentations={},discovery={'dialogue_turns':[]},
+                            series_embodiment={'envoy':body})
+    projection,_ = cast_actor.project(role,biography,series_body=body)
+    fixed = cast_actor.fixed_properties(projection)
+    design = {**acoustic_reply(),**cast_actor.body_properties(projection,fixed),'pitch':'high'}
+    actor = Model([design])
+    ledger = {'revision':cast_actor.REVISION,'profiles':{}}
+    cast_actor.complete(lambda:actor,[('envoy',biography)],graph,ledger,lambda _:None)
+
+    old = cast_actor.inspect(role,biography,ledger,series_body=body,source_portrayal=True)
+    new = cast_actor.inspect(role,biography,ledger,series_body=body,source_portrayal=True,
+                             name_actor_forms=True)
+    assert old['status']==new['status']=='proposed'
+    assert old['profile']==new['profile'] and new['profile']['pitch']=='high'
+    assert new['reference_direction']==old['reference_direction'].replace(
+        ' speaking voice',f' {form.replace("-", " ")} speaking voice',1)
+
+
 def test_voice_contrast_keeps_durable_identity_and_revises_open_choices():
     role,biography = character()
     second = {'id':'lee','label':'Lee'}

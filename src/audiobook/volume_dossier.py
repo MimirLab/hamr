@@ -283,6 +283,16 @@ def portrayal_observations(appearance, role):
     return observations
 
 
+def embodiment_observations(appearance, source, evidence):
+    observations = {}
+    for cue in evidence:
+        observation = {'form':cue['value'],'sources':[
+            citation(*source,part) for part in (*cue.get('related_sources',()),cue['source'])]}
+        identifier = key([appearance['id'],observation])
+        observations[identifier] = {'id':identifier, **observation}
+    return list(observations.values())
+
+
 def dossier(store, series, mode, identifier, *, number=None):
     identity, revision = read_link(store, series, mode, identifier)
     pins = {item['id']: item['record_sha256'] for item in identity['members']}
@@ -309,6 +319,8 @@ def dossier(store, series, mode, identifier, *, number=None):
                                          for description in descriptions]
         if observations := register_observations(row):
             row['register_observations'] = observations
+        if observations := embodiment_observations(row,sources[local_number],local.get('form_evidence',())):
+            row['embodiment_observations'] = observations
         if observations := portrayal_observations(row, role['id']):
             row['portrayal_observations'] = observations
         appearances.append(row)
@@ -323,14 +335,14 @@ def dossier(store, series, mode, identifier, *, number=None):
             'evidence': [citation(volume, blocks, item) for item in local_evidence]}
 
 
-def actor_file(store, series, mode, number, choices, registers=(), portrayals=()):
+def actor_file(store, series, mode, number, choices, registers=(), portrayals=(), embodiments=()):
     """Bind chosen saved voices or reviewed directions in a source-specific cast file."""
     from . import cast_actor, cast_series
 
     volume_cast.selection(series, [number])
     volume = series['volumes'][number - 1]
-    if not (choices or registers or portrayals):
-        raise Error('series_actor_choice', 'Choose a saved actor or a reviewed register or portrayal observation.')
+    if not (choices or registers or portrayals or embodiments):
+        raise Error('series_actor_choice', 'Choose a saved actor or a reviewed character observation.')
     selected = {}
     for choice in choices:
         identifier, separator, job_id = choice.partition('=')
@@ -355,6 +367,11 @@ def actor_file(store, series, mode, number, choices, registers=(), portrayals=()
             raise Error('series_register_choice', 'Choose one register observation or saved actor for each role.')
         directions[role] = {'brief': f'Use a {observation["register"]}-pitched speaking voice.'}
         provenance[role] = {'link': identifier, 'observation': observation['id']}
+    embodied = {}
+    for role, identifier, observation in chosen_observations(store,series,mode,number,embodiments,'embodiment'):
+        if role in embodied or role in selected:
+            raise Error('series_embodiment_choice','Choose one form observation or saved actor for each role.')
+        embodied[role] = {'link':identifier,'observation':observation['id'],'form':observation['form']}
     portrayed = {}
     for role, identifier, observation in chosen_observations(store, series, mode, number, portrayals, 'portrayal'):
         if role in selected:
@@ -369,6 +386,7 @@ def actor_file(store, series, mode, number, choices, registers=(), portrayals=()
                  for role, (job, origin) in selected.items()}
     return {'schema_version': 1, 'source_sha256': volume['source_sha256'], 'roles': {**roles, **directions},
             **({'series_register': provenance} if provenance else {}),
+            **({'series_embodiment': embodied} if embodied else {}),
             **({'series_portrayal': portrayed} if portrayed else {})}
 
 
@@ -382,9 +400,16 @@ def chosen_observations(store, series, mode, number, choices, kind):
             by_link[identifier] = dossier(store, series, mode, identifier)['appearances']
         appearances = by_link[identifier]
         target = next((row for row in appearances if row['volume'] == number), None)
-        observation = next((item for row in appearances
-                            if kind != 'portrayal' or row['volume'] != number
-                            for item in row.get(f'{kind}_observations', ()) if item['id'] == observation_id), None)
+        source, observation = next(((row,item) for row in appearances
+                                    if kind == 'register' or row['volume'] != number
+                                    for item in row.get(f'{kind}_observations', ()) if item['id'] == observation_id),
+                                   (None,None))
         if target is None or observation is None:
             raise Error(f'series_{kind}_choice', f'Choose a linked destination role and a verified {kind} observation.')
+        if kind=='embodiment':
+            if observation['form']=='human':
+                raise Error('series_embodiment_choice','Choose an observation with a supported fantasy form.')
+            if any(item['form']!=observation['form'] for row in (source,target)
+                   for item in row.get('embodiment_observations', ())):
+                raise Error('series_embodiment_conflict','The source and destination must support a compatible form.')
         yield target['id'].partition(':')[2], identifier, observation

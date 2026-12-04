@@ -173,7 +173,8 @@ def export_assignments(job):
 
 class Analysis:
     def __init__(self, document, config, *, identity=None, identity_revision=None,
-                 source_voice_fit=0, shared_speech=False, defer_role_merges=False):
+                 source_voice_fit=0, shared_speech=False, defer_role_merges=False,
+                 name_actor_forms=False):
         if config is True:
             config = {}
         if not isinstance(config, dict):
@@ -187,11 +188,17 @@ class Analysis:
             document = project_illustrations(document)
         self.document = document
         self.config = config
+        self.name_actor_forms = name_actor_forms
         self.series_portrayal = {}
+        self.series_embodiment = {}
         if 'series_portrayal' in config:
             from .cast_actor import series_inputs
 
             self.series_portrayal = series_inputs(config)
+        if 'series_embodiment' in config:
+            from .cast_embodiment import series_forms
+
+            self.series_embodiment = series_forms(config)
         self.source_voice_fit = source_voice_fit
         self.shared_speech = shared_speech
         self.roles = {NARRATOR:{'id':NARRATOR, 'label':'Narrator', 'voice':None}}
@@ -280,6 +287,9 @@ class Analysis:
         for role in self.series_portrayal:
             if role not in self.roles or self.roles[role].get('voice'):
                 raise Error('series_portrayal_role', 'Choose an original actor for the exact linked role in this edition.')
+        for role in self.series_embodiment:
+            if role not in self.roles or self.roles[role].get('voice'):
+                raise Error('series_embodiment_role', 'Choose an original actor for the exact linked role in this edition.')
 
     def apply_role_merges(self):
         if 'role_merges' not in self.config:
@@ -630,6 +640,20 @@ class Analysis:
         return result
 
     @cached_property
+    def narrated_forms(self):
+        from .cast_descriptions import named_descriptions
+
+        result = named_descriptions(self,series_forms=True)
+        for role,observations in self.named_bodies.items():
+            known = {(row['value'],key(row['source'])) for row in result.get(role,())}
+            for row in observations:
+                binding = row['value'],key(row['source'])
+                if row['dimension']=='body' and binding not in known:
+                    result.setdefault(role,[]).append(row)
+                    known.add(binding)
+        return result
+
+    @cached_property
     def source_presentations(self):
         from .cast_dossier import source_presentation
 
@@ -677,6 +701,15 @@ class Analysis:
                                               if row['scope'] in ('resolved_reporting_pronoun','reporting_action',
                                                                   'portrayal_age')]):
                 dossiers[role].setdefault('voice_fit_evidence',[]).extend(reports)
+        if self.name_actor_forms or self.series_embodiment:
+            for role,descriptions in self.narrated_forms.items():
+                if (chosen:=self.series_embodiment.get(role)) and any(
+                    row['value']!=chosen['form'] for row in descriptions
+                ):
+                    raise Error('series_embodiment_conflict',
+                                'The destination edition describes a conflicting form for this role.')
+                if role in dossiers and self.name_actor_forms:
+                    dossiers[role]['form_evidence'] = descriptions
         receipt = self.config.get('analysis',{})
         scene_direction = None
         biographies = {}
@@ -703,6 +736,8 @@ class Analysis:
                                                source_age=self.source_voice_fit>=9,
                                                source_voice_fit=actor_source_fit(self,receipt),
                                                series=self.series_portrayal.get(role,()),
+                                               series_body=self.series_embodiment.get(role),
+                                               name_actor_forms=self.name_actor_forms,
                                                pronunciation_witnesses=pronunciation.get(role,()),
                                                identity_witnesses=self.source_voice_introductions.get(role,())):
                     field = ('actor_analysis' if self.source_voice_fit>=17
@@ -738,7 +773,8 @@ class Analysis:
                 bodies = self.named_bodies.get(role,())
                 descriptions = [*dossier.get('voice_fit_evidence',()),*bodies]
                 if proposal:=source_proposal(self.roles[role],descriptions,recurring,
-                                             allow_placement=self.source_voice_fit>=6):
+                                             allow_placement=self.source_voice_fit>=6,
+                                             series_body=self.series_embodiment.get(role)):
                     dossier['actor_proposal'] = proposal
         if self.source_voice_fit>=7:
             from .cast_actor import complete_source_portrayals

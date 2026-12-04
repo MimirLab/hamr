@@ -225,6 +225,14 @@ hamr open "Book one.epub" --cast-file cast.json --voice cast:the-stanley-parable
 
 The recipe carries a pitch direction and the observation ID. The audiobook keeps the destination's words and speaker label. Short-lived vocal changes stay with their own scenes. Choose either a saved actor or a register observation for each role.
 
+If a later edition establishes the character's lasting fantasy form, check its cited `embodiment_observations` in the series dossier. Confirm the form applies to the earlier appearance before exporting it.
+
+```sh
+hamr series cast-file SERIES_ID 1 --embodiment LINK_ID=OBSERVATION_ID --json >cast.json
+```
+
+The resulting recipe names the confirmed form in the original actor's Breeze direction and uses the destination edition's printed words and speaker label. A conflicting narrated form in either edition requires a separate casting decision. Use an original actor when applying this direction.
+
 Enhanced analysis also lists `portrayal_observations` for narrator-witnessed motives, public demeanor, and relationships. Check the source citations and choose an observation that applies in the book being cast. A later revelation can explain how the character already behaved in an earlier appearance.
 
 ```sh
