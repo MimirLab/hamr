@@ -163,6 +163,63 @@ def test_epub_title_spelling_preserves_other_speech_disagreements():
         assert compound_observation(unlinked,line,spellings)==(line,None)
 
 
+def test_chapter_attested_compound_in_body_needs_a_unique_printed_site():
+    from dataclasses import asdict
+
+    from audiobook.chapter_spelling import body_compound_observation,body_spellings,title_spellings
+    from audiobook.speech_compare import comparison_tokens
+
+    title = '9. Duskmantle and Rainforge'
+    prose = ('<p>In the great Rainforge, the wall stood until dawn.</p>'
+             '<p>They examined the Pseudo-Duskmantle by the gate.</p>'
+             '<p>They examined the Duskmantle by the gate.</p>'
+             '<p>She looked across the dusk mantle by the tower.</p>'
+             '<p>The Pseudo-Duskmantle and the Pseudo-Duskmantle returned.</p>'
+             '<p>She measured the Imaginaryshell with a yardstick.</p>')
+    nav = f'<a href="north.xhtml#title">{title}</a>'
+    chapters = {'north':f'<h1 id="title">{title}</h1>{prose}'}
+    document = epub(book(chapters,['north'],nav))
+    job = {'document':asdict(document)}
+    body = body_spellings(job,title_spellings(job))
+    units = plan(document,{'full_cast':True})['utterances']
+
+    for expected,heard,printed in (
+        ('In the great Rainforge, the wall stood until dawn.',
+         'In the great Rain Forge, the wall stood until dawn.', 'Rainforge'),
+        ('They examined the Pseudo-Duskmantle by the gate.',
+         'They examined the Pseudo Dusk Mantle by the gate.', 'Duskmantle'),
+    ):
+        unit = next(unit for unit in units if unit['text']==expected)
+        compared,proof = body_compound_observation(unit,heard,body)
+        assert comparison_tokens(compared)==comparison_tokens(expected)
+        assert proof['printed']==printed and proof['chapter_title_blocks']
+        source = next(block.source for block in document.blocks if block.id==proof['source_block'])
+        start,end = proof['source_range']
+        assert source[start:end]==printed
+        for altered in (heard.replace('the gate','the hall').replace('dawn','noon'),
+                        heard.replace('the gate','no gate').replace('until dawn','until noon')):
+            assert body_compound_observation(unit,altered,body)==(altered,None)
+        assert body_compound_observation({**unit,'sources':[]},heard,body)==(heard,None)
+
+    for expected,heard in (
+        ('They examined the Duskmantle by the gate.', 'They examined the Dusk Mantle by the gate.'),
+        ('She measured the Imaginaryshell with a yardstick.', 'She measured the Imaginary Shell with a yardstick.'),
+        ('The Pseudo-Duskmantle and the Pseudo-Duskmantle returned.',
+         'The Pseudo-Dusk Mantle and the Pseudo-Dusk Mantle returned.'),
+    ):
+        unit = next(unit for unit in units if unit['text']==expected)
+        assert body_compound_observation(unit,heard,body)==(heard,None)
+
+    alternate = '<p>They saw the pseudo dusk mantle again.</p>'
+    other = epub(book({'north':chapters['north']+alternate},['north'],nav))
+    other_job = {'document':asdict(other)}
+    other_body = body_spellings(other_job,title_spellings(other_job))
+    unit = next(unit for unit in plan(other,{'full_cast':True})['utterances']
+                if unit['text']=='They examined the Pseudo-Duskmantle by the gate.')
+    heard = 'They examined the pseudo dusk mantle by the gate.'
+    assert body_compound_observation(unit,heard,other_body)==(heard,None)
+
+
 def test_epub_copyright_heading_keeps_its_audible_boundary_and_printed_owner():
     source = ('<p id="rights">Copyright</p><p>Copyright © 2024 LanternPress710</p>'
               '<p>Copyright</p><p>The plain title follows.</p>')

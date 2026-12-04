@@ -272,10 +272,11 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         j=store.get(jid); utterances=j['plan']['utterances']
         from . import performance
         from .cast_name_qa import check_spellings, name_roles
-        from .chapter_spelling import compound_observation, title_spellings
+        from .chapter_spelling import body_compound_observation, body_spellings, compound_observation, title_spellings
         from .display_speech_qa import transition_observation, transition_sources
         roles = name_roles(j)
         chapter_spellings = title_spellings(j)
+        story_spellings = body_spellings(j,chapter_spellings)
         display_transitions = transition_sources(j)
         if recheck: require_review=True
         if require_review: all_clips=True
@@ -319,6 +320,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             lexical = performance.lexical_observation(u,observed)
             comparison_text=notation_observation(u['text'],lexical,name_roles=roles) if roles else notation_observation(u['text'],lexical)
             comparison_text,chapter_spelling=compound_observation(u,comparison_text,chapter_spellings)
+            comparison_text,body_spelling=body_compound_observation(u,comparison_text,story_spellings)
             comparison_text,display_transition=transition_observation(u,comparison_text,display_transitions)
             sound=performance.authored_sound_observation(u,observed,comparison_text)
             ref=comparison_tokens(u['text']);hyp=comparison_tokens(comparison_text);edits=distance(ref,hyp);errors+=edits;words+=len(ref)
@@ -364,6 +366,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             if challenger:=historical_challengers.get((u['id'],row['pcm_sha256'])):
                 compared=notation_observation(u['text'],performance.lexical_observation(u,challenger['text']))
                 compared,_=compound_observation(u,compared,chapter_spellings)
+                compared,_=body_compound_observation(u,compared,story_spellings)
                 compared,_=transition_observation(u,compared,display_transitions)
                 other=comparison_tokens(compared)
                 rows[-1]['challenger_observation']={**challenger,'comparison_text':compared,
@@ -372,6 +375,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 rows[-1]['residual_word_edits'] = residual
             if chapter_spelling:
                 rows[-1]['chapter_spelling_resolution'] = chapter_spelling
+            if body_spelling:
+                rows[-1]['body_spelling_resolution'] = body_spelling
             if display_transition:
                 rows[-1]['display_transition_resolution'] = display_transition
             if event:=(u.get('performance') or {}).get('event'):

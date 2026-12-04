@@ -5,11 +5,12 @@ import re
 from .dialogue_identity import NON_NAMES
 from .epub_navigation import chapter_title_occurrences
 from .jobs import document
-from .speech_compare import comparison_tokens, residual_edits
+from .speech_compare import comparison_tokens, residual_edits, word_context
 
 
 WORD = re.compile(r"(?<![\w'’])[^\W\d_]+(?:['’][^\W\d_]+)?(?![\w'’])")
 WORD_DIVIDER = re.compile(r'\s+|\s*[-‐‑]\s*')
+ATTACHED_PREFIX = re.compile(r"(?<![\w'’])([^\W\d_]+)[-‐‑]\Z")
 
 
 def named_neighbors(text, words, start, end):
@@ -66,8 +67,34 @@ def ambiguous_spelling(expected, authored, alternatives):
     return False
 
 
+def only_split(expected, heard):
+    if len(expected)<2 or len(heard)!=len(expected)+1:
+        return None
+    differences = residual_edits(expected,heard)
+    if len(differences)!=1:
+        return None
+    site = differences[0]
+    start,end = site['observed_token_range']
+    pair = tuple(heard[start:end])
+    if (len(pair)!=2 or any(len(word)<2 or not word.isalpha() for word in pair)
+            or site['expected']!=[''.join(pair)]):
+        return None
+    return site,pair
+
+
+def restore_split(observed, expected, heard, pair, start, printed):
+    literal = r"(?<![\w'’])"+re.escape(pair[0])+r'\s+'+re.escape(pair[1])+r"(?![\w'’])"
+    for match in re.finditer(literal,observed,re.IGNORECASE):
+        if comparison_tokens(observed[:match.start()])!=heard[:start]:
+            continue
+        normalized = observed[:match.start()]+printed+observed[match.end():]
+        if comparison_tokens(normalized)==expected:
+            return normalized,match[0]
+    return None
+
+
 def compound_observation(unit, observed, spellings):
-    """Rejoin an exact split when every other comparison token already agrees."""
+    """Rejoin a title spelling when every other comparison token already agrees."""
     titles,alternates = spellings
     blocks = unit['sources']
     if len(blocks)!=1 or blocks[0] not in titles:
@@ -75,29 +102,95 @@ def compound_observation(unit, observed, spellings):
     target,words = titles[blocks[0]]
     expected = comparison_tokens(unit['text'])
     heard = comparison_tokens(observed)
-    if len(expected)<2 or len(heard)!=len(expected)+1:
+    if not (split:=only_split(expected,heard)):
         return observed, None
-    differences = residual_edits(expected,heard)
-    if len(differences)!=1:
-        return observed, None
-    site = differences[0]
-    start,end = site['observed_token_range']
-    pair = tuple(heard[start:end])
+    site,pair = split
     joined = ''.join(pair)
-    if (len(pair)!=2 or any(len(word)<2 or not word.isalpha() for word in pair)
-            or site['expected']!=[joined] or len(words.get(joined,()))!=1):
+    if len(words.get(joined,()))!=1:
         return observed, None
     (printed,neighbors), = words[joined]
     first,last = site['expected_token_range']
     context = expected[first-1] if first else '', expected[last] if last<len(expected) else ''
     if ambiguous_spelling(context,neighbors,alternates.get(pair,())):
         return observed, None
-    literal = r"(?<![\w'’])"+re.escape(pair[0])+r'\s+'+re.escape(pair[1])+r"(?![\w'’])"
-    for match in re.finditer(literal,observed,re.IGNORECASE):
-        if comparison_tokens(observed[:match.start()])!=heard[:start]:
+    start = site['observed_token_range'][0]
+    if restored:=restore_split(observed,expected,heard,pair,start,printed):
+        normalized,raw = restored
+        return normalized, {'printed':printed, 'observed':raw, 'source_block':blocks[0],
+                            'chapter_title_block':target, 'original_comparison_text':observed}
+    return observed, None
+
+
+def body_spellings(job, spellings):
+    """Index the book's named chapter words and printed rivals in surrounding text."""
+    titles,alternates = spellings
+    anchors = defaultdict(set)
+    for target,words in titles.values():
+        for word in words:
+            anchors[word].add(target)
+    blocks = {}
+    rival_prefixes = defaultdict(set)
+    if not anchors:
+        return anchors,blocks,rival_prefixes
+    for block in job['document']['blocks']:
+        source = block['source']
+        if block['role']=='body' and block['id'] not in titles:
+            blocks[block['id']] = source
+        if not alternates:
             continue
-        normalized = observed[:match.start()]+printed+observed[match.end():]
-        if comparison_tokens(normalized)==expected:
-            return normalized, {'printed':printed, 'observed':match[0], 'source_block':blocks[0],
-                                'chapter_title_block':target, 'original_comparison_text':observed}
+        words = list(WORD.finditer(source))
+        for left,right in zip(words,words[1:]):
+            pair = left[0].casefold(),right[0].casefold()
+            if pair in alternates and WORD_DIVIDER.fullmatch(source[left.end():right.start()]):
+                rival_prefixes[pair].add(word_context(source,left.start(),right.end())[0])
+    return anchors,blocks,rival_prefixes
+
+
+def attached_prefix(text, position):
+    match = ATTACHED_PREFIX.search(text[:position])
+    return match[1].casefold() if match else ''
+
+
+def body_compound_observation(unit, observed, spellings):
+    """Resolve one letter-for-letter split at a unique, chapter-attested body occurrence."""
+    anchors,blocks,rivals = spellings
+    text = unit['text']
+    sources = [block for block in unit['sources'] if block in blocks]
+    candidates = [m for m in WORD.finditer(text) if m[0][0].isupper() and m[0].casefold() in anchors]
+    if not sources or not candidates:
+        return observed, None
+    expected,heard = comparison_tokens(text),comparison_tokens(observed)
+    if not (split:=only_split(expected,heard)):
+        return observed, None
+    site,pair = split
+    joined = ''.join(pair)
+    first,last = site['expected_token_range']
+    start = site['observed_token_range'][0]
+    for match in candidates:
+        if (match[0].casefold()!=joined or comparison_tokens(text[:match.start()])!=expected[:first]
+                or comparison_tokens(text[match.end():])!=expected[last:]):
+            continue
+        context = word_context(text,*match.span())
+        if not any(context):
+            continue
+        prefix = attached_prefix(text,match.start())
+        if pair in rivals and (not prefix or prefix in rivals[pair]):
+            continue
+        witnesses = []
+        for block in sources:
+            source = blocks[block]
+            for original in WORD.finditer(source):
+                if original[0]!=match[0] or word_context(source,*original.span())!=context:
+                    continue
+                if attached_prefix(source,original.start())!=prefix:
+                    continue
+                witnesses.append((block,original.span()))
+        if len(witnesses)!=1:
+            continue
+        if restored:=restore_split(observed,expected,heard,pair,start,match[0]):
+            normalized,raw = restored
+            [(block,span)] = witnesses
+            return normalized, {'printed':match[0], 'observed':raw, 'source_block':block,
+                                'source_range':list(span), 'chapter_title_blocks':sorted(anchors[joined]),
+                                'original_comparison_text':observed}
     return observed, None

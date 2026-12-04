@@ -411,6 +411,8 @@ Natural mastering uses an oversampled scan for long programme inputs and for dec
 
 Source locations, planned speech and committed takes remain inspectable through `show --content`, `excerpt` and offline `qa`. Source review and speech review are separate publication gates.
 
+Speech QA can reconcile a chapter-attested name that the recognizer splits into two words. In body text it checks the exact printed occurrence and every surrounding word. A competing printed phrase keeps the split reviewable unless a matching hyphenated prefix identifies the name.
+
 The default planner keeps complete paragraphs and sentences together within its input budget. It separates an unfinished tail from preceding complete sentences and holds unfinished sentences at known source gaps. A single complete sentence can use up to 160 words and 1,000 UTF-8 bytes. A 136-word control passed speech and playback checks. Longer inputs use recorded clause or forced boundaries. Saved plans retain their rules until explicitly upgraded. Verified document policies can defer a photograph caption until its interrupted paragraph finishes, with a spoken “Illustration caption” cue, or give a synopsis a standalone boundary.
 
 ## Audio mastering

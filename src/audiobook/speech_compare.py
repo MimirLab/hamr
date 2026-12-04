@@ -16,7 +16,7 @@ from .rank_modifiers import spoken_notation as rank_notation
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v93'
+POLICY='bounded-english-composed-scale-typed-v94'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -52,7 +52,7 @@ BOUNDARY_COMPOUNDS=(
     ('ante','room'),('any','one'),('arm','chair'),('artillery','man'),('artillery','men'),
     ('bake','house'),('crystal','back'),('every','one'),
     ('farm','hand'),('first','rate'),('iron','work'),('jelly','fish'),('letter','press'),('man','servant'),
-    ('mid','air'),('mid','day'),('motor','car'),('note','paper'),('pen','holder'),
+    ('mid','air'),('mid','day'),('mini','map'),('motor','car'),('note','paper'),('pen','holder'),
     ('pigeon','holes'),('pin','cushion'),('plain','clothes'),('plain','spoken'),
     ('pocket','book'),('port','cullis'),('pow','wow'),('rain','water'),('school','books'),
     ('spy','glasses'),('stable','yard'),('table','cloth'),('tea','pot'),('title','page'),
