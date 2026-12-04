@@ -46,6 +46,32 @@ def test_screen_caption_identifies_the_described_speaker(caption,ambiguous,match
         assert quote==old_quote
 
 
+def test_reviewed_span_uses_the_discovered_role_without_changing_neighboring_ownership():
+    from audiobook.dialogue_identity import source_role_id
+
+    printed = '"Look," said Nora. "Keep out."'
+    doc = Document('The gate','text','reviewed-exact-speaker',[
+        Block('warning',printed,{}),Block('later','"All right," said Mira.',{})])
+    earlier = plan(doc,{'full_cast':{}})
+    start = printed.index('"Keep out.')
+    approved = {
+        'block':'warning','start':start,'end':len(printed),
+        'speaker':source_role_id(doc.source_sha256,'Mira',None),'reviewed':True,
+        'reason':'The printed reply establishes the intended actor.',
+        'expected_source_sha256':digest(printed[start:].encode()),
+    }
+    result = plan(doc,{'full_cast':{'source_sha256':doc.source_sha256,'spans':[approved]}})
+    assert result['full_cast']['quotation_fragments']==earlier['full_cast']['quotation_fragments']
+    owners = [(unit['text'],unit['cast']['label']) for unit in result['utterances']]
+    assert ('"Look,"','Nora') in owners
+    assert ('said Nora.','Narrator') in owners
+    assert ('"Keep out."','Mira') in owners
+    assert ('"All right,"','Mira') in owners
+
+    with pytest.raises(Error,match='exact edition'):
+        plan(doc,{'full_cast':{'spans':[approved]}})
+
+
 @pytest.mark.parametrize('same_traveler',[True,False])
 def test_printed_identification_still_applies_after_the_escort_changes_chapter(same_traveler):
     description = 'stranger' if same_traveler else 'porter'

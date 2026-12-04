@@ -303,8 +303,14 @@ class Analysis:
         spans = config.get('spans', [])
         if not isinstance(spans, list):
             raise Error('cast_spans', 'Manual cast spans must be a JSON array.')
+        reviewed = []
         for span in spans:
-            self.add_manual(span)
+            if isinstance(span,dict) and span.get('reviewed') is True:
+                reviewed.append(span)
+            else:
+                self.add_manual(span)
+        if reviewed and 'source_sha256' not in config:
+            raise Error('cast_reviewed_source', 'Reviewed cast spans need the exact edition source checksum.')
         from .dialogue_analysis import discover
         from .cast_analysis import identity_results
         if identity is None:
@@ -324,6 +330,10 @@ class Analysis:
         if config.get('analysis') is not None:
             from .cast_analysis import apply
             self.enhanced = apply(self)
+        # Binding a reviewed line must not invalidate the automatic decision for
+        # the rest of its quotation or change the roles available to discovery.
+        for span in reviewed:
+            self.add_manual(span)
         if not defer_role_merges:
             self.apply_role_merges()
         self.narrated_actions = {}
