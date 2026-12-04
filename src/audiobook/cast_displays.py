@@ -47,14 +47,15 @@ def simple_labels(source):
         yield start,end,', '+match['label']+punctuation
 
 
-def label_readings(block, assignments, *, extended=False, headings=False, details=False):
+def label_readings(block, assignments, *, extended=False, headings=False, details=False, affliction_ranks=False):
     """Speak eligible printed labels inside a verified game-interface assignment."""
     interface = [(row['start'],row['end']) for row in assignments if row['speaker']==ROLE]
     if not interface:
         return []
     from .interface_readings import readings
 
-    candidates = readings(block.source,headings=headings,details=details) if extended else simple_labels(block.source)
+    candidates = (readings(block.source,headings=headings,details=details,affliction_ranks=affliction_ranks)
+                  if extended else simple_labels(block.source))
     return _project_readings(block,interface,candidates,'Printed game-interface label')
 
 

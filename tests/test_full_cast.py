@@ -8953,3 +8953,39 @@ def test_short_concession_between_named_reflections_preserves_its_speaker(appeal
     assert [part['block'] for part in quote['attribution_witness']['parts']][-3:]==['question','considers','answer']
     narration = next(unit for unit in new['utterances'] if coda in unit['text'])
     assert narration['cast']['speaker']=='narrator'
+
+
+def test_affliction_notice_speaks_its_printed_rank_only_in_the_game_interface():
+    from audiobook.cast_displays import ROLE
+
+    sources = {
+        'affliction': 'You have been afflicted by: Healing Touch II',
+        'effects': 'Health Effect: Health restored 20%',
+        'skill': 'Skill Learned: Iron Ward II',
+        'prose': 'You have been afflicted by: Healing Touch II',
+        'unranked': 'You have been afflicted by: Healing Touch',
+        'malformed': 'You have been afflicted by: Healing Touch IIX',
+    }
+    blocks = [Block(identity, source, {}) for identity,source in sources.items()]
+    document = Document('A printed affliction', 'text', 'affliction-fingerprint', blocks)
+    spans = [{'block':identity,'start':0,'end':len(source),
+              'expected_source_sha256':digest(source.encode()),'reason':'Printed game notification'}
+             for identity,source in sources.items() if identity!='prose']
+    policy = {'full_cast':{'source_sha256':document.source_sha256,'roles':{
+        ROLE:{'label':'Interface','voice':'cast:hal-9000','displayed_spans':spans}}}}
+    prior = plan(document,policy,rule_revision='faithful-370')
+    current = plan(document,policy)
+    before, after = [{row['block']:row for row in result['decisions']} for result in (prior,current)]
+    assert before['affliction']['spoken']=='You have been afflicted by: Healing Touch two.'
+    assert after['affliction']['spoken']=='You have been afflicted by: Healing Touch, rank two.'
+    changed, = after['affliction']['source_display_labels']
+    assert changed['source']==' II'
+    assert sources['affliction'][changed['source_start']:changed['source_end']]==changed['source']
+    for identity in sources.keys()-{'affliction'}:
+        expected = {**before[identity],'rule':'faithful-371'}
+        assert after[identity]==expected
+    assert before['skill']['spoken']=='Skill Learned: Iron Ward two.'
+    assert current['chapters']==prior['chapters']
+    assert current['full_cast']['quotation_fragments']==prior['full_cast']['quotation_fragments']
+    assert {row['cast']['speaker'] for row in current['utterances']
+            if 'affliction' in row['sources']}=={ROLE}

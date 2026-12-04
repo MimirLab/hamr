@@ -49,9 +49,9 @@ EVOLUTION_REQUIREMENTS = re.compile(r'Skill evolution requirements met!',re.I)
 TITLE = re.compile(r"[^\W\d_][\w’'() \t-]{0,119}")
 TITLE_WORD = r"[A-Z][\w’'\-]*"
 TITLE_NAME = rf"{TITLE_WORD}(?:[ \t]+(?:of|the|and|for|in|to|{TITLE_WORD})){{0,8}}"
-TITLE_PREFIX = r'(?:(?:Soul Weapon|Class Skill|Skill Learned|You have been afflicted by):[ \t]+)?'
+TITLE_PREFIX = r'(?:(?:Soul Weapon|Class Skill|Skill Learned|(?P<affliction>You have been afflicted by)):[ \t]+)?'
 RANK_TITLE = re.compile(
-    rf'^[ \t]*{TITLE_PREFIX}{TITLE_NAME}(?:,?[ \t]+(?P<volume>Vol\.?))?[ \t]+(?P<rank>[IVXL]{{1,8}})'
+    rf'^[ \t]*{TITLE_PREFIX}{TITLE_NAME}(?:,?[ \t]+(?P<volume>Vol\.?))?(?P<rank_gap>[ \t]+)(?P<rank>[IVXL]{{1,8}})'
     rf'(?P<suffix>[ \t]+\((?P<value>{LABEL}|[A-Z])\))?(?:[ \t]+\[{LABEL}\])?{END}')
 CLASS_RANK = re.compile(rf'^[ \t]*Class:[ \t]+{TITLE_NAME}(?P<field>[ \t]+\((?P<rank>{ROMAN_VALUE})\)){END}')
 LEVEL_RANK = re.compile(rf'\b(?i:level)[ \t]+(?P<rank>{ROMAN_VALUE})'
@@ -141,7 +141,7 @@ def status_fields(line):
         yield *empty.span('value'),'N A'+('' if line[empty.end():].strip() else '.')
 
 
-def heading_fields(line):
+def heading_fields(line, *, affliction_ranks=False):
     def close(end):
         return '' if line[end:].strip() else '.'
 
@@ -156,7 +156,10 @@ def heading_fields(line):
             if title_heading['volume']:
                 yield *title_heading.span('volume'),'Volume'
             start,end = title_heading.span('rank')
-            yield start,end,decimal(str(rank))+close(end)
+            if affliction_ranks and title_heading['affliction'] and not title_heading['volume']:
+                yield title_heading.start('rank_gap'),end,', rank '+decimal(str(rank))+close(end)
+            else:
+                yield start,end,decimal(str(rank))+close(end)
             if title_heading['suffix']:
                 start,end = title_heading.span('suffix')
                 yield start,end,', '+label_words(title_heading['value'])+close(end)
@@ -183,7 +186,7 @@ def completion_counts(source, *, after_task=False, explicit_total=False):
         offset += len(piece)
 
 
-def readings(source, *, headings=False, details=False):
+def readings(source, *, headings=False, details=False, affliction_ranks=False):
     offset = 0
     for piece in source.splitlines(keepends=True):
         line = piece.rstrip('\r\n')
@@ -210,7 +213,7 @@ def readings(source, *, headings=False, details=False):
                 pairs.append((match,', '+value+punctuation))
         changes = [(*match.span(),value) for match,value in pairs]
         if headings and not has_arrow:
-            changes.extend(heading_fields(line))
+            changes.extend(heading_fields(line,affliction_ranks=affliction_ranks))
         if details and not has_arrow:
             changes.extend(status_fields(line))
         for start,end,value in sorted(changes):
