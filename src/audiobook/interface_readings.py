@@ -26,6 +26,16 @@ PARTS = re.compile(rf'(?:(?P<domain>{DOMAIN})[ \t]*[–—-][ \t]*)?'
                    rf'(?P<rarity>{RARITY})(?:[ \t]+\((?P<grade>[A-Z])\))?')
 ANNOUNCEMENT = re.compile(r'Skill (?:learned|evolved|up)!',re.I)
 TITLE = re.compile(r"[^\W\d_][\w’'() \t-]{0,119}")
+TITLE_WORD = r"[A-Z][\w’'\-]*"
+TITLE_NAME = rf"{TITLE_WORD}(?:[ \t]+(?:of|the|and|for|in|to|{TITLE_WORD})){{0,8}}"
+TITLE_PREFIX = r'(?:(?:Soul Weapon|Class Skill|Skill Learned|You have been afflicted by):[ \t]+)?'
+RANK_TITLE = re.compile(
+    rf'^[ \t]*{TITLE_PREFIX}{TITLE_NAME}(?:,?[ \t]+(?P<volume>Vol\.?))?[ \t]+(?P<rank>[IVXL]{{1,8}})'
+    rf'(?P<suffix>[ \t]+\((?P<value>{LABEL}|[A-Z])\))?(?:[ \t]+\[{LABEL}\])?{END}')
+CLASS_RANK = re.compile(rf'^[ \t]*Class:[ \t]+{TITLE_NAME}(?P<field>[ \t]+\((?P<rank>{ROMAN_VALUE})\)){END}')
+LEVEL_RANK = re.compile(rf'\b(?i:level)[ \t]+(?P<rank>{ROMAN_VALUE})'
+                        r'(?=[ \t]*(?:[.!?,;:]|$)|[ \t]+or[ \t]+(?:above|below|higher|lower)\b)')
+PRINTED_MARK = re.compile(r'\b[Aa] single[ \t]+(?P<mark>!)[ \t]+(?:denotes|indicates|marks)\b')
 
 
 def label_words(label):
@@ -62,11 +72,38 @@ def progression(line):
     return None
 
 
-def readings(source):
+def heading_fields(line):
+    def close(end):
+        return '' if line[end:].strip() else '.'
+
+    class_heading = CLASS_RANK.match(line)
+    title_heading = RANK_TITLE.match(line) if class_heading is None else None
+    if class_heading:
+        if (rank:=roman(class_heading['rank'])) is not None:
+            start,end = class_heading.span('field')
+            yield start,end,', '+decimal(str(rank))+close(end)
+    elif title_heading:
+        if (rank:=roman(title_heading['rank'])) is not None:
+            if title_heading['volume']:
+                yield *title_heading.span('volume'),'Volume'
+            start,end = title_heading.span('rank')
+            yield start,end,decimal(str(rank))+close(end)
+            if title_heading['suffix']:
+                start,end = title_heading.span('suffix')
+                yield start,end,', '+label_words(title_heading['value'])+close(end)
+    for match in LEVEL_RANK.finditer(line):
+        if (not title_heading or match.span('rank')!=title_heading.span('rank')) and (rank:=roman(match['rank'])) is not None:
+            yield *match.span('rank'),decimal(str(rank))
+    for match in PRINTED_MARK.finditer(line):
+        yield *match.span('mark'),'exclamation mark'
+
+
+def readings(source, *, headings=False):
     offset = 0
     for piece in source.splitlines(keepends=True):
         line = piece.rstrip('\r\n')
-        if '->' in line or '→' in line:
+        has_arrow = '->' in line or '→' in line
+        if has_arrow:
             pairs = [change] if (change:=progression(line)) else []
         else:
             pairs = []
@@ -80,8 +117,10 @@ def readings(source):
                 tail = line[match.end():].lstrip()
                 punctuation = '.' if match['colon'] or not tail else ('' if tail[0] in ',.!?;…[' else ',')
                 pairs.append((match,', '+value+punctuation))
-        for match,value in pairs:
-            start,end = match.span()
+        changes = [(*match.span(),value) for match,value in pairs]
+        if headings and not has_arrow:
+            changes.extend(heading_fields(line))
+        for start,end,value in sorted(changes):
             yield offset+start,offset+end,value
         offset += len(piece)
 

@@ -46,7 +46,7 @@ def simple_labels(source):
         yield start,end,', '+match['label']+punctuation
 
 
-def label_readings(block, assignments, *, extended=False):
+def label_readings(block, assignments, *, extended=False, headings=False):
     """Speak eligible printed labels inside a verified game-interface assignment."""
     interface = [(row['start'],row['end']) for row in assignments if row['speaker']==ROLE]
     if not interface:
@@ -55,7 +55,7 @@ def label_readings(block, assignments, *, extended=False):
                  if row['kind'] in LABEL_PROTECTED]
     from .interface_readings import readings
 
-    candidates = (readings if extended else simple_labels)(block.source)
+    candidates = readings(block.source,headings=headings) if extended else simple_labels(block.source)
     return [{'kind':'typed_reading','source_start':start,'source_end':end,
              'source':block.source[start:end],'reading':value,'origin':'Printed game-interface label'}
             for start,end,value in candidates

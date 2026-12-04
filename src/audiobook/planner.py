@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=363
+RULE_NUMBER=364
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -40,6 +40,7 @@ NUMERIC_TRANSITION_RULES=rules_since(354)
 WRITTEN_PROGRESSION_RULES=rules_since(359)
 DISPLAY_LABEL_READINGS=rules_since(360)
 EXTENDED_DISPLAY_READINGS=rules_since(362)
+DISPLAY_HEADING_READINGS=rules_since(364)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
@@ -541,7 +542,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             from .cast_displays import label_readings
 
             assignments = (*casting.displayed.get(b.id,()),*casting.manual.get(b.id,()))
-            display_labels = label_readings(b,assignments,extended=rule_revision in EXTENDED_DISPLAY_READINGS)
+            display_labels = label_readings(b,assignments,extended=rule_revision in EXTENDED_DISPLAY_READINGS,
+                                            headings=rule_revision in DISPLAY_HEADING_READINGS)
         reading_projection = {} if casting else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
                                                       unified=unified_source,projected=projected_source,

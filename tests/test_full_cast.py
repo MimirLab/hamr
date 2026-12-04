@@ -4604,6 +4604,43 @@ def test_epub_suggestions_include_an_exact_two_line_skill_announcement(tmp_path)
     ]
 
 
+def test_game_interface_reads_printed_skill_class_and_volume_fields():
+    from audiobook.cast_displays import ROLE
+
+    drawings = [
+        ('Guard’s Shield II','Guard’s Shield two.'),
+        ('Amber Shield III (Active) [Rare]','Amber Shield three, Active, Rare.'),
+        ('Iron Shield IV (Common)','Iron Shield four, Common.'),
+        ('Soul Weapon: Golden Chain V [Signature]','Soul Weapon: Golden Chain five, Signature.'),
+        ('Class: Defender (I)','Class: Defender, one.'),
+        ('Shield of Amber, Vol. II (C)','Shield of Amber, Volume two, C.'),
+        ('A single ! denotes a special Skill. It is Level V or above.',
+         'A single exclamation mark denotes a special Skill. It is Level five or above.'),
+        ('Level V','Level five.'),
+        ('Health increased 25','Health increased 25'),
+        ('Class: Defender (IL)','Class: Defender (IL)'),
+        ('Before dawn I left.','Before dawn I left.'),
+        ('Please wait!','Please wait!'),
+    ]
+    blocks = [Block(str(index),written,{}) for index,(written,_) in enumerate(drawings)]
+    blocks.append(Block('quote','“The tower calls it Level V,” Ada said.',{}))
+    doc = Document('The display','text','skill-and-level-fields',blocks)
+    spans = [{'block':block.id,'start':0,'end':len(block.source),
+              'expected_source_sha256':digest(block.source.encode()),'reason':'Printed interface panel.'}
+             for block in blocks[:-1]]
+    policy = {'full_cast':{'source_sha256':doc.source_sha256,'roles':{
+        ROLE:{'label':'Interface','voice':'cast:hal-9000','displayed_spans':spans}}}}
+    old = plan(doc,policy,rule_revision='faithful-363')
+    new = plan(doc,policy)
+    assert old['full_cast']['quotation_fragments']==new['full_cast']['quotation_fragments']
+    assert old['decisions'][-1]['spoken']==new['decisions'][-1]['spoken']
+    for decision,(written,spoken) in zip(new['decisions'][:-1],drawings,strict=True):
+        assert decision['source']==written and decision['spoken']==spoken
+        edits = decision.get('source_display_labels',())
+        assert all(written[edit['source_start']:edit['source_end']]==edit['source'] for edit in edits)
+        assert all(left['source_end']<=right['source_start'] for left,right in zip(edits,edits[1:]))
+
+
 @pytest.mark.parametrize('conflict', ['quotation','manual','stale'])
 def test_displayed_speech_rejects_conflicts_and_edited_source(conflict):
     block = Block('notice','“I will go first,” said Mara.' if conflict=='quotation' else 'Vault unlocked.',{})

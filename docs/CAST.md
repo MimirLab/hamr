@@ -132,6 +132,8 @@ For an EPUB, `hamr cast displays JOB` reports paragraph styles containing game-i
 Hamr reads numeric transitions such as `0->1` as “zero to one.” A supported ability rank such as `Ward I -> II` reads as “Ward one to two,” and `1 drop -> 2 drops` reads both counts and their units. Paired rarity changes speak both item names and both rarities. Source-bound game-interface passages also speak standalone labels such as `[Epic]` and `[Signature]` using normal speech punctuation. Each typed reading preserves the printed span in the source record.
 
 Source-bound game-interface readings also preserve `Mythic+`, letter grades, and Roman ranks attached to a rarity. A change within one bracketed label speaks both values in order.
+
+The Game Interface speaks printed Roman ranks in skill titles, class fields, and volume headings. When a display names the `!` glyph as a mark that conveys information, Hamr says “exclamation mark.”
 Explicit teenage introductions inform casting when the same paragraph immediately gives the introduced figure a verified speaking turn.
 Hamr carries a printed description or reporting pronoun into casting when it belongs to the saved speaker of that quote. Conflicting clues leave the existing portrayal evidence in place.
 
