@@ -100,6 +100,49 @@ def test_resident_session_rejects_backend_drift_and_cleans_once(monkeypatch):
         with session.use({'model':'first'}):pytest.fail('Closed session must not auto-restart.')
 
 
+@pytest.mark.parametrize(('adapter','resident','ram_gib','during_observation','starts'),[
+    ('cuda',True,(8,8,8),[True,True],1),
+    ('cuda',True,(8,8,1),[True,False],1),
+    ('cuda',True,(1,1,1),[False,False],2),
+    ('cuda',True,(None,None,None),[False,False],2),
+    ('cuda',False,(),[False,False],2),
+    ('other',True,(),[False,False],2),
+])
+def test_cuda_timing_reuses_the_resident_model_only_while_cpu_observers_fit(
+        tmp_path,monkeypatch,adapter,resident,ram_gib,during_observation,starts):
+    from audiobook import asr_fluid,cuda_speech
+
+    store,job = pending_book(tmp_path,monkeypatch)
+    if adapter=='cuda':
+        job['backend']['adapter'] = cuda_speech.ADAPTER
+    unit = job['plan']['utterances'][0]
+    option = {'binding':'continued-turn','side':0}
+    job['continued_dialogue'] = {'units':{unit['id']:option}}
+    store.save(job)
+    events,state = engine_control(monkeypatch)
+    ram = iter(ram_gib)
+    observed = []
+
+    def available_memory():
+        gib = next(ram)
+        return None if gib is None else gib*1024**3
+
+    def timing(store,job,selected,synthesize):
+        assert selected==option
+        for seed in (42,43):
+            data,receipt = synthesize(unit['text'],{'seed':seed})
+            observed.append(state['live'])
+        return data,receipt
+
+    monkeypatch.setattr(asr_fluid,'memory_available',available_memory)
+    monkeypatch.setattr(jobs.continued_dialogue,'render',timing)
+    with ResidentEngineSession(store,factory=jobs.Engine) as session:
+        result = jobs.render(store,job['id'],max_new_takes=1,engine_session=session if resident else None)
+    assert result['error']['code']=='render_batch_complete' and result['verified_clips']==1
+    assert observed==during_observation
+    assert events.count('start')==events.count('exit')==starts
+
+
 @pytest.mark.parametrize('kwargs',[{'batch_rest_seconds':1},{'resident':True,'batch_rest_seconds':float('nan')},{'resident':True,'batch_rest_seconds':-1}])
 def test_invalid_resident_budget_is_rejected_before_state_access(kwargs):
     with pytest.raises(Error):pipeline.run(None,'unused',Path('/unused'),Path('/unused'),**kwargs)

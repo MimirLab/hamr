@@ -6,6 +6,7 @@
 - Render progress reuses the planned take keys between checkpoints for the same saved job. A committed change refreshes the counts.
 - Live synthesis progress uses a small checkpoint. A resumed render still verifies and reattaches committed recordings by their take keys.
 - Render progress shows when Hamr is checking the timing of a continued dialogue turn or directed quotation.
+- The staged CUDA adapter can stay loaded during CPU dialogue timing checks when the resident pipeline has enough system RAM.
 - Full Cast can attribute a brief greeting reply when the same character is established as the person being greeted and is directly addressed again after a newcomer appears.
 
 - If both speech checkers recover a casting reference except for its final word, Full Cast can keep the two complete opening sentences. It uses a quiet cut, checks the excerpt with both readers, and records its relationship to the original take.

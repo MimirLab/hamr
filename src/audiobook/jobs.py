@@ -715,27 +715,38 @@ def generate_with_timing(store, job, selected, parallel, engine_session, *, reco
             yield from generate_takes(engine,job,selected,parallel)
         return
 
+    from . import asr_fluid, cuda_speech
     from .backend import ResidentEngineSession
 
     context = nullcontext(engine_session) if engine_session else ResidentEngineSession(store,factory=Engine)
     with context as session:
+        resident_cuda = engine_session is not None and job['backend'].get('adapter')==cuda_speech.ADAPTER
+
+        def prepare_timing_observers():
+            # The timing observers run on the CPU. Use the book observer's
+            # system RAM budget before sharing the resident CUDA session.
+            if not resident_cuda or (asr_fluid.memory_available() or 0)<asr_fluid.BOOK_RAM_HEADROOM:
+                session.release()
+
         def synthesize(text,options):
             try:
                 with session.use(job['backend']) as engine:
-                    return speak_text(engine,job,text,full_cast.effective_voice(job,unit),options)
-            finally:
-                # Speech recognition runs after the model releases memory.
+                    take = speak_text(engine,job,text,full_cast.effective_voice(job,unit),options)
+            except BaseException:
                 session.release()
+                raise
+            prepare_timing_observers()
+            return take
 
         for timed, units in groupby(selected,lambda item:mode(item[0])):
             if not timed:
                 with session.use(job['backend']) as engine:
                     yield from generate_takes(engine,job,units,parallel)
                 continue
-            session.release()
             for unit,clip in units:
                 started = time.monotonic()
                 record_timing(timed,unit)
+                prepare_timing_observers()
                 try:
                     if timed=='continued_dialogue':
                         option = continued_dialogue.selection(job,unit)
