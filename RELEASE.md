@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Export verifies the M4B audio track's declared sample count and the actual decoded samples separately. It accounts for the bounded AAC end padding emitted by some FFmpeg versions.
 - An experimental setup option can activate a staged Breeze CUDA runtime on Linux RTX 5090 after verifying its speech output.
 - Setup reports catalog-only speech profiles before checking installation prerequisites.
 - Natural mastering now reduces isolated sharp mouth clicks before encoding. Hamr protects authored vocal events, retains the original if an edit introduces a speech-check discrepancy, and preserves chapter and passage timing. Existing books can use `hamr repair JOB --mastering natural` and `hamr resume JOB --no-synthesis`.

@@ -126,7 +126,8 @@ def test_a_playable_but_shortened_container_is_rejected(tmp_path):
     assert not verify_publication(out,store.get(job['id']))
 
 
-def test_chapter_duration_cannot_hide_missing_decoded_audio(tmp_path):
+@pytest.mark.parametrize('missing_samples',[2200,240])
+def test_chapter_duration_cannot_hide_missing_decoded_audio(tmp_path,missing_samples):
     source=tmp_path/'book.md'
     source.write_text('# One\n\nThe first passage.\n\n# Two\n\nThe last passage.')
     store,job=prepared(tmp_path,source)
@@ -139,7 +140,7 @@ def test_chapter_duration_cannot_hide_missing_decoded_audio(tmp_path):
     shortened=tmp_path/'shortened audio.m4b'
     subprocess.run(['ffmpeg','-v','error','-nostdin','-i',output/'book.m4b',
                     '-map','0:a:0','-map_metadata','0','-map_chapters','0',
-                    '-af',f'atrim=end_sample={expected-2200}','-c:a','aac',
+                    '-af',f'atrim=end_sample={expected-missing_samples}','-c:a','aac',
                     '-movflags','+faststart+disable_chpl','-f','mp4',shortened],check=True)
     verify_container(shortened,companion['chapters'],expected)
     with pytest.raises(Error) as failure:
@@ -166,13 +167,14 @@ def test_failed_full_audio_decode_does_not_publish(tmp_path,monkeypatch):
     source=tmp_path/'book.md'
     source.write_text('A connected recording to package.')
     store,job=prepared(tmp_path,source)
-    real_run=media.run
+    real_popen=media.subprocess.Popen
 
     def failed_decode(args,*a,**kw):
-        if '-xerror' in args:raise Error('subprocess_failed','Fixture decoder failure.')
-        return real_run(args,*a,**kw)
+        if '-xerror' in args and args[-1]=='pipe:1':
+            args=[sys.executable,'-c','raise SystemExit(1)']
+        return real_popen(args,*a,**kw)
 
-    monkeypatch.setattr(media,'run',failed_decode)
+    monkeypatch.setattr(media.subprocess,'Popen',failed_decode)
     with pytest.raises(Error) as failure:render(store,job['id'],allow_synthesis=False)
     assert failure.value.code=='audio_decode_failed'
     assert not jobs.final_path(job).exists()

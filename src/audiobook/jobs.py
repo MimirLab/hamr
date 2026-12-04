@@ -658,7 +658,7 @@ def publish(store,j,*,record_run_metrics=None):
     if previous_hash and metadata_receipt['audio_packet_sha256']!=previous_hash:raise Error('repackage_audio_changed','Metadata-only remux changed audio packets.')
     try:
         probe=verify_container(book,chapters,total)
-        decoded_audio=verify_audio_decode(book,total)
+        decoded_audio=verify_audio_decode(book,total,probe=probe)
     except Error as exc:
         raise Error(exc.code,exc.message+' Checked narration is retained.',
                     f'Rebuild and check the output from the saved speech.\n{retry}') from exc
