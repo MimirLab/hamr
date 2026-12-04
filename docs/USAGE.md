@@ -401,6 +401,8 @@ The explicit Python and model paths must refer to an installed local checker. Th
 
 Add `--resident --batch-takes 1 --batch-rest-seconds 10` to retain one owned model across batches, CPU recognition and generation rests. The model loads lazily when speech is actually missing. A batch of one bounds generation to one whole narration block at a time even when the backend supports more parallel requests. Larger batches reuse the same model and follow the saved parallel limit. All text, voice, seed, cache identities and source/speech gates stay pinned. Cancellation, failure or pipeline completion closes the owned engine; there is no automatic restart of a failed resident server.
 
+Use `hamr run JOB --max-new-takes 0` to check committed takes on CPU. The run uses the saved reading and voices, queues corroborated retakes within the usual budget, and stops when it needs new audio. When the checks clear all takes, it can assemble the book from those recordings. A normal run can continue with any required source preparation, actor preparation, or synthesis.
+
 `status JOB --json` reports the pipeline phase and cumulative retake use. After interruption or reboot, invoke `run` again with the same observer options. There is no automatic boot launch.
 
 The render ETA uses the number of distinct recordings still required and carries recent synthesis measurements across batches for the same saved requests. Speech review and assembly report their own phases.

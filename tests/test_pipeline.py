@@ -120,12 +120,13 @@ def test_short_actor_opening_runs_through_retake_and_required_publication_checks
         assert result['status']=='needs_review' and not saved['automatic_retakes']
 
 
-def test_cached_pipeline_runs_required_qa_before_real_ffmpeg_publication(tmp_path,monkeypatch):
+@pytest.mark.parametrize('max_new_takes',[None,0])
+def test_cached_pipeline_runs_required_qa_before_real_ffmpeg_publication(tmp_path,monkeypatch,max_new_takes):
     source=tmp_path/'book.md';source.write_text('First complete source sentence.\n\nLast complete source sentence.')
     s,j=prepared(tmp_path,source);observer(monkeypatch)
     def forbidden(*a):raise AssertionError('Cached completion must not start an engine.')
     monkeypatch.setattr(jobs,'Engine',forbidden)
-    result=pipeline.run(s,j['id'],Path('/unused'),Path('/unused'))
+    result=pipeline.run(s,j['id'],Path('/unused'),Path('/unused'),max_new_takes=max_new_takes)
     assert result['status']=='ready' and s.get(j['id'])['audio_gate_approved_takes']==jobs.take_signature(s,s.get(j['id']))
     assert result['metrics']['semantic_qa']=='passed'
     report=json.loads((Path(result['output'])/'report.json').read_text())
@@ -270,6 +271,60 @@ def test_bounded_pipeline_resumes_cached_work_and_observations_without_resetting
     assert all(jobs.valid_clip(s,k)['sha256']==sha for k,sha in first_pcm.items())
     state=json.loads((s.path(j)/'pipeline.json').read_text())
     assert len(state['runs'])==2 and state['remaining_unique_takes']==0
+
+
+@pytest.mark.parametrize('partial',[False,True])
+def test_zero_new_takes_queues_corroborated_ending_loss_without_loading_speech(tmp_path,monkeypatch,partial):
+    from audiobook import cast_reference, qa_cache
+
+    complete = ('They reached the far bank with the climbing rope still looped over the rear rail, '
+                'and pulled the small boat up onto the shore.')
+    truncated = 'They reached the far bank with the climbing rope still looped over the rear rail.'
+    source = tmp_path/'book.md'
+    source.write_text(complete+'\n\nThe pilot waited beside the stone steps.')
+    store,job = prepared(tmp_path,source)
+    passage,other = job['plan']['utterances']
+    clip,other_clip = (jobs.clip_key(unit,job) for unit in (passage,other))
+    original = jobs.valid_clip(store,clip)['sha256']
+    if partial:
+        store.safe_remove(store.root/'clips'/other_clip)
+    primary,secondary = Path('/primary'),Path('/secondary')
+
+    def observe(store,job,units,python,model):
+        rows = []
+        for unit in units:
+            receipt = jobs.valid_take(store,job,unit,jobs.clip_key(unit,job))
+            heard = truncated if unit['id']==passage['id'] else unit['text']
+            rows.append({'utterance':unit['id'],'pcm_sha256':receipt['sha256'],'text':heard,
+                         'audio_seconds':receipt['seconds'],'timing_kind':'unavailable','segments':[]})
+        return rows,{'model_files':{'model.bin':model.name}},{}
+
+    def unexpected(*args,**kwargs):
+        raise AssertionError('Checking committed takes must use the saved speech preparation.')
+
+    monkeypatch.setattr(qa_cache,'observe',observe)
+    monkeypatch.setattr(qa_cache,'observer_identity',lambda _python,model,_worker:{'model_files':{'model.bin':model.name}})
+    monkeypatch.setattr(jobs,'prepare_for_speech',unexpected)
+    monkeypatch.setattr(cast_reference,'prepare',unexpected)
+    monkeypatch.setattr(jobs,'Engine',unexpected)
+    if partial:
+        checked = pipeline.run(store,job['id'],Path('/unused'),primary,max_retakes=0,max_new_takes=0)
+        assert checked['pipeline_progress']['observed_unique_takes']==1
+        assert not store.get(job['id'])['automatic_retakes']
+    result = pipeline.run(store,job['id'],Path('/unused'),primary,secondary,max_retakes=2,max_new_takes=0,resident=True)
+    staged = store.get(job['id'])
+    [repair] = staged['automatic_retakes']
+    assert repair['utterance']==passage['id'] and repair['reasons']==['tail']
+    assert repair['previous_pcm_sha256']==original
+    assert repair['word_disagreement']['sites']==[[15,25,[]]]
+    replacement,control = staged['plan']['utterances']
+    assert replacement['seed']==passage.get('seed',42)+1
+    assert replacement['text']==passage['text'] and control==other
+    assert result['metrics']['clips_rendered']==0 and result['output'] is None
+    assert result['pipeline_progress']['phase']=='paused_at_run_limit'
+    assert result['pipeline_progress']['remaining_unique_takes']==1+int(partial)
+    assert jobs.valid_clip(store,clip)['sha256']==original
+    assert (jobs.valid_clip(store,other_clip) is not None)==(not partial)
 
 
 @pytest.mark.parametrize('case',['first batch','second batch','later source loss','unconfirmed priority'])

@@ -89,14 +89,15 @@ def substitution_sites(expected, observed):
 
 def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,prepare_clear=False,max_new_takes=None,resident=False,batch_rest_seconds=0,overlap_batch_rest=False,report_progress=False):
     if type(batch_takes) is not int or not 1<=batch_takes<=4096 or not 0<=max_retakes<=32:raise Error('pipeline_budget','Invalid batch or retake budget.')
-    if max_new_takes is not None and (type(max_new_takes) is not int or max_new_takes<1):raise Error('pipeline_budget','The run take limit must be positive.')
+    if max_new_takes is not None and (type(max_new_takes) is not int or max_new_takes<0):raise Error('pipeline_budget','The run take limit must be nonnegative.')
     if type(resident) is not bool or type(batch_rest_seconds) not in (int,float) or not math.isfinite(batch_rest_seconds) or not 0<=batch_rest_seconds<=600:
         raise Error('pipeline_budget','Resident mode and batch rest must be explicit, finite and bounded to600seconds.')
     if batch_rest_seconds and not resident:raise Error('pipeline_budget','Batch rest requires a resident engine.')
     if type(overlap_batch_rest) is not bool or (overlap_batch_rest and not (resident and batch_rest_seconds)):
         raise Error('pipeline_budget','Overlapping CPU review with rest requires resident mode and a positive batch rest.')
+    saved_only = max_new_takes==0
     job = store.get(jid)
-    if result := jobs.prepare_for_speech(store,job):
+    if not saved_only and (result := jobs.prepare_for_speech(store,job)):
         return result
     path=store.path(job)/'pipeline.json'
     started = time.monotonic()
@@ -106,13 +107,16 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
     code={str(p):filehash(p) for p in Path(__file__).parent.glob('*.py')}
     from .backend import ResidentEngineSession
     with store.lock('pipeline'), ExitStack() as resources:
-        engine_session=resources.enter_context(ResidentEngineSession(store,factory=jobs.Engine)) if resident else None
         job=store.get(jid)
+        if saved_only and (jobs.needs_preparation(job) or not job['backend']):
+            return jobs.summary(store,job)
+        engine_session=(resources.enter_context(ResidentEngineSession(store,factory=jobs.Engine))
+                        if resident and not saved_only else None)
         starting_binding=binding(job)
         starting_update=job['updated']
-        performance_bound=jobs.bind_speech(store,job)
+        performance_bound=not saved_only and jobs.bind_speech(store,job)
         actors_prepared=False
-        if (not job['plan']['issues'] or prepare_clear) and job['status']!='cancelled':
+        if not saved_only and (not job['plan']['issues'] or prepare_clear) and job['status']!='cancelled':
             from . import cast_reference
 
             cast_reference.require_current_actors(job)
@@ -143,7 +147,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
         state.pop('second_observer_sha256',None)
         state.pop('second_observer_status',None)
         state.update(observer_sha256=key(observer),observer_profile=observer.get('profile','whisper'),observer_options={'python':str(python),'model':str(model),'second_model':str(second_model) if second_model else None})
-        state.update(binding=owner,job=jid,plan_sha256=job['plan']['plan_sha256'],phase='starting',error=None,resident_model=resident)
+        state.update(binding=owner,job=jid,plan_sha256=job['plan']['plan_sha256'],phase='starting',error=None,
+                     resident_model=engine_session is not None)
         state['runs'].append({'revision':job['revision'],'started':time.time(),'batch_takes':batch_takes,'max_retakes':max_retakes,'prepare_clear':prepare_clear,'resident':resident,'batch_rest_seconds':batch_rest_seconds,'overlap_batch_rest':overlap_batch_rest})
         last_phase = None
         progress_token = None
@@ -518,8 +523,9 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 missing={k for k,u in required.items() if not jobs.valid_take(store,j,u,k)}
                 if existing_clips is None:
                     existing_clips = required.keys() - missing
-                progress('rendering' if missing else 'observing',total_unique_takes=len(required),remaining_unique_takes=len(missing))
-                if missing:
+                progress('rendering' if missing and not saved_only else 'observing',
+                         total_unique_takes=len(required),remaining_unique_takes=len(missing))
+                if missing and not saved_only:
                     budget=batch_takes if max_new_takes is None else min(batch_takes,max_new_takes-generated)
                     if budget<=0:
                         progress('paused_at_run_limit');return finish_without_publication()
@@ -537,7 +543,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     if k in seen:continue
                     seen.add(k);receipt=jobs.valid_take(store,j,u,k)
                     if not receipt:unrendered=True
-                    if receipt and state['observed_pcm'].get(k)!=receipt['sha256']:selected.append(u)
+                    if receipt and (saved_only or state['observed_pcm'].get(k)!=receipt['sha256']):
+                        selected.append(u)
                 if isinstance(model,Recipe) and engine_session is not None:
                     if not unrendered:
                         engine_session.release()
