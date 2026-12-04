@@ -250,11 +250,13 @@ def build(blocks, units, block_scenes, fragments, *, fit_sources=False):
             chapter['delivery'][delivery] += 1
         if role==NARRATOR:
             continue
-        dialogue_positions.append(index)
-        scenes[index] = {block_scenes[block] for block in unit['sources'] if block in block_scenes}
         for turn in cast.get('source_turns') or [cast['occurrence']]:
             turns[role].add(turn)
             owners[turn].add(role)
+        if cast.get('kind')=='displayed_speech':
+            continue
+        dialogue_positions.append(index)
+        scenes[index] = {block_scenes[block] for block in unit['sources'] if block in block_scenes}
     for offset,left in enumerate(dialogue_positions[:-1]):
         a = units[left]['cast']['speaker']
         next_positions = dialogue_positions[offset+1:offset+(7 if fit_sources>=5 else 2)]

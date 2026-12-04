@@ -1343,8 +1343,13 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                 if not entry.get('retired_after_reimport'):
                     optional.update(performance.source_blocks(entry['source']))
             stored_cast = None if cast_policy is not None else j['plan']['policy'].get('full_cast')
+            displayed = {}
             if isinstance(stored_cast,dict):
                 retained.update(span['block'] for span in stored_cast.get('spans',[]))
+                displayed = {role:settings for role,settings in stored_cast.get('roles',{}).items()
+                             if isinstance(settings,dict) and 'displayed_spans' in settings}
+                retained.update(span['block'] for settings in displayed.values()
+                                for span in settings['displayed_spans'])
             if target:retained.update(target['sources'])
             stored=None if document_policy is not None else j['plan']['policy'].get('document')
             j['repairs'],rebased_policy,mapping=rebase(previous_doc,fresh,j['repairs'],stored,
@@ -1369,9 +1374,16 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                     rebased=rebase_take(record,mapping)
                     record.update(rebased,identity=take_selection(rebased))
             if stored is not None:j['plan']['policy']={**j['plan']['policy'],'document':rebased_policy}
-            if isinstance(stored_cast,dict) and 'spans' in stored_cast:
-                j['plan']['policy']={**j['plan']['policy'],'full_cast':{**stored_cast,'spans':[
-                    {**span,'block':mapping[span['block']]} for span in stored_cast['spans']]}}
+            if isinstance(stored_cast,dict) and ('spans' in stored_cast or displayed):
+                rebased_cast = dict(stored_cast)
+                if 'spans' in stored_cast:
+                    rebased_cast['spans'] = [{**span,'block':mapping[span['block']]} for span in stored_cast['spans']]
+                if displayed:
+                    rebased_cast['roles'] = {**stored_cast['roles'],**{
+                        role:{**settings,'displayed_spans':[
+                            {**span,'block':mapping[span['block']]} for span in settings['displayed_spans']]}
+                        for role,settings in displayed.items()}}
+                j['plan']['policy'] = {**j['plan']['policy'],'full_cast':rebased_cast}
             doc=fresh; j['repairs'].append({'kind':'reimport','import_revision':IMPORT_REVISION,'source_sha256':doc.source_sha256,'previous_plan_sha256':j['plan']['plan_sha256'],'source_block_map':mapping})
         if alias:
             src,sep,dst=alias.partition('=')

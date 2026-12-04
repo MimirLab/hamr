@@ -124,6 +124,10 @@ def targets(job):
         config = job['plan']['policy'].get('full_cast',{})
         for span in config.get('spans',[]) if isinstance(config,dict) else ():
             manual[span['block']].append({**span,'basis':'manual'})
+        for speaker,role in config.get('roles',{}).items() if isinstance(config,dict) else ():
+            if isinstance(role,dict):
+                for span in role.get('displayed_spans',()):
+                    manual[span['block']].append({**span,'speaker':speaker,'basis':'displayed_speech'})
         for block_id,block in blocks.items():
             if block_id in reading_ranges:
                 continue
@@ -137,7 +141,7 @@ def targets(job):
                 identity = span_id(parts)
                 speaker = redirects.get(span['speaker'],span['speaker'])
                 additional[identity] = (parts,speaker,span.get('basis','authored'))
-                if span.get('basis')=='manual':
+                if span.get('basis') in ('manual','displayed_speech'):
                     authoritative[identity].add(speaker)
     discovered.extend((identity,*row,[]) for identity,row in additional.items() if identity not in quote_anchors)
     rank = {identifier:index for index,identifier in enumerate(blocks)}
@@ -255,8 +259,9 @@ def replace_spans(existing, parts, speaker, reason, blocks):
                 if left<right:
                     kept.append({**span,'start':left,'end':right,'expected_source_sha256':
                                  digest(blocks[block]['source'][left:right].encode())})
-        kept.append({'block':block,'start':start,'end':end,'speaker':speaker,'reason':reason,
-                     'expected_source_sha256':part['sha256']})
+        if speaker is not None:
+            kept.append({'block':block,'start':start,'end':end,'speaker':speaker,'reason':reason,
+                         'expected_source_sha256':part['sha256']})
         existing = kept
     return existing
 
@@ -269,6 +274,7 @@ def edited_recipe(job, operation, *, store=None):
     action = operation.get('action')
     role = operation.get('role')
     available = {row['id'] for row in cast['roles']}-{NARRATOR}
+    displayed = {identifier for identifier,row in recipe['roles'].items() if 'displayed_spans' in row}
     fields = {'label','voice','brief'}
     if action=='role':
         edits = {field:operation[field] for field in fields if field in operation}
@@ -296,6 +302,8 @@ def edited_recipe(job, operation, *, store=None):
         if (operation.keys()!={'action','role','into'} or not isinstance(role,str) or not isinstance(target,str)
                 or role==target or role not in available or target not in available):
             raise Error('cast_operation','Choose two distinct speaking roles from this edition.')
+        if displayed.intersection((role,target)):
+            raise Error('cast_operation','Reassign the displayed source passages separately to change their role.')
         recipe['role_merges'] = {**recipe.get('role_merges',{}),role:target}
     elif action in ('reassign','split'):
         allowed = {'action','role','occurrence','reason'} | (fields if action=='split' else set())
@@ -324,7 +332,16 @@ def edited_recipe(job, operation, *, store=None):
             speaker = role
         else:
             raise Error('cast_operation','Choose the corrected speaker.')
-        recipe['spans'] = replace_spans(recipe.get('spans',[]),target['parts'],speaker,reason,block_map(job))
+        blocks = block_map(job)
+        parts = target['parts']
+        for identifier in displayed:
+            fields = recipe['roles'][identifier]
+            replacements = replace_spans(fields['displayed_spans'],parts,
+                                         speaker if identifier==speaker else None,reason,blocks)
+            fields['displayed_spans'] = [{name:value for name,value in row.items() if name!='speaker'}
+                                         for row in replacements]
+        recipe['spans'] = replace_spans(recipe.get('spans',[]),parts,
+                                        None if speaker in displayed else speaker,reason,blocks)
     else:
         raise Error('cast_operation','Choose a role edit, source reassignment, role merge, role split, or series link.')
     return recipe

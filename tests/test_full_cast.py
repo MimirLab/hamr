@@ -4414,6 +4414,58 @@ def test_manual_source_digest_and_overlaps_are_validated():
         plan(doc, {'full_cast':{**config,'source_sha256':'another-edition'}})
 
 
+def test_displayed_speech_binds_its_voice_and_preserves_quotation_ownership(tmp_path):
+    from audiobook.cast_review import edited_recipe, targets
+    from audiobook.full_cast import export_assignments
+
+    source = tmp_path/'Gate.txt'
+    source.write_text('“The door looks heavy,” said Lena.\n\nLevel up! Vault unlocked.\n\n'
+                      '“I will go first,” said Mara.\n\nThe others waited.',encoding='utf-8')
+    doc = inspect_source(source)
+    notice = next(block for block in doc.blocks if block.source=='Level up! Vault unlocked.')
+    span = {'block':notice.id,'start':0,'end':len(notice.source),
+            'expected_source_sha256':digest(notice.source.encode()),'reason':'The gate displays this notice.'}
+    baseline = plan(doc,{'full_cast':{}})
+    cast = {'source_sha256':doc.source_sha256,'roles':{'system':{
+        'label':'Mara','voice':'cast:hal-9000','displayed_spans':[span]}}}
+    store = Store(tmp_path/'state')
+    result = create(store,source,'cast:brock-samson',{'full_cast':cast})
+    job = store.get(result['job'])
+    assert job['plan']['full_cast']['quotation_fragments'] == baseline['full_cast']['quotation_fragments']
+    units = job['plan']['utterances']
+    displayed = [unit for unit in units if unit['cast']['kind']=='displayed_speech']
+    assert displayed and all(unit['cast']['speaker']=='system' for unit in displayed)
+    assert ' '.join(unit['text'] for unit in displayed)==notice.source
+    assert all(effective_voice(job,unit)['character']=='hal-9000' for unit in displayed)
+    assert all(unit['cast']['speaker']!='system' for unit in units if notice.id not in unit['sources'])
+    assert all(not any(row['role']=='system' for row in dossier['nearby_roles'])
+               for dossier in job['plan']['full_cast']['dossiers'].values())
+    assert export_assignments(job)['roles']['system']['displayed_spans']==[span]
+
+    location = next(target for target in targets(job) if target['speaker']=='system')
+    recipe = edited_recipe(job,{'action':'reassign','role':'narrator','occurrence':location['id'],
+                                'reason':'Use the narrator for this notice.'})
+    assert recipe['roles']['system']['displayed_spans']==[]
+    result = plan(doc,{'full_cast':recipe})
+    assert all(unit['cast']['speaker']=='narrator' for unit in result['utterances'] if notice.id in unit['sources'])
+
+
+@pytest.mark.parametrize('conflict', ['quotation','manual','stale'])
+def test_displayed_speech_rejects_conflicts_and_edited_source(conflict):
+    block = Block('notice','“I will go first,” said Mara.' if conflict=='quotation' else 'Vault unlocked.',{})
+    doc = Document('The gate','text','exact-edition',[block])
+    span = {'block':block.id,'start':0,'end':len(block.source),
+            'expected_source_sha256':digest(block.source.encode()),'reason':'Displayed text.'}
+    config = {'source_sha256':doc.source_sha256,'roles':{'system':{
+        'label':'System','voice':'cast:hal-9000','displayed_spans':[span]}}}
+    if conflict=='manual':
+        config['spans'] = [{**span,'speaker':'narrator','reason':'Existing verified narrator span.'}]
+    if conflict=='stale':
+        span['expected_source_sha256'] = digest(b'Vault locked.')
+    with pytest.raises(Error,match='exact cast text' if conflict=='stale' else 'overlaps'):
+        plan(doc,{'full_cast':config})
+
+
 def test_boundary_inside_replacement_is_unresolved():
     assert SpanProjection('57','fifty-seven').span(0,2) == (0,11)
     assert SpanProjection('57','fifty-seven').span(1,2) is None

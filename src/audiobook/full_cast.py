@@ -152,6 +152,7 @@ def export_assignments(job):
 
     config = job['plan']['policy'].get('full_cast',{})
     result = dict(config) if isinstance(config,dict) else {}
+    prior = result.get('roles',{})
     roles = {}
     for role in job['plan']['full_cast']['roles']:
         identifier = role['id']
@@ -162,8 +163,10 @@ def export_assignments(job):
                 or automatic(job,identifier) and (fields.get('voice')==NARRATOR or proposed(job,identifier)
                                            or identifier in job.get('actor_references',{}))):
             fields.pop('voice',None)
+        saved = prior.get(identifier,{})
+        if isinstance(saved,dict) and 'displayed_spans' in saved:
+            fields['displayed_spans'] = saved['displayed_spans']
         roles[identifier] = fields
-    prior = result.get('roles',{})
     for identifier in result.get('role_merges',{}):
         if identifier in prior:
             roles[identifier] = prior[identifier]
@@ -209,6 +212,8 @@ class Analysis:
                     for member in span.get('joint_members',()):
                         self.roles.setdefault(member['id'],dict(member))
         self.manual = {}
+        self.displayed_roles = {}
+        self.displayed = {}
         self.role_redirects = {}
         self.fallbacks = []
         self.projected = {}
@@ -226,10 +231,13 @@ class Analysis:
                 settings = {'voice':settings}
             if not isinstance(identifier, str) or not identifier or not isinstance(settings, dict):
                 raise Error('cast_roles', 'Each role needs a nonempty ID and settings object.')
-            if settings.keys() - {'label','voice','brief'}:
+            if settings.keys() - {'label','voice','brief','displayed_spans'}:
                 raise Error('cast_roles', f'Unknown role settings for {identifier}.')
-            role = self.roles.setdefault(identifier, {'id':identifier, 'label':identifier})
+            roster = self.displayed_roles if 'displayed_spans' in settings else self.roles
+            role = roster.setdefault(identifier, {'id':identifier, 'label':identifier})
             for field, value in settings.items():
+                if field=='displayed_spans':
+                    continue
                 if not isinstance(value, str) or not value.strip():
                     raise Error('cast_roles', f'{identifier} needs nonempty text for {field}.')
                 role[field] = value
@@ -244,7 +252,8 @@ class Analysis:
             identity = identity_results(self.config.get('analysis'),document.source_sha256)
         self.discovery = discover(document,self.roles,self.reporting_rules,identity,
                                   identity_revision=identity_revision,shared_speech=shared_speech,
-                                  source_bound_roles=bool(supplied) and 'source_sha256' in config)
+                                  source_bound_roles=bool(supplied.keys()-self.displayed_roles.keys())
+                                  and 'source_sha256' in config)
         self.ambiguous_reports = {}
         if self.discovery['identity_revision']>=19:
             for fragment in self.discovery['quotation_fragments']:
@@ -268,6 +277,8 @@ class Analysis:
                 self.narrated_actions.setdefault(part['block'],[]).append(span)
         self.spoken_forms = {row['turn'] or row['id']:row['spoken_form']
                              for row in self.discovery['quotation_fragments'] if 'spoken_form' in row}
+        if self.displayed_roles:
+            self.add_displayed(supplied)
         from .cast import characters
 
         palette = config.get('palette')
@@ -301,7 +312,7 @@ class Analysis:
             self.source_roles = [dict(role) for role in self.roles.values()]
             apply(self,self.role_redirects)
 
-    def add_manual(self, span):
+    def checked_span(self, span):
         if not isinstance(span, dict):
             raise Error('cast_spans', 'Each manual cast span must be an object.')
         block = self.blocks.get(span.get('block'))
@@ -312,13 +323,46 @@ class Analysis:
             raise Error('cast_span_range', f'A cast span has invalid bounds in {block.id}.')
         if span.get('expected_source_sha256') != digest(block.source[start:end].encode()):
             raise Error('cast_span_changed', f'The exact cast text has changed in {block.id}.')
+        if not isinstance(span.get('reason'), str) or not span['reason'].strip():
+            raise Error('cast_span_role', 'A manual cast span needs a declared speaker and a reason.')
+        return block,start,end
+
+    def add_manual(self, span):
+        block,start,end = self.checked_span(span)
         speaker = span.get('speaker')
-        if speaker not in self.roles or not isinstance(span.get('reason'), str) or not span['reason'].strip():
+        if speaker not in self.roles:
             raise Error('cast_span_role', 'A manual cast span needs a declared speaker and a reason.')
         existing = self.manual.setdefault(block.id, [])
         if any(start < other['end'] and other['start'] < end for other in existing):
             raise Error('cast_span_overlap', f'Manual cast spans overlap in {block.id}.')
         existing.append({'start':start, 'end':end, 'speaker':speaker, 'basis':'manual', 'reason':span['reason']})
+
+    def add_displayed(self, supplied):
+        """Keep an edition's displayed speech independent of human speaker discovery."""
+        from collections import defaultdict
+
+        if 'source_sha256' not in self.config:
+            raise Error('cast_displayed_source', 'Displayed speech assignments need the exact edition source checksum.')
+        protected = defaultdict(list)
+        for fragment in self.discovery['quotation_fragments']:
+            for part in fragment['parts']:
+                protected[part['block']].append(part)
+        for speaker,role in self.displayed_roles.items():
+            if speaker in self.roles or speaker in self.role_redirects or not role.get('voice'):
+                raise Error('cast_displayed_role', 'Choose a distinct displayed speech role and its voice.')
+            spans = supplied[speaker]['displayed_spans']
+            if not isinstance(spans,list):
+                raise Error('cast_displayed_spans', 'Displayed speech assignments must be a JSON array.')
+            for span in spans:
+                block,start,end = self.checked_span(span)
+                if block.role!='body' or block.issue:
+                    raise Error('cast_displayed_source', 'Displayed speech needs a readable body passage.')
+                assignments = self.displayed.setdefault(block.id,[])
+                if any(start<row['end'] and row['start']<end
+                       for row in (*protected[block.id],*self.source_spans(block),*assignments)):
+                    raise Error('cast_displayed_overlap',
+                                f'Displayed speech overlaps an existing quotation or speaker assignment in {block.id}.')
+                assignments.append({'start':start,'end':end,'speaker':speaker,'basis':'displayed_speech'})
 
     def viewpoint_at(self, block_id):
         scene = self.discovery['block_scenes'][block_id]
@@ -368,7 +412,7 @@ class Analysis:
 
     def prepare(self, block, spoken, *, reading=None, audit=None, reactions=(), reading_offset=0):
         """Project ownership after all source and pronunciation changes finish."""
-        spans = self.source_spans(block)
+        spans = [*self.source_spans(block),*self.displayed.get(block.id,())]
         reading = block.source if reading is None else reading
         semantic = SpanProjection(block.source, reading, edits=audit['edits'] if audit and 'edits' in audit else None)
         projection = SpanProjection(reading, spoken)
@@ -377,7 +421,7 @@ class Analysis:
         viewpoint = self.viewpoint_at(block.id)
         for span in spans:
             speaker = span.get('speaker', NARRATOR)
-            if speaker not in self.roles:
+            if speaker not in self.roles and speaker not in self.displayed_roles:
                 speaker = NARRATOR
             semantic_target = semantic.span(span['start'], span['end'])
             target = projection.span(*semantic_target) if semantic_target else None
@@ -387,6 +431,8 @@ class Analysis:
             if target is None:
                 self.fallbacks.append({'block':block.id, 'reason':'The source speaker boundary cannot be projected through the completed reading.',
                                        'source_start':span['start'], 'source_end':span['end']})
+                if span.get('basis')=='displayed_speech':
+                    continue
                 # A partial attribution could steal a neighbor's words.
                 self.projected[block.id] = []
                 return
@@ -426,7 +472,7 @@ class Analysis:
                 # over the same words. Keep delivery independent of ownership.
                 delivery = next((span['delivery'] for span in reversed(projected)
                                  if span['start']<=start and end<=span['end'] and span.get('delivery')),None)
-            kind = ('dialogue' if speaker!=NARRATOR else 'speaker_label' if basis=='tei_speaker'
+            kind = (basis if basis=='displayed_speech' else 'dialogue' if speaker!=NARRATOR else 'speaker_label' if basis=='tei_speaker'
                     else 'reporting_clause' if basis in ('reporting_clause','narrated_action') else block.role if block.role!='body'
                     else 'narration')
             rows.append({'start':start, 'end':end, 'speaker':speaker, 'kind':kind,
@@ -584,7 +630,8 @@ class Analysis:
                 if not spoken:
                     continue
                 speaker = run['speaker']
-                cast = {'speaker':speaker, 'label':run['presentation_label'] or self.roles[speaker]['label'],
+                role = self.roles.get(speaker) or self.displayed_roles[speaker]
+                cast = {'speaker':speaker, 'label':run['presentation_label'] or role['label'],
                         'evidence':run['evidence'],'kind':run['kind']}
                 a = run['start'] + len(raw) - len(raw.lstrip())
                 b = run['start'] + len(raw.rstrip())
@@ -694,6 +741,7 @@ class Analysis:
         creature_frames = self.source_voice_fit>=CREATURE_VOICE_FIT
         dossiers = build(self.blocks, list(voices(utterances)), self.discovery['block_scenes'],
                          self.discovery['quotation_fragments'],fit_sources=self.source_voice_fit)
+        displayed_dossiers = {role:dossiers.pop(role) for role in self.displayed_roles if role in dossiers}
         if self.source_voice_fit>=2:
             for role,descriptions in self.named_descriptions.items():
                 if role in dossiers:
@@ -797,6 +845,7 @@ class Analysis:
                     if use_names or any('voice_fit_evidence' in row for row in dossiers.values()) else None)
         allocation = assign(self.roles,dossiers,self.palette,NARRATOR,profiles=profiles,
                             use_name_usage=use_names,reuse_fitting=self.source_voice_fit>=5)
+        roles = {**self.roles,**self.displayed_roles}
         return {'schema_version':2, 'revision':REVISION,
                 **({'analysis':self.enhanced} if self.enhanced is not None else {}),
                 **({'evidence_retrieval':{field:retrieval[field] for field in ('profile','chapters')}}
@@ -808,8 +857,8 @@ class Analysis:
                 **({'analysis_fallback':self.config['analysis_fallback']} if 'analysis_fallback' in self.config else {}),
                 'viewpoints':self.discovery['viewpoints'],
                 'source_sha256':self.document.source_sha256,
-                'roles':[self.roles[role] for role in sorted(self.roles)], 'fallbacks':self.fallbacks,
-                'dossiers':dossiers,
+                'roles':[roles[role] for role in sorted(roles)], 'fallbacks':self.fallbacks,
+                'dossiers':{**dossiers,**displayed_dossiers},
                 'voice_allocation':allocation,
                 'mentions':self.discovery['mentions'],'unresolved':self.discovery['unresolved'],
                 'quotation_fragments':self.discovery['quotation_fragments'],

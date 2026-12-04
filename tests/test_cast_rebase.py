@@ -146,6 +146,30 @@ def test_manual_cast_can_be_replaced_explicitly_during_reimport(tmp_path, monkey
     assert any('replaces the old quote' in u['text'] for u in after['plan']['utterances'])
 
 
+def test_reimport_keeps_a_displayed_voice_bound_to_exact_source(tmp_path, monkeypatch):
+    source = tmp_path/'gate.txt'
+    source.write_text('Vault unlocked.\n\n“After you,” said Ben.',encoding='utf-8')
+    store = setup_store(tmp_path)
+    job = store.get(jobs.create(store,source,voice='cast:james-burke',policy={'full_cast':{}})['job'])
+    config = export_assignments(job)
+    notice = job['document']['blocks'][0]
+    span = {'block':notice['id'],'start':0,'end':len(notice['source']),
+            'expected_source_sha256':digest(notice['source'].encode()),'reason':'Printed vault notice.'}
+    config['roles']['system'] = {'label':'System','voice':'cast:hal-9000','displayed_spans':[span]}
+    jobs.repair(store,job['id'],cast_policy=config)
+    saved = store.get(job['id'])
+    remapped = jobs.document(saved)
+    remapped.blocks[0].id = 'reimported-notice'
+    monkeypatch.setattr(jobs,'cached_inspect',lambda *args: deepcopy(remapped))
+    jobs.repair(store,job['id'],reimport=True)
+    after = store.get(job['id'])
+    assert export_assignments(after)['roles']['system']['displayed_spans']==[{**span,'block':'reimported-notice'}]
+    unit, = (unit for unit in after['plan']['utterances'] if unit['cast']['kind']=='displayed_speech')
+    assert unit['text']==notice['source']
+    assert unit['cast']['speaker']=='system'
+    assert after['cast_voices']['system']['character']=='hal-9000'
+
+
 @pytest.mark.parametrize('legacy',[False,True])
 def test_retaking_one_repeated_dialogue_chunk_keeps_the_other_requests(tmp_path, monkeypatch, legacy):
     from collections import Counter
