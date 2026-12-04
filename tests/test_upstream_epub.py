@@ -135,10 +135,13 @@ def test_epub_title_spelling_preserves_other_speech_disagreements():
                  for extra in ('<p>Dusk-Mantle Warden.</p>','<p>He saw the Dusk Mantle.</p>')]
     for mode in ({}, {'full_cast':True}):
         units = plan(document,mode)['utterances']
-        titles = [unit for unit in units if unit['text']=='Duskmantle Warden, part six']
-        assert len(titles)==2
+        titles = [unit for unit in units if unit['text'] in (
+            'Duskmantle Warden, part six','9. Duskmantle Warden, part six')]
+        assert [unit['text'] for unit in titles]==[
+            'Duskmantle Warden, part six','9. Duskmantle Warden, part six']
         for unit in titles:
-            original = notation_observation(unit['text'],'Dusk Mantle Warden. Part 6.')
+            number = '9. ' if unit['text'].startswith('9. ') else ''
+            original = notation_observation(unit['text'],number+'Dusk Mantle Warden. Part 6.')
             compared,proof = compound_observation(unit,original,spellings)
             assert comparison_tokens(compared)==comparison_tokens(unit['text'])
             assert proof['chapter_title_block']==titles[1]['sources'][0]
@@ -149,8 +152,11 @@ def test_epub_title_spelling_preserves_other_speech_disagreements():
                 assert compound_observation(unit,original,spellings_with_alternate)==(original,None)
             for altered in ('Dusk Metal Warden. Part 6.', 'Dusk Mantle Warden.',
                             'Dusk Mantle Warden. Part 7.', 'Dusk Mantle Guard. Part 6.'):
-                compared = notation_observation(unit['text'],altered)
+                compared = notation_observation(unit['text'],number+altered)
                 assert compound_observation(unit,compared,spellings)==(compared,None)
+            if number:
+                wrong_number = notation_observation(unit['text'],'10. Dusk Mantle Warden. Part 6.')
+                assert compound_observation(unit,wrong_number,spellings)==(wrong_number,None)
         unlinked = next(unit for unit in units if unit['sources'] not in [u['sources'] for u in titles]
                         and 'Duskmantle Warden (VI)' in unit['text'])
         line = unlinked['text'].replace('Duskmantle','Dusk Mantle')
@@ -183,14 +189,17 @@ def test_epub_navigation_target_ends_before_following_prose():
     target = next(block.id for block in doc.blocks if block.locator.get('anchor')=='sable')
     for policy in ({},{'full_cast':True}):
         prior = plan(doc,policy,rule_revision='faithful-347')
+        separated = plan(doc,policy,rule_revision='faithful-348')
         revised = plan(doc,policy)
         assert any(target in unit['sources'] and 'Clara waited' in unit['text']
                    for unit in prior['utterances'])
         printed = [row for row in revised['decisions'] if row['source']==title]
         assert [row['block'] for row in printed if 'source_chapter_heading' in row]==[target]
         heading = [unit for unit in revised['utterances'] if target in unit['sources']]
-        assert heading and all(unit['sources']==[target] for unit in heading)
-        assert ' '.join(unit['text'] for unit in heading)==title
+        assert [unit['text'] for unit in separated['utterances'] if target in unit['sources']]==[
+            '42.','The Sable Door']
+        assert len(heading)==1 and heading[0]['sources']==[target] and heading[0]['text']==title
+        assert heading[0]['pause_samples']==14400
         assert prior['chapters']==revised['chapters']
         if policy:
             assert prior['full_cast']['quotation_fragments']==revised['full_cast']['quotation_fragments']

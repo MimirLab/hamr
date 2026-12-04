@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=348
+RULE_NUMBER=349
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -35,6 +35,7 @@ CHAPTER_PART_READING_RULES=rules_since(345)
 COPYRIGHT_READING_RULES=rules_since(346)
 COPYRIGHT_HEADING_RULES=rules_since(347)
 EPUB_CHAPTER_HEADING_RULES=rules_since(348)
+EPUB_CONTINUOUS_HEADING_RULES=rules_since(349)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
@@ -424,8 +425,10 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                               and not re.search(f'{QUOTATION}|{MARKER}',joined))
                 labelled = numbered.get(source_ids[0],()) if len(source_ids)==1 and source_ids[0] not in overrides else ()
                 ranges = split_numbered(joined,labelled) if labelled else [(0,len(joined))]
+                chapter_heading = (rule_revision in EPUB_CONTINUOUS_HEADING_RULES and len(source_ids)==1
+                                   and source_ids[0] in epub_headings)
                 pieces = [piece for start,end in ranges for piece in passages(
-                    joined[start:end],max_words=limit,separate_incomplete=continuous and (
+                    joined[start:end],max_words=limit,separate_incomplete=continuous and not chapter_heading and (
                         rule_revision in ('faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE) or anchor=='paragraph'),
                     max_sentence_words=sentence_limit,whole_sentences=whole_sentences,
                     protected=[(a-start,b-start) for a,b in protected if start<=a and b<=end],
