@@ -4493,6 +4493,67 @@ def test_game_interface_labels_keep_exact_source_and_cast_ownership(displayed):
         assert decisions[block.id]['spoken']==old_decisions[block.id]['spoken']
 
 
+def test_extended_interface_fields_keep_every_endpoint_and_exact_owner():
+    from audiobook.cast_displays import ROLE
+
+    examples = [
+        ('Power [Mythic -> Mythic+]', 'Power, Mythic to Mythic plus'),
+        ('Ward [Epic] X -> Storm Ward [Mythic+] III', 'Ward, Epic, ten to Storm Ward, Mythic plus, three'),
+        ('Ward [Mythic+] -> Storm Ward [Earth – Common]', 'Ward, Mythic plus to Storm Ward, Earth, Common'),
+        ('Ward [Legendary (M)] -> Storm Ward [Common (E)]', 'Ward, Legendary, M to Storm Ward, Common, E'),
+        ('Ward [Mythic+] IV -> V', 'Ward, Mythic plus, four to five'),
+        ('Ward [Active] [Uncommon (E)] II', 'Ward, Active, Uncommon, E, two.'),
+        ('Ward (Passive) [Rare (E)]: Holds fire.', 'Ward (Passive), Rare, E. Holds fire.'),
+    ]
+    blocks = [Block(str(index),written,{}) for index,(written,_) in enumerate(examples)]
+    blocks += [
+        Block('multiple','Power [Rare -> Epic -> Mythic]',{}),
+        Block('ordinary','Ada copied the literal string [Mythic+].',{}),
+        Block('quote','“Keep the unusual spelling,” said Ada.',{}),
+    ]
+    doc = Document('The interface','text','interface-edition',blocks)
+    spans = [{'block':block.id,'start':0,'end':len(block.source),
+              'expected_source_sha256':digest(block.source.encode()),'reason':'Printed interface panel.'}
+             for block in blocks[:-2]]
+    policy = {'full_cast':{'source_sha256':doc.source_sha256,'roles':{
+        ROLE:{'label':'Interface','voice':'cast:hal-9000','displayed_spans':spans}}}}
+    before = plan(doc,policy,rule_revision='faithful-361')
+    current = plan(doc,policy)
+    assert before['full_cast']['quotation_fragments']==current['full_cast']['quotation_fragments']
+    for decision,(written,spoken) in zip(current['decisions'],examples):
+        assert decision['source']==written and decision['spoken']==spoken
+        for edit in decision['source_display_labels']:
+            assert written[edit['source_start']:edit['source_end']]==edit['source']
+        units = [unit for unit in current['utterances'] if decision['block'] in unit['sources']]
+        assert units and all(unit['cast']['speaker']==ROLE for unit in units)
+    for old,new in zip(before['decisions'][-3:],current['decisions'][-3:],strict=True):
+        assert old['spoken']==new['spoken']
+
+
+def test_epub_suggestions_include_an_exact_two_line_skill_announcement(tmp_path):
+    from audiobook.cast_displays import ROLE, inspect
+    from test_upstream_epub import book
+
+    source = tmp_path/'interface.epub'
+    body = (
+        '<p>Skill learned!<br/>Amber Shield (Passive) [Uncommon (E)]</p>'
+        '<p>Skill evolved!<br/>Silver Ward [Legendary (M) -&gt; Common (E)]</p>'
+        '<p>Under a heading in the manual, they copied Amber Shield [Uncommon (E)].</p>'
+        '<p>Skill learned!<br/><code>Sample Guard [Uncommon (E)]</code></p>'
+        '<p>“Skill learned!” said Ada.</p>')
+    source.write_bytes(book({'page':body},['page']))
+    store = Store(tmp_path/'state')
+    created = create(store,source,'cast:brock-samson',{'full_cast':True})
+    saved = store.get(created['job'])
+    recipe = inspect(saved,voice='cast:hal-9000')
+    blocks = {row['id']:row['source'] for row in saved['document']['blocks']}
+    spans = recipe['roles'][ROLE]['displayed_spans']
+    assert [blocks[row['block']] for row in spans]==[
+        'Skill learned!\nAmber Shield (Passive) [Uncommon (E)]',
+        'Skill evolved!\nSilver Ward [Legendary (M) -> Common (E)]',
+    ]
+
+
 @pytest.mark.parametrize('conflict', ['quotation','manual','stale'])
 def test_displayed_speech_rejects_conflicts_and_edited_source(conflict):
     block = Block('notice','“I will go first,” said Mara.' if conflict=='quotation' else 'Vault unlocked.',{})

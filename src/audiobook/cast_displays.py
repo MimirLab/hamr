@@ -31,19 +31,9 @@ ITEM_TITLE = re.compile(
     r'(?:,\s+|\s+)(?:an?|the)\s+',re.I)
 
 
-def label_readings(block, assignments):
-    """Speak eligible printed labels inside a verified game-interface assignment."""
-    interface = [(row['start'],row['end']) for row in assignments if row['speaker']==ROLE]
-    if not interface:
-        return []
-    source = block.source
-    protected = [(row['source_start'],row['source_end']) for row in block.locator.get('inline_semantics',())
-                 if row['kind'] in LABEL_PROTECTED]
-    readings = []
+def simple_labels(source):
     for match in PRINTED_LABEL.finditer(source):
         start,end = match.span()
-        if not any(a<=start and end<=b for a,b in interface) or any(a<end and start<b for a,b in protected):
-            continue
         row_start = source.rfind('\n',0,start)+1
         row_end = source.find('\n',end)
         if row_end<0:
@@ -53,10 +43,24 @@ def label_readings(block, assignments):
             continue
         tail = source[end:row_end].lstrip()
         punctuation = '.' if match['colon'] or not tail else ('' if tail[0] in ',.!?;…' else ',')
-        readings.append({'kind':'typed_reading','source_start':start,'source_end':end,
-                         'source':match[0],'reading':', '+match['label']+punctuation,
-                         'origin':'Printed game-interface label'})
-    return readings
+        yield start,end,', '+match['label']+punctuation
+
+
+def label_readings(block, assignments, *, extended=False):
+    """Speak eligible printed labels inside a verified game-interface assignment."""
+    interface = [(row['start'],row['end']) for row in assignments if row['speaker']==ROLE]
+    if not interface:
+        return []
+    protected = [(row['source_start'],row['source_end']) for row in block.locator.get('inline_semantics',())
+                 if row['kind'] in LABEL_PROTECTED]
+    from .interface_readings import readings
+
+    candidates = (readings if extended else simple_labels)(block.source)
+    return [{'kind':'typed_reading','source_start':start,'source_end':end,
+             'source':block.source[start:end],'reading':value,'origin':'Printed game-interface label'}
+            for start,end,value in candidates
+            if any(a<=start and end<=b for a,b in interface)
+            and not any(a<end and start<b for a,b in protected)]
 
 
 def quoted_item_title(source, fragment):
@@ -128,6 +132,9 @@ def proposed_group(rows):
 
 
 def inspect(job, *, styles=(), voice=None):
+    from .interface_readings import is_skill_announcement
+    from .planner import EXTENDED_DISPLAY_READINGS
+
     if styles and not voice:
         raise Error('cast_display_voice','Choose a voice when exporting displayed speech assignments.')
     selected = {' '.join(sorted(set(name.split()))) for name in styles}
@@ -136,14 +143,21 @@ def inspect(job, *, styles=(), voice=None):
     groups = paragraphs(job)
     if selected - groups.keys():
         raise Error('cast_display_style','A selected EPUB paragraph style is absent from this saved reading.')
+    announcements = set()
+    if job['plan']['rule_revision'] in EXTENDED_DISPLAY_READINGS:
+        announcements = {block.id for rows in groups.values() for block,held,_,_ in rows
+                         if not held and is_skill_announcement(block.source)
+                         and not any(span['kind'] in ('literal','note_reference')
+                                     for span in block.locator.get('inline_semantics',()))}
 
     if not voice:
         report = []
         for name,rows in groups.items():
-            cues = sum(not held and anchor for _,held,anchor,_ in rows)
+            cues = sum(not held and (anchor or block.id in announcements) for block,held,anchor,_ in rows)
             if not cues:
                 continue
-            examples = [{'block':block.id,'chapter':block.chapter,'text':block.source.strip(),'cue':anchor}
+            examples = [{'block':block.id,'chapter':block.chapter,'text':block.source.strip(),
+                         'cue':anchor or block.id in announcements}
                         for block,held,anchor,_ in rows if not held]
             report.append({'style':name,'eligible':sum(not held for _,held,_,_ in rows),
                            'protected':sum(held for _,held,_,_ in rows),'cue_count':cues,
@@ -158,14 +172,17 @@ def inspect(job, *, styles=(), voice=None):
     for name,rows in groups.items():
         whole_style = name in selected if selected else bool(name and proposed_group(rows))
         for block,held,anchor,styled in rows:
-            if held or not (whole_style or not selected and anchor and styled):
+            announcement = not selected and block.id in announcements
+            if held or not (whole_style or announcement or not selected and anchor and styled):
                 continue
             start = len(block.source)-len(block.source.lstrip())
             end = len(block.source.rstrip())
             spans.append({'block':block.id,'start':start,'end':end,
                           'expected_source_sha256':digest(block.source[start:end].encode()),
                           'reason':f'Printed game-interface paragraph in EPUB style {name}.'
-                                    if whole_style and name else 'Game-interface wording in a formatted EPUB paragraph.'})
+                                    if whole_style and name else
+                                    ('Printed skill announcement with a structured display row.' if announcement
+                                     else 'Game-interface wording in a formatted EPUB paragraph.')})
     if not spans:
         raise Error('cast_display_empty','The saved EPUB has no eligible displays for this selection.')
     order = {block['id']:index for index,block in enumerate(job['document']['blocks'])}
