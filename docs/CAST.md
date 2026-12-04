@@ -121,6 +121,8 @@ An edition can specify a pronunciation. Otherwise Hamr looks for the character's
 
 The biography writer and its reviewer use short excerpts of the character's attributed speech from different scenes. Hamr writes and checks the main character portrait separately from supporting biography sections. The portrait cites a recurring disposition or evidence from independent situations. A source statement about the speaker's pronunciation can reach voice design through an exact source range even when the biography omits it. A nearby introduction can also establish the speaking age and presentation when it clearly belongs to the person in the reporting clause.
 
+A reviewed note about a character's ordinary speech can guide phrasing when the biography has no supported archetype. The phrasing decision leaves the actor's established pronunciation and other vocal properties in place. Momentary delivery stays with its scene.
+
 If the writer reaches its reply limit, Hamr retries with fewer biography topics per request and keeps the same verified character evidence available to each request.
 
 A book can establish a character's physical form in a single line of narration. For supported fantasy forms, Hamr uses that evidence to give the actor a distinct vocal body. An orc can keep vocal weight and roughness at a high pitch, and a siren can carry melody through ordinary dialogue. The dossier shows the source evidence and the acoustic properties chosen for the portrayal. A stated voice property or edition direction takes priority for that property. Hamr uses stronger guidance when creating a high, rough actor reference and records the setting alongside the saved voice.

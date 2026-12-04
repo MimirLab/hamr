@@ -25,6 +25,7 @@ PORTRAYAL = {'wants_and_costs','public_mask','relationships'}
 MAX_SERIES_PORTRAYAL = 2
 SERIES_ID = re.compile(r'[a-f0-9]{64}')
 SYNTHESIZED_PORTRAYAL = {'archetype','contradictions_and_change'}
+PHRASING_TOPICS = {'archetype','speech_behavior'}
 OPTIONS = {
     'placement':('feminine','masculine','androgynous'),
     'age':('young','young adult','adult','middle-aged','older'),
@@ -1292,7 +1293,7 @@ def phrasing_options(projection, *, series=()):
         return tuple(PHRASING if projection['revision']>=7 else GESTURES)
     evidence = [brief]
     evidence.extend(row['text'] for row in projection['portrayal']
-                    if row['topic'] in ('archetype','speech_behavior'))
+                    if row['topic'] in PHRASING_TOPICS)
     evidence.extend(row['statement'] for row in projection['durable_facts'].values()
                     if row['facet']=='speech_behavior' and row['stance'] in ('asserted','claimed'))
     evidence.extend(row['statement'] for row in projection.get('portrayal_observations',()))
@@ -1338,7 +1339,7 @@ def series_gesture(runtime, projection, cards, baseline):
 def portrayal_gesture(runtime, projection, series=()):
     state = {'character':projection['character'],
              'portrayal':[{name:item[name] for name in ('topic','text')}
-                          for item in projection['portrayal'] if item['topic'] in ('archetype','speech_behavior')]}
+                          for item in projection['portrayal'] if item['topic'] in PHRASING_TOPICS]}
     guidance = (
         'Choose the available phrasing direction that makes this particular character recognizable by ear. '
         'Use the way they habitually meet others, including the supported speech behavior. '
@@ -1427,7 +1428,8 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
             if error.code!='local_text_reply':
                 raise
             row['error'] = error.code
-        if ('design' in row and projection.get('persona_revision',0)>=12
+        if ('design' in row and biography.get('persona_revision',0)>=12
+                and any(item['topic'] in PHRASING_TOPICS for item in projection['portrayal'])
                 and 'gesture' not in body_properties(projection,fixed_properties(projection))):
             try:
                 gesture,observed = portrayal_gesture(acquire(),projection,series.get(identifier,()))

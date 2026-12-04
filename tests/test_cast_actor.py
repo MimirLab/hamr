@@ -403,6 +403,38 @@ def test_native_archetype_and_phrasing_are_independent_checked_decisions():
     assert 'Lift lightly into an aside' in proposal['reference_direction']
 
 
+@pytest.mark.parametrize('scene_only', [False, True])
+def test_checked_speech_note_can_drive_phrasing_without_an_archetype(scene_only):
+    role = {'id':'bea','label':'Bea'}
+    note = 'Bea usually teases her companions to make them feel at ease.'
+    claim = {'id':'speech','role':'bea','facet':'speech_behavior','scope':'recurring_habit',
+             'basis':'narrator_assertion','stance':'asserted','statement':note}
+    biography = {'persona_revision':cast_persona.REVISION,'claims':[claim],
+                 'sections':[{'topic':'speech_behavior','text':note,'claims':['speech']}],
+                 'scene_voice_claims':['speech'] if scene_only else []}
+    ledger = {'revision':cast_actor.REVISION,'profiles':{}}
+    graph = SimpleNamespace(roles={'bea':role},source_presentations={},discovery={'dialogue_turns':[]})
+    base = acoustic_reply()
+    replies = [base] if scene_only else [base,{'gesture':'playful turns'}]
+    actor = Model(replies)
+    cast_actor.complete(lambda:actor,[('bea',biography)],graph,ledger,lambda _:None)
+    proposal = cast_actor.inspect(role,biography,ledger)
+    if scene_only:
+        assert len(actor.calls)==1
+        assert 'portrayal_gesture' not in proposal
+        assert proposal['profile']['gesture']==base['gesture']
+    else:
+        assert actor.calls[1]['portrayal']==[{'topic':'speech_behavior','text':note}]
+        assert proposal['portrayal_gesture']['choice']=='playful turns'
+        assert proposal['profile']['gesture']=='playful turns'
+    assert {field:proposal['profile'][field] for field in base if field!='gesture'}=={
+        field:base[field] for field in base if field!='gesture'}
+    assert proposal['profile']['accent_authority']=='editorial'
+    cast_actor.complete(lambda:pytest.fail('Saved design was recomputed'),[('bea',biography)],
+                        graph,ledger,lambda _:None)
+    assert cast_actor.inspect(role,biography,ledger)==proposal
+
+
 def test_biography_writer_offers_only_sections_supported_by_its_claim_group():
     claim = {'id':'guiding','facet':'wants_and_costs','scope':'narrative_phase','stance':'asserted',
              'basis':'self_report','statement':'Rook says enthusiasm still needs careful judgment.','support':[]}
