@@ -89,6 +89,9 @@ def opening_word_cut(reference, heard):
         return missing
 
 
+INTERNAL_GAP_ANCHOR = 4
+
+
 def content_gaps(expected,observed):
     """Review multiword internal losses bracketed by recovered source anchors."""
     ref=comparison_tokens(expected);hyp=comparison_tokens(observed)
@@ -96,7 +99,9 @@ def content_gaps(expected,observed):
     for i,(tag,a,b,c,d) in enumerate(operations):
         if tag not in ('delete','replace') or b-a-(d-c)<3 or i==0 or i+1==len(operations):continue
         left,right=operations[i-1],operations[i+1]
-        if left[0]==right[0]=='equal' and left[2]-left[1]>=4 and right[2]-right[1]>=4:gaps.append({'expected_token_range':[a,b],'observed_token_range':[c,d]})
+        if (left[0]==right[0]=='equal' and left[2]-left[1]>=INTERNAL_GAP_ANCHOR
+                and right[2]-right[1]>=INTERNAL_GAP_ANCHOR):
+            gaps.append({'expected_token_range':[a,b],'observed_token_range':[c,d]})
     return gaps
 
 
@@ -306,6 +311,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         saved_status_observer=None
         saved_body_observer=None
         saved_rank_observer=None
+        saved_gap_observer=None
         saved_word_timing = {}
         if recheck:
             previous=previous_report(store,j)
@@ -317,6 +323,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             saved_status_observer=previous.get('display_status_observer') or saved_word_observer
             saved_body_observer=previous.get('body_spelling_observer') or saved_word_observer
             saved_rank_observer=previous.get('roman_rank_observer') or saved_word_observer
+            saved_gap_observer=previous.get('internal_gap_observer') or saved_word_observer
             saved_word_timing = previous.get('word_timing_observers') or {}
             observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'])
             historical_challengers={(row['utterance'],row['pcm_sha256']):row['challenger_observation']
@@ -441,10 +448,11 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                                                   saved_retake_observer,recheck) if require_review else None
         word_observer = None
         rank_observer = None
+        gap_observer = None
         timing_observers = {}
         if require_review:
             from . import qa_word_timing
-            from .qa_word_corroboration import check_roman_ranks, check_words
+            from .qa_word_corroboration import check_internal_gaps, check_roman_ranks, check_words
 
             word_observer = check_words(store,j,disputes,roles,observer,python,second_model,
                                         saved=saved_word_observer,recheck=recheck)
@@ -461,6 +469,10 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                             if row.get('roman_rank_observation') and not row['flags']]
             rank_observer = check_roman_ranks(store,j,rank_targets,roles,observer,python,second_model,
                                               saved=saved_rank_observer,recheck=recheck)
+            gap_observer = check_internal_gaps(store,j,zip(utterances,rows,strict=True),roles,observer,
+                                               python,second_model,saved=saved_gap_observer,recheck=recheck)
+            errors += sum(row['word_errors']-row['internal_gap_resolution']['original_word_errors']
+                          for row in rows if 'internal_gap_resolution' in row)
         report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'ASR disagreements are uncertain evidence. Recorded listening findings remain independent holds until the exact audio is accepted or replaced; a matching transcript cannot clear them.','rows':rows}
         if name_observer is not None:
             report['cast_name_observer'] = name_observer
@@ -474,6 +486,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             report['word_timing_resolved_passages'] = sum('word_timing_resolution' in row for row in rows)
         if rank_observer is not None:
             report['roman_rank_observer'] = rank_observer
+        if gap_observer is not None:
+            report['internal_gap_observer'] = gap_observer
         if status_observer is not None:
             report['display_status_observer'] = status_observer
         if body_observer is not None:

@@ -2,7 +2,7 @@
 from difflib import SequenceMatcher
 
 from .core import key
-from .speech_compare import comparison_tokens, notation_observation
+from .speech_compare import comparison_tokens, notation_observation, residual_edits
 
 
 def isolated_word_sites(reference, alignment, protected, observed_protected):
@@ -68,6 +68,63 @@ def check_roman_ranks(store,job,targets,roles,primary,python,model,*,saved=None,
             if secondary['matches_reading']:
                 continue
         row['flags'].append('Roman-rank notation matches the printed value. Verify the complete reading with an independent observer.')
+    return identity
+
+
+def check_internal_gaps(store, job, passages, roles, primary, python, model, *, saved=None, recheck=False):
+    """Recheck the missing phrase and its source anchors on the same recording."""
+    from . import qa
+    from .full_cast import effective_voice
+    from .pipeline import critical
+    from .qa_cache import model_fingerprint, observe_subset, reading
+
+    targets, ranges = [], {}
+    for unit, row in passages:
+        if (row['flags']!=[qa.GAP_REVIEW] or row['observation_warnings']
+                or row.get('expected_intentional_event') or row.get('roman_rank_observation')):
+            continue
+        gaps = [gap['expected_token_range'] for gap in qa.content_gaps(unit['text'], row['comparison_text'])]
+        if gaps and gaps==[edit['expected_token_range'] for edit in row.get('residual_word_edits',())]:
+            targets.append((unit, row))
+            ranges[unit['id']] = gaps
+    identity, observations = observe_subset(
+        store, job, targets, python, model, {model_fingerprint(primary)},
+        label='Speech QA internal-phrase checks', saved=saved, recheck=recheck, stage='internal_gaps')
+    for unit, row in targets:
+        if (raw := observations.get(unit['id'])) is None:
+            continue
+        witness = reading(unit, row, raw, roles, identity)
+        expected = unit['text']
+        compared = notation_observation(expected, witness['text'], name_roles=roles)
+        reference, heard = map(comparison_tokens, (expected, compared))
+        if (not witness['timing_valid']
+                or critical(expected, compared, unit.get('protected_counts'),
+                            (effective_voice(job, unit) or {}).get('transcript'))
+                or [word for word in reference if word in ('checked', 'unchecked')]
+                != [word for word in heard if word in ('checked', 'unchecked')]):
+            continue
+        alignment = SequenceMatcher(None, reference, heard, autojunk=False).get_opcodes()
+        matches = [step[1:3] for step in alignment if step[0]=='equal']
+        gaps = ranges[unit['id']]
+        for start, end in gaps:
+            left, right = start-qa.INTERNAL_GAP_ANCHOR, end+qa.INTERNAL_GAP_ANCHOR
+            phrase = reference[left:right]
+            if (spans(reference, phrase)!=[left] or len(spans(heard, phrase))!=1
+                    or not any(first<=left and right<=last for first,last in matches)):
+                break
+        else:
+            row['internal_gap_resolution'] = {
+                **witness, 'recovered_source_ranges':gaps, 'observation':raw,
+                'original_comparison_text':row['comparison_text'],
+                'original_word_errors':row['word_errors'], 'original_word_edits':row['residual_word_edits'],
+            }
+            errors = qa.distance(reference, heard)
+            wer = errors/max(1, len(reference))
+            row.update(comparison_text=compared, word_errors=errors, wer=wer, flags=[])
+            row.pop('residual_word_edits')
+            if errors:
+                row['residual_word_edits'] = residual_edits(reference, heard)
+                row['flags'].append(qa.WORD_ERROR_REVIEW if wer>.2 else qa.RESIDUAL_WORD_REVIEW)
     return identity
 
 

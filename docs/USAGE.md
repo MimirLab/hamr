@@ -496,6 +496,8 @@ Speech QA can also match a recognizer's split spelling to a joined word in a nav
 
 After a comparison-rule fix, run `hamr qa JOB --recheck` to compare the full set of saved transcripts again without synthesis or recognition. If some transcripts are missing, `hamr qa JOB --all --require-review` fills them from the recordings using the installed checker. Existing listening decisions stay bound to the audio you reviewed. Once the flags are resolved, `hamr resume JOB` publishes the book.
 
+When the primary speech check reports an internal omission, Hamr can recheck the same recording with a distinct observer. The second reading must recover the full phrase and its unique surrounding words. Any other word differences in that reading stay in the listening review, and the original transcript remains in the report.
+
 ```sh
 hamr status JOB --json
 hamr resume JOB

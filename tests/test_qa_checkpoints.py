@@ -678,6 +678,72 @@ def test_independent_word_site_checks_preserve_both_transcripts_and_recheck(
     assert loadjson(Path(again['report']))['rows'][0].get('word_site_resolution')==original.get('word_site_resolution')
 
 
+@pytest.mark.parametrize(('case_kind','secondary_change','end','verdict'), [
+    ('complete',None,2.8,'clear'),
+    ('elsewhere',('before dawn','before lunch'),2.8,'word_review'),
+    ('shared_gap',('past several tall cedars ',''),2.8,'gap_review'),
+    ('unproven_anchor',('the old square','the narrow square'),2.8,'gap_review'),
+    ('invalid_timing',None,8,'gap_review'),
+    ('duplicate_anchor',None,2.8,'gap_review'),
+])
+def test_internal_gap_check_reuses_the_exact_recording(case, monkeypatch, case_kind,
+                                                      secondary_change, end, verdict):
+    from audiobook.qa import GAP_REVIEW, RESIDUAL_WORD_REVIEW
+    from audiobook.speech_review import snapshot
+
+    store, jid, primary, calls, _, clips = case
+    job = store.get(jid)
+    unit = job['plan']['utterances'][0]
+    phrase = 'across the old square past several tall cedars and left them by'
+    unit['text'] = ('Careful crews guided carts '+phrase+' the gates before dawn that morning.')
+    if case_kind=='duplicate_anchor':
+        unit['text'] += ' Later they went '+phrase+' the road.'
+    store.save(job)
+    clips()
+    initial = unit['text'].replace('past several tall cedars ','',1)
+    readback = unit['text'].replace(*secondary_change,1) if secondary_change else unit['text']
+    secondary = {'model_files':{'model.bin':'independent gap checker'}}
+    take = clip_key(unit,job)
+    receipt = valid_clip(store,take)
+    for identity, words, seconds in ((primary,initial,2.8),(secondary,readback,end)):
+        cache.write_observation(store,take,receipt,identity,{'text':words,
+            'segments':[{'start':0,'end':seconds,'text':words,'avg_logprob':-.1}], 'seconds':.1})
+    monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
+                        secondary if Path(model).name=='control-second' else primary)
+    result = qa(case,require_review=True,second_model=Path('/control-second'))
+    report = loadjson(Path(result['report']))
+    row = report['rows'][0]
+    assert row['text']==initial and row['pcm_sha256']==receipt['sha256']
+    if verdict=='gap_review':
+        assert row['flags']==[GAP_REVIEW]
+        assert 'internal_gap_resolution' not in row
+    else:
+        evidence = row['internal_gap_resolution']
+        assert evidence['original_comparison_text']==initial
+        assert evidence['recovered_source_ranges']==[[8,12]]
+        assert evidence['observation']['text']==readback and evidence['observer_sha256']==key(secondary)
+        assert row['comparison_text']==readback and row['word_errors']==(verdict=='word_review')
+        if verdict=='clear':
+            assert not row['flags']
+        else:
+            assert row['flags']==[RESIDUAL_WORD_REVIEW]
+            assert row['residual_word_edits'][0]['expected']==['dawn']
+            review = snapshot(store,store.get(jid))
+            passage = next(p for group in review['groups'] for p in group['passages'] if p['utterance']==unit['id'])
+            assert passage['listen_for']==['dawn'] and passage['second_transcript']==readback
+    assert report['word_errors']==sum(r['word_errors'] for r in report['rows'])
+    assert len(calls)==1
+
+    def unavailable(*args, **kwargs):
+        pytest.fail('Comparison-only recheck loaded a verifier')
+    monkeypatch.setattr(cache,'observer_identity',unavailable)
+    monkeypatch.setattr(cache,'recognize',unavailable)
+    again = check(store,jid,None,None,recheck=True)
+    latest = loadjson(Path(again['report']))['rows'][0]
+    assert latest['flags']==row['flags']
+    assert latest.get('internal_gap_resolution')==row.get('internal_gap_resolution')
+
+
 
 @pytest.mark.parametrize(('secondary_text','primary_timing','secondary_timing','clears'), [
     ('A ring of Duskmantle shimmered at dawn.', False, True, True),

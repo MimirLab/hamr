@@ -174,6 +174,7 @@ def snapshot(store, job):
         comparison = name.get('second_observation') or {}
         second = (comparison or row.get('replacement_opening_confirmation')
                   or row.get('replacement_ending_confirmation')
+                  or row.get('internal_gap_resolution')
                   or row.get('roman_rank_readback') or {}).get('text')
         if second is None:
             second = (row.get('challenger_observation') or {}).get('text')
@@ -182,6 +183,8 @@ def snapshot(store, job):
             if receipt and receipt['sha256']==pcm:
                 second = saved_transcript(store,clip,pcm,secondary)
         warnings = list(row.get('observation_warnings',[]))
+        if 'internal_gap_resolution' in row:
+            warnings.append('An independent speech check recovered the phrase previously flagged as missing.')
         if mentioned:
             warnings.append('The disagreement falls on possible names printed in the source. Listen to verify their pronunciation.')
         if comparison.get('matches_reading'):
