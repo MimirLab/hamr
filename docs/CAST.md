@@ -51,6 +51,12 @@ When a scene opens by naming a character in full, a direct address, a short spok
 
 When a printed character profile identifies a greeter, Hamr can follow that speaker through an acronym clarification and a spoken self-introduction. A pointing gesture followed by directions and a named listener’s thanks can establish the next line from the greeter. The narrator reads the gesture and describes the setting.
 
+When a printed profile identifies a person disputing admission, Hamr can follow their complaint, question about the wait, and interrupted objection. The narrator reads the surrounding actions.
+
+A visitor’s printed profile can also identify their follow-up remarks. Hamr checks the listener’s named response and the visitor’s repeated form of address before assigning the visitor’s parting call.
+
+A named parent’s question can establish who explains a comparison in the same conversation. Hamr checks the child’s example, the parent’s pronoun tag and gesture, and the measures repeated in the explanation. The cast report cites the source passages.
+
 A printed “also known as” can connect a full name to a speaking character’s title. A nearby action and a named listener’s reply can establish who asked the question. If the same titled character resumes that action and addresses the listener again, Hamr can keep the resumed line with that actor. The cast report cites the exchange.
 
 Hamr can also follow a named character's outcry through their own startled movements into a directed question. When one character addresses a listener and then explicitly repeats an answer, the listener's intervening clarification can have its own voice. The cast report cites the printed action or exchange that establishes the speaker.

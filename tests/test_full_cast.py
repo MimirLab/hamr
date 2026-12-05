@@ -9889,3 +9889,133 @@ def test_named_exchange_keeps_one_speakers_turn_across_tags_and_actions(conflict
         assert proof[0]['block']=='intro' and proof[-1]['block']=='close'
     for phrase in ('raised his eyebrows','hurried to catch up','thought of that line'):
         assert any(phrase in take['text'] and take['cast']['speaker']=='narrator' for take in new['utterances'])
+
+
+@pytest.mark.parametrize(('conflict','number'),[
+    (None,4),('different_subject',0),('missing_profile',0),('changed_description',1),
+    ('unconfirmed_admission',1),('scene_break',1),('different_reaction',1),
+])
+def test_profiled_applicant_owns_the_wait_question_and_interrupted_protest(conflict,number):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    subject = 'He' if conflict=='different_subject' else 'She'
+    description = 'dark-haired' if conflict=='changed_description' else 'red-haired'
+    gesture = 'turned his back' if conflict=='unconfirmed_admission' else 'nodded'
+    reaction = 'he' if conflict=='different_reaction' else 'she'
+    doc=Document('The gate','text','profiled-admission-dialogue',[
+        Block('line','People waited in line outside. A red-haired woman was arguing with the gate attendant.',{}),
+        Block('profile','Mara Venn',{}),
+        Block('level','Training Level 54' if conflict=='missing_profile' else 'Essence Level 54',{}),
+        Block('class','Class: Storm Mage',{}),
+        Block('faction','Faction: Rain Council',{}),
+        Block('claim',f'“I have a guest pass!” {subject} cried, holding up a blue card.',{}),
+        Block('refusal','“Miss,” he tried explaining. “You must wait until a seat opens—”',{}),
+        Block('wait','“And how long will that take?!”',{}),
+        *([Block('cut','***',{})] if conflict=='scene_break' else []),
+        Block('visitor',f'A visitor walked up. The gate attendant took one look at him, frowned, and {gesture}.',{}),
+        Block('direction','“Ah! Right this way, sir!”',{}),
+        Block('objection',f'For a moment the {description} lady looked furious—“Why can he go in—”',{}),
+        Block('pause',f'Then {reaction} recognized him. And stopped mid-sentence, staring. '
+              f'{reaction.title()} paused. “… Oh.”',{}),
+    ])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=rev) for rev in ('faithful-393',RULES)]
+    before,after=(p['full_cast']['quotation_fragments'] for p in (old,new))
+    assert [q['parts'] for q in before]==[q['parts'] for q in after]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    changed=[b for a,b in zip(before,after,strict=True) if a['speaker']!=b['speaker']]
+    assert [q['parts'][0]['block'] for q in changed]==['claim','wait','objection','pause'][:number]
+    labels={r['id']:r['label'] for r in new['full_cast']['roles']}
+    assert all(labels[q['speaker']]=='Mara Venn' for q in changed)
+    if number==4:
+        assert all(q['attribution_witness']['parts'][0]['block']=='line' for q in changed)
+        for phrase in ('holding up a blue card','stopped mid-sentence'):
+            assert any(phrase in take['text'] and take['cast']['speaker']=='narrator' for take in new['utterances'])
+
+
+@pytest.mark.parametrize(('conflict','closer'),[
+    (None,'”'),(None,'"'),('wrong_voice','”'),('same_person','”'),('no_shared_topic','”'),
+    ('third_speaker','”'),('scene_break','”'),
+])
+def test_named_parent_explains_comparison_around_the_childs_example(conflict,closer):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    parent = 'Simon' if conflict=='same_person' else 'Ada'
+    subject = 'he' if conflict=='wrong_voice' else 'she'
+    comparison = 'The new runner took twelve minutes. One attempt.'
+    if conflict=='no_shared_topic':
+        comparison = 'The new runner placed first and left before lunch.'
+    doc=Document('The trial','text','named-family-comparison',[
+        Block('child','“I don’t understand,” said Simon Vale. He had been following the race with his mother.',{}),
+        Block('question','Simon studied the board. “Didn’t someone break that record last week?”',{}),
+        Block('parent',f'His mother, {parent}, looked over. {parent} knew all the earlier results. '
+              f'“Well, son,” {subject} said in a low voice. “You remember those other runners, don’t you?”',{}),
+        Block('example','“Yeah. Like the runner who won in May.”',{}),
+        Block('earlier','“Well, he took fourteen minutes in three attempts. Another runner took thirteen minutes.”',{}),
+        Block('gesture','She shook her head.',{}),
+        *([Block('cut','***',{})] if conflict=='scene_break' else []),
+        Block('result',f'“{comparison}{closer}'+(' said Mark Ellis.' if conflict=='third_speaker' else ''),{}),
+        Block('ack','“…Oh.”',{}),
+    ])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=rev) for rev in ('faithful-393',RULES)]
+    before,after=(p['full_cast']['quotation_fragments'] for p in (old,new))
+    assert [q['parts'] for q in before]==[q['parts'] for q in after]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    if conflict:
+        assert before==after
+        return
+    labels={r['id']:r['label'] for r in new['full_cast']['roles']}
+    changed=[b for a,b in zip(before,after,strict=True) if a['speaker']!=b['speaker']]
+    assert [q['parts'][0]['block'] for q in changed]==['parent','parent','earlier','result']
+    assert {labels[q['speaker']] for q in changed}=={'Ada'}
+    assert all({p['block'] for p in q['attribution_witness']['parts']}==
+               {'child','question','parent','example','earlier','gesture','result','ack'} for q in changed)
+    for phrase in ('said in a low voice','shook her head'):
+        assert any(phrase in take['text'] and take['cast']['speaker']=='narrator' for take in new['utterances'])
+
+
+@pytest.mark.parametrize('conflict',[None,'other_title','other_visitor','extra_voice','scene_break'])
+def test_profiled_visitor_keeps_his_followup_remarks_after_a_named_response(conflict):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    closing_title = 'Captain North' if conflict=='other_title' else 'Captain Vale'
+    final_voice = 'woman' if conflict=='other_visitor' else 'man'
+    extras = {'extra_voice':'Then another voice sounded.','scene_break':'***'}
+    doc=Document('The road','text','profiled-visitor-farewell',[
+        Block('arrival','A gray-haired old man scrambled out to catch him—',{}),
+        Block('profile','Ivor Gray',{}),
+        Block('level','Essence Level 63',{}),
+        Block('class','Class: Wind Mage',{}),
+        Block('faction','Faction: River Council',{}),
+        Block('questions','“Is that true?” He said eagerly. “Captain Vale! Did you face Reed Ford?”',{}),
+        Block('confirmation','“Uh. Yes,” said Otto Vale. “… How did you—”',{}),
+        Block('admiration','“Amazing! I wish I could have seen the duel. It must have been close.”',{}),
+        Block('thanks','“Thanks.”',{}),
+        Block('look','For a moment the old man just stared at him. Looking him up and down, wide-eyed.',{}),
+        Block('query','“What are you doing?”',{}),
+        Block('apology','“Ah! Sorry. Just taking you in, good sir!”',{}),
+        *([Block('extra',extras[conflict],{})] if conflict in extras else []),
+        Block('departure','“Right. I’m going to go now.”',{}),
+        Block('call',f'He heard the {final_voice}’s excited voice ring out behind him—'
+              f'“It was an honor to meet you, {closing_title}! A true honor!”',{}),
+    ])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=rev) for rev in ('faithful-393',RULES)]
+    before,after=(p['full_cast']['quotation_fragments'] for p in (old,new))
+    assert [q['parts'] for q in before]==[q['parts'] for q in after]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    if conflict:
+        assert before==after
+        return
+    labels={r['id']:r['label'] for r in new['full_cast']['roles']}
+    changed=[b for a,b in zip(before,after,strict=True) if a['speaker']!=b['speaker']]
+    assert [q['parts'][0]['block'] for q in changed]==['admiration','apology','call']
+    assert {labels[q['speaker']] for q in changed}=={'Ivor Gray'}
+    assert all(q['attribution_witness']['parts'][0]['block']=='arrival'
+               and q['attribution_witness']['parts'][-1]['block']=='call' for q in changed)
+    for phrase in ('stared at him','voice ring out behind him'):
+        assert any(phrase in take['text'] and take['cast']['speaker']=='narrator' for take in new['utterances'])

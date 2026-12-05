@@ -412,6 +412,33 @@ PROFILE_SPEAKER_BEAT = re.compile(
     rf'[ \t]*(?:The|the)[ \t]+(?:old[ \t]+|young[ \t]+)?{PROFILE_ROLE}[ \t]+'
     r'(?:smiled|grinned|frowned|nodded)(?:[ \t]+[a-z]+ly)?\.[ \t]*')
 PROFILE_GENDER = {'man':'he','boy':'he','woman':'she','girl':'she'}
+ADMISSION_ATTENDANT = r'(?:(?:ticketing|gate|door) )?(?:official|attendant|guard|clerk)|ticketer'
+PROFILE_ADMISSION = re.compile(
+    rf'\b(?:a|an) (?P<description>[a-z-]+) {PROFILE_ROLE} was (?:arguing with|complaining to) '
+    rf'(?:one of the |(?:the|an?) )(?:{ADMISSION_ATTENDANT})s?\.[ \t]*',re.I)
+ADMISSION_COMPLAINT = re.compile(
+    r"\b(?:I['’]ve got|I have) (?:a|an) (?:[A-Z]+ )?(?:pass|permit|invitation)\b",re.I)
+ADMISSION_TAG = re.compile(
+    r'[ \t]+(?P<subject>she|he) (?:cried|protested|insisted|said)'
+    r'(?: [a-z]+ly|,[ \t]+(?:waving|holding up) [^.!?;:“”"\n]{4,100})?\.[ \t]*',re.I)
+ATTENDANT_TAG = re.compile(
+    r'[ \t]+(?:he|she) (?:tried explaining|explained|replied|said)\.[ \t]*',re.I)
+ADMISSION_WAIT = re.compile(
+    r"\b(?:you(?:['’]ll| will) have to|you (?:must|need to)) wait (?:until |for )",re.I)
+ASKS_WAIT_TIME = re.compile(
+    r'(?:and )?how long (?:will|would) (?:that|it) take[?!]+',re.I)
+ATTENDANT_ADMITS_VISITOR = re.compile(
+    rf'\bthe (?:{ADMISSION_ATTENDANT}) (?:took one look|looked|glanced) at (?:him|her|them), '
+    r'(?:[^.!?;:“”"\n]{3,65}, and )?(?:bowed|nodded|gestured (?:toward|to) the entrance)'
+    r'(?: (?:his|her|their) head)?\.[ \t]*\n\n[ \t]*',re.I)
+ADMISSION_GREETING = re.compile(r'(?:ah[!.][ \t]+)?(?:right )?this way, (?:sir|miss|madam)[.!]',re.I)
+ADMISSION_PROTEST = re.compile(
+    r'(?:For a (?:second|moment)[, ]+)?the (?P<description>[a-z-]+) '
+    r'(?P<role>girl|lady|woman|boy|man) (?:was|looked|seemed) (?:furious|outraged|angry)[—–][ \t]*',re.I)
+ADMISSION_FALTERS = re.compile(
+    r'[ \t]*\n\nThen (?P<subject>she|he) (?:seemed to identify|recognized|recognised) (?:him|her|them)\. '
+    r'(?:And )?(?:cut off|stopped) mid-sentence[^.!?]{0,55}\. (?P=subject) (?:flushed|blinked|paused)\.[ \t]*',re.I)
+BRIEF_SURPRISE = re.compile(r'(?:…|\.\.\.)?[ \t]*(?:oh|ah)[.!]',re.I)
 PROFILE_INITIALISM = r'(?:[A-Z](?:\.?[A-Z]){1,7})'
 PROFILE_OPEN_QUESTION = re.compile(rf'(?<![\w.])(?P<term>{PROFILE_INITIALISM})\.?\?$')
 PROFILE_ABBREVIATION_QUESTION = re.compile(rf'(?P<term>{PROFILE_INITIALISM})\.?\?')
@@ -431,6 +458,41 @@ PROFILE_PLACE = re.compile(
     r'campus|building|courtyard|hall|harbor|safe zone)\b|Beyond it\b|Across the\b))')
 PROFILE_GUIDE = re.compile(r"(?i:That(?:['’]s| is)|This is|It(?:['’]s| is)|Over there)[ \t]+")
 PROFILE_THANKS = re.compile(r'(?i:Thank you|Thanks)(?: very much| a lot)?[!.]')
+HONORED_QUESTION = re.compile(
+    rf'(?P<title>(?:Master|Captain|Commander|Doctor|Professor|Lady|Sir) {PERSON_TOKEN}'
+    rf'(?: {PERSON_TOKEN})?)[!.][ \t]+Did you (?:defeat|beat|fight|face) {PERSON_TOKEN}'
+    rf'(?: {PERSON_TOKEN}){{0,2}}\?')
+CONFIRMS_ACCOUNT = re.compile(r'(?:uh[.!,][ \t]+)?(?:yes|yeah|I did)[,.!]',re.I)
+CUT_OFF_DISCOVERY = re.compile(r'(?:…|\.\.\.)?[ \t]*how did you[—–]',re.I)
+WISHES_TO_HAVE_SEEN = re.compile(
+    r"(?:incredible|amazing|remarkable|wonderful)[!.][ \t]+I wish I could(?:['’]ve| have) seen "
+    r'(?:the (?:fight|battle|duel)|it)\b',re.I)
+VISITOR_LOOKS = re.compile(
+    rf'[ \t]*\n\n(?:For a moment[, ]+)?[Tt]he (?:old |young )?{PROFILE_ROLE} (?:just )?'
+    r'(?:goggled|stared|looked|peered) at (?:him|her)\.[ \t]+'
+    r'(?:Looking|Studying) (?:him|her)(?: up and down)?(?:,[ \t]+[^.!?]{1,40})?\.[ \t]*\n\n[ \t]*')
+EXPLAINS_LOOK = re.compile(
+    r'(?:ah[!.][ \t]+)?(?:pardon|sorry)[.!,][ \t]+(?:simply[—–]simply |simply |just )?'
+    r'(?:taking you in|looking at you)\b',re.I)
+ANNOUNCES_DEPARTURE = re.compile(r"\bI(?:['’]m| am) (?:going to|about to) (?:go|leave) now[.!]",re.I)
+HEARS_VISITOR = re.compile(
+    r'[ \t]*\n\n(?P<hearer>He|She) heard the (?P<role>man|guy|woman|boy|girl)[’\x27]s '
+    r'(?:[a-z-]+ )?voice (?:ring|call|carry) out behind (?P<object>him|her)[—–][ \t]*')
+PARTING_HONOR = re.compile(
+    rf'(?:it was an? )?honou?r (?:meeting|to meet) you,[ \t]+'
+    rf'(?P<title>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{1,2}})[.!]',re.I)
+NAMED_PARENT = re.compile(
+    rf'(?:His|Her) (?P<relation>father|mother),[ \t]+(?P<name>{PERSON_TOKEN}), '
+    r'(?:looked|turned) (?:over|around|to (?:him|her))\.')
+PARENT_TAG = re.compile(
+    r'[ \t]*(?P<subject>he|she) (?:said|replied|asked)(?: in a [a-z -]{3,30} voice)?\.[ \t]*',re.I)
+PARENT_ADDRESS = re.compile(r'(?:well|yes|no|listen|look),[ \t]+(?:son|daughter)[,.!]',re.I)
+PARENT_QUESTION = re.compile(r'\b(?:you (?:know|remember)|have you heard)\b[^?]{3,110}\?',re.I)
+CHILD_GIVES_EXAMPLE = re.compile(r'(?:yes|yeah|right|sure)\.[ \t]+(?:like|for example)\b',re.I)
+PARENT_FOLLOWS_EXAMPLE = re.compile(r'(?:well|right|yes),[ \t]+(?:he|she|they)\b',re.I)
+PARENT_PAUSE = re.compile(r'[ \t]*\n\n(?P<subject>He|She) shook (?P<possessive>his|her) head\.[ \t]*\n\n[ \t]*')
+COMPARISON_UNITS = re.compile(
+    r'\b(?:(?P<time>hours?|minutes?|days?)|(?P<attempts>tr(?:y|ies)|attempts?))\b',re.I)
 RANKED_OBSERVER = re.compile(
     rf'[ \t]*(?:[A-Z][^,.!?\n]{{4,55}},[ \t]+)?(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{1,2}}),[ \t]+'
     r'(?:[A-Z][a-z]+ )?Rank #?\d+,[ \t]+(?:sat|stood|knelt|crouched|waited)\b[^.!?\n]{5,115}\.')
@@ -476,8 +538,8 @@ LEADER_LAUGHS = re.compile(
     r'[ \t]+(?P<subject>He|She) let out (?:another|a) (?:booming|roaring|hearty) laugh[.!]')
 
 
-def profiled_new_speaker(text, quote, previous, following, reports, witness):
-    """Use a printed identity panel between an arrival and that person's first reply."""
+def profiled_new_speaker(text, quote, previous, following, reports, witness, *, profiled_admissions=False):
+    """Use a printed identity panel between an arrival or discussion and the first reply."""
     if not plain_quote(quote):
         return
     gap_start = max(0,quote.start-750,previous.end if previous else 0)
@@ -491,12 +553,15 @@ def profiled_new_speaker(text, quote, previous, following, reports, witness):
     prior_start = text.rfind('\n\n',gap_start,prior_end)
     prior_start = prior_start+2 if prior_start>=0 else gap_start
     arrived = list(PROFILE_INTRODUCTION.finditer(text,prior_start,prior_end))
+    if profiled_admissions and ADMISSION_COMPLAINT.search(text,quote.start+1,quote.end-1):
+        arrived.extend(PROFILE_ADMISSION.finditer(text,prior_start,prior_end))
     if len(arrived)!=1:
         return
     arrival, = arrived
     role = arrival['role'].lower()
     leading = PROFILE_SPEAKER_BEAT.fullmatch(text,profile.end(),quote.start)
-    tag = STAFF_PRONOUN_REPORT.match(text,quote.end)
+    tag_pattern = ADMISSION_TAG if arrival.re is PROFILE_ADMISSION else STAFF_PRONOUN_REPORT
+    tag = tag_pattern.match(text,quote.end)
     existing = reports.get(quote)
     if existing and (not tag or existing['actor'].casefold()!=tag['subject'].casefold()):
         return
@@ -525,6 +590,46 @@ def profiled_new_speaker(text, quote, previous, following, reports, witness):
     return report,arrival.start(),role
 
 
+def profiled_admission_dialogue(text, opening, following, reports, witness, profile):
+    """Follow the profiled applicant through the wait and an interrupted objection."""
+    if len(following)!=6:
+        return
+    anchor,arrival,role = profile
+    subject = PROFILE_GENDER.get(role)
+    introduced = PROFILE_ADMISSION.match(text,arrival)
+    address,hold,wait,admitted,protest,reaction = following
+    if (not introduced or not subject or any(not plain_quote(q) for q in following)
+            or not ADMISSION_COMPLAINT.search(text,opening.start+1,opening.end-1)
+            or text[address.start+1:address.end-1].casefold().rstrip(',!.') not in ('miss','madam','sir')
+            or not NEXT_PARAGRAPH.fullmatch(text,anchor['reporting_end'],address.start)
+            or not ATTENDANT_TAG.fullmatch(text,address.end,hold.start)
+            or not ADMISSION_WAIT.search(text,hold.start+1,hold.end-1)
+            or not NEXT_PARAGRAPH.fullmatch(text,hold.end,wait.start)
+            or not ASKS_WAIT_TIME.fullmatch(text,wait.start+1,wait.end-1)
+            or not ADMISSION_GREETING.fullmatch(text,admitted.start+1,admitted.end-1)):
+        return
+    admitted_by = ATTENDANT_ADMITS_VISITOR.search(text,wait.end,admitted.start)
+    start_protest = NEXT_PARAGRAPH.match(text,admitted.end,protest.start)
+    if not admitted_by or admitted_by.end()!=admitted.start or not start_protest:
+        return
+    stage = ADMISSION_PROTEST.fullmatch(text,start_protest.end(),protest.start)
+    falters = ADMISSION_FALTERS.fullmatch(text,protest.end,reaction.start)
+    if (not stage or stage['description'].casefold()!=introduced['description'].casefold()
+            or PROFILE_GENDER.get(stage['role'].casefold().replace('lady','woman'))!=subject
+            or not re.match(r'(?i:why (?:does|did|can) (?:he|she|they)\b)',text[protest.start+1:protest.end-1])
+            or text[protest.end-2] not in '—–'
+            or not falters or falters['subject'].casefold()!=subject
+            or not BRIEF_SURPRISE.fullmatch(text,reaction.start+1,reaction.end-1)):
+        return
+    turns = (wait,protest,reaction)
+    if any(quote in reports for quote in turns):
+        return
+    if (proof:=witness(arrival,reaction.end)) and len(proof)<=24:
+        for quote in turns:
+            reports[quote] = {**anchor,'quote':quote,'reporting_start':quote.end,'reporting_end':quote.end,
+                              'introduction_witness':proof}
+
+
 def named_profile_listener(text, quote, reports, following=None):
     observed = reports.get(quote)
     if not observed or observed['basis']!='explicit_reporting_clause':
@@ -536,6 +641,46 @@ def named_profile_listener(text, quote, reports, following=None):
     if label and normalize_name(label)==normalize_name(observed['actor']):
         return label,printed.end()
     return None
+
+
+def profiled_parting_exchange(text, opening, following, reports, witness, profile):
+    """Keep the profiled visitor's reaction, apology, and call after the listener leaves."""
+    if len(following)!=9:
+        return
+    anchor,arrival,role = profile
+    request,answer,cutoff,admiration,thanks,query,apology,departure,call = following
+    recognized = HONORED_QUESTION.fullmatch(text,request.start+1,request.end-1)
+    listener = named_profile_listener(text,answer,reports)
+    if (not recognized or not listener or anchor['actor']==listener[0]
+            or reports.get(request,{}).get('actor')!=anchor['actor']
+            or '\n' in text[opening.end:request.start]
+            or not NEXT_PARAGRAPH.fullmatch(text,request.end,answer.start)
+            or not CONFIRMS_ACCOUNT.fullmatch(text,answer.start+1,answer.end-1)
+            or text[listener[1]:cutoff.start].strip() or '\n' in text[listener[1]:cutoff.start]
+            or not CUT_OFF_DISCOVERY.fullmatch(text,cutoff.start+1,cutoff.end-1)
+            or not WISHES_TO_HAVE_SEEN.match(text,admiration.start+1,admiration.end-1)
+            or not PROFILE_THANKS.fullmatch(text,thanks.start+1,thanks.end-1)):
+        return
+    watch = VISITOR_LOOKS.fullmatch(text,thanks.end,query.start)
+    heard = HEARS_VISITOR.fullmatch(text,departure.end,call.start)
+    honor = PARTING_HONOR.match(text,call.start+1,call.end-1)
+    if (not watch or watch['role']!=role or not heard or heard['role'].replace('guy','man')!=role
+            or heard['object']!=('him' if heard['hearer']=='He' else 'her') or not honor
+            or normalize_name(honor['title'])!=normalize_name(recognized['title'])
+            or text[query.start+1:query.end-1].casefold()!='what are you doing?'
+            or not EXPLAINS_LOOK.match(text,apology.start+1,apology.end-1)
+            or not ANNOUNCES_DEPARTURE.search(text,departure.start+1,departure.end-1)
+            or not all(NEXT_PARAGRAPH.fullmatch(text,left.end,right.start) for left,right in (
+                (cutoff,admiration),(admiration,thanks),(query,apology)))
+            or NEW_VOICE_COMPETITION.search(text,cutoff.end,call.end)):
+        return
+    turns = (admiration,apology,call)
+    if any(quote in reports or quote.continued_at or quote.missing_opening for quote in turns):
+        return
+    if (proof:=witness(arrival,call.end)) and len(proof)<=22:
+        for quote in turns:
+            reports[quote] = {**anchor,'quote':quote,'reporting_start':quote.end,'reporting_end':quote.end,
+                              'introduction_witness':proof}
 
 
 def profiled_exchange(text, opening, following, reports, witness, profile):
@@ -607,6 +752,56 @@ def profiled_exchange(text, opening, following, reports, witness, profile):
     guided_proof = witness(arrival,last_listener[1])
     if len(guided_proof)==13:
         add(directions,guided_proof)
+
+
+def named_parent_reply(text, quotes, reports, witness):
+    """Keep a named parent's comparison with them around a child's example."""
+    for index in range(len(quotes)-7):
+        child_opening,question,greeting,prompt,example,account,result,ack = quotes[index:index+8]
+        child = reports.get(child_opening)
+        if (not child or child.get('basis')!='explicit_reporting_clause'
+                or not (child_name:=person_name(child['actor']))
+                or not PARENT_ADDRESS.fullmatch(text,greeting.start+1,greeting.end-1)
+                or text[question.end-2]!='?'):
+            continue
+        paragraph = NEXT_PARAGRAPH.match(text,question.end,greeting.start)
+        parent = NAMED_PARENT.match(text,paragraph.end(),greeting.start) if paragraph else None
+        spoken = PARENT_TAG.fullmatch(text,greeting.end,prompt.start)
+        if not parent or not spoken:
+            continue
+        name = person_name(parent['name'])
+        short = child_name.split()[0]
+        previous_paragraph = text.rfind('\n\n',child_opening.end,question.start)
+        if (not name or normalize_name(name) in normalize_name(child_name).split() or previous_paragraph<0
+                or not re.match(re.escape(short)+r'\b',text[previous_paragraph+2:question.start])
+                or not re.search(r'[.!?][ \t]+'+re.escape(name)+r'\b',text[parent.end()-1:greeting.start])):
+            continue
+        subject,possessive = ('he','his') if parent['relation']=='father' else ('she','her')
+        pause = PARENT_PAUSE.fullmatch(text,account.end,result.start)
+        if (spoken['subject'].casefold()!=subject or not pause or pause['subject'].casefold()!=subject
+                or pause['possessive']!=possessive
+                or any(quote.continued_at or quote.missing_opening or text[quote.start] not in '"“'
+                       for quote in (greeting,prompt,account,result))
+                or not PARENT_QUESTION.search(text,prompt.start+1,prompt.end-1)
+                or not CHILD_GIVES_EXAMPLE.match(text,example.start+1,example.end-1)
+                or not PARENT_FOLLOWS_EXAMPLE.match(text,account.start+1,account.end-1)
+                or not BRIEF_SURPRISE.fullmatch(text,ack.start+1,ack.end-1)
+                or not all(NEXT_PARAGRAPH.fullmatch(text,left.end,right.start) for left,right in (
+                    (prompt,example),(example,account),(result,ack)))):
+            continue
+        if (any(quote in reports for quote in (prompt,account,result))
+                or (old:=reports.get(greeting)) and old['actor'].casefold()!=subject):
+            continue
+        units = [{match.lastgroup for match in COMPARISON_UNITS.finditer(text,quote.start+1,quote.end-1)}
+                 for quote in (account,result)]
+        if len(units[0]&units[1])!=2:
+            continue
+        if (proof:=witness(child_opening.start,ack.end)) and len(proof)<=12:
+            anchor = {'actor':name,'verb':'said','mention_start':parent.start('name'),
+                      'mention_end':parent.end('name'),'basis':'verified_cast_report','introduction_witness':proof}
+            for quote in (greeting,prompt,account,result):
+                reports[quote] = {**anchor,'quote':quote,'reporting_start':quote.end,
+                                  'reporting_end':spoken.end() if quote==greeting else quote.end}
 
 
 def ranked_observer_exchange(text, quotes, reports, witness):
@@ -733,7 +928,7 @@ def named_adviser_exchange(text, quotes, reports, witness):
 def observations(text, quotes, direct, witness, *, anonymous_replies=False, service_exchanges=False,
                  first_anonymous_reply=False, indirect_staff_reports=False, returning_staff_reports=False,
                  profiled_speakers=False, profiled_exchanges=False, ranked_exchanges=False,
-                 adviser_exchanges=False):
+                 adviser_exchanges=False, profiled_conversations=False, parent_comparisons=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
@@ -741,6 +936,8 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False, serv
         ranked_observer_exchange(text,outer,reports,witness)
     if adviser_exchanges:
         named_adviser_exchange(text,outer,reports,witness)
+    if parent_comparisons:
+        named_parent_reply(text,outer,reports,witness)
     introduced = {}
     for index,quote in enumerate(outer):
         previous = outer[index-1] if index else None
@@ -749,9 +946,13 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False, serv
             earlier = outer[index-2] if returning_staff_reports and index>=2 else None
             indirect_staff_report(text,quote,previous,following,reports,witness,earlier=earlier)
         if profiled_speakers:
-            profile = profiled_new_speaker(text,quote,previous,following,reports,witness)
+            profile = profiled_new_speaker(text,quote,previous,following,reports,witness,
+                                           profiled_admissions=profiled_conversations)
             if profile and profiled_exchanges:
                 profiled_exchange(text,quote,outer[index+1:index+7],reports,witness,profile)
+            if profile and profiled_conversations:
+                profiled_admission_dialogue(text,quote,outer[index+1:index+7],reports,witness,profile)
+                profiled_parting_exchange(text,quote,outer[index+1:index+10],reports,witness,profile)
         if quote in reports:
             continue
         if service_exchanges and (report:=service_courtesy(text,quote,previous,witness)):

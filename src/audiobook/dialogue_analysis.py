@@ -2281,7 +2281,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                         profiled_speakers=identity_revision>=264,
                                         profiled_exchanges=identity_revision>=270,
                                         ranked_exchanges=identity_revision>=274,
-                                        adviser_exchanges=identity_revision>=275)
+                                        adviser_exchanges=identity_revision>=275,
+                                        profiled_conversations=identity_revision>=278,
+                                        parent_comparisons=identity_revision>=278)
         if identity_revision>=276 and contacts[0]:
             direct = apply_planned_call(text,scan.quotations,direct,exchange_source,contacts,
                                         source_positions,works_by_scene[scene])
