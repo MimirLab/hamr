@@ -3970,8 +3970,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity_revision>=287:
         from .dialogue_self_report import printed_self_reports
 
+        reaction_scenes = {scene for scene,frame in frames_by_scene.items()
+                           if identity_revision>=288 and frame not in viewpoint_roles}
         recovered = False
-        for scene,speaker,parts,observed,proof in printed_self_reports(document,roles,block_scenes,list(turns.values())):
+        for scene,speaker,parts,observed,proof in printed_self_reports(
+                document,roles,block_scenes,list(turns.values()),reaction_scenes=reaction_scenes):
             identifier = source_turn_id(document.source_sha256,parts)
             fragment = {'id':identifier,'scene':scene,'parts':parts,'speaker':None,'quoted':False,
                         'kind':'reported_reply','continued':False,'mixed_delimiters':False}

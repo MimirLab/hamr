@@ -2,6 +2,7 @@
 
 import re
 
+from .boundaries import sentence_spans
 from .core import digest
 from .dialogue_analysis import visible_source
 from .dialogue_anonymous import PERSON
@@ -24,6 +25,20 @@ SUBJECT_OPENING = re.compile(r'[ \t]*(?:(?:But|And|Then)[ \t]+)?')
 SUBJECT_OF_INFINITIVE = re.compile(r'\bfor[ \t]+$')
 DISPLAY_ALERT = re.compile(r'(?:Warning|Alert)[!:][ \t]+[A-Z][^.!?\n]{1,80}[.!]',re.I)
 PRONOUN_OF_SELF = {'himself':'he','herself':'she','his body':'he','her body':'she'}
+FIRST_PERSON_REACTION = re.compile(
+    r"(?:(?:okay|oh|well|right)[,.!][ \t]+)?(?:I(?=[ \t]+[a-z]|['’](?:m|d|ll|ve)\b)|let['’]s\b)",re.I)
+SHORT_REACTION = re.compile(r'(?:no|stop|wait|please)[.!?…]+',re.I)
+FIRST_PERSON_NARRATION = re.compile(r'\b(?:I|me|my|myself|we|our|us|ourselves)\b',re.I)
+REACTION_BEAT = re.compile(
+    r"(?:\s+(?:blinked|frowned|flinched|gasped|winced|shuddered|shivered|sighed"
+    r"|(?:licked|pressed|pursed) (?:his|her|their) lips)"
+    r"|['’]s (?:heart|breath|stomach|pulse) (?:lurched|caught|thudded|raced|tightened|sank))[.!?]")
+COGNITIVE_SUBJECT = re.compile(r'(he|she) (?:thought|wondered|realized|remembered|understood)\b',re.I)
+COGNITIVE_OPENING = re.compile(r'\s+(?:thought|wondered|realized|remembered|understood|felt|found|knew)\b')
+MEDIATED_WORDS = re.compile(
+    r"\b(?:read|unfolded|opened|played|started|saw|watched|studied|listened to|looked at)\b[ \t]+"
+    r"(?:[\w’'-]+[ \t]+){0,5}(?:letter|note|sign|inscription|message|recording|voicemail|transcript|caption)\b",
+    re.I)
 
 
 def usable(block):
@@ -79,7 +94,54 @@ def direct_thought(text, pronoun):
             and (not EMBEDDED_QUESTION.match(text) or text.endswith('?')))
 
 
-def printed_self_reports(document, roles, scenes, fragments):
+def marked_reaction_subject(text, start, names, roles):
+    """Tie a formatted direct reaction to a named perspective in its paragraph."""
+    if not text.endswith(('.', '?', '!', '…')):
+        return None
+    if not (FIRST_PERSON_REACTION.match(text,start) or SHORT_REACTION.fullmatch(text,start)):
+        styled = list(sentence_spans(text[start:]))
+        if len(styled)!=2 or not styled[0]['text'].endswith('?'):
+            return None
+        start += styled[1]['start']
+        if not FIRST_PERSON_REACTION.match(text,start):
+            return None
+    if FIRST_PERSON_NARRATION.search(text,0,start):
+        return None
+    sentences = list(sentence_spans(text[:start]))
+    if not sentences or not sentences[-1]['text'].endswith(('.', '?', '!')):
+        return None
+    beat = sentences[-1]
+    wording = beat['text']
+    mentions = list(narration_index(wording,(),names,protect_titles=True))
+    if len(mentions)==1:
+        first,last,actor = mentions[0]
+        if SUBJECT_OPENING.fullmatch(wording[:first]) and REACTION_BEAT.fullmatch(wording,last):
+            return beat['start'],start,actor
+    if not re.match(r'I\b',text[start:],re.I) or len(sentences)<2:
+        return None
+    if not (perspective:=named_subject(text[:start],names)):
+        return None
+    opening,edge,actor = perspective
+    if (edge>=sentences[0]['end'] or not COGNITIVE_OPENING.match(text,edge,sentences[0]['end'])
+            or OTHER_PERSON.search(text,0,start)
+            or not (cue:=COGNITIVE_SUBJECT.match(sentences[1]['text']))
+            or not compatible(roles[actor],cue[1].casefold())
+            or any(not row['text'].endswith('?') for row in sentences[2:])):
+        return None
+    return opening,start,actor
+
+
+def mediated_reaction(blocks, index, text, start, scene, scenes):
+    if MEDIATED_WORDS.search(text, max(0,start-240), start):
+        return True
+    if index:
+        previous = blocks[index-1]
+        if scenes[previous.id]==scene and usable(previous):
+            return bool(MEDIATED_WORDS.search(visible_source(previous)[-240:]))
+    return False
+
+
+def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=()):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -133,6 +195,13 @@ def printed_self_reports(document, roles, scenes, fragments):
                     or any(match[0].casefold()!=pronoun for match in PRONOUN_SUBJECT.finditer(prefix))):
                 continue
             parts = [part(block,thought_start,len(text))]
+            proof = [part(block,start,len(text))]
+            observed = None
+        elif (scene in reaction_scenes and thought_start
+              and (reaction:=marked_reaction_subject(text,thought_start,names,roles))
+              and not mediated_reaction(blocks,index,text,thought_start,scene,scenes)):
+            start,reaction_start,actor = reaction
+            parts = [part(block,reaction_start,len(text))]
             proof = [part(block,start,len(text))]
             observed = None
         else:

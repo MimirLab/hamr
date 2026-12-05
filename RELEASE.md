@@ -1,5 +1,6 @@
 # hamr development
 
+- Full Cast can use a locally named character for an italicized direct reaction. Nearby letters, signs, and recordings keep their existing source ownership.
 - EPUB display suggestions can use already assigned Game Interface paragraphs to verify adjacent fields. Older manual cast recipes can add those ranges with the saved Game Interface voice.
 - A printed mini-map readout can use the Game Interface voice for the map label while retaining the surrounding narration.
 - Full Cast recognizes directly reported thoughts and repeated self-speech when the printed text establishes the speaker. Indirect reports and uncertain pronouns retain their existing reading.

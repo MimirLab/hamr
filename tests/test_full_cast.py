@@ -10626,3 +10626,80 @@ def test_reflexive_echo_does_not_cross_ambiguous_source(reaction,alert,styled,di
         if 'warning' in unit['sources']:
             assert unit['cast']['label']=='Narrator'
     assert any(row.get('quoted') is False for row in result['full_cast']['quotation_fragments'])==direct
+
+
+@pytest.mark.parametrize('prefix,thought,witnessed',[
+    ('Mira’s breath caught. ','No!',True),
+    ('The building creaked. Mira pursed her lips. ','Okay. Let’s go.',True),
+    ('Mira wondered about the envelope. She realized the seals were different. How did they do it? ',
+     'I need to see the other one.',True),
+    ('Mira handed the letter over as Noor gasped. ','Stop!',False),
+    ('Mira wondered about the envelope. Noor realized the seals were different. ',
+     'I need to see the other one.',False),
+    ('Mira wondered about a woman she had seen. She realized the seals were different. ',
+     'I need to see the other one.',False),
+    ('Mira frowned. ','Unlock Notice!',False),
+    ('Mira frowned. ','No one remained in the station.',False),
+    ('I was watching from the other dock. Mira sighed. ','I should have left earlier.',False),
+    ('Mira looked at the program. ','I am the ocean.',False),
+])
+def test_styled_direct_thought_uses_its_named_perspective(prefix,thought,witnessed):
+    markup = {'inline_semantics':[{'kind':'font_style','style':'italic','source_start':len(prefix),
+                                   'source_end':len(prefix)+len(thought),'source':thought}]}
+    document = Document('The letter','epub','locally-marked-thought',[
+        Block('alice','“I brought the copy,” said Mira.',{}),
+        Block('visitor','“It was delivered this morning,” said Noor.',{}),
+        Block('reaction',prefix+thought,markup),
+    ])
+    before,after = [plan(document,{'full_cast':True},rule_revision=rule)
+                    for rule in ('faithful-404','faithful-405')]
+    previous = before['full_cast']['quotation_fragments']
+    subsequent = after['full_cast']['quotation_fragments']
+    assert previous==[row for row in subsequent if row.get('quoted') is not False]
+    unquoted = [row for row in subsequent if row.get('quoted') is False]
+    if witnessed:
+        fragment, = unquoted
+        assert fragment['parts']==[{'block':'reaction','start':len(prefix),'end':len(prefix)+len(thought)}]
+        assert any(unit['cast']['label']=='Mira' and unit['text']==thought for unit in after['utterances'])
+    else:
+        assert not unquoted
+
+
+def test_first_person_thought_does_not_take_a_neighboring_italic_question():
+    prefix = 'Ada wondered about the map. She realized the markings had changed. '
+    question = 'How did they get here? '
+    thought = 'I need to see the original.'
+    full = prefix+question+thought
+    markup = {'inline_semantics':[{'kind':'font_style','style':'italic','source_start':len(prefix),
+                                   'source_end':len(full),'source':question+thought}]}
+    document = Document('A map','epub','adjacent-styled-words',[
+        Block('arrival','“Look at this,” said Ada.',{}),
+        Block('map',full,markup),
+    ])
+    result = plan(document,{'full_cast':True},rule_revision='faithful-405')
+    fragment, = (row for row in result['full_cast']['quotation_fragments'] if row.get('quoted') is False)
+    assert fragment['parts']==[{'block':'map','start':len(prefix)+len(question),'end':len(full)}]
+    assert any(unit['cast']['label']=='Narrator' and question.rstrip() in unit['text']
+               for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('previous,prefix,styled',[
+    ('','Mira read the note from Noor. Mira frowned. ','I waited for you by the river.'),
+    ('Mira unfolded Noor’s letter.','Mira blinked. ','I waited for you by the river.'),
+    ('','Mira read the sign. Mira frowned. ','I will return before dark.'),
+    ('Mira opened the owner’s recording.','Mira sighed. ','I can open the other one.'),
+])
+def test_styled_reaction_does_not_take_words_from_a_letter_sign_or_recording(previous,prefix,styled):
+    source = prefix+styled
+    markup = {'inline_semantics':[{'kind':'font_style','style':'italic','source_start':len(prefix),
+                                   'source_end':len(source),'source':styled}]}
+    blocks = [Block('first','“I brought the copy,” said Mira.',{}),
+              Block('second','“It arrived this morning,” said Noor.',{})]
+    if previous:
+        blocks.append(Block('medium',previous,{}))
+    blocks.append(Block('reaction',source,markup))
+    document = Document('The message','epub','printed-or-recorded-styled-words',blocks)
+    prior,updated = [plan(document,{'full_cast':True},rule_revision=rule)
+                     for rule in ('faithful-404','faithful-405')]
+    assert prior['full_cast']['quotation_fragments']==updated['full_cast']['quotation_fragments']
+    assert any(unit['text']==source and unit['cast']['speaker']=='narrator' for unit in updated['utterances'])
