@@ -10458,3 +10458,82 @@ def test_epub_display_fields_need_adjacent_printed_evidence(tmp_path):
     fields = [blocks[row['block']] for row in recipe['roles'][ROLE]['displayed_spans']
               if row['reason']=='Formatted field between corroborating game-interface rows.']
     assert fields==['Mara Vale','Key Skills:','Prerequisites: Two Water Arts']
+
+
+@pytest.mark.parametrize('competing_subject',[False,True])
+def test_unquoted_self_report_remains_bound_to_a_witnessed_subject(competing_subject):
+    thought = 'Stay near the bank!'
+    prefix = 'Mira looked at Noor. She told herself, ' if competing_subject else 'Mira stopped. She told herself, '
+    text = prefix+thought
+    markup = {'inline_semantics':[{'kind':'font_style','style':'italic','source_start':len(prefix),
+                                   'source_end':len(text),'source':thought}]}
+    echo = 'Hold on, she shouted to herself, hold on!'
+    echo_markup = {'inline_semantics':[
+        {'kind':'font_style','style':'italic','source_start':start,'source_end':end,'source':echo[start:end]}
+        for start,end in ((0,7),(33,41))]}
+    document = Document('At the river','epub','explicit-self-report',[
+        Block('arrival','“I saw the boat,” said Mira.',{}),
+        Block('other','“Leave it there,” said Noor.',{}),
+        Block('action','There was barely time for Mira to reach the shore.',{}),
+        Block('reaction','She fell to her knees; she was still trying to steady herself.',{}),
+        Block('notification','Warning: Cold water!',{}),
+        Block('echo',echo,echo_markup),
+        Block('thought',text,markup),
+        Block('doubt','Could there be another crossing?',{}),
+    ])
+    prior,after = [plan(document,{'full_cast':True},rule_revision=revision)
+                   for revision in ('faithful-403','faithful-404')]
+    assert not any(row.get('quoted') is False for row in prior['full_cast']['quotation_fragments'])
+    unquoted = {row['parts'][0]['block']:row for row in after['full_cast']['quotation_fragments']
+                if row.get('quoted') is False}
+    assert set(unquoted)==({'echo'} if competing_subject else {'echo','thought'})
+    assert [(r['start'],r['end']) for r in unquoted['echo']['parts']]==[(0,7),(33,41)]
+    assert [r['block'] for r in unquoted['echo']['attribution_witness']['parts']]==['action','reaction','echo']
+    assert any(unit['cast']['label']=='Narrator' and 'she shouted to herself' in unit['text']
+               for unit in after['utterances'])
+    if not competing_subject:
+        assert any(unit['cast']['label']=='Mira' and unit['text']==thought for unit in after['utterances'])
+
+
+@pytest.mark.parametrize('thought,direct',[
+    ('she had no place to go.',False),
+    ('how long the path had been.',False),
+    ('if the boat could make it.',False),
+    ('How long can I keep going?',True),
+    ('If only I could stay!',True),
+])
+def test_italic_indirect_self_report_keeps_the_narrator(thought,direct):
+    prefix = 'Mira looked up. She reminded herself, '
+    text = prefix+thought
+    markup = {'inline_semantics':[{'kind':'font_style','style':'italic','source_start':len(prefix),
+                                   'source_end':len(text),'source':thought}]}
+    document = Document('At the river','epub','styled-self-report',[
+        Block('arrival','“Look outside,” said Mira.',{}),Block('thought',text,markup)])
+    result = plan(document,{'full_cast':True},rule_revision='faithful-404')
+    thought_units = [unit for unit in result['utterances'] if 'thought' in unit['sources']]
+    assert thought_units
+    assert {unit['cast']['label'] for unit in thought_units}==({'Narrator','Mira'} if direct else {'Narrator'})
+
+
+@pytest.mark.parametrize('reaction,alert,styled,direct',[
+    ('She shook her head.',False,False,True),
+    ('She shook her head.',True,False,False),
+    ('She followed the other woman into her room.',True,True,False),
+    ('She saw a guard lift her hands.',False,False,False),
+])
+def test_reflexive_echo_does_not_cross_ambiguous_source(reaction,alert,styled,direct):
+    echo = 'Go back, she whispered to herself, go back!'
+    markup = {'inline_semantics':[
+        {'kind':'font_style','style':'italic','source_start':start,'source_end':end,'source':echo[start:end]}
+        for start,end in ((0,7),(35,len(echo)))]} if styled else {}
+    blocks = [Block('arrival','“Look outside,” said Mira.',{}),
+              Block('action','Mira set the cup on the table.',{}),Block('reaction',reaction,{})]
+    if alert:
+        blocks.append(Block('warning','Warning: Wet paint!',{}))
+    blocks.append(Block('echo',echo,markup))
+    document = Document('At the river','epub','self-report-barriers',blocks)
+    result = plan(document,{'full_cast':True},rule_revision='faithful-404')
+    for unit in result['utterances']:
+        if 'warning' in unit['sources']:
+            assert unit['cast']['label']=='Narrator'
+    assert any(row.get('quoted') is False for row in result['full_cast']['quotation_fragments'])==direct

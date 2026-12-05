@@ -3967,6 +3967,21 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if role:=offered.get(name):
                 roles[role]['discovery'] = 'printed_name_candidate'
                 mentions.append({**source,'entity':role})
+    if identity_revision>=287:
+        from .dialogue_self_report import printed_self_reports
+
+        recovered = False
+        for scene,speaker,parts,observed,proof in printed_self_reports(document,roles,block_scenes,list(turns.values())):
+            identifier = source_turn_id(document.source_sha256,parts)
+            fragment = {'id':identifier,'scene':scene,'parts':parts,'speaker':None,'quoted':False,
+                        'kind':'reported_reply','continued':False,'mixed_delimiters':False}
+            attribute(fragment,speaker,'verified_cast_report',observed)
+            fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+            turns[identifier] = fragment
+            recovered = True
+        if recovered:
+            turns = dict(sorted(turns.items(),key=lambda item:(
+                block_order[item[1]['parts'][0]['block']], item[1]['parts'][0]['start'])))
     for viewpoint in viewpoint_roles.values():
         mentions.extend({**row['source'],'entity':viewpoint['speaker']}
                         for row in viewpoint['evidence'])

@@ -1,0 +1,141 @@
+"""Locate explicitly reported unquoted speech and marked direct thought."""
+
+import re
+
+from .core import digest
+from .dialogue_analysis import visible_source
+from .dialogue_anonymous import PERSON
+from .dialogue_context import addressed_owners, compatible, named_roles, narration_index, protected_ownership
+from .dialogue_identity import PERSON_TOKEN
+
+
+ACTOR = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
+SELF_ECHO = re.compile(
+    rf'(?P<lead>[^"“”\n,.!?]{{1,52}}),[ \t]+(?P<actor>(?i:he|she)|{ACTOR}) '
+    r'(?P<verb>(?i:said|screamed|shouted|yelled|whispered|muttered|reminded))'
+    r'(?i: (?:to|at))? (?P<reflexive>(?i:himself|herself)),[ \t]+(?P<echo>[^"“”\n]{1,60})')
+THOUGHT_REPORT = re.compile(
+    r'\b(?:told|reminded) (?P<self>himself|herself|his body|her body),[ \t]*$',re.I)
+PRONOUN_SUBJECT = re.compile(r'\b(he|she|they)\b',re.I)
+INDIRECT_THOUGHT = re.compile(r'\s*(?:that|of|whether)\b',re.I)
+EMBEDDED_QUESTION = re.compile(r'(?:how|what|who|whom|whose|where|when|why|which)\b|if\b(?![ \t]+only\b)',re.I)
+OTHER_PERSON = re.compile(rf'\b(?:an?|the|another)[ \t]+(?:[a-z-]+[ \t]+){{0,3}}{PERSON}\b',re.I)
+SUBJECT_OPENING = re.compile(r'[ \t]*(?:(?:But|And|Then)[ \t]+)?')
+SUBJECT_OF_INFINITIVE = re.compile(r'\bfor[ \t]+$')
+DISPLAY_ALERT = re.compile(r'(?:Warning|Alert)[!:][ \t]+[A-Z][^.!?\n]{1,80}[.!]',re.I)
+PRONOUN_OF_SELF = {'himself':'he','herself':'she','his body':'he','her body':'she'}
+
+
+def usable(block):
+    return (block.role=='body' and not block.issue
+            and not protected_ownership(block,{'start':0,'end':len(block.source)}))
+
+
+def part(block, start, end):
+    return {'block':block.id,'start':start,'end':end}
+
+
+def named_subject(text, names):
+    mentions = list(narration_index(text,(),names,protect_titles=True))
+    if len({actor for _,_,actor in mentions})!=1:
+        return None
+    for start,end,actor in mentions:
+        prefix,suffix = text[:start],text[end:]
+        if (SUBJECT_OPENING.fullmatch(prefix) and re.match(r'[ \t]+[a-z]',suffix)
+                or SUBJECT_OF_INFINITIVE.search(prefix) and re.match(r'[ \t]+to[ \t]+[a-z]',suffix)):
+            return start,end,actor
+
+
+def preceding_subject(blocks, index, scene, scenes, names, pronoun, occupied, *, marked):
+    prior = index-1
+    if prior>=0 and DISPLAY_ALERT.fullmatch(blocks[prior].source.strip()):
+        if not marked:
+            return None
+        prior -= 1
+    if prior<1:
+        return None
+    named,echo = blocks[prior-1:prior+1]
+    if any(not usable(block) or scenes[block.id]!=scene or block.id in occupied for block in blocks[prior-1:index]):
+        return None
+    text = visible_source(echo)
+    if (not re.match(rf'{pronoun}\b',text,re.I)
+            or not re.search(r'\b(?:his|himself)\b' if pronoun=='he' else r'\b(?:her|herself)\b',text,re.I)
+            or OTHER_PERSON.search(text)
+            or any(match[0].casefold()!=pronoun for match in PRONOUN_SUBJECT.finditer(text))):
+        return None
+    named_text = visible_source(named)
+    if (OTHER_PERSON.search(named_text)
+            or any(match[0].casefold()!=pronoun for match in PRONOUN_SUBJECT.finditer(named_text))):
+        return None
+    if (subject:=named_subject(named_text,names)):
+        start,end,actor = subject
+        if not any(other!=actor for _,_,other in narration_index(text,(),names)):
+            return actor,[part(named,start,end),part(echo,0,len(text))]
+
+
+def direct_thought(text, pronoun):
+    text = text.strip()
+    return (not INDIRECT_THOUGHT.match(text) and not re.match(rf'{pronoun}\b',text,re.I)
+            and (not EMBEDDED_QUESTION.match(text) or text.endswith('?')))
+
+
+def printed_self_reports(document, roles, scenes, fragments):
+    """Require the printed self-report and an independently established subject."""
+    occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
+    cached_names = {}
+    blocks = document.blocks
+    raw_source = {block.id:block.source for block in blocks}
+    for index,block in enumerate(blocks):
+        if block.id in occupied or not usable(block):
+            continue
+        text = visible_source(block)
+        echo = SELF_ECHO.fullmatch(text)
+        styles = {(row['source_start'],row['source_end']) for row in block.locator.get('inline_semantics',())
+                  if (row['kind']=='font_style' and row.get('style') in ('italic','oblique')
+                      or row['kind']=='emphasis' and row.get('element')=='em')}
+        thought_starts = {start for start,end in styles if end==len(text)}
+        thought_start = next(iter(thought_starts)) if len(thought_starts)==1 else None
+        if not echo and thought_start is None:
+            continue
+        scene = scenes[block.id]
+        if scene not in cached_names:
+            cached_names[scene] = named_roles(roles,scene)
+        names = cached_names[scene]
+        if not names:
+            continue
+        if echo and echo['lead'].strip().casefold()==echo['echo'].strip().rstrip('!?… .').casefold():
+            pronoun = PRONOUN_OF_SELF[echo['reflexive'].casefold()]
+            lead = echo.start('lead')+len(echo['lead'])-len(echo['lead'].lstrip())
+            parts = [part(block,lead,echo.end('lead')),part(block,*echo.span('echo'))]
+            actor,proof = None,[]
+            if echo['actor'].casefold()==pronoun:
+                marked = all(any(start<=row['start'] and end>=row['end'] for start,end in styles)
+                             for row in parts)
+                if result:=preceding_subject(blocks,index,scene,scenes,names,pronoun,occupied,marked=marked):
+                    actor,proof = result
+            elif len(owners:=addressed_owners(echo['actor'],names))==1:
+                actor, = owners
+            if not actor or not compatible(roles[actor],pronoun):
+                continue
+            report = part(block,echo.end('lead'),echo.start('echo'))
+            proof = [*proof,part(block,lead,len(text))]
+            observed = {'verb':echo['verb'].casefold(),'actor':echo['actor'],'block':block.id,
+                        'mention_start':echo.start('actor'),'mention_end':echo.end('actor'),'reporting_parts':[report]}
+        elif thought_start is not None and (tag:=THOUGHT_REPORT.search(text,0,thought_start)):
+            pronoun = PRONOUN_OF_SELF[tag['self'].casefold()]
+            if not direct_thought(text[thought_start:],pronoun):
+                continue
+            prefix = text[:tag.start()]
+            if not (subject:=named_subject(prefix,names)):
+                continue
+            start,_,actor = subject
+            if (not compatible(roles[actor],pronoun)
+                    or any(match[0].casefold()!=pronoun for match in PRONOUN_SUBJECT.finditer(prefix))):
+                continue
+            parts = [part(block,thought_start,len(text))]
+            proof = [part(block,start,len(text))]
+            observed = None
+        else:
+            continue
+        yield scene,actor,parts,observed,[{**row,'visible_sha256':digest(raw_source[row['block']][row['start']:row['end']].encode())}
+                                         for row in proof]
