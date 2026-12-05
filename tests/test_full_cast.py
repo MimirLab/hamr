@@ -9570,3 +9570,40 @@ def test_named_companion_reaction_and_reported_surname(
             assert {'opening','listener','return'}<=proof
     assert any(row['cast']['speaker']=='narrator' and reaction.split()[-2] in row['text']
                for row in new['utterances'])
+
+
+@pytest.mark.parametrize(('closing','reply','recovers'),[
+    ('"', '“You have missed the point,” said D’Este Valen. “Who had the key?”',True),
+    ('"', '“Who had the key?” asked D’Este Valen.',True),
+    ('"', '“Who had the key?” The lights went out.',False),
+    ('"', '“You have missed the point,” said on the radio.',False),
+    ('”', '“You have missed the point,” said D’Este Valen. “Who had the key?”',False),
+])
+def test_reported_curly_quote_closes_preceding_mixed_cutoff(closing,reply,recovers):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    cut_off=f'Morgan Frost shook his head. “The road was blocked—{closing}'
+    doc=Document('The station','text','reported-curly-restart',[
+        Block('before','“I went there,” said Morgan Frost.',{}),
+        Block('cutoff',cut_off,{}),
+        Block('reply',reply,{}),
+        Block('after','“You did,” said Morgan Frost.',{}),
+    ])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=revision) for revision in ('faithful-387',RULES)]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    before,after=(value['full_cast'] for value in (old,new))
+    if not recovers:
+        assert before['quotation_fragments']==after['quotation_fragments']
+        return
+    roles={item['id']:item['label'] for item in after['roles']}
+    recovered=next(q for q in after['quotation_fragments'] if q['parts'][0]['block']=='cutoff')
+    assert recovered['parts']==[{'block':'cutoff','start':cut_off.index('“'),'end':len(cut_off)}]
+    assert recovered['mixed_delimiters']
+    first_reply=next(q for q in after['quotation_fragments'] if q['parts'][0]['block']=='reply')
+    assert first_reply['parts']==[{'block':'reply','start':0,'end':reply.index('”')+1}]
+    assert first_reply['basis']=='explicit_reporting_clause'
+    assert roles[first_reply['speaker']]=='D’Este Valen'
+    assert any(row['cast']['speaker']=='narrator' and 'shook his head' in row['text']
+               for row in new['utterances'])
