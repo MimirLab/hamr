@@ -50,6 +50,11 @@ SKILL_PANEL_CONTEXT = re.compile(r'(?:(?:Essence )?Level[ \t]+[0-9][0-9,]*|Laws:
 PANEL_SKILL_ROW = re.compile(rf'{CLASS_TITLE}[ \t]+\((?:Active|Passive)\)[ \t]+{CLASS_RARITY}',re.I)
 ITEM_GRADE_ROW = re.compile(rf'{CLASS_TITLE}[ \t]+\([A-Z](?:[0-9]|[-+])?\)')
 ITEM_SKILL_DESCRIPTION = re.compile(rf'Teaches the (?:{ABILITY_RARITY}|Mythic|Signature) Skill:[ \t]+\S',re.I)
+MAP_TITLE_WORD = r'[A-Z][^\W\d_]*(?:[-\x27’][^\W\d_]+)*'
+MAP_READOUT = re.compile(
+    r'(?:^|[.!?][ \t]+)(?i:(?:the|his|her|their) (?:mini[ -]?map|in-game map) (?:reads?|displayed))'
+    rf'[ \t]*[:—–][ \t]*(?P<label>{MAP_TITLE_WORD}(?:[ \t]+(?:(?:of|the|and|de)[ \t]+)?'
+    rf'{MAP_TITLE_WORD}){{1,5}})(?=[.!?]?[ \t]*$)')
 
 
 def paragraph_location(row):
@@ -348,15 +353,26 @@ def inspect(job, *, styles=(), voice=None):
         announcements.setdefault(block,'Formatted description in a printed class menu.')
     for block in structured_display_fields(job['document']['blocks'],context):
         announcements.setdefault(block,'Formatted field between corroborating game-interface rows.')
+    inline = {}
+    if not selected:
+        for rows in groups.values():
+            for block,held,_,_ in rows:
+                if held or not (readout:=MAP_READOUT.search(block.source)):
+                    continue
+                start,end = readout.span('label')
+                if not any(span['kind'] in LABEL_PROTECTED and span['source_start']<end
+                           and start<span['source_end'] for span in block.locator.get('inline_semantics',())):
+                    inline[block.id] = start,end
 
     if not voice:
         report = []
         for name,rows in groups.items():
-            cues = sum(not held and (anchor or block.id in announcements) for block,held,anchor,_ in rows)
+            cues = sum(not held and (anchor or block.id in announcements or block.id in inline)
+                       for block,held,anchor,_ in rows)
             if not cues:
                 continue
             examples = [{'block':block.id,'chapter':block.chapter,'text':block.source.strip(),
-                         'cue':anchor or block.id in announcements}
+                         'cue':anchor or block.id in announcements or block.id in inline}
                         for block,held,anchor,_ in rows if not held]
             report.append({'style':name,'eligible':sum(not held for _,held,_,_ in rows),
                            'protected':sum(held for _,held,_,_ in rows),'cue_count':cues,
@@ -372,15 +388,19 @@ def inspect(job, *, styles=(), voice=None):
         whole_style = name in selected if selected else bool(name and proposed_group(rows))
         for block,held,anchor,styled in rows:
             announcement = None if selected else announcements.get(block.id)
-            if held or not (whole_style or announcement or not selected and anchor and styled):
+            if held or not (whole_style or announcement or block.id in inline or not selected and anchor and styled):
                 continue
-            start = len(block.source)-len(block.source.lstrip())
-            end = len(block.source.rstrip())
+            if block.id in inline:
+                start,end = inline[block.id]
+                reason = 'Exact label introduced as a game map readout.'
+            else:
+                start = len(block.source)-len(block.source.lstrip())
+                end = len(block.source.rstrip())
+                reason = (f'Printed game-interface paragraph in EPUB style {name}.' if whole_style and name
+                          else announcement or 'Game-interface wording in a formatted EPUB paragraph.')
             spans.append({'block':block.id,'start':start,'end':end,
                           'expected_source_sha256':digest(block.source[start:end].encode()),
-                          'reason':f'Printed game-interface paragraph in EPUB style {name}.'
-                                    if whole_style and name else
-                                    announcement or 'Game-interface wording in a formatted EPUB paragraph.'})
+                          'reason':reason})
     if not spans:
         raise Error('cast_display_empty','The saved EPUB has no eligible displays for this selection.')
     order = {block['id']:index for index,block in enumerate(job['document']['blocks'])}

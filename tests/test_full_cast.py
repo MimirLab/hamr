@@ -4973,6 +4973,37 @@ def test_boundary_inside_replacement_is_unresolved():
     assert SpanProjection(text,text).span(5,9) == (5,9)
 
 
+def test_epub_game_map_labels_split_from_surrounding_narration(tmp_path):
+    from audiobook.cast_displays import ROLE, inspect
+    from audiobook.jobs import document
+    from test_upstream_epub import book
+
+    paragraphs = [
+        'The crew reached the pass. The mini-map read—Northern Glass Basin.',
+        'Her in-game map displayed: Harbor of White Reeds.',
+        'The mini-map showed a fork on the other side of the river.',
+        'The paper map read—South Station.',
+        'The minimap read: This is where the old river flooded.',
+        '“Mara, the mini-map reads—Tall Bank.”',
+    ]
+    source = tmp_path/'map-readout.epub'
+    source.write_bytes(book({'route':''.join(f'<p>{text}</p>' for text in paragraphs)},['route']))
+    store = Store(tmp_path/'state')
+    created = create(store,source,'cast:brock-samson',{'full_cast':True})
+    saved = store.get(created['job'])
+    recipe = inspect(saved,voice='cast:hal-9000')
+    blocks = {row['id']:row['source'] for row in saved['document']['blocks']}
+    spans = recipe['roles'][ROLE]['displayed_spans']
+    labels = [blocks[span['block']][span['start']:span['end']] for span in spans]
+    assert labels==['Northern Glass Basin','Harbor of White Reeds']
+    assert all(row['expected_source_sha256']==digest(label.encode()) for row,label in zip(spans,labels,strict=True))
+    revised = plan(document(saved),{'full_cast':recipe})
+    assert [unit['text'].rstrip('.') for unit in revised['utterances'] if unit['cast']['speaker']==ROLE]==labels
+    assert any(unit['cast']['speaker']=='narrator' and 'The mini-map read' in unit['text']
+               for unit in revised['utterances'])
+    assert saved['plan']['full_cast']['quotation_fragments']==revised['full_cast']['quotation_fragments']
+
+
 def test_cli_dry_plan_works_without_models(tmp_path,capsys):
     source, _ = authored_document(tmp_path)
     assert main(['--home',str(tmp_path/'empty-state'),'plan',str(source),'--full-cast']) == 0
