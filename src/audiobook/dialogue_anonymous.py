@@ -37,7 +37,7 @@ CONDITIONAL_CHECK_IN = re.compile(r'(?:^|[.!?;])[ \t]*(?:if|unless|suppose|imagi
 PRINTED_COURTESY = re.compile(
     r'[ \t]+(?:read|said) (?:the|a) (?:card|sign|note|placard)\b|'
     r'[ \t]+(?:was|were) (?:printed|written|engraved)\b',re.I)
-ONE_REPORT = re.compile(r'[ \t]+(?:said|asked|answered|cried|choked|murmured|whispered) one\.[ \t]*')
+ONE_REPORT = re.compile(r'[ \t]+(?P<verb>said|asked|answered|cried|choked|murmured|whispered) (?P<actor>one)\.[ \t]*')
 CONTINUING_DESCRIPTION = re.compile(
     r'[ \t]*(?P<label>the (?P<head>man|woman|person|boy|girl|speaker|guard|stranger)) '
     r'(?:continued|went on|resumed)(?: [a-z]+ly)?\.',re.I)
@@ -330,7 +330,8 @@ def service_courtesy(text, quote, previous, witness):
                 'introduction_witness':proof}
 
 
-def observations(text, quotes, direct, witness, *, anonymous_replies=False, service_exchanges=False):
+def observations(text, quotes, direct, witness, *, anonymous_replies=False, service_exchanges=False,
+                 first_anonymous_reply=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
@@ -350,6 +351,11 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False, serv
                 and (proof:=witness(earlier[0].start,match.end()))):
             reports[quote] = {**report_from_match(quote,match),'source_scoped_role':True,
                               'introduction_witness':proof,'distinct_from':earlier}
+            if first_anonymous_reply:
+                tag = ONE_REPORT.match(text,earlier[0].end)
+                for preceding in earlier:
+                    reports[preceding] = {**report_from_match(preceding,tag),
+                                          'source_scoped_role':True,'introduction_witness':proof}
             continue
         if not plain_quote(quote):
             continue

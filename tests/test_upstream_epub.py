@@ -129,7 +129,7 @@ def test_epub_binds_styled_consecutive_counts_to_recovery_without_changing_the_f
                '<p>Mara said, “Go now.”</p>')
     source = epub(book({'chapter':fixture},['chapter'],'<a href="chapter.xhtml#title">The Crossing</a>'))
     earlier = plan(source,{'full_cast':True},rule_revision='faithful-371')
-    revised = plan(source,{'full_cast':True})
+    revised = plan(source,{'full_cast':True},rule_revision='faithful-372')
     assert for_rules(earlier['rule_revision'])==for_rules(revised['rule_revision'])
     assert earlier['full_cast']['quotation_fragments']==revised['full_cast']['quotation_fragments']
     before = {row['source']:row for row in earlier['decisions']}

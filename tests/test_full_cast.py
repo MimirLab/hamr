@@ -7102,7 +7102,7 @@ def test_another_is_excluded_from_the_preceding_unnamed_turn(tag):
         Block('action','The guards stood still.',{}),
     ])
     config = {'roles':{'guard':{'label':'Nadia'}}}
-    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules(RULES))
+    analysis = Analysis(doc,config,shared_speech=True,source_voice_fit=17,identity_revision=for_rules('faithful-372'))
     plea,resumed,reply = analysis.discovery['quotation_fragments']
     assert plea['speaker'] is None and resumed['speaker'] is None
     assert reply['parts']==[{'block':'reply','start':0,'end':18}]
@@ -7116,6 +7116,30 @@ def test_another_is_excluded_from_the_preceding_unnamed_turn(tag):
         assert [u['cast']['speaker'] for u in reading['utterances'] if 'cried another.' in u['text']]==['narrator']
     else:
         assert reply['speaker'] is None and 'excluded_speakers' not in plea
+
+
+@pytest.mark.parametrize('reply',['"It was her idea!” cried another.','The door opened.'])
+def test_first_anonymous_speaker_keeps_both_parts_of_the_printed_exchange(reply):
+    doc = Document('The hall','text','owned-first-unnamed-turn',[
+        Block('first','"I yield," choked one. "Please! Let me go!”',{}),
+        Block('reply',reply,{}),
+        Block('action','The guards stood still.',{}),
+    ])
+    current = plan(doc,{'full_cast':True})
+    fragments = current['full_cast']['quotation_fragments']
+    first,resumed = fragments[:2]
+    if reply=='The door opened.':
+        assert first['speaker'] is None and resumed['speaker'] is None
+        return
+    other = fragments[2]
+    roles = {row['id']:row['label'] for row in current['full_cast']['roles']}
+    assert first['speaker']==resumed['speaker']!=other['speaker']
+    assert roles[first['speaker']]=='one' and roles[other['speaker']]=='another'
+    for row in (first,resumed):
+        assert row['mention']=={'block':'first','start':18,'end':21}
+        assert row['excluded_speakers']==[other['speaker']]
+    tags = [unit for unit in current['utterances'] if 'choked one.' in unit['text']]
+    assert tags and all(unit['cast']['speaker']=='narrator' for unit in tags)
 
 
 def test_recovered_mixed_quote_distinguishes_an_unnamed_group_member_from_its_owner():
