@@ -10433,3 +10433,28 @@ def test_named_interjection_uses_two_reported_neighboring_turns(final_speaker):
                    for unit in after['utterances'])
     else:
         assert observed==reply(prior)
+
+
+def test_epub_display_fields_need_adjacent_printed_evidence(tmp_path):
+    from audiobook.cast_displays import ROLE, inspect
+    from test_upstream_epub import book
+
+    body = (
+        '<p><strong>Mara Vale</strong></p><p>Essence Level 15</p><p>Class: Signal Reader</p>'
+        '<p>Level 36</p><p><strong>Key Skills:</strong></p><p>Fog Signal (Active) [Common]</p>'
+        '<p>Salt Reader (B)</p><p><i>Prerequisites: Two Water Arts</i></p>'
+        '<p>Teaches the Rare Skill: Salt Reader.</p>'
+        '<p><strong>Key Skills:</strong></p><p>Basic familiarity with railway schedules.</p>'
+        '<p><i>Prerequisites: Familiarity with tides</i></p><p>Ask the harbor master.</p>'
+        '<p><strong>Captain Ashe</strong></p>')
+    new_chapter = '<p>Essence Level 20</p><p>Class: Rifle Scout</p>'
+    source = tmp_path/'display-fields.epub'
+    source.write_bytes(book({'fields':body,'next':new_chapter},['fields','next']))
+    store = Store(tmp_path/'state')
+    created = create(store,source,'cast:brock-samson',{'full_cast':True})
+    saved = store.get(created['job'])
+    recipe = inspect(saved,voice='cast:hal-9000')
+    blocks = {row['id']:row['source'] for row in saved['document']['blocks']}
+    fields = [blocks[row['block']] for row in recipe['roles'][ROLE]['displayed_spans']
+              if row['reason']=='Formatted field between corroborating game-interface rows.']
+    assert fields==['Mara Vale','Key Skills:','Prerequisites: Two Water Arts']

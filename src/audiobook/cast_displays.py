@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from .core import Error, digest
-from .dialogue_identity import CHAPTER
+from .dialogue_identity import CHAPTER, person_name
 from .importers import epub
 from .source_math import MATH_SPANS
 from .spoken_forms import ABILITY_RARITY
@@ -45,6 +45,22 @@ CLASS_FEATURE_ROW = re.compile(rf'^{CLASS_FEATURE}:[ \t]+\S',re.I)
 CLASS_FEATURE_UPGRADE = re.compile(rf'{CLASS_FEATURE} Upgrades?:',re.I)
 CLASS_FEATURE_DETAIL = re.compile(rf'[ \t]*{CLASS_TITLE}:[ \t]*(?=\S)',re.I)
 CLASS_FEATURE_FORM = re.compile(rf'[ \t]*(?:New )?{CLASS_FEATURE} Form:[ \t]*(?=\S)',re.I)
+ESSENCE_LEVEL_ROW = re.compile(r'Essence Level[ \t]+[0-9][0-9,]*',re.I)
+SKILL_PANEL_CONTEXT = re.compile(r'(?:(?:Essence )?Level[ \t]+[0-9][0-9,]*|Laws:[ \t]+\S.*)',re.I)
+PANEL_SKILL_ROW = re.compile(rf'{CLASS_TITLE}[ \t]+\((?:Active|Passive)\)[ \t]+{CLASS_RARITY}',re.I)
+ITEM_GRADE_ROW = re.compile(rf'{CLASS_TITLE}[ \t]+\([A-Z](?:[0-9]|[-+])?\)')
+ITEM_SKILL_DESCRIPTION = re.compile(rf'Teaches the (?:{ABILITY_RARITY}|Mythic|Signature) Skill:[ \t]+\S',re.I)
+
+
+def paragraph_location(row):
+    return tuple(row['locator'].get(field) for field in ('occurrence','path','chapter_id'))
+
+
+def italic_at(block, offset):
+    return any(row['source_start']<=offset<row['source_end']
+               and (row['kind']=='font_style' and row.get('style') in ('italic','oblique')
+                    or row['kind']=='emphasis' and row.get('element')=='em')
+               for row in block.locator.get('inline_semantics',()))
 
 
 def simple_labels(source):
@@ -202,14 +218,7 @@ def class_catalogue_options(source_blocks, groups):
                if not held and not any(span['kind'] in LABEL_PROTECTED
                                        for span in block.locator.get('inline_semantics',()))}
     ordered = [visible.get(row['id']) for row in source_blocks]
-    location = [tuple(row['locator'].get(field) for field in ('occurrence','path','chapter_id'))
-                for row in source_blocks]
-
-    def italic_at(block, offset):
-        return any(row['source_start']<=offset<row['source_end']
-                   and (row['kind']=='font_style' and row.get('style') in ('italic','oblique')
-                        or row['kind']=='emphasis' and row.get('element')=='em')
-                   for row in block.locator.get('inline_semantics',()))
+    location = list(map(paragraph_location,source_blocks))
 
     def follows_prompt(index):
         return any(location[prior]==location[index] and (block:=ordered[prior])
@@ -264,6 +273,30 @@ def class_catalogue_options(source_blocks, groups):
                 yield from (block.id for block in ordered[index:index+5])
 
 
+def structured_display_fields(source_blocks, groups):
+    """Recognize formatted name, skill, and prerequisite fields from nearby display rows."""
+    available = {block.id:(block,styled or italic_at(block,len(block.source)-len(block.source.lstrip())))
+                 for rows in groups.values() for block,held,_,styled in rows
+                 if not held and not any(span['kind'] in LABEL_PROTECTED
+                                         for span in block.locator.get('inline_semantics',()))}
+    for _,scope in groupby(source_blocks,paragraph_location):
+        rows = [available.get(row['id']) for row in scope]
+        for left,middle,right in zip(rows,rows[1:],rows[2:]):
+            if not all((left,middle,right)):
+                continue
+            (first,first_styled),(second,second_styled),(third,_) = left,middle,right
+            head,field,tail = (block.source.strip() for block in (first,second,third))
+            if (first_styled and ' ' in head and person_name(head)==head
+                    and ESSENCE_LEVEL_ROW.fullmatch(field) and re.fullmatch(r'Class:[ \t]+\S.*',tail,re.I)):
+                yield first.id
+            elif second_styled and field.casefold() in ('key skills:','skills:'):
+                if SKILL_PANEL_CONTEXT.fullmatch(head) and PANEL_SKILL_ROW.fullmatch(tail):
+                    yield second.id
+            elif (second_styled and field.casefold().startswith('prerequisites:')
+                    and ITEM_GRADE_ROW.fullmatch(head) and ITEM_SKILL_DESCRIPTION.match(tail)):
+                yield second.id
+
+
 def inspect(job, *, styles=(), voice=None):
     from .interface_readings import is_skill_announcement
     from .planner import DETAILED_DISPLAY_READINGS, EXTENDED_DISPLAY_READINGS
@@ -288,6 +321,8 @@ def inspect(job, *, styles=(), voice=None):
         announcements = dict.fromkeys(skill_rows,'Printed skill announcement with a structured display row.')
     for block in class_catalogue_options(job['document']['blocks'],groups):
         announcements.setdefault(block,'Formatted description in a printed class menu.')
+    for block in structured_display_fields(job['document']['blocks'],groups):
+        announcements.setdefault(block,'Formatted field between corroborating game-interface rows.')
 
     if not voice:
         report = []
