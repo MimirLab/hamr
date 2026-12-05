@@ -10927,3 +10927,21 @@ def test_named_two_thoughts_cue_requires_both_printed_reactions(second,expected)
     else:
         assert 'Ouch.' not in routed
     assert any(unit['cast']['label']=='Narrator' and cue in unit['text'] for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('thought,assigned',[('No!',False),('I need a minute.',True)])
+def test_an_italic_reaction_needs_evidence_beyond_a_physical_response(thought,assigned):
+    prior = 'Ada’s breath caught. '
+    style = {'kind':'font_style','style':'italic','source_start':len(prior),
+             'source_end':len(prior)+len(thought),'source':thought}
+    document = Document('A landing','epub','reaction-with-physical-response',[
+        Block('name','“Help me tie it off,” said Ada.',{}),
+        Block('reaction',prior+thought,{'inline_semantics':[style]}),
+    ])
+    old,new = [plan(document,{'full_cast':True},rule_revision=rule)
+               for rule in ('faithful-409','faithful-410')]
+    assert any(row.get('quoted') is False for row in old['full_cast']['quotation_fragments'])
+    assert any(row.get('quoted') is False for row in new['full_cast']['quotation_fragments'])==assigned
+    expected_role = 'Ada' if assigned else 'Narrator'
+    assert any(unit['cast']['label']==expected_role and thought in unit['text'] for unit in new['utterances'])
+    assert any(unit['cast']['label']=='Narrator' and prior.strip() in unit['text'] for unit in new['utterances'])

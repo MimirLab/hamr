@@ -116,11 +116,12 @@ def direct_thought(text, pronoun):
             and (not EMBEDDED_QUESTION.match(text) or text.endswith('?')))
 
 
-def marked_reaction_subject(text, start, names, roles):
+def marked_reaction_subject(text, start, names, roles, *, allow_short_reaction):
     """Tie a formatted direct reaction to a named perspective in its paragraph."""
     if not text.endswith(('.', '?', '!', '…')):
         return None
-    if not (FIRST_PERSON_REACTION.match(text,start) or SHORT_REACTION.fullmatch(text,start)):
+    if not (FIRST_PERSON_REACTION.match(text,start)
+            or allow_short_reaction and SHORT_REACTION.fullmatch(text,start)):
         styled = list(sentence_spans(text[start:]))
         if len(styled)!=2 or not styled[0]['text'].endswith('?'):
             return None
@@ -267,7 +268,7 @@ def invocation_subject(blocks, index, start, scene, scenes, names, roles, occupi
 
 
 def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=(), tagged_questions=False,
-                         ability_invocations=False, thought_introductions=False):
+                         ability_invocations=False, thought_introductions=False, allow_short_reaction=True):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -347,7 +348,8 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             proof = [part(block,start,len(text))]
             observed = None
         elif (scene in reaction_scenes and thought_start
-              and (reaction:=marked_reaction_subject(text,thought_start,names,roles))
+              and (reaction:=marked_reaction_subject(text,thought_start,names,roles,
+                                                     allow_short_reaction=allow_short_reaction))
               and not nearby_mediated_words(blocks,index,text,thought_start,scene,scenes)):
             start,reaction_start,actor = reaction
             parts = [part(block,reaction_start,len(text))]
