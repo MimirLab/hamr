@@ -1,5 +1,6 @@
 # hamr development
 
+- Full Cast recognizes named confirmations, spoken receiver reports, and vocal preparation as attribution cues for adjacent speech. Spoken replies and reporting narration keep their separate readings.
 - Full Cast can close a mismatched quote after a printed vocal cutoff when a direct reply identifies the named addressee. Intervening narration keeps its own reading.
 - Game Interface suggestions recognize looked-up rankings, validated quest counters and rewards, combat stat changes, and structured inspections and item cards. Nearby evidence that a character is reading a physical document keeps those readings with their existing voice.
 - Full Cast can use a character’s voice for an unquoted question followed by their printed thought tag or for a styled skill invocation supported by a prior ability notice and a clear action. The reporting words stay with the narrator.
