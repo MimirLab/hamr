@@ -8,7 +8,7 @@ import re
 from .boundaries import DAYS
 from .core import digest, key
 from .dialogue_anonymous import ANONYMOUS_REPLY
-from .dialogue_identity import PERSON_TOKEN, TITLES, person_name
+from .dialogue_identity import PERSON_TOKEN, TITLES, normalize_name, person_name
 
 
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
@@ -442,7 +442,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
                interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
                mixed_quote_bridges=False, causal_elisions=False, audible_quote_asides=False,
-               curly_reported_restart=False, live_speech=False, office_replies=False, witnessed_restarts=False):
+               curly_reported_restart=False, live_speech=False, office_replies=False, witnessed_restarts=False,
+               silent_restarts=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -467,7 +468,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges,
                            audible_quote_asides=audible_quote_asides,curly_reported_restart=curly_reported_restart,
                            live_speech=live_speech,office_replies=office_replies,
-                           witnessed_restarts=witnessed_restarts)
+                           witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -501,7 +502,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges,
                                 audible_quote_asides=audible_quote_asides,curly_reported_restart=curly_reported_restart,
                                 live_speech=live_speech,office_replies=office_replies,
-                                witnessed_restarts=witnessed_restarts)
+                                witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -637,9 +638,15 @@ RESTART_REACTION = re.compile(
     rf'[ \t]*\n\n[ \t]*(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
     r'(?:(?:just|only|merely|[a-z]+ly) )?(?:blinked|flinched|froze|paused)'
     r'(?: at (?:him|her|them|me))?\.')
+SILENT_RESTART = re.compile(
+    r'[ \t]*\n\n[ \t]*[^"“”\r\n.!?]{1,180}\b(?:in silence|without speaking|without a word)\.')
+COMPLETE_NAMED_RESTART = re.compile(
+    r'[ \t]*\n\n[ \t]*(?P<quote>"[^"“”\r\n]{1,180}[,.!?…]"|“[^"“”\r\n]{1,180}[,.!?…]”)'
+    rf'[ \t]+(?:said|asked|replied|answered)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})'
+    r'\.[ \t]*(?=\n\n|\Z)')
 
 
-def witnessed_quote_restart(text,position,opening):
+def witnessed_quote_restart(text,position,opening, *, silent_restarts=False):
     """Find the independent reply that corroborates a mismatched closing mark."""
     start = opening['start']
     character = text[position]
@@ -658,6 +665,13 @@ def witnessed_quote_restart(text,position,opening):
         report = REPORTED_CURLY_QUOTE_RESTART.match(text,beat.end())
         if report and person_name(report['actor']):
             return report
+    if (silent_restarts and opening['opening']==character=='“' and text[position-1] in '—–'
+            and (silence:=SILENT_RESTART.match(text,position+1))
+            and (first:=COMPLETE_NAMED_RESTART.match(text,silence.end()))
+            and (second:=COMPLETE_NAMED_RESTART.match(text,first.end()))
+            and (speaker:=person_name(first['actor'])) and (other:=person_name(second['actor']))
+            and set(normalize_name(speaker).split()).isdisjoint(normalize_name(other).split())):
+        return first
     return None
 
 
@@ -702,7 +716,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
                     interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
                     mixed_quote_bridges=False, audible_quote_asides=False, curly_reported_restart=False,
-                    live_speech=False, office_replies=False, witnessed_restarts=False):
+                    live_speech=False, office_replies=False, witnessed_restarts=False,silent_restarts=False):
     if office_replies:
         from .dialogue_live_speech import unclosed_office_reply
 
@@ -866,7 +880,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                 sibling_ends[tail.start('quote')] = tail.end('quote')-1
             closes = mixed = True
         elif (witnessed_restarts and len(stack)==1
-              and (restart:=witnessed_quote_restart(text,position,stack[-1]))):
+              and (restart:=witnessed_quote_restart(text,position,stack[-1],silent_restarts=silent_restarts))):
             sibling_ends[restart.start('quote')] = restart.end('quote')-1
             closes = mixed = True
         elif stack and character == '"' and stack[-1]['closing'] == '”' and before in '.!?,;:':
@@ -2189,7 +2203,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           interrupted_exclamations=identity_revision>=233,mixed_quote_bridges=identity_revision>=241,
                           causal_elisions=identity_revision>=262,audible_quote_asides=identity_revision>=265,
                           curly_reported_restart=identity_revision>=272,live_speech=identity_revision>=279,
-                          office_replies=identity_revision>=281,witnessed_restarts=identity_revision>=283)
+                          office_replies=identity_revision>=281,witnessed_restarts=identity_revision>=283,
+                          silent_restarts=identity_revision>=290)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines

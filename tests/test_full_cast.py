@@ -10797,3 +10797,29 @@ def test_named_thought_question_respects_other_sources_and_narrative_actions(ear
     result = plan(document,{'full_cast':True},rule_revision='faithful-406')
     assert not any(row.get('quoted') is False for row in result['full_cast']['quotation_fragments'])
     assert any(unit['cast']['speaker']=='narrator' and unit['text']==text for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('second_speaker',['Ada','Mara','Mara Fen'])
+def test_reversed_closing_mark_before_narrated_silence_and_tagged_replies(second_speaker):
+    cutoff = '“Wait,” said Ada. “If we stayed here until—“'
+    silence = 'Ada and Mara watched the shoreline in silence.'
+    document = Document('A crossing','epub','reversed-end-and-two-reports',[
+        Block('aside',cutoff,{}),
+        Block('silence',silence,{}),
+        Block('first','"…Well," said Mara.',{}),
+        Block('second',f'“Maybe,” said {second_speaker}.',{}),
+    ])
+    prior,result = [plan(document,{'full_cast':True},rule_revision=rule)
+                    for rule in ('faithful-406','faithful-407')]
+    before = prior['full_cast']['quotation_fragments']
+    after = result['full_cast']['quotation_fragments']
+    if second_speaker!='Ada':
+        assert after==before
+        return
+    labels = {row['id']:row['label'] for row in result['full_cast']['roles']}
+    turns = [(row['parts'][0]['block'],labels.get(row['speaker'])) for row in after]
+    assert turns==[('aside','Ada'),('aside','Ada'),('first','Mara'),('second','Ada')]
+    narrator = [unit['text'] for unit in result['utterances'] if unit['cast']['label']=='Narrator']
+    assert any(silence in text for text in narrator)
+    assert any('said Mara' in text for text in narrator)
+    assert any('said Ada' in text for text in narrator)
