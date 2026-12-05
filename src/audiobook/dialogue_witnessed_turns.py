@@ -2,6 +2,7 @@
 import re
 
 from .boundaries import sentence_spans
+from .cast_attribution import REPORTING_WITNESS
 from .cast_sequence import ACKNOWLEDGMENT, ASKS_WHAT_HAPPENED, REPORT, assignments, bare
 from .dialogue_actions import NAMED_OUTCRY
 from .dialogue_context import compatible
@@ -735,6 +736,50 @@ def corrects_own_words_after_a_group_reaction(sequence,pos,scene):
             and (proof:=sequence.proof(pos-2,pos,scene,{speaker}))):
         yield assignments(speaker,reply),proof,set()
 
+def surrounding_tagged_turn(sequence, pos, step, scene):
+    index = pos+step
+    prose = set()
+    if not sequence.turns.get(index):
+        between = sequence.text(index)
+        if not between or REPORTING_WITNESS.search(between):
+            return None
+        prose.update(actor for _,_,actor in sequence.subjects(index,scene))
+        index += step
+    group = sequence.turns.get(index,())
+    if not group or any(q['scene']!=scene for q in group):
+        return None
+    closest = group[0] if step>0 else group[-1]
+    actor = sequence.speaker(closest)
+    if (actor and all(sequence.speaker(q) in (None,actor) for q in group)
+            and any(sequence.speaker(q)==actor and q.get('basis') in
+                    ('explicit_reporting_clause','verified_cast_report') for q in group)):
+        return index,actor,prose
+
+
+def answers_between_tagged_turns(sequence, pos, scene):
+    """Use a named beat when the same reported speaker brackets the turn."""
+    row = sequence.row(pos,scene,1)
+    if not row or row.after.strip():
+        return
+    quote, = row.quotes
+    actor = sequence.speaker(quote)
+    candidates = quote.get('candidates',())
+    if (not actor or quote.get('basis')!='contextual_speaker' or len(candidates)!=1
+            or candidates[0]['speaker']!=actor):
+        return
+    start = len(row.before)-len(row.before.lstrip())
+    if not row.before.rstrip().endswith('.') or re.search(r'[.!?]',row.before.rstrip()[:-1]):
+        return
+    if not any(evidence['kind']=='adjacent_action' and evidence['source']['block']==row.block.id
+               and evidence['source']['start']==start for evidence in candidates[0]['evidence']):
+        return
+    before = surrounding_tagged_turn(sequence,pos,-1,scene)
+    after = surrounding_tagged_turn(sequence,pos,1,scene)
+    if (before and after and before[1]==after[1]
+            and (proof:=sequence.proof(before[0],after[0],scene,{actor,before[1]}|before[2]|after[2]))):
+        yield assignments(actor,row),proof,set()
+
+
 def witnessed_turns(sequence, *, identity_revision=0):
     for pos,group in sequence.turns.items():
         scene = group[0]['scene']
@@ -759,6 +804,8 @@ def witnessed_turns(sequence, *, identity_revision=0):
             if identity_revision>=283:
                 yield from answers_after_a_witnessed_restart(sequence,pos,scene)
                 yield from corrects_own_words_after_a_group_reaction(sequence,pos,scene)
+            if identity_revision>=286:
+                yield from answers_between_tagged_turns(sequence,pos,scene)
         elif len(group)==2:
             yield from refuses_addressed_instruction(sequence,pos,scene)
             yield from explains_own_comparison(sequence,pos,scene)

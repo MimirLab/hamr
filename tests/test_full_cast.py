@@ -10407,3 +10407,29 @@ def test_epub_class_catalogue_keeps_weapon_details_with_each_option(tmp_path):
                 if row['reason']=='Formatted description in a printed class menu.']
     assert [row['source'] for row in proposed]==expected
     assert {row['locator']['path'] for row in proposed}=={'screen.xhtml'}
+
+
+@pytest.mark.parametrize('final_speaker',['Ivo','Noor'])
+def test_named_interjection_uses_two_reported_neighboring_turns(final_speaker):
+    document = Document('A note','text','named-reply-in-an-exchange',[
+        Block('opening','“I brought the copy,” said Mira.',{}),
+        Block('first','“We’ll read it after lunch,” said Ivo.',{}),
+        Block('gap','They went back to the table without looking up.',{}),
+        Block('reply','Mira nodded. “I hope this is worth it.”',{}),
+        Block('next',f'“Let’s speak about the timing,” said {final_speaker}.',{}),
+    ])
+    prior,after = [plan(document,{'full_cast':True},rule_revision=revision)
+                   for revision in ('faithful-402','faithful-403')]
+
+    def reply(plan):
+        return next(row for row in plan['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='reply')
+
+    observed = reply(after)
+    if final_speaker=='Ivo':
+        assert not reply(prior).get('attribution_witness')
+        assert observed['basis']=='verified_cast_report'
+        assert [row['block'] for row in observed['attribution_witness']['parts']]==['first','gap','reply','next']
+        assert any(unit['cast']['label']=='Mira' and 'hope this is worth it' in unit['text']
+                   for unit in after['utterances'])
+    else:
+        assert observed==reply(prior)
