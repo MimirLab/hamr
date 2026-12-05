@@ -111,6 +111,27 @@ def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
                    'In local class one common studied letters.') == 'In local class one common studied letters.'
 
 
+def test_an_explicit_rank_keeps_its_value_when_the_next_word_changes():
+    from audiobook.pipeline import critical
+    from audiobook.speech_compare import notation_observation as compare
+
+    printed = 'North Flame, Tier II, held the door.'
+    recognized = 'North Flame, Tier two, hold the door.'
+    assert compare(printed,recognized)=='North Flame, Tier II, hold the door.'
+    assert c(compare(printed,recognized))!=c(printed)
+    assert 'quantity' not in critical(printed,recognized)
+    assert 'quantity' in critical(printed,recognized.replace('two','three'))
+    changed_anchor = recognized.replace('Flame','Rain')
+    assert compare(printed,changed_anchor)==changed_anchor
+    duplicate = recognized+' North Flame, Tier three.'
+    assert compare(printed,duplicate)==duplicate
+    expected_twice = printed+' Then North Flame, Tier III, was summoned.'
+    assert compare(expected_twice,recognized)==recognized
+    expected_one = 'North Flame, Tier I, held the door.'
+    heard_one = recognized.replace('two','one')
+    assert compare(expected_one,heard_one)==heard_one
+
+
 def test_roman_level_and_world_rank_match_only_the_same_source_value():
     from audiobook.speech_compare import notation_observation as compare
 
@@ -217,6 +238,7 @@ def test_lexical_homophones_require_an_unambiguous_printed_word_site():
         ('A boar came from the woods.', 'A bore came from the woods.'),
         ('I do not know the World Ranker.', 'I do not know the world rancor.'),
         ('The fire will raze this shed.', 'The fire will raise this shed.'),
+        ('They were meting out punishment.', 'They were meeting out punishment.'),
     )
     for expected,observed in pairs:
         assert c(compare(expected,observed))==c(expected)
@@ -238,6 +260,7 @@ def test_lexical_homophones_require_an_unambiguous_printed_word_site():
         ('I do not know the World Ranker.', 'I do know the world rancor.'),
         ('I do not know the World Ranker.', 'I do not know the world rank.'),
         ('The fire will raze this shed.', 'The fire will raise the shed.'),
+        ('They were meting out punishment.', 'They were meeting their punishment.'),
     ):
         assert c(compare(source,observed))!=c(source)
 

@@ -5,6 +5,7 @@ canonicalized. Decimal/version strings and leading zeros remain distinct.
 Counts and negation retain their distinct comparison tokens.
 """
 from calendar import monthrange
+from collections import Counter
 from difflib import SequenceMatcher
 import re,unicodedata
 from .abbreviations import EMAIL_HEAD, OBSERVED_TITLES
@@ -16,7 +17,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v109'
+POLICY='bounded-english-composed-scale-typed-v110'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -28,6 +29,7 @@ HEADING_PART = re.compile(
     rf"[A-Z][^()\n!?]{{1,110}}[ \t]+\({ROMAN_PART}\)")
 RANK_PART = re.compile(rf"\b(?i:tier|phase|stage)[ \t]+{ROMAN_PART}"
                        r"(?=[ \t]*(?:[.,;:—–!?]|$)|[ \t]+Powers[ \t]*:)")
+RANK_LEAD = re.compile(r"(?<![\w'’\-])([^\W\d_]+)[ \t,–—]+(tier|phase|stage)[ \t]+$",re.I)
 ABILITY_PART = re.compile(rf"\b{ROMAN_PART}(?=[ \t]+\((?:Active|Passive)\)[ \t]+\[[A-Z][a-z]+\])")
 RARITY_PART = re.compile(rf"\b(?:[A-Z][a-z]+[ \t]+){{2,5}}{ROMAN_PART}"
                          rf"(?=[ \t]+\({ABILITY_RARITY}\)(?:[.,;:!?]|[ \t]+[A-Z]|$))")
@@ -297,7 +299,8 @@ def roman_part_observation(expected,observed):
             observed = observed[:start]+cardinal_words+observed[end:]
     intended = {}
     heading = HEADING_PART.match(expected)
-    for match in (*((heading,) if heading else ()),*RANK_PART.finditer(expected),
+    ranks = tuple(RANK_PART.finditer(expected))
+    for match in (*((heading,) if heading else ()),*ranks,
                   *ABILITY_PART.finditer(expected),*RARITY_PART.finditer(expected),
                   *TITLE_TIER_PART.finditer(expected)):
         label = match['roman']
@@ -307,10 +310,29 @@ def roman_part_observation(expected,observed):
     if not intended:
         return observed
 
+    def lead(text, point):
+        match = RANK_LEAD.search(text[max(0,point-90):point])
+        return tuple(word.casefold() for word in match.groups()) if match else None
+
+    # A unique explicit tier or stage still identifies its number when the
+    # reader changes the word immediately after it. Keep that word in review.
+    source_leads = Counter(lead(expected,match.start('roman')) for match in ranks)
+    alternate = {}
+    if source_leads.keys()-{None}:
+        heard_leads = Counter(lead(observed,match.start()) for match in OBSERVED_PART.finditer(observed))
+        for match in ranks:
+            label = match['roman']
+            value = roman(label)
+            anchor = lead(expected,match.start('roman'))
+            if anchor and value and 1<value<=20 and source_leads[anchor]==heard_leads[anchor]==1:
+                alternate[value,anchor] = label
+
     def part(match):
         value = PART_NUMBERS[match[0].casefold()]
         forms = intended.get((value,word_context(observed,*match.span())),())
-        return next(iter(forms)) if len(forms)==1 else match[0]
+        if len(forms)==1:
+            return next(iter(forms))
+        return alternate.get((value,lead(observed,match.start())),match[0]) if alternate else match[0]
 
     return OBSERVED_PART.sub(part,observed)
 
@@ -493,6 +515,8 @@ LEXICAL_HOMOPHONES = {left:right for pair in (
     ('hoard','horde'),('hoards','hordes'),('motes','moats'),('roc','rock'),
     ('ranker','rancor'),('raze','raise'),
     ('soul','sole'),('steel','steal'),('sync','sink'),('threw','through'),('vise','vice'),
+    # Cambridge gives the same stem pronunciation for meet and mete.
+    ('meting','meeting'),
 ) for left,right in (pair,pair[::-1])}
 RANK_LETTER_SPELLINGS = {'C':{'sea','see'}}
 
