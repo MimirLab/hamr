@@ -1,5 +1,6 @@
 # hamr development
 
+- Speech review recognizes “has come to help” at a printed contraction such as “she’s come to help.” It still verifies the rest of the line.
 - Speech review can clear a split spelling of a chapter-attested compound when three readings recover the complete passage and the recording has no sustained quiet break between the two parts.
 - Speech review recognizes an expanded copula when a repeated terminal predicate has an explicit copula in the preceding sentence.
 - Speech review recognizes shortened spellings of a clearly marked opening hesitation while preserving its neighboring words and any recorded delivery finding.

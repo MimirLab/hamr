@@ -531,6 +531,16 @@ def test_past_perfect_contractions_require_a_participle_that_excludes_would():
     assert c("He'd helped.txt") != c('He had helped.txt')
 
 
+def test_arrival_contraction_preserves_the_auxiliary_and_the_infinitive():
+    assert c("The captain's come to help us.")==c("The captain has come to help us.")
+    assert c("She’s just come to see you.")==c("She has just come to see you.")
+    assert c("She's come to see you.")!=c("She is come to see you.")
+    assert c("She's come to see you.")!=c("She has to come see you.")
+    assert c("She's come to see you.")!=c("She has come to see them.")
+    assert c("The captain's crew came to help.")!=c("The captain has crew came to help.")
+    assert c("She's come to stay.txt")!=c("She has come to stay.txt")
+
+
 def test_spoken_parenthesis_formatting_preserves_group_boundaries():
     expected = 'Open parenthesis, one plus two, close parenthesis.'
     assert c(expected)==c('Open parentheses, one plus two, close parentheses.')
