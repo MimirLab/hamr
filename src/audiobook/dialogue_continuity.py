@@ -24,6 +24,15 @@ STAGE_PAUSE = re.compile(r'(?:He|She) paused\.[ \t]+[^.!?\n]{1,100}\.[ \t]*')
 SOLE_PERFORMER = re.compile(r'(?:A single|One)\b[^.!?\n]{1,120}\b(?:stage|dais|platform|podium)\b',re.I)
 NUMBERED_SECTION = re.compile(r'\d+\.[ \t]+[^.!?\r\n]{1,100}')
 AUTHOR_CREDIT = re.compile(rf'(?:Primary )?Author:[ \t]+(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{1,2}})')
+PROFILED_SELF_NAME = re.compile(rf'My name is (?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{1,2}})\.')
+SELF_INTRODUCTION_BOW = re.compile(
+    r'[ \t]+(?P<actor>He|She) bowed(?: deeply)?(?:,? to (?:his|her) waist)?\.[ \t]*')
+GROUP_INTRODUCTION = re.compile(r'\b(?:And )?[Tt]hese are my [^.!?"“”]{2,60}\.')
+PROFILE_TITLE = re.compile(r'(?:Signature Title|Class):[ \t]+[^"“”\r\n]{1,100}')
+INTRODUCTION_GESTURE = re.compile(
+    r'(?P<actor>He|She) gestured to (?:the|his|her) (?P<group>men|women|people|guards|companions)'
+    r' behind (?P<position>him|her)\b')
+REPORTED_INTRODUCTION = re.compile(r'[ \t]+(?P<actor>he|she) said(?: [a-z]+ly)?\.[ \t]*',re.I)
 RECORDING_CLOSED = re.compile(
     r'\b(?:the|this|that) (?:recording|projection|playback|lesson|broadcast|presentation) '
     r'(?:(?:had|finally|then) )?(?:ended|stopped|cut out|went silent|faded (?:out|away))\b',re.I)
@@ -73,6 +82,69 @@ SHAKES = re.compile(r'\b(?:trembl\w*|shudder\w*|shook|shaking)\b',re.I)
 def verified_parts(blocks):
     return [{'block':b.id,'start':0,'end':len(b.source),'visible_sha256':digest(visible_source(b).encode())}
             for b in blocks]
+
+
+def profiled_self_introductions(sequence, reports):
+    """Follow an identified arrival through a greeting and a formal introduction."""
+    from .cast_displays import ESSENCE_LEVEL_ROW
+    from .dialogue_context import compatible
+
+    blocks = sequence.blocks
+    for pos,group in sequence.turns.items():
+        scene = group[0]['scene']
+        row = sequence.row(pos,scene,2)
+        if (not row or row.before.strip() or row.after.strip()
+                or not (self_name:=PROFILED_SELF_NAME.fullmatch(row.words(0)))
+                or not GROUP_INTRODUCTION.search(row.words())):
+            continue
+        chosen = self_name['name']
+        first_name = chosen.split()[0]
+        names = sequence.names(scene)
+        if (not (owner:=names.get(first_name)) or scene_scope(sequence.roles[owner]) is not None
+                or any(label.startswith(first_name+' ') and label!=chosen and who!=owner
+                       for label,who in names.items())):
+            continue
+        left,right = row.parts
+        bow = SELF_INTRODUCTION_BOW.fullmatch(row.text,left['end'],right['start'])
+        if not bow or not compatible(sequence.roles[owner],pronoun:=bow['actor'].casefold()):
+            continue
+        profile = next((index for index in range(max(0,pos-10),pos-3)
+                        if sequence.text(index)==chosen
+                        and ESSENCE_LEVEL_ROW.fullmatch(sequence.text(index+1) or '')
+                        and PROFILE_TITLE.fullmatch(sequence.text(index+2) or '')
+                        and all(sequence.scenes[block.id]==scene and not sequence.positions[block.id]
+                                for block in blocks[index:index+3])),None)
+        if profile is None or not any(start==0 and who==owner for start,_,who in sequence.subjects(profile+3,scene)):
+            continue
+        proof = verified_parts([*blocks[profile:profile+4],blocks[pos]])
+        yield [(fragment,owner) for fragment in row.quotes],proof,set()
+
+        greeting = sequence.row(pos-2,scene,2)
+        if (greeting and not greeting.after.strip() and greeting.words(0).endswith(',')
+                and (addressed:=person_name(greeting.words(0).removesuffix(',')))
+                and addressed.split()[0]!=first_name and names.get(addressed)!=owner
+                and {who for start,_,who in sequence.subjects(pos-2,scene)
+                     if start<len(greeting.before)}=={owner}):
+            head,tail = greeting.parts
+            tag = REPORTED_INTRODUCTION.fullmatch(greeting.text,head['end'],tail['start'])
+            between = sequence.text(pos-1)
+            if tag and tag['actor'].casefold()==pronoun and between and not sequence.turns.get(pos-1):
+                yield [(fragment,owner) for fragment in greeting.quotes],[
+                    *proof,*verified_parts(blocks[pos-2:pos])],set()
+
+        following = sequence.row(pos+3,scene,1)
+        motion = sequence.text(pos+1)
+        aside = sequence.text(pos+2)
+        later = sequence.turns.get(pos+5,())
+        if (following and not (following.before.strip() or following.after.strip()) and motion and aside
+                and (gesture:=INTRODUCTION_GESTURE.match(motion)) and gesture['actor'].casefold()==pronoun
+                and gesture['position']==('him' if pronoun=='he' else 'her')
+                and not any(sequence.turns.get(index) for index in (pos+1,pos+2,pos+4))
+                and re.match(rf"I(?:['’]ve| have) known (?:each|all) of these {gesture['group']}\b",following.words())
+                and any(q['scene']==scene and (tag:=reports.get(q['id'])) and tag['actor']==first_name
+                        and tag['basis']=='explicit_reporting_clause' for q in later)):
+            yield [(following.quotes[0],owner)],[
+                *proof,*verified_parts(blocks[pos+1:pos+6])],set()
 
 
 def recorded_lesson_boundaries(blocks):

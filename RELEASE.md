@@ -1,5 +1,6 @@
 # hamr development
 
+- Full Cast can match a character’s spoken introduction to their printed profile when a nearby action confirms the speaker. The profile and unquoted descriptions keep their own reading.
 - Full Cast can keep a speaker across an attached breath or reaction when the source names the speaker and supports the continuation. The reaction and dialogue tag stay with the narrator.
 - Full Cast can attribute unquoted thoughts when an explicit thought introduction and nearby evidence establish the same character, leaving the introducing prose with the narrator.
 - Full Cast can identify a recorded instructor from an author credit and two independently supported self-identifications. The instructor’s voice can resume after a corroborated pause or playback skip. An explicit end to the recording scopes the lesson voice to the recording.

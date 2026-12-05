@@ -11396,3 +11396,37 @@ def test_named_report_retains_speech_through_its_breath_or_reaction(report,conti
     if owner=='Ellis':
         assert second['attribution_witness']['parts'][0]['block']=='line'
     assert any(report in unit['text'] and unit['cast']['label']=='Narrator' for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('profile,greeting,body,matched',[
+    ('Rowan Vale','Jules Rivers,','He gestured to the guards behind him.',{'greeting','intro','known'}),
+    ('Rowan Hale','Jules Rivers,','He gestured to the guards behind him.',set()),
+    ('Rowan Vale','Rowan Vale,','He gestured to the guards behind him.',{'intro','known'}),
+    ('Rowan Vale','Jules Rivers,','She gestured to the guards behind her.',{'greeting','intro'}),
+])
+def test_printed_identity_and_self_introduction_locally_name_the_entering_speaker(profile,greeting,body,matched):
+    blocks = [
+        Block('profile',profile,{}),
+        Block('level','Essence Level 63',{}),
+        Block('title','Signature Title: Road Captain',{}),
+        Block('arrival','Rowan looked up at the gate.',{}),
+        Block('listener','Jules glanced around.',{}),
+        Block('greeting',f'But Rowan stayed calm. He smiled. “{greeting}” he said softly. “We have met before.”',{}),
+        Block('quiet','A long pause.',{}),
+        Block('intro','“My name is Rowan Vale.” He bowed deeply. “These are my guards.”',{}),
+        Block('gesture',body,{}),
+        Block('looks','Jules watched silently.',{}),
+        Block('known','“I have known all of these guards for many years.”',{}),
+        Block('silence','A leaf caught on the gate.',{}),
+        Block('report','“We travelled here together,” said Rowan.',{}),
+    ]
+    document = Document('The road','epub','profiled-self-introduction',blocks)
+    before,after = (plan(document,{'full_cast':True},rule_revision=revision)
+                    for revision in ('faithful-419','faithful-420'))
+    prior = {row['id']:row['speaker'] for row in before['full_cast']['quotation_fragments']}
+    cast = after['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    changes = [row for row in cast['quotation_fragments'] if row['speaker']!=prior[row['id']]]
+    assert {row['parts'][0]['block'] for row in changes}==matched
+    assert all(labels[row['speaker']]=='Rowan' for row in changes)
+    assert any(profile in unit['text'] and unit['cast']['label']=='Narrator' for unit in after['utterances'])

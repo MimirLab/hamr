@@ -4017,6 +4017,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             credits = list(credited_speaker_handoffs(sequence,reports,continuations=identity_revision>=300))
             title_fragments.update(identifier for _,_,identifiers in credits for identifier in identifiers)
             handoffs = chain(credits,handoffs)
+        if identity_revision>=303:
+            from .dialogue_continuity import profiled_self_introductions
+
+            handoffs = chain(profiled_self_introductions(sequence,reports),handoffs)
         if identity_revision>=229:
             from .dialogue_continuity import remembered_parent_speakers
 
