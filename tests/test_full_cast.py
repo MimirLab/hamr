@@ -9839,3 +9839,53 @@ def test_planned_contact_identifies_remote_voice_across_chapters(
             'device','thought','intention','opening','signal','incoming','outgoing','prompt','finish'}
     for phrase in ('Nearby doors slammed','Followed by a sigh','There was a loud rattling sound'):
         assert any(take['cast']['speaker']=='narrator' and phrase in take['text'] for take in new['utterances'])
+
+
+@pytest.mark.parametrize('conflict',[None,'wrong_name','wrong_pronoun','arrival','other_reply','different_relation','scene_break'])
+def test_named_exchange_keeps_one_speakers_turn_across_tags_and_actions(conflict):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    closing_name = 'Matteo Green' if conflict=='wrong_name' else 'Julian Frost'
+    closing_relationship = 'husband' if conflict=='different_relation' else 'partner'
+    pronoun = 'He' if conflict=='wrong_pronoun' else 'She'
+    extra = {
+        'arrival':'Another traveler arrived.',
+        'other_reply':'“Go ahead,” said Matteo Green.',
+        'scene_break':'***',
+    }.get(conflict)
+    doc=Document('The station','text','witnessed-addressed-conversation',[
+        Block('known','“I have the tickets,” said Nora Lake.',{}),
+        Block('cut','***',{}),
+        Block('intro','“You’re Nora Lake, aren’t you? Nora Lake,” Julian Frost purred, drawing out the words. '
+              'Then he grinned. “We have a lot to discuss.”',{}),
+        Block('origin','He thought of that line, just then.',{}),
+        Block('request',f'{pronoun} frowned. “What do you need?”',{}),
+        Block('answer','“Well,” he said with a smile. “I can get you into the exhibition.”',{}),
+        Block('gesture','He raised his eyebrows. “Would you like to come with me?”',{}),
+        *([Block('extra',extra,{})] if extra else []),
+        Block('refusal','“I have a partner,” she replied softly. “I’m waiting here.”',{}),
+        Block('echo','“Your partner could come too,” he said, smiling.',{}),
+        Block('departure','She turned on her heel and walked away.',{}),
+        Block('follows','So he forced a smile and ran after her. “Your partner can meet us by the door.”',{}),
+        Block('followup','“Did you hear me?” He snapped. He hurried to catch up. “Please wait a moment.”',{}),
+        Block('close',f'Now {closing_name} hoped her {closing_relationship} was at the other entrance.',{}),
+    ])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=rev) for rev in ('faithful-392',RULES)]
+    before,after=(p['full_cast']['quotation_fragments'] for p in (old,new))
+    assert [q['parts'] for q in before]==[q['parts'] for q in after]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    if conflict:
+        assert after==before
+        return
+    changed = [y for x,y in zip(before,after,strict=True) if x['speaker']!=y['speaker']]
+    assert [q['parts'][0]['block'] for q in changed]==[
+        'intro','answer','answer','gesture','echo','follows','followup','followup']
+    names={role['id']:role['label'] for role in new['full_cast']['roles']}
+    assert {names[q['speaker']] for q in changed}=={'Julian Frost'}
+    for q in changed:
+        proof=q['attribution_witness']['parts']
+        assert proof[0]['block']=='intro' and proof[-1]['block']=='close'
+    for phrase in ('raised his eyebrows','hurried to catch up','thought of that line'):
+        assert any(phrase in take['text'] and take['cast']['speaker']=='narrator' for take in new['utterances'])

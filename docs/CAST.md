@@ -65,6 +65,8 @@ A ranked introduction can also establish the leader of a conversation. Hamr can 
 
 When the source names who a caller plans to contact, Hamr can identify the remote voice in a later exchange. The caller’s rank, device, and reported words connect the two scenes. A repeated address identifies the caller’s closing line, and background sounds stay with the narrator.
 
+When a named speaker addresses someone and stays in the same exchange, Hamr can follow their later pronoun tags and gestures. The closing narration must name the same speaker and confirm the topic of the exchange. A new speaker or scene break ends this check. Gestures and thoughts stay with the narrator.
+
 When the printed check-in action introduces a concierge or clerk and leads into an addressed courtesy, Hamr can cast the clerk for that line. The role is local to the scene, and the narrator reads the check-in action.
 
 In a negotiation, a named seller can keep the next concession when the buyer's silent reaction, the lower amount, and the account of the settled price support the same exchange.
