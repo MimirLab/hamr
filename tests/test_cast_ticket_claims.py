@@ -138,3 +138,35 @@ def test_verify_replays_current_rules_without_overriding_the_exact_tickets(tmp_p
         assert [row['actual'][0]['label'] for row in checked[:2]]==['Ada Vale','Ben Orr']
         assert {row['mode'] for row in checked}=={'source_only'}
         assert store.get(job['id'])['plan']['plan_sha256']==job['plan']['plan_sha256']
+
+        shared = tmp_path/'ledger.sqlite'
+        def verified_claim(*tickets,owner='thread-A',status=0):
+            assert main(['--home',str(home),'cast','claim',*(t['id'] for t in tickets),
+                         '--verify','--owner',owner,'--claim-store',str(shared),'--json'])==status
+            return json.loads(capsys.readouterr().out)
+
+        batch = verified_claim(stale,masked,missing)
+        assert [row['status'] for row in batch['checks']]==['already_correct','still_wrong','inconclusive']
+        assert batch['claim']['tickets']==[masked['id']]
+        saved = cast_ticket_claims.claims(shared)
+        assert saved['claims']==[batch['claim']]
+        assert len(saved['checks'])==3
+        assert {row['checked_by'] for row in saved['checks']}=={'thread-A'}
+        tickets = cast_tickets.inspect(store,claim_store=shared)['tickets']
+        assert [row['verification']['status'] for row in tickets]==[
+            'already_correct','still_wrong','inconclusive']
+        assert [row['verification']['plan_sha256'] for row in tickets]==[
+            row['plan_sha256'] for row in batch['checks']]
+        stale_only = verified_claim(stale,owner='thread-B')
+        assert stale_only['claim'] is None
+        assert verified_claim(masked,owner='thread-B',status=2)['error']['code']=='cast_claim_conflict'
+        refreshed = cast_ticket_claims.claims(shared)
+        assert refreshed['claims']==saved['claims']
+        assert refreshed['checks'][:-1]==saved['checks']
+        later = refreshed['checks'][-1]
+        assert later['checked_by']=='thread-B'
+        assert later['plan_sha256']==stale_only['checks'][0]['plan_sha256']
+        assert later['plan_sha256']!=batch['checks'][0]['plan_sha256']
+        assert verified_claim(stale,owner='thread-B')==stale_only
+        assert cast_ticket_claims.claims(shared)==refreshed
+        assert store.get(job['id'])['plan']['plan_sha256']==job['plan']['plan_sha256']

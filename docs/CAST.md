@@ -129,15 +129,14 @@ When multiple workers are fixing attribution, give each worker a unique owner ID
 
 ```sh
 hamr cast tickets --job JOB --claim-store /shared/project/cast-claims.sqlite --json
-hamr cast claim TICKET1 TICKET2 --owner THREAD_ID --claim-store /shared/project/cast-claims.sqlite
-hamr cast verify-ticket TICKET1 TICKET2 --json
+hamr cast claim TICKET1 TICKET2 --verify --owner THREAD_ID --claim-store /shared/project/cast-claims.sqlite
 hamr cast claims --claim-store /shared/project/cast-claims.sqlite
 hamr cast complete-claim CLAIM --owner THREAD_ID --claim-store /shared/project/cast-claims.sqlite --result COMMIT
 ```
 
 A claim reserves the whole batch in one transaction. Overlapping original source ranges conflict even when different job copies give the tickets different IDs. A claim stays active until its owner completes it or runs `hamr cast release-claim CLAIM --owner THREAD_ID --claim-store /shared/project/cast-claims.sqlite`. The completed record keeps the result. If a regression needs another fix, verify that result and use `cast claim --reopen`.
 
-Run `cast verify-ticket` from the current build before editing. It replans each affected job once, checks the exact ticket ranges, and reports the rule revision and planned speakers. It sets aside cast overrides that overlap the tickets for this replay. It uses saved speaker analysis when present. Pass `--source-only` to check the deterministic source rules by themselves. Record an `already_correct` result as completed, and inspect the source evidence for any `inconclusive` result.
+Run `cast claim --verify` from the current build before editing. It replans each affected job once, sets aside cast overrides that overlap the tickets, and checks the exact reading ranges using saved speaker analysis when available. The shared file retains the verdict with its rule revision and plan hash. The command returns a claim for the `still_wrong` tickets and leaves `already_correct` and `inconclusive` unclaimed. Use the source evidence to investigate an inconclusive result. The latest recorded verdict for each ticket appears in `cast tickets --claim-store FILE`. Use `cast verify-ticket TICKET... --source-only` to diagnose the deterministic source rules on their own.
 
 When the same character has two entries, choose **Merge role** on the entry you want to absorb and select the role whose voice you want to keep. Preview the change before applying it. The printed dialogue and reporting words stay with their source passages. The combined dossier can use the speech from both entries. Hamr asks you to correct the source assignment first if the two roles share a line as distinct speakers.
 

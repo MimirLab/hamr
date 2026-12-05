@@ -7,18 +7,24 @@ import sqlite3
 import time
 from uuid import uuid4
 
-from .core import Error, dumps
+from .core import Error, dumps, key
 
 
 def claims(path):
     path = Path(path).resolve()
+    result = {'schema_version':1,'claims':[],'checks':[]}
     if not path.exists():
-        return {'schema_version':1,'claims':[]}
+        return result
     try:
         with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=10)) as db:
-            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cast_claims'").fetchone():
-                return {'schema_version':1,'claims':[]}
-            return {'schema_version':1,'claims':_records(db)}
+            db.execute('BEGIN')
+            tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'cast_claims' in tables:
+                result['claims'] = _records(db)
+            if 'cast_ticket_checks' in tables:
+                result['checks'] = [json.loads(payload) for payload, in db.execute(
+                    'SELECT payload FROM cast_ticket_checks ORDER BY rowid')]
+            return result
     except sqlite3.Error as exc:
         raise Error('cast_claim_store',f'Could not read the shared claims file: {exc}.') from exc
 
@@ -56,13 +62,38 @@ def _overlap(left,right):
 
 
 def annotate(tickets, path):
-    """Show active owners or earlier completion from the shared claims file."""
-    shared = claims(path)['claims']
+    """Show work ownership and the latest recorded exact-ticket check."""
+    shared = claims(path)
+    checks = {row['ticket']:row for row in shared['checks']}
     for ticket in tickets:
         ranges = _anchors([ticket])
-        matches = [row for row in shared if ticket['id'] in row['tickets'] or _overlap(ranges,row['ranges'])]
+        matches = [row for row in shared['claims']
+                   if ticket['id'] in row['tickets'] or _overlap(ranges,row['ranges'])]
         ticket['claims'] = [{field:row[field] for field in ('id','owner','status','result') if field in row}
                             for row in matches]
+        if check := checks.get(ticket['id']):
+            ticket['verification'] = check
+
+
+def verify_and_claim(store,path,ids,owner,*,reopen=False):
+    """Publish the preflight, then reserve only reproducible defects."""
+    from .cast_ticket_check import verify
+
+    owner = owner.strip()
+    if not owner or not ids:
+        raise Error('cast_claim','Provide an owner and at least one speaker ticket.')
+    result = verify(store,ids)
+    checked_at = time.time()
+    with _writer(path) as db:
+        db.execute('CREATE TABLE IF NOT EXISTS cast_ticket_checks '
+                   '(id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+        for check in result['checks']:
+            payload = {**check,'checked_by':owner,'checked_at':checked_at}
+            db.execute('INSERT INTO cast_ticket_checks VALUES (?,?) ON CONFLICT(id) DO NOTHING',
+                       (key(check),dumps(payload)))
+    remaining = [check['ticket'] for check in result['checks'] if check['status']=='still_wrong']
+    result['claim'] = claim(store,path,remaining,owner,reopen=reopen) if remaining else None
+    return result
 
 
 def claim(store,path,ids,owner,*,reopen=False):
