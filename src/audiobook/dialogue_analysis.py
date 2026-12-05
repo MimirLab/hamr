@@ -2315,7 +2315,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             portrayal_witnesses.extend(witnesses(text,context,locations,open_quote,scene))
         if identity_revision>=9:
-            from .cast_quotation_use import embedded_prose, witness
+            from .cast_quotation_use import embedded_prose, printed_quotation, witness
 
             spoken = {(row['quote'].start,row['quote'].end) for row in direct}
             group_turns = {row['turn'] for row in shared if row['scene']==scene}
@@ -2326,7 +2326,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if (fragment['id'] in group_turns or len(fragment['parts'])!=1
                         or fragment.get('narrative_use')):
                     continue
-                use = embedded_prose(text,first,last) if identity_revision>=200 else None
+                use = printed_quotation(text,first,last) if identity_revision>=282 else None
+                if not use and identity_revision>=200:
+                    use = embedded_prose(text,first,last)
                 if not use and (first,last) not in spoken:
                     use = witness(text,first,last,reported_phrases=identity_revision>=120,
                                   recalled_sayings=identity_revision>=159,
@@ -2334,7 +2336,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if use:
                     kind,start,end = use
                     parts = source_parts(start,end)
-                    if len(parts)==1 or (kind=='written_message' and len(parts)==2
+                    spanning_label = kind=='written_message' or (identity_revision>=282 and kind=='quoted_label')
+                    if len(parts)==1 or (spanning_label and len(parts)==2
                                          and source_positions[parts[1]['block']]==source_positions[parts[0]['block']]+1):
                         fragment['narrative_use'] = {'kind':kind,'source':parts[0],
                                                      **({'parts':parts} if len(parts)>1 else {}),

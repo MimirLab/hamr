@@ -1338,7 +1338,7 @@ def test_dossiers_cite_descriptions_and_exchanges_without_conflating_conflicting
     assert ids['Ada'] not in cast['voice_allocation'].get('source_voice_fit',{})
 
 
-def test_title_and_name_keep_one_actor_and_the_printed_labels():
+def test_title_and_name_keep_one_actor_and_the_quoted_labels():
     lines = [
         '“Carry on,” said the captain.',
         'The bell sounded. Captain Vale leaned across the rail.',
@@ -8888,17 +8888,17 @@ def test_answered_greeting_keeps_the_focal_addressee(focus,aside,address,topic,a
         for block in blocks[1:-1]]
 
 
-@pytest.mark.parametrize(('source','expected'),[
+@pytest.mark.parametrize(('source','expected','printed'),[
     ("Once she reached the 'Glass House' hotel, a uniformed receptionist checked her into an upstairs room—"
-     '“Courtesy of Ms. Rowen, madam.” The curtains were open.', 'the receptionist'),
-    ('A helpful desk clerk checked us in—“Compliments of Mr. Reed, sir.”', 'the desk clerk'),
-    ('If a receptionist checked her in—“Courtesy of Ms. Rowen, madam.”', None),
-    ('A concierge checked me in—“Courtesy of Ms. Rowen.”', None),
-    ('A concierge checked me in—“Courtesy of Ms. Rowen, madam,” said the sign.', None),
-    ('A concierge checked me in. The card said “Courtesy of Ms. Rowen, madam.”', None),
-    ('A concierge checked me in—“Courtesy of Ms. Rowen, madam,” said Piers.', None),
+     '“Courtesy of Ms. Rowen, madam.” The curtains were open.', 'the receptionist',False),
+    ('A helpful desk clerk checked us in—“Compliments of Mr. Reed, sir.”', 'the desk clerk',False),
+    ('If a receptionist checked her in—“Courtesy of Ms. Rowen, madam.”', None,False),
+    ('A concierge checked me in—“Courtesy of Ms. Rowen.”', None,False),
+    ('A concierge checked me in—“Courtesy of Ms. Rowen, madam,” said the sign.', None,False),
+    ('A concierge checked me in. The card said “Courtesy of Ms. Rowen, madam.”', None,True),
+    ('A concierge checked me in—“Courtesy of Ms. Rowen, madam,” said Piers.', None,False),
 ])
-def test_addressed_courtesy_after_check_in_is_spoken_by_the_clerk(source,expected):
+def test_addressed_courtesy_after_check_in_is_spoken_by_the_clerk(source,expected,printed):
     from audiobook.planner import RULES
     from audiobook.pronunciation import words
 
@@ -8913,6 +8913,11 @@ def test_addressed_courtesy_after_check_in_is_spoken_by_the_clerk(source,expecte
     assert new['parts']==old['parts']
     spoken = [[word for unit in result['utterances'] for word in words(unit['text'])] for result in out]
     assert spoken[0]==spoken[1]
+    if printed:
+        assert new["speaker"] is None
+        assert new["narrative_use"]["kind"]=="quoted_label"
+        assert {k:v for k,v in new.items() if k!="narrative_use"}==old
+        return
     if expected is None:
         assert new==old
         return
@@ -10135,3 +10140,55 @@ def test_named_officeholder_reads_only_the_witnessed_reply(introduction,lead,rep
     assert match['attribution_witness']['parts'][0]['block']=='introduction'
     assert any(lead[lead.index('who '):].strip() in take['text'] and take['cast']['speaker']=='narrator'
                for take in new['utterances']) if 'who ' in lead else True
+
+
+@pytest.mark.parametrize(('before','passage','expected'),[
+    ('','The sign above the door read, “Use the rear exit.”','quoted_label'),
+    ('','At the bottom, there was a display. It read, “B7.”','quoted_label'),
+    ('','The lettering said, “Thank you for all your help, and do come back soon!”','quoted_label'),
+    ('','Painted across the bridge read ‘Welcome to the coast!’','quoted_label'),
+    ('','A silver sword called the ‘Blade of Glass.’','quoted_label'),
+    ('','That was how the ship got its name. ‘The Wanderer.’','quoted_label'),
+    ('','She wielded the Tier 2 ‘Flame of Spring.’','quoted_label'),
+    ('','She knew about her signature skill—it had helped before. ‘Stone Ward’ could repel arrows.',
+     'quoted_label'),
+    ('','Her new search strategy. ‘Start at the waterfront.’','quoted_label'),
+    ('','She smiled with a ‘who, me?’ grin.','quoted_label'),
+    ('','“There’s no need,” said Rosa, grinning a ‘who, me?’ grin.','quoted_label'),
+    ('','Being “tired” was ordinary. And being ‘a little sleepy’ still made her irritable.','quoted_label'),
+    ('','She saved the only copy they had. It was ‘City News, May 7, 1902 edition.’','quoted_label'),
+    ('','He saw all sorts of teams—‘The Foxes,’ ‘The Knights,’ ‘The Hill Cats.’','quoted_label'),
+    ('‘Introduction to Weaving,’ taught by','‘City Rank #6 Kiara Shaw’ at noon.','quoted_label'),
+])
+def test_quoted_print_stays_narration_and_out_of_model_speaker_targets(before,passage,expected):
+    from audiobook import cast_analysis
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    blocks = ([Block('first',before,{})] if before else []) + [
+        Block('body',passage,{}),Block('reply','“Look over here,” said Shirin.',{})]
+    doc = Document('The harbor','text','printed-quotation-use',blocks)
+    result = plan(doc,{'full_cast':True})
+    cast = result['full_cast']
+    printed = [q for q in cast['quotation_fragments']
+               if any(part['block']=='body' for part in q['parts'])
+               and q.get('narrative_use',{}).get('kind')==expected]
+    assert len(printed)==(3 if 'sorts of teams' in passage else 1)
+    assert all(q['speaker'] is None for q in printed)
+    assert cast['quotation_fragments'][-1]['basis']=='explicit_reporting_clause'
+    analysis = Analysis(doc,{},shared_speech=True,identity_revision=for_rules(RULES))
+    assert {q['id'] for q in printed}.isdisjoint(q['id'] for q in cast_analysis.targets(analysis))
+
+
+@pytest.mark.parametrize('passage',[
+    'Shirin read the notice aloud, “Use the rear exit.”',
+    '“Use the rear exit,” said the attendant beside the sign.',
+    '“Have a very good day!” The sign by the door was blinking.',
+    '“City Rank #6 Kiara Shaw at noon?” asked Shirin.',
+])
+def test_writing_near_a_turn_does_not_suppress_reported_speech(passage):
+    doc = Document('The harbor','text','printed-quotation-control',[Block('body',passage,{})])
+    result = plan(doc,{'full_cast':True})
+    quote, = result['full_cast']['quotation_fragments']
+    assert 'narrative_use' not in quote

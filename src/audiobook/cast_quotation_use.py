@@ -168,3 +168,82 @@ def questioned_speech(text, quotations, native_wraps):
         if witness_start is not None:
             yield (quote.start,quote.end),(witness_start,quote.end)
         previous_start,previous_end = witness_start,quote.end
+
+
+WRITTEN_SURFACE = (r'(?:display|screen|sign|banner|placard|plaque|poster|label|inscription|'
+                   r'lettering|caption|notice|marquee|card|sticker|engraving)')
+WRITTEN_REPORT = re.compile(
+    rf'\b(?:the|a|an|his|her|its|their) (?:[a-z-]+ ){{0,3}}{WRITTEN_SURFACE}'
+    r'(?: (?:above|below|over|on|under|at|beside|behind|in) [^.;:!?“”"\n]{1,45}?)?'
+    r' (?:read|reads|said|says|showed|shows|displayed|displays)\s*[:,]?\s*$',re.I)
+WRITTEN_PRONOUN = re.compile(
+    rf'\b(?:there was (?:a|an)|(?:it|this|that) had (?:a|an|the)) {WRITTEN_SURFACE}'
+    r'\.[ \t]+It (?:read|reads|said|says|showed|shows)\s*[:,]?\s*$',re.I)
+LETTERED_WORDS = re.compile(
+    r'\b(?:spelled out|written|printed|painted|engraved) (?:on|across|along|above|into) '
+    r'[^.;:!?“”"\n]{1,52}? (?:was|were|read|reads)\s*[:,]?\s*$',re.I)
+AUDIBLE_TAG_AFTER_TEXT = re.compile(
+    rf'[ \t]*(?:(?:said|read aloud|read out loud|called|shouted|asked) [\w’\x27-]+|'
+    rf'(?:he|she|they|{PERSON_TOKEN}) (?:said|read aloud|read out loud|called|shouted|asked)\b)')
+EXPRESSION_LABEL = re.compile(r'\b(?:grinning|smiling|wearing|giving|with) (?:a|an)\s+$',re.I)
+EXPRESSION_NOUN = re.compile(r'[ \t]+(?:grin|smile|look|expression|face)\b',re.I)
+QUOTED_DEGREE = re.compile(r'(?:a little|a bit|somewhat|rather|quite) [a-z]+',re.I)
+DEGREE_RESULT = re.compile(r'[ \t]+(?:still |even )?(?:had|left|kept|made) (?:him|her|them|me|us)\b',re.I)
+OBJECT_TITLE = re.compile(
+    r'\b(?:a|an|the|his|her|their|its) (?:[\w-]+ ){0,6}'
+    r'(?:ship|boat|weapon|armor|armour|breastplate|blade|sword|book|magazine|painting|sculpture|song|dungeon)'
+    r' (?:called|named) (?:the )?$',re.I)
+NAME_EXPLANATION = re.compile(r'\b(?:it|[a-z ]{1,32}) (?:got|earned|acquired) (?:its|his|her|their) name\.[ \t]*$',re.I)
+RANKED_ABILITY = re.compile(
+    r'\b(?:used|wielded|unlocked|activated|cast) (?:a |the |his |her |its )?(?:rank|tier|level) #?\d+[ \t]+$',re.I)
+NAMED_ABILITY = re.compile(
+    r'\b(?:his|her|their|its) (?:[\w-]+ ){0,4}(?:spell|skill|ability)(?:[—–][^.!?;:\n]{4,70})?\.[ \t]*$',re.I)
+ABILITY_PREDICATE = re.compile(r'[ \t]+(?:could|can) (?:heal|mend|restore|shield|summon|absorb|repel|create)\b',re.I)
+STRATEGY_INTRODUCTION = re.compile(
+    r'\b(?:his|her|their|its|my|our) (?:new|chosen|usual|next) (?:[\w-]+ ){0,4}(?:strategy|tactic|plan)\.[ \t]*$',re.I)
+PRINT_EDITION = re.compile(r'[^.!?\n]{3,70}, [A-Z][a-z]+ \d{1,2}, \d{4} edition\.?')
+EDITION_INTRODUCTION = re.compile(r'\b(?:copy|issue|issue number|edition|volume)\b[^\n]{0,145}\bIt was [ \t]*$',re.I)
+ENUMERATED_GROUPS = re.compile(
+    r'\b(?:saw|listed|recognized|recognised|noticed|identified) (?:[a-z]+ ){0,5}'
+    r'(?:factions|clubs|teams|groups|organizations|organisations|companies|families)\s*[—–:]\s*'
+    r"(?:(?:'[^'\n]+'|‘[^’\n]+’)\s*,?\s*)*$",re.I)
+SCHEDULE_LEAD = re.compile(r"(?:^|[.!?][ \t]+)(?:'[^'\n]+'|‘[^’\n]+’),?[ \t]+(?:taught|presented|led|hosted) by[ \t]*$")
+SCHEDULE_PERSON = re.compile(rf'(?:[A-Z][a-z]+ )?Rank #?\d+ {PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,3}}')
+SCHEDULE_TIME = re.compile(r'[ \t]+at (?:noon|midnight|\d{1,2}(?::\d{2})?(?:[ \t]*(?:a\.?m\.?|p\.?m\.?))?)\b',re.I)
+
+
+def printed_quotation(text, start, end):
+    """Recognize quoted print or cited wording from its grammatical source cue."""
+    left = text[max(0,start-220):start].rsplit('\n\n',1)[-1]
+    right = text[end:end+85].split('\n\n',1)[0]
+    offset = start-len(left)
+    if AUDIBLE_TAG_AFTER_TEXT.match(right):
+        return None
+    for cue in (WRITTEN_REPORT, WRITTEN_PRONOUN, LETTERED_WORDS):
+        if match:=cue.search(left):
+            return 'quoted_label',offset+match.start(),end
+    if (text[start],text[end-1]) not in (("'","'"),('‘','’')):
+        return None
+    words = text[start+1:end-1].strip()
+    if (match:=EXPRESSION_LABEL.search(left)) and (noun:=EXPRESSION_NOUN.match(right)):
+        return 'quoted_label',offset+match.start(),end+noun.end()
+    if QUOTED_DEGREE.fullmatch(words) and (result:=DEGREE_RESULT.match(right)):
+        return 'quoted_label',start,end+result.end()
+    if PRINT_EDITION.fullmatch(words) and (match:=EDITION_INTRODUCTION.search(left)):
+        return 'quoted_label',offset+match.start(),end
+    if (match:=ENUMERATED_GROUPS.search(left)) and LABEL_CONTENT.fullmatch(words.rstrip(',')):
+        return 'quoted_label',offset+match.start(),end
+    if words[:1].isupper() and LABEL_CONTENT.fullmatch(words):
+        for cue in (OBJECT_TITLE, NAME_EXPLANATION, RANKED_ABILITY, STRATEGY_INTRODUCTION):
+            if match:=cue.search(left):
+                return 'quoted_label',offset+match.start(),end
+        if (match:=NAMED_ABILITY.search(left)) and (action:=ABILITY_PREDICATE.match(right)):
+            return 'quoted_label',offset+match.start(),end+action.end()
+    if SCHEDULE_PERSON.fullmatch(words) and (time:=SCHEDULE_TIME.match(right)):
+        if match:=SCHEDULE_LEAD.search(left):
+            return 'quoted_label',offset+match.start(),end+time.end()
+        if not left.strip() and offset>=2:
+            prior = text[max(0,offset-200):offset-2].rsplit('\n\n',1)[-1]
+            if match:=SCHEDULE_LEAD.search(prior):
+                return 'quoted_label',offset-2-len(prior)+match.start(),end+time.end()
+    return None
