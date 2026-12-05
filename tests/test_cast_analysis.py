@@ -1810,6 +1810,44 @@ def test_dossiers_use_the_playback_plans_source_projection(tmp_path,local_model,
         assert local_model.count('started')==1
 
 
+def test_cast_repair_uses_updated_retrieval_before_reviewing_dossiers(tmp_path, monkeypatch):
+    from audiobook import cast_dossier_repair, cast_embeddings, embedding_setup
+
+    store = Store(tmp_path/'state')
+    doc = SimpleNamespace(json=lambda:{'source_sha256':'edition'})
+    previous = {'purpose':'additional_evidence','ranking_sha256':'previous owners'}
+    ranked = {**previous,'ranking_sha256':'reviewed owners'}
+    saved = {'retrieval':previous,'dossier':{'packets':{},'personas':{}},'actors':{},'scenes':{}}
+    config = {'analysis':{**saved,'sha256':key(saved)}}
+    checkpoint = tmp_path/'cast-dossier-repair.json'
+    calls = []
+    monkeypatch.setattr(cast_dossier_repair,'Analysis',lambda *args,**kwargs:SimpleNamespace(enhanced={}))
+    monkeypatch.setattr(embedding_setup,'active',lambda _: {'identity':{'profile':'control'}})
+    def collect(state,analysis,recipe,path,*,discovery,previous):
+        assert path==checkpoint and state is store and discovery and previous==saved['retrieval']
+        assert loadjson(checkpoint)['progress']['phase']=='source_retrieval'
+        calls.append('rank')
+        return ranked
+
+    def packets(analysis,receipt):
+        return [{'id':receipt['retrieval']['ranking_sha256'],'role':'ada'}]
+
+    def complete(acquire,analysis,packets,receipt,save,**options):
+        assert receipt['retrieval']==ranked
+        assert [packet['id'] for packet in packets]==[ranked['ranking_sha256']]
+        receipt['dossier']['packets'][packets[0]['id']] = {'completed':True}
+        calls.append('dossier')
+
+    monkeypatch.setattr(cast_embeddings,'collect',collect)
+    monkeypatch.setattr(cast_analysis,'dossier_packets',packets)
+    monkeypatch.setattr(cast_analysis,'complete_dossiers',complete)
+    result = cast_dossier_repair.refresh(store,doc,config,'faithful-397',checkpoint)
+    assert calls==['rank','dossier']
+    assert result['analysis']['retrieval']==ranked
+    assert cast_dossier_repair.refresh(store,doc,config,'faithful-397',checkpoint)==result
+    assert calls==['rank','dossier']
+
+
 @pytest.mark.parametrize('entry',('intake','reading_repair','resume'))
 def test_book_preparation_refreshes_stale_dossiers_before_speech(tmp_path,local_model,monkeypatch,entry):
     from audiobook.cast_dossier_repair import pending_roles, reading_layout

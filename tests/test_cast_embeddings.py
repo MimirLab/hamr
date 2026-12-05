@@ -165,6 +165,49 @@ def test_edition_index_resume_reuses_commits_and_invalidates_changed_edition(tmp
     assert calls==[12,3,12,3] and fresh['binding']!=retrieved['binding']
 
 
+def test_corrected_speaker_reranks_saved_embeddings_without_encoding_source_again(tmp_path,monkeypatch):
+    from contextlib import nullcontext
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import RULES
+
+    utterance = '“The lantern is mine.”'
+    doc = Document('The store','text','edition',[Block('dialogue',utterance,{})])
+    state = Store(tmp_path/'state')
+    checkpoint = tmp_path/'cast.json'
+    record = {'identity':{'profile':'control'}}
+    row = {'profile':'control','dimensions':2}
+    calls = []
+    monkeypatch.setattr(embedding_setup,'verified_recipe',lambda *args:(SimpleNamespace(context=512),row,None))
+    monkeypatch.setattr(cast_embeddings,'LocalTextRuntime',lambda *args:nullcontext(None))
+    def evaluate(runtime,row,texts,*,query=False,**options):
+        calls.append(query)
+        return np.tile(np.asarray([1.,0.],dtype='<f4'),(len(texts),1)),{}
+
+    def ownership(role):
+        config = {'source_sha256':doc.source_sha256,'roles':{k:{'label':k.title()} for k in ('ada','bea')},
+                  'spans':[{'block':'dialogue','start':1,'end':len(utterance)-1,'speaker':role,
+                            'expected_source_sha256':digest(utterance[1:-1].encode()),'reason':'Source review'}]}
+        return Analysis(doc,config,identity_revision=for_rules(RULES),shared_speech=True)
+
+    monkeypatch.setattr(embedding_setup,'embed',evaluate)
+    prior = cast_embeddings.collect(state,ownership('ada'),record,checkpoint,discovery=True)
+    assert False in calls and True in calls
+    old = {item['role']:item['groups'] for item in prior['roles']}
+    assert all(old['ada'].values()) and not any(old['bea'].values())
+    # A source-window count can shrink after a rules upgrade on the same edition.
+    with sqlite3.connect(checkpoint.with_name('cast-evidence.sqlite')) as db:
+        db.execute('INSERT INTO windows SELECT 1,occurrence,vector,skipped FROM windows WHERE position=0')
+    calls.clear()
+    fresh = cast_embeddings.collect(state,ownership('bea'),record,checkpoint,discovery=True,previous=prior)
+    ranks = {item['role']:item['groups'] for item in fresh['roles']}
+    assert all(ranks['bea'].values()) and not any(ranks['ada'].values())
+    assert fresh['binding']==prior['binding'] and fresh['ranking_sha256']!=prior['ranking_sha256']
+    assert calls and all(calls)
+    calls.clear()
+    assert cast_embeddings.collect(state,ownership('bea'),record,checkpoint,discovery=True,previous=fresh)==fresh
+    assert calls==[]
+
+
 def test_encoder_prepares_evidence_for_a_viewpoint_named_during_text_review(tmp_path,monkeypatch):
     text = [
         Block('training','I learned Polish as a child.',{},chapter='First'),

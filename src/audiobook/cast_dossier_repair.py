@@ -115,6 +115,7 @@ def review_pending(runtime,analysis,pending,receipt,context,save,progress):
 
 def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
     """Reuse unchanged speaker decisions and character evidence packets."""
+    from . import cast_embeddings, embedding_setup
     from .cast_setup import active, verified_recipe, verify_cache
     from .local_text import LocalTextRuntime
 
@@ -143,6 +144,7 @@ def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
         if saved.get('complete'):
             if pending:
                 analysis = Analysis(doc,{**config,'analysis':{**receipt,'sha256':saved['sha256']}},**options)
+            if pending or receipt.get('retrieval')!=original.get('retrieval'):
                 packets = list(cast_analysis.dossier_packets(analysis,receipt))
             changed = cast_analysis.missing_dossier_roles(packets,receipt)
             if not changed and (actor_roles or not (analysis.enhanced or {}).get('pending_attributions')):
@@ -202,6 +204,21 @@ def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
                 acquire()
                 review_pending(runtime,discovery,pending,receipt,recipe.context,save,progress)
             analysis = Analysis(doc,{**config,'analysis':{**receipt,'sha256':key(receipt)}},**options)
+        if (changed or pending) and (retrieval:=receipt.get('retrieval')) and (embedding:=embedding_setup.active(store)):
+            runtime.release()
+            progress('source_retrieval')
+            try:
+                receipt['retrieval'] = cast_embeddings.collect(
+                    store,analysis,embedding,checkpoint,discovery=retrieval.get('purpose')=='additional_evidence',
+                    previous=retrieval)
+            except Error as error:
+                if error.code!='embedding_fit':
+                    raise
+                receipt['last_retrieval_repair'] = {'state':'deferred','reason':error.code}
+            else:
+                receipt.pop('last_retrieval_repair',None)
+            save('after_cast_repair_retrieval')
+        if pending or receipt.get('retrieval')!=original.get('retrieval'):
             packets = list(cast_analysis.dossier_packets(analysis,receipt))
         changed = cast_analysis.missing_dossier_roles(packets,receipt)
         if changed:

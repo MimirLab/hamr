@@ -401,6 +401,8 @@ First-person lines keep their actor, with the listener-facing name shown from it
 
 When a saved cast has stale evidence, `hamr resume JOB` refreshes the affected dossiers before rendering. Hamr checks for stale evidence during book preparation and after reading and speaker repairs. It reuses evidence whose source and ownership still match, keeps pinned voices and reuses matching speech takes. The cast editor shows when a change needs this refresh.
 
+With an embedding model configured, a dossier repair reranks the indexed passages against the updated speakers. It can reuse the passage embeddings when the indexed text still matches the edition. Resuming reuses rankings that already match the updated cast.
+
 Without a usable local model, Full Cast uses source rules. It recognizes a named reporting line ending in a colon immediately before a separate dialogue paragraph. If a configured model cannot run, Hamr reports the reason when starting the render and in `hamr status JOB`. Use `--cast-analysis enhanced` to require the model or `--cast-analysis code` to skip new model calls. Use `hamr cast inspect JOB --json` to inspect applied choices and unresolved results.
 
 ## For the curious
