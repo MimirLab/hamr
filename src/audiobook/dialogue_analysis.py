@@ -2204,6 +2204,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             questioned = dict(questioned_speech(text,scan.quotations,native_title_wraps))
         context = []
         def source_parts(first,last):
+            if identity_revision>=285 and first>=last:
+                # An attribution can identify a speaker without enclosing a
+                # reporting clause. There is no narrator range to project.
+                return []
             return [{'block':block.id,'start':max(start,first)-start,'end':min(end,last)-start}
                     for block,start,end in locations if start<last and first<end]
         turn_ids = {}

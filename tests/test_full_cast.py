@@ -9793,6 +9793,11 @@ def test_ranked_leader_and_adviser_follow_their_own_reported_actions(
             'intro','outcry','question','rebuke','apology','reply'}
     for phrase in ('slapped his chest','rubbing her wrist','took a sip'):
         assert any(take['cast']['speaker']=='narrator' and phrase in take['text'] for take in new['utterances'])
+    assert not new['full_cast']['fallbacks']
+    for phrase,label in (('Who do you think should go first','Vera'),
+                         ('You always ask about the schedule','Alden Shaw'),
+                         ('They trained well','Alden Shaw')):
+        assert any(take['cast']['label']==label and phrase in take['text'] for take in new['utterances'])
 
 
 @pytest.mark.parametrize(('preparation','rank','closing_address','intervening','recovers'),[
