@@ -10823,3 +10823,50 @@ def test_reversed_closing_mark_before_narrated_silence_and_tagged_replies(second
     assert any(silence in text for text in narrator)
     assert any('said Mara' in text for text in narrator)
     assert any('said Ada' in text for text in narrator)
+
+
+@pytest.mark.parametrize('action,release,announcement,heading,styled,expected',[
+    ('Ada pounced. ',None,'Class Skill Learned!','Whirling Arc I',True,True),
+    ('Turning toward the shore, Ada traced a line. It rushed out.',None,
+     'Skill learned!','Whirling Arc II [Rare]',True,True),
+    ('Ada drew a quiet breath. Her arm pulsed.','She let it loose.',
+     'Skill evolved!','Whirling Arc (Active) [Rare]',True,True),
+    ('Ada gave Mara a nod. ',None,'Skill learned!','Whirling Arc I',True,False),
+    ('Ada pounced. ',None,'Awards:','Whirling Arc I',True,False),
+    ('Ada pounced. ',None,'Skill learned!','Whirling Arc (Passive) [Rare]',True,False),
+    ('Ada pounced. ',None,'Skill learned!','Whirling Arc I',False,False),
+    ('Ada drew a quiet breath. Her arm pulsed.','Mara let it loose.',
+     'Skill evolved!','Whirling Arc I',True,False),
+    ('Ada drew a quiet breath. His arm pulsed.','She let it loose.',
+     'Skill evolved!','Whirling Arc I',True,False),
+    ('Ada traced a line. Mara stepped forward.',None,'Skill learned!','Whirling Arc I',True,False),
+    ('Ada read the sign. Ada pounced. ',None,'Skill learned!','Whirling Arc I',True,False),
+    ('Ada opened the recording. Ada pounced.',None,'Skill learned!','Whirling Arc I',True,False),
+])
+def test_marked_ability_invocation_uses_a_local_actor(action,release,announcement,heading,styled,expected):
+    invocation = 'Whirling Arc!'
+    prefix = action if action.endswith(' ') else ''
+    semantics = [{'kind':'font_style','style':'italic','source_start':len(prefix),
+                  'source_end':len(prefix)+len(invocation),'source':invocation}] if styled else []
+    blocks = [Block('ada','“Look,” said Ada.',{}),Block('mara','“I see it,” said Mara.',{}),
+              Block('announcement',announcement,{}),Block('heading',heading,{})]
+    if not prefix:
+        blocks.append(Block('action',action,{}))
+    if release:
+        blocks.append(Block('release',release,{}))
+    blocks.append(Block('invocation',prefix+invocation,{'inline_semantics':semantics}))
+    document = Document('An arc','epub','printed-activation',blocks)
+    old,new = [plan(document,{'full_cast':True},rule_revision=rule)
+               for rule in ('faithful-407','faithful-408')]
+    before = old['full_cast']['quotation_fragments']
+    after = new['full_cast']['quotation_fragments']
+    assert before==[row for row in after if row.get('quoted') is not False]
+    direct = [row for row in after if row.get('quoted') is False]
+    if expected:
+        fragment, = direct
+        assert fragment['parts']==[{'block':'invocation','start':len(prefix),'end':len(prefix)+len(invocation)}]
+        assert any(unit['cast']['label']=='Ada' and unit['text']==invocation for unit in new['utterances'])
+        assert any(unit['cast']['label']=='Narrator' and action.strip() in unit['text'] for unit in new['utterances'])
+        assert {'announcement','heading','invocation'}<={p['block'] for p in fragment['attribution_witness']['parts']}
+    else:
+        assert not direct

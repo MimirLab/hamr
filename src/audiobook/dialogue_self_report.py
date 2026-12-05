@@ -8,6 +8,7 @@ from .dialogue_analysis import visible_source
 from .dialogue_anonymous import PERSON
 from .dialogue_context import addressed_owners, compatible, named_roles, narration_index, protected_ownership
 from .dialogue_identity import PERSON_TOKEN
+from .interface_readings import ABILITY_RARITY_HEADING, ANNOUNCEMENT, RANK_TITLE, TITLE_NAME, roman
 
 
 ACTOR = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
@@ -44,6 +45,13 @@ TAGGED_QUESTION = re.compile(
     r'|am|is|are|was|were|do|did|does|have|has|had|may|might)\b[^!?\n"“”]{1,140}\?)'
     rf'[ \t]+(?P<actor>{ACTOR})[ \t]+thought'
     r'(?=\.|,(?![ \t]+(?:and|or|but|then)\b)|[ \t]+as[ \t]+(?:he|she|they)\b|$)')
+ACTION_SUBJECT = re.compile(r'[ \t]*(?:(?:[A-Z]\w*ing [^,.!?]{1,55},|And|But|Then)[ \t]+)?')
+INVOCATION_ACTION = re.compile(r' (?:pounced|lunged|traced a (?:line|circle|arc))\.')
+PREPARATION = re.compile(r' (?:took|drew|let out) (?:a|one) (?:[a-z]+ )?breath\.')
+RELEASE = re.compile(r'(He|She) let (?:it|them) (?:go|loose)\.')
+POSSESSIVE_ACTION = re.compile(r'(His|Her) (?:arm|hand|fist|fingers) [a-z][^.!?]*\.')
+RESULT_ACTION = re.compile(r'(?:But )?[Ii]t (?:still )?(?:came|rushed|flew|shot) out\b[^.!?]*\.')
+QUOTE_MARK = re.compile(r'["“”]')
 
 
 def usable(block):
@@ -146,16 +154,89 @@ def nearby_mediated_words(blocks, index, text, start, scene, scenes):
     return False
 
 
-def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=(), tagged_questions=False):
+def ability_title(announcement, text):
+    if not ANNOUNCEMENT.fullmatch(announcement.removeprefix('Class ')):
+        return None
+    if heading := ABILITY_RARITY_HEADING.fullmatch(text):
+        return heading['title'] if heading['mode']=='Active' else None
+    if (heading:=RANK_TITLE.fullmatch(text)) and roman(heading['rank']) is not None:
+        title = text[:heading.start('rank_gap')]
+        if heading['value'] not in ('Passive','Signature') and re.fullmatch(TITLE_NAME,title):
+            return title
+    return None
+
+
+def named_invocation_action(text, names, roles, *, releasing=None):
+    if QUOTE_MARK.search(text) or MEDIATED_WORDS.search(text):
+        return None
+    sentences = list(sentence_spans(text))
+    for index,beat in enumerate(sentences[-3:],max(0,len(sentences)-3)):
+        wording = beat['text']
+        mentions = list(narration_index(wording,(),names,protect_titles=True))
+        if len(mentions)!=1:
+            continue
+        start,end,actor = mentions[0]
+        if not ACTION_SUBJECT.fullmatch(wording[:start]):
+            continue
+        tail = [row['text'] for row in sentences[index+1:]]
+        if releasing:
+            if not PREPARATION.fullmatch(wording,end) or len(tail)!=1:
+                continue
+            match = POSSESSIVE_ACTION.fullmatch(tail[0])
+            if (not match or match[1]!=('His' if releasing=='he' else 'Her')
+                    or not compatible(roles[actor],releasing)
+                    or any(m[0].casefold()!=releasing for m in PRONOUN_SUBJECT.finditer(tail[0]))
+                    or OTHER_PERSON.search(tail[0]) or list(narration_index(tail[0],(),names,protect_titles=True))):
+                continue
+        elif (not INVOCATION_ACTION.fullmatch(wording,end)
+              or not all(RESULT_ACTION.fullmatch(sentence) for sentence in tail)):
+            continue
+        return beat['start'],actor
+    return None
+
+
+def invocation_subject(blocks, index, start, scene, scenes, names, roles, occupied):
+    current = blocks[index]
+    if start:
+        if match:=named_invocation_action(visible_source(current)[:start],names,roles):
+            return match[1],[part(current,match[0],len(current.source))]
+        return None
+    if index==0:
+        return None
+    prior = blocks[index-1]
+    if not usable(prior) or scenes[prior.id]!=scene or prior.id in occupied:
+        return None
+    text = visible_source(prior)
+    if match:=named_invocation_action(text,names,roles):
+        return match[1],[part(prior,match[0],len(text)),part(current,0,len(current.source))]
+    release = RELEASE.fullmatch(text)
+    if not release or index<2:
+        return None
+    setup = blocks[index-2]
+    if not usable(setup) or scenes[setup.id]!=scene or setup.id in occupied:
+        return None
+    if match:=named_invocation_action(visible_source(setup),names,roles,releasing=release[1].lower()):
+        return match[1],[part(setup,match[0],len(setup.source)),part(prior,0,len(text)),part(current,0,len(current.source))]
+    return None
+
+
+def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=(), tagged_questions=False,
+                         ability_invocations=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
+    skill_notices = {}
     blocks = document.blocks
     raw_source = {block.id:block.source for block in blocks}
     for index,block in enumerate(blocks):
         if block.id in occupied or not usable(block):
             continue
         text = visible_source(block)
+        if ability_invocations and index:
+            previous = blocks[index-1]
+            if (previous.id not in occupied and usable(previous) and scenes[previous.id]==scenes[block.id]
+                    and (title:=ability_title(visible_source(previous).strip(),text.strip()))):
+                skill_notices.setdefault(title,(part(previous,0,len(previous.source)),part(block,0,len(text))))
         echo = SELF_ECHO.fullmatch(text)
         tagged = TAGGED_QUESTION.match(text) if tagged_questions else None
         styles = {(row['source_start'],row['source_end']) for row in block.locator.get('inline_semantics',())
@@ -218,6 +299,13 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             start,reaction_start,actor = reaction
             parts = [part(block,reaction_start,len(text))]
             proof = [part(block,start,len(text))]
+            observed = None
+        elif (ability_invocations and thought_start is not None and text.endswith('!')
+              and (notice:=skill_notices.get(text[thought_start:-1]))
+              and (invocation:=invocation_subject(blocks,index,thought_start,scene,scenes,names,roles,occupied))):
+            actor,invocation_proof = invocation
+            parts = [part(block,thought_start,len(text))]
+            proof = [*notice,*invocation_proof]
             observed = None
         else:
             continue

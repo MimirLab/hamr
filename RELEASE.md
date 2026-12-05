@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can use a character’s voice for an unquoted question followed by their printed thought tag or for a styled skill invocation supported by a prior ability notice and a clear action. The reporting words stay with the narrator.
+- Full Cast can recover a reversed closing quote before a narrated silence when the following turns independently identify distinct speakers.
 - Full Cast can use a locally named character for an italicized direct reaction. Nearby letters, signs, and recordings keep their existing source ownership.
 - EPUB display suggestions can use already assigned Game Interface paragraphs to verify adjacent fields. Older manual cast recipes can add those ranges with the saved Game Interface voice.
 - A printed mini-map readout can use the Game Interface voice for the map label while retaining the surrounding narration.
