@@ -3990,7 +3990,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         recovered = False
         for scene,speaker,parts,observed,proof in printed_self_reports(
                 document,roles,block_scenes,list(turns.values()),reaction_scenes=reaction_scenes,
-                tagged_questions=identity_revision>=289,ability_invocations=identity_revision>=291):
+                tagged_questions=identity_revision>=289,ability_invocations=identity_revision>=291,
+                thought_introductions=identity_revision>=292):
             identifier = source_turn_id(document.source_sha256,parts)
             fragment = {'id':identifier,'scene':scene,'parts':parts,'speaker':None,'quoted':False,
                         'kind':'reported_reply','continued':False,'mixed_delimiters':False}

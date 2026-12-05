@@ -40,11 +40,20 @@ MEDIATED_WORDS = re.compile(
     r"\b(?:read|unfolded|opened|played|started|saw|watched|studied|listened to|looked at)\b[ \t]+"
     r"(?:[\w’'-]+[ \t]+){0,5}(?:letter|note|sign|inscription|message|recording|voicemail|transcript|caption)\b",
     re.I)
-TAGGED_QUESTION = re.compile(
-    r'(?P<thought>(?:(?:…|\.\.\.)[ \t]*)?(?i:how|what|when|where|why|who|which|can|could|will|would|should'
-    r'|am|is|are|was|were|do|did|does|have|has|had|may|might)\b[^!?\n"“”]{1,140}\?)'
+QUESTION = (r'(?P<thought>(?:(?:…|\.\.\.)[ \t]*)?(?i:how|what|when|where|why|who|which|can|could|will|would|should'
+            r'|am|is|are|was|were|do|did|does|have|has|had|may|might)\b[^!?\n"“”]{1,140}\?)')
+TAGGED_QUESTION = re.compile(QUESTION+
     rf'[ \t]+(?P<actor>{ACTOR})[ \t]+thought'
     r'(?=\.|,(?![ \t]+(?:and|or|but|then)\b)|[ \t]+as[ \t]+(?:he|she|they)\b|$)')
+DIRECT_QUESTION = re.compile(r'[ \t]*'+QUESTION)
+NAMED_WONDERED = re.compile(rf'(?P<actor>{ACTOR}) wondered[ \t]+'
+                            r'(?:how|what|who|where|when|why|whether|if)\b[^.!?"“”\n]{1,140}\.[ \t]+')
+CROSSED_MIND = re.compile(rf'(?:A|Another) (?:(?:sudden|strange|odd|new) )?thought crossed '
+                          rf'(?P<actor>{ACTOR})[’\x27]s mind\.')
+TWO_THOUGHTS = re.compile(rf'(?P<actor>{ACTOR}) had two thoughts(?: then| at once| in quick succession)?[.:]')
+THOUGHT_REACTION = r'(?P<thought>(?i:ow|ouch|oh|ah|hmm|no|yes|right|well)(?:,[ \t]+[^.!?"“”\n]{1,60})?[.!?])'
+FIRST_THOUGHT = re.compile(r'First,[ \t]+'+THOUGHT_REACTION)
+SECOND_THOUGHT = re.compile(r'(?:(?:And )?[Tt]hen[ \t]*[—–]|Second,)[ \t]*'+THOUGHT_REACTION)
 ACTION_SUBJECT = re.compile(r'[ \t]*(?:(?:[A-Z]\w*ing [^,.!?]{1,55},|And|But|Then)[ \t]+)?')
 INVOCATION_ACTION = re.compile(r' (?:pounced|lunged|traced a (?:line|circle|arc))\.')
 PREPARATION = re.compile(r' (?:took|drew|let out) (?:a|one) (?:[a-z]+ )?breath\.')
@@ -154,6 +163,43 @@ def nearby_mediated_words(blocks, index, text, start, scene, scenes):
     return False
 
 
+def introduced_question(blocks, index, text, scenes, occupied):
+    """Find a direct question immediately following a named thought cue."""
+    if not text.endswith('?'):
+        return None
+    current = blocks[index]
+    if (report:=NAMED_WONDERED.match(text)) and (question:=DIRECT_QUESTION.fullmatch(text,report.end())):
+        if nearby_mediated_words(blocks,index,text,question.start('thought'),scenes[current.id],scenes):
+            return None
+        return report['actor'],question.span('thought'),[part(current,0,len(text))]
+    if not index or not (question:=DIRECT_QUESTION.fullmatch(text)):
+        return None
+    prior = blocks[index-1]
+    if (prior.id in occupied or not usable(prior) or scenes[prior.id]!=scenes[current.id]
+            or not (report:=CROSSED_MIND.fullmatch(visible_source(prior)))):
+        return None
+    return report['actor'],question.span('thought'),[part(prior,0,len(prior.source)),part(current,0,len(text))]
+
+
+def introduced_reaction_pair(blocks, index, text, scenes, occupied):
+    """Require both short reactions promised by the named two-thought cue."""
+    if not (reaction:=FIRST_THOUGHT.fullmatch(text)):
+        if not (reaction:=SECOND_THOUGHT.fullmatch(text)):
+            return None
+        first = index-1
+    else:
+        first = index
+    if first<1 or first+1>=len(blocks):
+        return None
+    cue,one,two = blocks[first-1:first+2]
+    scope = (cue,one,two)
+    if (any(block.id in occupied or scenes[block.id]!=scenes[one.id] or not usable(block) for block in scope)
+            or not (report:=TWO_THOUGHTS.fullmatch(visible_source(cue)))
+            or not FIRST_THOUGHT.fullmatch(visible_source(one)) or not SECOND_THOUGHT.fullmatch(visible_source(two))):
+        return None
+    return report['actor'],reaction.span('thought'),[part(block,0,len(block.source)) for block in scope]
+
+
 def ability_title(announcement, text):
     if not ANNOUNCEMENT.fullmatch(announcement.removeprefix('Class ')):
         return None
@@ -221,7 +267,7 @@ def invocation_subject(blocks, index, start, scene, scenes, names, roles, occupi
 
 
 def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=(), tagged_questions=False,
-                         ability_invocations=False):
+                         ability_invocations=False, thought_introductions=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -239,12 +285,14 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                 skill_notices.setdefault(title,(part(previous,0,len(previous.source)),part(block,0,len(text))))
         echo = SELF_ECHO.fullmatch(text)
         tagged = TAGGED_QUESTION.match(text) if tagged_questions else None
+        introduced = (introduced_question(blocks,index,text,scenes,occupied)
+                      or introduced_reaction_pair(blocks,index,text,scenes,occupied)) if thought_introductions else None
         styles = {(row['source_start'],row['source_end']) for row in block.locator.get('inline_semantics',())
                   if (row['kind']=='font_style' and row.get('style') in ('italic','oblique')
                       or row['kind']=='emphasis' and row.get('element')=='em')}
         thought_starts = {start for start,end in styles if end==len(text)}
         thought_start = next(iter(thought_starts)) if len(thought_starts)==1 else None
-        if not echo and not tagged and thought_start is None:
+        if not echo and not tagged and not introduced and thought_start is None:
             continue
         scene = scenes[block.id]
         if scene not in cached_names:
@@ -261,6 +309,11 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             observed = {'verb':'thought','actor':tagged['actor'],'block':block.id,
                         'mention_start':tagged.start('actor'),'mention_end':tagged.end('actor'),
                         'reporting_parts':[report]}
+        elif introduced and len(owners:=addressed_owners(introduced[0],names))==1:
+            actor, = owners
+            _,span,proof = introduced
+            parts = [part(block,*span)]
+            observed = None
         elif echo and echo['lead'].strip().casefold()==echo['echo'].strip().rstrip('!?… .').casefold():
             pronoun = PRONOUN_OF_SELF[echo['reflexive'].casefold()]
             lead = echo.start('lead')+len(echo['lead'])-len(echo['lead'].lstrip())

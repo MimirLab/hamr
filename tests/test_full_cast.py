@@ -10870,3 +10870,60 @@ def test_marked_ability_invocation_uses_a_local_actor(action,release,announcemen
         assert {'announcement','heading','invocation'}<={p['block'] for p in fragment['attribution_witness']['parts']}
     else:
         assert not direct
+
+
+@pytest.mark.parametrize('previous,prefix,thought,expected',[
+    ('A thought crossed Ada’s mind.','','…Could she swim it?',True),
+    ('','Ada wondered how deep the channel was. ','Was there a safe crossing?',True),
+    ('A thought crossed the guide’s mind.','','Could they swim it?',False),
+    ('Ada wondered how deep the channel was.','','Could she swim it?',False),
+    ('','Ada wondered how deep the channel was. ','She kept walking.',False),
+    ('','Ada looked at the channel. ','Was there a safe crossing?',False),
+    ('Ada opened the note.','Ada wondered how deep the channel was. ','Was there a safe crossing?',False),
+])
+def test_named_thought_introduction_leaves_its_report_with_narrator(previous,prefix,thought,expected):
+    blocks = [Block('name','“I saw it,” said Ada.',{})]
+    if previous:
+        blocks.append(Block('cue',previous,{}))
+    blocks.append(Block('target',prefix+thought,{}))
+    document = Document('A passage','epub','named-thought-introduction',blocks)
+    old,new = [plan(document,{'full_cast':True},rule_revision=rule)
+               for rule in ('faithful-408','faithful-409')]
+    before = old['full_cast']['quotation_fragments']
+    after = new['full_cast']['quotation_fragments']
+    assert before==[row for row in after if row.get('quoted') is not False]
+    additions = [row for row in after if row.get('quoted') is False]
+    if expected:
+        fragment, = additions
+        assert fragment['parts']==[{'block':'target','start':len(prefix),'end':len(prefix)+len(thought)}]
+        assert any(unit['cast']['label']=='Ada' and unit['text']==thought for unit in new['utterances'])
+        assert any(unit['cast']['label']=='Narrator' and (previous or prefix.strip()) in unit['text']
+                   for unit in new['utterances'])
+    else:
+        assert not additions
+
+
+@pytest.mark.parametrize('second,expected',[
+    ('Then—oh, very clever.',True),
+    ('Then she closed the locker.',False),
+    ('Then—“oh, very clever.”',False),
+])
+def test_named_two_thoughts_cue_requires_both_printed_reactions(second,expected):
+    cue = 'Ada had two thoughts then.'
+    document = Document('At the locker','epub','named-thought-pair',[
+        Block('name','“Is it mine?” asked Ada.',{}),
+        Block('cue',cue,{}),
+        Block('first','First, Ouch.',{}),
+        Block('second',second,{}),
+        Block('action','The locker finally opened.',{}),
+    ])
+    result = plan(document,{'full_cast':True},rule_revision='faithful-409')
+    additions = [row for row in result['full_cast']['quotation_fragments'] if row.get('quoted') is False]
+    assert [row['parts'][0] for row in additions]==([
+        {'block':'first','start':7,'end':12},{'block':'second','start':5,'end':len(second)}] if expected else [])
+    routed = [unit['text'] for unit in result['utterances'] if unit['cast']['label']=='Ada']
+    if expected:
+        assert 'Ouch.' in routed and 'oh, very clever.' in routed
+    else:
+        assert 'Ouch.' not in routed
+    assert any(unit['cast']['label']=='Narrator' and cue in unit['text'] for unit in result['utterances'])
