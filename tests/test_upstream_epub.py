@@ -246,7 +246,8 @@ def test_chapter_attested_compound_in_body_needs_a_unique_printed_site():
              '<p>They examined the Duskmantle by the gate.</p>'
              '<p>She looked across the dusk mantle by the tower.</p>'
              '<p>The Pseudo-Duskmantle and the Pseudo-Duskmantle returned.</p>'
-             '<p>She measured the Imaginaryshell with a yardstick.</p>')
+             '<p>She measured the Imaginaryshell with a yardstick.</p>'
+             '<p>Rainforge groaned, and another Rainforge answered at dusk.</p>')
     nav = f'<a href="north.xhtml#title">{title}</a>'
     chapters = {'north':f'<h1 id="title">{title}</h1>{prose}'}
     document = epub(book(chapters,['north'],nav))
@@ -280,6 +281,18 @@ def test_chapter_attested_compound_in_body_needs_a_unique_printed_site():
     ):
         unit = next(unit for unit in units if unit['text']==expected)
         assert body_compound_observation(unit,heard,body)==(heard,None)
+
+    expected = 'Rainforge groaned, and another Rainforge answered at dusk.'
+    divided = expected.replace('Rainforge','Rain Forge')
+    unit = next(unit for unit in units if unit['text']==expected)
+    compared,proof = body_compound_observation(unit,divided,body)
+    assert compared==expected
+    assert proof['original_comparison_text']==divided
+    assert [row['printed'] for row in proof['sites']]==['Rainforge','Rainforge']
+    source_ranges = [row['source_range'] for row in proof['sites']]
+    assert source_ranges[0][1]<source_ranges[1][0]
+    for changed in (divided.replace('at dusk','at noon'),divided.replace('another ','')):
+        assert body_compound_observation(unit,changed,body)==(changed,None)
 
     alternate = '<p>They saw the pseudo dusk mantle again.</p>'
     other = epub(book({'north':chapters['north']+alternate},['north'],nav))

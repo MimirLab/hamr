@@ -1,5 +1,6 @@
 # hamr development
 
+- Speech review can verify multiple divided spellings in the same passage when EPUB chapter titles and the exact printed occurrences support each word.
 - Speech review recognizes contracted “is” before a comparison such as “the size of.” It still checks what was measured and preserves possessive forms.
 - A concurrent listening review can link a saved take without interrupting book assembly. Hamr repeats the recording and receipt check when their file metadata changes during verification.
 - If two speech checkers miss the rarity in a printed Game Interface ability heading, Hamr can retry the same voice with a pause between the status and rarity. The replacement needs a complete reading from both checkers.

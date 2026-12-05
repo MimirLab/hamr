@@ -67,19 +67,22 @@ def ambiguous_spelling(expected, authored, alternatives):
     return False
 
 
+def split_sites(expected, heard):
+    if len(expected)<2 or len(heard)<=len(expected):
+        return []
+    sites = []
+    for site in residual_edits(expected,heard):
+        pair = tuple(site['observed'])
+        if (len(pair)!=2 or any(len(word)<2 or not word.isalpha() for word in pair)
+                or site['expected']!=[''.join(pair)]):
+            return []
+        sites.append((site,pair))
+    return sites
+
+
 def only_split(expected, heard):
-    if len(expected)<2 or len(heard)!=len(expected)+1:
-        return None
-    differences = residual_edits(expected,heard)
-    if len(differences)!=1:
-        return None
-    site = differences[0]
-    start,end = site['observed_token_range']
-    pair = tuple(heard[start:end])
-    if (len(pair)!=2 or any(len(word)<2 or not word.isalpha() for word in pair)
-            or site['expected']!=[''.join(pair)]):
-        return None
-    return site,pair
+    if len(heard)==len(expected)+1 and len(sites:=split_sites(expected,heard))==1:
+        return sites[0]
 
 
 def restore_split(observed, expected, heard, pair, start, printed):
@@ -210,57 +213,67 @@ def attached_prefix(text, position):
     return match[1].casefold() if match else ''
 
 
+def printed_body_compound(text, match, sources, competing, *, corroborated, multiple):
+    context = word_context(text,*match.span())
+    if not any(context):
+        return None
+    prefix = attached_prefix(text,match.start())
+    # Several changes need standalone source words. A prefixed form can also
+    # change how the reader associates the adjoining words.
+    if prefix and multiple:
+        return None
+    needs_corroboration = competing and (not prefix or any(before==prefix for before,_,_ in competing))
+    if needs_corroboration and (not corroborated or not all(context)
+            or any(named or before==context[0] or after==context[1] for before,after,named in competing)):
+        return None
+    witnesses = [(block,original.span()) for block,source in sources for original in WORD.finditer(source)
+                 if original[0]==match[0] and word_context(source,*original.span())==context
+                 and attached_prefix(source,original.start())==prefix]
+    if len(witnesses)!=1:
+        return None
+    [(block,span)] = witnesses
+    proof = {'printed':match[0],'source_block':block,'source_range':list(span)}
+    if needs_corroboration:
+        proof['source_neighbors'] = list(context)
+        proof['rival_neighbors'] = sorted([before,after] for before,after,_ in competing)
+    return proof
+
+
 def body_compound_observation(unit, observed, spellings, *, corroborated=False):
-    """Resolve one letter-for-letter split at a unique, chapter-attested body occurrence."""
+    """Resolve letter-for-letter splits at unique, chapter-attested body occurrences."""
     anchors,blocks,rivals = spellings
     text = unit['text']
-    sources = [block for block in unit['sources'] if block in blocks]
+    sources = [(block,blocks[block]) for block in unit['sources'] if block in blocks]
     candidates = [m for m in WORD.finditer(text) if m[0][0].isupper() and m[0].casefold() in anchors]
     if not sources or not candidates:
-        return observed, None
+        return observed,None
     expected,heard = comparison_tokens(text),comparison_tokens(observed)
-    if not (split:=only_split(expected,heard)):
-        return observed, None
-    site,pair = split
-    joined = ''.join(pair)
-    first,last = site['expected_token_range']
-    start = site['observed_token_range'][0]
-    for match in candidates:
-        if (match[0].casefold()!=joined or comparison_tokens(text[:match.start()])!=expected[:first]
-                or comparison_tokens(text[match.end():])!=expected[last:]):
-            continue
-        context = word_context(text,*match.span())
-        if not any(context):
-            continue
-        prefix = attached_prefix(text,match.start())
-        competing = rivals.get(pair,())
-        needs_corroboration = competing and (not prefix or any(before==prefix for before,_,_ in competing))
-        if needs_corroboration:
-            if (not corroborated or not all(context)
-                    or any(named or before==context[0] or after==context[1] for before,after,named in competing)):
-                continue
-        witnesses = []
-        for block in sources:
-            source = blocks[block]
-            for original in WORD.finditer(source):
-                if original[0]!=match[0] or word_context(source,*original.span())!=context:
-                    continue
-                if attached_prefix(source,original.start())!=prefix:
-                    continue
-                witnesses.append((block,original.span()))
-        if len(witnesses)!=1:
-            continue
-        if restored:=restore_split(observed,expected,heard,pair,start,match[0]):
-            normalized,raw = restored
-            [(block,span)] = witnesses
-            proof = {'printed':match[0], 'observed':raw, 'source_block':block,
-                     'source_range':list(span), 'chapter_title_blocks':sorted(anchors[joined]),
-                     'original_comparison_text':observed}
-            if needs_corroboration:
-                proof['source_neighbors'] = list(context)
-                proof['rival_neighbors'] = sorted([before,after] for before,after,_ in competing)
-            return normalized,proof
-    return observed, None
+    if not (splits:=split_sites(expected,heard)):
+        return observed,None
+    compared = observed
+    proofs = []
+    # Resolving from the end preserves the token positions of earlier splits.
+    for site,pair in reversed(splits):
+        joined = ''.join(pair)
+        first,last = site['expected_token_range']
+        start,end = site['observed_token_range']
+        match = next((m for m in candidates if m[0].casefold()==joined
+                      and comparison_tokens(text[:m.start()])==expected[:first]
+                      and comparison_tokens(text[m.end():])==expected[last:]),None)
+        proof = match and printed_body_compound(text,match,sources,rivals.get(pair,()),
+                                                corroborated=corroborated,multiple=len(splits)>1)
+        if not proof:
+            return observed,None
+        next_tokens = [*heard[:start],joined,*heard[end:]]
+        if not (restored:=restore_split(compared,next_tokens,heard,pair,start,match[0])):
+            return observed,None
+        compared,raw = restored
+        heard = next_tokens
+        proofs.append({**proof,'observed':raw,'chapter_title_blocks':sorted(anchors[joined])})
+    if heard!=expected:
+        return observed,None
+    proof = proofs[0] if len(proofs)==1 else {'sites':list(reversed(proofs))}
+    return compared,{**proof,'original_comparison_text':observed}
 
 
 def exact_corroboration(unit, first, second):
