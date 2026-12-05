@@ -239,6 +239,7 @@ def test_lexical_homophones_require_an_unambiguous_printed_word_site():
         ('I do not know the World Ranker.', 'I do not know the world rancor.'),
         ('The fire will raze this shed.', 'The fire will raise this shed.'),
         ('They were meting out punishment.', 'They were meeting out punishment.'),
+        ('A bite leaves a mark. It bites hard.', 'A bight leaves a mark. It bights hard.'),
     )
     for expected,observed in pairs:
         assert c(compare(expected,observed))==c(expected)
@@ -261,6 +262,7 @@ def test_lexical_homophones_require_an_unambiguous_printed_word_site():
         ('I do not know the World Ranker.', 'I do not know the world rank.'),
         ('The fire will raze this shed.', 'The fire will raise the shed.'),
         ('They were meting out punishment.', 'They were meeting their punishment.'),
+        ('It bites down hard.', 'It bits down hard.'),
     ):
         assert c(compare(source,observed))!=c(source)
 
@@ -355,6 +357,33 @@ def test_dialogue_reductions_preserve_the_object_and_the_rest_of_the_line():
     assert c("Stick with 'Em' and Jay.")!=c('Stick with them and Jay.')
     assert c("The report is in 'em.txt.")!=c('The report is in them.txt.')
     assert c("Open c'mon.txt.")!=c('Open come on.txt.')
+
+
+def test_colloquial_short_forms_match_only_expected_reading():
+    from audiobook.speech_compare import notation_observation
+
+    assert c("Wait, y'know what I meant.")==c('Wait, you know what I meant.')
+    assert c("Wait, y'know what I meant.")!=c('Wait, you know what you meant.')
+    assert c("Open y'know.txt.")!=c('Open you know.txt.')
+    pairs = [
+        ('It kind of worked.', 'It kinda worked.'),
+        ('I already knew that, kind of.', 'I already knew that, kinda.'),
+        ('He was going to save it.', 'He was gonna save it.'),
+        ("I'm not going to ask again.", "I'm not gonna ask again."),
+        ("She's probably gonna meet him.", "She's probably going to meet him."),
+    ]
+    for source,heard in pairs:
+        assert c(notation_observation(source,heard))==c(source)
+    for source,heard in [
+        ('It kind of worked.', 'It kinda failed.'),
+        ('She is going to Paris.', 'She is gonna Paris.'),
+        ('She is going to work.', 'She is gonna work.'),
+        ('She is going to see him.', "She isn't gonna see him."),
+        ('She is going to see him.', 'She is gonna see them.'),
+        ('Open kind of.txt.', 'Open kinda.txt.'),
+        ('It kind of worked, but it kind of worked.', 'It kinda worked, but it kinda worked.'),
+    ]:
+        assert c(notation_observation(source,heard))!=c(source)
 
 
 def test_marked_object_pronoun_with_a_particle_keeps_object_and_direction():

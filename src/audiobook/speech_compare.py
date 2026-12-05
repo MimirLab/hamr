@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v111'
+POLICY='bounded-english-composed-scale-typed-v112'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -91,6 +91,17 @@ HORSLEY=re.compile(r"(?<![\w'’\-])horsley(?![\w'’\-])",re.I)
 SPECIAL_NEGATIVES={"can't":'can',"won't":'will',"shan't":'shall'}
 FIRST_PERSON_DUNNO = re.compile(r"(?<![\w./'’\-‐‑])([Ii])[ \t]+dunno(?![\w/'’\-‐‑]|\.\w)")
 COME_ON_REDUCTION = re.compile(r"(?<![\w./'’\-‐‑])c['’]mon(?![\w/'’\-‐‑]|\.\w)",re.I)
+YOU_KNOW_REDUCTION = re.compile(r"(?<![\w./'’\-‐‑])y['’]know(?![\w/'’\-‐‑]|\.\w)",re.I)
+COLLOQUIAL_PHRASE = re.compile(
+    r"(?<![\w./'’\-‐‑])(?:(?P<qualifier>kind[ \t]+of|kinda)|(?P<prospective>going[ \t]+to|gonna))"
+    r"(?![\w/'’\-‐‑]|\.\w)",re.I)
+PROSPECTIVE_AUXILIARY = re.compile(
+    r"\b(?:am|is|are|was|were|be|been|(?:I|you|he|she|it|we|they)['’](?:m|s|re))"
+    r"(?:[ \t]+(?:not|just|probably|really)){0,2}[ \t]+$",re.I)
+PROSPECTIVE_VERB = re.compile(
+    r"[ \t]+(?:ask|be|call|claim|come|do|fall|find|get|give|go|help|hold|leave|lose|make|"
+    r"meet|move|rain|rile|save|see|stay|stop|take|tell|try|use|wait|walk|win)"
+    r"(?![\w/'’\-‐‑]|\.\w)",re.I)
 OBJECT_PRONOUN_REDUCTION = re.compile(
     r"(?<![\w./'’\-‐‑])((?i:among|for|in|of|to|with|without)[ \t]+)['‘’]em(?![\w/'’\-‐‑]|\.\w)")
 TAKE_OBJECT_REDUCTION = re.compile(
@@ -253,6 +264,31 @@ def word_context(text,start,end):
         return re.sub(r'\W','',items[-1 if last else 0]).casefold() if items else ''
 
     return adjacent(text[max(0,start-90):start],True),adjacent(text[end:end+90],False)
+
+
+def colloquial_phrase_observation(expected, observed):
+    """Match a supported spoken reduction at the same printed phrase."""
+    def sites(text):
+        for match in COLLOQUIAL_PHRASE.finditer(text):
+            start,end = match.span()
+            if match.lastgroup=='prospective' and (
+                    not PROSPECTIVE_AUXILIARY.search(text,max(0,start-50),start)
+                    or not PROSPECTIVE_VERB.match(text,end)):
+                continue
+            if any(anchor := word_context(text,start,end)):
+                yield (match.lastgroup,anchor),match
+
+    planned = list(sites(expected))
+    if not planned:
+        return observed
+    received = list(sites(observed))
+    source_counts = Counter(site for site,_ in planned)
+    heard_counts = Counter(site for site,_ in received)
+    spellings = {site:match[0] for site,match in planned if source_counts[site]==1}
+    for site,match in reversed(received):
+        if heard_counts[site]==1 and (printed := spellings.get(site)):
+            observed = observed[:match.start()]+printed+observed[match.end():]
+    return observed
 
 
 def plural_number_observation(expected,observed):
@@ -516,12 +552,14 @@ def dialect_spelling_matches(reference, index, observed):
 
 LEXICAL_HOMOPHONES = {left:right for pair in (
     # Each member has one identical reading in CMUdict 74790861.
-    ('axe','ax'),('beetles','beatles'),('boar','bore'),('grizzly','grisly'),
+    ('axe','ax'),('beetles','beatles'),('bite','bight'),('boar','bore'),('grizzly','grisly'),
     ('hoard','horde'),('hoards','hordes'),('motes','moats'),('roc','rock'),
     ('ranker','rancor'),('raze','raise'),
     ('soul','sole'),('steel','steal'),('sync','sink'),('threw','through'),('vise','vice'),
     # Cambridge gives the same stem pronunciation for meet and mete.
     ('meting','meeting'),
+    # Bite and bight retain the same voiceless plural ending.
+    ('bites','bights'),
 ) for left,right in (pair,pair[::-1])}
 RANK_LETTER_SPELLINGS = {'C':{'sea','see'}}
 
@@ -846,6 +884,7 @@ def notation_observation(expected, observed, *, name_roles=None, rank_evidence=N
     """Resolve ASR formatting that represents the chosen spoken reading."""
     observed=spoken_currency_observation(expected,observed)
     observed=compound_observation(expected,observed)
+    observed=colloquial_phrase_observation(expected,observed)
     observed=saint_place_observation(expected,observed)
     observed=roman_part_observation(expected,observed)
     ranked=roman_rank_observation(expected,observed)
@@ -1151,6 +1190,7 @@ def comparison_tokens(text):
     # Preserve the explicit subject and negation of this reduced spoken form.
     text=FIRST_PERSON_DUNNO.sub(r'\1 do not know',text)
     text=COME_ON_REDUCTION.sub('come on',text)
+    text=YOU_KNOW_REDUCTION.sub('you know',text)
     text=OBJECT_PRONOUN_REDUCTION.sub(r'\1them',text)
     text=TAKE_OBJECT_REDUCTION.sub(r'\1them',text)
     text=PREDICATIVE_COPULA.sub(r'\1 is',text)
