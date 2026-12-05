@@ -56,20 +56,24 @@ def local_word_evidence(reference, primary, secondary, named_phrases=()):
     return {'primary_source_ranges': sites[0], 'secondary_source_ranges': sites[1]}
 
 
-def check_roman_ranks(store,job,targets,roles,primary,python,model,*,saved=None,recheck=False):
+def check_notation_confirmations(store,job,targets,roles,primary,python,model,*,saved=None,recheck=False):
     from .qa_cache import model_fingerprint, observe_subset, reading
 
     identity, observed = observe_subset(
         store,job,targets,python,model,{model_fingerprint(primary)},
-        label='Speech QA Roman-rank checks',saved=saved,recheck=recheck,stage='roman_ranks')
+        label='Speech QA notation checks',saved=saved,recheck=recheck,stage='roman_ranks')
     for unit,row in targets:
+        brief = bool(row.get('brief_negation_observation'))
+        field = 'brief_negation_readback' if brief else 'roman_rank_readback'
         if raw:=observed.get(unit['id']):
-            ranks = row['roman_rank_observation'].get('printed_title_ranks',())
+            ranks = row.get('roman_rank_observation',{}).get('printed_title_ranks',())
             secondary = reading(unit,row,raw,roles,identity,printed_title_ranks=ranks)
-            row['roman_rank_readback'] = {**secondary,'observation':raw}
+            row[field] = {**secondary,'observation':raw}
             if secondary['matches_reading']:
                 continue
-        row['flags'].append('Roman-rank notation matches the printed value. Verify the complete reading with an independent observer.')
+        flag = ('The shortened negation matches the planned phrase. Check the complete reading with an independent observer.'
+                if brief else 'Roman-rank notation matches the printed value. Verify the complete reading with an independent observer.')
+        row['flags'].append(flag)
     return identity
 
 

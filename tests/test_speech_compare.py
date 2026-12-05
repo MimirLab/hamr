@@ -404,6 +404,53 @@ def test_first_person_dunno_retains_the_subject_and_negation():
     assert c('I dunno.md')!=c('I do not know.md')
 
 
+def test_brief_subjectless_negation_retains_the_other_words():
+    from audiobook.speech_compare import notation_observation
+
+    source = '“Don’t know,” she whispered.'
+    evidence = {}
+    normalized = notation_observation(source,'Dunno, she answered.',brief_negation_evidence=evidence)
+    assert c(normalized)==c('Don’t know, she answered.')
+    assert c(normalized)!=c(source)
+    assert evidence['reductions'][0]['observed']=='Dunno'
+    for heard in ('I dunno, she whispered.', 'Dunno why, she whispered.', 'Know, she whispered.'):
+        assert c(notation_observation(source,heard))!=c(source)
+    assert c(notation_observation('Don’t know.','Dunno.'))==c('Don’t know.')
+
+
+def test_terminal_too_matches_the_same_spoken_site_without_erasing_quantities():
+    from audiobook.pipeline import critical
+    from audiobook.speech_compare import notation_observation
+
+    source = 'He upgraded it to B-rank too—then they left.'
+    for spoken in ('two','2'):
+        heard = f'He upgraded it to B rank {spoken}. Then they left.'
+        assert 'quantity' not in critical(source,heard)
+    result = notation_observation('She noticed the red marks too. He closed the book.',
+                                  'She noticed the marks two. He closed the book.')
+    assert c(result)==c('She noticed the marks too. He closed the book.')
+    assert c(result)!=c('She noticed the red marks too. He closed the book.')
+    for heard in ('She noticed those 2.5 marks.', 'She noticed those 2,000.', 'She noticed those three.'):
+        assert 'quantity' in critical('She noticed those too.',heard)
+    assert 'quantity' in critical('She printed two copies.','She printed too copies.')
+    repeated = 'She liked those two. He smiled. She liked those too. He smiled.'
+    ambiguous = 'She liked those two. He smiled. She liked those two. He smiled.'
+    assert notation_observation(repeated,ambiguous)==ambiguous
+
+
+def test_footlong_compound_retains_other_words_and_units():
+    from audiobook.pipeline import critical
+    from audiobook.speech_compare import notation_observation
+
+    source = 'He watched a footlong crack in the glass.'
+    recognized = 'He saw a foot-long crack in the glass.'
+    assert 'math_or_unit' not in critical(source,recognized)
+    assert c(notation_observation(source,recognized))==c('He saw a footlong crack in the glass.')
+    for changed in ('He watched a yard-long crack in the glass.',
+                    'He watched a two-foot-long crack in the glass.'):
+        assert critical(source,changed) & {'quantity','math_or_unit'}
+
+
 def test_marked_colloquial_whooping_keeps_other_words_in_review():
     printed = 'Leave soon, or the guard will give you an ass whooping.'
     assert c(printed)==c('Leave soon, or the guard will give you an ass whoopin\'.')

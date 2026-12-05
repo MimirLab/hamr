@@ -1,5 +1,6 @@
 # hamr development
 
+- Speech review recognizes a printed clause-ending “too” that a verifier writes as “two,” and matches the joined and hyphenated spellings of “footlong.” A short “dunno” reading can match “don’t know” at the same source occurrence. A second reader verifies the surrounding words before that reading clears review.
 - Displayed speech roles can use an explicit electronic treatment. Previews and speech checks use the treated recordings, and publication records the treatment and recording hashes.
 - Full Cast can recover a spoken turn after a malformed quotation boundary when the printed speaker evidence identifies the new turn. The original reading words are preserved.
 - Speech review can match a number in an italicized title to the same printed Roman numeral. The check uses the exact source occurrence and a separate reading of the same recording. Changed numbers and words remain reviewable.

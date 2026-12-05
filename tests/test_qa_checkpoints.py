@@ -1300,6 +1300,35 @@ def test_italic_title_number_requires_source_mark_and_independent_agreement(
     assert calls==[]
 
 
+@pytest.mark.parametrize('other', ['Don’t know, she said.', 'Don’t know, she guessed.'])
+def test_brief_negation_requires_complete_independent_readback(case,monkeypatch,other):
+    store,jid,primary,calls,_,add_clips = case
+    job = store.get(jid)
+    unit = job['plan']['utterances'][0]
+    unit['text'] = '“Don’t know,” she said.'
+    job['plan']['utterances'] = [unit]
+    job['plan']['plan_sha256'] = key(job['plan'])
+    store.save(job)
+    add_clips()
+    clip = clip_key(unit,job)
+    receipt = valid_clip(store,clip)
+    secondary = {'model_files':{'model.bin':'independent brief negation readback'}}
+    for identity,text in ((primary,'Dunno, she said.'),(secondary,other)):
+        cache.write_observation(store,clip,receipt,identity,
+                                {'text':text,'segments':[],'seconds':3,'timing_kind':'unavailable'})
+    monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
+                        secondary if model==Path('negation-readback') else primary)
+    check_needed = other != 'Don’t know, she said.'
+    result = qa(case,require_review=True,second_model=Path('negation-readback'))
+    assert result['flagged_passages']==int(check_needed)
+    saved = loadjson(store.path(job)/'qa-r1.json')['rows'][0]
+    assert saved['brief_negation_observation']['reductions'][0]['observed']=='Dunno'
+    assert saved['brief_negation_readback']['text']==other
+    assert saved['brief_negation_readback']['matches_reading'] is not check_needed
+    assert check(store,jid,None,None,recheck=True)['flagged_passages']==int(check_needed)
+    assert calls==[]
+
+
 def test_meaning_disagreements_require_two_exact_readbacks_and_preserve_listening_holds(case,monkeypatch):
     from audiobook import checks_setup
     from audiobook.qa import flag, QUANTITY_REVIEW

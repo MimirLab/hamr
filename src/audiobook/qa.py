@@ -371,13 +371,14 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             plausible=[s for s in row['segments'] if s['start']<row['audio_seconds']+.1]
             observed=audible_text(row,row['audio_seconds'])
             lexical = performance.lexical_observation(u,observed)
-            rank_evidence = {}
+            rank_evidence, brief_negation = {}, {}
             if ranks := title_ranks.get(u['id']):
                 compared, resolved = title_number_observation(lexical,ranks)
                 if resolved:
                     rank_evidence.update(observed_rank_text=lexical,printed_title_ranks=resolved)
                 lexical = compared
-            comparison_text=notation_observation(u['text'],lexical,name_roles=roles,rank_evidence=rank_evidence)
+            comparison_text=notation_observation(u['text'],lexical,name_roles=roles,rank_evidence=rank_evidence,
+                                                 brief_negation_evidence=brief_negation)
             comparison_text,chapter_spelling=compound_observation(u,comparison_text,chapter_spellings)
             comparison_text,body_spelling=body_compound_observation(u,comparison_text,story_spellings)
             comparison_text,display_transition=transition_observation(u,comparison_text,displays)
@@ -442,6 +443,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 rows[-1]['display_transition_resolution'] = display_transition
             if rank_evidence:
                 rows[-1]['roman_rank_observation'] = rank_evidence
+            if brief_negation:
+                rows[-1]['brief_negation_observation'] = brief_negation
             if event:=(u.get('performance') or {}).get('event'):
                 rows[-1]['expected_intentional_event']={k:event[k] for k in ('kind','position')}
             if reaction:=u.get('reaction'):
@@ -483,7 +486,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         timing_observers = {}
         if require_review:
             from . import qa_word_timing
-            from .qa_word_corroboration import check_internal_gaps, check_meaning, check_roman_ranks, check_words
+            from .qa_word_corroboration import check_internal_gaps, check_meaning, check_notation_confirmations, check_words
 
             word_observer = check_words(store,j,disputes,roles,observer,python,second_model,
                                         saved=saved_word_observer,recheck=recheck)
@@ -504,10 +507,11 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                     errors -= row['word_errors']
                     row.update(flags=[],word_errors=0,wer=0,comparison_text=row['expected'])
                     row.pop('residual_word_edits',None)
-            rank_targets = [(u,row) for u,row in zip(utterances,rows,strict=True)
-                            if row.get('roman_rank_observation') and not row['flags']]
-            rank_observer = check_roman_ranks(store,j,rank_targets,roles,observer,python,second_model,
-                                              saved=saved_rank_observer,recheck=recheck)
+            notation_targets = [(u,row) for u,row in zip(utterances,rows,strict=True)
+                                if (row.get('roman_rank_observation') or row.get('brief_negation_observation'))
+                                and not row['flags']]
+            rank_observer = check_notation_confirmations(store,j,notation_targets,roles,observer,python,second_model,
+                                                         saved=saved_rank_observer,recheck=recheck)
             gap_observer = check_internal_gaps(store,j,zip(utterances,rows,strict=True),roles,observer,
                                                python,second_model,saved=saved_gap_observer,recheck=recheck)
             errors += sum(row['word_errors']-row['internal_gap_resolution']['original_word_errors']

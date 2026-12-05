@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v138'
+POLICY='bounded-english-composed-scale-typed-v139'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -64,7 +64,7 @@ PENCE_COMPOUND=re.compile(r'\b('+'|'.join((*SMALL[2:11],'twelve'))+r')pence\b',r
 BOUNDARY_COMPOUNDS=(
     ('ante','room'),('any','one'),('arm','chair'),('artillery','man'),('artillery','men'),
     ('bake','house'),('crystal','back'),('every','one'),
-    ('farm','hand'),('first','rate'),('good','night'),('harbor','master'),('harbor','masters'),
+    ('farm','hand'),('first','rate'),('foot','long'),('good','night'),('harbor','master'),('harbor','masters'),
     ('iron','work'),('jelly','fish'),('letter','press'),('man','servant'),
     ('mid','air'),('mid','day'),('mini','map'),('motor','car'),('note','paper'),('pen','holder'),
     ('pigeon','holes'),('pin','cushion'),('plain','clothes'),('plain','spoken'),
@@ -99,8 +99,12 @@ FIRST_PERSON_DUNNO = re.compile(r"(?<![\w./'’\-‐‑])([Ii])[ \t]+dunno(?![\w
 COME_ON_REDUCTION = re.compile(r"(?<![\w./'’\-‐‑])c['’]mon(?![\w/'’\-‐‑]|\.\w)",re.I)
 YOU_KNOW_REDUCTION = re.compile(r"(?<![\w./'’\-‐‑])y['’]know(?![\w/'’\-‐‑]|\.\w)",re.I)
 COLLOQUIAL_PHRASE = re.compile(
-    r"(?<![\w./'’\-‐‑])(?:(?P<qualifier>kind[ \t]+of|kinda)|(?P<prospective>going[ \t]+to|gonna))"
+    r"(?<![\w./'’\-‐‑])(?:(?P<qualifier>kind[ \t]+of|kinda)|(?P<prospective>going[ \t]+to|gonna)"
+    r"|(?P<brief_negation>dunno|don['’]t[ \t]+know|do[ \t]+not[ \t]+know)|(?P<additive>too|two|2))"
     r"(?![\w/'’\-‐‑]|\.\w)",re.I)
+BRIEF_NEGATION_START = re.compile(r"""(?:\A|[.!?…\n"“‘])[ \t]*$""")
+BRIEF_NEGATION_END = re.compile(r"""[ \t]*(?:[,.;!?…—"”’]|$)""")
+ADVERB_END = re.compile(r'(?![.,]\d)[ \t]*(?:[.!?,;…—–]|$)')
 PROSPECTIVE_AUXILIARY = re.compile(
     r"\b(?:am|is|are|was|were|be|been|(?:I|you|he|she|it|we|they)['’](?:m|s|re))"
     r"(?:[ \t]+(?:not|just|probably|really)){0,2}[ \t]+$",re.I)
@@ -286,7 +290,7 @@ def word_context(text,start,end):
     return adjacent(text[max(0,start-90):start],True),adjacent(text[end:end+90],False)
 
 
-def colloquial_phrase_observation(expected, observed):
+def colloquial_phrase_observation(expected, observed, *, brief_negation_evidence=None):
     """Match a supported spoken reduction at the same printed phrase."""
     def sites(text):
         for match in COLLOQUIAL_PHRASE.finditer(text):
@@ -295,7 +299,13 @@ def colloquial_phrase_observation(expected, observed):
                     not PROSPECTIVE_AUXILIARY.search(text,max(0,start-50),start)
                     or not PROSPECTIVE_VERB.match(text,end)):
                 continue
-            if any(anchor := word_context(text,start,end)):
+            if match.lastgroup=='brief_negation' and (
+                    not BRIEF_NEGATION_START.search(text,max(0,start-32),start)
+                    or not BRIEF_NEGATION_END.match(text,end)):
+                continue
+            if match.lastgroup=='additive' and not ADVERB_END.match(text,end):
+                continue
+            if any(anchor := word_context(text,start,end)) or match.lastgroup=='brief_negation':
                 yield (match.lastgroup,anchor),match
 
     planned = list(sites(expected))
@@ -304,9 +314,14 @@ def colloquial_phrase_observation(expected, observed):
     received = list(sites(observed))
     source_counts = Counter(site for site,_ in planned)
     heard_counts = Counter(site for site,_ in received)
-    spellings = {site:match[0] for site,match in planned if source_counts[site]==1}
+    spellings = {site:match[0] for site,match in planned if source_counts[site]==1
+                 and (site[0]!='additive' or match[0]=='too')}
     for site,match in reversed(received):
         if heard_counts[site]==1 and (printed := spellings.get(site)):
+            if (brief_negation_evidence is not None and site[0]=='brief_negation'
+                    and (printed.casefold()=='dunno')!=(match[0].casefold()=='dunno')):
+                brief_negation_evidence.setdefault('reductions',[]).append({
+                    'printed':printed,'observed':match[0],'neighbors':site[1]})
             observed = observed[:match.start()]+printed+observed[match.end():]
     return observed
 
@@ -934,7 +949,7 @@ def copyright_account_observation(expected, observed):
     return observed
 
 
-def notation_observation(expected, observed, *, name_roles=None, rank_evidence=None):
+def notation_observation(expected, observed, *, name_roles=None, rank_evidence=None, brief_negation_evidence=None):
     """Resolve ASR formatting that represents the chosen spoken reading."""
     from .web_reading import compact_observation
 
@@ -943,7 +958,7 @@ def notation_observation(expected, observed, *, name_roles=None, rank_evidence=N
         return expected
     observed=spoken_currency_observation(expected,observed)
     observed=compound_observation(expected,observed)
-    observed=colloquial_phrase_observation(expected,observed)
+    observed=colloquial_phrase_observation(expected,observed,brief_negation_evidence=brief_negation_evidence)
     observed=saint_place_observation(expected,observed)
     observed=roman_part_observation(expected,observed)
     ranked=roman_rank_observation(expected,observed)

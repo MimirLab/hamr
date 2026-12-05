@@ -175,7 +175,7 @@ def snapshot(store, job):
         second = (comparison or row.get('replacement_opening_confirmation')
                   or row.get('replacement_ending_confirmation')
                   or row.get('internal_gap_resolution')
-                  or row.get('roman_rank_readback') or {}).get('text')
+                  or row.get('roman_rank_readback') or row.get('brief_negation_readback') or {}).get('text')
         if second is None:
             second = (row.get('challenger_observation') or {}).get('text')
         if second is None and row and secondary and clip_key(u,job)==clip:
