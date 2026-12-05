@@ -678,6 +678,63 @@ def answers_from_reflection(sequence,pos,scene):
         yield assignments(thinker,reply),[*before,*verified_parts((sequence.blocks[pos-1],)),*after],set()
 
 
+
+NAMED_LISTENER_BEAT = re.compile(
+    rf'(?P<actor>{NAME}) (?:(?:just|merely|only) )?(?:blinked|stared|hesitated)'
+    r'(?: at (?:him|her|them))?\.')
+OBSERVES_LISTENER = re.compile(
+    r"(?:(?:…|\.{3})[ \t]*)?you (?:don['’]t|do not|haven['’]t|have not) "
+    r'(?:know|understand|recognize|recognise|realize|realise|remember)\b[^.!?]{1,95}[,.?]',re.I)
+POLAR_REPLY = re.compile(r'(?:no|yes|yeah|nope|yep)[.!]',re.I)
+GROUP_LOOKS = re.compile(r'They (?:all )?(?:stared|looked|gazed) (?:[a-z]+ly )?at (?P<listener>him|her)\.')
+SPEAKER_RECOILS = re.compile(r'(?P<actor>He|She) (?:winced|flinched|hesitated)\.[ \t]*')
+SELF_CORRECTION = re.compile(r'(?:(?:…|\.{3})[ \t]*)?(?:never[ \t]*mind|sorry|I mean)[.,!]',re.I)
+
+
+def answers_after_a_witnessed_restart(sequence,pos,scene):
+    """Read a short answer by the named listener whose reaction prompted the question."""
+    reply = sequence.row(pos,scene,1)
+    if not bare(reply) or not POLAR_REPLY.fullmatch(reply.words()):
+        return
+    question = sequence.row(pos-1,scene,1)
+    count = len(sequence.turns.get(pos-3,()))
+    cutoff = sequence.row(pos-3,scene,count) if count in (1,2) else None
+    bridge = sequence.text(pos-2)
+    if (not question or question.before.strip() or not cutoff or not bare(cutoff)
+            or not cutoff.quotes[-1]['mixed_delimiters'] or not cutoff.text.rstrip().endswith('“')
+            or sequence.turns.get(pos-2) or not bridge or not (motion:=NAMED_LISTENER_BEAT.fullmatch(bridge))
+            or not OBSERVES_LISTENER.fullmatch(question.words())
+            or question.quotes[0].get('basis')!='explicit_reporting_clause'):
+        return
+    listener = sequence.names(scene).get(motion['actor'])
+    asker = sequence.owner(question)
+    if (listener and asker and listener!=asker and sequence.owner(reply) in (None,listener)
+            and all(sequence.speaker(q) in (None,asker) for q in cutoff.quotes)
+            and (count==1 or cutoff.quotes[0].get('basis')=='explicit_reporting_clause'
+                 and sequence.speaker(cutoff.quotes[0])==asker)
+            and (proof:=sequence.proof(pos-3,pos,scene,{asker,listener}))):
+        yield assignments(listener,reply),proof,set()
+
+
+def corrects_own_words_after_a_group_reaction(sequence,pos,scene):
+    """Resume a named speaker's words after listeners react to that speaker."""
+    reply = sequence.row(pos,scene,1)
+    if (not reply or reply.after.strip() or not reply.quotes[0]['mixed_delimiters']
+            or not (beat:=SPEAKER_RECOILS.fullmatch(reply.before)) or not SELF_CORRECTION.match(reply.words())):
+        return
+    initial = sequence.row(pos-2,scene,2)
+    bridge = sequence.text(pos-1)
+    if (not initial or not bare(initial) or not any(quote['mixed_delimiters'] for quote in initial.quotes)
+            or initial.quotes[0].get('basis')!='explicit_reporting_clause'
+            or sequence.turns.get(pos-1) or not bridge or not (gaze:=GROUP_LOOKS.fullmatch(bridge))):
+        return
+    pronoun = {'him':'he','her':'she'}[gaze['listener']]
+    speaker = sequence.owner(initial)
+    if (speaker and pronoun==beat['actor'].casefold() and compatible(sequence.roles[speaker],pronoun)
+            and sequence.owner(reply) in (None,speaker)
+            and (proof:=sequence.proof(pos-2,pos,scene,{speaker}))):
+        yield assignments(speaker,reply),proof,set()
+
 def witnessed_turns(sequence, *, identity_revision=0):
     for pos,group in sequence.turns.items():
         scene = group[0]['scene']
@@ -699,6 +756,9 @@ def witnessed_turns(sequence, *, identity_revision=0):
                 yield from lowers_price_after_silence(sequence,pos,scene)
             if identity_revision>=246:
                 yield from answers_from_reflection(sequence,pos,scene)
+            if identity_revision>=283:
+                yield from answers_after_a_witnessed_restart(sequence,pos,scene)
+                yield from corrects_own_words_after_a_group_reaction(sequence,pos,scene)
         elif len(group)==2:
             yield from refuses_addressed_instruction(sequence,pos,scene)
             yield from explains_own_comparison(sequence,pos,scene)

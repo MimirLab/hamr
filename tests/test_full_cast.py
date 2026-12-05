@@ -10192,3 +10192,106 @@ def test_writing_near_a_turn_does_not_suppress_reported_speech(passage):
     result = plan(doc,{'full_cast':True})
     quote, = result['full_cast']['quotation_fragments']
     assert 'narrative_use' not in quote
+
+
+@pytest.mark.parametrize(('paragraphs','expected'),[
+    (['"Wait!” Ivo blinked. “I know where she went.”', 'They shut the gate.',
+      '“Lead the way,” said Mira.'],
+     ['"Wait!”','“I know where she went.”','“Lead the way,”']),
+    (['“Have you heard it?" asked Mira, turning toward the sound. Gently she closed the door. “We should go.”',
+      'They took the stairs.','“Watch your step,” said Ivo.'],
+     ['“Have you heard it?"','“We should go.”','“Watch your step,”']),
+    (['“That did it," gasped Mira; her voice sounded thin, awed. “Look at the clouds!”',
+      'The people went back inside.','“Too late,” said Ivo.'],
+     ['“That did it,"','“Look at the clouds!”','“Too late,”']),
+    (['“If he read the warning… “','Ivo just blinked at her.',
+      '“But he cannot read,” said Mira, blinking.','“Oh.”'],
+     ['“If he read the warning… “','“But he cannot read,”','“Oh.”']),
+])
+def test_mixed_quote_restarts_keep_the_narrated_beat_outside_dialogue(paragraphs,expected):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    document = Document('The stairs','text','mixed-quotation-restart',[
+        Block(str(index),text,{}) for index,text in enumerate(paragraphs)])
+    old,new = [plan(document,{'full_cast':True},rule_revision=rule) for rule in ('faithful-399',RULES)]
+    assert [word for unit in old['utterances'] for word in words(unit['text'])]==[
+        word for unit in new['utterances'] for word in words(unit['text'])]
+    quotes = new['full_cast']['quotation_fragments']
+    assert [paragraphs[int(part['block'])][part['start']:part['end']]
+            for quote in quotes for part in quote['parts']]==expected
+    assert all(len(quote['parts'])==1 for quote in quotes)
+    for unit in new['utterances']:
+        if any(beat in unit['text'] for beat in ('blinked','gasped','took the stairs','closed the door','shut the gate')):
+            assert unit['cast']['speaker']=='narrator'
+
+
+def test_mixed_quote_restart_preserves_a_corroborated_continued_paragraph():
+    document = Document('The stairs','text','valid-multiple-quote-paragraphs',[
+        Block('lead','“It started at dusk.',{}),
+        Block('tail','“We waited all night,” said Mira.',{}),
+    ])
+    result = plan(document,{'full_cast':True})
+    quote, = result['full_cast']['quotation_fragments']
+    assert quote['continued']
+    assert [part['block'] for part in quote['parts']]==['lead','tail']
+
+
+@pytest.mark.parametrize(('gaze','expected'), [('her','Mira'),('him',None)])
+def test_speaker_can_correct_her_words_after_people_react_to_her(gaze,expected):
+    blocks = [
+        Block('lead','"I know how to do that!" said Mira. She turned toward them. "I always stay calm!”',{}),
+        Block('reaction',f'They all stared blankly at {gaze}.',{}),
+        Block('repair','She winced. "...Nevermind. Can you show me?”',{}),
+    ]
+    document = Document('The stairs','text','mixed-quote-speaker-correction',blocks)
+    cast = plan(document,{'full_cast':True})['full_cast']
+    roles = {r['id']:r['label'] for r in cast['roles']}
+    initial,continuation,repair = cast['quotation_fragments']
+    assert roles[initial['speaker']]==roles[continuation['speaker']]=='Mira'
+    assert roles.get(repair['speaker'])==expected
+    if expected:
+        assert [p['block'] for p in repair['attribution_witness']['parts']]==[b.id for b in blocks]
+
+
+@pytest.mark.parametrize('lead',['','“The relief valve,” said Mira, pointing to the wall. '])
+def test_named_confused_listener_answers_a_restarted_explanation(lead):
+    paragraphs = ['“The valve is over there,” said Ivo.',
+                  lead+'“You would look for the relief valve if you… “','Ivo just blinked at her.',
+                  '“... You don’t know what that is,” said Mira, blinking.','“No.”']
+    document = Document('The stairs','text','mixed-quote-named-listener',[
+        Block(str(index),text,{}) for index,text in enumerate(paragraphs)])
+    cast = plan(document,{'full_cast':True})['full_cast']
+    roles = {r['id']:r['label'] for r in cast['roles']}
+    assert roles[cast['quotation_fragments'][-1]['speaker']]=='Ivo'
+    assert [p['block'] for p in cast['quotation_fragments'][-1]['attribution_witness']['parts']]==['1','2','3','4']
+
+
+@pytest.mark.parametrize(('tail','owner'), [('', 'Mira'),(' said Ivo.','Ivo')])
+def test_mixed_quotation_keeps_continuation_unless_the_next_quote_has_its_own_report(tail,owner):
+    paragraph = '“That did it," gasped Mira; her voice sounded thin, awed. "Look at the clouds!”'+tail
+    document = Document('The stairs','text','mixed-quote-continuation-ownership',[Block('scene',paragraph,{})])
+    result = plan(document,{'full_cast':True})
+    cast = result['full_cast']
+    roles = {r['id']:r['label'] for r in cast['roles']}
+    first,continuation = cast['quotation_fragments']
+    assert roles[first['speaker']]=='Mira'
+    assert roles[continuation['speaker']]==owner
+    assert any('her voice sounded thin' in u['text'] and u['cast']['speaker']=='narrator'
+               for u in result['utterances'])
+
+
+def test_reported_mixed_sibling_retains_its_witnessed_closing_mark():
+    paragraphs = [
+        '“The ferry is still running," said Noor. "We can get to the pier before sunset?” '
+        'He glanced at the platform. They shrugged. “We can ask the conductor.”',
+        '"Tickets are needed after five," said Mira.',
+        'She checked the display and put on her coat.',
+    ]
+    document = Document('The stairs','text','witnessed-mixed-sibling-precedence',[
+        Block(str(index),text,{}) for index,text in enumerate(paragraphs)])
+    cast = plan(document,{'full_cast':True})['full_cast']
+    assert [paragraphs[int(p['block'])][p['start']:p['end']] for q in cast['quotation_fragments']
+            for p in q['parts']]==[
+                '“The ferry is still running,"','"We can get to the pier before sunset?”',
+                '“We can ask the conductor.”','"Tickets are needed after five,"']

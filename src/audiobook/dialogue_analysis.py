@@ -181,7 +181,7 @@ REPORTED_QUOTE_RESTART = re.compile(
     rf'[ \t]*\n\n[ \t]*"[^"“”\n]+[,.!?…—–]"[ \t]+(?:said|asked|replied|answered)[ \t]+'
     rf'{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}(?=[ \t]*[,.!?])')
 REPORTED_CURLY_QUOTE_RESTART = re.compile(
-    rf'[ \t]*\n\n[ \t]*“[^"“”\n]+[,.!?…—–]”[ \t]+(?:said|asked|replied|answered)[ \t]+'
+    rf'[ \t]*\n\n[ \t]*(?P<quote>“[^"“”\n]+[,.!?…—–]”)[ \t]+(?:said|asked|replied|answered)[ \t]+'
     rf'(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})(?=[ \t]*[,.!?])')
 ADVERBIAL_REPORTED_QUOTE_RESTART = re.compile(
     r'[ \t]*\n\n[ \t]*"[^"“”\n]+[,.!?…—–]"[ \t]+(?:said|asked|replied|answered)[ \t]+'
@@ -442,7 +442,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
                interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
                mixed_quote_bridges=False, causal_elisions=False, audible_quote_asides=False,
-               curly_reported_restart=False, live_speech=False, office_replies=False):
+               curly_reported_restart=False, live_speech=False, office_replies=False, witnessed_restarts=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -466,7 +466,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            malformed_speech_boundaries=malformed_speech_boundaries,
                            interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges,
                            audible_quote_asides=audible_quote_asides,curly_reported_restart=curly_reported_restart,
-                           live_speech=live_speech,office_replies=office_replies)
+                           live_speech=live_speech,office_replies=office_replies,
+                           witnessed_restarts=witnessed_restarts)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -499,7 +500,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 malformed_speech_boundaries=malformed_speech_boundaries,
                                 interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges,
                                 audible_quote_asides=audible_quote_asides,curly_reported_restart=curly_reported_restart,
-                                live_speech=live_speech,office_replies=office_replies)
+                                live_speech=live_speech,office_replies=office_replies,
+                                witnessed_restarts=witnessed_restarts)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -588,7 +590,7 @@ CUTOFF_BEFORE_COMPLETE_QUOTE = re.compile(
     rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})[ \t]+'
     r'(?:flinched|blinked|froze|paused|(?:looked|seemed|appeared) [^\W\d_]+(?: [^\W\d_]+)?)'
     r'(?:,[ \t]+(?:as if|as though|like)[ \t]+[^.!?;:“”"\r\n]{1,110})?\.'
-    r'[ \t]+“[^“”"\r\n]{1,240}[.!?…—–]”[ \t]*(?=\n\n|\Z)')
+    r'[ \t]+(?P<quote>“[^“”"\r\n]{1,240}[.!?…—–]”)[ \t]*(?=\n\n|\Z)')
 REVERSED_SPEECH_PREFIX = re.compile(
     rf'[ \t]+(?:he|she|I) (?:said|called|whispered|replied)\.[ \t]+'
     rf'{PERSON_TOKEN} (?:froze|flinched|blinked|paused|started)\.[ \t]*')
@@ -612,6 +614,51 @@ def unclosed_speech_before_echo(text,position,opening):
     word = re.escape(echo['echo'])
     if re.search(rf'\b{word}\b[^"“”\n.!?]{{0,42}}[.!?]$',text[opening['start']:end],re.I):
         return end
+
+
+
+POSTPOSED_RESTART_VERB = rf'(?:{REPORT_VERB}|gasped|rasped|muttered|cried|groaned|hissed)'
+RESTART_REPORT = rf'[ \t]+(?:{REPORT_SUBJECT} {POSTPOSED_RESTART_VERB}|{POSTPOSED_RESTART_VERB} {REPORT_SUBJECT})'
+REPORTED_RESTART_BEAT = re.compile(
+    RESTART_REPORT+r'(?:[,;][ \t]+[^.!?;:“”"\r\n]{1,90}|[ \t]+(?:rushing|turning|looking|nodding|pointing|waving|gesturing|leaning)'
+    r'\b[^.!?;:“”"\r\n]{0,70})?\.'
+    r'(?:[ \t]+(?:He|She|They|His|Her|Their|[A-Z][a-z]+ly)\b[^.!?;:“”"\r\n]{2,135}\.){0,2}'
+    rf'[ \t]+(?P<quote>{BOUNDED_QUOTED_SENTENCE})')
+CONTINUING_RESTART_BEAT = re.compile(
+    RESTART_REPORT+
+    r'(?:, (?:shaking (?:his|her|their) head|nodding|blinking|frowning|wincing|(?:a little |faintly )?[a-z]+ed)'
+    r'| (?:rushing|turning|looking|nodding|pointing|waving|gesturing|leaning)\b[^.!?;:“”"\r\n]{0,70}'
+    r'|; (?:his|her|their) voice (?:sounded|was|came out) [^.!?;:“”"\r\n]{1,65})?\.'
+    r'(?:[ \t]+(?:He|She|They) (?:swam|walked|stepped|moved|turned|leaned)\b[^.!?;:“”"\r\n]{1,100}\.'
+    r'|[ \t]+(?:His|Her|Their) (?:hair|hands|clothes|cheeks) (?:had |had gone |was |were )'
+    r'[^.!?;:“”"\r\n]{1,100}\.)?'
+    rf'[ \t]+{BOUNDED_QUOTED_SENTENCE}')
+RESTART_REACTION = re.compile(
+    rf'[ \t]*\n\n[ \t]*(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
+    r'(?:(?:just|only|merely|[a-z]+ly) )?(?:blinked|flinched|froze|paused)'
+    r'(?: at (?:him|her|them|me))?\.')
+
+
+def witnessed_quote_restart(text,position,opening):
+    """Find the independent reply that corroborates a mismatched closing mark."""
+    start = opening['start']
+    character = text[position]
+    if opening['continued_at'] or '\n' in text[start:position]:
+        return None
+    if ((opening['opening'],character) in (('"','”'),('“','"'))
+            and text[position-1] in ',.!?…'):
+        if sibling:=REPORTED_RESTART_BEAT.match(text,position+1):
+            return sibling
+        if ((reaction:=CUTOFF_BEFORE_COMPLETE_QUOTE.match(text,position+1))
+                and person_name(reaction['actor'])):
+            return reaction
+    if (opening['opening']==character=='“'
+            and text[max(start+1,position-8):position].rstrip(' \t').endswith(('…','...','—','–'))
+            and (beat:=RESTART_REACTION.match(text,position+1)) and person_name(beat['actor'])):
+        report = REPORTED_CURLY_QUOTE_RESTART.match(text,beat.end())
+        if report and person_name(report['actor']):
+            return report
+    return None
 
 
 def closes_before_action(text, position, opening, *, narrated_quote_restarts=False, named_cutoff_beats=False,
@@ -655,7 +702,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
                     interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
                     mixed_quote_bridges=False, audible_quote_asides=False, curly_reported_restart=False,
-                    live_speech=False, office_replies=False):
+                    live_speech=False, office_replies=False, witnessed_restarts=False):
     if office_replies:
         from .dialogue_live_speech import unclosed_office_reply
 
@@ -817,6 +864,10 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
               and (not (name:=tail.groupdict().get('name')) or person_name(name))):
             if tail['quote']:
                 sibling_ends[tail.start('quote')] = tail.end('quote')-1
+            closes = mixed = True
+        elif (witnessed_restarts and len(stack)==1
+              and (restart:=witnessed_quote_restart(text,position,stack[-1]))):
+            sibling_ends[restart.start('quote')] = restart.end('quote')-1
             closes = mixed = True
         elif stack and character == '"' and stack[-1]['closing'] == '”' and before in '.!?,;:':
             paragraph_end = text.find('\n\n', position)
@@ -1760,7 +1811,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                            gestural_continuations=False, native_order=None, viewpoint_asides=False,
                            resumed_asides=False, action_continuations=False, participial_continuations=False,
                            parenthetical_roles=None, mixed_closing=False, split_report=None,
-                           effortful_completion=False):
+                           effortful_completion=False,witnessed_restarts=False):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     from .dialogue_context import HANDOFF, REPORTING_HANDOFF, continues_native_paragraph, protected_ownership
     from .dialogue_callbacks import attested_continuation
@@ -1785,13 +1836,24 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                           and first['parts'][-1]['block']==second['parts'][0]['block']
                           and text[right['start']]=='"' and text[right['end']-1]=='”'
                           and len(second['parts'])==1 and not following)
+            resumed_mixed = (witnessed_restarts and not following and report
+                             and first.get('basis')=='explicit_reporting_clause'
+                             and person_name(report['actor'])
+                             and (first['mixed_delimiters'] or second['mixed_delimiters'])
+                             and len(first['parts'])==len(second['parts'])==1
+                             and first['parts'][0]['block']==second['parts'][0]['block']
+                             and CONTINUING_RESTART_BEAT.fullmatch(text,left['end'],right['end']))
             if (not (first.get('basis')=='explicit_reporting_clause' or narrated or viewpoint)
                     or second['speaker'] is not None
                     or not report or report.get('voice_source') or report.get('kinship_report')
                     or second.get('narrative_use') or 'spoken_form' in second
-                    or first['mixed_delimiters'] and not mixed_head
-                    or second['mixed_delimiters'] and not (mixed_head or mixed_tail)
+                    or first['mixed_delimiters'] and not (mixed_head or resumed_mixed)
+                    or second['mixed_delimiters'] and not (mixed_head or mixed_tail or resumed_mixed)
                     or first['continued'] or second['continued']):
+                continue
+            if resumed_mixed:
+                if not protected_ownership(blocks[second['parts'][0]['block']],second['parts'][0]):
+                    yield second,first,report
                 continue
             resumed = resumed_asides and narrated and (
                 report['verb'] in ('continued','resumed') or report.get('account_resumption'))
@@ -2127,7 +2189,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           interrupted_exclamations=identity_revision>=233,mixed_quote_bridges=identity_revision>=241,
                           causal_elisions=identity_revision>=262,audible_quote_asides=identity_revision>=265,
                           curly_reported_restart=identity_revision>=272,live_speech=identity_revision>=279,
-                          office_replies=identity_revision>=281)
+                          office_replies=identity_revision>=281,witnessed_restarts=identity_revision>=283)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -3310,6 +3372,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             participial_continuations=identity_revision>=83,
             parenthetical_roles=roles if identity_revision>=108 else None,
             mixed_closing=identity_revision>=124,split_report=split_report,effortful_completion=identity_revision>=166,
+            witnessed_restarts=identity_revision>=283,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if report.get('titled_epithet'):
