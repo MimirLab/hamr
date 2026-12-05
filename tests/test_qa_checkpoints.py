@@ -964,7 +964,8 @@ def test_review_rechecks_the_exact_replacement_boundary_with_two_observers(case,
 
 
 @pytest.mark.parametrize('condition', ['matches','different_word','outside_audio','same_model','listening_finding'])
-def test_word_timing_fallback_requires_two_exact_recording_reads(case,monkeypatch,condition):
+@pytest.mark.parametrize('coarse_timing', ['outside_audio','bounded'])
+def test_word_timing_fallback_requires_two_exact_recording_reads(case,monkeypatch,condition,coarse_timing):
     from audiobook import checks_setup
 
     store,jid,primary,_,_,add_clips = case
@@ -995,11 +996,12 @@ def test_word_timing_fallback_requires_two_exact_recording_reads(case,monkeypatc
         segments = [{'start':0,'end':end,'text':words,'avg_logprob':-.1}]
         return {'text':words,'segments':segments,'seconds':1}
     cache.write_observation(store,current['key'],current,primary,raw('Now.',1))
-    cache.write_observation(store,current['key'],current,coarse,raw('Go now.',5))
+    cache.write_observation(store,current['key'],current,coarse,raw('Go now.',.6 if coarse_timing=='bounded' else 5))
     aligned = {'text':'Go now.','segments':[
         {'start':0,'end':.4,'text':'Go','avg_logprob':-.1},
         {'start':.4,'end':.6,'text':'now.','avg_logprob':-.1}],'seconds':1}
-    cache.write_observation(store,current['key'],current,first_timed,aligned)
+    if coarse_timing!='bounded':
+        cache.write_observation(store,current['key'],current,first_timed,aligned)
     last = raw('Go out.',.6) if condition=='different_word' else raw('Go now.',5) if condition=='outside_audio' else aligned
     cache.write_observation(store,current['key'],current,other,last)
     if condition=='listening_finding':
@@ -1013,6 +1015,8 @@ def test_word_timing_fallback_requires_two_exact_recording_reads(case,monkeypatc
     assert bool(row['flags'])==(condition!='matches')
     if condition=='matches':
         assert row['word_timing_resolution']['pcm_sha256']==current['sha256']
+        first_reading = coarse if coarse_timing=='bounded' else first_timed
+        assert row['word_timing_resolution']['observations'][0]['observer_sha256']==key(first_reading)
         assert row['comparison_text']==unit['text']
         assert row['word_errors']==0
         assert snapshot['word_timing_resolved_passages']==1
