@@ -15,6 +15,7 @@
 - Speech verification recognizes alternate spacing and spelling for “good night” and harbor master titles at the printed phrase.
 - Speech verification can reconcile a split chapter-attested word in prose when the same recording has a second complete reading and the surrounding source words distinguish the printed phrases.
 - Speech verification recognizes the written-out homophone “one” at a printed “won” with matching neighboring words. The original transcript stays in the report.
+- Automatic speech recovery checks source omissions and changes to quantities, units and negation before ordinary word substitutions when the retake budget is limited. The two readers must agree on the same source disagreement.
 - Full Cast can attribute a brief greeting reply when the same character is established as the person being greeted and is directly addressed again after a newcomer appears.
 
 - If both speech checkers recover a casting reference except for its final word, Full Cast can keep the two complete opening sentences. It uses a quiet cut, checks the excerpt with both readers, and records its relationship to the original take.

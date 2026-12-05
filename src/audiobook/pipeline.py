@@ -2,6 +2,7 @@
 from pathlib import Path
 from contextlib import contextmanager,ExitStack
 from difflib import SequenceMatcher
+from itertools import groupby
 import math,time
 from .core import Error,key,writejson,loadjson,filehash,fault
 from . import jobs,performance,qa,qa_cache,speech_text
@@ -16,6 +17,15 @@ from .full_cast import effective_voice
 
 SOURCE_LOSSES = {'tail','internal_gap','measurement_instruction','opening_loss','short_opening_loss','short_ending_loss'}
 EARLY_RETAKES = SOURCE_LOSSES | {'negation','negation_scope','reference_leakage'}
+MEANING_CHANGES = {'quantity','count','negation','negation_scope','math_or_unit','reference_leakage'}
+
+
+def retake_priority(reasons, *, reaction=False):
+    if reaction:
+        return 3
+    if not SOURCE_LOSSES.isdisjoint(reasons):
+        return 0
+    return 1 if not MEANING_CHANGES.isdisjoint(reasons) else 2
 
 
 def binding(job):
@@ -228,7 +238,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
 
             nonlocal confirming_observer
             byid={u['id']:u for u in j['plan']['utterances']};candidates=[]
-            priority = set()
+            priorities = {}
             source=j['document']['source_sha256']
             open_findings=[r for r in j.get('listening_findings',[]) if r['status']=='open']
             listening={r['clip_key'] for r in open_findings}
@@ -250,7 +260,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     # never take retake budget from source-word faults.
                     if final and comparison_tokens(first):
                         candidates.append((row,None,False,(),False))
-                        priority.add(u['id'])
+                        priorities[u['id']] = retake_priority((),reaction=True)
                     continue
                 if len(state['retakes'])>=max_retakes or sum(t['identity']==identity for t in state['retakes'])>=2:
                     continue
@@ -286,8 +296,11 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             extra_ending = extra_final_words(comparison_tokens(u['text']),comparison_tokens(first))
                 if mismatch or alignment or residual or extra_ending or short_opening:
                     candidates.append((row,alignment,residual,extra_ending,short_opening))
-                    if not mismatch.isdisjoint(SOURCE_LOSSES) or short_opening or short_ending:
-                        priority.add(u['id'])
+                    if short_opening:
+                        mismatch.add('short_opening_loss')
+                    if short_ending:
+                        mismatch.add('short_ending_loss')
+                    priorities[u['id']] = retake_priority(mismatch)
             confirmed=[]
             endings=[]
             if second_model and candidates:
@@ -308,16 +321,23 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 bounded = final and available > 0 and len(candidates) > qa_cache.BATCH_SIZE
                 eligible = set()
 
+                def observation_batches():
+                    if not bounded:
+                        yield candidates
+                        return
+                    def priority(item):
+                        return priorities[item[0]['utterance']]
+
+                    size = qa_cache.BATCH_SIZE
+                    for _,group in groupby(sorted(candidates,key=priority),key=priority):
+                        items = list(group)
+                        for offset in range(0,len(items),size):
+                            yield items[offset:offset+size]
+
                 def observation_pairs():
                     nonlocal confirming_observer
-                    batches = [candidates]
-                    if bounded:
-                        first = [item for item in candidates if item[0]['utterance'] in priority]
-                        ordinary = [item for item in candidates if item[0]['utterance'] not in priority]
-                        size = qa_cache.BATCH_SIZE
-                        batches = ([first] if first else []) + [ordinary[i:i+size] for i in range(0,len(ordinary),size)]
                     checked = 0
-                    for batch in batches:
+                    for batch in observation_batches():
                         if bounded and len(eligible) >= available:
                             return
                         progress('second_observer',candidates=len(candidates),candidates_checked=checked)
@@ -414,9 +434,9 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         if terminal_endings:
                             witness['terminal_endings']=terminal_endings
                         confirmed.append((u,shared,witness))
-                        # A primary source-loss lead can corroborate only an ordinary word error.
-                        # That lead may not outrank an earlier ordinary candidate.
-                        if bounded and (u['id'] not in priority or not shared.isdisjoint(SOURCE_LOSSES)):
+                        # Downgraded leads should not stop a search for higher-priority
+                        # or earlier same-priority candidates.
+                        if bounded and retake_priority(shared)<=priorities[u['id']]:
                             eligible.add(jobs.take_selection(u))
                 if not confirming_observer:
                     return []
@@ -455,7 +475,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             limit = max_retakes - int(incomplete)
             def priority(item):
                 unit,reasons,_ = item
-                return bool(unit.get('reaction')), reasons.isdisjoint(SOURCE_LOSSES)
+                return retake_priority(reasons,reaction=bool(unit.get('reaction')))
 
             for u,reasons,witness in sorted(confirmed,key=priority):
                 identity=jobs.take_selection(u)
@@ -605,8 +625,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     return jobs.summary(store,current())
                 pending={r['utterance'] for r in j['audio_review']};report=loadjson(store.path(j)/f'qa-r{j["revision"]}.json')
                 flagged=[r for r in report['rows'] if r['utterance'] in pending]
-                losses = [r for r in flagged if not qa.SOURCE_LOSS_REVIEWS.isdisjoint(r['flags'])]
-                confirmed=retake_candidates(losses,j,final=True) or retake_candidates(flagged,j,final=True)
+                confirmed=retake_candidates(flagged,j,final=True)
                 if not recover(confirmed):
                     progress('speech_review',speech_locations=len(j['audio_review']),acceptances_added=0);return finish_without_publication()
         except BaseException as exc:

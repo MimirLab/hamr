@@ -336,7 +336,10 @@ def test_zero_new_takes_queues_corroborated_speech_faults_with_evidence(tmp_path
     assert (jobs.valid_clip(store,other_clip) is not None)==(not partial)
 
 
-@pytest.mark.parametrize('case',['first batch','second batch','later source loss','unconfirmed priority'])
+@pytest.mark.parametrize('case',[
+    'first batch','second batch','later source loss','unconfirmed priority',
+    'later quantity','unconfirmed quantity','downgraded quantity','later negation',
+])
 def test_final_secondary_observations_stop_after_filling_the_retake_budget(tmp_path,monkeypatch,case):
     from audiobook import qa_cache
 
@@ -344,6 +347,10 @@ def test_final_secondary_observations_stop_after_filling_the_retake_budget(tmp_p
                 ('red','pink','white','green','blue')]
     if case in ('later source loss','unconfirmed priority'):
         passages[-1] = 'At sunrise Nora drew a line in the ledger.'
+    elif case in ('later quantity','unconfirmed quantity','downgraded quantity'):
+        passages[-1] = 'Nora recorded seven gray birds in the ledger.'
+    elif case == 'later negation':
+        passages[-1] = 'Nora did not enter the old house this morning.'
     source = tmp_path/'book.md'
     source.write_text('\n\n'.join(passages))
     store,job = prepared(tmp_path,source)
@@ -352,6 +359,13 @@ def test_final_secondary_observations_stop_after_filling_the_retake_budget(tmp_p
     generated = []
     earlier = {unit['id'] for unit in job['plan']['utterances'][:2]}
     last = job['plan']['utterances'][-1]['id']
+    final_review = False
+    original_check = pipeline.qa.check
+
+    def check_final(*args, **kwargs):
+        nonlocal final_review
+        final_review = True
+        return original_check(*args, **kwargs)
 
     def identity(python,model,worker):
         return {'model_files':{'model.bin':model.name}}
@@ -364,9 +378,17 @@ def test_final_secondary_observations_stop_after_filling_the_retake_budget(tmp_p
             receipt = jobs.valid_take(store,job,unit,jobs.clip_key(unit,job))
             heard = unit['text']
             agrees_with_source = model == secondary and (
-                (case=='second batch' and unit['id'] in earlier) or (case=='unconfirmed priority' and unit['id']==last))
+                (case=='second batch' and unit['id'] in earlier) or
+                (case in ('unconfirmed priority','unconfirmed quantity') and unit['id']==last))
             if unit.get('seed',42) == 42 and not agrees_with_source:
-                heard = heard.removeprefix('At sunrise ').replace('remained','looked')
+                heard = heard.removeprefix('At sunrise ').replace('remained','looked').replace('did not','did')
+                if case=='downgraded quantity':
+                    heard = heard.replace('gray birds','blue birds')
+                if case!='downgraded quantity' or model==primary:
+                    heard = heard.replace('seven gray','six gray').replace('seven blue','six blue')
+            if unit['id']==last and not final_review and case in (
+                    'later quantity','unconfirmed quantity','downgraded quantity','later negation'):
+                heard = unit['text']
             rows.append({'utterance':unit['id'],'text':heard,'pcm_sha256':receipt['sha256'],
                          'audio_seconds':receipt['seconds'],'audio_samples':receipt['samples'],
                          'segments':[{'start':0,'end':receipt['seconds'],'text':heard}]})
@@ -384,6 +406,7 @@ def test_final_secondary_observations_stop_after_filling_the_retake_budget(tmp_p
             pcm = (np.sin(np.arange(RATE)*2*np.pi*330/RATE)*10000).astype('<i2').tobytes()
             return validate_pcm(pcm)
 
+    monkeypatch.setattr(pipeline.qa,'check',check_final)
     monkeypatch.setattr(qa_cache,'BATCH_SIZE',2)
     monkeypatch.setattr(qa_cache,'observer_identity',identity)
     monkeypatch.setattr(qa_cache,'observe',observe)
@@ -391,7 +414,7 @@ def test_final_secondary_observations_stop_after_filling_the_retake_budget(tmp_p
     monkeypatch.setattr(jobs,'Engine',Engine)
     result = pipeline.run(store,job['id'],Path('/unused'),primary,secondary,max_retakes=1)
     units = job['plan']['utterances']
-    if case == 'later source loss':
+    if case in ('later source loss','later quantity','later negation'):
         selected = units[-1]
         expected_calls = [[selected['id']]]
     else:
@@ -399,10 +422,8 @@ def test_final_secondary_observations_stop_after_filling_the_retake_budget(tmp_p
         expected_calls = [[unit['id'] for unit in units[:2]]]
         if case == 'second batch':
             expected_calls.append([unit['id'] for unit in units[2:4]])
-        if case == 'unconfirmed priority':
-            # The loss-only scan is followed by the full candidate scan. The
-            # real observer reuses the exact saved observation on the second call.
-            expected_calls[:0] = [[last], [last]]
+        if case in ('unconfirmed priority','unconfirmed quantity','downgraded quantity'):
+            expected_calls[:0] = [[last]]
     assert generated == [selected['text']]
     assert calls == expected_calls
     assert result['status']=='needs_review'
