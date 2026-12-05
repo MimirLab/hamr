@@ -7,7 +7,7 @@ from .core import key
 from .dialogue_identity import NON_NAMES
 from .pronunciation import SOURCE_WORD, name_observation_spellings, pronunciation_roles, words
 from .qa_cache import model_fingerprint, observe_subset, reading
-from .speech_compare import LEX, comparison_tokens, notation_observation
+from .speech_compare import LEX, comparison_tokens, notation_observation, residual_edits
 
 # CMUdict 74790861: M IH1 R AH0 / M IH1 R ER0. The distinct endings
 # require a matching second transcription of the same audio.
@@ -148,6 +148,16 @@ def name_dispute(unit, row, forms, blocks):
     return {'printed':', '.join(dict.fromkeys(site['printed'] for site in sites)),
             'recognized':', '.join(site['recognized'] for site in sites),
             'different_cast_name':any(site['different_cast_name'] for site in sites),'sites':sites}
+
+
+def competing_name_readback(unit, text, forms, blocks):
+    """Check each changed name even if the readback also differs elsewhere."""
+    reference = comparison_tokens(unit['text'])
+    for edit in residual_edits(reference,comparison_tokens(text)):
+        dispute = name_dispute(unit,{'comparison_text':text,'residual_word_edits':[edit]},forms,blocks)
+        if dispute and dispute['different_cast_name']:
+            return True
+    return False
 
 
 def mentioned_name_sites(unit, row, blocks, cast_names):

@@ -224,6 +224,82 @@ def test_name_dispute_checks_the_complete_printed_name_around_the_changed_word()
     assert dispute('The artist waited at the door.','The painter waited at the door.') is None
 
 
+def test_word_timed_names_preserve_competing_roles_and_require_literal_spellings(case,monkeypatch):
+    from audiobook import checks_setup
+
+    store,jid,primary,_,_,add_clips = case
+    primary['profile'] = 'fluid-int8'
+    coarse = {'model_files':{'model.bin':'coarse weights'}}
+    challenger = {'model_files':{'model.bin':'ordinary challenger weights'}}
+    timed = {'model_files':{'model.bin':'timed weights'}}
+    aligner = store.root/'timing-model'
+    aligner.mkdir()
+    (aligner/'model.bin').touch()
+    examples = [
+        ('Ramon crossed the bridge.','Ramone crossed the bridge.',
+         'Ramone crossed the narrow bridge.',None,2.8),
+        ('Ramon waited beside the door.','Ramone waited beside the door.',
+         'Raymond waited by the door.',None,2.8),
+        ('Ramon called from inside.','Raymond called from inside.',
+         'Ramone called from inside.',None,2.8),
+        ('Jon met us after dark.','Jahn met us after dark.',
+         'Jahn met us after dark.','John met us after dark.',2.8),
+        ('Ramon took the path north.','Ramone took the path north.',
+         'Ramone took the path north.',None,3.4),
+    ]
+    job = store.get(jid)
+    template = job['plan']['utterances'][0]
+    block_template = job['document']['blocks'][0]
+    units, blocks = [], []
+    for index,(source,*_) in enumerate(examples):
+        block = f'b{index}'
+        blocks.append({**block_template,'id':block,'source':source})
+        units.append({**template,'id':f'u{index:05d}','text':source,'sources':[block],
+                      'cast':{'speaker':'narrator','reading_parts':[{'block':block,'start':0,'end':len(source)}]}})
+    job['document']['blocks'] = blocks
+    job['plan']['utterances'] = units
+    job['plan']['full_cast'] = {'roles':[{'id':f'character:{name}','label':name} for name in ('Ramon','Raymond','Jon')]}
+    job['plan']['plan_sha256'] = key(job['plan'])
+    job['voice'].update(reference_sha256='test reference',transcript='Neutral recording.')
+    store.save(job)
+    add_clips()
+
+    def raw(text, end=2.8):
+        return {'text':text,'segments':[{'text':text,'start':0,'end':end,'avg_logprob':-.1}],'seconds':1}
+
+    for unit,(source,first,other,aligned,coarse_end) in zip(units,examples,strict=True):
+        clip = clip_key(unit,job)
+        current = valid_clip(store,clip)
+        cache.write_observation(store,clip,current,primary,raw(first))
+        cache.write_observation(store,clip,current,coarse,raw(source,coarse_end))
+        cache.write_observation(store,clip,current,challenger,raw(other))
+        aligned = aligned or source
+        words = [dict(text=word,start=i*.2,end=(i+1)*.2,avg_logprob=-.1) for i,word in enumerate(aligned.split())]
+        cache.write_observation(store,clip,current,timed,{'text':aligned,'segments':words,'seconds':1})
+    monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
+                        {'small':coarse,'base':challenger,'timing-model':timed}.get(Path(model).name,primary))
+    monkeypatch.setattr(checks_setup,'configured',lambda store:{'model':'base','word_timing_model':str(aligner)})
+
+    result = qa(case,require_review=True,second_model=Path('small'))
+    report = loadjson(Path(result['report']))
+    exact, other_name, primary_name, other_spelling, late = report['rows']
+    assert exact['flags']==[] and exact['word_timing_resolution']['pcm_sha256']==exact['pcm_sha256']
+    assert [observation['observer_sha256'] for observation in exact['word_timing_resolution']['observations']]==[
+        key(coarse),key(timed)]
+    assert other_name['cast_name_dispute']['third_observation']['text'].startswith('Raymond')
+    assert primary_name['cast_name_dispute']['different_cast_name']
+    assert all(row['flags'] and 'word_timing_resolution' not in row for row in (
+        other_name,primary_name,other_spelling,late))
+    assert result['flagged_passages']==4
+
+    def unavailable(*args,**kwargs):
+        pytest.fail('Recheck must use the saved readbacks')
+    monkeypatch.setattr(cache,'observer_identity',unavailable)
+    monkeypatch.setattr(cache,'recognize',unavailable)
+    replay = qa(case,recheck=True)
+    assert loadjson(Path(replay['report']))['rows']==report['rows']
+
+
 def test_review_finds_mentioned_names_without_changing_saved_speech_evidence(case, capsys):
     from audiobook.cli import main
     from audiobook.core import filehash
