@@ -1256,6 +1256,55 @@ def test_roman_rank_readback_preserves_a_different_spoken_word(case,monkeypatch,
         assert group['passages'][0]['second_transcript']=='She taught him a level four epic skill.'
 
 
+def test_meaning_disagreements_require_two_exact_readbacks_and_preserve_listening_holds(case,monkeypatch):
+    from audiobook import checks_setup
+    from audiobook.qa import flag, QUANTITY_REVIEW
+
+    store,jid,primary,_,_,add_clips = case
+    job = store.get(jid)
+    samples = [
+        ('The crew packed twenty jars.', 'The crew packed forty jars.', 'The crew packed twenty jars.'),
+        ('She brought five spare ropes.', 'She brought fifteen spare ropes.', 'She brought six spare ropes.'),
+    ]
+    original = job['plan']['utterances'][0]
+    units = [{**original,'id':f'u{i:05d}','text':text} for i,(text,_,_) in enumerate(samples)]
+    job['plan']['utterances'] = units
+    job['plan']['plan_sha256'] = key(job['plan'])
+    store.save(job)
+    add_clips()
+    other = {'model_files':{'model.bin':'other recognizer'}}
+    third = {'model_files':{'model.bin':'third recognizer'}}
+    models = {'other':other,'third':third}
+    monkeypatch.setattr(checks_setup,'configured',lambda _: {'python':'/local-python','model':'third'})
+    monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
+                        models.get(Path(model).name,primary))
+    for unit,(expected,first,last) in zip(units,samples,strict=True):
+        clip = clip_key(unit,job)
+        receipt = valid_clip(store,clip)
+        for identity,text in ((primary,first),(other,expected),(third,last)):
+            cache.write_observation(store,clip,receipt,identity,
+                                    {'text':text,'segments':[],'seconds':3,'timing_kind':'unavailable'})
+    assert qa(case,require_review=True,second_model=Path('other'))['flagged_passages']==1
+    report = loadjson(store.path(job)/'qa-r1.json')
+    accepted, disputed = report['rows']
+    assert accepted['text']==samples[0][1] and accepted['flags']==[]
+    resolution = accepted['meaning_readback_resolution']
+    assert resolution['original_flags']==[QUANTITY_REVIEW]
+    assert {row['observer_sha256'] for row in resolution['readbacks']}=={key(other),key(third)}
+    assert disputed['flags']==[QUANTITY_REVIEW] and 'meaning_readback_resolution' not in disputed
+    assert not store.get(jid).get('audio_acceptances')
+
+    def unavailable(*args,**kwargs):
+        pytest.fail('Recheck unexpectedly ran a recognizer')
+    monkeypatch.setattr(cache,'recognize',unavailable)
+    monkeypatch.setattr(cache,'observer_identity',unavailable)
+    assert qa(case,recheck=True)['flagged_passages']==1
+    flag(store,jid,units[0]['id'],'The listener heard forty jars.')
+    assert qa(case,recheck=True)['flagged_passages']==2
+    [held,_] = loadjson(store.path(job)/'qa-r1.json')['rows']
+    assert 'meaning_readback_resolution' not in held and held['listening_findings']
+
+
 def test_speech_review_groups_reported_suffixes_and_preserves_priority_and_pcm(case):
     from audiobook.speech_review import markdown, snapshot
 

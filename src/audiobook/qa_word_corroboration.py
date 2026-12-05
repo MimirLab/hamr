@@ -1,7 +1,8 @@
 """Resolve isolated speech-recognition differences with exact local evidence."""
 from difflib import SequenceMatcher
+from pathlib import Path
 
-from .core import key
+from .core import Error, key
 from .speech_compare import comparison_tokens, notation_observation, residual_edits
 
 
@@ -69,6 +70,67 @@ def check_roman_ranks(store,job,targets,roles,primary,python,model,*,saved=None,
                 continue
         row['flags'].append('Roman-rank notation matches the printed value. Verify the complete reading with an independent observer.')
     return identity
+
+
+def check_meaning(store,job,passages,roles,primary,python,secondary,*,saved=(),recheck=False):
+    """Require two exact full readbacks for a primary meaning disagreement."""
+    from . import qa, qa_cache
+    from .checks_setup import configured
+    from .full_cast import effective_voice
+    from .pipeline import critical
+
+    eligible = qa.MEANING_REVIEWS | {qa.WORD_ERROR_REVIEW,qa.RESIDUAL_WORD_REVIEW}
+    required = qa.retaken_boundary_checks(job)
+    targets = [(unit,row) for unit,row in passages
+               if set(row['flags']) & qa.MEANING_REVIEWS and set(row['flags']) <= eligible
+               and not (row['observation_warnings'] or row.get('expected_intentional_event')
+                        or row.get('roman_rank_observation') or qa.boundary_confirmation(job,unit,required))]
+    if not targets:
+        return []
+    if recheck:
+        recipes = [(None,None,identity) for identity in saved if isinstance(identity,dict)]
+    else:
+        config = configured(store) or {}
+        recipes = []
+        worker = Path(__file__).with_name('qa_worker.py')
+        for executable,model in ((python,secondary),(config.get('python'),config.get('model'))):
+            if executable and model:
+                try:
+                    recipes.append((executable,model,qa_cache.observer_identity(executable,model,worker)))
+                except (Error,OSError,ValueError):
+                    continue
+    primary_fingerprint = qa_cache.model_fingerprint(primary)
+    independent = {}
+    if primary_fingerprint:
+        for recipe in recipes:
+            fingerprint = qa_cache.model_fingerprint(recipe[2])
+            if fingerprint and fingerprint!=primary_fingerprint:
+                independent.setdefault(fingerprint,recipe)
+    if len(independent)<2:
+        return []
+
+    readbacks = []
+    for executable,model,identity in independent.values():
+        _, observed = qa_cache.observe_subset(
+            store,job,targets,executable,model,{primary_fingerprint},
+            label='Speech QA meaning readbacks',saved=identity,recheck=recheck,stage='meaning_readbacks')
+        readbacks.append((identity,observed))
+    for unit,row in targets:
+        witnesses = []
+        for identity,observed in readbacks:
+            if (raw := observed.get(unit['id'])) is None:
+                continue
+            witness = qa_cache.reading(unit,row,raw,roles,identity)
+            if witness['matches_reading'] and not critical(
+                    unit['text'],witness['text'],unit.get('protected_counts'),
+                    (effective_voice(job,unit) or {}).get('transcript')):
+                witnesses.append({**witness,'observation':raw})
+        if len(witnesses)>=2:
+            row['meaning_readback_resolution'] = {
+                'original_flags':row['flags'],'original_comparison_text':row['comparison_text'],
+                'readbacks':witnesses[:2],
+            }
+    return [identity for identity,_ in readbacks]
 
 
 def check_internal_gaps(store, job, passages, roles, primary, python, model, *, saved=None, recheck=False):

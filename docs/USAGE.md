@@ -431,6 +431,8 @@ Speech QA also compares a limited set of dictionary-confirmed same-sound words, 
 
 Speech QA can match `D two` to a printed `D2` when the surrounding words identify the site. It also matches equivalent ranking ranges such as `top thirties` and `top 30s`. It continues to flag different values and wording.
 
+When two additional installed recognizers are available, speech QA can recheck a number, unit, or negation disagreement. Both must recover the complete planned reading on the exact recording. The original disagreement remains in the report, along with both independent readbacks. Listening findings continue to require their own decision.
+
 When an ability display gives a title, Roman numeral, and explicit tier label, speech QA recognizes the equivalent spoken number while checking the title and rarity separately. With a unique printed tier or stage, it can confirm the value even when the reader changes the following word, which remains open for review. Marked colloquial spellings of known phrases can also match their printed spelling while preserving the surrounding words for review.
 
 Speech QA can match contracted and expanded wording in direct dialogue. It checks the phrase after a contracted copula to establish the predicate, and requires a clear verbal construction before comparing `gotta` with `got to`. The planned reading and both raw transcripts remain available. [Cambridge on contractions](https://dictionary.cambridge.org/grammar/british-grammar/contraction) · [Oxford on gotta](https://www.oxfordlearnersdictionaries.com/us/definition/english/gotta)

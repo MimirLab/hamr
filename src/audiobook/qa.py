@@ -183,6 +183,12 @@ def missing_parenthetical_counts(expected,observed,protected=None):
 
 WORD_ERROR_REVIEW = 'WER above 20%; inspect this passage for drops/insertions.'
 RESIDUAL_WORD_REVIEW = 'ASR differs at a spoken-word site; verify the words before publication.'
+QUANTITY_REVIEW = 'Quantity disagreement requires inspection; raw numbers and cardinal spellings are compared by value.'
+UNIT_REVIEW = 'A quantity is paired with a different unit or rate denominator; inspect the measurement.'
+NEGATION_REVIEW = 'Negation disagreement requires listening.'
+NEGATION_SCOPE_REVIEW = 'Negation is associated with different neighboring words; inspect its scope.'
+MATH_REVIEW = 'Fraction, mathematical operator or physical-unit disagreement requires inspection.'
+MEANING_REVIEWS = {QUANTITY_REVIEW,UNIT_REVIEW,NEGATION_REVIEW,NEGATION_SCOPE_REVIEW,MATH_REVIEW}
 GAP_REVIEW = 'ASR misses an internal source phrase between recovered anchors; inspect possible missing speech.'
 MEASUREMENT_REVIEW = 'ASR loses the opening verb of a measurement instruction; inspect the sentence boundary.'
 CLAUSE_REVIEW = 'ASR stops near an earlier clause boundary; inspect a possibly missing final clause.'
@@ -379,17 +385,17 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 flags.append('ASR reports the intended sound label as extra speech.')
             elif not sound and performance.extra_event_words(u,comparison_text):
                 flags.append('ASR reports unplanned words at the authored sound.')
-            if quantities(ref)!=quantities(hyp): flags.append('Quantity disagreement requires inspection; raw numbers and cardinal spellings are compared by value.')
-            if unit_sites(ref,hyp):flags.append('A quantity is paired with a different unit or rate denominator; inspect the measurement.')
-            if negations(ref)!=negations(hyp): flags.append('Negation disagreement requires listening.')
-            if misplaced_negation(u['text'],comparison_text):flags.append('Negation is associated with different neighboring words; inspect its scope.')
+            if quantities(ref)!=quantities(hyp):flags.append(QUANTITY_REVIEW)
+            if unit_sites(ref,hyp):flags.append(UNIT_REVIEW)
+            if negations(ref)!=negations(hyp):flags.append(NEGATION_REVIEW)
+            if misplaced_negation(u['text'],comparison_text):flags.append(NEGATION_SCOPE_REVIEW)
             gaps=content_gaps(u['text'],comparison_text)
             if gaps:flags.append(GAP_REVIEW)
             if missing_measurement_instruction(u['text'],comparison_text):flags.append(MEASUREMENT_REVIEW)
             if not sound and opening_word_cut(ref,hyp) is not None:flags.append(OPENING_REVIEW)
             if reference_leakage(u['text'],comparison_text,(effective_voice(j,u) or {}).get('transcript')):flags.append('ASR contains a reference-only phrase; inspect possible conditioning-audio leakage.')
             if [t for t in ref if t in ('checked','unchecked')]!=[t for t in hyp if t in ('checked','unchecked')]:flags.append('Checklist status disagreement requires listening.')
-            if mathematical_disagreement(u['text'],comparison_text):flags.append('Fraction, mathematical operator or physical-unit disagreement requires inspection.')
+            if mathematical_disagreement(u['text'],comparison_text):flags.append(MATH_REVIEW)
             if u.get('reaction') and hyp:
                 flags.append('ASR reports extra words in a planned wordless reaction.')
             elif not sound and edits/max(1,len(ref))>.2: flags.append(WORD_ERROR_REVIEW)
@@ -462,10 +468,11 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         word_observer = None
         rank_observer = None
         gap_observer = None
+        meaning_observers = []
         timing_observers = {}
         if require_review:
             from . import qa_word_timing
-            from .qa_word_corroboration import check_internal_gaps, check_roman_ranks, check_words
+            from .qa_word_corroboration import check_internal_gaps, check_meaning, check_roman_ranks, check_words
 
             word_observer = check_words(store,j,disputes,roles,observer,python,second_model,
                                         saved=saved_word_observer,recheck=recheck)
@@ -494,6 +501,14 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                                                python,second_model,saved=saved_gap_observer,recheck=recheck)
             errors += sum(row['word_errors']-row['internal_gap_resolution']['original_word_errors']
                           for row in rows if 'internal_gap_resolution' in row)
+            meaning_observers = check_meaning(
+                store,j,zip(utterances,rows,strict=True),roles,observer,python,second_model,
+                saved=(previous or {}).get('meaning_observers',()),recheck=recheck)
+            for row in rows:
+                if 'meaning_readback_resolution' in row:
+                    errors -= row['word_errors']
+                    row.update(flags=[],word_errors=0,wer=0,comparison_text=row['expected'])
+                    row.pop('residual_word_edits',None)
         report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'ASR disagreements are uncertain evidence. Recorded listening findings remain independent holds until the exact audio is accepted or replaced; a matching transcript cannot clear them.','rows':rows}
         if name_observer is not None:
             report['cast_name_observer'] = name_observer
@@ -512,6 +527,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             report['roman_rank_observer'] = rank_observer
         if gap_observer is not None:
             report['internal_gap_observer'] = gap_observer
+        if meaning_observers:
+            report['meaning_observers'] = meaning_observers
+            report['meaning_resolved_passages'] = sum('meaning_readback_resolution' in row for row in rows)
         if status_observer is not None:
             report['display_status_observer'] = status_observer
         if body_observer is not None:
