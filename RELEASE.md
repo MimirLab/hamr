@@ -1,5 +1,7 @@
 # hamr development
 
+- Speech review can match a number in an italicized title to the same printed Roman numeral. The check uses the exact source occurrence and a separate reading of the same recording. Changed numbers and words remain reviewable.
+
 - Speech review accepts “Mm” as a spelling of an isolated printed “Hmm.” Acknowledgments, other interjections, and millimeter measurements keep their own checks.
 - Comparison-only speech review can reuse every eligible pair of saved word-timed readings, including longer recordings that lack an ordinary timed readback. New recognition still uses the bounded batch.
 - Speech review matches the spellings “big-wig” and “bigwig” when both occur at the same place in the reading.

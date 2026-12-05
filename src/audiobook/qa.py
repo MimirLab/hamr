@@ -300,6 +300,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         from .chapter_spelling import (body_compound_observation, body_spellings, check_spelling_variants,
                                        compound_observation, joined_title_spellings, title_spellings)
         from .display_speech_qa import check_statuses, display_sources, transition_observation
+        from .qa_title_notation import title_number_observation, title_numbers
         roles = name_roles(j)
         chapter_spellings = title_spellings(j)
         story_spellings = body_spellings(j,chapter_spellings)
@@ -310,6 +311,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         listening_keys={r['clip_key'] for r in j.get('listening_findings',[]) if r['status']=='open'}
         if not all_clips: utterances=[u for i,u in enumerate(utterances) if i in (0,len(utterances)-1) or re.search(r'\d|\bnot\b|\bnever\b|--',u['text']) or mathematical_markers(u['text']) or clip_key(u,j) in listening_keys]
         if not utterances: raise Error('qa_empty','No eligible speech passages.')
+        title_ranks = title_numbers(j['document'],utterances)
         from .qa_cache import audible_text, observe, write_verification_progress
         historical_challengers={}
         saved_name_observer=None
@@ -370,6 +372,11 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             observed=audible_text(row,row['audio_seconds'])
             lexical = performance.lexical_observation(u,observed)
             rank_evidence = {}
+            if ranks := title_ranks.get(u['id']):
+                compared, resolved = title_number_observation(lexical,ranks)
+                if resolved:
+                    rank_evidence.update(observed_rank_text=lexical,printed_title_ranks=resolved)
+                lexical = compared
             comparison_text=notation_observation(u['text'],lexical,name_roles=roles,rank_evidence=rank_evidence)
             comparison_text,chapter_spelling=compound_observation(u,comparison_text,chapter_spellings)
             comparison_text,body_spelling=body_compound_observation(u,comparison_text,story_spellings)
@@ -416,7 +423,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                            else command(store.root,'repair',jid,'--retake',u['id']))
             rows.append({**row,'expected':u['text'],'source_blocks':u['sources'],'listening_findings':findings,'comparison_text':comparison_text,'ASR_segments_wholly_after_audio':len(row['segments'])-len(plausible),'word_errors':edits,'reference_words':len(ref),'wer':edits/max(1,len(ref)),'raw_word_errors':literal_edits,'raw_reference_words':len(literal_ref),'raw_wer':literal_edits/max(1,len(literal_ref)),'comparison_quantities_expected':quantities(ref),'comparison_quantities_observed':quantities(hyp),'expected_numbers':expected_numbers,'asr_numbers':observed_numbers,'missing_parenthetical_counts':missing_counts,'observation_warnings':warnings,'flags':flags,'retake_action':retake_action})
             if challenger:=historical_challengers.get((u['id'],row['pcm_sha256'])):
-                compared=notation_observation(u['text'],performance.lexical_observation(u,challenger['text']))
+                compared = performance.lexical_observation(u,challenger['text'])
+                compared,_ = title_number_observation(compared,title_ranks.get(u['id'],()))
+                compared = notation_observation(u['text'],compared)
                 compared,_=compound_observation(u,compared,chapter_spellings)
                 compared,_=body_compound_observation(u,compared,story_spellings)
                 compared,_=transition_observation(u,compared,displays)

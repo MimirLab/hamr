@@ -64,7 +64,8 @@ def check_roman_ranks(store,job,targets,roles,primary,python,model,*,saved=None,
         label='Speech QA Roman-rank checks',saved=saved,recheck=recheck,stage='roman_ranks')
     for unit,row in targets:
         if raw:=observed.get(unit['id']):
-            secondary = reading(unit,row,raw,roles,identity)
+            ranks = row['roman_rank_observation'].get('printed_title_ranks',())
+            secondary = reading(unit,row,raw,roles,identity,printed_title_ranks=ranks)
             row['roman_rank_readback'] = {**secondary,'observation':raw}
             if secondary['matches_reading']:
                 continue

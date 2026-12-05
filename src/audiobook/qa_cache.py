@@ -93,13 +93,15 @@ def audible_text(row, seconds):
     return ' '.join(s['text'].strip() for s in row['segments'] if s['start']<seconds+.1)
 
 
-def reading(unit,row,raw,role_names,identity):
+def reading(unit,row,raw,role_names,identity,*,printed_title_ranks=()):
+    from .qa_title_notation import title_number_observation
     from .speech_compare import comparison_tokens, notation_observation
 
     text = audible_text(raw,row['audio_seconds'])
     timing_valid = not any(seg['start']>=row['audio_seconds']+.1 or seg['end']>row['audio_seconds']+1
                            for seg in raw['segments'])
-    compared = notation_observation(unit['text'],text,name_roles=role_names)
+    compared,_ = title_number_observation(text,printed_title_ranks)
+    compared = notation_observation(unit['text'],compared,name_roles=role_names)
     exact = timing_valid and comparison_tokens(compared)==comparison_tokens(unit['text'])
     return {'observer_sha256':key(identity),'text':text,'matches_reading':exact,'timing_valid':timing_valid}
 

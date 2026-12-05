@@ -1256,6 +1256,50 @@ def test_roman_rank_readback_preserves_a_different_spoken_word(case,monkeypatch,
         assert group['passages'][0]['second_transcript']=='She taught him a level four epic skill.'
 
 
+@pytest.mark.parametrize('printed,marked,first,second,clears',[
+    ('Tower Shield I, huh?',True,'Tower Shield one, huh?','Tower Shield 1, huh?',True),
+    ('Tower Shield I, huh?',True,'Tower Shield one, huh?','Tower Shield two, huh?',False),
+    ('Tower Shield I, huh?',True,'Tower Shield one, huh?','Tower Spear one, huh?',False),
+    ('Tower Shield I, huh?',False,'Tower Shield one, huh?','Tower Shield 1, huh?',False),
+    ('And Then I, right?',True,'And then one, right?','And then one, right?',False),
+])
+def test_italic_title_number_requires_source_mark_and_independent_agreement(
+        case,monkeypatch,printed,marked,first,second,clears):
+    store,jid,primary,calls,_,add_clips = case
+    job = store.get(jid)
+    unit = job['plan']['utterances'][0]
+    block, = (item for item in job['document']['blocks'] if item['id']==unit['sources'][0])
+    prefix = 'They had chosen this one. '
+    unit['text'] = block['source'] = prefix + printed
+    if marked:
+        block['locator']['inline_semantics'] = [
+            {'kind':'font_style','style':'italic','source_start':len(prefix),
+             'source_end':len(unit['text']),'source':printed}]
+    job['plan']['utterances'] = [unit]
+    job['plan']['plan_sha256'] = key(job['plan'])
+    store.save(job)
+    add_clips()
+    clip = clip_key(unit,job)
+    receipt = valid_clip(store,clip)
+    secondary = {'model_files':{'model.bin':'independent title readback'}}
+    for identity,text in ((primary,first),(secondary,second)):
+        cache.write_observation(store,clip,receipt,identity,
+                                {'text':prefix+text,'segments':[],'seconds':3,'timing_kind':'unavailable'})
+    monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
+                        secondary if model==Path('title-readback') else primary)
+    result = qa(case,require_review=True,second_model=Path('title-readback'))
+    assert result['flagged_passages']==int(not clears)
+    saved = loadjson(store.path(job)/'qa-r1.json')['rows'][0]
+    assert saved['text']==prefix+first
+    if marked and printed.startswith('Tower'):
+        assert saved['roman_rank_observation']['printed_title_ranks'][0]['printed']==printed
+        assert saved['roman_rank_readback']['matches_reading']==clears
+    else:
+        assert 'roman_rank_observation' not in saved
+    assert check(store,jid,None,None,recheck=True)['flagged_passages']==int(not clears)
+    assert calls==[]
+
+
 def test_meaning_disagreements_require_two_exact_readbacks_and_preserve_listening_holds(case,monkeypatch):
     from audiobook import checks_setup
     from audiobook.qa import flag, QUANTITY_REVIEW
