@@ -97,6 +97,46 @@ def pin(store, source, role):
     return selector
 
 
+def carry(store, source_sha256, base, recipe, record):
+    """Apply saved series actors to the reviewed cast for the same edition."""
+    if not isinstance(base,dict) or base.get('source_sha256')!=source_sha256:
+        raise Error('series_cast_base','Use a reviewed cast file for this exact source edition.')
+    if (not isinstance(recipe,dict) or recipe.keys()!={'schema_version','source_sha256','roles'}
+            or recipe['schema_version']!=1 or recipe['source_sha256']!=source_sha256
+            or not isinstance(recipe['roles'],dict) or not recipe['roles']):
+        raise Error('series_cast_carry','Use an actor-only series cast file for this exact source edition.')
+    roles = base.get('roles',{})
+    if not isinstance(roles,dict):
+        raise Error('cast_roles','Cast roles must map role IDs to voice or role settings.')
+    choices = recipe['roles']
+    for field in ('role_merges','series_portrayal','series_embodiment'):
+        existing = base.get(field,{})
+        if not isinstance(existing,dict):
+            raise Error('series_cast_base',f'The reviewed cast has invalid {field} settings.')
+        if conflict:=choices.keys() & existing.keys():
+            raise Error('series_cast_conflict',f'The reviewed cast already redirects or directs these roles: {", ".join(sorted(conflict))}.',
+                        'Choose an actor for the active role and resolve any conflicting voice direction.')
+    labels = {row['id']:row['label'] for row in record['roles']} if record else {}
+    roles = dict(roles)
+    for role,choice in choices.items():
+        if (not role or role=='narrator' or not isinstance(choice,dict) or choice.keys()!={'voice'}
+                or not isinstance(choice['voice'],str) or not choice['voice'].startswith(PREFIX)):
+            raise Error('series_cast_carry','Each carried role needs exactly one saved series voice.')
+        previous = roles.get(role,{})
+        if isinstance(previous,str):
+            previous = {'voice':previous}
+        if not isinstance(previous,dict):
+            raise Error('cast_roles',f'Invalid settings for {role}.')
+        if 'label' not in previous:
+            if role not in labels:
+                raise Error('series_cast_role',f'The destination cast has no saved label for {role}.',
+                            'Use the same cast analysis mode that prepared the destination or export its reviewed cast.')
+            previous = {**previous,'label':labels[role]}
+        resolve(store,choice['voice'])
+        roles[role] = {**previous,'voice':choice['voice']}
+    return {**base,'roles':roles}
+
+
 def resolve(store, selector):
     """Verify a durable lock without needing the source job to exist."""
     from .full_cast import voice_identity

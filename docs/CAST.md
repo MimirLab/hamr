@@ -317,6 +317,13 @@ hamr open "Book one.epub" --cast-file cast.json --voice cast:the-stanley-parable
 
 Repeat `--actor` to carry several characters into the same volume. You can choose a different voice for a particular volume using the ordinary cast editor. Links are selected explicitly in this development workflow.
 
+When the destination already has a reviewed cast, apply the actor file to that cast before opening the book. Both files must refer to the exact destination source. Use the analysis mode that prepared the destination. The combined file preserves the reviewed speaker ranges and other cast settings, checks the saved voice references, and uses the destination's labels.
+
+```sh
+hamr series cast-file SERIES_ID 1 --base reviewed-cast.json --carry cast.json --json >reviewed-with-actors.json
+hamr open "Book one.epub" --cast-file reviewed-with-actors.json --voice cast:the-stanley-parable-narrator
+```
+
 If a later book describes how the character habitually spoke, look for `register_observations` in the linked dossier. Each observation has its own ID and exact source citation. After confirming that the same register applies to the destination book, use it to design an original actor for that role.
 
 ```sh

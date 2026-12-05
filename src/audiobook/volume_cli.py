@@ -45,6 +45,10 @@ def add_commands(sub):
     dossier.add_argument('link')
     dossier.add_argument('--volume', type=int, help='Show the appearance and evidence in one source edition')
     actor_file.add_argument('volume', type=int)
+    actor_file.add_argument('--base', type=Path, metavar='REVIEWED_CAST',
+                            help='Preserve this source-bound cast file when carrying saved actors')
+    actor_file.add_argument('--carry', type=Path, metavar='ACTOR_CAST',
+                            help='Apply an existing actor-only series cast file to --base')
     actor_file.add_argument('--actor', action='append', default=[], metavar='LINK_ID=JOB')
     actor_file.add_argument('--register', action='append', default=[], metavar='LINK_ID=OBSERVATION_ID',
                             help='Confirm that this habitual voice register applies to the destination volume')
@@ -86,6 +90,18 @@ def execute(store, args):
         if args.series_command == 'link':
             return volume_dossier.link(store, series, args.cast_analysis, args.members, args.cite, extends=args.extends)
         if args.series_command == 'cast-file':
+            if args.base is not None or args.carry is not None:
+                from . import cast_series
+                from .core import Error, loadjson
+
+                if args.base is None or args.carry is None or any(
+                        (args.actor, args.register, args.portrayal, args.embodiment)):
+                    raise Error('series_cast_carry','Use --base and --carry together with an existing actor cast file.')
+                volume_cast.selection(series, (args.volume,))
+                volume = series['volumes'][args.volume - 1]
+                record = volume_cast.find_record(store, series, volume, args.cast_analysis)
+                return cast_series.carry(store, volume['source_sha256'], loadjson(args.base), loadjson(args.carry),
+                                         record)
             return volume_dossier.actor_file(store, series, args.cast_analysis, args.volume, args.actor,
                                             args.register, args.portrayal, args.embodiment)
         return volume_dossier.dossier(store, series, args.cast_analysis, args.link, number=args.volume)

@@ -45,7 +45,7 @@ def test_series_link_keeps_later_source_and_an_earlier_role_label(tmp_path, caps
 
     from audiobook import jobs, volume_cast, volume_dossier
     from audiobook.backend import validate_pcm
-    from audiobook.core import RATE, loadjson
+    from audiobook.core import RATE, loadjson, writejson
     from audiobook.full_cast import effective_voice, voice_identity
     from audiobook.jobs import create
 
@@ -63,7 +63,7 @@ def test_series_link_keeps_later_source_and_an_earlier_role_label(tmp_path, caps
     catalog = json.loads(capsys.readouterr().out)
     envoy = next(role for role in catalog['volumes'][0]['roles'] if role['label'].lower() == 'the envoy')
     mara = next(role for role in catalog['volumes'][1]['roles'] if role['label'] == 'Mara Vale')
-    (_, _), (_, doc) = list(volumes.documents(store, series))
+    (_, first_doc), (_, doc) = list(volumes.documents(store, series))
     block = doc.blocks[0]
     proof = f'2:{block.id}:0:{len(block.source)}'
     assert main([*base, 'link', series['id'], envoy['id'], mara['id'], '--cast-analysis', 'code',
@@ -95,8 +95,44 @@ def test_series_link_keeps_later_source_and_an_earlier_role_label(tmp_path, caps
                  '--actor', f'{identity["id"]}={origin["id"]}']) == 0
     recipe = json.loads(capsys.readouterr().out)
     assert 'Mara Vale' not in json.dumps(recipe)
+
+    envoy_id = envoy['id'].partition(':')[2]
+    source = first_doc.blocks[0]
+    reviewed_end = source.source.index('”') + 1
+    reviewed = {'source_sha256': first_doc.source_sha256,
+                'roles': {envoy_id: 'cast:james-burke'},
+                'spans': [{'block': source.id, 'start': 0, 'end': reviewed_end,
+                           'speaker': envoy_id, 'reviewed': True, 'reason': 'The reporting clause names the envoy.',
+                           'expected_source_sha256': digest(source.source[:reviewed_end].encode())}],
+                'role_merges': {}}
+    base_path, actor_path = tmp_path / 'reviewed.json', tmp_path / 'actors.json'
+    writejson(base_path, reviewed)
+    writejson(actor_path, recipe)
+    carry = [*base, 'cast-file', series['id'], '1', '--cast-analysis', 'code',
+             '--base', str(base_path), '--carry', str(actor_path), '--json']
+    assert main(carry) == 0
+    combined = json.loads(capsys.readouterr().out)
+    assert {k: v for k, v in combined.items() if k != 'roles'} == {
+        k: v for k, v in reviewed.items() if k != 'roles'
+    }
+    assert combined['roles'][envoy_id] == {'label': envoy['label'], **recipe['roles'][envoy_id]}
+    assert loadjson(base_path) == reviewed and loadjson(actor_path) == recipe
+
+    writejson(base_path, {**reviewed, 'source_sha256': doc.source_sha256})
+    assert main(carry) != 0
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'series_cast_base'
+    writejson(base_path, {**reviewed, 'role_merges': {envoy_id: 'character:canonical'}})
+    assert main(carry) != 0
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'series_cast_conflict'
+    writejson(base_path, reviewed)
+    missing_actor = 'series:' + '0' * 64
+    writejson(actor_path, {**recipe, 'roles': {envoy_id: {'voice': missing_actor}}})
+    assert main(carry) != 0
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'cast_series_voice'
+
     target = store.get(create(store, first, voice='cast:james-burke', output=tmp_path,
-                              policy={'full_cast': recipe})['job'])
+                              policy={'full_cast': combined})['job'])
+    assert target['plan']['policy']['full_cast']['spans'] == reviewed['spans']
     utterance = next(unit for unit in target['plan']['utterances'] if unit['cast']['label'] == envoy['label'])
     assert voice_identity(effective_voice(target, utterance)) == voice_identity(origin['cast_voices'][mara_id])
     assert volume_cast.adopt(store, series, 'code', origin['id']) == catalog
