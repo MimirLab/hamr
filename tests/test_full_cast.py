@@ -9092,3 +9092,31 @@ def test_return_to_staff_links_the_earlier_apology_to_the_same_role(lead,reply,r
         assert [part['block'] for part in opening['attribution_witness']['parts']]==['apology','reply','return']
     else:
         assert after==before
+
+
+@pytest.mark.parametrize(('line','label'),[
+    ('“A little more,” said D’Angelo Hall.', 'D’Angelo Hall'),
+    ('D\'Angelo Hall said, “A little more.”', "D'Angelo Hall"),
+    ('“You overdid it,” sighed D’Angelo Hall. He shook his head.', 'D’Angelo Hall'),
+    ('“Not again!” O\'Neill snorted. He stared at the door.', "O'Neill"),
+    ('“Not again,” muttered Niamh O’Neill.', 'Niamh O’Neill'),
+    ('“Not again,” O’Neill’s brother sighed.', None),
+    ('“Not again.” D’Angelo Hall sighed for a long time.', None),
+])
+def test_apostrophe_inside_a_printed_reporting_name(line,label):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    doc=Document('The argument','text','joined-reporting-name',[Block('body',line,{})])
+    prior,current=[plan(doc,{'full_cast':True},rule_revision=r) for r in ('faithful-376',RULES)]
+    old, new=(p['full_cast']['quotation_fragments'][0] for p in (prior,current))
+    assert new['parts']==old['parts']
+    assert [word for take in prior['utterances'] for word in words(take['text'])]==[
+        word for take in current['utterances'] for word in words(take['text'])]
+    if label:
+        role=next(item for item in current['full_cast']['roles'] if item['id']==new['speaker'])
+        assert role['label']==label
+        assert new['basis']=='explicit_reporting_clause'
+        assert line[new['mention']['start']:new['mention']['end']]==label
+    else:
+        assert new==old

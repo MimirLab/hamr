@@ -146,6 +146,18 @@ DRAWLED_REPORTS = tuple(re.compile(rf'[ \t]+{tag}(?=[ \t]*\.)') for tag in (
     rf'(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?P<verb>drawled)',
     rf'(?P<verb>drawled) (?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})',
 ))
+APOSTROPHIZED_NAME_PART = r"[A-Z][a-z]*(?:['’][A-Z][a-z]+)+"
+PLAIN_NAME_PART = r'[A-Z][a-z]+'
+APOSTROPHIZED_REPORT_NAME = (
+    rf'(?:{APOSTROPHIZED_NAME_PART}(?:[ \t-]{PLAIN_NAME_PART}){{0,2}}'
+    rf'|{PLAIN_NAME_PART}[ \t-]{APOSTROPHIZED_NAME_PART}(?:[ \t-]{PLAIN_NAME_PART})?'
+    rf'|{PLAIN_NAME_PART}[ \t-]{PLAIN_NAME_PART}[ \t-]{APOSTROPHIZED_NAME_PART})')
+APOSTROPHIZED_VOCAL_REPORTS = tuple(
+    re.compile(rf'[ \t]+{tag}(?=[ \t]*\.)') for tag in (
+        rf'(?P<actor>{APOSTROPHIZED_REPORT_NAME})[ \t]+(?P<verb>sighed|snorted)',
+        rf'(?P<verb>sighed|snorted)[ \t]+(?P<actor>{APOSTROPHIZED_REPORT_NAME})',
+    ))
+
 NAMED_VOCAL_SIGH = re.compile(
     rf'[ \t]+(?P<verb>sighed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})(?=[ \t]*\.)')
 FACIAL_REPORTING_MANNER = re.compile(
@@ -1119,7 +1131,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_insistence=False,addressed_resumption=False,delivery_asides=False,named_spat=False,
                     named_drawled=False, visual_speaker_reveals=False, rumbled_reports=False,
                     coordinated_reporting_subjects=False, affective_reporting_manner=False,
-                    named_outcry_reports=False):
+                    named_outcry_reports=False, apostrophized_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1427,6 +1439,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                         and person_name(candidate['actor']) and candidate['actor'] not in DAYS
                         and re.fullmatch(r'[ \t]*\.[ \t]*',suffix[candidate.end():])):
                     suffix_match = candidate
+                if suffix_match is None and apostrophized_reports and quote_words.endswith((',', '?', '!')):
+                    suffix_match = next((tag for pattern in APOSTROPHIZED_VOCAL_REPORTS
+                                         if (tag:=pattern.match(suffix))),None)
                 if (suffix_match is None and delivery_asides and quote_words.endswith(',')
                         and (candidate:=NAMED_VOCAL_SIGH.match(suffix))
                         and person_name(candidate['actor']) and candidate['actor'] not in DAYS
@@ -1946,6 +1961,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     actor_pattern = attribution_actor(CONTEXT_VERSION)
     if identity_revision>=31:
         actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'
+    if identity_revision>=261:
+        actor_pattern = rf'(?:{APOSTROPHIZED_REPORT_NAME}|{actor_pattern})'
     roles = {identifier:dict(role) for identifier,role in initial_roles.items()}
     protected_subjects = {' '.join(label.casefold().split()) for role in initial_roles.values()
                           for label in (role['label'],*role.get('aliases',()))}
@@ -2151,7 +2168,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  rumbled_reports=identity_revision>=229,
                                  coordinated_reporting_subjects=identity_revision>=233,
                                  affective_reporting_manner=identity_revision>=250,
-                                 named_outcry_reports=identity_revision>=251)
+                                 named_outcry_reports=identity_revision>=251,
+                                 apostrophized_reports=identity_revision>=261)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
