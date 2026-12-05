@@ -206,7 +206,7 @@ Speech checkers estimate when a word starts. When an early timestamp crosses a r
 
 Full Cast recognizes single quotes and guillemets as well as double quotes around a thought interrupted by narration. Complete sentences next to that thought keep their own takes. The companion retains their exact source ranges and the narrator’s original position.
 
-When the enclosing closing mark makes a malformed nested quote boundary clear, Hamr can recover later speakers. The companion keeps the edition’s punctuation.
+When the enclosing closing mark makes a malformed nested quote boundary clear, Hamr can recover later speakers. The companion keeps the edition’s punctuation. A reported interruption, such as a grunt followed by background noise, can also establish the boundaries of adjacent lines despite mismatched quote marks. The narrator reads the printed sound descriptions.
 
 A complete reporting clause such as “screamed the Gryphon” can identify the character who speaks the quote. The narrator still reads the printed clause.
 

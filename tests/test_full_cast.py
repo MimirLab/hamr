@@ -9273,3 +9273,32 @@ def test_character_profile_identifies_the_new_arrival(arrival,appearance,content
             assert quote['basis']=='verified_cast_report'
     assert all(unit['cast']['speaker']=='narrator' for unit in current['utterances']
                if unit['text'] in ('Elias Calder','Essence Level sixty-six','Faction: Silver Coven.'))
+
+
+@pytest.mark.parametrize(('sound','report','recovered'),[
+    ('A crack in the background.','it said. Followed by a grunt.',True),
+    ('Explosions over the line.','it asked. Followed by a cough.',True),
+    ('The hall was enormous.','it said. Followed by a grunt.',False),
+    ('A crack in the background.','she said. Followed by a grunt.',True),
+])
+def test_mixed_double_quotes_recover_after_a_printed_sound_interruption(sound,report,recovered):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    source=f'"Is this urgent,” {report} "The sirens started and I was—“ {sound} "Never mind!"'
+    reply='"It’s important," said Alia.'
+    doc=Document('The call','text','audible-quote-aside',[
+        Block('call',source,{}),Block('answer',reply,{})])
+    prior,current=[plan(doc,{'full_cast':True},rule_revision=rule) for rule in ('faithful-380',RULES)]
+    assert [word for take in prior['utterances'] for word in words(take['text'])]==[
+        word for take in current['utterances'] for word in words(take['text'])]
+    if recovered:
+        quotes=current['full_cast']['quotation_fragments']
+        excerpts=[source[part['start']:part['end']] for quote in quotes for part in quote['parts']
+                  if part['block']=='call']
+        assert excerpts==['"Is this urgent,”','"The sirens started and I was—“','"Never mind!"']
+        assert any(unit['cast']['speaker']=='narrator' and sound in unit['text'] for unit in current['utterances'])
+        roles={role['id']:role['label'] for role in current['full_cast']['roles']}
+        assert roles[quotes[-1]['speaker']]=='Alia'
+    else:
+        assert current['full_cast']['quotation_fragments']==prior['full_cast']['quotation_fragments']

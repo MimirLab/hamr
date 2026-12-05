@@ -299,6 +299,14 @@ NOMINAL_VOICE_REPORT = re.compile(
     r'(?:[a-z-]+[ \t]+){0,3}(?:man|woman|boy|girl|child|guard|stranger|soldier)'
     r'(?:[ \t]+(?:in|with|wearing)[ \t]+[a-z][a-z -]{0,65})?)\.'
     rf'[ \t]*(?:(?P<quote>{BOUNDED_QUOTED_SENTENCE})|(?=\n\n|\Z|(?:His|Her|Their|He|She|They)\b))')
+AUDIBLE_QUOTE_ASIDE = (
+    r'[ \t]+(?:Explosions|Gunfire|Crashes|A grunt|A cough|A howl|A crack)'
+    r'[ \t]+(?:in the background|over the line|through the speaker)\.[ \t]+')
+AUDIBLE_QUOTE_AFTER_CUTOFF = re.compile(AUDIBLE_QUOTE_ASIDE+BOUNDED_QUOTED_SENTENCE)
+REPORTED_QUOTE_WITH_SOUND = re.compile(
+    r'[ \t]+it (?:said|asked|replied)\.[ \t]+Followed by (?:a|an) '
+    r'(?:grunt|cough|groan|crackle|hiss)\.[ \t]+'
+    r'"[^"“”\r\n]{1,350}[—–]“'+AUDIBLE_QUOTE_ASIDE+BOUNDED_QUOTED_SENTENCE)
 NARRATED_REVERSED_CUTOFF = re.compile(
     r'[ \t]*\n\n(?:[A-Z][a-z]+ (?:paces|steps|yards|feet|metres|meters|seconds|minutes) '
     r'(?:away|ahead|behind|later)|From|Across|Near|Over|Under|After)\b'
@@ -426,7 +434,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
                corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
                interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
-               mixed_quote_bridges=False, causal_elisions=False):
+               mixed_quote_bridges=False, causal_elisions=False, audible_quote_asides=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -448,7 +456,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            reaction_double_closers=reaction_double_closers,structured_mixed_quotes=structured_mixed_quotes,
                            interrupted_mixed_speech=interrupted_mixed_speech,
                            malformed_speech_boundaries=malformed_speech_boundaries,
-                           interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges)
+                           interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges,
+                           audible_quote_asides=audible_quote_asides)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -479,7 +488,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 reaction_double_closers=reaction_double_closers,structured_mixed_quotes=structured_mixed_quotes,
                                 interrupted_mixed_speech=interrupted_mixed_speech,
                                 malformed_speech_boundaries=malformed_speech_boundaries,
-                                interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges)
+                                interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges,
+                                audible_quote_asides=audible_quote_asides)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -630,7 +640,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
                     corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
                     interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
-                    mixed_quote_bridges=False):
+                    mixed_quote_bridges=False, audible_quote_asides=False):
     result = QuoteScan()
     stack = []
     sibling_ends = {}
@@ -730,6 +740,11 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
               and stack[-2]['closing']==after and '\n' not in text[stack[-1]['start']:position]
               and (before.isalnum() or before in '.!?,;:…—–')):
             # The following delimiter closes the surrounding quotation.
+            closes = mixed = True
+        elif (audible_quote_asides and len(stack)==1 and stack[-1]['opening']=='"'
+              and '\n' not in text[stack[-1]['start']:position]
+              and (character=='”' and before in ',.!?…' and REPORTED_QUOTE_WITH_SOUND.match(text,position+1)
+                   or character=='“' and before in '—–' and AUDIBLE_QUOTE_AFTER_CUTOFF.match(text,position+1))):
             closes = mixed = True
         elif (interrupted_mixed_speech and len(stack)==1 and before in '—–'
               and '\n' not in text[stack[0]['start']:position]
@@ -2068,7 +2083,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           interrupted_mixed_speech=identity_revision>=205,
                           malformed_speech_boundaries=identity_revision>=226,
                           interrupted_exclamations=identity_revision>=233,mixed_quote_bridges=identity_revision>=241,
-                          causal_elisions=identity_revision>=262)
+                          causal_elisions=identity_revision>=262,audible_quote_asides=identity_revision>=265)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
