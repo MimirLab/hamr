@@ -1,5 +1,6 @@
 # hamr development
 
+- Full Cast can recover a spoken turn after a malformed quotation boundary when the printed speaker evidence identifies the new turn. The original reading words are preserved.
 - Speech review can match a number in an italicized title to the same printed Roman numeral. The check uses the exact source occurrence and a separate reading of the same recording. Changed numbers and words remain reviewable.
 
 - Speech review accepts “Mm” as a spelling of an isolated printed “Hmm.” Acknowledgments, other interjections, and millimeter measurements keep their own checks.
