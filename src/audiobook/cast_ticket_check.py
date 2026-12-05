@@ -1,0 +1,108 @@
+"""Check exact speaker tickets against today's planner without editing a job."""
+
+from collections import defaultdict
+from copy import deepcopy
+
+from . import cast_tickets, jobs, planner
+from .core import Error, digest
+from .dialogue_identity import normalize_name
+from .source_projection import SpanProjection
+
+
+def _ranges(tickets):
+    ranges = defaultdict(list)
+    for ticket in tickets:
+        for part in ticket['parts']:
+            ranges[part['block']].append((part['start'],part['end']))
+    return ranges
+
+
+def _replan(job,tickets,source_only):
+    policy = deepcopy(job['plan']['policy'])
+    policy.pop('context_implementation',None)
+    policy.pop('chapters',None)
+    cast = policy.get('full_cast')
+    if not isinstance(cast,dict):
+        cast = policy['full_cast'] = {}
+    ranges = _ranges(tickets)
+    cast['spans'] = [span for span in cast.get('spans',())
+                     if not any(span['start']<right and left<span['end']
+                                for left,right in ranges.get(span['block'],()))]
+    if source_only:
+        cast.pop('analysis',None)
+    return planner.plan(jobs.document(job),policy), 'saved_analysis' if cast.get('analysis') else 'source_only'
+
+
+def _checked_speakers(ticket,blocks,decisions,readings):
+    actors = set()
+    for part in ticket['parts']:
+        block,start,end = (part[k] for k in ('block','start','end'))
+        source = blocks.get(block,{}).get('source','')
+        decision = decisions.get(block,{})
+        spoken = decision.get('spoken') or ''
+        if not (0<=start<end<=len(source) and digest(source[start:end].encode())==part['sha256'] and spoken):
+            return None
+        span = SpanProjection(source,spoken).span(start,end)
+        if span is None:
+            return None
+        left,right = span
+        prefix = len(decision.get('spoken_prefix',''))
+        needed = {pos+prefix for pos in range(left,right) if spoken[pos].isalnum()}
+        if not needed:
+            return None
+        covered = set()
+        speakers = set()
+        for low,high,speaker in readings.get(block,()):
+            used = needed.intersection(range(max(left+prefix,low),min(right+prefix,high)))
+            if used:
+                speakers.add(speaker)
+                covered.update(used)
+        if covered!=needed:
+            return None
+        actors.update(speakers)
+    return actors
+
+
+def _speaker_result(ticket,roles,blocks,decisions,readings):
+    actors = _checked_speakers(ticket,blocks,decisions,readings)
+    if not actors:
+        return {'status':'inconclusive','reason':'The exact reading range could not be verified.'}
+    result = {'actual':[{'id':actor,'label':roles.get(actor,{}).get('label',actor)} for actor in sorted(actors)]}
+    target = ticket['expected']
+    expected = {target['id']} if target.get('id') in roles else {
+        actor for actor,role in roles.items()
+        if normalize_name(target['label']) in {normalize_name(form) for form in (role['label'],*role.get('aliases',()))}}
+    if len(expected)>1:
+        return {**result,'status':'inconclusive','reason':'The expected speaker matches more than one role.'}
+    return {**result,'status':'already_correct' if actors==expected else 'still_wrong'}
+
+
+def verify(store,ids,*,source_only=False):
+    available = {row['id']:row for row in cast_tickets.inspect(store)['tickets']}
+    groups = defaultdict(list)
+    for identifier in dict.fromkeys(ids):
+        if identifier not in available:
+            raise Error('cast_ticket',f'Speaker ticket not found: {identifier}.')
+        ticket = available[identifier]
+        groups[ticket['job']].append(ticket)
+    checks = []
+    for job_id,tickets in groups.items():
+        job = store.get(job_id)
+        if not job.get('plan',{}).get('full_cast') or any(
+                ticket['source_sha256']!=job['document']['source_sha256'] for ticket in tickets):
+            checks.extend({'ticket':row['id'],'status':'inconclusive','reason':'The saved Full Cast source does not match.'}
+                          for row in tickets)
+            continue
+        plan,mode = _replan(job,tickets,source_only)
+        roles = {row['id']:row for row in plan['full_cast']['roles']}
+        blocks = {row['id']:row for row in job['document']['blocks']}
+        decisions = {row['block']:row for row in plan['decisions']}
+        readings = defaultdict(list)
+        for unit in plan['utterances']:
+            cast = unit.get('cast',{})
+            for part in cast.get('reading_parts',()):
+                readings[part['block']].append((part['start'],part['end'],cast['speaker']))
+        checks.extend({'ticket':row['id'],'expected':row['expected'],'rule_revision':plan['rule_revision'],
+                       'plan_sha256':plan['plan_sha256'],'mode':mode,
+                       **_speaker_result(row,roles,blocks,decisions,readings)} for row in tickets)
+    return {'schema_version':1,'checks':checks}

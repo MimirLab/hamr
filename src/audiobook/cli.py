@@ -465,6 +465,10 @@ def parser():
     z.add_argument('--claim-store',type=Path,required=True,help='Shared SQLite file for attribution claims')
     z.add_argument('--reopen',action='store_true',help='Claim previously completed source ranges for a new fix')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('verify-ticket',help='Check speaker tickets against the current planner')
+    z.add_argument('tickets',nargs='+',metavar='TICKET')
+    z.add_argument('--source-only',action='store_true',help='Check source rules without replaying saved model decisions')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     z=cast_commands.add_parser('claims',help='Show attribution claims and their results')
     z.add_argument('--claim-store',type=Path,required=True,help='Shared SQLite file for attribution claims')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
@@ -823,7 +827,7 @@ def dispatch(argv=None):
             if result['status']=='needs_review':return 3
         elif a.command=='status':
             result=summary(s,s.get(a.job)) if a.job else {'schema_version':1,'jobs':[summary(s,j) for j in s.jobs()]}; emit(result,jm)
-        elif a.command=='cast' and a.cast_command in ('tickets','report','claim'):
+        elif a.command=='cast' and a.cast_command in ('tickets','report','claim','verify-ticket'):
             from . import cast_ticket_claims, cast_tickets
 
             if a.cast_command=='tickets':
@@ -831,6 +835,10 @@ def dispatch(argv=None):
                      cast_tickets.inspect(s,a.job,claim_store=a.claim_store),True)
             elif a.cast_command=='claim':
                 emit(cast_ticket_claims.claim(s,a.claim_store,a.tickets,a.owner,reopen=a.reopen),True)
+            elif a.cast_command=='verify-ticket':
+                from .cast_ticket_check import verify
+
+                emit(verify(s,a.tickets,source_only=a.source_only),True)
             else:
                 emit(cast_tickets.report(s,a.job,a.expect_revision,a.occurrence,a.expected,a.reason),True)
         elif a.command=='cast':

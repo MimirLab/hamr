@@ -95,3 +95,46 @@ def test_simultaneous_claims_from_two_job_copies_have_one_winner(tmp_path):
     winner, = [result for result in results if isinstance(result,dict)]
     assert results.count('cast_claim_conflict')==1
     assert cast_ticket_claims.claims(shared)['claims']==[winner]
+
+
+def test_verify_replays_current_rules_without_overriding_the_exact_tickets(tmp_path,capsys):
+    from copy import deepcopy
+
+    from audiobook.cast_review import block_map, source_parts
+    from audiobook.jobs import create, document
+    from audiobook.planner import plan
+
+    home = tmp_path/'check'
+    source = tmp_path/'scene.txt'
+    source.write_text('“Follow me,” said Ada Vale.\n\n“Wait here,” said Ben Orr.',encoding='utf-8')
+    store = Store(home)
+    with closing(store.db):
+        job=store.get(create(store,source,voice='cast:james-burke',policy={'full_cast':{}})['job'])
+        roles={role['label']:role['id'] for role in job['plan']['full_cast']['roles']}
+        first,second=job['plan']['full_cast']['quotation_fragments']
+        first_parts=list(source_parts(first['parts'],block_map(job)))
+        second_parts=list(source_parts(second['parts'],block_map(job)))
+        part,=second_parts
+        fixture=deepcopy(job['plan']['policy'])
+        fixture['full_cast']['source_sha256']=job['document']['source_sha256']
+        fixture['full_cast']['spans']=[
+            {'block':part['block'],'start':part['start'],'end':part['end'],'speaker':roles['Ada Vale'],
+             'expected_source_sha256':part['sha256'],'reason':'Deliberate cast editor override.','reviewed':True}]
+        job['plan']=plan(document(job),fixture)
+        store.save(job)
+        assert cast_tickets.source_target(job,f"{part['block']}:{part['start']}:{part['end']}")['speaker']==roles['Ada Vale']
+        prior={'id':'narrator','label':'Narrator'}
+        desired={'id':roles['Ada Vale'],'label':'Ada Vale'}
+        stale=cast_tickets.ticket(job,first_parts,prior,desired,'Older source miss.',origin='source_review')
+        masked=cast_tickets.ticket(job,second_parts,prior,desired,'Manual assignment must not prove the engine.',origin='source_review')
+        missing=cast_tickets.ticket(job,[*first_parts,{**part,'sha256':'different'}],prior,desired,
+                                    'Later part is stale.',origin='source_review')
+        with store.db:
+            cast_tickets.save(store.db,[stale,masked,missing])
+        assert main(['--home',str(home),'cast','verify-ticket',*(t['id'] for t in (stale,masked,missing)),
+                     '--source-only','--json'])==0
+        checked=json.loads(capsys.readouterr().out)['checks']
+        assert [row['status'] for row in checked]==['already_correct','still_wrong','inconclusive']
+        assert [row['actual'][0]['label'] for row in checked[:2]]==['Ada Vale','Ben Orr']
+        assert {row['mode'] for row in checked}=={'source_only'}
+        assert store.get(job['id'])['plan']['plan_sha256']==job['plan']['plan_sha256']

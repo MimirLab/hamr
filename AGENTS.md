@@ -16,6 +16,6 @@ For release work, use the checked source tree. Keep private books, job state, re
 
 Track confirmed wrong speakers in the local development queue. Applied cast corrections and source-verified recoveries create tickets. For attribution defects found during qualification, use `hamr cast report` with the exact occurrence and source witness. Verify the underlying engine fix against the original occurrence and a regression case.
 
-When multiple workers fix attribution for the same source, use the project's shared claims file. Claim the ticket ranges with `hamr cast claim` and your unique owner ID before editing. Record the verified result with `cast complete-claim` or return unfinished work with `cast release-claim`. Use the same claims file from every private replay.
+When multiple workers fix attribution for the same source, use the project's shared claims file. Claim the ticket ranges with `hamr cast claim` and your unique owner ID. Run `hamr cast verify-ticket` from the current build before changing the code. Record an already-correct result or verified fix with `cast complete-claim`, or return unfinished work with `cast release-claim`. Use the same claims file from every private replay.
 
 Put listening tests that need user input in the workspace's shared local inbox. Use `tools/performance_review.py inbox DIRECTORY add PACK` and send the common inbox URL. Read saved picks before requesting another audition. Complete each entry after acting on its pick and recording the result. Keep the original audio, picks, and qualification evidence local.
