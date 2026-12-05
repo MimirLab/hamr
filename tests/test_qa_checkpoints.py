@@ -688,6 +688,77 @@ def test_body_compound_qa_rechecks_exact_timed_reading(
     assert reread.get('body_spelling_resolution')==row.get('body_spelling_resolution')
 
 
+@pytest.mark.parametrize(('pause','different_word','competing_source','misaligned'), [
+    (False,False,False,False),
+    (True,False,False,False),
+    (False,True,False,False),
+    (False,False,True,False),
+    (False,False,False,True),
+])
+def test_word_timed_chapter_compound_checks_the_recorded_seam(
+        case,monkeypatch,pause,different_word,competing_source,misaligned):
+    from audiobook import chapter_spelling, checks_setup
+
+    store,jid,primary,_,_,clips = case
+    job = store.get(jid)
+    unit = job['plan']['utterances'][0]
+    unit['text'] = 'A ring of Duskmantle shimmered at dawn.'
+    (block,) = unit['sources']
+    neighbor = 'of' if competing_source else 'some'
+    spellings = ({'duskmantle':{'source-title'}},{block:unit['text']},
+                 {('dusk','mantle'):{(neighbor,'during',False)}})
+    monkeypatch.setattr(chapter_spelling,'body_spellings',lambda *_:spellings)
+    store.save(job)
+    clips()
+    take = clip_key(unit,job)
+    clip = store.root/'clips'/take
+    if pause:
+        audio = np.frombuffer((clip/'audio.pcm').read_bytes(),dtype='<i2').copy()
+        audio[round(1.02*RATE):round(1.22*RATE)] = 0
+        data = audio.tobytes()
+        _,receipt = validate_pcm(data)
+        atomic(clip/'audio.pcm',data)
+        writejson(clip/'receipt.json',{**receipt,'key':take})
+    receipt = valid_clip(store,take)
+    coarse = {'model_files':{'model.bin':'coarse compound observer'}}
+    timed = {'model_files':{'model.bin':'timed compound observer'}}
+    model = store.root/'timing'
+    model.mkdir()
+    (model/'model.bin').touch()
+    monkeypatch.setattr(checks_setup,'configured',lambda store:{'word_timing_model':str(model)})
+    monkeypatch.setattr(cache,'observer_identity',lambda _,path,worker:
+                        {Path('/coarse'):coarse,model:timed}.get(path,primary))
+
+    split = unit['text'].replace('Duskmantle','dusk mantle')
+    ordinary = split.replace('dawn','noon') if different_word else split
+    words = [dict(text=word,start=i*.3,end=(i+1)*.3,avg_logprob=-.1)
+             for i,word in enumerate(split.split())]
+    if misaligned:
+        words[3]['end'] = words[3]['start']
+    cache.write_observation(store,take,receipt,primary,
+                            {'text':split,'segments':[],'timing_kind':'unavailable','seconds':.1})
+    cache.write_observation(store,take,receipt,coarse,
+                            {'text':ordinary,'segments':[dict(text=ordinary,start=0,end=2.4,avg_logprob=-.1)],
+                             'seconds':.1})
+    cache.write_observation(store,take,receipt,timed,{'text':split,'segments':words,'seconds':.1})
+    result = qa(case,require_review=True,second_model=Path('/coarse'))
+    report = loadjson(Path(result['report']))
+    row = report['rows'][0]
+    clears = not any((pause,different_word,competing_source,misaligned))
+    assert bool(row['flags'])!=clears
+    if clears:
+        evidence = row['word_timing_resolution']
+        assert evidence['pcm_sha256']==receipt['sha256']
+        assert evidence['chapter_compound']['source']['source_block']==block
+        assert evidence['chapter_compound']['seams']==[
+            {'sample_range':[round(1.05*RATE),round(1.35*RATE)],'longest_quiet_samples':0}]
+    else:
+        assert 'word_timing_resolution' not in row
+    monkeypatch.setattr(cache,'recognize',lambda *_args,**_kwargs:pytest.fail('Expected a cache-only recheck'))
+    replay = qa(case,recheck=True)
+    assert loadjson(Path(replay['report']))['rows']==report['rows']
+
+
 @pytest.mark.parametrize(('independent_text','same_recording','clears'), [
     ('Chapter four. Blue Harbor. The boats waited.',True,True),
     ('Chapter four. Blueharbor. The boats waited.',True,False),

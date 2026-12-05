@@ -450,7 +450,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             timing_observers = qa_word_timing.check_words(
                 store,j,disputes,roles,observer,python,second_model,
                 word_observer or saved_word_observer or name_observer,
-                saved=saved_word_timing,recheck=recheck)
+                saved=saved_word_timing,recheck=recheck,compound_spellings=story_spellings)
             for _,row in disputes:
                 if 'word_timing_resolution' in row:
                     errors -= row['word_errors']

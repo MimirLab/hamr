@@ -405,6 +405,8 @@ Set `word_timing_model` in the state directory’s `speech-checks.json` to the a
 
 For a cast-name spelling dispute, both confirming transcripts must recover the exact planned spelling. Hamr keeps the flag when another transcript identifies a different cast member at the disputed name.
 
+For a compound printed as one word and anchored by an authored chapter title, three checks can agree on the whole passage while transcribing that word with a space. Hamr verifies the unique source occurrence and measures the waveform at the word boundary. A sustained quiet break or a plausible competing source phrase leaves the passage in review.
+
 Add `--resident --batch-takes 1 --batch-rest-seconds 10` to retain one owned model across batches, CPU recognition and generation rests. The model loads lazily when speech is actually missing. A batch of one bounds generation to one whole narration block at a time even when the backend supports more parallel requests. Larger batches reuse the same model and follow the saved parallel limit. All text, voice, seed, cache identities and source/speech gates stay pinned. Cancellation, failure or pipeline completion closes the owned engine; there is no automatic restart of a failed resident server.
 
 Use `hamr run JOB --max-new-takes 0` to check committed takes on CPU. The run uses the saved reading and voices, queues corroborated retakes within the usual budget, and stops when it needs new audio. When the checks clear all takes, it can assemble the book from those recordings. A normal run can continue with any required source preparation, actor preparation, or synthesis.
