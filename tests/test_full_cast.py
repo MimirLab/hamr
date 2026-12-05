@@ -5004,6 +5004,58 @@ def test_epub_game_map_labels_split_from_surrounding_narration(tmp_path):
     assert saved['plan']['full_cast']['quotation_fragments']==revised['full_cast']['quotation_fragments']
 
 
+def test_unstyled_interface_panels_require_a_complete_printed_structure(tmp_path):
+    from audiobook.cast_displays import ROLE, inspect
+    from audiobook.jobs import document
+    from test_upstream_epub import book
+
+    ranking_rows = ['1. Ada Grey (S)','2. Caro Flores (A)','Rhea Stone (B)']
+    body = [
+        'A Guild Ranking opened in the menu.',
+        'The Top 3 appeared before her:',
+        *ranking_rows[:2],
+        'But number three was the entry she wanted.',
+        ranking_rows[2],
+        'Rhea Stone met her eye.',
+        'Mae Leong','Essence Level 38','Signature Title: Night Cartographer','Class: Scout',
+        'Vitality: 76.25','Dexterity: 4.5',
+    ]
+    controls = [
+        'The five candidates waited by the fence.',
+        'Top 2:',
+        '1. Irene Stone (A)','2. Lydia Lake (B)',
+        'A Guild Ranking opened in the menu.',
+        'The Top 2 appeared before her:',
+        '1. Pavla Moon (A)','3. Nora Marsh (S)',
+        'Amara Doyle','Essence Level 12','Signature Title: Clock Keeper','Class: Warden',
+        'She put the map away and closed the gate.',
+    ]
+    paper = [
+        'Mira read the guild ranking from a sheet of paper.',
+        'Top 2:', '1. Helga Moss (S)', '2. Rai Vance (A)',
+        'Mira copied the information from the written report.',
+        'Eloise Burke', 'Essence Level 12', 'Class: Pathfinder', 'Vitality: 90', 'Speed: 19',
+    ]
+    source = tmp_path/'unstyled-panels.epub'
+    panel = ''.join(f'<div>{text}</div>' if text in (ranking_rows[2],'Vitality: 76.25','Dexterity: 4.5')
+                    else f'<p>{text}</p>' for text in body)
+    source.write_bytes(book({'panel':panel,'prose':''.join(f'<p>{text}</p>' for text in controls),
+                             'paper':''.join(f'<p>{text}</p>' for text in paper)},['panel','prose','paper']))
+    store = Store(tmp_path/'state')
+    created = create(store,source,'cast:brock-samson',{'full_cast':True})
+    saved = store.get(created['job'])
+    recipe = inspect(saved,voice='cast:hal-9000')
+    blocks = {row['id']:row['source'] for row in saved['document']['blocks']}
+    proposals = recipe['roles'][ROLE]['displayed_spans']
+    assigned = [blocks[row['block']][row['start']:row['end']] for row in proposals]
+    assert assigned==[*ranking_rows,'Mae Leong','Essence Level 38','Signature Title: Night Cartographer',
+                      'Class: Scout','Vitality: 76.25','Dexterity: 4.5']
+    result = plan(document(saved),{'full_cast':recipe})
+    assignments = {blocks[part['block']] for unit in result['utterances'] if unit['cast']['speaker']==ROLE
+                   for part in unit['cast']['reading_parts']}
+    assert assignments==set(assigned)
+
+
 def test_cli_dry_plan_works_without_models(tmp_path,capsys):
     source, _ = authored_document(tmp_path)
     assert main(['--home',str(tmp_path/'empty-state'),'plan',str(source),'--full-cast']) == 0

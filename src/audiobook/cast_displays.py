@@ -8,7 +8,7 @@ from .core import Error, digest
 from .dialogue_identity import CHAPTER, person_name
 from .importers import epub
 from .source_math import MATH_SPANS
-from .spoken_forms import ABILITY_RARITY
+from .spoken_forms import ABILITY_RARITY, number
 
 
 ROLE = 'system:game-interface'
@@ -46,6 +46,18 @@ CLASS_FEATURE_UPGRADE = re.compile(rf'{CLASS_FEATURE} Upgrades?:',re.I)
 CLASS_FEATURE_DETAIL = re.compile(rf'[ \t]*{CLASS_TITLE}:[ \t]*(?=\S)',re.I)
 CLASS_FEATURE_FORM = re.compile(rf'[ \t]*(?:New )?{CLASS_FEATURE} Form:[ \t]*(?=\S)',re.I)
 ESSENCE_LEVEL_ROW = re.compile(r'Essence Level[ \t]+[0-9][0-9,]*',re.I)
+CLASS_FIELD = re.compile(r'Class:[ \t]+\S.*',re.I)
+SIGNATURE_FIELD = re.compile(r'Signature Title:[ \t]+\S.*',re.I)
+NUMERIC_STAT = re.compile(r'(Vitality|Regeneration|Strength|Dexterity|Speed|Health):[ \t]+[0-9]+(?:\.[0-9]+)?',re.I)
+RANKING_CONTEXT = re.compile(r'\b(?:leaderboard|(?:world|global|server|guild|faction|regional) rankings?)\b',re.I)
+RANKING_HEADER = re.compile(
+    r'(?:the )?top (?P<count>[1-9][0-9]?)(?: (?:players|people|ranks|entries|competitors))?'
+    r'(?: (?:appeared|were shown|were displayed|loaded)(?: (?:before|for) (?:him|her|them))?)?:',re.I)
+RANKING_ENTRY = re.compile(r'(?:(?P<ordinal>[1-9][0-9]?)\.[ \t]+)?(?P<name>[^()]+?)[ \t]+\([A-Z](?:[0-9]|[-+])?\)')
+PAPER_READING = re.compile(
+    r"\b(?:read|copied|checked|opened|unfolded|looked at)\b[ \t]+"
+    r"(?:[\w’'-]+[ \t]+){0,7}(?:paper|sheet of paper|notebook|ledger|letter|written report|printed list)\b",
+    re.I)
 SKILL_PANEL_CONTEXT = re.compile(r'(?:(?:Essence )?Level[ \t]+[0-9][0-9,]*|Laws:[ \t]+\S.*)',re.I)
 PANEL_SKILL_ROW = re.compile(rf'{CLASS_TITLE}[ \t]+\((?:Active|Passive)\)[ \t]+{CLASS_RARITY}',re.I)
 ITEM_GRADE_ROW = re.compile(rf'{CLASS_TITLE}[ \t]+\([A-Z](?:[0-9]|[-+])?\)')
@@ -166,7 +178,7 @@ def protected_blocks(plan, paragraphs):
     return protected
 
 
-def paragraphs(job):
+def paragraphs(job, *, layoutless=None):
     saved = job['document']
     if saved['format']!='epub':
         raise Error('cast_display_format','Display suggestions use the original EPUB paragraph layout.')
@@ -183,15 +195,17 @@ def paragraphs(job):
             continue
         loc = block.locator
         layout = styles.get((loc.get('occurrence'),loc.get('path'),loc.get('dom_rank')))
-        if layout is None:
-            continue
-        name,styled = layout
         source = block.source.strip()
         held = (block.id in protected or source.startswith(OPEN_QUOTE) or CHAPTER.match(source)
                 or IMPACT_SOUND.fullmatch(source)
                 or not any(character.isalnum() for character in source)
                 or any(span['kind']=='hidden' for span in loc.get('inline_semantics',())))
         anchor = bool(GAME_CUE.match(source) or GAME_ROW.match(source))
+        if layout is None:
+            if layoutless is not None:
+                layoutless.append((block,bool(held),anchor,False))
+            continue
+        name,styled = layout
         groups[name].append((block, bool(held), anchor, styled or loc.get('block_quote',False)))
     return groups
 
@@ -314,7 +328,7 @@ def structured_display_fields(source_blocks, groups):
             (first,first_styled),(second,second_styled),(third,_) = left,middle,right
             head,field,tail = (block.source.strip() for block in (first,second,third))
             if (first_styled and ' ' in head and person_name(head)==head
-                    and ESSENCE_LEVEL_ROW.fullmatch(field) and re.fullmatch(r'Class:[ \t]+\S.*',tail,re.I)):
+                    and ESSENCE_LEVEL_ROW.fullmatch(field) and CLASS_FIELD.fullmatch(tail)):
                 yield first.id
             elif second_styled and field.casefold() in ('key skills:','skills:'):
                 if SKILL_PANEL_CONTEXT.fullmatch(head) and PANEL_SKILL_ROW.fullmatch(tail):
@@ -322,6 +336,68 @@ def structured_display_fields(source_blocks, groups):
             elif (second_styled and field.casefold().startswith('prerequisites:')
                     and ITEM_GRADE_ROW.fullmatch(head) and ITEM_SKILL_DESCRIPTION.match(tail)):
                 yield second.id
+
+
+def structured_status_panels(source_blocks, groups):
+    """Keep an unstyled identity header with the numeric fields of its status panel."""
+    available = {block.id:block for rows in groups.values() for block,held,_,_ in rows if not held
+                 and not any(span['kind'] in LABEL_PROTECTED for span in block.locator.get('inline_semantics',()))}
+    for _,scope in groupby(source_blocks,paragraph_location):
+        source = list(scope)
+        rows = [available.get(row['id']) for row in source]
+        for index,(heading,level) in enumerate(pairwise(rows)):
+            if not heading or not level:
+                continue
+            name = heading.source.strip()
+            if ' ' not in name or person_name(name)!=name or not ESSENCE_LEVEL_ROW.fullmatch(level.source.strip()):
+                continue
+            if any(PAPER_READING.search(row['source']) for row in source[max(0,index-2):index]):
+                continue
+            class_index = index+2
+            if (class_index<len(rows) and (title:=rows[class_index])
+                    and SIGNATURE_FIELD.fullmatch(title.source.strip())):
+                class_index += 1
+            if class_index>=len(rows) or not (class_row:=rows[class_index]) or not CLASS_FIELD.fullmatch(class_row.source.strip()):
+                continue
+            stats = set()
+            end = class_index+1
+            while (end<len(rows) and (stat:=rows[end]) and (field:=NUMERIC_STAT.fullmatch(stat.source.strip()))
+                   and field[1].casefold() not in stats):
+                stats.add(field[1].casefold())
+                end += 1
+            if len(stats)>=2:
+                yield from (block.id for block in rows[index:end])
+
+
+def structured_rankings(source_blocks, groups):
+    """Recognize an exact numbered game roster after its ranking caption."""
+    available = {block.id:block for rows in groups.values() for block,held,_,_ in rows if not held
+                 and not any(span['kind'] in LABEL_PROTECTED for span in block.locator.get('inline_semantics',()))}
+    for _,scope in groupby(source_blocks,paragraph_location):
+        source = list(scope)
+        blocks = [available.get(row['id']) for row in source]
+        texts = [block.source.strip() if block else '' for block in blocks]
+        for index,header in enumerate(texts):
+            if (not (count_match:=RANKING_HEADER.fullmatch(header))
+                    or not any(RANKING_CONTEXT.search(text) for text in texts[max(0,index-2):index])
+                    or any(PAPER_READING.search(row['source']) for row in source[max(0,index-2):index])):
+                continue
+            count = int(count_match['count'])
+            if count<2 or index+count>=len(blocks):
+                continue
+            last = index+count
+            numbered = [RANKING_ENTRY.fullmatch(text) for text in texts[index+1:last]]
+            if not all(entry and entry['ordinal']==str(position) and person_name(entry['name'])
+                       for position,entry in enumerate(numbered,1)):
+                continue
+            closing = RANKING_ENTRY.fullmatch(texts[last])
+            if closing and closing['ordinal']==str(count) and person_name(closing['name']):
+                yield from (block.id for block in blocks[index+1:last+1])
+            elif (last+1<len(blocks) and (closing:=RANKING_ENTRY.fullmatch(texts[last+1])) and not closing['ordinal']
+                  and person_name(closing['name']) and re.search(
+                      rf'\bnumber[ \t]+(?:{count}|{re.escape(number(count))})\b',texts[last],re.I)):
+                yield from (block.id for block in blocks[index+1:last])
+                yield blocks[last+1].id
 
 
 def inspect(job, *, styles=(), voice=None):
@@ -333,7 +409,8 @@ def inspect(job, *, styles=(), voice=None):
     selected = {' '.join(sorted(set(name.split()))) for name in styles}
     if '' in selected:
         raise Error('cast_display_style','Select a named EPUB paragraph style.')
-    groups = paragraphs(job)
+    layoutless = []
+    groups = paragraphs(job,layoutless=layoutless)
     if selected - groups.keys():
         raise Error('cast_display_style','A selected EPUB paragraph style is absent from this saved reading.')
     announcements = {}
@@ -353,6 +430,15 @@ def inspect(job, *, styles=(), voice=None):
         announcements.setdefault(block,'Formatted description in a printed class menu.')
     for block in structured_display_fields(job['document']['blocks'],context):
         announcements.setdefault(block,'Formatted field between corroborating game-interface rows.')
+    if not selected:
+        structural_context = {**context,None:[(block,held and block.id not in assigned,anchor,styled)
+                                             for block,held,anchor,styled in layoutless]}
+        for block in structured_status_panels(job['document']['blocks'],structural_context):
+            announcements.setdefault(block,'Field in a corroborated game status panel.')
+        for block in structured_rankings(job['document']['blocks'],structural_context):
+            announcements.setdefault(block,'Entry in an explicitly printed game ranking.')
+        if supplemental := [row for row in layoutless if row[0].id in announcements and not row[1]]:
+            groups[''].extend(supplemental)
     inline = {}
     if not selected:
         for rows in groups.values():
