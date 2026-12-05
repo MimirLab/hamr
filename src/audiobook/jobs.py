@@ -339,13 +339,17 @@ def planned_request(job,unit,voice):
 def clip_key(u,j):
     if audition:=passage_audition.selected(j,u):
         return audition['key']
+    return speech_clip_key(u,j)
+
+
+def speech_clip_key(u,j,*,dry=False):
     voice = full_cast.effective_voice(j,u)
     text,options=planned_request(j,u,voice)
     identity={'text':speech_text.clean(j,text),'language':u['language'],'voice':full_cast.voice_identity(voice) if 'cast' in u else voice,'backend':j['backend'],
               'seed':options['seed'],'split_chars':0,'max_new_tokens':1500,
               'cfg_scale':options.get('cfg_scale',1),'codec':'hoppou-s16le-24000',
               'receipt_revision':j.get('speech_contract',1)}
-    if treatment := electronic_treatment.identity(u):
+    if not dry and (treatment := electronic_treatment.identity(u)):
         identity['electronic_treatment'] = treatment
     if active:=performance.request_identity(u):identity['performance']=active
     if quote_timing.active(j,u):
@@ -437,8 +441,7 @@ def speak_text(engine,job,text,voice,options):
 
 def speak(engine,unit,voice,job=None):
     text,options=planned_request(job or {},unit,voice)
-    data,receipt = speak_text(engine,job or {},text,voice,options)
-    return electronic_treatment.apply(unit,data,receipt)
+    return speak_text(engine,job or {},text,voice,options)
 
 MAX_CACHED_CLIP_RECEIPTS = 16_384
 
@@ -491,6 +494,45 @@ def valid_take(store,job,unit,clip,*,fresh=False):
         if receipt!=audition['receipt']:
             return None
     return receipt
+
+
+def treated_from_dry(store, job, unit):
+    """Derive the requested playback from an existing verified synthesis."""
+    if not electronic_treatment.for_unit(unit):
+        return None
+    clip = speech_clip_key(unit,job,dry=True)
+    voice = full_cast.voice_identity(full_cast.effective_voice(job,unit))
+    receipt = valid_clip(store,clip,voice_sha256=key(voice),fresh=True)
+    if (not receipt or receipt.get('backend_sha256')!=key(job['backend'])
+            or any(k in receipt for k in ('electronic_effect','electronic_effect_revision','adopted_audition'))):
+        return None
+    request = receipt.get('request')
+    if (not isinstance(request,dict) or receipt.get('request_sha256')!=key(request)
+            or request.get('reference_audio_sha256')!=voice['reference_sha256']):
+        return None
+    try:
+        pcm = (store.root/'clips'/clip/'audio.pcm').read_bytes()
+    except OSError:
+        return None
+    if digest(pcm)!=receipt['sha256']:
+        return None
+    receipt.pop('key')
+    receipt.update(raw_clip_key=clip,utterance_sha256=digest(unit['text'].encode()))
+    return electronic_treatment.apply(unit,pcm,receipt)
+
+
+def commit_clip(store, scratch, clip, data, receipt):
+    destination = store.root/'clips'/clip
+    if destination.exists():
+        store.safe_remove(destination)
+    stage = scratch/clip
+    stage.mkdir()
+    atomic(stage/'audio.pcm',data)
+    writejson(stage/'receipt.json',{**receipt,'key':clip})
+    syncdir(stage)
+    fault('before_clip_rename')
+    rename_new(stage,destination)
+    fault('after_clip_rename')
 
 
 def take_receipt_signature(receipts):
@@ -855,7 +897,6 @@ def generate_with_timing(store, job, selected, parallel, engine_session, *, reco
                         data,receipt = result
                     else:
                         data,receipt = quote_timing.render(store,job,unit,clip,synthesize)
-                    data,receipt = electronic_treatment.apply(unit,data,receipt)
                 except Error:
                     job['failed_take']={'utterance':unit['id'],'key':clip,'seed':unit.get('seed',42)}
                     raise
@@ -871,7 +912,11 @@ def preview_take(store, job, unit, clip):
     if receipt:
         saved_clip = audition['key'] if audition else clip
         return (store.root/'clips'/saved_clip/'audio.pcm').read_bytes(),receipt,True
+    if derived := treated_from_dry(store,job,unit):
+        data,receipt = derived
+        return data,receipt,False
     [(_,_,data,receipt,_)] = generate_with_timing(store,job,[(unit,clip)],1,None,record_timing=lambda *_:None)
+    data,receipt = electronic_treatment.apply(unit,data,receipt)
     return data,receipt,False
 
 
@@ -948,6 +993,10 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                 k=clip_key(u,j); occurrences.setdefault(k,[]).append(u['id'])
                 if k not in checked:
                     checked[k]=valid_take(store,j,u,k)
+                    if checked[k] is None and (derived := treated_from_dry(store,j,u)):
+                        data,receipt = derived
+                        commit_clip(store,scratch,k,data,receipt)
+                        checked[k] = receipt
                 if checked[k]: j['clips'][u['id']]=k; reused+=1
                 else: j['clips'].pop(u['id'],None); todo.setdefault(k,u)
             parallel=j['backend'].get('settings',{}).get('parallel',1)
@@ -1003,14 +1052,18 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                         record_timing=record_timing)) as takes:
                     for u,k,data,receipt,attempt in takes:
                         retries+=attempt
-                        dest=store.root/'clips'/k
-                        if dest.exists(): store.safe_remove(dest)
-                        temp=scratch/k; temp.mkdir()
                         selected_voice = full_cast.effective_voice(j,u)
                         fingerprint = full_cast.voice_identity(selected_voice) if 'cast' in u else selected_voice
-                        receipt.update({'key':k,'utterance_sha256':digest(u['text'].encode()),'backend_sha256':backend_hash,'voice_sha256':key(fingerprint),'attempts':attempt+1})
-                        atomic(temp/'audio.pcm',data); writejson(temp/'receipt.json',receipt); syncdir(temp)
-                        fault('before_clip_rename'); rename_new(temp,dest); fault('after_clip_rename')
+                        receipt.update({'utterance_sha256':digest(u['text'].encode()),'backend_sha256':backend_hash,'voice_sha256':key(fingerprint),'attempts':attempt+1})
+                        if electronic_treatment.for_unit(u):
+                            output,treated = electronic_treatment.apply(u,data,receipt)
+                            dry = speech_clip_key(u,j,dry=True)
+                            saved = store.root/'clips'/dry
+                            if not (saved.exists() or saved.is_symlink()):
+                                commit_clip(store,scratch,dry,data,receipt)
+                                treated['raw_clip_key'] = dry
+                            data,receipt = output,treated
+                        commit_clip(store,scratch,k,data,receipt)
                         if receipt.get('quote_timing'):
                             store.safe_remove(store.path(j)/'quote-timing'/k)
                         for uid in occurrences[k]: j['clips'][uid]=k
@@ -1906,7 +1959,12 @@ def cleanup(store,purge_job=None,apply=False):
         jobs=store.jobs(); pins=set()
         for j in jobs:
             if j['id']!=purge_job:
-                pins.update(j['clips'].values()); pins.update(clip_key(u,j) for u in j['plan']['utterances'] if j.get('backend') and j.get('voice'))
+                pins.update(j['clips'].values())
+                if j.get('backend') and j.get('voice'):
+                    for unit in j['plan']['utterances']:
+                        pins.add(clip_key(unit,j))
+                        if electronic_treatment.for_unit(unit):
+                            pins.add(speech_clip_key(unit,j,dry=True))
                 # Listening evidence remains inspectable after a retake. Purging
                 # its owning job explicitly releases these historical pins.
                 for field in ('listening_findings','audio_acceptances','revoked_audio_acceptances'):

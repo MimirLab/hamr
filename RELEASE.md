@@ -1,7 +1,9 @@
 # hamr development
 
+- Displayed speech treatment edits can reuse the verified dry take for the same synthesis request, including during a resume with synthesis disabled.
 - Full Cast can use a named action at the start of a paragraph to ground a following pronoun speech tag when the local source identifies a single speaker.
 - EPUB Game Interface suggestions include formatted class descriptions and choice rows when the surrounding catalogue supports their role. Existing quotation assignments and unrelated prose are preserved.
+- Printed class choices can also carry their grouped weapon forms and upgrade descriptions into the Game Interface.
 - A speaker identified from surrounding context keeps their voice when the source has no separate reporting words to narrate.
 - Speech review recognizes a printed clause-ending “too” that a verifier writes as “two,” and matches the joined and hyphenated spellings of “footlong.” A short “dunno” reading can match “don’t know” at the same source occurrence. A second reader verifies the surrounding words before that reading clears review.
 - Displayed speech roles can use an explicit electronic treatment. Previews and speech checks use the treated recordings, and publication records the treatment and recording hashes.

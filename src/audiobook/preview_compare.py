@@ -7,7 +7,7 @@ import wave
 from . import electronic_treatment, passage_audition, performance, speech_text
 from .backend import Engine, validate_request
 from .core import Error, RATE, atomic, digest, filehash, key, loadjson, writejson
-from .jobs import clip_key, planned_request, preview_binding, preview_take, take_timing, valid_take
+from .jobs import clip_key, planned_request, preview_binding, preview_take, take_timing, treated_from_dry, valid_take
 
 
 VARIANT_FIELDS = {'seed', 'instruction', 'markers', 'cfg_scale', 'frame_guidance',
@@ -103,6 +103,9 @@ def audition(store, job, unit, controls):
                     else valid_take(store,job,unit,book_clip))
     book_timing = take_timing(job,unit)
     treatment = electronic_treatment.identity(unit)
+    derived = (treated_from_dry(store,job,unit) if treatment and not book_receipt
+               and any(not case for case in controls.values()) else None)
+    source_receipt = book_receipt or (derived[1] if derived else {})
     root = store.path(job) / 'auditions'
     if root.is_symlink() or root.is_junction():
         raise Error('unsafe_path', 'The comparison directory cannot be a symlink or junction.')
@@ -112,9 +115,9 @@ def audition(store, job, unit, controls):
     with ExitStack() as stack:
         engine = None
         for name, text, options in cases:
-            use_book = not controls[name] and (book_receipt or book_timing)
+            use_book = not controls[name] and (book_receipt or book_timing or derived)
             if use_book:
-                request_key = key([book_clip,book_receipt and book_receipt['sha256'],book_timing])
+                request_key = key([book_clip,source_receipt.get('sha256'),book_timing])
             else:
                 request_key = key([backend,voice,text,options,*([treatment] if treatment else [])])
             if request_key not in rendered:
@@ -124,7 +127,11 @@ def audition(store, job, unit, controls):
                     reused_takes += 1
                 else:
                     if use_book:
-                        data,receipt,from_book = preview_take(store,job,unit,book_clip)
+                        if derived:
+                            data,receipt = derived
+                            from_book = False
+                        else:
+                            data,receipt,from_book = preview_take(store,job,unit,book_clip)
                         reused_takes += int(from_book)
                     else:
                         if engine is None:

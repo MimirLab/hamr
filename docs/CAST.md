@@ -174,7 +174,7 @@ For a reproducible electronic sound, set `electronic_effect` on the displayed sp
 { "ring_hz": 38, "ring_mix": 0.16, "delay_ms": 0, "delay_mix": 0 }
 ```
 
-Hamr applies the treatment after speech synthesis and uses that recording for previews, speech verification, and publication. An effect-only cast edit preserves the approved script and changes the take keys for the affected passages. The publication report records the recipe and the raw and treated recording hashes.
+Hamr applies the treatment after speech synthesis and uses that recording for previews, speech verification, and publication. An effect-only cast edit preserves the approved script and changes the take keys for the affected passages. When the exact dry take is cached, `hamr resume JOB --no-synthesis` can apply the new treatment from that recording. Review the new treated audio before publication. The publication report records the recipe and the raw and treated recording hashes.
 
 Hamr reads numeric transitions such as `0->1` as “zero to one.” A supported ability rank such as `Ward I -> II` reads as “Ward one to two,” and `1 drop -> 2 drops` reads both counts and their units. Paired rarity changes speak both item names and both rarities. Source-bound game-interface passages also speak standalone labels such as `[Epic]` and `[Signature]` using normal speech punctuation. Each typed reading preserves the printed span in the source record.
 
