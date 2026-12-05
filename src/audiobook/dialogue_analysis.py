@@ -442,7 +442,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
                interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
                mixed_quote_bridges=False, causal_elisions=False, audible_quote_asides=False,
-               curly_reported_restart=False, live_speech=False):
+               curly_reported_restart=False, live_speech=False, office_replies=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -466,7 +466,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            malformed_speech_boundaries=malformed_speech_boundaries,
                            interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges,
                            audible_quote_asides=audible_quote_asides,curly_reported_restart=curly_reported_restart,
-                           live_speech=live_speech)
+                           live_speech=live_speech,office_replies=office_replies)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -499,7 +499,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 malformed_speech_boundaries=malformed_speech_boundaries,
                                 interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges,
                                 audible_quote_asides=audible_quote_asides,curly_reported_restart=curly_reported_restart,
-                                live_speech=live_speech)
+                                live_speech=live_speech,office_replies=office_replies)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -655,7 +655,10 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
                     interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
                     mixed_quote_bridges=False, audible_quote_asides=False, curly_reported_restart=False,
-                    live_speech=False):
+                    live_speech=False, office_replies=False):
+    if office_replies:
+        from .dialogue_live_speech import unclosed_office_reply
+
     if live_speech:
         from .dialogue_live_speech import radio_handoff
 
@@ -686,6 +689,10 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     and REVERSED_SPEECH_TAIL.match(text,position+1)):
                 stack.append({'opening':'”','closing':'"','start':position,'continued_at':[]})
                 continue
+        if (office_replies and not stack and character=='“'
+                and (end:=unclosed_office_reply(text,position))):
+            result.quotations.append(Quotation(position,end,0,None,mixed_delimiters=True))
+            continue
         if orphaned_double_marks and not stack:
             if (character in ('"','”') and before=='?' and result.quotations
                     and (last:=result.quotations[-1]).depth==0
@@ -2119,7 +2126,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           malformed_speech_boundaries=identity_revision>=226,
                           interrupted_exclamations=identity_revision>=233,mixed_quote_bridges=identity_revision>=241,
                           causal_elisions=identity_revision>=262,audible_quote_asides=identity_revision>=265,
-                          curly_reported_restart=identity_revision>=272,live_speech=identity_revision>=279)
+                          curly_reported_restart=identity_revision>=272,live_speech=identity_revision>=279,
+                          office_replies=identity_revision>=281)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -2295,7 +2303,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                         adviser_exchanges=identity_revision>=275,
                                         profiled_conversations=identity_revision>=278,
                                         parent_comparisons=identity_revision>=278,
-                                        live_speech=identity_revision>=279)
+                                        live_speech=identity_revision>=279,office_replies=identity_revision>=281)
         if identity_revision>=276 and contacts[0]:
             direct = apply_planned_call(text,scan.quotations,direct,exchange_source,contacts,
                                         source_positions,works_by_scene[scene])

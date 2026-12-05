@@ -928,7 +928,7 @@ def named_adviser_exchange(text, quotes, reports, witness):
 def observations(text, quotes, direct, witness, *, anonymous_replies=False, service_exchanges=False,
                  first_anonymous_reply=False, indirect_staff_reports=False, returning_staff_reports=False,
                  profiled_speakers=False, profiled_exchanges=False, ranked_exchanges=False,
-                 adviser_exchanges=False, profiled_conversations=False, parent_comparisons=False, live_speech=False):
+                 adviser_exchanges=False, profiled_conversations=False, parent_comparisons=False, live_speech=False, office_replies=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
@@ -942,6 +942,10 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False, serv
         from .dialogue_live_speech import live_speech_reports
 
         live_speech_reports(text,outer,reports,witness)
+    if office_replies:
+        from .dialogue_live_speech import office_reply_reports
+
+        office_reply_reports(text,outer,reports,witness)
     introduced = {}
     for index,quote in enumerate(outer):
         previous = outer[index-1] if index else None

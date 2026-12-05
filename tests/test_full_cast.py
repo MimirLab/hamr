@@ -10096,3 +10096,42 @@ def test_radio_handoff_recovers_each_quotation_around_the_other_scouts_report(
     scout=next(role for role in cast['roles'] if role['label']=='a Harbor Guard Scout')
     assert scout.get('scope_scene') is not None
     assert any(reporter in take['text'] and take['cast']['speaker']=='narrator' for take in new['utterances'])
+
+
+@pytest.mark.parametrize(('introduction','lead','reply','speaker'),[
+    ('We met its Commander—Vale, a veteran.', '“Secure the gate,” Nell told the Commander, who saluted. ',
+     '“Aye, ma’am!”', 'Commander Vale'),
+    ('They met its Commander—Vale, a veteran. Its old Commander—Ray, a sailor, was already there.',
+     '“Secure the gate,” Nell told the Commander, who saluted. ', '“Aye, ma’am!”', 'Commander Vale'),
+    ('They met its Commander—Vale, a veteran. They greeted the Commander—Ray, a sailor.',
+     '“Secure the gate,” Nell told the Commander, who saluted. ', '“Aye, ma’am!”', None),
+    ('“Wait at the gate,” Nell said to Commander Vale. “Send word.”', 'The Commander saluted—',
+     '“Y-yes sir!', 'Commander Vale'),
+    ('“Wait at the gate,” Nell said to Colonel Vale. “Send word.”', 'The Commander saluted—',
+     '“Y-yes sir!', None),
+])
+def test_named_officeholder_reads_only_the_witnessed_reply(introduction,lead,reply,speaker):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    doc = Document('The watch','text','named-officeholder-reply',[
+        Block('introduction',introduction,{}),Block('reply',lead+reply,{}),
+        Block('departure','The messenger carried the sealed letter away.',{}),
+    ])
+    old,new = [plan(doc,{'full_cast':True},rule_revision=revision) for revision in ('faithful-397', RULES)]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    cast = new['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    target = {'block':'reply','start':len(lead),'end':len(lead)+len(reply)}
+    matches = [q for q in cast['quotation_fragments'] if target in q['parts']]
+    if speaker is None:
+        assert all(labels.get(q['speaker'])!='Commander Vale' for q in matches)
+        if not reply.endswith('”'):
+            assert not matches
+        return
+    match, = matches
+    assert labels[match['speaker']]==speaker
+    assert match['attribution_witness']['parts'][0]['block']=='introduction'
+    assert any(lead[lead.index('who '):].strip() in take['text'] and take['cast']['speaker']=='narrator'
+               for take in new['utterances']) if 'who ' in lead else True
