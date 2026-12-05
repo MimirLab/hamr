@@ -220,7 +220,7 @@ A character can keep one actor when the text switches between a name and a title
 
 An indirect report can identify an unnamed attendant, receptionist, concierge, or desk clerk before a direct quote attributed with a pronoun. Hamr uses the printed title for that quote and can keep the same speaker across an immediate action by that person. An explicit return to the same staff member can also connect an earlier apology to that role. The reporting prose stays with the narrator.
 
-Dialogue tags retain printed names such as D’Angelo Hall and O’Neill, including when an attached report describes a sigh or a snort.
+Dialogue tags retain printed names such as D’Angelo Hall and O’Neill, including when an attached report describes a sigh or a snort. An unpaired apostrophe in a mid-sentence elision such as “’cause” can be treated as part of the word when the surrounding quotation ranges still agree.
 
 A character can also identify themselves by name or be named in reply when they ask another character to recognize them. Hamr can use that exchange to keep one actor for the short and full names, including on the source-only path.
 

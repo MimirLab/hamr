@@ -15,6 +15,7 @@ DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"
 SPACED_CONTRACTION = re.compile(r"(?:s|d|t|m|re|ve|ll)\b(?!')", re.I)
 LEADING_ELISION = r"(?:t(?:is|was|were|will|would|had)(?:n['’]t)?\b|em\b|change\b|at-a-boy\b|a(?=\s+(?:course|did)\b))"
 LEADING_CONTRACTION = re.compile("'"+LEADING_ELISION,re.I)
+CAUSAL_ELISION = re.compile(r"(?<=[ \t])'cause(?=[ \t]+\w)")
 CURLY_CONTRACTION = re.compile("‘"+LEADING_ELISION,re.I)
 ELIDED_UNTIL = re.compile(r"till?[ \t]+(?:he|she|they|we|I|you|it)[ \t]+[a-z]",re.I)
 UNTIL_ACTION = re.compile(
@@ -425,7 +426,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
                corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
                interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
-               mixed_quote_bridges=False):
+               mixed_quote_bridges=False, causal_elisions=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -451,6 +452,13 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
+    if causal_elisions:
+        for row in scan.unresolved:
+            start = row['start']
+            if CAUSAL_ELISION.match(text,start):
+                lead = text[text.rfind('\n',0,start)+1:start].rstrip(' \t,')
+                if lead and lead[-1].isalnum():
+                    contractions.add(start)
     if not contractions:
         return scan
     # A straight apostrophe at the start of 'tis can be a printed quote.
@@ -1131,7 +1139,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_insistence=False,addressed_resumption=False,delivery_asides=False,named_spat=False,
                     named_drawled=False, visual_speaker_reveals=False, rumbled_reports=False,
                     coordinated_reporting_subjects=False, affective_reporting_manner=False,
-                    named_outcry_reports=False, apostrophized_reports=False):
+                    named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1148,6 +1156,15 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         appositive_name = re.compile(rf'(?:,\s+|[ \t]+)(?P<name>{title}{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
                                      r'(?=[ \t]*[,.;:!?—–]|\s*$)')
     speaker = r'(?P<actor>'+actor_pattern+r')'
+    relative_object = None
+    if relative_object_reports:
+        from .performance import ROLE_DETERMINER, ROLE_WORD
+
+        relative_object = re.compile(
+            rf'[ \t]+(?P<verb>said|asked|answered|replied)[ \t]+'
+            rf'(?P<actor>{ROLE_DETERMINER}(?:[ \t]+{ROLE_WORD}){{1,4}}?)'
+            r'[ \t]+(?:he|she|they|I|we) (?:was|were|am) (?:talking|speaking|sitting|standing) '
+            r'(?:to|with|beside|next to)(?=[ \t]*\.)')
     aux = r'(?:(?:had|has|have)\s+)?'
     continuous = r'(?:was|were|is|are)\s+(?:saying|asking|replying|answering|responding)'
     extra = r'cried|spoke|questioned|mused|responded|explained|broke in'
@@ -1366,7 +1383,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             if ((candidate:=wrapped_before.search(joined)) and candidate.end('actor')<=len(prior)
                     and candidate.start('verb')<len(prior)):
                 prefix,prefix_match = joined,candidate
-        suffix_match = after.match(suffix) or inverted.match(suffix)
+        suffix_match = (relative_object.match(suffix) if relative_object and text[quote.end-2] in ',!?…'
+                        else None)
+        suffix_match = suffix_match or after.match(suffix) or inverted.match(suffix)
         if (coordinated_reporting_subjects and text[quote.end-2] in ',?!'
                 and (coordinated:=COORDINATED_REPORTING_SUBJECT.match(suffix))):
             suffix_match = coordinated
@@ -2048,7 +2067,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           reaction_double_closers=identity_revision>=201,structured_mixed_quotes=identity_revision>=202,
                           interrupted_mixed_speech=identity_revision>=205,
                           malformed_speech_boundaries=identity_revision>=226,
-                          interrupted_exclamations=identity_revision>=233,mixed_quote_bridges=identity_revision>=241)
+                          interrupted_exclamations=identity_revision>=233,mixed_quote_bridges=identity_revision>=241,
+                          causal_elisions=identity_revision>=262)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -2169,7 +2189,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  coordinated_reporting_subjects=identity_revision>=233,
                                  affective_reporting_manner=identity_revision>=250,
                                  named_outcry_reports=identity_revision>=251,
-                                 apostrophized_reports=identity_revision>=261)
+                                 apostrophized_reports=identity_revision>=261,
+                                 relative_object_reports=identity_revision>=262)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:

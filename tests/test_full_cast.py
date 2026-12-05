@@ -9120,3 +9120,55 @@ def test_apostrophe_inside_a_printed_reporting_name(line,label):
         assert line[new['mention']['start']:new['mention']['end']]==label
     else:
         assert new==old
+
+
+def test_unclosed_causal_elision_does_not_hide_later_dialogue():
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    lead="She came to the station 'cause Lia had left her a note."
+    line='“You forgot your gloves,” said Lia.'
+    doc=Document('The station','text','causal-elision',[Block('narration',lead,{}),Block('speech',line,{})])
+    prior,current=[plan(doc,{'full_cast':True},rule_revision=r) for r in ('faithful-377',RULES)]
+    assert any(row['block']=='narration' for row in prior['full_cast']['unresolved'])
+    assert not current['full_cast']['unresolved']
+    quote,=current['full_cast']['quotation_fragments']
+    role=next(row for row in current['full_cast']['roles'] if row['id']==quote['speaker'])
+    assert role['label']=='Lia' and quote['basis']=='explicit_reporting_clause'
+    assert [word for take in prior['utterances'] for word in words(take['text'])]==[
+        word for take in current['utterances'] for word in words(take['text'])]
+    narration=next(take for take in current['utterances'] if take['text']==lead)
+    assert narration['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize('line',[
+    "She wrote 'cause and effect' across the top of the page.",
+    "'cause the text began here and continued unclosed.",
+    "She went straight to the old 'causeway and didn't look back.",
+])
+def test_causal_elision_preserves_other_single_mark_uses(line):
+    from audiobook.dialogue_analysis import quotations
+
+    prior,current=[quotations(line,recover_orphan_apostrophes=True,causal_elisions=value)
+                   for value in (False,True)]
+    assert current==prior
+
+
+@pytest.mark.parametrize(('description','boundary'),[
+    ('the woman', 'he was talking to'), ('the stranger', 'she was standing beside'),
+    ('the man', 'they were speaking with'),
+])
+def test_speaker_label_excludes_the_unmarked_relative_object_report(description,boundary):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    source=f'“Is that true?” said {description} {boundary}.'
+    doc=Document('A conversation','text','relative-speech',[Block('body',source,{})])
+    old,current=[plan(doc,{'full_cast':True},rule_revision=r) for r in ('faithful-377',RULES)]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in current['utterances'] for word in words(take['text'])]
+    quote,=current['full_cast']['quotation_fragments']
+    role=next(item for item in current['full_cast']['roles'] if item['id']==quote['speaker'])
+    assert role['label']==description
+    assert source[quote['mention']['start']:quote['mention']['end']]==description
+    assert any(boundary in item['text'] for item in current['utterances'] if item['cast']['speaker']=='narrator')
