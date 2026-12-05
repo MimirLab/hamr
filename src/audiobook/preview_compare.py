@@ -4,7 +4,7 @@ from io import BytesIO
 import re
 import wave
 
-from . import performance, speech_text
+from . import passage_audition, performance, speech_text
 from .backend import Engine, validate_request
 from .core import Error, RATE, atomic, digest, filehash, key, loadjson, writejson
 from .jobs import clip_key, planned_request, preview_binding, preview_take, take_timing, valid_take
@@ -98,7 +98,9 @@ def audition(store, job, unit, controls):
     voice, backend = effective_voice(job,unit), job['backend']
     cases = list(requests(unit, voice, backend, controls, job=job))
     book_clip = clip_key(unit,job)
-    book_receipt = valid_take(store,job,unit,book_clip)
+    selected = passage_audition.selected(job,unit)
+    book_receipt = (passage_audition.restore(store,job,unit,selected) if selected and any(not c for c in controls.values())
+                    else valid_take(store,job,unit,book_clip))
     book_timing = take_timing(job,unit)
     root = store.path(job) / 'auditions'
     if root.is_symlink() or root.is_junction():

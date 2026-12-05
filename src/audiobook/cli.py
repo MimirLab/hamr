@@ -376,6 +376,8 @@ def parser():
     q.add_argument('--chapters',help='Replace source chapter occurrence selection; all restores complete source order.')
     q.add_argument('--expect-revision',type=int,help='Apply only to the specified job revision')
     q.add_argument('--cast-file',type=Path,help='Replace the source-bound character assignments and cast')
+    q.add_argument('--adopt-audition',type=Path,metavar='MANIFEST',help='Use an approved passage recording from preview --compare')
+    q.add_argument('--take',metavar='NAME',help='Exact take name from the comparison manifest')
     for state in ['pause','cancel']:
         q=sub(state,'Mark a non-running job '+state+'d'); q.add_argument('job')
     q=sub('cleanup','Report or remove unreferenced owned scratch/cache'); q.add_argument('--apply',action='store_true'); q.add_argument('--purge-job')
@@ -973,12 +975,23 @@ def dispatch(argv=None):
             j=s.get(a.job); emit({'schema_version':1,'job':j['id'],'plan':j['plan']} if a.content else summary(s,j),True)
         elif a.command=='repair':
             if a.block and not a.text_file: raise Error('repair_text','--block requires --text-file containing a verified reading.')
-            if not any([a.pronounce,a.block,a.voice,a.retake,a.repackage,a.reimport,a.upgrade_rules,a.document_policy,a.metadata,a.chapters,a.context,a.context_review,a.context_review_endpoint,a.performance,a.mastering,a.cast_file]): raise Error('repair_required','Specify a scoped repair, --cast-file, --document-policy, --context, --metadata, --chapters, --performance or --mastering.')
-            from .context_config import read as read_context
-            emit(repair(s,a.job,a.pronounce,a.block,a.text_file.read_text() if a.text_file else None,a.voice,a.retake,a.reimport,a.upgrade_rules,loadjson(a.document_policy) if a.document_policy else None,loadjson(a.metadata) if a.metadata else None,chapters=a.chapters,expect_revision=a.expect_revision,
-                        context=read_context(a.context) if a.context else None,context_review=read_context(a.context_review) if a.context_review else None,
-                        context_reviewer=a.context_review_endpoint,performance_mode=a.performance,mastering_mode=a.mastering,
-                        cast_policy=loadjson(a.cast_file) if a.cast_file else None),jm)
+            other_repairs = any((a.pronounce,a.block,a.voice,a.retake,a.repackage,a.reimport,a.upgrade_rules,
+                                 a.document_policy,a.metadata,a.chapters,a.context,a.context_review,
+                                 a.context_review_endpoint,a.performance,a.mastering,a.cast_file))
+            if a.adopt_audition is not None or a.take is not None:
+                from .passage_audition import adopt
+
+                if not a.adopt_audition or not a.take or other_repairs or a.text_file:
+                    raise Error('audition_options','Pass --adopt-audition MANIFEST and --take NAME in a standalone repair.')
+                emit(adopt(s,a.job,a.adopt_audition,a.take,expect_revision=a.expect_revision),jm)
+            else:
+                if not other_repairs: raise Error('repair_required','Specify a scoped repair, --cast-file, --document-policy, --context, --metadata, --chapters, --performance or --mastering.')
+                from .context_config import read as read_context
+
+                emit(repair(s,a.job,a.pronounce,a.block,a.text_file.read_text() if a.text_file else None,a.voice,a.retake,a.reimport,a.upgrade_rules,loadjson(a.document_policy) if a.document_policy else None,loadjson(a.metadata) if a.metadata else None,chapters=a.chapters,expect_revision=a.expect_revision,
+                            context=read_context(a.context) if a.context else None,context_review=read_context(a.context_review) if a.context_review else None,
+                            context_reviewer=a.context_review_endpoint,performance_mode=a.performance,mastering_mode=a.mastering,
+                            cast_policy=loadjson(a.cast_file) if a.cast_file else None),jm)
         elif a.command in ('pause','cancel'):
             with s.lock():
                 j=s.get(a.job); j['status']='paused' if a.command=='pause' else 'cancelled'

@@ -5,7 +5,7 @@ from difflib import SequenceMatcher
 from itertools import groupby
 import math,time
 from .core import Error,key,writejson,loadjson,filehash,fault
-from . import continued_dialogue,jobs,narration_retake,performance,qa,qa_cache,quote_timing,speech_text
+from . import continued_dialogue,jobs,narration_retake,passage_audition,performance,qa,qa_cache,quote_timing,speech_text
 from .asr_fluid import BOOK_RAM_HEADROOM, Recipe, memory_available
 from .speech_compare import (aligned_substitutions, comparison_tokens, extra_final_words, isolated_substitutions,
                              mathematical_disagreement, mathematical_markers, negations, notation_observation,
@@ -37,6 +37,8 @@ def binding(job):
                 'aliases':job['plan']['aliases'],'voice':job['voice'],'backend':job['backend'],
                 **({'cast_voices':{role:voice_identity(voice) for role,voice in job['cast_voices'].items()}} if 'cast_voices' in job else {}),
                 **({'quote_timing_models':job['quote_timing_models']} if 'quote_timing_models' in job else {}),
+                **({'adopted_auditions':{uid:row['key'] for uid,row in job['audition_selections'].items()}}
+                   if job.get('audition_selections') else {}),
                 **({'narration_retake_contexts':job['narration_retake_contexts']}
                    if job.get('narration_retake_contexts') else {})})
 
@@ -128,9 +130,10 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         if resident and not saved_only else None)
         starting_binding=binding(job)
         starting_update=job['updated']
-        performance_bound=not saved_only and jobs.bind_speech(store,job)
+        prepare_speech = not (saved_only or passage_audition.preserves_plan(job))
+        performance_bound=prepare_speech and jobs.bind_speech(store,job)
         actors_prepared=False
-        if not saved_only and (not job['plan']['issues'] or prepare_clear) and job['status']!='cancelled':
+        if prepare_speech and (not job['plan']['issues'] or prepare_clear) and job['status']!='cancelled':
             from . import cast_reference
 
             cast_reference.require_current_actors(job)
@@ -255,7 +258,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 u=byid[row['utterance']];identity=jobs.take_selection(u)
                 clip=jobs.clip_key(u,j)
                 directed = u.get('performance')
-                if (clip in listening or (clip,row['pcm_sha256']) in accepted
+                if (passage_audition.selected(j,u) or clip in listening or (clip,row['pcm_sha256']) in accepted
                         or planned_readings and qa.reading_identity(j,u) in planned_readings):continue
                 if directed and (directed.get('event') or u.get('reaction') or u.get('fragment_echo')
                                  or directed['synthesis']!=u['text']):
@@ -606,6 +609,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             state['retakes']=job.setdefault('automatic_retakes',state.get('retakes',[]))
             if job['status']=='cancelled':raise Error('cancelled','This job was cancelled.')
             if (job.get('error') or {}).get('code')=='user_paused':job['error']=None;job['status']='queued'
+            passage_audition.restore_job(store,job)
             job['audio_gate']=True;store.save(job)
         try:
             while True:

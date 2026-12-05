@@ -221,7 +221,16 @@ To compare delivery before changing a book, save named settings in `takes.json` 
 hamr preview JOB --utterance u00003 --compare takes.json --play
 ```
 
-All variants start from the same bound passage, voice and engine. An empty object uses the saved book recording when available and follows its timing and retake settings when a new recording is needed. `instruction` replaces Breeze's text direction. Use `null` to clear it and `"markers": false` to remove optional vocal cues from the synthesis text while keeping the planned words. You can also override a signed 32-bit `seed`, `cfg_scale`, or a sampling setting from the list below. Each variant inherits any settings it omits. The command returns the WAV paths and a local manifest with the original source locations, the exact requests and audio hashes. Use `--json` to read the result in a script. Rerun the same command after an interruption to reuse completed takes that pass a hash check. Comparisons leave the job, render cache, and published book intact.
+All variants start from the same bound passage, voice and engine. An empty object uses the saved book recording when available and follows its timing and retake settings when a new recording is needed. `instruction` replaces Breeze's text direction. Use `null` to clear it and `"markers": false` to remove optional vocal cues from the synthesis text while keeping the planned words. You can also override a signed 32-bit `seed`, `cfg_scale`, or a sampling setting from the list below. Each variant inherits any settings it omits. The command returns the WAV paths and a local manifest with the original source locations, the exact requests and audio hashes. Use `--json` to read the result in a script. Rerun the same command after an interruption to reuse completed takes that pass a hash check.
+
+To use the exact performance you heard, keep the comparison manifest and its original WAV together. Pass the chosen name and the current job revision. Resume runs the ordinary speech checks before assembling the new edition.
+
+```sh
+hamr repair JOB --adopt-audition MANIFEST.json --take 'Another seed' --expect-revision 4
+hamr resume JOB
+```
+
+The source passage, intended words, speaker and voice must match. The audition can come from another local state or synthesis profile. The published report identifies the recording's actual producer. Hamr keeps an owned copy of the approved audio for resume and protects it from automatic retakes. When the book already has all its recordings, this repair uses the pinned plan and cast for the next assembly. Choose `hamr repair JOB --retake UTTERANCE` if you want a different recording for that passage.
 
 To keep an auditioned instruction on one saved passage, copy the source block ID and expected spoken text from `hamr show JOB --content`. Add the chosen instruction to the source-bound policy.
 

@@ -293,7 +293,9 @@ def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,mode
 def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=False,second_model=None):
     with store.lock():
         j=store.get(jid); utterances=j['plan']['utterances']
-        from . import performance
+        from . import passage_audition, performance
+
+        passage_audition.restore_job(store,j)
         from .cast_name_qa import check_spellings, name_roles
         from .chapter_spelling import (body_compound_observation, body_spellings, check_spelling_variants,
                                        compound_observation, joined_title_spellings, title_spellings)

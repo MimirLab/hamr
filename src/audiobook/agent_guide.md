@@ -70,6 +70,8 @@ For a published book with timed dialogue, `performance.timed_quotations` in `ham
 
 Use `hamr preview JOB --utterance ID --compare FILE --json` to render matched alternatives without changing the job. Supply a local JSON map of names to overrides. Use an empty object for the saved request. Keep the seed and the other controls fixed when testing a single change. Open the returned manifest to check the effective requests and WAV hashes before using the previews as listening evidence.
 
+To adopt a user's chosen performance, run `hamr repair JOB --adopt-audition MANIFEST --take NAME --expect-revision N`. Use the original manifest and WAV with the exact authorized take name. Resume to run the speech checks and assemble the new edition. Inspect `report.json` under `adopted_auditions` for the producer and recording digests. A speech hold still requires the normal review workflow.
+
 Use `policy.context` in the plan to inspect effective cue groups, initialisms, conventions and ranking weights. Use `context.tables` in the source-bound policy file to apply a convention to an exact table block ID. The `context_events` entries describe selected readings and uncertainty. The `context_structure` entries identify authored roles from the source adapter. Check `realization` to see when a candidate relies on the existing renderer.
 
 A selected candidate can have typed `components` whose spans refer to parts of its owning expression. Each component shares the parent's materialized speech. Structural observations with a `selected_reading` identify facts from the adapter, such as a MathML exponent or a verified note target. Also check the block's action and source issues before interpreting a structural observation as qualified speech.

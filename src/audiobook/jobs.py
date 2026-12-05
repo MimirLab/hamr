@@ -13,7 +13,7 @@ from .source_bundle import capture, copy_snapshot, original_name
 from .installation import command
 from .backend import Engine,validate_pcm,validate_request
 from .cast import resolve_voice
-from . import cast_mix,continued_dialogue,full_cast,mastering,mastering_continuity,narration_retake,performance,quote_timing,speech_text
+from . import cast_mix,continued_dialogue,full_cast,mastering,mastering_continuity,narration_retake,passage_audition,performance,quote_timing,speech_text
 
 
 def rename_new(src,dst):
@@ -129,7 +129,7 @@ def prepare_for_speech(store, job, *, refresh_actors=True):
     from .cast_reference import stale_roles
 
     def refresh_needed(current):
-        if current['status'] in ('ready','cancelled'):
+        if current['status'] in ('ready','cancelled') or passage_audition.preserves_plan(current):
             return None
         if pending:=pending_refresh(current['plan']):
             return pending
@@ -337,6 +337,8 @@ def planned_request(job,unit,voice):
 
 
 def clip_key(u,j):
+    if audition:=passage_audition.selected(j,u):
+        return audition['key']
     voice = full_cast.effective_voice(j,u)
     text,options=planned_request(j,u,voice)
     identity={'text':speech_text.clean(j,text),'language':u['language'],'voice':full_cast.voice_identity(voice) if 'cast' in u else voice,'backend':j['backend'],
@@ -479,7 +481,11 @@ def valid_take(store,job,unit,clip,*,fresh=False):
     """Validate a current take against the cast voice required by the render plan."""
     fingerprint = (key(full_cast.voice_identity(full_cast.effective_voice(job,unit)))
                    if 'cast' in unit else None)
-    return valid_clip(store,clip,voice_sha256=fingerprint,fresh=fresh)
+    receipt = valid_clip(store,clip,voice_sha256=fingerprint,fresh=fresh)
+    if receipt and (audition:=passage_audition.selected(job,unit)) and audition['key']==clip:
+        if receipt!=audition['receipt']:
+            return None
+    return receipt
 
 
 def take_receipt_signature(receipts):
@@ -657,7 +663,12 @@ def summary(store,j):
     pipeline_progress=None
     try:
         recorded=loadjson(store.path(j)/'pipeline.json')
-        if recorded['plan_sha256']==j['plan']['plan_sha256']:
+        current_pipeline = recorded['plan_sha256']==j['plan']['plan_sha256']
+        if current_pipeline and j.get('audition_selections'):
+            from .pipeline import binding
+
+            current_pipeline = recorded.get('binding')==binding(j)
+        if current_pipeline:
             pipeline_progress={k:v for k,v in recorded.items() if k in ('phase','observer_profile','updated','elapsed_seconds_this_run','new_takes_this_run','total_unique_takes','remaining_unique_takes','observed_unique_takes','source_locations','speech_locations','error')}
             observations=recorded.get('observed_pcm',{})
             if total_unique_takes is not None:
@@ -848,21 +859,19 @@ def generate_with_timing(store, job, selected, parallel, engine_session, *, reco
 
 def preview_take(store, job, unit, clip):
     """Read the committed take or render it through the book's speech path."""
-    if receipt := valid_take(store,job,unit,clip):
-        return (store.root/'clips'/clip/'audio.pcm').read_bytes(),receipt,True
+    audition = passage_audition.selected(job,unit)
+    receipt = (passage_audition.restore(store,job,unit,audition) if audition
+               else valid_take(store,job,unit,clip))
+    if receipt:
+        saved_clip = audition['key'] if audition else clip
+        return (store.root/'clips'/saved_clip/'audio.pcm').read_bytes(),receipt,True
     [(_,_,data,receipt,_)] = generate_with_timing(store,job,[(unit,clip)],1,None,record_timing=lambda *_:None)
     return data,receipt,False
 
 
 def preview_binding(job, unit, clip):
     """Identify the source reading and voice used for a passage audition."""
-    cast = unit.get('cast',{})
-    voice = full_cast.effective_voice(job,unit)
-    return {'source_sha256':job['document']['source_sha256'],'utterance':unit['id'],
-            'source_blocks':unit['sources'],'reading_parts':cast.get('reading_parts',[]),
-            'speaker':cast.get('speaker'),'take_selection_sha256':take_selection(unit),
-            'voice_sha256':key(full_cast.voice_identity(voice) if cast else voice),
-            'backend_sha256':key(job['backend']),'book_clip_key':clip}
+    return {**passage_audition.scope(job,unit),'backend_sha256':key(job['backend']),'book_clip_key':clip}
 
 
 RENDER_PROGRESS_INTERVAL = 10
@@ -906,9 +915,11 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
             j['status']='ready'; j['error']=None; store.save(j); return summary(store,j)
         if final.exists(): raise Error('output_collision',f'An existing folder at {final} does not match this audiobook job.','Choose another existing output directory and pass it with --output when resuming.')
         if not j['voice']: raise Error('voice_required','Job requires one saved narrator.','Use hamr voice design/clone, then repair JOB --voice NAME.')
-        require_current_actors(j)
+        if not passage_audition.preserves_plan(j):
+            require_current_actors(j)
         if filehash(Path(j['snapshot']))!=j['document']['source_sha256']: raise Error('snapshot_changed','Immutable source snapshot has changed.')
-        if bind_speech(store,j):writejson(store.path(j)/'plan.json',j['plan'])
+        if not passage_audition.preserves_plan(j) and bind_speech(store,j):
+            writejson(store.path(j)/'plan.json',j['plan'])
         previous_progress = render_progress(store.path(j),j)
         started=time.monotonic(); reused=0; rendered=0; retries=0
         j['status']='rendering'; j['error']=None; store.save(j)
@@ -925,6 +936,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
             scratch=store.path(j)/'scratch'
             if scratch.exists(): store.safe_remove(scratch)
             scratch.mkdir()
+            passage_audition.restore_job(store,j)
             todo={}; occurrences={}; checked={}
             for u in j['plan']['utterances']:
                 k=clip_key(u,j); occurrences.setdefault(k,[]).append(u['id'])
@@ -1368,6 +1380,8 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
                  for unit,receipt in zip(units,receipts,strict=True) if receipt.get('continued_dialogue')]
     contextual_retakes = [{'utterance':unit['id'],**receipt['narration_context']}
                           for unit,receipt in zip(units,receipts,strict=True) if receipt.get('narration_context')]
+    auditions = [{'utterance':unit['id'],'clip_key':receipt['key'],**receipt['adopted_audition']}
+                 for unit,receipt in zip(units,receipts,strict=True) if receipt.get('adopted_audition')]
     eligible = {row['binding'] for row in j.get('continued_dialogue',{}).get('units',{}).values()}
     echoes = [{'utterance':unit['id'],**unit['fragment_echo']}
                for unit in units if unit.get('fragment_echo')]
@@ -1383,6 +1397,7 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
                                   **({'continued_dialogue':{'eligible_turns':len(eligible),'fragments':continued}}
                                      if eligible else {}),
                                   **({'narration_context_retakes':contextual_retakes} if contextual_retakes else {}),
+                                  **({'adopted_auditions':auditions} if auditions else {}),
                                   **({'fragment_echoes':echoes} if echoes else {}),
                                   **quote_retakes})
     (stage/'chapters.ffmeta').unlink()
@@ -1823,6 +1838,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             tickets.extend(recovered_speakers(j))
         if _dossier_refresh_from is None:
             j['revision']+=1
+        passage_audition.prune(j)
         j['status']='queued'; j['error']=None
         j.pop('metadata_repackage',None)
         if previous and mastering_mode is None and old_plan==j['plan']['plan_sha256'] and old_voice==j['voice']:
