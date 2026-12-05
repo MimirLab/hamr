@@ -88,6 +88,9 @@ def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
         ('It reached tier II—then changed.','It reached tier 2 then changed.','It reached tier 2 and changed.'),
         ('Stage I Powers: Hidden Light.','Stage one powers hidden light.','Stage two powers hidden light.'),
         ('Clear Water II (Common).','Clear Water 2 Common.','Clear Water 2 rare.'),
+        ('Soul Weapon: Spirit Sword I (Common) Berserker [Common]: They waited.',
+         'Soul weapon, Spirit Sword 1, common. Berserker, common. They waited.',
+         'Soul weapon, Spirit Sword 2, common. Berserker, common. They waited.'),
     ]
     for expected,correct,wrong in cases:
         assert c(compare(expected,correct))==c(expected)
@@ -97,6 +100,8 @@ def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
     assert compare('At this stage I promise to wait.','At this stage one promise to wait.') == (
         'At this stage one promise to wait.')
     assert compare('I (Common).','One common.') == 'One common.'
+    assert compare('In Local Class I (Common) studied letters.',
+                   'In local class one common studied letters.') == 'In local class one common studied letters.'
 
 
 def test_roman_level_and_world_rank_match_only_the_same_source_value():
@@ -318,6 +323,13 @@ def test_title_and_farewell_compounds_keep_their_neighbors_and_words():
     assert c(compare(farewell,'Let me bid you goodnight.'))==c(farewell)
     assert c(compare(farewell,'Let me bid you goodnight when I return.'))!=c(farewell)
     assert c(compare(farewell,'Let me bid you good knight.'))!=c(farewell)
+
+    reported = 'She was only feeling secondhand emotions.'
+    for spelling in ('second hand', 'second-hand'):
+        heard = reported.replace('secondhand', spelling)
+        assert c(compare(reported,heard))==c(reported)
+    assert c(compare(reported,'She was only feeling third hand emotions.'))!=c(reported)
+    assert c(compare(reported,'She was only feeling second hand surprise.'))!=c(reported)
 
 
 def test_spaced_everybody_keeps_recorded_insertions_and_omissions_visible():

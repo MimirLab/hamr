@@ -16,7 +16,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v101'
+POLICY='bounded-english-composed-scale-typed-v102'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -30,7 +30,7 @@ RANK_PART = re.compile(rf"\b(?i:tier|phase|stage)[ \t]+{ROMAN_PART}"
                        r"(?=[ \t]*(?:[.,;:—–!?]|$)|[ \t]+Powers[ \t]*:)")
 ABILITY_PART = re.compile(rf"\b{ROMAN_PART}(?=[ \t]+\((?:Active|Passive)\)[ \t]+\[[A-Z][a-z]+\])")
 RARITY_PART = re.compile(rf"\b(?:[A-Z][a-z]+[ \t]+){{2,5}}{ROMAN_PART}"
-                         rf"(?=[ \t]+\({ABILITY_RARITY}\)(?:[.,;:!?]|$))")
+                         rf"(?=[ \t]+\({ABILITY_RARITY}\)(?:[.,;:!?]|[ \t]+[A-Z]|$))")
 PART_NUMBERS = {**{word:value for word,value in SMALL_VALUES.items() if 0<value<20},
                 'twenty':20,**{str(value):value for value in range(1,21)}}
 OBSERVED_PART = re.compile(r"(?<![\w.'’])(?<![0-9][.,])(?:"
@@ -62,7 +62,7 @@ BOUNDARY_COMPOUNDS=(
     ('iron','work'),('jelly','fish'),('letter','press'),('man','servant'),
     ('mid','air'),('mid','day'),('mini','map'),('motor','car'),('note','paper'),('pen','holder'),
     ('pigeon','holes'),('pin','cushion'),('plain','clothes'),('plain','spoken'),
-    ('pocket','book'),('port','cullis'),('pow','wow'),('rain','water'),('school','books'),
+    ('pocket','book'),('port','cullis'),('pow','wow'),('rain','water'),('school','books'),('second','hand'),
     ('spy','glasses'),('stable','yard'),('table','cloth'),('tea','pot'),('title','page'),
     ('trades','people'),('trap','door'),('two','score'),('waste','paper'),('window','sill'),
 )
