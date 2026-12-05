@@ -9338,3 +9338,25 @@ def test_named_caller_keeps_the_person_who_replies_distinct_from_the_remote_voic
         assert [part['block'] for part in link['evidence']]==['opening','voice','remote','reply']
         quote,=[quote for quote in cast['quotation_fragments'] if quote['parts'][0]['block']=='remote']
         assert roles.get(quote['speaker'])==('Elin' if 'Elin' in remote else None)
+
+
+@pytest.mark.parametrize(('spoken','aside','speaker'),[
+    ('“Tell me again,”','Rowan purred, lingering on the last word.','Rowan'),
+    ('“Come this way,”','purred Rowan Vale.','Rowan Vale'),
+    ('“Tell me again.”','Rowan purred, curling next to her.',None),
+    ('“Tell me again,”','the old engine purred.',None),
+])
+def test_named_purred_report_needs_an_attached_speech_tag(spoken,aside,speaker):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    source=f'{spoken} {aside}'
+    doc=Document('The room','text','named-purred-report',[Block('body',source,{})])
+    prior,current=[plan(doc,{'full_cast':True},rule_revision=rule) for rule in ('faithful-382',RULES)]
+    assert [word for take in prior['utterances'] for word in words(take['text'])]==[
+        word for take in current['utterances'] for word in words(take['text'])]
+    cast=current['full_cast']
+    quote,=cast['quotation_fragments']
+    roles={role['id']:role['label'] for role in cast['roles']}
+    assert roles.get(quote['speaker'])==speaker
+    assert any(aside in item['text'] and item['cast']['speaker']=='narrator' for item in current['utterances'])

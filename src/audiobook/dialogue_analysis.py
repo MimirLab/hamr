@@ -147,6 +147,10 @@ DRAWLED_REPORTS = tuple(re.compile(rf'[ \t]+{tag}(?=[ \t]*\.)') for tag in (
     rf'(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?P<verb>drawled)',
     rf'(?P<verb>drawled) (?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})',
 ))
+PURRED_REPORTS = tuple(re.compile(rf'[ \t]+{tag}(?=[ \t]*[,.])') for tag in (
+    rf'(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?P<verb>purred)',
+    rf'(?P<verb>purred) (?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})',
+))
 APOSTROPHIZED_NAME_PART = r"[A-Z][a-z]*(?:['’][A-Z][a-z]+)+"
 PLAIN_NAME_PART = r'[A-Z][a-z]+'
 APOSTROPHIZED_REPORT_NAME = (
@@ -1154,7 +1158,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_insistence=False,addressed_resumption=False,delivery_asides=False,named_spat=False,
                     named_drawled=False, visual_speaker_reveals=False, rumbled_reports=False,
                     coordinated_reporting_subjects=False, affective_reporting_manner=False,
-                    named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False):
+                    named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False,
+                    named_purred_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1463,6 +1468,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     suffix_match = candidate
                 if suffix_match is None and named_drawled and quote_words.endswith(('!','?',',')):
                     suffix_match = next((tag for pattern in DRAWLED_REPORTS
+                                         if (tag:=pattern.match(suffix)) and person_name(tag['actor'])),None)
+                if suffix_match is None and named_purred_reports and quote_words.endswith(','):
+                    suffix_match = next((tag for pattern in PURRED_REPORTS
                                          if (tag:=pattern.match(suffix)) and person_name(tag['actor'])),None)
                 if suffix_match is None and rumbled_reports and quote_words.endswith(','):
                     suffix_match = next((tag for pattern in RUMBLED_REPORTS
@@ -2205,7 +2213,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  affective_reporting_manner=identity_revision>=250,
                                  named_outcry_reports=identity_revision>=251,
                                  apostrophized_reports=identity_revision>=261,
-                                 relative_object_reports=identity_revision>=262)
+                                 relative_object_reports=identity_revision>=262,
+                                 named_purred_reports=identity_revision>=267)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
