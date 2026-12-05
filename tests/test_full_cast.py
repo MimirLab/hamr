@@ -9523,3 +9523,50 @@ def test_profiled_greeter_explains_a_term_and_continues_after_a_short_self_intro
         assert old['full_cast']['quotation_fragments']==cast['quotation_fragments']
     assert any(take['cast']['speaker']=='narrator' and 'pointed into the distance' in take['text']
                for take in new['utterances'])
+
+
+@pytest.mark.parametrize(('reaction','opening_tag','intervening','short_tag','closing_tag','count'),[
+    ("Beside him, Field Rank #4 D'Este Valen shook his head.",'','','snorted Valen.','',3),
+    ("To his side, D'Este Valen raised an eyebrow.",'','','scoffed Valen.','',3),
+    ("Rowan looked up. Alongside him, D'Este Valen let out a snort.",'','','snorted Valen.','',3),
+    ("Beside him, D'Este Valen shook his head.",'','***','snorted Valen.','',1),
+    ("Beside him, D'Este Valen shook his head.",'','"Agreed," said Vera Valen.','snorted Valen.','',1),
+    ("Beside him, D'Este Valen shook his head.",'','','snorted Rowe.','',1),
+    ("Beside him, D'Este Valen shook his head.",'','','snorted Valen.',' said Rowan Frost.',1),
+    ("Beside him, D'Este Valen shook his head.",' said Rowan Frost.','','snorted Valen.','',0),
+    ("D'Este Valen stood near the case. He shook his head.",'','','snorted Valen.','',0),
+])
+def test_named_companion_reaction_and_reported_surname(
+        reaction,opening_tag,intervening,short_tag,closing_tag,count):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    opening_stop = ',' if opening_tag else '.'
+    closing_stop = ',' if closing_tag else '.'
+    doc=Document('The station','text','named-companion-reaction',[
+        Block('introduce','“We shall see,” said D’Este Valen.',{}),
+        Block('opening',f'{reaction} “You brought the wrong case{opening_stop}”{opening_tag}',{}),
+        Block('listener','“Which one?” asked Rowan Frost.',{}),
+        *([Block('intervening',intervening,{})] if intervening else []),
+        Block('return',f'“Mercy,” {short_tag} “You know which one{closing_stop}”{closing_tag}',{}),
+    ])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=revision) for revision in ('faithful-386',RULES)]
+    old_cast,new_cast=(value['full_cast'] for value in (old,new))
+    old_ranges=[row['parts'] for row in old_cast['quotation_fragments']]
+    assert old_ranges==[row['parts'] for row in new_cast['quotation_fragments']]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    roles={item['id']:item['label'] for item in new_cast['roles']}
+    picks=[row for row in new_cast['quotation_fragments']
+           if row['parts'][0]['block'] in {'opening','return'} and row.get('basis')=='verified_cast_report']
+    assert len(picks)==count
+    assert all(roles[row['speaker']]=='D’Este Valen' for row in picks)
+    intro=next(row for row in new_cast['quotation_fragments'] if row['parts'][0]['block']=='listener')
+    assert roles[intro['speaker']]=='Rowan Frost'
+    for row in picks:
+        proof={part['block'] for part in row['attribution_witness']['parts']}
+        assert 'opening' in proof
+        if row['parts'][0]['block']=='return':
+            assert {'opening','listener','return'}<=proof
+    assert any(row['cast']['speaker']=='narrator' and reaction.split()[-2] in row['text']
+               for row in new['utterances'])

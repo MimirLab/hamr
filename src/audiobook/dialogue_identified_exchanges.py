@@ -1,9 +1,11 @@
 """Resolve speech around an explicit identification and its continuing exchange."""
+from collections import defaultdict
 import re
 
 from .cast_sequence import REPORT, assignments, bare
 from .dialogue_continuity import NUMBERED_SECTION, verified_parts
-from .dialogue_identity import PERSON_TOKEN, heading, normalize_name, person_name, scene_scope
+from .dialogue_exchange import SECOND_PERSON
+from .dialogue_identity import PERSON_TOKEN, heading, in_scene, normalize_name, person_name, scene_scope
 from .dialogue_reactions import INTERJECTION, gap
 from .dialogue_witnessed_turns import AFFIRMS, reported_name
 
@@ -71,6 +73,14 @@ AUDIBLE_SIGH = re.compile(r'(?:a+h{2,}|oh{2,}|mm+)[.!]',re.I)
 REFLECTS_ON_JOY = re.compile(
     rf'\b(?:marveled|marvelled|wondered) how (?P<name>{NAME}) (?:could|managed to) [^.!?]{{4,80}}\bjoy\b')
 EATS_AND_SNIFFLES = re.compile(r'[ \t]+(?:started|began) sniffling\b',re.I)
+COMPANION_REACTION = re.compile(
+    rf'(?:^|(?<=[.!?]))[ \t]*(?:(?:Next to|Beside|Alongside) (?:him|her|them)|'
+    rf'To (?:his|her|their) side),[ \t]+(?:(?:[A-Z][a-z]+ ){{0,2}}Rank #?[0-9]+[ \t]+)?'
+    rf'(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{1,2}})[ \t]+'
+    r'(?:shook (?:his|her|their) head|raised (?:a|an|one|his|her|their) (?:eye)?brow|'
+    r'(?:gave|let out) a (?:snort|scoff)|snorted|scoffed)'
+    r'(?: [a-z]+ly)?\.[ \t]*$')
+COMPANION_SHORT_REPORT = re.compile(rf'[ \t]+(?:snorted|scoffed)[ \t]+(?P<name>{PERSON_TOKEN})\.[ \t]+')
 
 
 def safe_names(sequence,scene):
@@ -79,6 +89,54 @@ def safe_names(sequence,scene):
 
 def checked_blocks(sequence, indices):
     return verified_parts([sequence.blocks[index] for index in sorted(set(indices))])
+
+
+def companion_reaction_turns(sequence):
+    """Use the named reaction attached to a reply and a nearby reported surname."""
+    names_by_scene = {}
+    for pos,group in sequence.turns.items():
+        scene = group[0]['scene']
+        row = sequence.row(pos,scene,1)
+        if (not row or row.after.strip() or not SECOND_PERSON.search(row.words())
+                or row.words()[-1:] not in '.!?' or not (beat:=COMPANION_REACTION.search(row.before))
+                or not (printed:=person_name(beat['name']))):
+            continue
+        if scene not in names_by_scene:
+            forms,surnames = defaultdict(set),defaultdict(set)
+            for owner,role in sequence.roles.items():
+                if owner=='narrator' or not in_scene(scene_scope(role),scene):
+                    continue
+                for label in (role['label'],*role.get('aliases',())):
+                    if name:=person_name(label):
+                        form = normalize_name(name).replace('’',"'")
+                        forms[form].add(owner)
+                        surnames[form.split()[-1]].add(owner)
+            names_by_scene[scene] = forms,surnames
+        name = normalize_name(printed).replace('’',"'")
+        forms,surnames = names_by_scene[scene]
+        if len(forms[name])!=1:
+            continue
+        owner, = forms[name]
+        yield assignments(owner,row),verified_parts((row.block,)),set()
+
+        surname = name.split()[-1]
+        if surnames[surname]!={owner}:
+            continue
+        repeated_name = re.compile(rf'(?<![\w’\x27]){re.escape(printed.split()[-1])}(?![\w’\x27])')
+        for place in range(pos+1,min(pos+9,len(sequence.blocks))):
+            source = sequence.text(place)
+            if (source is None or sequence.scenes.get(sequence.blocks[place].id)!=scene):
+                break
+            later = sequence.row(place,scene,2)
+            if later and not (later.before.strip() or later.after.strip()):
+                first,second = later.parts
+                tag = COMPANION_SHORT_REPORT.fullmatch(later.text,first['end'],second['start'])
+                if (tag and normalize_name(tag['name']).replace('’',"'")==surname
+                        and later.words(0).endswith(',') and SECOND_PERSON.search(later.words())):
+                    yield assignments(owner,later),verified_parts(sequence.blocks[pos:place+1]),set()
+                    break
+            if repeated_name.search(source):
+                break
 
 
 def screen_caption_handoffs(sequence):

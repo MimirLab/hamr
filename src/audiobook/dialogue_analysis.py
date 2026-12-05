@@ -3747,6 +3747,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_identified_exchanges import identified_exchanges
 
             handoffs = chain(handoffs,identified_exchanges(sequence))
+        if identity_revision>=271:
+            from .dialogue_identified_exchanges import companion_reaction_turns
+
+            handoffs = chain(handoffs,companion_reaction_turns(sequence))
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
