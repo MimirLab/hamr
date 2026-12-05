@@ -236,6 +236,8 @@ An identified character panel can establish who speaks after a person’s arriva
 
 When narration introduces a character by full name immediately before a dialogue tag uses their first name, Hamr can link the two forms. A call can also establish the link when the text names the person who opens it and explicitly tags their reply after the remote voice. Hamr checks for competing identities and saves the printed witnesses.
 
+A gesture directed at a named listener can link that listener’s full-name speech tag to a first-name reply. A named action can also carry the speaker’s voice into an immediate qualification of their own speculation. The narrator reads the actions.
+
 A character can also identify themselves by name or be named in reply when they ask another character to recognize them. Hamr can use that exchange to keep one actor for the short and full names, including on the source-only path.
 
 A name and a description like “our visitor” can share one actor when the arrival and departure describe the same person. The link stays within that visit. A clear reply that repeats the character’s reason for coming can carry the same voice into an untagged line. The cast report retains the arrival, departure and exchange as source evidence.

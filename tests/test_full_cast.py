@@ -9607,3 +9607,94 @@ def test_reported_curly_quote_closes_preceding_mixed_cutoff(closing,reply,recove
     assert roles[first_reply['speaker']]=='D’Este Valen'
     assert any(row['cast']['speaker']=='narrator' and 'shook his head' in row['text']
                for row in new['utterances'])
+
+
+@pytest.mark.parametrize(('pointed_at','interruption','other_full_name','links'),[
+    ('Rowan','','',True),
+    ('Elias','','',False),
+    ('Rowan','***','',False),
+    ('Rowan','','“We arrived together,” said Rowan Pike.',False),
+])
+def test_gesture_between_reports_joins_short_and_full_names(pointed_at,interruption,other_full_name,links):
+    from audiobook.planner import RULES
+
+    doc=Document('The late shift','text','gesture-first-name',[
+        Block('full','“No,” said Rowan Blake. “You didn’t wake me.”',{}),
+        Block('gesture',f'The warden shook her head. Then she pointed a finger at {pointed_at}, frowning. '
+              '“You missed the late shift.”',{}),
+        *([Block('interrupt',interruption,{})] if interruption else []),
+        Block('short','“Did I?” said Rowan. “I thought the bell would ring.”',{}),
+        *([Block('other',other_full_name,{})] if other_full_name else []),
+    ])
+    previous,current=[plan(doc,{'full_cast':True},rule_revision=revision)['full_cast']
+                      for revision in ('faithful-388',RULES)]
+    assert [q['parts'] for q in previous['quotation_fragments']]==[
+        q['parts'] for q in current['quotation_fragments']]
+    roles={role['id']:role['label'] for role in current['roles']}
+    alias=[row for row in current.get('identity_links',())
+           if row.get('basis')=='addressed_full_name' and 'Rowan Blake' in row['forms']]
+    assert bool(alias)==links
+    if links:
+        link,=alias
+        assert {part['block'] for part in link['evidence']}=={'full','gesture','short'}
+        assert roles[link['role']]=='Rowan Blake'
+    reports=[row for row in current['quotation_fragments']
+             if row['parts'][0]['block']=='short' and row.get('basis')=='explicit_reporting_clause']
+    assert len(reports)==1 and roles[reports[0]['speaker']]==('Rowan Blake' if links else 'Rowan')
+
+
+@pytest.mark.parametrize(('name','outlook','follow_up','continues'),[
+    ('Rowan Blake','I suspect she took the ferry.','Or maybe not. We’ll see.',True),
+    ('Rowan Blake','She took the ferry.','Or maybe not. We’ll see.',False),
+    ('Rowan Blake','I suspect she took the ferry.','It will be here soon.',False),
+    ('Rhea','I suspect she took the ferry.','Or maybe not. We’ll see.',False),
+])
+def test_named_speaker_reconsiders_after_their_own_speculation(name,outlook,follow_up,continues):
+    from audiobook.planner import RULES
+
+    doc=Document('The ferry','text','named-reconsideration',[
+        Block('seed','“We can wait,” said Rhea.',{}),
+        Block('speculation',f'“I don’t know,” said Rowan Blake. He tapped his chin. “{outlook}”',{}),
+        Block('follow',f'{name} licked his lips. “{follow_up}”',{}),
+    ])
+    result=plan(doc,{'full_cast':True},rule_revision=RULES)
+    cast=result['full_cast']
+    last=next(row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='follow')
+    assert (last.get('basis')=='verified_cast_report')==continues
+    if continues:
+        role=next(row for row in cast['roles'] if row['id']==last['speaker'])
+        assert role['label']=='Rowan Blake'
+        assert {part['block'] for part in last['attribution_witness']['parts']}=={'speculation','follow'}
+        assert any(row['cast']['speaker']=='narrator' and 'licked his lips' in row['text']
+                   for row in result['utterances'])
+
+
+@pytest.mark.parametrize('merge_to',[None,'Rowan Blake','Rhea'])
+def test_reviewed_short_name_assignment_reopens_after_automatic_name_link(merge_to):
+    from audiobook.core import digest
+    from audiobook.planner import RULES
+
+    reply='“Did I?” said Rowan. “I thought the bell would ring.”'
+    doc=Document('The late shift','text','saved-gesture-first-name',[
+        Block('captain','“Where were you?” asked Rhea.',{}),
+        Block('full','“No,” said Rowan Blake. “You didn’t wake me.”',{}),
+        Block('gesture','The warden sighed. Then she pointed a finger at Rowan. “You missed the late shift.”',{}),
+        Block('short',reply,{}),
+    ])
+    prior=plan(doc,{'full_cast':True},rule_revision='faithful-388')
+    ids={row['label']:row['id'] for row in prior['full_cast']['roles']}
+    end=reply.index('”')+1
+    span={'block':'short','start':0,'end':end,'speaker':ids['Rowan'],'reviewed':True,
+          'reason':'The source report says Rowan.','expected_source_sha256':digest(reply[:end].encode())}
+    policy={'source_sha256':doc.source_sha256,'spans':[span]}
+    if merge_to:
+        policy['role_merges']={ids['Rowan']:ids[merge_to]}
+    current=plan(doc,{'full_cast':policy},rule_revision=RULES)
+    expected=ids[merge_to or 'Rowan Blake']
+    assert current['policy']['full_cast']['spans']==[span]
+    assert ids['Rowan'] not in {row['id'] for row in current['full_cast']['roles']}
+    assert next(q for q in current['full_cast']['quotation_fragments']
+                if q['parts'][0]['block']=='short')['speaker']==expected
+    assert next(q for q in current['full_cast']['quotation_fragments']
+                if q['parts'][0]['block']=='full')['speaker']==ids['Rowan Blake']
+    assert any(row['cast']['speaker']==expected and 'Did I?' in row['text'] for row in current['utterances'])

@@ -315,10 +315,14 @@ class Analysis:
         from .cast_analysis import identity_results
         if identity is None:
             identity = identity_results(self.config.get('analysis'),document.source_sha256)
+        merges = config.get('role_merges')
+        saved_merge_roles = ()
+        if isinstance(merges,dict):
+            saved_merge_roles = (*merges,*(role for role in merges.values() if isinstance(role,str)))
         self.discovery = discover(document,self.roles,self.reporting_rules,identity,
                                   identity_revision=identity_revision,shared_speech=shared_speech,
                                   source_bound_roles=bool(supplied.keys()-self.displayed_roles.keys())
-                                  and 'source_sha256' in config)
+                                  and 'source_sha256' in config,saved_merge_roles=saved_merge_roles)
         self.ambiguous_reports = {}
         if self.discovery['identity_revision']>=19:
             for fragment in self.discovery['quotation_fragments']:
@@ -332,7 +336,11 @@ class Analysis:
             self.enhanced = apply(self)
         # Binding a reviewed line must not invalidate the automatic decision for
         # the rest of its quotation or change the roles available to discovery.
+        source_aliases = self.discovery.get('source_role_aliases',{})
         for span in reviewed:
+            speaker = span.get('speaker')
+            if isinstance(speaker,str) and speaker not in self.roles and (owner:=source_aliases.get(speaker)):
+                span = {**span,'speaker':owner}
             self.add_manual(span)
         if not defer_role_merges:
             self.apply_role_merges()

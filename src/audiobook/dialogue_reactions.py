@@ -2,7 +2,7 @@
 import re
 
 from .cast_sequence import ACKNOWLEDGMENT, ASKS_WHAT_HAPPENED, DIRECTIVE, REPORT, assignments, bare
-from .dialogue_context import compatible, vocative
+from .dialogue_context import addressed_owners, compatible, vocative
 from .dialogue_continuity import verified_parts
 from .dialogue_identity import PERSON_TOKEN, person_name, scene_scope
 
@@ -69,6 +69,11 @@ PARTNER_REACTION = re.compile(
     r'(?:eyes|face|mouth) [^.!?\n]{2,60}\.[ \t]*(?:(?:Not|Only) [^.!?\n]{2,55}\.[ \t]*)?')
 EXCLAMATION = re.compile(r'[\w]+(?:[ \t]+[\w]+){0,2}(?:[!?]+|…|\.{3})')
 THANKS = re.compile(r'(?:…|\.{3})?[ \t]*(?:thanks|thank you)[.!?]', re.I)
+REFLECTIVE_BEAT = re.compile(
+    rf'[ \t]*(?P<actor>{NAME}) (?:licked (?:his|her|their) lips|hesitated|paused)'
+    r'(?: briefly| for a moment)?\.[ \t]*')
+RECONSIDERS = re.compile(r'(?:(?:or|well)[ ,]+)?(?:maybe|perhaps|possibly) not[.!?]',re.I)
+SPECULATION = re.compile(r'\b(?:I (?:think|suspect|suppose|guess)|may|might|perhaps|maybe|probably)\b',re.I)
 
 
 def gap(row):
@@ -329,3 +334,21 @@ def source_reactions(sequence):
             yield from continues_after_stare(sequence,pos,scene)
             yield from turns_back_to_answer(sequence,pos,scene)
             yield from reply_across_a_smile(sequence,pos,scene)
+
+
+def named_reconsiderations(sequence):
+    """Keep a named speaker's qualification with their immediately preceding speculation."""
+    for pos,group in sequence.turns.items():
+        scene = group[0]['scene']
+        resumed = sequence.row(pos,scene,1)
+        if (not resumed or resumed.after.strip() or not RECONSIDERS.match(resumed.words())
+                or not (beat:=REFLECTIVE_BEAT.fullmatch(resumed.before))):
+            continue
+        prior = sequence.row(pos-1,scene,1) or sequence.row(pos-1,scene,2)
+        owner = sequence.owner(prior)
+        if (not owner or prior.quotes[0].get('basis')!='explicit_reporting_clause'
+                or not SPECULATION.search(prior.words())
+                or addressed_owners(beat['actor'],sequence.names(scene))!={owner}):
+            continue
+        if proof:=sequence.proof(pos-1,pos,scene,{owner}):
+            yield assignments(owner,resumed),proof,set()

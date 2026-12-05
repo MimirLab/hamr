@@ -43,6 +43,10 @@ SELF_NAMING_GESTURE = re.compile(
 REPLY_PERSON = re.compile(r'\b(?:I|me|my|myself)\b',re.I)
 DIRECT_ADDRESS = re.compile(r'''(?:^|[.!?]['’”"]?\s+)\s*you\s+[^.!?;:]*,\s*$''',re.I)
 NAMED_BEAT = re.compile(r'\s+(?:looked|turned|glanced|nodded|smiled|frowned|paused|waited)\b')
+GESTURE_ADDRESS = re.compile(
+    rf'\b(?i:he|she|they) (?:wagged|waved|pointed) (?:a|one|his|her|their) (?:finger|hand) '
+    rf'at (?P<name>{PERSON_TOKEN})(?:,[ \t]+(?:eyes (?:narrowed|wide)|'
+    r'(?:smiling|grinning|frowning)(?: [a-z]+ly)?))?\.[ \t]*$')
 NARRATED_KINSHIP_NAME = re.compile(
     rf"(?<![\w'’])(?P<relative>(?i:my[ \t]+(?:{KINSHIP_HEADS})))[ \t]+"
     rf"(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})(?![\w'’-])")
@@ -675,6 +679,69 @@ def addressed_first_names(scenes, reports, bindings, block_order):
             if all(evidence):
                 found_pairs.setdefault((short,long),(evidence,'addressed_full_name'))
     return found_pairs
+
+
+def gesture_addressed_first_names(scenes, reports, bindings, block_order):
+    """Join a full report, a gesture aimed at that person, and their short-name reply."""
+    from .dialogue_context import protected_ownership
+    from .dialogue_exchange import SECOND_PERSON
+
+    full_forms = defaultdict(set)
+    for name,scope in bindings:
+        first,_,rest = name.partition(' ')
+        if scope is None and rest and first not in TITLES and (first,None) in bindings:
+            full_forms[first].add(name)
+    full_by_first = {first:next(iter(names)) for first,names in full_forms.items() if len(names)==1}
+    if not full_by_first:
+        return {}
+    found = {}
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        reports_by_block = defaultdict(list)
+        for quote in quotes:
+            fragment = quote['fragment']
+            if ((report:=reports.get(fragment['id'])) and not fragment.get('narrative_use')
+                    and report['basis']=='explicit_reporting_clause'):
+                reports_by_block[bisect_right(offsets,quote['start'])-1].append(report)
+        for addressed,reply in pairwise(quotes):
+            fragment = reply['fragment']
+            report = reports.get(fragment['id'])
+            if (not report or report['basis']!='explicit_reporting_clause'
+                    or report['reporting_start']<reply['end']
+                    or any(q['fragment'].get(flag) for q in (addressed,reply)
+                           for flag in ('narrative_use','continued','mixed_delimiters','spoken_form'))
+                    or text[addressed['end']:reply['start']].strip()
+                    or not REPLY_PERSON.search(text,reply['start']+1,reply['end']-1)
+                    or not SECOND_PERSON.search(text,addressed['start']+1,addressed['end']-1)):
+                continue
+            short = normalize_name(report['actor'])
+            full = full_by_first.get(short)
+            if not full or bindings[short,None]==bindings[full,None]:
+                continue
+            index = bisect_right(offsets,reply['start'])-1
+            if index<2 or bisect_right(offsets,addressed['start'])!=index:
+                continue
+            previous,request,response = locations[index-2:index+1]
+            a,b,c = (block_order[paragraph[0].id] for paragraph in (previous,request,response))
+            if (b,c)!=(a+1,a+2) or text[response[1]:reply['start']].strip():
+                continue
+            movement = GESTURE_ADDRESS.search(text,request[1],addressed['start'])
+            if not movement or normalize_name(movement['name'])!=short:
+                continue
+            earlier = reports_by_block[index-2]
+            if not earlier or any(normalize_name(row['actor'])!=full for row in earlier):
+                continue
+            lead = earlier[-1]
+            if lead['reporting_end']>previous[2]:
+                continue
+            evidence = [witness(locations,offsets,text,*lead['scene_mention']),
+                        witness(locations,offsets,text,*movement.span()),
+                        witness(locations,offsets,text,*report['scene_mention'])]
+            if all(part and part['block']==block.id and not protected_ownership(block,part)
+                   and digest(block.source[part['start']:part['end']].encode())==part['sha256']
+                   for part,(block,_,_) in zip(evidence,(previous,request,response))):
+                found.setdefault((short,full),(evidence,'addressed_full_name'))
+    return found
 
 
 def self_identified_first_names(scenes, reports, bindings):

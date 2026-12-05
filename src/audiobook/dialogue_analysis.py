@@ -1978,7 +1978,7 @@ def collapses_pair(fact, redirected):
 
 
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None,
-             shared_speech=False, source_bound_roles=False):
+             shared_speech=False, source_bound_roles=False, saved_merge_roles=()):
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import (ORDERED_REFERENCE, acknowledged_neuter_replies, acknowledged_parent_reports,
                                    acknowledged_replies, added_report_subjects, continues_native_paragraph,
@@ -2560,6 +2560,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         for pair,proof in introduced_first_names(scenes,identity_reports,bindings,block_order).items():
             source_aliases.setdefault(pair,proof)
+    if identity_revision>=273:
+        from .character_review import gesture_addressed_first_names
+
+        for pair,proof in gesture_addressed_first_names(scenes,identity_reports,bindings,block_order).items():
+            source_aliases.setdefault(pair,proof)
     for short,(label,evidence) in call_names.items():
         full = label.casefold()
         if (short,None) in bindings and (full,None) in bindings:
@@ -2806,6 +2811,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         fixed = (set(initial_roles)|replaced_roles|{row['speaker'] for row in viewpoint_roles.values()}
                  |{row['role'] for row in approved if 'role' in row})
+        saved_merges = set()
+        if identity_revision>=273:
+            saved_merges = set(saved_merge_roles)
+            fixed.update(saved_merges)
         titled,redirected,local_titles = reconcile_titles(scenes,reports,bindings,roles,fixed,distinct=distinct,
                                              origin_roles=origin_roles,bracketed_names=identity_revision>=104,
                                              elder_title=identity_revision>=203)
@@ -2836,6 +2845,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                                                   'introduced_full_name')
                                        else (short,long))
                 original_roles = (bindings[preferred,None],bindings[alternate,None])
+                if not saved_merges.isdisjoint(original_roles):
+                    continue
                 if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
                                      basis=basis,redirected=redirected,distinct=distinct):
                     approved.append(link)
@@ -3761,6 +3772,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_identified_exchanges import companion_reaction_turns
 
             handoffs = chain(handoffs,companion_reaction_turns(sequence))
+        if identity_revision>=273:
+            from .dialogue_reactions import named_reconsiderations
+
+            handoffs = chain(handoffs,named_reconsiderations(sequence))
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
@@ -3902,6 +3917,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if 'reported_turns' in span:
                 span['reported_turns'] = list(dict.fromkeys(turns[item]['turn'] for item in span['reported_turns']))
     return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved,
+            **({'source_role_aliases':{role:target for role,(target,_) in redirected.items() if target in roles}}
+               if identity_revision>=273 and redirected else {}),
             **({'self_identified_redirects':{role:redirected[role][0] for role in self_identified_redirects}}
                if self_identified_redirects else {}),
             **({'narrated_action_groups':narrated_action_groups} if narrated_action_groups else {}),
