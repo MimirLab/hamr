@@ -11039,3 +11039,33 @@ def test_an_italic_reaction_needs_evidence_beyond_a_physical_response(thought,as
     expected_role = 'Ada' if assigned else 'Narrator'
     assert any(unit['cast']['label']==expected_role and thought in unit['text'] for unit in new['utterances'])
     assert any(unit['cast']['label']=='Narrator' and prior.strip() in unit['text'] for unit in new['utterances'])
+
+
+@pytest.mark.parametrize('name,beat,prose,split',[
+    ('Mara','Then he choked.','Across the room, the tall window burst open.',True),
+    ('Ada','Then he choked.','Across the room, the tall window burst open.',False),
+    ('Mara','Then she choked.','Across the room, the tall window burst open.',False),
+    ('Mara','Then he looked up.','Across the room, the tall window burst open.',False),
+    ('Mara','Then he choked.','Replay transcript begins',False),
+    ('Mara','Then he choked.','   ### Replay notes.',False),
+])
+def test_mixed_cutoff_can_end_before_an_independent_named_reply(name,beat,prose,split):
+    interruption = 'He chuckled. “After you, Mara, but I’d have thought—"'
+    report = f'"Look out!" gasped {name}. "Get back!"'
+    document = Document('The window','epub','vocal-quote-restart',[
+        Block('opener','“It’s late,” said Elian.',{}),
+        Block('cutoff',interruption,{}),Block('beat',beat,{}),Block('prose',prose,{}),
+        Block('interjection',report,{}),Block('tail','“I’m fine,” said Elian.',{}),
+    ])
+    old,new = [plan(document,{'full_cast':True},rule_revision=rule)
+               for rule in ('faithful-410','faithful-411')]
+    old_parts = old['full_cast']['quotation_fragments']
+    new_parts = new['full_cast']['quotation_fragments']
+    if not split:
+        assert old_parts==new_parts
+        return
+    assert all(len(row['parts'])==1 for row in new_parts)
+    assert [row['parts'][0]['block'] for row in new_parts]==['opener','cutoff','interjection','interjection','tail']
+    assert any(unit['cast']['label']=='Mara' and 'Look out!' in unit['text'] for unit in new['utterances'])
+    assert any(unit['cast']['label']=='Narrator' and prose in unit['text'] for unit in new['utterances'])
+    assert any(unit['cast']['label']=='Narrator' and beat in unit['text'] for unit in new['utterances'])
