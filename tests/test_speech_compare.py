@@ -1170,3 +1170,46 @@ def test_display_panel_spellings_preserve_exact_fields_and_values(monkeypatch):
             assert row['display_status_resolution']['independent_observation']==raw
         else:
             assert row['comparison_text']==primary
+
+
+def test_joined_ranked_skill_is_resolved_only_inside_an_exact_status_panel(monkeypatch):
+    from audiobook import qa_cache
+    from audiobook.cast_displays import ROLE
+    from audiobook.core import digest
+    from audiobook.display_speech_qa import check_statuses, status_observation
+
+    sources = {'name':'Mara Reed','level':'Essence Level 7','heading':'Skills:',
+               'last':'Titan’s Fist II','skill':'Soul Bind I','next':'Arcane Blast II'}
+    parts = [{'block':name,'start':0,'end':len(text)} for name,text in sources.items()]
+    spans = [{**part,'sha256':digest(sources[part['block']].encode())} for part in parts]
+    expected = 'Mara Reed Essence Level 7 Skills: Titan’s Fist two. Soul Bind one. Arcane Blast two.'
+    cast = {'speaker':ROLE,'reading_parts':parts,'evidence':spans}
+    unit = {'id':'panel','text':expected,'cast':cast}
+    joined = expected.replace('Soul Bind','Soulbind')
+    revised, edits = status_observation(unit,joined,sources)
+    assert c(revised)==c(expected)
+    assert edits==[{'kind':'panel_ranked_skill','block':'skill','source_sha256':spans[4]['sha256'],
+                    'observed':'Soulbind'}]
+
+    for wrong in (joined.replace('Soulbind one','Soulbind two'),joined.replace('Blast two','Blast'),
+                  joined.replace('Soulbind','Soul Blinds'),joined.replace('Essence Level 7','Essence Level 8')):
+        assert status_observation(unit,wrong,sources)==(wrong,None)
+    assert status_observation(unit,joined,{**sources,'skill':'Soul Bind II'})==(joined,None)
+    assert status_observation({**unit,'cast':{**cast,'speaker':'narrator'}},joined,sources)==(joined,None)
+    mixed = {**unit,'text':expected.replace('Soul Bind one','Soul Bind one and Soul Bind one')}
+    repeated = mixed['text'].replace('Soul Bind','Soulbind',1)
+    assert status_observation(mixed,repeated,sources)==(repeated,None)
+
+    first = {'model_files':{'model.bin':'primary'}}
+    second = {'model_files':{'model.bin':'independent'}}
+    for heard, confirmed in ((joined,True),(expected,True),(joined.replace('one','two'),False)):
+        row = {'comparison_text':joined,'observation_warnings':[],'audio_seconds':8,'pcm_sha256':'exact-take'}
+        raw = {'text':heard,'timing_kind':'unavailable','segments':[]}
+
+        def observe(_store,_job,targets,_python,_model,excluded,**_kwargs):
+            assert targets==[(unit,row)] and excluded=={'primary'}
+            return second, {'panel':raw}
+
+        monkeypatch.setattr(qa_cache,'observe_subset',observe)
+        check_statuses(None,{},[(unit,row)],sources,first,None,None)
+        assert ('display_status_resolution' in row)==confirmed
