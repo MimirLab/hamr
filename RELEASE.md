@@ -1,5 +1,8 @@
 # hamr development
 
+- Full Cast can use a named action at the start of a paragraph to ground a following pronoun speech tag when the local source identifies a single speaker.
+- EPUB Game Interface suggestions include formatted class descriptions and choice rows when the surrounding catalogue supports their role. Existing quotation assignments and unrelated prose are preserved.
+- A speaker identified from surrounding context keeps their voice when the source has no separate reporting words to narrate.
 - Speech review recognizes a printed clause-ending “too” that a verifier writes as “two,” and matches the joined and hyphenated spellings of “footlong.” A short “dunno” reading can match “don’t know” at the same source occurrence. A second reader verifies the surrounding words before that reading clears review.
 - Displayed speech roles can use an explicit electronic treatment. Previews and speech checks use the treated recordings, and publication records the treatment and recording hashes.
 - Full Cast can recover a spoken turn after a malformed quotation boundary when the printed speaker evidence identifies the new turn. The original reading words are preserved.
