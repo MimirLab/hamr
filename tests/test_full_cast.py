@@ -11329,3 +11329,46 @@ def test_named_ranked_skill_panel_can_ground_a_later_printed_invocation(mode,exp
         assert any(row['text']==prefix.strip() and row['cast']['speaker']=='narrator' for row in after['utterances'])
     else:
         assert not parts
+
+
+@pytest.mark.parametrize('action,cue,thought,assigned',[
+    ('The room fell silent. Even Ellis felt it.','All he could think at that moment was—',
+     'If only he had heard the warning!',True),
+    ('Ellis stopped. He kept looking at the tower.','The oddest thought came to him.',
+     'He really wanted to climb it.',True),
+    ('Ellis stopped. Then Nora raised her hand.','The oddest thought came to him.',
+     'He really wanted to climb it.',False),
+    ('Even Ellis felt it.','All he could think at that moment was—','She really wanted to climb it.',False),
+    ('Even Ellis felt it.','The oddest thought came to him.','He hurried across the room.',False),
+])
+def test_a_named_perspective_supports_an_explicit_unquoted_thought(action,cue,thought,assigned):
+    blocks = [Block('name','“They have arrived,” said Ellis.',{}),
+              Block('other','“Wait,” said Nora.',{}),
+              Block('action',action,{}),Block('cue',cue,{}),Block('thought',thought,{})]
+    result = plan(Document('The tower','epub','introduced-pronoun-thought',blocks),
+                  {'full_cast':True},rule_revision='faithful-418')
+    direct = [row for row in result['full_cast']['quotation_fragments'] if row.get('quoted') is False]
+    assert [row['parts'] for row in direct]==([[{'block':'thought','start':0,'end':len(thought)}]] if assigned else [])
+    assert any(cue in unit['text'] and unit['cast']['label']=='Narrator' for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('speech,marked,assigned',[
+    ('“I should have said it sooner.”',True,True),
+    ('“I should have said it sooner,” said Nora.',True,False),
+    ('“I should have said it sooner.” Another man stepped in. “I agree.”',True,False),
+    ('“I should have said it sooner.”',False,False),
+])
+def test_an_italic_reaction_with_a_thought_tag_follows_the_attested_speaker(speech,marked,assigned):
+    lead = 'Ellis frowned. He just said what he meant. '
+    reaction = 'It sounded awkward once it came out of his mouth. But he thought, eh. He had meant it.'
+    start = reaction.index('eh.')
+    styles = [{'source_start':start,'source_end':start+2,'kind':'font_style','style':'italic',
+               'source':reaction[start:start+2]}] if marked else []
+    blocks = [Block('name','“They have arrived,” said Ellis.',{}),
+              Block('other','“Wait,” said Nora.',{}),
+              Block('lead',lead+speech,{}),Block('reaction',reaction,{'inline_semantics':styles})]
+    result = plan(Document('The tower','epub','marked-reflected-thought',blocks),
+                  {'full_cast':True},rule_revision='faithful-418')
+    direct = [row for row in result['full_cast']['quotation_fragments'] if row.get('quoted') is False]
+    assert [row['parts'] for row in direct]==([[{'block':'reaction','start':start,'end':start+3}]] if assigned else [])
+    assert any('But he thought,' in unit['text'] and unit['cast']['label']=='Narrator' for unit in result['utterances'])

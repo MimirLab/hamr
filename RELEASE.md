@@ -1,5 +1,6 @@
 # hamr development
 
+- Full Cast can attribute unquoted thoughts when an explicit thought introduction and nearby evidence establish the same character, leaving the introducing prose with the narrator.
 - Full Cast can identify a recorded instructor from an author credit and two independently supported self-identifications. The instructor’s voice can resume after a corroborated pause or playback skip. An explicit end to the recording scopes the lesson voice to the recording.
 - Full Cast resolves an explicit pronoun thought tag when nearby narration establishes a single named speaker. It can also assign a styled skill invocation from the same character’s printed status panel and immediate action.
 - Full Cast recognizes named confirmations, spoken receiver reports, and vocal preparation as attribution cues for adjacent speech. Spoken replies and reporting narration keep their separate readings.
