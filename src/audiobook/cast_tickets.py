@@ -37,14 +37,18 @@ def save(db, tickets):
                    ((row['id'], row['job'], dumps(row)) for row in tickets))
 
 
-def inspect(store, job=None):
+def inspect(store, job=None, *, claim_store=None):
     query = 'SELECT payload FROM cast_tickets'
     args = ()
     if job is not None:
         query += ' WHERE job=?'
         args = (job,)
-    return {'schema_version': 1, 'tickets': [json.loads(payload)
-            for (payload,) in store.db.execute(query + ' ORDER BY rowid', args)]}
+    tickets = [json.loads(payload) for (payload,) in store.db.execute(query + ' ORDER BY rowid', args)]
+    if claim_store is not None:
+        from .cast_ticket_claims import annotate
+
+        annotate(tickets,claim_store)
+    return {'schema_version': 1, 'tickets': tickets}
 
 
 def confirmed_edit(before, after, operation):

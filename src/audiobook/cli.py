@@ -450,6 +450,7 @@ def parser():
     view=z.add_mutually_exclusive_group()
     view.add_argument('--job',help='List tickets first found in this job')
     view.add_argument('--scan',metavar='JOB',help='Record verified corrections from an existing cast analysis')
+    z.add_argument('--claim-store',type=Path,help='Show work claims from this shared SQLite file when listing tickets')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     z=cast_commands.add_parser('report',help='File a speaker attribution defect without editing the cast')
     z.add_argument('job')
@@ -458,6 +459,24 @@ def parser():
     z.add_argument('--expected',required=True,help='Correct speaker label or exact role ID')
     z.add_argument('--reason',required=True,help='Source evidence that establishes the correction')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('claim',help='Reserve one or more speaker tickets in a shared claims file')
+    z.add_argument('tickets',nargs='+',metavar='TICKET')
+    z.add_argument('--owner',required=True,help='Unique worker or thread ID')
+    z.add_argument('--claim-store',type=Path,required=True,help='Shared SQLite file for attribution claims')
+    z.add_argument('--reopen',action='store_true',help='Claim previously completed source ranges for a new fix')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    z=cast_commands.add_parser('claims',help='Show attribution claims and their results')
+    z.add_argument('--claim-store',type=Path,required=True,help='Shared SQLite file for attribution claims')
+    z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
+    for name,help_text in (('release-claim','Release uncompleted attribution work'),
+                           ('complete-claim','Record the result of a completed attribution claim')):
+        z=cast_commands.add_parser(name,help=help_text)
+        z.add_argument('claim',metavar='CLAIM')
+        z.add_argument('--owner',required=True,help='Owner ID returned with the claim')
+        z.add_argument('--claim-store',type=Path,required=True,help='Shared SQLite file for attribution claims')
+        if name=='complete-claim':
+            z.add_argument('--result',required=True,help='Commit or exact qualification receipt')
+        z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     sub('completion','Print shell completion').add_argument('shell',choices=('bash','zsh','fish'))
     from .operator_cli import add_commands
     add_commands(subs)
@@ -550,6 +569,15 @@ def dispatch(argv=None):
         if a.command in ('agent','completion'):
             from .operator_cli import dispatch as operator_dispatch
             return operator_dispatch(p,a)
+        if a.command=='cast' and a.cast_command in ('claims','release-claim','complete-claim'):
+            from . import cast_ticket_claims
+
+            if a.cast_command=='claims':
+                result=cast_ticket_claims.claims(a.claim_store)
+            else:
+                result=cast_ticket_claims.finish(a.claim_store,a.claim,a.owner,result=getattr(a,'result',None))
+            emit(result,True)
+            return 0
         s=Store(a.home)
         if a.command in ('plan','queue','open'):
             a.reading_defaults=preference(s).get('reading',{})
@@ -795,11 +823,14 @@ def dispatch(argv=None):
             if result['status']=='needs_review':return 3
         elif a.command=='status':
             result=summary(s,s.get(a.job)) if a.job else {'schema_version':1,'jobs':[summary(s,j) for j in s.jobs()]}; emit(result,jm)
-        elif a.command=='cast' and a.cast_command in ('tickets','report'):
-            from . import cast_tickets
+        elif a.command=='cast' and a.cast_command in ('tickets','report','claim'):
+            from . import cast_ticket_claims, cast_tickets
 
             if a.cast_command=='tickets':
-                emit(cast_tickets.scan(s,a.scan) if a.scan else cast_tickets.inspect(s,a.job),True)
+                emit(cast_tickets.scan(s,a.scan) if a.scan else
+                     cast_tickets.inspect(s,a.job,claim_store=a.claim_store),True)
+            elif a.cast_command=='claim':
+                emit(cast_ticket_claims.claim(s,a.claim_store,a.tickets,a.owner,reopen=a.reopen),True)
             else:
                 emit(cast_tickets.report(s,a.job,a.expect_revision,a.occurrence,a.expected,a.reason),True)
         elif a.command=='cast':

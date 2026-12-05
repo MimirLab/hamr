@@ -125,6 +125,17 @@ hamr cast report JOB OCCURRENCE --expect-revision N --expected 'Mara' --reason '
 
 Use `--scan` to recover tickets from a previously saved cast analysis. Use `cast report` to file a confirmed error while leaving the saved cast as it is. Get the occurrence ID from `hamr cast review JOB --json`. Use `BLOCK:START:END` with the original source offsets when the dialogue is missing from that review. If two actors share a label, pass the intended role ID to `--expected`. Tickets stay in local state and can contain source excerpts and spoilers.
 
+When multiple workers are fixing attribution, give each worker a unique owner ID and point them at the same claims file on shared local storage. Each worker can still use its own `--home` for replay. Claim a ticket before changing the engine or reviewed plan.
+
+```sh
+hamr cast tickets --job JOB --claim-store /shared/project/cast-claims.sqlite --json
+hamr cast claim TICKET1 TICKET2 --owner THREAD_ID --claim-store /shared/project/cast-claims.sqlite
+hamr cast claims --claim-store /shared/project/cast-claims.sqlite
+hamr cast complete-claim CLAIM --owner THREAD_ID --claim-store /shared/project/cast-claims.sqlite --result COMMIT
+```
+
+A claim reserves the whole batch in one transaction. Overlapping original source ranges conflict even when different job copies give the tickets different IDs. A claim stays active until its owner completes it or runs `hamr cast release-claim CLAIM --owner THREAD_ID --claim-store /shared/project/cast-claims.sqlite`. The completed record keeps the result. If a regression needs another fix, verify that result and use `cast claim --reopen`.
+
 When the same character has two entries, choose **Merge role** on the entry you want to absorb and select the role whose voice you want to keep. Preview the change before applying it. The printed dialogue and reporting words stay with their source passages. The combined dossier can use the speech from both entries. Hamr asks you to correct the source assignment first if the two roles share a line as distinct speakers.
 
 ### Carry a voice into another book
