@@ -612,6 +612,62 @@ def test_body_compound_qa_rechecks_exact_timed_reading(
     assert reread.get('body_spelling_resolution')==row.get('body_spelling_resolution')
 
 
+@pytest.mark.parametrize(('independent_text','same_recording','clears'), [
+    ('Chapter four. Blue Harbor. The boats waited.',True,True),
+    ('Chapter four. Blueharbor. The boats waited.',True,False),
+    ('Chapter four. Blue Harbor. The boats sank.',True,False),
+    ('Chapter four. Blue Harbor. The boats waited.',False,False),
+])
+def test_joined_chapter_title_qa_requires_a_complete_same_pcm_reading(
+        case,monkeypatch,independent_text,same_recording,clears):
+    from audiobook import chapter_spelling
+    from audiobook.speech_compare import comparison_tokens
+
+    store,jid,primary,_,_,clips = case
+    job = store.get(jid)
+    unit = job['plan']['utterances'][0]
+    unit['text'] = 'Chapter four. Blue Harbor. The boats waited.'
+    unit['protected_counts'] = []
+    job['plan']['utterances'] = [unit]
+    title = unit['sources'][0]
+    printed = tuple(comparison_tokens('Chapter four. Blue Harbor'))
+    spellings = {title:(title,{printed},{('blue','harbor'):[('Blue Harbor',(3,14))]})}
+    monkeypatch.setattr(chapter_spelling,'joined_title_spellings',lambda *_:spellings)
+    store.save(job)
+    clips()
+    take = clip_key(unit,job)
+    receipt = valid_clip(store,take)
+    secondary = {'model_files':{'model.bin':'independent title observer'}}
+    joined = unit['text'].replace('Blue Harbor','Blueharbor')
+
+    def observation(text):
+        return {'text':text,'segments':[{'start':0,'end':2.8,'text':text,'avg_logprob':-.1}],'seconds':.1}
+
+    cache.write_observation(store,take,receipt,primary,observation(joined))
+    stamp = receipt if same_recording else {**receipt,'sha256':'d'*64}
+    cache.write_observation(store,take,stamp,secondary,observation(independent_text))
+    monkeypatch.setattr(cache,'observer_identity',lambda _,model,worker:
+                        secondary if model==Path('/title-second') else primary)
+
+    def recognize(_,model,inputs):
+        assert not same_recording and model==Path('/title-second')
+        return [observation(joined) for _ in inputs]
+
+    monkeypatch.setattr(cache,'recognize',recognize)
+    result = qa(case,require_review=True,second_model=Path('/title-second'))
+    row = loadjson(Path(result['report']))['rows'][0]
+    assert row['text']==joined
+    assert result['flagged_passages']==int(not clears)
+    if clears:
+        proof = row['joined_title_spelling_resolution']
+        assert proof['printed']=='Blue Harbor' and proof['source_block']==title
+        assert proof['independent_readback']['observation']['text']==independent_text
+        assert proof['independent_readback']['observer_sha256']==key(secondary)
+        assert row['comparison_text']==unit['text']
+    else:
+        assert 'joined_title_spelling_resolution' not in row
+
+
 def test_disputed_word_witnesses_require_local_anchors_and_keep_cast_names():
     from audiobook.qa_word_corroboration import local_word_evidence
 

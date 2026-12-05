@@ -164,6 +164,39 @@ def test_epub_title_spelling_preserves_other_speech_disagreements():
         assert compound_observation(unlinked,line,spellings)==(line,None)
 
 
+def test_joined_title_spelling_is_anchored_to_epub_title_with_following_prose():
+    from dataclasses import asdict
+
+    from audiobook.chapter_spelling import joined_title_observation,joined_title_spellings,title_spellings
+    from audiobook.speech_compare import comparison_tokens
+
+    title = '9. Dusk Mantle Warden (VI)'
+    body = 'The Dusk Mantle Warden kept watch as the rain came in.'
+    document = epub(book({'north':f'<h1 id="title">{title}</h1><p>{body}</p>'},
+                         ['north'],f'<a href="north.xhtml#title">{title}</a>'))
+    planned = plan(document,{'full_cast':True})
+    job = {'document':asdict(document),'plan':planned}
+    spellings = joined_title_spellings(job,title_spellings(job))
+    heading = next(unit for unit in planned['utterances'] if unit['text'].startswith('Chapter nine.'))
+    prose = next(unit for unit in planned['utterances'] if unit['text']==body)
+    composite = {**heading,'text':heading['text']+' '+prose['text'],'sources':heading['sources']+prose['sources']}
+    heard = 'Chapter 9. Duskmantle Warden. Part 6. '+body
+    compared,proof = joined_title_observation(composite,heard,spellings)
+    assert comparison_tokens(compared)==comparison_tokens(composite['text'])
+    assert proof['source_block']==proof['chapter_title_block']==heading['sources'][0]
+    assert proof['printed']=='Dusk Mantle' and proof['observed']=='Duskmantle'
+    assert proof['original_comparison_text']==heard
+
+    for wrong in (heard.replace('Chapter 9','Chapter 8'),heard.replace('Part 6','Part 5'),
+                  heard.replace('rain','storm'),heard.replace('Duskmantle','Duskmetal'),
+                  heard.replace('came in.','came in now.')):
+        assert joined_title_observation(composite,wrong,spellings)==(wrong,None)
+    joined_body = body.replace('Dusk Mantle','Duskmantle')
+    assert joined_title_observation(prose,joined_body,spellings)==(joined_body,None)
+    elsewhere = heard.replace('Duskmantle','Dusk Mantle').replace(body,joined_body)
+    assert joined_title_observation(composite,elsewhere,spellings)==(elsewhere,None)
+
+
 def test_chapter_attested_compound_in_body_needs_a_unique_printed_site():
     from dataclasses import asdict
 

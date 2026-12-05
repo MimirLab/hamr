@@ -272,12 +272,13 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         j=store.get(jid); utterances=j['plan']['utterances']
         from . import performance
         from .cast_name_qa import check_spellings, name_roles
-        from .chapter_spelling import (body_compound_observation, body_spellings, check_body_spellings,
-                                       compound_observation, title_spellings)
+        from .chapter_spelling import (body_compound_observation, body_spellings, check_spelling_variants,
+                                       compound_observation, joined_title_spellings, title_spellings)
         from .display_speech_qa import check_statuses, display_sources, transition_observation
         roles = name_roles(j)
         chapter_spellings = title_spellings(j)
         story_spellings = body_spellings(j,chapter_spellings)
+        title_joins = joined_title_spellings(j,chapter_spellings)
         displays = display_sources(j)
         if recheck: require_review=True
         if require_review: all_clips=True
@@ -400,12 +401,13 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                     if row['flags'] in ([RESIDUAL_WORD_REVIEW], [WORD_ERROR_REVIEW])]
         status_observer = check_statuses(store,j,disputes,displays,observer,python,second_model,
                                         saved=saved_status_observer,recheck=recheck) if require_review else None
-        body_observer = check_body_spellings(
+        body_observer = check_spelling_variants(
             store,j,[(u,row) for u,row in disputes if 'display_status_resolution' not in row],
-            story_spellings,roles,observer,python,second_model,saved=saved_body_observer,recheck=recheck
+            story_spellings,title_joins,roles,observer,python,second_model,saved=saved_body_observer,recheck=recheck
         ) if require_review else None
         for _, row in disputes:
-            if 'display_status_resolution' in row or 'body_spelling_resolution' in row:
+            if any(field in row for field in ('display_status_resolution','body_spelling_resolution',
+                                              'joined_title_spelling_resolution')):
                 errors -= row['word_errors']
                 row.update(flags=[], word_errors=0, wer=0)
                 row.pop('residual_word_edits', None)

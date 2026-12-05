@@ -84,6 +84,10 @@ def only_split(expected, heard):
 
 def restore_split(observed, expected, heard, pair, start, printed):
     literal = r"(?<![\w'’])"+re.escape(pair[0])+r'\s+'+re.escape(pair[1])+r"(?![\w'’])"
+    return restore_spelling(observed,expected,heard,literal,start,printed)
+
+
+def restore_spelling(observed, expected, heard, literal, start, printed):
     for match in re.finditer(literal,observed,re.IGNORECASE):
         if comparison_tokens(observed[:match.start()])!=heard[:start]:
             continue
@@ -119,6 +123,60 @@ def compound_observation(unit, observed, spellings):
         return normalized, {'printed':printed, 'observed':raw, 'source_block':blocks[0],
                             'chapter_title_block':target, 'original_comparison_text':observed}
     return observed, None
+
+
+def joined_title_spellings(job, spellings):
+    """Index printed title pairs and their checked spoken forms at the source occurrence."""
+    titles,_ = spellings
+    if not titles:
+        return {}
+    targets = {target for target,_ in titles.values()}
+    printed = {block['id']:block['source'] for block in job['document']['blocks'] if block['id'] in targets}
+    spoken = {row['block']:row['spoken'] for row in job['plan'].get('decisions',())
+              if row['block'] in titles and row.get('spoken')}
+    result = {}
+    for source,(target,_) in titles.items():
+        text = printed[target]
+        forms = {tuple(comparison_tokens(value)) for value in (text,spoken.get(source,'')) if value}
+        for form in tuple(forms):
+            if form and form[0].removeprefix('#').isdecimal():
+                forms.add(('chapter',*form))
+        parts = defaultdict(list)
+        words = list(WORD.finditer(text))
+        for left,right in zip(words,words[1:]):
+            if (any(not word[0].isalpha() or len(word[0])<2 or not word[0][0].isupper() or word[0].isupper()
+                    for word in (left,right)) or not WORD_DIVIDER.fullmatch(text[left.end():right.start()])):
+                continue
+            pair = left[0].casefold(),right[0].casefold()
+            span = left.start(),right.end()
+            parts[pair].append((text[span[0]:span[1]],span))
+        if parts:
+            result[source] = target,forms,parts
+    return result
+
+
+def joined_title_observation(unit, observed, spellings):
+    """Restore a printed title pair only at its own position in the complete recording."""
+    blocks = unit['sources']
+    if not blocks or blocks[0] not in spellings:
+        return observed,None
+    target,forms,parts = spellings[blocks[0]]
+    expected,heard = comparison_tokens(unit['text']),comparison_tokens(observed)
+    if not (joined:=only_split(heard,expected)):
+        return observed,None
+    site,pair = joined
+    first,last = site['observed_token_range']
+    if (len(parts.get(pair,()))!=1
+            or not any(tuple(expected[:len(form)])==form and tuple(form[first:last])==pair for form in forms)):
+        return observed,None
+    (printed,span), = parts[pair]
+    literal = r"(?<![\w'’])"+re.escape(''.join(pair))+r"(?![\w'’])"
+    if restored:=restore_spelling(observed,expected,heard,literal,site['expected_token_range'][0],printed):
+        normalized,raw = restored
+        return normalized,{'printed':printed,'observed':raw,'source_block':blocks[0],
+                           'chapter_title_block':target,'source_range':list(span),
+                           'original_comparison_text':observed}
+    return observed,None
 
 
 def body_spellings(job, spellings):
@@ -205,30 +263,39 @@ def body_compound_observation(unit, observed, spellings, *, corroborated=False):
     return observed, None
 
 
+def exact_corroboration(unit, first, second):
+    return (first['timing_valid'] and second['timing_valid'] and second['matches_reading']
+            and (first['has_timing'] or second['has_timing'])
+            and first['observer_sha256']!=second['observer_sha256']
+            and comparison_tokens(second['text'])==comparison_tokens(unit['text']))
+
+
 def corroborated_reading(unit, split, exact, spellings):
     """Use an exact second reading to verify a divided spelling in the same take."""
-    if (not split['timing_valid'] or not exact['timing_valid'] or not exact['matches_reading']
-            or not (split['has_timing'] or exact['has_timing'])
-            or split['observer_sha256']==exact['observer_sha256']
-            or comparison_tokens(exact['text'])!=comparison_tokens(unit['text'])):
+    if not exact_corroboration(unit,split,exact):
         return split['text'],None
     return body_compound_observation(unit,split['text'],spellings,corroborated=True)
 
 
-def check_body_spellings(store,job,disputes,spellings,roles,primary,python,model,*,saved=None,recheck=False):
+def check_spelling_variants(store,job,disputes,spellings,title_joins,roles,primary,python,model,*,saved=None,recheck=False):
     from .qa import boundary_confirmation, retaken_boundary_checks
     from .qa_cache import model_fingerprint, observe_subset, reading
 
     targets = []
     primary_reads = {}
+    joins = {}
     boundaries = retaken_boundary_checks(job)
     for unit,row in disputes:
         if (row['observation_warnings'] or unit.get('performance')
                 or unit.get('reaction') or unit.get('fragment_echo') or boundary_confirmation(job,unit,boundaries)):
             continue
         first = {**reading(unit,row,row,roles,primary),'has_timing':bool(row['segments'])}
-        if first['timing_valid'] and body_compound_observation(
-                unit,first['text'],spellings,corroborated=True)[1]:
+        if not first['timing_valid']:
+            continue
+        joined = joined_title_observation(unit,first['text'],title_joins)
+        if joined[1]:
+            joins[unit['id']] = joined
+        if joined[1] or body_compound_observation(unit,first['text'],spellings,corroborated=True)[1]:
             targets.append((unit,row))
             primary_reads[unit['id']] = first
     observer,observations = observe_subset(
@@ -240,9 +307,16 @@ def check_body_spellings(store,job,disputes,spellings,roles,primary,python,model
             continue
         first = primary_reads[unit['id']]
         second = {**reading(unit,row,raw,roles,observer),'has_timing':bool(raw['segments'])}
-        normalized,proof = corroborated_reading(unit,first,second,spellings)
+        if joined:=joins.get(unit['id']):
+            if not exact_corroboration(unit,first,second):
+                continue
+            normalized,proof = joined
+            field = 'joined_title_spelling_resolution'
+        else:
+            normalized,proof = corroborated_reading(unit,first,second,spellings)
+            field = 'body_spelling_resolution'
         if proof:
             row['comparison_text'] = normalized
-            row['body_spelling_resolution'] = {**proof,'primary_has_timing':first['has_timing'],
-                                               'independent_readback':{**second,'observation':raw}}
+            row[field] = {**proof,'primary_has_timing':first['has_timing'],
+                          'independent_readback':{**second,'observation':raw}}
     return observer

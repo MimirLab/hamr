@@ -14,6 +14,7 @@
 - Full Cast announces Roman numerals in verified Game Interface affliction notices as ranks, as in “Healing Touch, rank two.”
 - Speech verification recognizes alternate spacing and spelling for “good night” and harbor master titles at the printed phrase.
 - Speech verification can reconcile a split chapter-attested word in prose when the same recording has a second complete reading and the surrounding source words distinguish the printed phrases.
+- Speech verification checks joined words in a printed EPUB chapter title against a second exact reading of the same recording. The check also covers titles that share a recording with the following prose.
 - Speech verification recognizes the written-out homophone “one” at a printed “won” with matching neighboring words. The original transcript stays in the report.
 - Speech verification recognizes the same numbered title when a printed rarity label is followed by another capitalized entry in the passage. It also recognizes the two-word spelling of “secondhand” at the same source site.
 - Automatic speech recovery checks source omissions and changes to quantities, units and negation before ordinary word substitutions when the retake budget is limited. The two readers must agree on the same source disagreement.
