@@ -2475,6 +2475,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         call_names = named_call_replies(scenes,identity_reports,names,source_positions)
         for label,_ in call_names.values():
             names.setdefault((label.casefold(),None),label)
+    framed_names = {}
+    if identity_revision>=268:
+        from .character_review import framed_self_introductions
+
+        framed_names = framed_self_introductions(scenes,identity_reports,names,source_positions)
+        for short,(label,_,greetings,report,source) in framed_names.items():
+            names.setdefault((label.casefold(),None),label)
+            for turn in greetings:
+                introductions.setdefault(turn,(names[short,None],report,{'kind':'spoken_self_name','source':source}))
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,
                                            replay_scoped=identity_revision>=48 or source_bound_roles,
                                            keep_printed_scopes=identity_revision>=77 and source_bound_roles)
@@ -2534,6 +2543,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for pair,proof in introduced_first_names(scenes,identity_reports,bindings,block_order).items():
             source_aliases.setdefault(pair,proof)
     for short,(label,evidence) in call_names.items():
+        full = label.casefold()
+        if (short,None) in bindings and (full,None) in bindings:
+            source_aliases.setdefault((short,full),(evidence,'introduced_full_name'))
+    for short,(label,evidence,*_) in framed_names.items():
         full = label.casefold()
         if (short,None) in bindings and (full,None) in bindings:
             source_aliases.setdefault((short,full),(evidence,'introduced_full_name'))

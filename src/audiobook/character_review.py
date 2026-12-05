@@ -787,6 +787,101 @@ def introduced_first_names(scenes, reports, bindings, block_order):
     return links
 
 
+FRAMED_NAME = re.compile(
+    rf'(?:(?:World )?Rank[ \t]+#?[0-9]+[ \t]+)?'
+    rf'(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{1,2}})[ \t]+'
+    r'(?:(?:had (?:been|always|never)|was|used to be|stood|sat|waited|watched)\b)')
+SHORT_INTRODUCTION = re.compile(
+    rf"(?i:My name is|The name(?: is|[’']s)|I am|I[’']m)[ \t]+(?P<name>{PERSON_TOKEN})[.!]")
+INTRODUCTION_GREETING = re.compile(r'(?i:(?:hi|hey|hello)(?: there)?|good (?:morning|afternoon|evening))[,.!?]')
+INTRODUCTION_REPORT = re.compile(r'[ \t]+(?P<actor>he|she|they)[ \t]+said\.[ \t]+',re.I)
+
+
+def framed_self_introductions(scenes, reports, names, block_order):
+    """Join an opening narrative name to a short self-introduction and later tag."""
+    from .dialogue_context import protected_ownership
+
+    long_forms = defaultdict(set)
+    for label,scope in names:
+        if scope is None and ' ' in label:
+            long_forms[label.split()[0]].add(label)
+    reported = defaultdict(list)
+    for report in reports.values():
+        reported[normalize_name(report['actor'])].append(report)
+    matches = defaultdict(dict)
+    for _,text,quotes,locations in scenes:
+        first_body = int(bool(locations and re.fullmatch(r'(?:\*\s*){3,}',locations[0][0].source.strip())))
+        openers = [(block,match) for block,start,end in locations[first_body:first_body+2]
+                   if (match:=FRAMED_NAME.match(text,start,end))]
+        if len(openers)!=1:
+            continue
+        opening,framed = openers[0]
+        label = person_name(framed['name'])
+        if not label:
+            continue
+        full = normalize_name(label)
+        short = full.split()[0]
+        if long_forms[short]-{full} or (short,None) not in names:
+            continue
+        offsets = [start for _,start,_ in locations]
+        blocks = {block.id:block for block,_,_ in locations}
+        for call,greeting,intro in zip(quotes,quotes[1:],quotes[2:]):
+            if any(len(row['fragment']['parts'])!=1 or row['fragment']['continued']
+                   or row['fragment'].get('narrative_use') or row['fragment'].get('spoken_form')
+                   for row in (call,greeting,intro)):
+                continue
+            call_part,hello_part,name_part = (row['fragment']['parts'][0] for row in (call,greeting,intro))
+            call_block,hello_block = (blocks[part['block']] for part in (call_part,hello_part))
+            distance = block_order[hello_block.id]-block_order[opening.id]
+            if (not 1<distance<=12 or call_block.chapter!=opening.chapter
+                    or block_order[call_block.id]+1!=block_order[hello_block.id]
+                    or hello_block.id!=name_part['block'] or hello_part['start']!=0
+                    or text[call['start']+1:call['end']-1].strip().casefold()!=short+'?'):
+                continue
+            hello_index = bisect_right(offsets,greeting['start'])-1
+            if any(normalize_name(match['name']).split()[0]==short
+                   and normalize_name(match['name'])!=full
+                   for _,start,end in locations[first_body:hello_index]
+                   if (match:=FRAMED_NAME.match(text,start,end))):
+                continue
+            addressed = reports.get(call['fragment']['id'])
+            if (not addressed or addressed['basis']!='explicit_reporting_clause'
+                    or addressed['reporting_start']<call['end']
+                    or normalize_name(addressed['actor']) in (short,full,'he','she','they','it')):
+                continue
+            name = SHORT_INTRODUCTION.match(text,intro['start']+1,intro['end']-1)
+            spoken = INTRODUCTION_GREETING.fullmatch(text,greeting['start']+1,greeting['end']-1)
+            tag = INTRODUCTION_REPORT.fullmatch(text,greeting['end'],intro['start'])
+            if not (spoken and tag and name and normalize_name(name['name'])==short):
+                continue
+            if (reports.get(intro['fragment']['id']) or
+                    ((existing:=reports.get(greeting['fragment']['id'])) and
+                     normalize_name(existing['actor'])!=tag['actor'].casefold()) or
+                    any(report['scene']!=intro['fragment']['scene'] for report in reported[short])):
+                continue
+            later = next((report for report in reported[short] if
+                          report['basis']=='explicit_reporting_clause' and
+                          0<block_order[report['block']]-block_order[hello_block.id]<=2),None)
+            if later is None:
+                continue
+            reported_source = witness(locations,offsets,text,*tag.span())
+            mention = witness(locations,offsets,text,*tag.span('actor'))
+            declared = witness(locations,offsets,text,*name.span('name'))
+            proof = [witness(locations,offsets,text,*framed.span('name')),
+                     witness(locations,offsets,text,call['start'],addressed['reporting_end']),
+                     reported_source,declared,witness(locations,offsets,text,*later['scene_mention'])]
+            if not mention or not all(part and not protected_ownership(blocks[part['block']],part)
+                    and digest(blocks[part['block']].source[part['start']:part['end']].encode())==part['sha256']
+                    for part in proof):
+                continue
+            report = {'actor':tag['actor'],'verb':'said','scene':intro['fragment']['scene'],
+                      'block':hello_block.id,'mention_start':mention['start'],'mention_end':mention['end'],
+                      'reporting_parts':[reported_source]}
+            turns = (greeting['fragment']['id'],intro['fragment']['id'])
+            matches[short].setdefault(full,(label,proof,turns,report,declared))
+    return {short:next(iter(forms.values())) for short,forms in matches.items() if len(forms)==1}
+
+
 CALL_INITIATOR = re.compile(
     rf'(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{1,2}})'
     r'(?:, [^,.!?;:“”"\r\n]{1,100},)? '

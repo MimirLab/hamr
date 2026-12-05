@@ -45,6 +45,8 @@ A heading such as “Chapter Two · Thom” can identify the character behind a 
 
 When someone introduces themselves by name, Hamr can connect the introduction to the same paragraph’s speech tag. An opening line tagged “exclaimed the guide” and a following “My name is Mara” can therefore use one actor. The narrator reads the tag and its description of the voice. In the cast report, `identity_evidence` points to the name as printed.
 
+When a scene opens by naming a character in full, a direct address, a short spoken introduction, and a following named speech tag can link the name forms. The cast report cites the printed cues. The spoken greeting and introduction use the same actor.
+
 Hamr can also follow a named character's outcry through their own startled movements into a directed question. When one character addresses a listener and then explicitly repeats an answer, the listener's intervening clarification can have its own voice. The cast report cites the printed action or exchange that establishes the speaker.
 
 A silent beat can fall inside an exchange. When the printed action and resumed greeting establish the same speaker on each side of that beat, Hamr keeps those lines together. A short answer from the listener still needs its own speaker evidence.

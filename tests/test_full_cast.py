@@ -9360,3 +9360,52 @@ def test_named_purred_report_needs_an_attached_speech_tag(spoken,aside,speaker):
     roles={role['id']:role['label'] for role in cast['roles']}
     assert roles.get(quote['speaker'])==speaker
     assert any(aside in item['text'] and item['cast']['speaker']=='narrator' for item in current['utterances'])
+
+
+@pytest.mark.parametrize(('opening','prompt','tag','conflict','identified'),[
+    ('World Rank #43 Rowan Vale had been a potter before the flood.', '“Rowan?” said the clerk.',
+     'he said.', None, True),
+    ('Rowan Vale used to be a potter.', '“Rowan?” said the clerk.',
+     'he said.', None, True),
+    ('Elias Vale used to be a potter.', '“Rowan?” said the clerk.',
+     'he said.', None, False),
+    ('Rowan Vale used to be a potter.', '“Rowan?” said the clerk.',
+     'he pointed silently.', None, False),
+    ('Rowan Vale used to be a potter.', '“Elias?” said the clerk.',
+     'he said.', None, False),
+    ('Rowan Vale used to be a potter.', '“Rowan?” she asked.',
+     'he said.', None, False),
+    ('Rowan Vale used to be a potter.', '“Rowan?” said the clerk.',
+     'he said.', '“I have one,” Rowan Hale replied.', False),
+    ('Rowan Vale used to be a potter.', '“Rowan?” said the clerk.',
+     'he said.', '“I have one,” Rowan replied.', False),
+])
+def test_scene_opening_full_name_and_short_self_introduction_match_the_named_report(
+        opening,prompt,tag,conflict,identified):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    blocks=[Block('cut','***',{}),Block('transition','Meanwhile, across the street…',{}),
+            Block('opening',opening,{}),Block('approach','He came to the desk.',{}),
+            Block('question',prompt,{}),
+            Block('introduction',f'“Hey there!" {tag} "The name’s Rowan. Are you open?"',{}),
+            Block('pause','The clerk looked from the clock to the door.',{}),
+            Block('followup','“Show me the ledger,” Rowan purred, leaning close.',{})]
+    if conflict:
+        blocks.extend([Block('cut_again','***',{}),Block('conflict',conflict,{})])
+    doc=Document('At the desk','text','framed-self-introduction',blocks)
+    old,new=[plan(doc,{'full_cast':True},rule_revision=revision) for revision in ('faithful-383',RULES)]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    if not identified:
+        assert old['full_cast']['quotation_fragments']==new['full_cast']['quotation_fragments']
+        assert old['full_cast'].get('identity_links')==new['full_cast'].get('identity_links')
+        return
+    cast=new['full_cast']
+    roles={role['id']:role['label'] for role in cast['roles']}
+    assert [roles.get(quote['speaker']) for quote in cast['quotation_fragments']]==[
+        'the clerk','Rowan Vale','Rowan Vale','Rowan Vale']
+    link,=[row for row in cast['identity_links'] if row['basis']=='introduced_full_name']
+    assert [part['block'] for part in link['evidence']]==[
+        'opening','question','introduction','introduction','followup']
+    assert any(tag in take['text'] and take['cast']['speaker']=='narrator' for take in new['utterances'])
