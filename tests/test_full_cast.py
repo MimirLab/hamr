@@ -9013,3 +9013,46 @@ def test_affliction_notice_speaks_its_printed_rank_only_in_the_game_interface():
     assert current['full_cast']['quotation_fragments']==prior['full_cast']['quotation_fragments']
     assert {row['cast']['speaker'] for row in current['utterances']
             if 'affliction' in row['sources']}=={ROLE}
+
+
+@pytest.mark.parametrize(('before','tag','beat','continued'),[
+    ('The room was booked, the attendant said softly.', 'she said.', 'She wrung her hands.', True),
+    ('The room was booked, the receptionist explained.', 'he said.', 'He nodded.', True),
+    ('The room was booked, the attendant said softly.', 'she said.', 'He nodded.', False),
+    ('The room was booked, the attendant said softly.', 'she said.', 'She wrung her hands. Ben arrived.', False),
+    ('The room was booked, the attendant said softly.', 'Ben said.', 'He nodded.', False),
+    ('The room was booked, the attendant said softly.', 'said the sign.', 'She sighed.', False),
+    ('The attendant checked his list.', 'she said.', 'She sighed.', False),
+])
+def test_indirect_staff_report_anchors_pronoun_quote_and_same_actor_beat(before,tag,beat,continued):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    source = f'{before} “They booked every evening,” {tag} {beat} “All week!”'
+    doc = Document('The appointment','text','indirect-staff',[
+        Block('known','“I can wait,” said Ben.',{}),Block('appointment',source,{}),
+    ])
+    prior, planned = [plan(doc,{'full_cast':True},rule_revision=rule) for rule in ('faithful-374',RULES)]
+    assert [word for take in prior['utterances'] for word in words(take['text'])]==[
+        word for take in planned['utterances'] for word in words(take['text'])]
+    old, new = [[quote for quote in item['full_cast']['quotation_fragments']
+                 if quote['parts'][0]['block']=='appointment'] for item in (prior,planned)]
+    assert [quote['parts'] for quote in old]==[quote['parts'] for quote in new]
+    title = 'the receptionist' if 'receptionist' in before else 'the attendant'
+    if before.startswith('The room') and tag in ('she said.','he said.'):
+        roles = {role['id']:role for role in planned['full_cast']['roles']}
+        actor = roles[new[0]['speaker']]
+        assert actor['label']==title and actor['scope_scene']==new[0]['scene']
+        assert new[0]['basis']=='verified_cast_report'
+        witness, = new[0]['attribution_witness']['parts']
+        assert source[witness['start']:witness['end']].startswith(', '+title)
+        assert witness['visible_sha256']==digest(source[witness['start']:witness['end']].encode())
+        if continued:
+            assert new[1]['speaker']==new[0]['speaker']
+            assert new[1]['basis']=='verified_cast_report'
+        else:
+            assert new[1].get('attribution_witness')==old[1].get('attribution_witness')
+        for part in (tag,beat):
+            assert any(part in unit['text'] for unit in planned['utterances'] if unit['cast']['speaker']=='narrator')
+    else:
+        assert new==old

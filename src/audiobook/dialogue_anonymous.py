@@ -37,6 +37,14 @@ CONDITIONAL_CHECK_IN = re.compile(r'(?:^|[.!?;])[ \t]*(?:if|unless|suppose|imagi
 PRINTED_COURTESY = re.compile(
     r'[ \t]+(?:read|said) (?:the|a) (?:card|sign|note|placard)\b|'
     r'[ \t]+(?:was|were) (?:printed|written|engraved)\b',re.I)
+INDIRECT_STAFF_REPORT = re.compile(
+    r',[ \t]+(?P<actor>the (?:attendant|concierge|receptionist|(?:front )?desk clerk)) '
+    r'(?P<verb>said|explained|added)(?: [a-z]+ly)?\.[ \t]*\Z',re.I)
+STAFF_PRONOUN_REPORT = re.compile(
+    r'[ \t]+(?P<subject>she|he) (?:said|explained|added)(?: [a-z]+ly)?\.[ \t]*',re.I)
+STAFF_CONTINUATION_BEAT = re.compile(
+    r"(?P<subject>She|He) (?:nodded|shrugged|smiled|sighed|wrung (?:her|his) hands)\.[ \t]*")
+
 ONE_REPORT = re.compile(r'[ \t]+(?P<verb>said|asked|answered|cried|choked|murmured|whispered) (?P<actor>one)\.[ \t]*')
 CONTINUING_DESCRIPTION = re.compile(
     r'[ \t]*(?P<label>the (?P<head>man|woman|person|boy|girl|speaker|guard|stranger)) '
@@ -330,16 +338,46 @@ def service_courtesy(text, quote, previous, witness):
                 'introduction_witness':proof}
 
 
+def indirect_staff_report(text, quote, previous, following, reports, witness):
+    """Tie a pronoun's direct quote to the staff member in the attached indirect report."""
+    if not plain_quote(quote) or text[quote.end-2]!=',':
+        return
+    tag = STAFF_PRONOUN_REPORT.match(text,quote.end)
+    existing = reports.get(quote)
+    if not tag or (existing and existing['actor'].casefold()!=tag['subject'].casefold()):
+        return
+    start = max(previous.end if previous else 0,quote.start-140)
+    paragraph = text.rfind('\n\n',start,quote.start)
+    if not (lead:=INDIRECT_STAFF_REPORT.search(text,max(start,paragraph+2),quote.start)):
+        return
+    proof = witness(lead.start(),tag.end())
+    if len(proof)!=1:
+        return
+    report = {**report_from_match(quote,lead),'reporting_start':tag.start(),'reporting_end':tag.end(),
+              'basis':'verified_cast_report','source_scoped_role':True,'introduction_witness':proof}
+    reports[quote] = report
+    if following and following not in reports and plain_quote(following):
+        beat = STAFF_CONTINUATION_BEAT.fullmatch(text,tag.end(),following.start)
+        if beat and beat['subject'].casefold()==tag['subject'].casefold():
+            continued = witness(lead.start(),following.end)
+            if len(continued)==1:
+                reports[following] = {**report,'quote':following,'reporting_start':beat.start(),
+                                      'reporting_end':beat.end(),'introduction_witness':continued}
+
+
 def observations(text, quotes, direct, witness, *, anonymous_replies=False, service_exchanges=False,
-                 first_anonymous_reply=False):
+                 first_anonymous_reply=False, indirect_staff_reports=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
     introduced = {}
     for index,quote in enumerate(outer):
+        previous = outer[index-1] if index else None
+        following = outer[index+1] if index+1<len(outer) else None
+        if indirect_staff_reports:
+            indirect_staff_report(text,quote,previous,following,reports,witness)
         if quote in reports:
             continue
-        previous = outer[index-1] if index else None
         if service_exchanges and (report:=service_courtesy(text,quote,previous,witness)):
             reports[quote] = report
             continue
@@ -359,7 +397,6 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False, serv
             continue
         if not plain_quote(quote):
             continue
-        following = outer[index+1] if index+1<len(outer) else None
         limit = following.start if following else len(text)
         if (reveal:=DESCRIBED.match(text,quote.end,limit)) and (
                 proof:=witness(quote.start,reveal.end())):
