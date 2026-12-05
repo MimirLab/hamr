@@ -13,7 +13,7 @@ from .source_bundle import capture, copy_snapshot, original_name
 from .installation import command
 from .backend import Engine,validate_pcm,validate_request
 from .cast import resolve_voice
-from . import cast_mix,continued_dialogue,full_cast,mastering,mastering_continuity,performance,quote_timing,speech_text
+from . import cast_mix,continued_dialogue,full_cast,mastering,mastering_continuity,narration_retake,performance,quote_timing,speech_text
 
 
 def rename_new(src,dst):
@@ -350,6 +350,8 @@ def clip_key(u,j):
         identity['continued_dialogue']=[continuation['binding'],continuation['side']]
         if fallback:=continuation.get('fallback'):
             identity['continued_dialogue'].append(fallback['binding'])
+    if narration_context:=narration_retake.selection(j,u):
+        identity['narration_context']=narration_context['binding']
     return key(identity)
 
 
@@ -780,6 +782,8 @@ def generate_takes(engine,j,todo,parallel):
 
 def generate_with_timing(store, job, selected, parallel, engine_session, *, record_timing):
     def mode(unit):
+        if narration_retake.selection(job,unit):
+            return 'narration_context'
         if continued_dialogue.selection(job,unit):
             return 'continued_dialogue'
         return 'quotation_timing' if quote_timing.active(job,unit) else None
@@ -823,9 +827,10 @@ def generate_with_timing(store, job, selected, parallel, engine_session, *, reco
                 record_timing(timed,unit)
                 prepare_timing_observers()
                 try:
-                    if timed=='continued_dialogue':
-                        option = continued_dialogue.selection(job,unit)
-                        result = continued_dialogue.render(store,job,option,synthesize)
+                    if timed in ('continued_dialogue','narration_context'):
+                        renderer = narration_retake if timed=='narration_context' else continued_dialogue
+                        option = renderer.selection(job,unit)
+                        result = renderer.render(store,job,option,synthesize)
                         if result is None:
                             with session.use(job['backend']) as engine:
                                 yield from generate_takes(engine,job,[(unit,clip)],parallel)
@@ -1341,6 +1346,8 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
               for unit,receipt in zip(units,receipts,strict=True) if receipt.get('quote_timing')]
     continued = [{'utterance':unit['id'],**receipt['continued_dialogue']}
                  for unit,receipt in zip(units,receipts,strict=True) if receipt.get('continued_dialogue')]
+    contextual_retakes = [{'utterance':unit['id'],**receipt['narration_context']}
+                          for unit,receipt in zip(units,receipts,strict=True) if receipt.get('narration_context')]
     eligible = {row['binding'] for row in j.get('continued_dialogue',{}).get('units',{}).values()}
     echoes = [{'utterance':unit['id'],**unit['fragment_echo']}
                for unit in units if unit.get('fragment_echo')]
@@ -1355,6 +1362,7 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
                                   **({'quote_timing':timing} if timing else {}),
                                   **({'continued_dialogue':{'eligible_turns':len(eligible),'fragments':continued}}
                                      if eligible else {}),
+                                  **({'narration_context_retakes':contextual_retakes} if contextual_retakes else {}),
                                   **({'fragment_echoes':echoes} if echoes else {}),
                                   **quote_retakes})
     (stage/'chapters.ffmeta').unlink()
@@ -1598,6 +1606,11 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                               if target['cast'].get('shared_dialogue') else ('reading_parts',))}}
                                    if 'reading_parts' in target.get('cast',{}) else {}),
                                 **({'performance':target['performance']} if target.get('performance') else {})}
+                if (witness and narration_retake.REASON in automatic['reasons']
+                        and len(set(witness.get('observer_sha256',())))==2
+                        and (neighbor:=witness.get('narration_context_neighbor'))
+                        and (context_binding:=narration_retake.register(store,j,target,neighbor,seed))):
+                    retake_record['narration_context'] = context_binding
                 if (witness and set(automatic['reasons']) in ({'unstable_ending_observation'}, {'short_opening_loss'})
                         and not continued_dialogue.selection(j,target) and not quote_timing.active(j,target)
                         and (variant:=speech_text.quote_variant(j,target))):

@@ -288,6 +288,8 @@ The verifier uses system RAM and runs in a separate process. When memory is tigh
 
 When a wording check holds ordinary narration and both checkers identify a replacement at the same source word, Hamr can retake that passage automatically. The replacement goes through the normal publication checks, and the disputed original stays available for comparison.
 
+When both checkers agree on a word substitution in a short narrator sentence, Hamr can synthesize it with an adjacent sentence by the same narrator. Timing checks must verify both parts and find a quiet cut before Hamr uses the recovered sentence. The neighboring recording stays in place. If the cut fails verification, Hamr tries the ordinary retake. This route requires the installed timing observers.
+
 When both checkers miss a contracted `is` in the same clear predicate, Hamr can retry with the expanded wording using the same voice. It keeps the printed text and requires two matching checks of the replacement recording before publication.
 
 Hamr can also retry a disputed extra word at the end of a passage. When the independent checker reads the complete source and the extra word changes after a brief silence is added for checking, Hamr can try one fresh recording. The original audio stays intact. The new take has to pass the regular speech check.

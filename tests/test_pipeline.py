@@ -120,6 +120,112 @@ def test_short_actor_opening_runs_through_retake_and_required_publication_checks
         assert result['status']=='needs_review' and not saved['automatic_retakes']
 
 
+@pytest.mark.parametrize('case',['verified','rejected_cut','one_reader','scene_boundary'])
+def test_short_narration_context_uses_a_verified_slice_without_replacing_its_neighbor(tmp_path,monkeypatch,case):
+    from copy import deepcopy
+    from audiobook import continued_dialogue, narration_retake, qa_cache, quote_timing
+    from audiobook.core import Store,loadjson
+
+    source = tmp_path/'scene.txt'
+    preceding,short = "Avery's words finally sank in.","They'd won."
+    separator = '\n\n***\n\n' if case=='scene_boundary' else '\n\n'
+    source.write_text(preceding+separator+short+'\n\n***\n\nThe banner was gone.',encoding='utf-8')
+    output = tmp_path/'books'
+    output.mkdir()
+    store = Store(tmp_path/'state')
+    jid = jobs.create(store,source,voice='cast:james-burke',output=output,
+                      policy={'full_cast':{},'performance':'off'})['job']
+    job = store.get(jid)
+    job['backend'] = {'fixture':'transport-only control'}
+    store.save(job)
+    [first,target,last] = job['plan']['utterances']
+    original = {u['id']:jobs.clip_key(u,job) for u in (first,target,last)}
+    primary,secondary = Path('/primary'),Path('/secondary')
+    requests = []
+    observations = []
+
+    def identity(_python,model,_worker):
+        return {'model_files':{'model.bin':model.name}}
+
+    def observe(store,current,units,python,model):
+        rows = []
+        for unit in units:
+            clip = jobs.clip_key(unit,current)
+            take = jobs.valid_take(store,current,unit,clip)
+            heard = unit['text']
+            if unit['id']==target['id'] and not take.get('narration_context'):
+                if model==primary:
+                    heard = 'I had one.'
+                elif case!='one_reader':
+                    heard = 'I had won.'
+            observations.append((unit['id'],model,clip,heard))
+            rows.append({'utterance':unit['id'],'text':heard,'pcm_sha256':take['sha256'],
+                         'audio_seconds':take['seconds'],'audio_samples':take['samples'],
+                         'segments':[{'start':0,'end':take['seconds'],'text':heard}]})
+        return rows,identity(python,model,None),{}
+
+    def verify_subset(store,current,targets,python,model,_excluded,**options):
+        rows,checker,_ = observe(store,current,[unit for unit,_ in targets],python,model)
+        return checker,{row['utterance']:row for row in rows}
+
+    def tone(frames,frequency):
+        return (10000*np.sin(np.arange(frames)*2*np.pi*frequency/RATE)).astype('<i2').tobytes()
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,text,voice,seed=42):
+            requests.append((text,seed))
+            signal = (tone(RATE,220)+bytes(RATE//2)+tone(RATE,280) if '\n\n' in text
+                      else tone(RATE,220+seed))
+            return validate_pcm(signal)
+
+    def sound_parts(path,receipt,parts,recipe,**options):
+        assert parts==[preceding,short] and options['corroborate_fragments']
+        if case=='rejected_cut':
+            return {'split':None,'reason':'unconfirmed_fragment_words','sha256':receipt['sha256']}
+        return {'split':RATE+3000,'quiet':[RATE,RATE+6000],'sha256':receipt['sha256']}
+
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    monkeypatch.setattr(qa_cache,'observer_identity',identity)
+    monkeypatch.setattr(qa_cache,'observe',observe)
+    monkeypatch.setattr(qa_cache,'observe_subset',verify_subset)
+    monkeypatch.setattr(quote_timing,'alignment_models',lambda _: {'fluid':{'observer_sha256':'fixture'}})
+    monkeypatch.setattr(quote_timing,'verified_models',lambda _: True)
+    monkeypatch.setattr(continued_dialogue,'sound_parts',sound_parts)
+    result = pipeline.run(store,jid,Path('/unused'),primary,secondary,max_retakes=1)
+    saved = store.get(jid)
+    assert [(u['id'],u['text'],u['pause_samples'],u['cast']['reading_parts']) for u in job['plan']['utterances']]==[
+        (u['id'],u['text'],u['pause_samples'],u['cast']['reading_parts']) for u in saved['plan']['utterances']]
+    assert not saved.get('audio_acceptances')
+    assert saved['clips'][first['id']]==original[first['id']] and saved['clips'][last['id']]==original[last['id']]
+    if case in ('verified','rejected_cut'):
+        [entry] = saved['automatic_retakes']
+        assert entry['reasons']==[narration_retake.REASON] and entry['previous_clip']==original[target['id']]
+        assert entry['narration_context']
+        assert (target['id'],primary,original[target['id']],'I had one.') in observations
+        assert (target['id'],secondary,original[target['id']],'I had won.') in observations
+        assert requests.count((preceding+'\n\n'+short,42))==1
+        receipt = jobs.valid_clip(store,saved['clips'][target['id']],fresh=True)
+        changed = deepcopy(saved)
+        changed['plan']['utterances'][0]['text'] = 'A different neighbor drew closer.'
+        assert narration_retake.selection(changed,changed['plan']['utterances'][1]) is None
+        if case=='verified':
+            assert result['status']=='ready' and jobs.verify_publication(jobs.final_path(saved),saved)
+            context = receipt['narration_context']
+            assert context['sample_range']==[RATE+3000,2*RATE+6000]
+            assert (short,43) not in requests
+            report = loadjson(jobs.final_path(saved)/'report.json')
+            assert report['narration_context_retakes']==[{'utterance':target['id'],**context}]
+        else:
+            assert result['status']=='needs_review' and 'narration_context' not in receipt
+            assert (short,43) in requests
+    else:
+        assert saved['status']=='needs_review' and not saved.get('automatic_retakes')
+        assert all('\n\n' not in text for text,_ in requests)
+
+
 @pytest.mark.parametrize('case',['confirmed','one_reader','bad_replacement','second_attempt'])
 def test_automatic_copula_recovery_preserves_source_and_uses_two_readers(tmp_path,monkeypatch,case):
     from audiobook import qa,qa_cache
