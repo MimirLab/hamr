@@ -415,6 +415,8 @@ Speech QA can reconcile a chapter-attested name that the recognizer splits into 
 
 Speech QA also compares a limited set of dictionary-confirmed same-sound words, such as `roc` and `rock`, at their printed word sites. It checks neighboring words and keeps cast names distinct. A spelling such as `sea` can represent the letter `C` beside an explicit rank, grade, or tier. The planned reading and raw transcript remain available for review.
 
+When an ability display gives a title, Roman numeral, and explicit tier label, speech QA recognizes the equivalent spoken number while checking the title and rarity separately. Marked colloquial spellings of known phrases can also match their printed spelling while preserving the surrounding words for review.
+
 The default planner keeps complete paragraphs and sentences together within its input budget. It separates an unfinished tail from preceding complete sentences and holds unfinished sentences at known source gaps. A single complete sentence can use up to 160 words and 1,000 UTF-8 bytes. A 136-word control passed speech and playback checks. Longer inputs use recorded clause or forced boundaries. Saved plans retain their rules until explicitly upgraded. Verified document policies can defer a photograph caption until its interrupted paragraph finishes, with a spoken “Illustration caption” cue, or give a synopsis a standalone boundary.
 
 ## Audio mastering

@@ -88,6 +88,9 @@ def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
         ('It reached tier II—then changed.','It reached tier 2 then changed.','It reached tier 2 and changed.'),
         ('Stage I Powers: Hidden Light.','Stage one powers hidden light.','Stage two powers hidden light.'),
         ('Clear Water II (Common).','Clear Water 2 Common.','Clear Water 2 rare.'),
+        ('Iron Shield II Tier: Rare The barrier lasts five seconds.',
+         'Iron Shield 2 tier rare. The barrier lasts five seconds.',
+         'Iron Shield 3 tier rare. The barrier lasts five seconds.'),
         ('Soul Weapon: Spirit Sword I (Common) Berserker [Common]: They waited.',
          'Soul weapon, Spirit Sword 1, common. Berserker, common. They waited.',
          'Soul weapon, Spirit Sword 2, common. Berserker, common. They waited.'),
@@ -96,6 +99,10 @@ def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
         assert c(compare(expected,correct))==c(expected)
         assert c(compare(expected,wrong))!=c(expected)
     assert compare('In class I saw it.','In class one saw it.')=='In class one saw it.'
+    assert compare('Iron Shield I, tier rare.', 'Iron Shield one, tier rare.') == (
+        'Iron Shield one, tier rare.')
+    assert c(compare('Iron Shield II Tier: Rare', 'Iron Shield two tier common'))!=(
+        c('Iron Shield II Tier: Rare'))
     assert compare('The Room (I) was empty.','The Room one was empty.')=='The Room one was empty.'
     assert compare('At this stage I promise to wait.','At this stage one promise to wait.') == (
         'At this stage one promise to wait.')
@@ -208,6 +215,7 @@ def test_lexical_homophones_require_an_unambiguous_printed_word_site():
         ('The hoard held steel.', 'The horde held steal.'),
         ('Her soul warmed the room.', 'Her sole warmed the room.'),
         ('A boar came from the woods.', 'A bore came from the woods.'),
+        ('I do not know the World Ranker.', 'I do not know the world rancor.'),
     )
     for expected,observed in pairs:
         assert c(compare(expected,observed))==c(expected)
@@ -215,6 +223,8 @@ def test_lexical_homophones_require_an_unambiguous_printed_word_site():
     alternate = 'The Rock lowered its wings.'
     roles = {'Thunder Roc':{'creature'},'Red Rock':{'guide'}}
     assert compare(expected,alternate, name_roles=roles)==alternate
+    alternate = 'The world rancor walked in.'
+    assert compare('The world ranker walked in.',alternate,name_roles={'Rancor':{'guard'}})==alternate
     for source,observed in (
         ('He stood on the bough.','He stood on the bow.'),
         ('Reina stepped back.','Raina stepped back.'),
@@ -224,6 +234,8 @@ def test_lexical_homophones_require_an_unambiguous_printed_word_site():
         ('He inspected five steel bars.','He inspected four steal bars.'),
         ('Open the rock_store file.','Open the roc_store file.'),
         ('Roc.','Rock.'),
+        ('I do not know the World Ranker.', 'I do know the world rancor.'),
+        ('I do not know the World Ranker.', 'I do not know the world rank.'),
     ):
         assert c(compare(source,observed))!=c(source)
 
@@ -298,6 +310,16 @@ def test_first_person_dunno_retains_the_subject_and_negation():
     assert c('I, Dunno, object.')!=c('I do not know. Object.')
     assert c('I Dunno.')!=c('I do not know.')
     assert c('I dunno.md')!=c('I do not know.md')
+
+
+def test_marked_colloquial_whooping_keeps_other_words_in_review():
+    printed = 'Leave soon, or the guard will give you an ass whooping.'
+    assert c(printed)==c('Leave soon, or the guard will give you an ass whoopin\'.')
+    assert c(printed)==c('Leave soon, or the guard will give you an ass-whoopin’.')
+    assert c(printed)!=c('Leave sooner. The guard will give you an ass whoopin’.')
+    assert c(printed)!=c('Leave soon, or the guard will give you an ass whoop in.')
+    assert c('A whoopin’ cough.')!=c('A whooping cough.')
+    assert c('Open ass whoopin\'.md')!=c('Open ass whooping.md')
 
 
 def test_book_identifier_formatting_preserves_each_digit_and_distinct_counts():

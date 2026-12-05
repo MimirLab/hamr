@@ -16,7 +16,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v106'
+POLICY='bounded-english-composed-scale-typed-v107'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -31,6 +31,9 @@ RANK_PART = re.compile(rf"\b(?i:tier|phase|stage)[ \t]+{ROMAN_PART}"
 ABILITY_PART = re.compile(rf"\b{ROMAN_PART}(?=[ \t]+\((?:Active|Passive)\)[ \t]+\[[A-Z][a-z]+\])")
 RARITY_PART = re.compile(rf"\b(?:[A-Z][a-z]+[ \t]+){{2,5}}{ROMAN_PART}"
                          rf"(?=[ \t]+\({ABILITY_RARITY}\)(?:[.,;:!?]|[ \t]+[A-Z]|$))")
+TITLE_TIER_PART = re.compile(
+    rf"^[ \t]*(?:[A-Z][a-z]+[ \t]+){{2,5}}{ROMAN_PART}"
+    rf"(?=[ \t]+Tier[ \t]*:[ \t]*{ABILITY_RARITY}\b)",re.M)
 PART_NUMBERS = {**{word:value for word,value in SMALL_VALUES.items() if 0<value<20},
                 'twenty':20,**{str(value):value for value in range(1,21)}}
 OBSERVED_PART = re.compile(r"(?<![\w.'’])(?<![0-9][.,])(?:"
@@ -84,6 +87,8 @@ HOARSE_REPORT=re.compile(r"\b(?:said|asked|answered|spoke|replied|added|continue
 HORSLEY=re.compile(r"(?<![\w'’\-])horsley(?![\w'’\-])",re.I)
 SPECIAL_NEGATIVES={"can't":'can',"won't":'will',"shan't":'shall'}
 FIRST_PERSON_DUNNO = re.compile(r"(?<![\w./'’\-‐‑])([Ii])[ \t]+dunno(?![\w/'’\-‐‑]|\.\w)")
+COLLOQUIAL_WHOOPING = re.compile(
+    r"(?<![\w./'’\-‐‑])(ass(?:[ \t]+|[-‐‑]))whoopin['’](?![\w/'’\-‐‑]|\.\w)",re.I)
 HAVE_CONTRACTIONS = {word+"'ve":(word,'have') for word in
                      ('i','you','we','they','could','should','would','might','must')}
 SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored','harbouring':'harboring',
@@ -279,7 +284,8 @@ def roman_part_observation(expected,observed):
     intended = {}
     heading = HEADING_PART.match(expected)
     for match in (*((heading,) if heading else ()),*RANK_PART.finditer(expected),
-                  *ABILITY_PART.finditer(expected),*RARITY_PART.finditer(expected)):
+                  *ABILITY_PART.finditer(expected),*RARITY_PART.finditer(expected),
+                  *TITLE_TIER_PART.finditer(expected)):
         label = match['roman']
         if (value:=roman(label)) and 1<=value<=20:
             context = word_context(expected,*match.span('roman'))
@@ -471,6 +477,7 @@ LEXICAL_HOMOPHONES = {left:right for pair in (
     # Each member has one identical reading in CMUdict 74790861.
     ('axe','ax'),('beetles','beatles'),('boar','bore'),('grizzly','grisly'),
     ('hoard','horde'),('hoards','hordes'),('motes','moats'),('roc','rock'),
+    ('ranker','rancor'),
     ('soul','sole'),('steel','steal'),('sync','sink'),('threw','through'),('vise','vice'),
 ) for left,right in (pair,pair[::-1])}
 RANK_LETTER_SPELLINGS = {'C':{'sea','see'}}
@@ -1065,6 +1072,7 @@ def comparison_tokens(text):
     text=PENCE_COMPOUND.sub(r'\1 pence',text)
     # Preserve the explicit subject and negation of this reduced spoken form.
     text=FIRST_PERSON_DUNNO.sub(r'\1 do not know',text)
+    text=COLLOQUIAL_WHOOPING.sub(r'\1whooping',text)
     text=text.lower().replace('’',"'").replace('±',' plus or minus ')
     ts=[];end=0
     for match in COMPARISON_LEX.finditer(text):
