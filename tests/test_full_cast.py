@@ -9302,3 +9302,39 @@ def test_mixed_double_quotes_recover_after_a_printed_sound_interruption(sound,re
         assert roles[quotes[-1]['speaker']]=='Alia'
     else:
         assert current['full_cast']['quotation_fragments']==prior['full_cast']['quotation_fragments']
+
+
+@pytest.mark.parametrize(('opening','voice','remote','other','expected'),[
+    ('Sofia Salazar answered her phone.', 'A familiar voice came through.','“Do you have news?”',None,
+     'Sofia Salazar'),
+    ('Sofia Salazar, the station officer, was trembling as she activated her transmission crystal.',
+     'A low voice streamed out.','“Do you have news?” asked Elin.',None,'Sofia Salazar'),
+    ('Sofia Salazar answered her phone.', 'A familiar voice came through.',
+     '“Do you have news?” asked Sofia.',None,'Sofia'),
+    ('Elin Salazar answered her phone.', 'A familiar voice came through.','“Do you have news?”',None,'Sofia'),
+    ('Sofia Salazar answered her phone.', 'A familiar light came through.','“Do you have news?”',None,'Sofia'),
+    ('Sofia Salazar answered her phone.', 'A familiar voice came through.','“Do you have news?”',
+     '“I saw that,” said Sofia Calder.','Sofia'),
+])
+def test_named_caller_keeps_the_person_who_replies_distinct_from_the_remote_voice(
+        opening,voice,remote,other,expected):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    blocks=[Block('opening',opening,{}),Block('voice',voice,{}),Block('remote',remote,{}),
+            Block('reply','“It’s urgent,” said Sofia. “I saw it myself.”',{})]
+    if other:
+        blocks.insert(0,Block('other',other,{}))
+    doc=Document('The call','text','named-caller-reply',blocks)
+    prior,current=[plan(doc,{'full_cast':True},rule_revision=r) for r in ('faithful-381',RULES)]
+    assert [word for take in prior['utterances'] for word in words(take['text'])]==[
+        word for take in current['utterances'] for word in words(take['text'])]
+    cast=current['full_cast']
+    roles={role['id']:role['label'] for role in cast['roles']}
+    reply=[quote for quote in cast['quotation_fragments'] if quote['parts'][0]['block']=='reply']
+    assert [roles.get(quote['speaker']) for quote in reply]==[expected,expected]
+    if expected=='Sofia Salazar':
+        link,=[row for row in cast['identity_links'] if row['basis']=='introduced_full_name']
+        assert [part['block'] for part in link['evidence']]==['opening','voice','remote','reply']
+        quote,=[quote for quote in cast['quotation_fragments'] if quote['parts'][0]['block']=='remote']
+        assert roles.get(quote['speaker'])==('Elin' if 'Elin' in remote else None)

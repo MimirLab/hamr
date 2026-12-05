@@ -224,7 +224,7 @@ Dialogue tags retain printed names such as D’Angelo Hall and O’Neill, includ
 
 An identified character panel can establish who speaks after a person’s arrival. Hamr links the printed name to the adjoining speech cue and records the source blocks that establish the link.
 
-When narration introduces a character by full name immediately before a dialogue tag uses their first name, Hamr can link the two forms. It checks for competing identities and saves both printed witnesses.
+When narration introduces a character by full name immediately before a dialogue tag uses their first name, Hamr can link the two forms. A call can also establish the link when the text names the person who opens it and explicitly tags their reply after the remote voice. Hamr checks for competing identities and saves the printed witnesses.
 
 A character can also identify themselves by name or be named in reply when they ask another character to recognize them. Hamr can use that exchange to keep one actor for the short and full names, including on the source-only path.
 

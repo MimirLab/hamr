@@ -2459,6 +2459,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                                     name_restatements=source_positions if identity_revision>=166 else None))
         for label,_,_ in introductions.values():
             names.setdefault((label.casefold(),None),label)
+    call_names = {}
+    if identity_revision>=266:
+        from .character_review import named_call_replies
+
+        call_names = named_call_replies(scenes,identity_reports,names,source_positions)
+        for label,_ in call_names.values():
+            names.setdefault((label.casefold(),None),label)
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,
                                            replay_scoped=identity_revision>=48 or source_bound_roles,
                                            keep_printed_scopes=identity_revision>=77 and source_bound_roles)
@@ -2517,6 +2524,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         for pair,proof in introduced_first_names(scenes,identity_reports,bindings,block_order).items():
             source_aliases.setdefault(pair,proof)
+    for short,(label,evidence) in call_names.items():
+        full = label.casefold()
+        if (short,None) in bindings and (full,None) in bindings:
+            source_aliases.setdefault((short,full),(evidence,'introduced_full_name'))
     contractions = {}
     if identity_revision>=87:
         from .dialogue_titles import title_contractions

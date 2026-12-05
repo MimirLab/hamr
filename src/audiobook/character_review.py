@@ -787,6 +787,74 @@ def introduced_first_names(scenes, reports, bindings, block_order):
     return links
 
 
+CALL_INITIATOR = re.compile(
+    rf'(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{1,2}})'
+    r'(?:, [^,.!?;:“”"\r\n]{1,100},)? '
+    r'(?:(?:was|stood) [a-z]+ing as (?:he|she|they) )?'
+    r'(?:activated|answered|picked up|dialed|opened|keyed) (?:his|her|their|the|a) '
+    r'(?:phone|telephone|radio|handset|receiver|communicator|transmission crystal)[.!]')
+CALL_VOICE = re.compile(
+    r'(?:A|An|Another) (?:[a-z-]+ ){0,3}voice (?:came|streamed|crackled|spoke|rang) '
+    r'(?:out|through|over the line)\b')
+
+
+def named_call_replies(scenes, reports, names, block_order):
+    """Identify an exact short tag spoken by the named person who opened a call."""
+    from .dialogue_context import protected_ownership
+
+    reported_scenes = defaultdict(set)
+    longer_names = defaultdict(set)
+    for label,scope in names:
+        if scope is None and ' ' in label:
+            longer_names[label.split()[0]].add(label)
+    for report in reports.values():
+        reported_scenes[normalize_name(report['actor'])].add(report['scene'])
+    candidates = defaultdict(dict)
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for row in quotes:
+            report = reports.get(row['fragment']['id'])
+            if not report or report['basis']!='explicit_reporting_clause' or row['end']>report['reporting_start']:
+                continue
+            short = normalize_name(report['actor'])
+            if (not person_name(report['actor']) or (short,None) not in names
+                    or reported_scenes[short]!={report['scene']}):
+                continue
+            index = bisect_right(offsets,row['start'])-1
+            if index<3 or text[offsets[index]:row['start']].strip():
+                continue
+            ini,voice,remote,reply = locations[index-3:index+1]
+            if any(block_order[a[0].id]+1!=block_order[b[0].id] for a,b in pairwise((ini,voice,remote,reply))):
+                continue
+            opening = CALL_INITIATOR.fullmatch(text[ini[1]:ini[2]])
+            if not opening or not CALL_VOICE.match(text,voice[1],voice[2]):
+                continue
+            full_label = person_name(opening['name'])
+            if not full_label:
+                continue
+            full = normalize_name(full_label)
+            if full.split()[0]!=short or longer_names[short]-{full}:
+                continue
+            remote_opener = next((quote for quote in quotes if quote['start']==remote[1] and
+                                  quote['end']<=remote[2] and not quote['fragment'].get('narrative_use')),None)
+            if not remote_opener:
+                continue
+            remote_report = reports.get(remote_opener['fragment']['id'])
+            if remote_report and normalize_name(remote_report['actor']) in (short,full):
+                continue
+            evidence = [
+                witness(locations,offsets,text,ini[1],ini[2]),
+                witness(locations,offsets,text,voice[1],voice[2]),
+                witness(locations,offsets,text,remote_opener['start'],remote_opener['end']),
+                witness(locations,offsets,text,*report['scene_mention']),
+            ]
+            if all(part and not protected_ownership(owner,part) and
+                   digest(owner.source[part['start']:part['end']].encode())==part['sha256']
+                   for part,(owner,_,_) in zip(evidence,(ini,voice,remote,reply))):
+                candidates[short].setdefault(full,(full_label,evidence))
+    return {short:next(iter(forms.values())) for short,forms in candidates.items() if len(forms)==1}
+
+
 def name_questions(names, reports, scenes, bindings, fixed, *, distinct=None):
     families = defaultdict(list)
     for (folded,scope),label in names.items():
