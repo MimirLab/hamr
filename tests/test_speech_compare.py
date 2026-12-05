@@ -210,6 +210,31 @@ def test_lexical_homophones_require_an_unambiguous_printed_word_site():
         assert c(compare(source,observed))!=c(source)
 
 
+
+def test_written_out_one_matches_won_at_the_same_printed_word_site():
+    from audiobook.speech_compare import notation_observation as compare
+
+    for source, observed in (
+        ('Our team won. The crowd cheered.', 'Our team one. The crowd cheered.'),
+        ('Their side won nine times.', 'Their side one nine times.'),
+    ):
+        assert c(compare(source,observed))==c(source)
+    for source, observed in (
+        ('Our team won.', 'Our team 1.'),
+        ('The team won six games.', 'The team one seven games.'),
+        ('She won nine times.', 'She one times.'),
+        ('She saw one boat.', 'She saw won boat.'),
+        ('He paid five won.', 'He paid five one.'),
+        ('He paid ten thousand won.', 'He paid ten thousand one.'),
+        ('The Korean won rose.', 'The Korean one rose.'),
+        ('The won rose.', 'The one rose.'),
+        ('She saw Won yesterday.', 'She saw one yesterday.'),
+    ):
+        assert compare(source,observed)==observed
+    observed = 'She saw one yesterday.'
+    assert compare('She saw won yesterday.',observed,name_roles={'Won':{'person'}})==observed
+
+
 def test_letter_rank_homophones_keep_grade_words_modifiers_and_names():
     from audiobook.speech_compare import notation_observation as compare
 

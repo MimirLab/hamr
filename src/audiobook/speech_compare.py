@@ -16,7 +16,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v100'
+POLICY='bounded-english-composed-scale-typed-v101'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -487,7 +487,13 @@ def homophone_sites(expected, observed, expected_words, heard_words, reference, 
     for index,(printed,recognized) in enumerate(zip(reference,heard)):
         source,recovered = expected_words[index],heard_words[index]
         rank = source.start() in rank_offsets and recognized in RANK_LETTER_SPELLINGS.get(source[0],())
-        same_sound = (LEXICAL_HOMOPHONES.get(printed)==recognized and printed not in protected
+        # The past tense of win and written-out one share a pronunciation.
+        # Keep name and currency contexts in the review.
+        before = reference[index-1] if index else ''
+        win_homophone = (source[0]=='won' and recognized=='one' and before
+                         and before not in ('korean','the')
+                         and not quantities(comparison_tokens(' '.join(reference[max(0,index-5):index]))[-1:]))
+        same_sound = ((LEXICAL_HOMOPHONES.get(printed)==recognized or win_homophone) and printed not in protected
                       and recognized not in protected and standalone_word(expected,source)
                       and standalone_word(observed,recovered))
         if not (rank or same_sound):
@@ -521,7 +527,8 @@ def source_spelling_observation(expected, observed, name_roles=None):
                   and not competing_name(name,other)}
     candidates.update(i for i,other,_ in masked_letter_spellings(expected)
                       if i<len(heard) and heard[i]==other)
-    if LEXICAL_HOMOPHONES.keys() & set(reference) or any(match[0] in RANK_LETTER_SPELLINGS for match in expected_words):
+    if ('won' in reference or LEXICAL_HOMOPHONES.keys() & set(reference)
+            or any(match[0] in RANK_LETTER_SPELLINGS for match in expected_words)):
         candidates.update(homophone_sites(expected,observed,expected_words,heard_words,reference,heard,roles))
     if DIALECT_FORMS.keys() & set(reference):
         for quote in quotations(expected).quotations:
