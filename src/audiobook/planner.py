@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=395
+RULE_NUMBER=396
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -49,6 +49,8 @@ DETAILED_DISPLAY_READINGS=rules_since(366)
 RANK_MODIFIER_READINGS=rules_since(367)
 DECORATIVE_FACE_READINGS=rules_since(368)
 COUNTED_BEAT_READINGS=rules_since(372)
+PRINTED_WEB_ADDRESSES=rules_since(396)
+DECORATIVE_DIVIDER_READINGS=rules_since(396)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
@@ -601,6 +603,11 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             if decorative_face and any('emoji_speech' in settings
                                        for _,settings in resolver.scoped_conventions(block_chapter,block_chapter_id,None)):
                 decorative_face = ()
+        web_addresses = ()
+        if rule_revision in PRINTED_WEB_ADDRESSES and b.id not in overrides:
+            from .web_reading import source_addresses
+
+            web_addresses = source_addresses(b, [*occupied, *rank_modifiers, *decorative_face])
         counted_beats = ()
         if (rule_revision in COUNTED_BEAT_READINGS and doc.format=='epub' and b.role=='body'
                 and b.id not in overrides and effective['mode']!='procedure'):
@@ -612,7 +619,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                                                       unified=unified_source,projected=projected_source,
                                                       extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans,*chapter_number,
                                                                    *copyright_spans,*copyright_title,*display_labels,
-                                                                   *rank_modifiers,*decorative_face],
+                                                                   *rank_modifiers,*decorative_face,*web_addresses],
                                                       projection_audit=reading_projection)
         if numbered_body and any(label.start for label in labels):
             text = text.replace('\r','\n')
@@ -734,9 +741,17 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             if action=='unreadable':after_source_gap=True
             elif action=='speak' and prose and not independent_caption:after_source_gap=False
         scene_marker=rule_revision in MODERN and b.id not in overrides and action=='speak' and (b.role=='scene_break' or bool(SCENE_MARKER.fullmatch(text.strip())))
-        pause_marker=force_pause or scene_marker or (rule_revision in ASIDES and action=='speak' and bool(PAUSE_ONLY.fullmatch(text)))
+        divider=False
+        if (rule_revision in DECORATIVE_DIVIDER_READINGS and b.id not in overrides and action=='speak'
+                and effective['mode']!='procedure'):
+            from .web_reading import decorative_divider
+
+            divider=decorative_divider(b)
+        pause_marker=force_pause or scene_marker or divider or (rule_revision in ASIDES and action=='speak' and bool(PAUSE_ONLY.fullmatch(text)))
         if pause_marker:
-            action='pause'; reason='Punctuation-only narrative pause; preserve the exact source without asking the voice model to invent speech.';text=''
+            action='pause'; text=''
+            reason=('Printed decorative divider between passages.' if divider else
+                    'Punctuation-only narrative pause; preserve the exact source without asking the voice model to invent speech.')
         abbreviation_audit={};normalization_audit={}
         explicit_reading=rule_revision in MODERN and b.id in overrides and 'spoken' in overrides[b.id]
         preserve_lines=rule_revision in SOURCE_STRUCTURE and b.id in authored_lines and not explicit_reading
@@ -776,6 +791,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if rank_modifiers and action=='speak':decisions[-1]['source_rank_modifiers']=rank_modifiers
         if decorative_face and action=='speak':decisions[-1]['source_decorative_face']=list(decorative_face)
         if counted_beats and action=='speak':decisions[-1]['source_counted_beats']=counted_beats
+        if web_addresses and action=='speak':decisions[-1]['source_web_addresses']=web_addresses
         if normalization_audit:
             decisions[-1]['normalization']=normalization_audit
         if normalization_audit or context_spans:

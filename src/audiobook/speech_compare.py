@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v130'
+POLICY='bounded-english-composed-scale-typed-v131'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -914,6 +914,9 @@ def copyright_account_observation(expected, observed):
 
 def notation_observation(expected, observed, *, name_roles=None, rank_evidence=None):
     """Resolve ASR formatting that represents the chosen spoken reading."""
+    from .web_reading import compact_observation
+
+    observed=compact_observation(expected,observed)
     if ISOLATED_HESITATION.fullmatch(expected) and ISOLATED_MM.fullmatch(observed):
         return expected
     observed=spoken_currency_observation(expected,observed)
