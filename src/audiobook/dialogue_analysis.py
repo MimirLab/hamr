@@ -238,6 +238,11 @@ REPORTING_GESTURE = re.compile(
     r'\s+(?:fingering|stroking|twirling|smoothing|touching)\s+(?:the|his|her|their)\s+'
     r'(?:(?:little|long|short|black|white|gr[ae]y|brown|curled)\s+){0,3}'
     r'(?:mo?ustache|beard|chin|whiskers)\.\s*')
+REPORTING_BREATH_OR_GAZE = re.compile(
+    r'[ \t]+(?:panting(?: (?:hard|heavily|softly))?|watching (?:him|her|them))\.[ \t]*')
+REPORTING_EYE_REACTION = re.compile(
+    r'[ \t]+(?P<owner>his|her) eyes (?:fluttered|(?:started|began) (?:misting|watering)'
+    r'(?: a little)?)\.[ \t]*',re.I)
 CONTINUING_ACTION = re.compile(
     r'\s*(?:beginning|starting)\s+to\s+(?:burrow|pace|nod|shrug|smile|walk|yawn)\.\s*')
 ATTACHED_REPORT_ACTION = re.compile(
@@ -1934,10 +1939,11 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                            gestural_continuations=False, native_order=None, viewpoint_asides=False,
                            resumed_asides=False, action_continuations=False, participial_continuations=False,
                            parenthetical_roles=None, mixed_closing=False, split_report=None,
-                           effortful_completion=False,witnessed_restarts=False):
+                           effortful_completion=False,witnessed_restarts=False,named_report_beats=False):
     """Fill an unowned final quote after a same-paragraph postposed report."""
-    from .dialogue_context import HANDOFF, REPORTING_HANDOFF, continues_native_paragraph, protected_ownership
-    from .dialogue_callbacks import attested_continuation
+    from .dialogue_context import (HANDOFF, REPORTING_HANDOFF, SHORT_REPLY, compatible,
+                                   continues_native_paragraph, protected_ownership)
+    from .dialogue_callbacks import attested_continuation, source_parts
     from .dialogue_actions import parenthetical_pickup
     from .pdf_layout import adjacent_native_lines
 
@@ -1987,6 +1993,24 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             next_quote = context[index+2] if index+2<len(context) else None
             later = next_quote['start'] if next_quote else len(text)
             after_quote = text[right['end']:later]
+            if (named_report_beats and not following and first.get('basis')=='explicit_reporting_clause'
+                    and person_name(report['actor']) and len(first['parts'])==len(second['parts'])==1
+                    and first['parts'][0]['block']==second['parts'][0]['block']
+                    and not (first['mixed_delimiters'] or second['mixed_delimiters'])
+                    and text[left['start']]==text[right['start']]
+                    and left['end']<=report['reporting_start']<stop<=right['start']
+                    and words and words[-1] in '.!?' and not SHORT_REPLY.fullmatch(words)
+                    and after_quote.split('\n\n',1)[0].strip() in ('','.','!','?')):
+                eye = REPORTING_EYE_REACTION.fullmatch(gap) if punctuation in '.;' else None
+                role = (parenthetical_roles or {}).get(first['speaker'])
+                if (punctuation==',' and REPORTING_BREATH_OR_GAZE.fullmatch(gap)
+                        or eye and role and compatible(role,'he' if eye['owner'].casefold()=='his' else 'she')):
+                    if not protected_ownership(blocks[second['parts'][0]['block']],second['parts'][0]):
+                        exact = source_parts(text,locations,(left['start'],right['end']))
+                        proof = [{**{k:v for k,v in part.items() if k!='sha256'},'visible_sha256':part['sha256']}
+                                 for part in exact]
+                        yield second,first,{**report,'continuation_witness':proof}
+                    continue
             before_note = False
             if (parenthetical_roles and next_quote and not following and not gap.strip()
                     and punctuation in '.,;' and next_quote['fragment']['id'] not in reports
@@ -3507,7 +3531,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             participial_continuations=identity_revision>=83,
             parenthetical_roles=roles if identity_revision>=108 else None,
             mixed_closing=identity_revision>=124,split_report=split_report,effortful_completion=identity_revision>=166,
-            witnessed_restarts=identity_revision>=283,
+            witnessed_restarts=identity_revision>=283,named_report_beats=identity_revision>=302,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if report.get('titled_epithet'):
@@ -3521,6 +3545,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     fragment['wrapped_titled_report'] = True
             if 'viewpoint' in anchor:
                 fragment['viewpoint'] = anchor['viewpoint']
+            if proof:=report.get('continuation_witness'):
+                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
             if anchor['id'] in antecedents:
                 fragment['attribution_witness'] = {'kind':'exchange','parts':[
                     *anchor['attribution_witness']['parts'],*(

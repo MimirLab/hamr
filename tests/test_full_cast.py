@@ -11372,3 +11372,27 @@ def test_an_italic_reaction_with_a_thought_tag_follows_the_attested_speaker(spee
     direct = [row for row in result['full_cast']['quotation_fragments'] if row.get('quoted') is False]
     assert [row['parts'] for row in direct]==([[{'block':'reaction','start':start,'end':start+3}]] if assigned else [])
     assert any('But he thought,' in unit['text'] and unit['cast']['label']=='Narrator' for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('report,continued,owner',[
+    ('said Ellis. His eyes started misting a little.','“There is more I need to tell you.”','Ellis'),
+    ('mused Ellis; his eyes fluttered.','“There is more I need to tell you.”','Ellis'),
+    ('said Ellis, panting heavily.','“There is more I need to tell you.”','Ellis'),
+    ('said Ellis carefully, watching her.','“There is more I need to tell you.”','Ellis'),
+    ("said Ellis. Nora's eyes fluttered.",'“There is more I need to tell you.”',None),
+    ('said Ellis. His eyes fluttered.','“There is more I need to tell you,” said Nora.','Nora'),
+    ('said Ellis. His eyes fluttered.','“Yes.”',None),
+])
+def test_named_report_retains_speech_through_its_breath_or_reaction(report,continued,owner):
+    document = Document('A hesitation','epub','named-report-and-adjacent-beat',[
+        Block('line',f'“What about yesterday?” {report} {continued}',{}),
+    ])
+    result = plan(document,{'full_cast':True},rule_revision='faithful-419')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    first,second = cast['quotation_fragments']
+    assert labels[first['speaker']]=='Ellis'
+    assert labels.get(second['speaker'])==owner
+    if owner=='Ellis':
+        assert second['attribution_witness']['parts'][0]['block']=='line'
+    assert any(report in unit['text'] and unit['cast']['label']=='Narrator' for unit in result['utterances'])
