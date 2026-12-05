@@ -16,7 +16,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v107'
+POLICY='bounded-english-composed-scale-typed-v108'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -87,6 +87,9 @@ HOARSE_REPORT=re.compile(r"\b(?:said|asked|answered|spoke|replied|added|continue
 HORSLEY=re.compile(r"(?<![\w'’\-])horsley(?![\w'’\-])",re.I)
 SPECIAL_NEGATIVES={"can't":'can',"won't":'will',"shan't":'shall'}
 FIRST_PERSON_DUNNO = re.compile(r"(?<![\w./'’\-‐‑])([Ii])[ \t]+dunno(?![\w/'’\-‐‑]|\.\w)")
+COME_ON_REDUCTION = re.compile(r"(?<![\w./'’\-‐‑])c['’]mon(?![\w/'’\-‐‑]|\.\w)",re.I)
+OBJECT_PRONOUN_REDUCTION = re.compile(
+    r"(?<![\w./'’\-‐‑])((?i:among|for|in|of|to|with|without)[ \t]+)['‘’]em(?![\w/'’\-‐‑]|\.\w)")
 COLLOQUIAL_WHOOPING = re.compile(
     r"(?<![\w./'’\-‐‑])(ass(?:[ \t]+|[-‐‑]))whoopin['’](?![\w/'’\-‐‑]|\.\w)",re.I)
 HAVE_CONTRACTIONS = {word+"'ve":(word,'have') for word in
@@ -477,7 +480,7 @@ LEXICAL_HOMOPHONES = {left:right for pair in (
     # Each member has one identical reading in CMUdict 74790861.
     ('axe','ax'),('beetles','beatles'),('boar','bore'),('grizzly','grisly'),
     ('hoard','horde'),('hoards','hordes'),('motes','moats'),('roc','rock'),
-    ('ranker','rancor'),
+    ('ranker','rancor'),('raze','raise'),
     ('soul','sole'),('steel','steal'),('sync','sink'),('threw','through'),('vise','vice'),
 ) for left,right in (pair,pair[::-1])}
 RANK_LETTER_SPELLINGS = {'C':{'sea','see'}}
@@ -1072,6 +1075,8 @@ def comparison_tokens(text):
     text=PENCE_COMPOUND.sub(r'\1 pence',text)
     # Preserve the explicit subject and negation of this reduced spoken form.
     text=FIRST_PERSON_DUNNO.sub(r'\1 do not know',text)
+    text=COME_ON_REDUCTION.sub('come on',text)
+    text=OBJECT_PRONOUN_REDUCTION.sub(r'\1them',text)
     text=COLLOQUIAL_WHOOPING.sub(r'\1whooping',text)
     text=text.lower().replace('’',"'").replace('±',' plus or minus ')
     ts=[];end=0

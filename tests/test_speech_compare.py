@@ -216,6 +216,7 @@ def test_lexical_homophones_require_an_unambiguous_printed_word_site():
         ('Her soul warmed the room.', 'Her sole warmed the room.'),
         ('A boar came from the woods.', 'A bore came from the woods.'),
         ('I do not know the World Ranker.', 'I do not know the world rancor.'),
+        ('The fire will raze this shed.', 'The fire will raise this shed.'),
     )
     for expected,observed in pairs:
         assert c(compare(expected,observed))==c(expected)
@@ -236,6 +237,7 @@ def test_lexical_homophones_require_an_unambiguous_printed_word_site():
         ('Roc.','Rock.'),
         ('I do not know the World Ranker.', 'I do know the world rancor.'),
         ('I do not know the World Ranker.', 'I do not know the world rank.'),
+        ('The fire will raze this shed.', 'The fire will raise the shed.'),
     ):
         assert c(compare(source,observed))!=c(source)
 
@@ -320,6 +322,16 @@ def test_marked_colloquial_whooping_keeps_other_words_in_review():
     assert c(printed)!=c('Leave soon, or the guard will give you an ass whoop in.')
     assert c('A whoopin’ cough.')!=c('A whooping cough.')
     assert c('Open ass whoopin\'.md')!=c('Open ass whooping.md')
+
+
+def test_dialogue_reductions_preserve_the_object_and_the_rest_of_the_line():
+    assert c('“C’mon, they had one of ‘em.”')==c('“Come on, they had one of them.”')
+    assert c("C'mon, They went with 'em.")==c('Come on, they went with them.')
+    assert c('C’mon, take one of ’em.')!=c('Come on, take two of them.')
+    assert c('C’mon, take one of ’em.')!=c('Come on, take one of him.')
+    assert c("Stick with 'Em' and Jay.")!=c('Stick with them and Jay.')
+    assert c("The report is in 'em.txt.")!=c('The report is in them.txt.')
+    assert c("Open c'mon.txt.")!=c('Open come on.txt.')
 
 
 def test_book_identifier_formatting_preserves_each_digit_and_distinct_counts():
