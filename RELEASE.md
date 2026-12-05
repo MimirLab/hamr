@@ -1,5 +1,6 @@
 # hamr development
 
+- Speech verification keeps the printed site of a known name spelling when a reader expands an adjacent “would’ve” or another supported “have” contraction.
 - Speech verification recognizes “I dunno” as a reduced form of “I don't know” and still checks whether the negation was spoken.
 - Speech verification uses local measurement context for singular “volt.” It keeps mismatches in named abilities visible as word disagreements.
 - Full Cast can give distinct voices to speakers tagged “one” and “another” in an adjacent exchange. An immediately resumed line in the first paragraph keeps the first speaker's voice.

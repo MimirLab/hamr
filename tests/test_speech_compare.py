@@ -187,6 +187,19 @@ def test_dictionary_name_spelling_keeps_distinct_cast_names():
     assert c(compare(expected,'Gail lowered his sword.'))!=c(expected)
 
 
+def test_dictionary_name_spelling_survives_an_expanded_have_contraction():
+    from audiobook.speech_compare import notation_observation as compare
+
+    printed = 'But Neal would’ve felt it. No, he was sure.'
+    heard = 'But Neil would have felt it. No, he was sure.'
+    assert c(compare(printed,heard,name_roles={'Neal':{'neal'}}))==c(printed)
+    assert c(compare(printed,heard,name_roles={'Neal':{'neal'},'Neil':{'neil'}}))!=c(printed)
+    assert c(compare(printed,heard.replace('No','Now')))!=c(printed)
+    assert c(compare(printed,heard.replace('would have','would')))!=c(printed)
+    assert c(compare('We would have told Neal before dark.', 'We would’ve told Neil before dark.'))==(
+        c('We would have told Neal before dark.'))
+
+
 def test_lexical_homophones_require_an_unambiguous_printed_word_site():
     from audiobook.speech_compare import notation_observation as compare
 

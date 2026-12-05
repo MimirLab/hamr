@@ -16,7 +16,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v105'
+POLICY='bounded-english-composed-scale-typed-v106'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -505,6 +505,29 @@ def homophone_sites(expected, observed, expected_words, heard_words, reference, 
             yield index
 
 
+def name_sites_with_have_contractions(reference, heard, spellings, competing_name):
+    """Map a dictionary name site through an already supported contraction."""
+    def expand(tokens):
+        result,positions = [],[]
+        for token in tokens:
+            positions.append(len(result))
+            result.extend(HAVE_CONTRACTIONS.get(token,(token,)))
+        return result,positions
+
+    left,left_positions = expand(reference)
+    right,right_positions = expand(heard)
+    observation_index = {position:index for index,position in enumerate(right_positions)}
+    candidates = {}
+    for index,other,name in spellings:
+        position = left_positions[index]
+        observed = observation_index.get(position)
+        if observed is not None and heard[observed]==other and not competing_name(name,other):
+            candidates[position] = (index,observed)
+    if not candidates or not any(a==b for a,b in zip(left,right)):
+        return []
+    return [candidates[position] for position in stable_replacement_sites(left,right,candidates)]
+
+
 def source_spelling_observation(expected, observed, name_roles=None):
     """Resolve known phonetic renderings only at their printed word sites."""
     from .dialogue_analysis import quotations
@@ -523,7 +546,8 @@ def source_spelling_observation(expected, observed, name_roles=None):
         left, right = (roles.get(form.removesuffix("'s")) for form in (name,other))
         return left and right and left!=right
 
-    candidates = {i for i, other, name in name_observation_spellings(expected)
+    spellings = name_observation_spellings(expected)
+    candidates = {i for i, other, name in spellings
                   if i < len(heard) and heard[i] == other
                   and not competing_name(name,other)}
     candidates.update(i for i,other,_ in masked_letter_spellings(expected)
@@ -541,12 +565,15 @@ def source_spelling_observation(expected, observed, name_roles=None):
                 continue
             candidates.update(i for i in sites if i < len(heard)
                               and dialect_spelling_matches(reference, i, heard[i]))
-    if not candidates or not any(a == b for a, b in zip(reference, heard)):
-        return observed
-    sites = stable_replacement_sites(reference, heard, candidates)
-    for i in sorted(sites, reverse=True):
-        start, end = heard_words[i].span()
-        observed = observed[:start] + expected_words[i][0] + observed[end:]
+    replacements = {}
+    if candidates and any(a == b for a, b in zip(reference, heard)):
+        replacements.update((i,i) for i in stable_replacement_sites(reference,heard,candidates))
+    if spellings and any(word in HAVE_CONTRACTIONS for word in reference+heard):
+        for printed,transcribed in name_sites_with_have_contractions(reference,heard,spellings,competing_name):
+            replacements.setdefault(transcribed,printed)
+    for transcribed,printed in sorted(replacements.items(),reverse=True):
+        start, end = heard_words[transcribed].span()
+        observed = observed[:start] + expected_words[printed][0] + observed[end:]
     return observed
 
 
