@@ -866,6 +866,35 @@ def test_code_pair_observation_keeps_exact_letters_digits_and_sign_boundaries():
         assert 'quantity' in critical(expected,wrong)
 
 
+def test_letter_and_spoken_digit_match_the_same_printed_alphanumeric_site():
+    from audiobook.pipeline import critical
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'Then came Elena, a former D2 pole vaulter, at level fifteen.'
+    for heard in ('D two','D 2'):
+        observed = expected.replace('D2',heard)
+        assert c(notation_observation(expected,observed))==c(expected)
+        assert not critical(expected,observed)
+    for heard in ('D three','B two','D 2.5','D two-three'):
+        assert 'quantity' in critical(expected,expected.replace('D2',heard))
+    different_site = 'Then came Elena, a former D2 runner and a D two pole vaulter.'
+    assert notation_observation(different_site.replace(' and a D two pole vaulter',''),
+                                different_site)==different_site
+
+
+def test_spoken_top_ranking_buckets_keep_their_values_when_adjacent_words_differ():
+    from audiobook.pipeline import critical
+    from audiobook.speech_compare import notation_observation
+
+    expected = 'Logic said he’d cap out somewhere around the Top 40s, Top 30s. Gut feeling said much higher.'
+    observed = expected.replace('Top 30s','top thirties').replace('Gut','Got')
+    assert 'quantity' not in critical(expected,observed)
+    assert c(notation_observation(expected,observed))!=c(expected)
+    assert 'quantity' in critical(expected,observed.replace('thirties','fifties'))
+    assert c('Only the top thirties advanced.')!=c('Only the top thirty advanced.')
+    assert c('The top 30s delay ended.')!=c('The top thirty-second delay ended.')
+
+
 def test_exact_decimal_repeats_and_formula_attachments():
     assert c('three point eight six one five nine two six seven double four')==c('3.8615926744')
     assert c('3.86159267 double 4')==c('3.8615926744')

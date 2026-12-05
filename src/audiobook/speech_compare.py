@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v134'
+POLICY='bounded-english-composed-scale-typed-v135'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -200,8 +200,8 @@ YEAR_PREFIX='|'.join(SMALL[11:20]+['twenty'])
 YEAR_TENS=('twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety')
 YEAR_DECADES=('twenties','thirties','forties','fifties','sixties','seventies','eighties','nineties')
 LEVEL_DECADES={word:10*index for index,word in enumerate(YEAR_DECADES,2)}
-SPOKEN_LEVEL_DECADE=re.compile(
-    rf"(?P<prefix>\blevels?[ \t]+)(?P<decade>{'|'.join(LEVEL_DECADES)})(?![\w'’\-])",re.I)
+SPOKEN_RANKING_DECADE=re.compile(
+    rf"(?P<prefix>\b(?:levels?|top)[ \t]+)(?P<decade>{'|'.join(LEVEL_DECADES)})(?![\w'’\-])",re.I)
 PLURAL_CARDINAL_WORDS = {
     **LEVEL_DECADES,
     **{word+'s':value for word,value in SMALL_VALUES.items() if 10 <= value < 20},
@@ -241,6 +241,10 @@ CODENAME_END = r"(?![\w/'’‑–—-]|[.:,][0-9])"
 COMPACT_CODENAME = re.compile(CODENAME_LABEL+r'(?P<code>[A-Z]{2,8}[0-9]{1,9})'+CODENAME_END)
 SPLIT_CODENAME = re.compile(CODENAME_LABEL+r'(?P<letters>[A-Za-z]{2,8})[ \t]+'
                             r'(?P<digits>[0-9]{1,9})'+CODENAME_END)
+LETTER_NUMBER_START = r'(?<![\w/.+−-])'
+PRINTED_LETTER_NUMBER = re.compile(LETTER_NUMBER_START+r'[A-Z][0-9]'+CODENAME_END)
+SPLIT_LETTER_NUMBER = re.compile(LETTER_NUMBER_START+rf'(?P<letter>[A-Z])[ \t]+'
+                                  rf'(?P<number>[0-9]|{SPOKEN_DIGIT})'+CODENAME_END,re.I)
 SYSTEM_NAME = re.compile(r'\bSymPy\b')
 DIALECT_FORMS = {
     'alvays': 'always', 'bloo': 'blew', 'bordy': 'body', 'chust': 'just',
@@ -796,6 +800,24 @@ def codename_observation(expected, observed):
     return SPLIT_CODENAME.sub(join_code,observed)
 
 
+def letter_number_observation(expected, observed):
+    """Recover the spoken letter and digit at a matching printed site."""
+    sites = {}
+    for match in PRINTED_LETTER_NUMBER.finditer(expected):
+        context = word_context(expected,*match.span())
+        if all(context):
+            sites[match[0].casefold(),context] = match[0]
+    if not sites:
+        return observed
+
+    def joined(match):
+        number = match['number'].casefold()
+        code = match['letter'].casefold()+str(SMALL_VALUES.get(number,number))
+        return sites.get((code,word_context(observed,*match.span())),match[0])
+
+    return SPLIT_LETTER_NUMBER.sub(joined,observed)
+
+
 REFERENCE_LABELS = r'lines|pages|paragraphs|verses|chapters'
 RANGE_WORDS = '|'.join((*SMALL, *filter(None,TENS), 'hundred', 'thousand'))
 RANGE_CONNECTIVE = r'(?:(?<=hundred)|(?<=thousand)) and '
@@ -941,6 +963,7 @@ def notation_observation(expected, observed, *, name_roles=None, rank_evidence=N
     observed=code_pair_observation(expected,observed)
     observed=revision_id_observation(expected,observed)
     observed=codename_observation(expected,observed)
+    observed=letter_number_observation(expected,observed)
     observed=reference_range_observation(expected,observed)
     observed=article_measurement_observation(expected,observed)
     observed=percentage_range_observation(expected,observed)
@@ -1215,7 +1238,7 @@ def comparison_tokens(text):
         return match[1]+str(value) if value is not None else match[0]
 
     text=rank_notation(LEGACY_POSSESSIVE.sub("'",text))
-    text=SPOKEN_LEVEL_DECADE.sub(lambda match:f"{match['prefix']}{LEVEL_DECADES[match['decade'].casefold()]}s",text)
+    text=SPOKEN_RANKING_DECADE.sub(lambda match:f"{match['prefix']}{LEVEL_DECADES[match['decade'].casefold()]}s",text)
     text=AMENDMENT_LABEL.sub(amendment,text)
     text=EBOOK.sub('ebook',text)
     text=comparison_text(LITERAL_DIGIT_RUN.sub(literal_digit_run,isbn_notation(text)))
