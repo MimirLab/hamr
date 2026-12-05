@@ -1,5 +1,6 @@
 # hamr development
 
+- Game Interface suggestions recognize looked-up rankings, validated quest counters and rewards, combat stat changes, and structured inspections and item cards. Nearby evidence that a character is reading a physical document keeps those readings with their existing voice.
 - Full Cast can use a character’s voice for an unquoted question followed by their printed thought tag or for a styled skill invocation supported by a prior ability notice and a clear action. The reporting words stay with the narrator.
 - Full Cast can recover a reversed closing quote before a narrated silence when the following turns independently identify distinct speakers.
 - An immediate question or paired reaction can use a character’s voice when the source explicitly introduces their thoughts. Short italicized reactions without a direct thought or speech cue keep the narrator.

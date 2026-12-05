@@ -54,10 +54,35 @@ RANKING_HEADER = re.compile(
     r'(?:the )?top (?P<count>[1-9][0-9]?)(?: (?:players|people|ranks|entries|competitors))?'
     r'(?: (?:appeared|were shown|were displayed|loaded)(?: (?:before|for) (?:him|her|them))?)?:',re.I)
 RANKING_ENTRY = re.compile(r'(?:(?P<ordinal>[1-9][0-9]?)\.[ \t]+)?(?P<name>[^()]+?)[ \t]+\([A-Z](?:[0-9]|[-+])?\)')
+RANKING_LOOKUP = re.compile(r'\b(?:checked|viewed|opened|consulted|looked at|pulled up)\b',re.I)
+RANKING_SCREEN = re.compile(r'\b(?:beacon|in-game (?:menu|screen|leaderboard))\b',re.I)
+RANKING_POSITION = re.compile(r'\b(?:world|global|server|guild|faction|regional) rank(?:ings?)?\b',re.I)
 PAPER_READING = re.compile(
     r"\b(?:read|copied|checked|opened|unfolded|looked at)\b[ \t]+"
-    r"(?:[\w’'-]+[ \t]+){0,7}(?:paper|sheet of paper|notebook|ledger|letter|written report|printed list)\b",
-    re.I)
+    r"(?:[\w’'-]+[ \t]+){0,7}"
+    r"(?:paper|sheet of paper|notebook|ledger|letter|written report|printed (?:list|catalogue|catalog))\b",re.I)
+QUEST_REWARD = re.compile(r'Rewards?:[ \t]+(?=[^\n]*\bquest\b)[^\n]*\bvalidated by (?:the )?system\b[^\n]*',re.I)
+QUEST_FOOTER = re.compile(r'(?:And )?(?:below|beneath|underneath) (?:it|all that|the reward|the quest)[ \t]*[:—–]',re.I)
+QUEST_PARTICIPANTS = re.compile(r'Participants:[ \t]+([1-9][0-9]{0,5})',re.I)
+QUEST_TEAMS = re.compile(r'Teams:[ \t]+([1-9][0-9]{0,5})',re.I)
+QUEST_CLEARED = re.compile(r"Quest:[ \t]+(?P<title>['‘][^'’\n]{1,120}['’]) has been (?:cleared|completed)!",re.I)
+QUANTITY_REWARD = re.compile(r'[1-9][0-9,]{0,8}[ \t]+[A-Za-z][^.!?"“”\n]{1,80}')
+REWARD_DISPENSAL = re.compile(r'Dispensing(?:…|\.{3}|[.!])',re.I)
+HEALTH_THRESHOLD = re.compile(r'Health (?:under|below) [1-9][0-9]{0,2}%[.!]?',re.I)
+EFFECT_ACTIVATION = re.compile(r'[A-Z][\w’\x27-]*(?: [A-Z][\w’\x27-]*){0,5} [Aa]ctivated!')
+STAT_PERCENT = re.compile(r'(Vitality|Regeneration|Strength|Dexterity|Speed|Health) (?:increased|decreased) '
+                          r'[1-9][0-9]*(?:\.[0-9]+)?%[.!]?',re.I)
+MONSTER_NAME = re.compile(rf'{CLASS_TITLE}[ \t]+\(Monster\)',re.I)
+LAW_HEADING = re.compile(r'(?:(?:Key|Known) )?Laws:?',re.I)
+LAW_FIELD = re.compile(rf'(?:Major|Minor|Elemental) Law of {CLASS_TITLE}'
+                       rf'(?:[ \t]+\((?:Major|Minor|Elemental) Law of {CLASS_TITLE}\))?',re.I)
+SKILL_DESCRIPTION = re.compile(r'(?:A|An|The) [^.!?\n]{1,55}\b(?:forged|woven|made|imbued|charged|formed)\b'
+                               r'[^\n]{3,180}[.!]')
+FACTION_FIELD = re.compile(rf'Faction:[ \t]+{CLASS_TITLE}',re.I)
+ITEM_DESCRIPTION = re.compile(r'(?:This [\w -]{1,30} (?:can be redeemed|contains|grants|teaches)\b'
+                              r'|Grants (?:an increase of|the bearer|the wearer)\b'
+                              r'|(?:A|An) [\w -]{1,40} (?:made|forged|woven|grown) (?:of|from|with)\b)'
+                              r'[^\n]{4,330}[.!]')
 SKILL_PANEL_CONTEXT = re.compile(r'(?:(?:Essence )?Level[ \t]+[0-9][0-9,]*|Laws:[ \t]+\S.*)',re.I)
 PANEL_SKILL_ROW = re.compile(rf'{CLASS_TITLE}[ \t]+\((?:Active|Passive)\)[ \t]+{CLASS_RARITY}',re.I)
 ITEM_GRADE_ROW = re.compile(rf'{CLASS_TITLE}[ \t]+\([A-Z](?:[0-9]|[-+])?\)')
@@ -146,18 +171,20 @@ def completion_readings(blocks, casting, overrides, *, explicit_total=False):
     return result
 
 
-def quoted_item_title(source, fragment):
-    """Identify a catalog title in an item description without assigning a speaker."""
+def quoted_display_title(source, fragment):
+    """Recognize a title printed within a complete item or quest display."""
     if (fragment.get('speaker') is not None or fragment.get('basis') or fragment.get('turn')
             or fragment.get('continued') or fragment.get('mixed_delimiters') or len(fragment['parts'])!=1):
         return False
+    part, = fragment['parts']
+    if title:=QUEST_CLEARED.fullmatch(source):
+        return (part['start'],part['end'])==title.span('title')
     title = ITEM_TITLE.match(source)
     if title is None:
         return False
     name = title['title'][1:-1].removesuffix(',')
     if not name or not name[0].isupper() or any(mark in name for mark in ',.!?:;'):
         return False
-    part, = fragment['parts']
     return (part['start'],part['end'])==title.span('title')
 
 
@@ -165,7 +192,7 @@ def protected_blocks(plan, paragraphs):
     protected = {part['block'] for fragment in plan['full_cast']['quotation_fragments']
                  for part in fragment['parts']
                  if part['block'] not in paragraphs
-                 or not quoted_item_title(paragraphs[part['block']].source,fragment)}
+                 or not quoted_display_title(paragraphs[part['block']].source,fragment)}
     for unit in plan['utterances']:
         cast = unit.get('cast')
         if cast and cast['speaker']!='narrator':
@@ -338,22 +365,36 @@ def structured_display_fields(source_blocks, groups):
                 yield second.id
 
 
-def structured_status_panels(source_blocks, groups):
-    """Keep an unstyled identity header with the numeric fields of its status panel."""
+def eligible_display_paragraphs(source_blocks, groups):
     available = {block.id:block for rows in groups.values() for block,held,_,_ in rows if not held
                  and not any(span['kind'] in LABEL_PROTECTED for span in block.locator.get('inline_semantics',()))}
     for _,scope in groupby(source_blocks,paragraph_location):
-        source = list(scope)
-        rows = [available.get(row['id']) for row in source]
+        rows = list(scope)
+        yield rows,[available.get(row['id']) for row in rows]
+
+
+def physical_reading_starts(source):
+    return {start for index,row in enumerate(source) if PAPER_READING.search(row['source'])
+            for start in range(index+1,index+4)}
+
+
+def structured_status_panels(source_blocks, groups):
+    """Keep an unstyled identity header with the numeric fields of its status panel."""
+    for source,rows in eligible_display_paragraphs(source_blocks,groups):
+        physical = physical_reading_starts(source)
         for index,(heading,level) in enumerate(pairwise(rows)):
-            if not heading or not level:
+            if not heading or not level or index in physical:
                 continue
             name = heading.source.strip()
             if ' ' not in name or person_name(name)!=name or not ESSENCE_LEVEL_ROW.fullmatch(level.source.strip()):
                 continue
-            if any(PAPER_READING.search(row['source']) for row in source[max(0,index-2):index]):
-                continue
             class_index = index+2
+            if (class_index<len(rows) and (faction:=rows[class_index])
+                    and FACTION_FIELD.fullmatch(faction.source.strip())):
+                yield heading.id
+                yield level.id
+                yield faction.id
+                continue
             if (class_index<len(rows) and (title:=rows[class_index])
                     and SIGNATURE_FIELD.fullmatch(title.source.strip())):
                 class_index += 1
@@ -369,18 +410,44 @@ def structured_status_panels(source_blocks, groups):
                 yield from (block.id for block in rows[index:end])
 
 
-def structured_rankings(source_blocks, groups):
-    """Recognize an exact numbered game roster after its ranking caption."""
-    available = {block.id:block for rows in groups.values() for block,held,_,_ in rows if not held
-                 and not any(span['kind'] in LABEL_PROTECTED for span in block.locator.get('inline_semantics',()))}
-    for _,scope in groupby(source_blocks,paragraph_location):
-        source = list(scope)
-        blocks = [available.get(row['id']) for row in source]
+def ranking_lookup_cues(job):
+    """Use visible narration as evidence, even when it contains a protected quotation."""
+    quotations = defaultdict(list)
+    for fragment in job['plan']['full_cast']['quotation_fragments']:
+        for part in fragment['parts']:
+            quotations[part['block']].append((part['start'],part['end']))
+    for block in job['document']['blocks']:
+        source = block['source']
+        if (block['role']!='body' or block.get('issue') or source.lstrip().startswith(OPEN_QUOTE)
+                or PAPER_READING.search(source)
+                or any(span['kind'] in LABEL_PROTECTED for span in block['locator'].get('inline_semantics',()))):
+            continue
+        marks = [pattern.search(source) for pattern in (RANKING_POSITION,RANKING_LOOKUP,RANKING_SCREEN)]
+        if all(mark and not any(start<mark.end() and mark.start()<end for start,end in quotations[block['id']])
+               for mark in marks):
+            yield block['id']
+
+
+def structured_rankings(source_blocks, groups, lookups):
+    """Recognize an exact numbered roster after a printed game ranking cue."""
+    for source,blocks in eligible_display_paragraphs(source_blocks,groups):
         texts = [block.source.strip() if block else '' for block in blocks]
+        physical = physical_reading_starts(source)
         for index,header in enumerate(texts):
+            if index in physical:
+                continue
+            if header.startswith('1.') and any(row['id'] in lookups for row in source[max(0,index-3):index]):
+                entries = []
+                for text in texts[index:]:
+                    entry = RANKING_ENTRY.fullmatch(text)
+                    if not entry or not entry['ordinal']:
+                        break
+                    entries.append(entry)
+                if len(entries)>=3 and all(entry['ordinal']==str(position) and person_name(entry['name'])
+                                           for position,entry in enumerate(entries,1)):
+                    yield from (block.id for block in blocks[index:index+len(entries)])
             if (not (count_match:=RANKING_HEADER.fullmatch(header))
-                    or not any(RANKING_CONTEXT.search(text) for text in texts[max(0,index-2):index])
-                    or any(PAPER_READING.search(row['source']) for row in source[max(0,index-2):index])):
+                    or not any(RANKING_CONTEXT.search(text) for text in texts[max(0,index-2):index])):
                 continue
             count = int(count_match['count'])
             if count<2 or index+count>=len(blocks):
@@ -398,6 +465,103 @@ def structured_rankings(source_blocks, groups):
                       rf'\bnumber[ \t]+(?:{count}|{re.escape(number(count))})\b',texts[last],re.I)):
                 yield from (block.id for block in blocks[index+1:last])
                 yield blocks[last+1].id
+
+
+def structured_quest_counts(source_blocks, groups):
+    """Keep printed counters with a validated in-game quest reward."""
+    for source,blocks in eligible_display_paragraphs(source_blocks,groups):
+        texts = [block.source.strip() if block else '' for block in blocks]
+        physical = physical_reading_starts(source)
+        for index,(participants,teams) in enumerate(pairwise(texts)):
+            if not (people:=QUEST_PARTICIPANTS.fullmatch(participants)) or not (team_count:=QUEST_TEAMS.fullmatch(teams)):
+                continue
+            context = index-1
+            if context>=0 and QUEST_FOOTER.fullmatch(texts[context]):
+                context -= 1
+            if (context>=0 and context not in physical and int(team_count[1])<=int(people[1])
+                    and QUEST_REWARD.fullmatch(texts[context])):
+                yield blocks[index].id
+                yield blocks[index+1].id
+
+
+def structured_quest_rewards(blocks, texts, physical):
+    for index,text in enumerate(texts):
+        if index in physical or not QUEST_CLEARED.fullmatch(text):
+            continue
+        for first in range(index+1,min(len(texts),index+3)):
+            if texts[first].casefold() not in ('reward:','rewards:'):
+                continue
+            end = first+1
+            while end<len(texts) and QUANTITY_REWARD.fullmatch(texts[end]):
+                end += 1
+            if end>first+1 and end<len(texts) and REWARD_DISPENSAL.fullmatch(texts[end]):
+                yield blocks[index].id
+                yield from (block.id for block in blocks[first:end+1])
+            break
+
+
+def structured_effects(blocks, texts, physical):
+    for index,(threshold,activation) in enumerate(pairwise(texts)):
+        if index in physical or not HEALTH_THRESHOLD.fullmatch(threshold) or not EFFECT_ACTIVATION.fullmatch(activation):
+            continue
+        end = index+2
+        stats = set()
+        while (end<len(texts) and (change:=STAT_PERCENT.fullmatch(texts[end]))
+               and change[1].casefold() not in stats):
+            stats.add(change[1].casefold())
+            end += 1
+        if len(stats)>=2:
+            yield from (block.id for block in blocks[index:end])
+
+
+def structured_monster_laws(blocks, texts, physical):
+    for index,head in enumerate(texts[:-5]):
+        if index in physical or not (MONSTER_NAME.fullmatch(head) and ESSENCE_LEVEL_ROW.fullmatch(texts[index+1])
+                and LAW_HEADING.fullmatch(texts[index+2])):
+            continue
+        field = index+3
+        while field<len(texts) and LAW_FIELD.fullmatch(texts[field]):
+            field += 1
+        if (field==index+3 or field+1>=len(texts) or texts[field].casefold() not in ('key skills:','skills:')
+                or not PANEL_SKILL_ROW.fullmatch(texts[field+1])):
+            continue
+        end = field+2
+        if end<len(texts) and SKILL_DESCRIPTION.fullmatch(texts[end]):
+            noun = texts[field+1].partition(' (')[0].split()[-1]
+            if re.match(rf'(?:A|An|The)[ \t]+(?:[\w-]+[ \t]+){{0,2}}{re.escape(noun)}\b',texts[end],re.I):
+                end += 1
+        yield from (block.id for block in blocks[index:end])
+
+
+def structured_graded_catalogue(blocks, texts, layouts, physical):
+    entries = []
+    for index,(title,description) in enumerate(pairwise(texts)):
+        if not (ITEM_GRADE_ROW.fullmatch(title) and ITEM_DESCRIPTION.fullmatch(description)):
+            continue
+        head,body = blocks[index:index+2]
+        if (layout:=layouts.get(head.id)) and layouts.get(body.id)==layout:
+            entries.append((index,layout))
+    for offset in range(len(entries)-2):
+        first,middle,last = entries[offset:offset+3]
+        if (first[1]==middle[1]==last[1] and last[0]-first[0]<=18
+                and not any(index in physical for index in range(first[0],last[0]+2))):
+            for index,_ in (first,middle,last):
+                yield blocks[index].id
+                yield blocks[index+1].id
+
+
+def structured_inspection_and_notices(source_blocks, groups):
+    layouts = {block.id:style for style,rows in groups.items() for block,_,_,_ in rows if style}
+    for source,blocks in eligible_display_paragraphs(source_blocks,groups):
+        texts = [block.source.strip() if block else '' for block in blocks]
+        physical = physical_reading_starts(source)
+        for recognize,reason in ((structured_quest_rewards,'Printed quest completion or reward.'),
+                                 (structured_effects,'Printed automatic activation and stat changes.'),
+                                 (structured_monster_laws,'Field in a printed monster inspection.')):
+            for block in recognize(blocks,texts,physical):
+                yield block,reason
+        for block in structured_graded_catalogue(blocks,texts,layouts,physical):
+            yield block,'Graded item and description in the printed catalogue.'
 
 
 def inspect(job, *, styles=(), voice=None):
@@ -435,8 +599,12 @@ def inspect(job, *, styles=(), voice=None):
                                              for block,held,anchor,styled in layoutless]}
         for block in structured_status_panels(job['document']['blocks'],structural_context):
             announcements.setdefault(block,'Field in a corroborated game status panel.')
-        for block in structured_rankings(job['document']['blocks'],structural_context):
+        for block in structured_rankings(job['document']['blocks'],structural_context,set(ranking_lookup_cues(job))):
             announcements.setdefault(block,'Entry in an explicitly printed game ranking.')
+        for block in structured_quest_counts(job['document']['blocks'],structural_context):
+            announcements.setdefault(block,'Counter in a validated game quest display.')
+        for block,reason in structured_inspection_and_notices(job['document']['blocks'],structural_context):
+            announcements.setdefault(block,reason)
         if supplemental := [row for row in layoutless if row[0].id in announcements and not row[1]]:
             groups[''].extend(supplemental)
     inline = {}

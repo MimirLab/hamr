@@ -5056,6 +5056,100 @@ def test_unstyled_interface_panels_require_a_complete_printed_structure(tmp_path
     assert assignments==set(assigned)
 
 
+def test_game_ranking_lookup_and_validated_quest_counters_leave_prose_untouched(tmp_path):
+    from audiobook.cast_displays import ROLE, inspect
+    from audiobook.jobs import document
+    from test_upstream_epub import book
+
+    roster = ['1. Ola Moreau (S)','2. Juno Fox (S)','3. Kira Leong (A)']
+    rewards = 'Reward: Two stones, validated by the System and ready after quest completion.'
+    counts = ['Participants: 17','Teams: 4']
+    body = ['Despite his “great” placement, Ari opened the in-game menu at Guild Rank 9.',
+            'He scrolled up.','The list had changed.',
+            *roster,'He frowned at the list.',rewards,'Below the reward:',*counts,'She expected fewer.']
+    controls = ['Ari opened the morning paper at Guild Rank 9.',
+                '1. Yara Lopez (S)','2. Asha Yuan (S)','3. Mercy Cole (A)',
+                'Ari opened the in-game screen at Guild Rank 7.',
+                '1. Ian Bell (S)','2. Max Becker (S)','4. Ivan Redd (A)',
+                '“Ari opened the in-game screen at Guild Rank 7,” said Juno.',
+                '1. Mina Hart (S)','2. Finn Cai (S)','3. Cora Rios (A)',
+                'Reward: A blue ribbon for the winning team.','Participants: 30','Teams: 6',
+                rewards,'Participants: 2','Teams: 9',
+                'Ari opened the in-game leaderboard at Guild Rank 4.',
+                'She unfolded the printed list instead.',
+                '1. Adele Fenix (S)','2. Jai Yen (S)','3. Tam Dow (A)',
+                'She read the written report.',rewards,'Participants: 31','Teams: 4']
+    source = tmp_path/'game-rosters.epub'
+    source.write_bytes(book({'panel':''.join(f'<p>{text}</p>' for text in body),
+                             'prose':''.join(f'<p>{text}</p>' for text in controls)},['panel','prose']))
+    store = Store(tmp_path/'state')
+    created = create(store,source,'cast:brock-samson',{'full_cast':True})
+    saved = store.get(created['job'])
+    recipe = inspect(saved,voice='cast:hal-9000')
+    blocks = {row['id']:row['source'] for row in saved['document']['blocks']}
+    proposals = recipe['roles'][ROLE]['displayed_spans']
+    assert [blocks[row['block']][row['start']:row['end']] for row in proposals]==[*roster,*counts]
+    result = plan(document(saved),{'full_cast':recipe})
+    assert {blocks[part['block']] for unit in result['utterances'] if unit['cast']['speaker']==ROLE
+            for part in unit['cast']['reading_parts']}=={*roster,*counts}
+
+
+def test_inspection_and_completion_clusters_preserve_neighboring_narration(tmp_path):
+    from audiobook.cast_displays import ROLE, inspect
+    from audiobook.jobs import document
+    from test_upstream_epub import book
+
+    character = ['Mara Grey','Essence Level 21','Faction: North Gate Watch']
+    monster = ['Copper Toad (Monster)','Essence Level 38','Key Laws','Major Law of Copper',
+               'Key Skills:','Hammer Shell (Passive) [Rare]','A shell forged of copper.']
+    activation = ['Health under 30%','Copper Guard Activated!','Speed increased 20%','Strength increased 10%']
+    quest = ["Quest: 'Guard the North Pass' has been cleared!",'Reward:','4 stones','Dispensing…']
+    items = [('Copper Note (B)','This note can be redeemed for 4 Credits.'),
+             ('Harbor Book (B)','This book contains the Song of Reeds.'),
+             ('Guard Ring (B)','An adjustable ring made from silver.')]
+    checks = '<p>'+'</p><p>'.join([*character,'Ari read the name.',*monster,'She lowered her hands.',
+                                     *activation,'Ari received a notification.',quest[0],
+                                     'She had forgotten about it.',*quest[1:]])+'</p>'
+    checks += '<p>There were three treasures.</p>'+''.join(
+        f'<p class="card">{title}</p><p class="card">{description}</p><p>She set it aside.</p>'
+        for title,description in items)
+    negative = ['“Quest: ‘Walk in the Rain’ has been cleared!” said Ari.',
+                'Reward:','3 stones','Dispensing…','Health under 90%','Silver Guard Activated!',
+                'Speed increased 20%','She ran faster.',
+                'A book stood on the shelf.','Guild Almanac (B)','This almanac contains an old map.',
+                'She opened the written report.',
+                'Amir Shah','Essence Level 70','Faction: East Gate Watch',
+                'She opened the notebook.',
+                'Copper Heron (Monster)','Essence Level 48','Key Laws','Major Law of Wind',
+                'Key Skills:','Wind Shell (Passive) [Rare]','A shell forged of glass.',
+                'She looked at the written report.',
+                'Health under 40%','Red Guard Activated!','Vitality increased 10%','Regeneration increased 30%',
+                'She read the ledger.',
+                "Quest: 'Guard the Southern Pass' has been cleared!",'Reward:','8 coins','Dispensing…']
+    printed_items = [('Harbor Voucher (B)','This voucher can be redeemed for 4 tickets.'),
+                     ('Ferry Book (B)','This book contains the bridge schedule.'),
+                     ('Summer Ring (B)','An adjustable ring made from brass.')]
+    paper = '<p>She opened the printed catalogue.</p>'+''.join(
+        f'<p class="paper">{title}</p><p class="paper">{description}</p>'
+        for title,description in printed_items)
+    source = tmp_path/'inspection-clusters.epub'
+    source.write_bytes(book({'checks':checks,'prose':''.join(f'<p>{text}</p>' for text in negative),
+                             'paper':paper},['checks','prose','paper']))
+    store = Store(tmp_path/'state')
+    created = create(store,source,'cast:brock-samson',{'full_cast':True})
+    saved = store.get(created['job'])
+    recipe = inspect(saved,voice='cast:hal-9000')
+    blocks = {row['id']:row['source'] for row in saved['document']['blocks']}
+    proposals = recipe['roles'][ROLE]['displayed_spans']
+    expected = {*character,*monster,*activation,*quest,*(text for item in items for text in item)}
+    assert {blocks[row['block']][row['start']:row['end']] for row in proposals}==expected
+    plan_after = plan(document(saved),{'full_cast':recipe})
+    assert {blocks[part['block']] for unit in plan_after['utterances'] if unit['cast']['speaker']==ROLE
+            for part in unit['cast']['reading_parts']}==expected
+    assert any(unit['cast']['speaker']=='narrator' and 'She had forgotten about it.' in unit['text']
+               for unit in plan_after['utterances'])
+
+
 def test_cli_dry_plan_works_without_models(tmp_path,capsys):
     source, _ = authored_document(tmp_path)
     assert main(['--home',str(tmp_path/'empty-state'),'plan',str(source),'--full-cast']) == 0

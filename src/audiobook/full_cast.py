@@ -456,17 +456,17 @@ class Analysis:
         """Keep an edition's displayed speech independent of human speaker discovery."""
         from collections import defaultdict
 
-        from .cast_displays import quoted_item_title
+        from .cast_displays import quoted_display_title
 
         if 'source_sha256' not in self.config:
             raise Error('cast_displayed_source', 'Displayed speech assignments need the exact edition source checksum.')
         protected = defaultdict(list)
-        item_titles = defaultdict(list)
+        display_titles = defaultdict(list)
         for fragment in self.discovery['quotation_fragments']:
             for part in fragment['parts']:
                 title = (self.document.format=='epub'
-                         and quoted_item_title(self.blocks[part['block']].source,fragment))
-                (item_titles if title else protected)[part['block']].append(part)
+                         and quoted_display_title(self.blocks[part['block']].source,fragment))
+                (display_titles if title else protected)[part['block']].append(part)
         for speaker,role in self.displayed_roles.items():
             if speaker in self.roles or speaker in self.role_redirects or not role.get('voice'):
                 raise Error('cast_displayed_role', 'Choose a distinct displayed speech role and its voice.')
@@ -480,9 +480,9 @@ class Analysis:
                 assignments = self.displayed.setdefault(block.id,[])
                 complete_paragraph = (start==len(block.source)-len(block.source.lstrip())
                                       and end==len(block.source.rstrip()))
-                item_quotes = () if complete_paragraph else item_titles[block.id]
+                title_quotes = () if complete_paragraph else display_titles[block.id]
                 if any(start<row['end'] and row['start']<end
-                       for row in (*protected[block.id],*item_quotes,*self.source_spans(block),*assignments)):
+                       for row in (*protected[block.id],*title_quotes,*self.source_spans(block),*assignments)):
                     raise Error('cast_displayed_overlap',
                                 f'Displayed speech overlaps an existing quotation or speaker assignment in {block.id}.')
                 assignments.append({'start':start,'end':end,'speaker':speaker,'basis':'displayed_speech'})
