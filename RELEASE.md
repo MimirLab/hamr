@@ -1,5 +1,6 @@
 # hamr development
 
+- Speech verification recognizes “I dunno” as a reduced form of “I don't know” and still checks whether the negation was spoken.
 - Speech verification uses local measurement context for singular “volt.” It keeps mismatches in named abilities visible as word disagreements.
 - Full Cast can give distinct voices to speakers tagged “one” and “another” in an adjacent exchange. An immediately resumed line in the first paragraph keeps the first speaker's voice.
 - Hamr keeps the first reading of a printed EPUB count. If two independent speech checks miss a value at the same position in an italic sequence, a bounded retake spells out the count. Hamr checks the full replacement with both readers before publication.

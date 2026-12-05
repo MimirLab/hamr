@@ -16,7 +16,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v104'
+POLICY='bounded-english-composed-scale-typed-v105'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -83,6 +83,7 @@ HOARSE_REPORT=re.compile(r"\b(?:said|asked|answered|spoke|replied|added|continue
                         r"(?:[ \t,]+[\w'’\-]+){0,3}[ \t,]+(?P<adverb>hoarsely)(?![\w'’\-])",re.I)
 HORSLEY=re.compile(r"(?<![\w'’\-])horsley(?![\w'’\-])",re.I)
 SPECIAL_NEGATIVES={"can't":'can',"won't":'will',"shan't":'shall'}
+FIRST_PERSON_DUNNO = re.compile(r"(?<![\w./'’\-‐‑])([Ii])[ \t]+dunno(?![\w/'’\-‐‑]|\.\w)")
 HAVE_CONTRACTIONS = {word+"'ve":(word,'have') for word in
                      ('i','you','we','they','could','should','would','might','must')}
 SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored','harbouring':'harboring',
@@ -1035,6 +1036,8 @@ def comparison_tokens(text):
     text=SPOKEN_PERCENT.sub('percent',PRINTED_PERCENT.sub(' percent',text))
     text=SPOKEN_PARENTHESIS.sub(r'\1 parenthesis',text)
     text=PENCE_COMPOUND.sub(r'\1 pence',text)
+    # Preserve the explicit subject and negation of this reduced spoken form.
+    text=FIRST_PERSON_DUNNO.sub(r'\1 do not know',text)
     text=text.lower().replace('’',"'").replace('±',' plus or minus ')
     ts=[];end=0
     for match in COMPARISON_LEX.finditer(text):

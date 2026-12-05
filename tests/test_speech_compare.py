@@ -273,6 +273,20 @@ def test_bare_volt_needs_measurement_context():
     assert c('She used Volt Step.')!=c('She used Vault Step.')
 
 
+def test_first_person_dunno_retains_the_subject_and_negation():
+    from audiobook.pipeline import critical
+
+    printed = '“I dunno… I guess it just felt right?”'
+    assert c(printed)==c('I don’t know. I guess it just felt right.')
+    assert c(printed)==c('I do not know. I guess it just felt right.')
+    assert negations(c(printed))==1
+    assert 'negation' in critical(printed,'I know. I guess it just felt right.')
+    assert c('I dunno yet.')!=c('You do not know yet.')
+    assert c('I, Dunno, object.')!=c('I do not know. Object.')
+    assert c('I Dunno.')!=c('I do not know.')
+    assert c('I dunno.md')!=c('I do not know.md')
+
+
 def test_book_identifier_formatting_preserves_each_digit_and_distinct_counts():
     assert c('ISBN: 9781122334455')==c('ISBN 978-1122-334455')
     assert quantities(c('ISBN: 9781122334455'))!=quantities(c('ISBN 978-1122-3344550'))
