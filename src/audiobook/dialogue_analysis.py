@@ -2244,6 +2244,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     block_scenes = {}
     scene = 0
     previous_chapter = None
+    recording_boundaries = set()
+    if identity_revision>=299:
+        from .dialogue_continuity import recorded_lesson_boundaries
+
+        recording_boundaries.update(recorded_lesson_boundaries(document.blocks))
     for block in document.blocks:
         chapter = block.locator.get('chapter_id') or block.chapter
         printed_boundary, viewpoint = heading(block)
@@ -3046,7 +3051,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             fixed.update(saved_merges)
         titled,redirected,local_titles = reconcile_titles(scenes,reports,bindings,roles,fixed,distinct=distinct,
                                              origin_roles=origin_roles,bracketed_names=identity_revision>=104,
-                                             elder_title=identity_revision>=203)
+                                             elder_title=identity_revision>=203,source_stops=recording_boundaries)
         approved.extend(titled)
         for report,owner,evidence in local_titles:
             fragment = turns[report['turn']]
@@ -3980,6 +3985,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             title_handoffs = list(recognized_title_speakers(sequence))
             title_fragments.update(identifier for _,_,identifiers in title_handoffs for identifier in identifiers)
             handoffs = chain(handoffs,title_handoffs,companion_outcries)
+        if identity_revision>=299:
+            from .dialogue_continuity import credited_speaker_handoffs
+
+            credits = list(credited_speaker_handoffs(sequence,reports))
+            title_fragments.update(identifier for _,_,identifiers in credits for identifier in identifiers)
+            handoffs = chain(credits,handoffs)
         if identity_revision>=229:
             from .dialogue_continuity import remembered_parent_speakers
 

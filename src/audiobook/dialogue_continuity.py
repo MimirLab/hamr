@@ -4,7 +4,7 @@ import re
 from .cast_sequence import REPORT, SourceSequence
 from .core import digest
 from .dialogue_analysis import visible_source
-from .dialogue_identity import PERSON_TOKEN, heading, scene_scope
+from .dialogue_identity import PERSON_TOKEN, heading, person_name, scene_scope
 
 
 PLACE = rf'{PERSON_TOKEN}(?:[ \t]+(?:(?:of|the|in|at|and|on)[ \t]+)*{PERSON_TOKEN}){{1,5}}'
@@ -23,6 +23,10 @@ RESUMES_PERFORMANCE = re.compile(r'(?:(?:So|Now),?[ \t]+)?Here is my (?P<form>[a
 STAGE_PAUSE = re.compile(r'(?:He|She) paused\.[ \t]+[^.!?\n]{1,100}\.[ \t]*')
 SOLE_PERFORMER = re.compile(r'(?:A single|One)\b[^.!?\n]{1,120}\b(?:stage|dais|platform|podium)\b',re.I)
 NUMBERED_SECTION = re.compile(r'\d+\.[ \t]+[^.!?\r\n]{1,100}')
+AUTHOR_CREDIT = re.compile(rf'(?:Primary )?Author:[ \t]+(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{1,2}})')
+RECORDING_CLOSED = re.compile(
+    r'\b(?:the|this|that) (?:recording|projection|playback|lesson|broadcast|presentation) '
+    r'(?:(?:had|finally|then) )?(?:ended|stopped|cut out|went silent|faded (?:out|away))\b',re.I)
 PERFORMS = re.compile(
     r'(?P<actor>He|She) (?:(?:breathed (?:out|in)|took a breath) and )?'
     r'(?:raised|held out|held up|opened) (?:his|her) (?P<gesture>hands|palms)\b')
@@ -63,6 +67,134 @@ SHAKES = re.compile(r'\b(?:trembl\w*|shudder\w*|shook|shaking)\b',re.I)
 def verified_parts(blocks):
     return [{'block':b.id,'start':0,'end':len(b.source),'visible_sha256':digest(visible_source(b).encode())}
             for b in blocks]
+
+
+def recorded_lesson_boundaries(blocks):
+    """Keep bare titles inside a credited recording when the source closes it."""
+    active = None
+    previous_chapter = None
+    for index,block in enumerate(blocks):
+        chapter = block.locator.get('chapter_id') or block.chapter
+        if chapter!=previous_chapter:
+            active = None
+        previous_chapter = chapter
+        if block.role!='body' or block.issue:
+            continue
+        text = visible_source(block).strip()
+        if AUTHOR_CREDIT.fullmatch(text):
+            active = index
+        elif active is not None and index-active<=80 and RECORDING_CLOSED.match(text):
+            yield block.id
+            active = None
+
+
+def credited_speaker_handoffs(sequence, reports):
+    """Follow a printed author who identifies himself in an illustrated or recorded lesson."""
+    def explicit(fragment):
+        report = reports.get(fragment['id'])
+        return (report if report and report['basis']=='explicit_reporting_clause'
+                and not report.get('voice_source') else None)
+
+    def named_owner(index, scene, introduction, name):
+        group = sequence.turns.get(index,())
+        if not group or group[0]['scene'] not in (scene,scene+1):
+            return None
+        row = sequence.row(index,group[0]['scene'],len(group))
+        if row and any(introduction.search(row.words(part)) for part in range(len(group))):
+            owners = {sequence.speaker(q) for q in group if (tag:=explicit(q)) and tag['actor']==name}
+            if len(owners)==1:
+                return next(iter(owners))
+        return None
+
+    blocks = sequence.blocks
+    for credit_index,credit in enumerate(blocks):
+        if (not (match:=AUTHOR_CREDIT.fullmatch(credit.source)) or not sequence.text(credit_index)
+                or sequence.positions[credit.id]):
+            continue
+        name = person_name(match['name'])
+        if not name:
+            continue
+        scene = sequence.scenes[credit.id]
+        introduction = re.compile(rf'(?<!\w)I, {re.escape(name)},[ \t]+[a-z]')
+        title = 'the '+name.split()[0]
+        reminder = re.compile(rf'\b(?:this|that) (?:man|woman|person) was {re.escape(title)}\b')
+        for index in range(credit_index+2,min(credit_index+25,len(blocks))):
+            if sequence.scenes[blocks[index].id]!=scene:
+                break
+            row = sequence.row(index,scene,1)
+            earlier = sequence.turns.get(index-1,())
+            if not (row and not (row.before.strip() or row.after.strip())
+                    and introduction.search(row.words()) and not explicit(row.quotes[0])
+                    and earlier and (lead:=explicit(earlier[0])) and lead['actor'].startswith('the ')
+                    and sequence.row(index-1,scene,len(earlier))
+                    and (descriptor:=sequence.speaker(earlier[0]))
+                    and scene_scope(sequence.roles[descriptor])==scene):
+                continue
+            restatement = re.compile(rf'(?<!\w)I, {re.escape(name)}(?:, [a-z]|\.(?:\s|$))')
+            confirmation = next(((pos,owner) for pos in range(index+1,min(index+14,len(blocks)))
+                                 if (owner:=named_owner(pos,scene,restatement,name))),None)
+            if confirmation is None:
+                continue
+            proof_index,owner = confirmation
+            if scene_scope(sequence.roles[owner]) is not None:
+                continue
+            opening = [q for pos in range(credit_index+1,index) for q in sequence.turns.get(pos,())]
+            if any((tag:=explicit(q)) and tag['actor']!=lead['actor'] for q in opening):
+                continue
+            alternate = re.compile(
+                rf'\b(?:another|the (?:other|new|next)) {re.escape(lead["actor"][4:])}\b',re.I)
+            if any(alternate.search(sequence.text(pos) or '') for pos in range(credit_index+1,index)):
+                continue
+            shared_proof = [credit,blocks[index-1],blocks[index],blocks[proof_index]]
+            for fragment in (*opening,row.quotes[0]):
+                pos = sequence.order[fragment['parts'][0]['block']]
+                pair = sequence.row(pos,scene,2)
+                voice_aside = (pair and fragment is pair.quotes[1] and not pair.after.strip()
+                               and sequence.speaker(pair.quotes[0])==descriptor
+                               and POSSESSIVE_VOICE_REPORT.fullmatch(pair.text,pair.parts[0]['end'],pair.parts[1]['start']))
+                if fragment is row.quotes[0] or sequence.speaker(fragment)==descriptor or voice_aside:
+                    yield [(fragment,owner)],verified_parts(
+                        {b.id:b for b in (*shared_proof,blocks[pos])}.values()),{fragment['id']}
+
+            # The title belongs to this recording only. A title in a later
+            # scene needs the full, independently reported self-identification.
+            short = title.casefold()
+            rival = re.compile(rf'\b(?:another|the (?:other|new|next|former)) {re.escape(title[4:])}\b',re.I)
+            continued_report = re.compile(
+                rf' [ \t]*(?:said|snapped|proclaimed) {re.escape(title)}'
+                r'(?:, (?:nostrils flaring|(?:frowning|nodding|smiling)(?: [a-z]+ly)?))?\.[ \t]*',re.I)
+            for scope,first,last in ((scene,index+2,proof_index),
+                                    (sequence.scenes[blocks[proof_index].id],proof_index+1,
+                                     min(proof_index+40,len(blocks)))):
+                if first<proof_index and not reminder.search(sequence.text(index+1) or ''):
+                    continue
+                for pos in range(first,last):
+                    block = blocks[pos]
+                    if sequence.scenes[block.id]!=scope or not (prose:=sequence.text(pos)):
+                        break
+                    group = sequence.turns.get(pos,())
+                    if any((tag:=explicit(q)) and tag['actor'].casefold() not in (short,name.casefold())
+                           for q in group):
+                        break
+                    if rival.search(prose) or RECORDING_CLOSED.search(prose):
+                        break
+                    current = {sequence.speaker(q) for q in group
+                               if (tag:=explicit(q)) and tag['actor'].casefold()==short}
+                    if len(current)>1:
+                        continue
+                    old = next(iter(current),None)
+                    pair = sequence.row(pos,scope,2)
+                    continuous = (pair and not pair.after.strip() and continued_report.fullmatch(
+                        pair.text,pair.parts[0]['end'],pair.parts[1]['start']))
+                    witnesses = [*shared_proof,block]
+                    if pos<proof_index:
+                        witnesses.append(blocks[index+1])
+                    for fragment in group:
+                        speaker = sequence.speaker(fragment)
+                        if speaker!=owner and (old and speaker==old or continuous and speaker is None):
+                            yield [(fragment,owner)],verified_parts(
+                                {b.id:b for b in witnesses}.values()),{fragment['id']}
+            break
 
 
 def destination_words(place):

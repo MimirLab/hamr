@@ -389,7 +389,7 @@ def bracketed_surname_reports(text, name, full_label, by_label, printings):
 
 
 def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, origin_roles=frozenset(),
-                     bracketed_names=False, elder_title=False):
+                     bracketed_names=False, elder_title=False, source_stops=frozenset()):
     """Use the exact name in title compounds and limit bare offices to one scene."""
     forms = defaultdict(set)
     families = defaultdict(set)
@@ -405,6 +405,7 @@ def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, 
     observations = []
     spoken_scenes = []
     all_styles = defaultdict(set)
+    scoped_stops = {}
     titled_labels = {form for matches in forms.values() for form,_ in matches}
     for _,text,quotes,locations in scenes:
         by_label = defaultdict(list)
@@ -418,7 +419,10 @@ def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, 
             all_styles[style[1].split()[-1]].add(style)
         if printings and (by_label.keys() & titled_labels
                           or any(label.startswith('the ') and label[4:] in OFFICES for label in by_label)):
-            observations.append((quotes[0]['fragment']['scene'],text,by_label,printings))
+            scene = quotes[0]['fragment']['scene']
+            observations.append((scene,text,by_label,printings))
+            if source_stops:
+                scoped_stops[scene] = [start for block,start,_ in locations if block.id in source_stops]
 
     links = []
     redirected = {}
@@ -476,13 +480,21 @@ def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, 
 
     # A bare office is usable only here, with one printed candidate and
     # nearby reports. Subsequent scenes have their own evidence and office.
-    for scene,text,by_label,printings in observations:
+    def bind_offices(scene, text, by_label, printings, interval=None):
+        if interval:
+            first,last = interval
+            printings = {style:[part for part in proofs if first<=part['offset']<last]
+                         for style,proofs in printings.items()}
+            by_label = {label:[row for row in reports if first<=row['scene_mention'][0]<last]
+                        for label,reports in by_label.items()}
         offices = defaultdict(list)
-        for style in printings:
-            offices[style[0]].append(style)
-        replacements = {TITLES.get(match[1].casefold()) for match in REPLACEMENT.finditer(text)}
+        for style,proofs in printings.items():
+            if proofs:
+                offices[style[0]].append(style)
+        source = text[slice(*interval)] if interval else text
+        replacements = {TITLES.get(match[1].casefold()) for match in REPLACEMENT.finditer(source)}
         for label,spoken in by_label.items():
-            if not label.startswith('the ') or (title:=label[4:]) not in OFFICES:
+            if not spoken or not label.startswith('the ') or (title:=label[4:]) not in OFFICES:
                 continue
             if title in replacements or len(offices[title])!=1:
                 continue
@@ -496,7 +508,20 @@ def reconcile_titles(scenes, reports, bindings, roles, fixed, *, distinct=None, 
             near = [min(((abs(proof['offset']-row['scene_mention'][0]),row,proof)
                          for proof in printings[style]),key=lambda match:match[0]) for row in spoken]
             if max(match[0] for match in near)<=1800:
-                _,report,proof = min(near,key=lambda match:match[0])
-                bind(old,next(iter(candidates)),label,proof,report,text,'scoped_title')
+                owner = next(iter(candidates))
+                if interval:
+                    if old!=owner and old not in fixed and not (distinct and distinct(old,owner)):
+                        bracketed.extend((report,owner,[proof]) for _,report,proof in near)
+                else:
+                    _,report,proof = min(near,key=lambda match:match[0])
+                    bind(old,owner,label,proof,report,text,'scoped_title')
+
+    for scene,text,by_label,printings in observations:
+        if stops:=scoped_stops.get(scene):
+            edges = (0,*stops,len(text))
+            for first,last in zip(edges,edges[1:]):
+                bind_offices(scene,text,by_label,printings,(first,last))
+        else:
+            bind_offices(scene,text,by_label,printings)
 
     return links,redirected,bracketed
