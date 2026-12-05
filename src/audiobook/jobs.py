@@ -442,29 +442,35 @@ def valid_clip(store,k,*,voice_sha256=None,fresh=False):
     receipt_path, pcm = p/'receipt.json', p/'audio.pcm'
     cache = getattr(store,'clip_receipt_cache',None)
     try:
-        stamp = regular_file_stamp(receipt_path), regular_file_stamp(pcm)
-        if cache is not None and not fresh:
-            cached = cache.get(k)
-            if cached and cached[0]==stamp:
-                receipt = cached[1]
-                return deepcopy(receipt) if voice_sha256 is None or receipt.get('voice_sha256')==voice_sha256 else None
-        if cache is not None:
-            cache.pop(k,None)
-        r=loadjson(receipt_path)
-        if not isinstance(r,dict):return None
-        if voice_sha256 is not None and r.get('voice_sha256')!=voice_sha256:return None
-        import math
-        if type(r.get('samples')) is not int or not 0<r['samples']<=RATE*125 or type(r.get('sample_rate')) is not int or r['sample_rate']!=RATE:return None
-        if type(r.get('seconds')) not in (float,int) or not math.isfinite(r['seconds']) or abs(r['seconds']-r['samples']/RATE)>.001:return None
-        if pcm.stat().st_size!=r['samples']*2 or filehash(pcm)!=r['sha256'] or r['key']!=k: return None
-        if stamp!=(regular_file_stamp(receipt_path),regular_file_stamp(pcm)): return None
-        if cache is not None:
-            # This is only a hint for repeated scans in the same process.
-            if len(cache)>=MAX_CACHED_CLIP_RECEIPTS:
-                cache.pop(next(iter(cache)))
-            cache[k] = stamp,deepcopy(r)
-        return r
-    except (OSError,ValueError,KeyError): return None
+        for _ in range(2):
+            stamp = regular_file_stamp(receipt_path), regular_file_stamp(pcm)
+            if cache is not None and not fresh:
+                cached = cache.get(k)
+                if cached and cached[0]==stamp:
+                    receipt = cached[1]
+                    return deepcopy(receipt) if voice_sha256 is None or receipt.get('voice_sha256')==voice_sha256 else None
+            if cache is not None:
+                cache.pop(k,None)
+            r=loadjson(receipt_path)
+            if not isinstance(r,dict):return None
+            if voice_sha256 is not None and r.get('voice_sha256')!=voice_sha256:return None
+            import math
+            if type(r.get('samples')) is not int or not 0<r['samples']<=RATE*125 or type(r.get('sample_rate')) is not int or r['sample_rate']!=RATE:return None
+            if type(r.get('seconds')) not in (float,int) or not math.isfinite(r['seconds']) or abs(r['seconds']-r['samples']/RATE)>.001:return None
+            if pcm.stat().st_size!=r['samples']*2 or filehash(pcm)!=r['sha256'] or r['key']!=k: return None
+            if stamp!=(regular_file_stamp(receipt_path),regular_file_stamp(pcm)):
+                # Linking a take into another review changes its metadata. Read
+                # both files again and require a stable, matching pair.
+                continue
+            if cache is not None:
+                # This is only a hint for repeated scans in the same process.
+                if len(cache)>=MAX_CACHED_CLIP_RECEIPTS:
+                    cache.pop(next(iter(cache)))
+                cache[k] = stamp,deepcopy(r)
+            return r
+    except (OSError,ValueError,KeyError):
+        return None
+    return None
 
 
 def valid_take(store,job,unit,clip,*,fresh=False):

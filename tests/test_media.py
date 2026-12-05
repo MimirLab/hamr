@@ -1,6 +1,7 @@
 """Real FFmpeg/MP4 controls; tone PCM tests packaging, never TTS quality."""
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import numpy as np
 import pytest
 from mutagen.mp4 import MP4
 from PIL import Image
+from audiobook import jobs
 from audiobook.backend import validate_pcm
 from audiobook.core import Store,RATE,atomic,writejson,Error,filehash
 from audiobook.jobs import create,clip_key,render,repair,valid_clip,verify_publication
@@ -25,6 +27,34 @@ def prepared(tmp_path,source):
         key=clip_key(u,job);_,receipt=validate_pcm(data);receipt['key']=key
         atomic(store.root/'clips'/key/'audio.pcm',data);writejson(store.root/'clips'/key/'receipt.json',receipt)
     return store,job
+
+
+@pytest.mark.parametrize('change', ['link', 'replace'])
+def test_saved_take_check_handles_a_change_during_hashing(tmp_path, monkeypatch, change):
+    source = tmp_path/'book.txt'
+    source.write_text('A complete source passage.\n')
+    store, job = prepared(tmp_path, source)
+    unit = job['plan']['utterances'][0]
+    clip = clip_key(unit, job)
+    audio = store.root/'clips'/clip/'audio.pcm'
+    expected = valid_clip(store, clip, fresh=True)
+    changed = False
+
+    def concurrent_review(path):
+        nonlocal changed
+        checksum = filehash(path)
+        if not changed and path == audio:
+            changed = True
+            if change == 'link':
+                os.link(audio, tmp_path/'checked-playback.pcm')
+            else:
+                atomic(audio, bytes(audio.stat().st_size))
+        return checksum
+
+    monkeypatch.setattr(jobs, 'filehash', concurrent_review)
+    checked = valid_clip(store, clip, fresh=True)
+    assert changed
+    assert checked == (expected if change == 'link' else None)
 
 
 @pytest.mark.parametrize('count',[254,255,256])
