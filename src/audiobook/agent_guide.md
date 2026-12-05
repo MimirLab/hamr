@@ -36,7 +36,7 @@ Use `hamr cast tickets --json` to read the local development queue for confirmed
 
 For shared review work, use the project’s common SQLite file with `--claim-store FILE`. Read current owners and replay verdicts with `hamr cast tickets --claim-store FILE`. Run `hamr cast claim TICKET... --verify --owner THREAD_ID --claim-store FILE` on the current build before patching. The replay sets aside overlapping manual speaker spans and records whether the exact ranges still reproduce. Work only on the returned claim's tickets. Investigate inconclusive ranges using their source evidence.
 
-Use `cast complete-claim CLAIM --owner THREAD_ID --claim-store FILE --result COMMIT` to record a verified fix or `cast release-claim CLAIM --owner THREAD_ID --claim-store FILE` to return unfinished work. Overlap is checked against exact source ranges across job copies. Use `cast verify-ticket TICKET... --source-only` to check source rules independently.
+Use `cast complete-claim CLAIM --owner THREAD_ID --claim-store FILE --result COMMIT` to record a verified fix or `cast release-claim CLAIM --owner THREAD_ID --claim-store FILE` to return unfinished work. Overlap is checked against exact source ranges across job copies. Use `cast verify-ticket TICKET... --owner THREAD_ID --claim-store FILE` to publish a recheck without claiming work. Add `--source-only` to check the current source rules independently of saved model decisions.
 
 For an explicit series link use `action: "series"`, the destination `role`, and the chosen `from_job` and `from_role` from the same local state. The applied link copies the exact saved reference and transcript into durable local state. A role edit with an empty `voice` switches that role to automatic casting.
 

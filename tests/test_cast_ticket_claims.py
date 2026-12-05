@@ -159,14 +159,25 @@ def test_verify_replays_current_rules_without_overriding_the_exact_tickets(tmp_p
             row['plan_sha256'] for row in batch['checks']]
         stale_only = verified_claim(stale,owner='thread-B')
         assert stale_only['claim'] is None
-        assert verified_claim(masked,owner='thread-B',status=2)['error']['code']=='cast_claim_conflict'
-        refreshed = cast_ticket_claims.claims(shared)
-        assert refreshed['claims']==saved['claims']
-        assert refreshed['checks'][:-1]==saved['checks']
-        later = refreshed['checks'][-1]
+        with_alternate_plan = cast_ticket_claims.claims(shared)
+        later = with_alternate_plan['checks'][-1]
+        assert len(with_alternate_plan['checks'])==4
         assert later['checked_by']=='thread-B'
         assert later['plan_sha256']==stale_only['checks'][0]['plan_sha256']
         assert later['plan_sha256']!=batch['checks'][0]['plan_sha256']
-        assert verified_claim(stale,owner='thread-B')==stale_only
-        assert cast_ticket_claims.claims(shared)==refreshed
+        assert verified_claim(masked,owner='thread-B',status=2)['error']['code']=='cast_claim_conflict'
+
+        recheck = ['--home',str(home),'cast','verify-ticket',*(t['id'] for t in (stale,masked,missing)),
+                   '--source-only','--claim-store',str(shared),'--json']
+        assert main(recheck)==2
+        assert 'Pass both' in json.loads(capsys.readouterr().out)['error']['message']
+        assert main([*recheck,'--owner','thread-C'])==0
+        assert json.loads(capsys.readouterr().out)['checks']==batch['checks']
+        refreshed = cast_ticket_claims.claims(shared)
+        assert refreshed['claims']==saved['claims']
+        assert len(refreshed['checks'])==4
+        tickets = cast_tickets.inspect(store,claim_store=shared)['tickets']
+        assert all(row['verification']['checked_by']=='thread-C' for row in tickets)
+        assert [row['verification']['plan_sha256'] for row in tickets]==[
+            row['plan_sha256'] for row in batch['checks']]
         assert store.get(job['id'])['plan']['plan_sha256']==job['plan']['plan_sha256']

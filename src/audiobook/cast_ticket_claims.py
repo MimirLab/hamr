@@ -22,8 +22,9 @@ def claims(path):
             if 'cast_claims' in tables:
                 result['claims'] = _records(db)
             if 'cast_ticket_checks' in tables:
-                result['checks'] = [json.loads(payload) for payload, in db.execute(
-                    'SELECT payload FROM cast_ticket_checks ORDER BY rowid')]
+                checks = (json.loads(payload) for payload, in db.execute(
+                    'SELECT payload FROM cast_ticket_checks ORDER BY rowid'))
+                result['checks'] = sorted(checks,key=lambda row: row['checked_at'])
             return result
     except sqlite3.Error as exc:
         raise Error('cast_claim_store',f'Could not read the shared claims file: {exc}.') from exc
@@ -75,22 +76,29 @@ def annotate(tickets, path):
             ticket['verification'] = check
 
 
-def verify_and_claim(store,path,ids,owner,*,reopen=False):
-    """Publish the preflight, then reserve only reproducible defects."""
+def verify_and_record(store,path,ids,owner,*,source_only=False):
+    """Publish the exact replay without reserving any source ranges."""
     from .cast_ticket_check import verify
 
     owner = owner.strip()
     if not owner or not ids:
         raise Error('cast_claim','Provide an owner and at least one speaker ticket.')
-    result = verify(store,ids)
-    checked_at = time.time()
+    result = verify(store,ids,source_only=source_only)
     with _writer(path) as db:
+        checked_at = time.time()
         db.execute('CREATE TABLE IF NOT EXISTS cast_ticket_checks '
                    '(id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
         for check in result['checks']:
             payload = {**check,'checked_by':owner,'checked_at':checked_at}
-            db.execute('INSERT INTO cast_ticket_checks VALUES (?,?) ON CONFLICT(id) DO NOTHING',
+            db.execute('INSERT INTO cast_ticket_checks VALUES (?,?) '
+                       'ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',
                        (key(check),dumps(payload)))
+    return result
+
+
+def verify_and_claim(store,path,ids,owner,*,reopen=False):
+    """Publish the preflight, then reserve only reproducible defects."""
+    result = verify_and_record(store,path,ids,owner)
     remaining = [check['ticket'] for check in result['checks'] if check['status']=='still_wrong']
     result['claim'] = claim(store,path,remaining,owner,reopen=reopen) if remaining else None
     return result

@@ -469,6 +469,8 @@ def parser():
     z=cast_commands.add_parser('verify-ticket',help='Check speaker tickets against the current planner')
     z.add_argument('tickets',nargs='+',metavar='TICKET')
     z.add_argument('--source-only',action='store_true',help='Check source rules without replaying saved model decisions')
+    z.add_argument('--claim-store',type=Path,help='Record the recheck in this shared SQLite file without taking a claim')
+    z.add_argument('--owner',help='Unique worker or thread ID for a shared recheck')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     z=cast_commands.add_parser('claims',help='Show attribution claims and their results')
     z.add_argument('--claim-store',type=Path,required=True,help='Shared SQLite file for attribution claims')
@@ -840,7 +842,11 @@ def dispatch(argv=None):
             elif a.cast_command=='verify-ticket':
                 from .cast_ticket_check import verify
 
-                emit(verify(s,a.tickets,source_only=a.source_only),True)
+                if (a.claim_store is None)!=(a.owner is None):
+                    raise Error('cast_claim','Pass both --claim-store and --owner to record a shared recheck.')
+                result = (cast_ticket_claims.verify_and_record(s,a.claim_store,a.tickets,a.owner,source_only=a.source_only)
+                          if a.claim_store is not None else verify(s,a.tickets,source_only=a.source_only))
+                emit(result,True)
             else:
                 emit(cast_tickets.report(s,a.job,a.expect_revision,a.occurrence,a.expected,a.reason),True)
         elif a.command=='cast':
