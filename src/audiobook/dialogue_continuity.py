@@ -27,6 +27,12 @@ AUTHOR_CREDIT = re.compile(rf'(?:Primary )?Author:[ \t]+(?P<name>{PERSON_TOKEN}(
 RECORDING_CLOSED = re.compile(
     r'\b(?:the|this|that) (?:recording|projection|playback|lesson|broadcast|presentation) '
     r'(?:(?:had|finally|then) )?(?:ended|stopped|cut out|went silent|faded (?:out|away))\b',re.I)
+INSTRUCTOR_PAUSE = re.compile(r'(?:He|She) (?:paused|took a breath)\.[ \t]*')
+INSTRUCTOR_REACTION = re.compile(r'(?:His|Her) nostrils flared\.[ \t]*')
+SELF_REFERENCED_RECORDING = re.compile(r'\bthis (?:[a-z]+ ){0,2}recording\b',re.I)
+PLAYBACK_SKIP = re.compile(
+    rf'(?P<viewer>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) skipped past (?:that|it)(?: too)?'
+    r'(?: since (?:he|she|they) had it already)?\.[ \t]+Then[—–][ \t]*')
 PERFORMS = re.compile(
     r'(?P<actor>He|She) (?:(?:breathed (?:out|in)|took a breath) and )?'
     r'(?:raised|held out|held up|opened) (?:his|her) (?P<gesture>hands|palms)\b')
@@ -88,7 +94,36 @@ def recorded_lesson_boundaries(blocks):
             active = None
 
 
-def credited_speaker_handoffs(sequence, reports):
+def credited_continuation(sequence, pos, scene, recorded_actors, report):
+    """Keep the established voice after a stage direction or a playback skip."""
+    row = sequence.row(pos,scene,1)
+    if not row or row.after.strip() or sequence.speaker(row.quotes[0]) or report(row.quotes[0]):
+        return None
+    preceding = sequence.turns.get(pos-1,())
+    earlier_speakers = {tag['actor'].casefold() for q in preceding if (tag:=report(q))}
+    if not earlier_speakers or not earlier_speakers<=recorded_actors or not sequence.row(pos-1,scene,len(preceding)):
+        return None
+    if (INSTRUCTOR_PAUSE.fullmatch(row.before)
+            or INSTRUCTOR_REACTION.fullmatch(row.before) and SELF_REFERENCED_RECORDING.search(row.words())):
+        return row.quotes[0],sequence.blocks[pos-1:pos+1]
+    if (not (skip:=PLAYBACK_SKIP.fullmatch(row.before)) or skip['viewer'].casefold() in recorded_actors
+            or skip['viewer'] not in sequence.names(scene)):
+        return None
+    for idx in (pos+1,pos+2):
+        other = sequence.turns.get(idx,())
+        if other:
+            reports = {tag['actor'].casefold() for q in other if (tag:=report(q))}
+            following = sequence.row(idx,scene,len(other))
+            if following and not RECORDING_CLOSED.search(following.before) and reports and reports<=recorded_actors:
+                return row.quotes[0],sequence.blocks[pos-1:idx+1]
+            return None
+        if (not (reaction:=sequence.text(idx)) or len(reaction)>35 or RECORDING_CLOSED.search(reaction)
+                or sequence.scenes[sequence.blocks[idx].id]!=scene):
+            return None
+    return None
+
+
+def credited_speaker_handoffs(sequence, reports, *, continuations=False):
     """Follow a printed author who identifies himself in an illustrated or recorded lesson."""
     def explicit(fragment):
         report = reports.get(fragment['id'])
@@ -118,7 +153,10 @@ def credited_speaker_handoffs(sequence, reports):
         introduction = re.compile(rf'(?<!\w)I, {re.escape(name)},[ \t]+[a-z]')
         title = 'the '+name.split()[0]
         reminder = re.compile(rf'\b(?:this|that) (?:man|woman|person) was {re.escape(title)}\b')
-        for index in range(credit_index+2,min(credit_index+25,len(blocks))):
+        end = next((pos for pos in range(credit_index+1,min(credit_index+80,len(blocks)))
+                    if (source:=sequence.text(pos)) and
+                    (RECORDING_CLOSED.match(source) or AUTHOR_CREDIT.fullmatch(source))),len(blocks))
+        for index in range(credit_index+2,min(credit_index+25,end)):
             if sequence.scenes[blocks[index].id]!=scene:
                 break
             row = sequence.row(index,scene,1)
@@ -131,7 +169,7 @@ def credited_speaker_handoffs(sequence, reports):
                     and scene_scope(sequence.roles[descriptor])==scene):
                 continue
             restatement = re.compile(rf'(?<!\w)I, {re.escape(name)}(?:, [a-z]|\.(?:\s|$))')
-            confirmation = next(((pos,owner) for pos in range(index+1,min(index+14,len(blocks)))
+            confirmation = next(((pos,owner) for pos in range(index+1,min(index+14,end))
                                  if (owner:=named_owner(pos,scene,restatement,name))),None)
             if confirmation is None:
                 continue
@@ -159,13 +197,14 @@ def credited_speaker_handoffs(sequence, reports):
             # The title belongs to this recording only. A title in a later
             # scene needs the full, independently reported self-identification.
             short = title.casefold()
+            actors = {short,name.casefold()}
             rival = re.compile(rf'\b(?:another|the (?:other|new|next|former)) {re.escape(title[4:])}\b',re.I)
             continued_report = re.compile(
                 rf' [ \t]*(?:said|snapped|proclaimed) {re.escape(title)}'
                 r'(?:, (?:nostrils flaring|(?:frowning|nodding|smiling)(?: [a-z]+ly)?))?\.[ \t]*',re.I)
             for scope,first,last in ((scene,index+2,proof_index),
                                     (sequence.scenes[blocks[proof_index].id],proof_index+1,
-                                     min(proof_index+40,len(blocks)))):
+                                     min(proof_index+40,end))):
                 if first<proof_index and not reminder.search(sequence.text(index+1) or ''):
                     continue
                 for pos in range(first,last):
@@ -173,10 +212,10 @@ def credited_speaker_handoffs(sequence, reports):
                     if sequence.scenes[block.id]!=scope or not (prose:=sequence.text(pos)):
                         break
                     group = sequence.turns.get(pos,())
-                    if any((tag:=explicit(q)) and tag['actor'].casefold() not in (short,name.casefold())
+                    if any((tag:=explicit(q)) and tag['actor'].casefold() not in actors
                            for q in group):
                         break
-                    if rival.search(prose) or RECORDING_CLOSED.search(prose):
+                    if rival.search(prose):
                         break
                     current = {sequence.speaker(q) for q in group
                                if (tag:=explicit(q)) and tag['actor'].casefold()==short}
@@ -189,6 +228,10 @@ def credited_speaker_handoffs(sequence, reports):
                     witnesses = [*shared_proof,block]
                     if pos<proof_index:
                         witnesses.append(blocks[index+1])
+                    if continuations and (resumption:=credited_continuation(sequence,pos,scope,actors,explicit)):
+                        fragment,proof = resumption
+                        yield [(fragment,owner)],verified_parts(
+                            {b.id:b for b in (*witnesses,*proof)}.values()),set()
                     for fragment in group:
                         speaker = sequence.speaker(fragment)
                         if speaker!=owner and (old and speaker==old or continuous and speaker is None):

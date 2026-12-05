@@ -1,6 +1,6 @@
 # hamr development
 
-- Full Cast can identify a recorded instructor from an author credit and two independently supported self-identifications. An explicit end to the recording stops the instructor’s voice from carrying into later dialogue.
+- Full Cast can identify a recorded instructor from an author credit and two independently supported self-identifications. The instructor’s voice can resume after a corroborated pause or playback skip. An explicit end to the recording scopes the lesson voice to the recording.
 - Full Cast resolves an explicit pronoun thought tag when nearby narration establishes a single named speaker. It can also assign a styled skill invocation from the same character’s printed status panel and immediate action.
 - Full Cast recognizes named confirmations, spoken receiver reports, and vocal preparation as attribution cues for adjacent speech. Spoken replies and reporting narration keep their separate readings.
 - Full Cast can close a mismatched quote after a printed vocal cutoff when a direct reply identifies the named addressee. Intervening narration keeps its own reading.

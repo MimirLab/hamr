@@ -3988,7 +3988,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if identity_revision>=299:
             from .dialogue_continuity import credited_speaker_handoffs
 
-            credits = list(credited_speaker_handoffs(sequence,reports))
+            credits = list(credited_speaker_handoffs(sequence,reports,continuations=identity_revision>=300))
             title_fragments.update(identifier for _,_,identifiers in credits for identifier in identifiers)
             handoffs = chain(credits,handoffs)
         if identity_revision>=229:

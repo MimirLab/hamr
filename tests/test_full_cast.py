@@ -9597,6 +9597,7 @@ def test_scene_opening_full_name_and_short_self_introduction_match_the_named_rep
     ('Primary Author: Captain Rowan Vale','I, Captain Rowan Vale, mapped this coast.',False,True),
     ('Primary Author: Captain Rowan Vale','I, Captain Rowan Vale, mapped this coast.',True,True),
     ('Primary Author: Captain Rowan Vale','I, Captain Rowan Vale, mapped this coast.','ended',True),
+    ('Primary Author: Captain Rowan Vale','I, Captain Rowan Vale, mapped this coast.','ended_before_confirmation',False),
     ('Primary Author: Captain Rowan Vale','I, Captain Rowan Vale. I mapped this coast.',False,True),
     ('Primary Author: Captain Theo Hale','I, Captain Rowan Vale, mapped this coast.',False,False),
     ('Edited by: Captain Rowan Vale','I, Captain Rowan Vale, mapped this coast.',False,False),
@@ -9617,6 +9618,8 @@ def test_credited_instructor_names_only_the_recorded_speaker(credit,confirmation
     ]
     if later=='prior':
         blocks.insert(2,Block('other_instructor','Another old man joined the projection.',{}))
+    if later=='ended_before_confirmation':
+        blocks.insert(5,Block('end','The recording ended. Mira called for help.',{}))
     if later is True:
         blocks.extend([
             Block('arrival','Another Captain entered and stood by the door.',{}),
@@ -9646,10 +9649,56 @@ def test_credited_instructor_names_only_the_recorded_speaker(credit,confirmation
                 continue
             assert [(part,label) for part,label in speakers(after) if part==block]==[
                 (part,label) for part,label in speakers(before) if part==block]
+    elif later=='ended_before_confirmation':
+        assert {part for part,label in speakers(after) if label=='Captain Rowan Vale'}=={'full','more'}
+        assert ('first','the old man') in speakers(after)
+        assert ('second','the old man') in speakers(after)
     else:
         assert speakers(after)==speakers(before)
     assert any('said the Captain' in line['text'] and line['cast']['speaker']=='narrator'
                for line in after['utterances'])
+
+
+@pytest.mark.parametrize(('stage','closing','matched'),[
+    ('He paused. “The current will change.”','“We follow it,” said the Captain.',True),
+    ('His nostrils flared. “This old recording can only show you so much.”',
+     '“We follow it,” said the Captain.',True),
+    ('Mira skipped past that too since she had it already. Then— “The current changes here!”',
+     '“We follow it,” said the Captain.',True),
+    ('Mira skipped past that too since she had it already. Then— “The current changes here!”',
+     '“We follow it,” said Theo.',False),
+    ('Mira skipped past that too since she had it already. Then— “The current changes here!”',
+     'The recording ended. “We follow it,” said Captain Rowan Vale.',False),
+    ('His nostrils flared. “The current will change.”','“We follow it,” said the Captain.',False),
+    ('Mira paused. “The current will change.”','“We follow it,” said the Captain.',False),
+])
+def test_recorded_instructor_continues_over_printed_stage_directions(stage,closing,matched):
+    blocks = [
+        Block('viewer','“Start the lesson,” said Mira.',{}),
+        Block('credit','Primary Author: Captain Rowan Vale',{}),
+        Block('opening','“I mapped this coast,” said the old man.',{}),
+        Block('name','“It is where I, Captain Rowan Vale, spent twenty summers.”',{}),
+        Block('reaction','Mira saw this man was the Captain.',{}),
+        Block('break','***',{}),
+        Block('full','“Here is my map,” said Captain Rowan Vale. “I, Captain Rowan Vale. I mapped it.”',{}),
+        Block('lead','“Watch the channel,” said the Captain.',{}),
+        Block('stage',stage,{}),
+        Block('finish',closing,{}),
+    ]
+    document = Document('The Channel','text','continuing-credited-instructor',blocks)
+    before,after = (plan(document,{'full_cast':True},rule_revision=revision)
+                    for revision in ('faithful-416','faithful-417'))
+    def speakers(result):
+        cast = result['full_cast']
+        roles = {role['id']:role['label'] for role in cast['roles']}
+        return {q['id']:(q['parts'],roles.get(q['speaker'])) for q in cast['quotation_fragments']}
+
+    prior,current = speakers(before),speakers(after)
+    changes = [row for quote,row in current.items() if row!=prior[quote]]
+    assert changes==([([{'block':'stage','start':stage.index('“'),'end':len(stage)}],'Captain Rowan Vale')]
+                      if matched else [])
+    assert any(stage.split('“')[0].strip() in utterance['text']
+               and utterance['cast']['speaker']=='narrator' for utterance in after['utterances'])
 
 
 @pytest.mark.parametrize(('declaration','earlier_action','resumed_action','following_speaker','resolved'),[
