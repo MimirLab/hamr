@@ -361,6 +361,60 @@ def test_repeated_word_timing_checks_advance_past_cached_disagreements(case,monk
         [u['id'] for u in units] if invalid_coarse else [])
 
 
+def test_word_timing_keeps_valid_earlier_observers_when_a_new_checker_is_configured(case,monkeypatch):
+    from audiobook import checks_setup
+
+    store,jid,primary,_,_,clips = case
+    job = store.get(jid)
+    first,second = job['plan']['utterances'][:2]
+    first['text'],second['text'] = ('Lanterns burned softly.', 'Candles flickered quietly.')
+    for unit in (first,second):
+        unit['protected_counts'] = []
+    job['plan']['utterances'] = [first,second]
+    store.save(job)
+    clips()
+    coarse_path = Path('/independent-model')
+    coarse = {'model_files':{'model.bin':'distinct coarse model'}}
+    older_path = store.root/'earlier'
+    current_path = store.root/'current'
+    earlier = {'model_files':{'model.bin':'earlier timed model'},'device':'cuda'}
+    current = {'model_files':{'model.bin':'current timed model'},'device':'cpu'}
+    for path in (older_path,current_path):
+        path.mkdir()
+        (path/'model.bin').touch()
+    settings = {'word_timing_model':str(older_path)}
+    monkeypatch.setattr(checks_setup,'configured',lambda _:settings)
+    monkeypatch.setattr(cache,'observer_identity',lambda _,model,worker:
+                        {coarse_path:coarse,older_path:earlier,current_path:current}.get(model,primary))
+
+    def observation(text):
+        return {'text':text,'segments':[{'text':text,'start':0,'end':2.8,'avg_logprob':-.1}],'seconds':.1}
+
+    for unit in (first,second):
+        take = clip_key(unit,job)
+        receipt = valid_clip(store,take)
+        expected = unit['text']
+        wrong = 'Curtains '+expected.split(' ',1)[1]
+        for identity,text in ((primary,wrong),(coarse,expected),
+                              (earlier,expected if unit is first else wrong),
+                              (current,expected if unit is second else wrong)):
+            cache.write_observation(store,take,receipt,identity,observation(text))
+    monkeypatch.setattr(cache,'recognize',lambda *args,**kwargs:pytest.fail('Every readback is cached.'))
+
+    original = qa(case,require_review=True,second_model=coarse_path)
+    assert original['flagged_passages']==1
+    settings['word_timing_model'] = str(current_path)
+    refreshed = qa(case,require_review=True,second_model=coarse_path)
+    latest = loadjson(Path(refreshed['report']))
+    assert refreshed['flagged_passages']==0
+    assert latest['word_timing_observers']['second']==current
+    assert latest['word_timing_observer_history'][0]['second']==earlier
+    assert [row['word_timing_resolution']['observations'][1]['observer_sha256']
+            for row in latest['rows']]==[key(earlier),key(current)]
+    assert qa(case,recheck=True)['flagged_passages']==0
+    assert loadjson(Path(refreshed['report']))['rows']==latest['rows']
+
+
 def test_cache_only_word_timing_uses_every_bound_pair_on_long_recordings(case,monkeypatch):
     from audiobook.qa_word_timing import MAX_TAKES
 

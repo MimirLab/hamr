@@ -313,8 +313,22 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         saved_rank_observer=None
         saved_gap_observer=None
         saved_word_timing = {}
+        timing_history = {}
+        previous = None
+        if require_review:
+            try:
+                previous = previous_report(store,j)
+            except Error as error:
+                if recheck or error.code!='qa_no_observations':
+                    raise
+        if previous:
+            saved_word_timing = previous.get('word_timing_observers') or {}
+            earlier_groups = previous.get('word_timing_observer_history') or ()
+            for group in (*earlier_groups,saved_word_timing):
+                if (isinstance(group,dict) and isinstance(group.get('second'),dict)
+                        and all(isinstance(group[name],dict) for name in ('first','coarse') if name in group)):
+                    timing_history[key(group)] = group
         if recheck:
-            previous=previous_report(store,j)
             saved_name_observer=previous.get('cast_name_observer')
             saved_name_challenger=previous.get('cast_name_challenger')
             saved_retake_observer=(previous.get('replacement_opening_observer') or previous.get('replacement_ending_observer')
@@ -324,7 +338,6 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             saved_body_observer=previous.get('body_spelling_observer') or saved_word_observer
             saved_rank_observer=previous.get('roman_rank_observer') or saved_word_observer
             saved_gap_observer=previous.get('internal_gap_observer') or saved_word_observer
-            saved_word_timing = previous.get('word_timing_observers') or {}
             observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'])
             historical_challengers={(row['utterance'],row['pcm_sha256']):row['challenger_observation']
                                     for row in previous['rows'] if 'challenger_observation' in row}
@@ -456,10 +469,18 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
 
             word_observer = check_words(store,j,disputes,roles,observer,python,second_model,
                                         saved=saved_word_observer,recheck=recheck)
-            timing_observers = qa_word_timing.check_words(
-                store,j,disputes,roles,observer,python,second_model,
-                word_observer or saved_word_observer or name_observer,
-                saved=saved_word_timing,recheck=recheck,compound_spellings=story_spellings)
+            for group in timing_history.values():
+                remaining = [(u,row) for u,row in disputes if 'word_timing_resolution' not in row]
+                qa_word_timing.check_words(store,j,remaining,roles,observer,None,None,group.get('coarse'),
+                                           saved=group,recheck=True,compound_spellings=story_spellings)
+            timing_observers = saved_word_timing
+            if not recheck:
+                remaining = [(u,row) for u,row in disputes if 'word_timing_resolution' not in row]
+                latest = qa_word_timing.check_words(
+                    store,j,remaining,roles,observer,python,second_model,word_observer or name_observer,
+                    saved={},recheck=False,compound_spellings=story_spellings)
+                if latest.get('second') or not timing_observers:
+                    timing_observers = latest
             for _,row in disputes:
                 if 'word_timing_resolution' in row:
                     errors -= row['word_errors']
@@ -483,6 +504,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             report['word_site_resolved_passages'] = sum('word_site_resolution' in row for row in rows)
         if timing_observers:
             report['word_timing_observers'] = timing_observers
+        if earlier := [group for fingerprint,group in timing_history.items() if fingerprint!=key(timing_observers)]:
+            report['word_timing_observer_history'] = earlier
+        if timing_observers or timing_history:
             report['word_timing_resolved_passages'] = sum('word_timing_resolution' in row for row in rows)
         if rank_observer is not None:
             report['roman_rank_observer'] = rank_observer
