@@ -431,6 +431,24 @@ PROFILE_PLACE = re.compile(
     r'campus|building|courtyard|hall|harbor|safe zone)\b|Beyond it\b|Across the\b))')
 PROFILE_GUIDE = re.compile(r"(?i:That(?:['’]s| is)|This is|It(?:['’]s| is)|Over there)[ \t]+")
 PROFILE_THANKS = re.compile(r'(?i:Thank you|Thanks)(?: very much| a lot)?[!.]')
+RANKED_OBSERVER = re.compile(
+    rf'[ \t]*(?:[A-Z][^,.!?\n]{{4,55}},[ \t]+)?(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{1,2}}),[ \t]+'
+    r'(?:[A-Z][a-z]+ )?Rank #?\d+,[ \t]+(?:sat|stood|knelt|crouched|waited)\b[^.!?\n]{5,115}\.')
+RANKED_PERCEPTION = re.compile(r'[ \t]*(?P<subject>He|She) (?:felt|sensed|noticed)\b[^\n]*[.!?…][ \t]*')
+OBSERVER_WHISPER = re.compile(r'[ \t]+(?P<subject>he|she) whispered\.[ \t]*')
+SUBORDINATE_REPORT = re.compile(
+    r'\b(?P<possessive>His|Her) (?:deputy|second-in-command|lieutenant|assistant) '
+    r'(?:piped up|called|spoke up) (?:behind|beside) (?P<object>him|her)\.[ \t]*$')
+SUBORDINATE_ADDRESS = re.compile(r"(?i:sir|ma[’']am|captain|commander)[,!?.]")
+OBSERVER_TURNS = re.compile(rf'(?P<name>{PERSON_TOKEN}) (?:whirled|turned|spun) (?:around|round)\.[ \t]*')
+OBSERVER_REALIZATION = re.compile(r"(?:it|this)(?: is|[’']s) (?:happening|starting)[!.]",re.I)
+OBSERVER_DIRECTIVE = re.compile(r'(?:pay attention|listen(?: closely)?|watch(?: closely)?|look)[!.]',re.I)
+OBSERVER_REPORT = re.compile(
+    r'[ \t]+(?P<subject>he|she) said,[ \t]+(?:his |her )?heart '
+    r'(?:thumping|pounding|racing)(?: [a-z]+ly)?\.[ \t]*')
+OBSERVER_GROUP_RESPONSE = re.compile(
+    rf'[ \t]*\n\n[ \t]*(?:They(?: all)?|The others) (?:nodded|agreed)\.[ \t]+'
+    rf'(?:And |Then )?(?P<name>{PERSON_TOKEN}) (?:turned|looked) back(?: too)?\.')
 
 
 def profiled_new_speaker(text, quote, previous, following, reports, witness):
@@ -566,12 +584,69 @@ def profiled_exchange(text, opening, following, reports, witness, profile):
         add(directions,guided_proof)
 
 
+def ranked_observer_exchange(text, quotes, reports, witness):
+    """Bind a ranked observer to an exchange with their separately reported subordinate."""
+    if len(quotes)<5:
+        return
+    whisper,question,realization,directive,explanation = quotes[:5]
+    if any(not plain_quote(quote) or quote.missing_opening or text[quote.start] not in '"“'
+           for quote in (whisper,question,realization,directive,explanation)):
+        return
+    introduction_end = text.rfind('\n\n',0,whisper.start)
+    if introduction_end<0:
+        return
+    preceding_break = text.rfind('\n\n',0,introduction_end)
+    start = preceding_break+2 if preceding_break>=0 else 0
+    profile = RANKED_OBSERVER.match(text,start,introduction_end)
+    perception = RANKED_PERCEPTION.fullmatch(text,introduction_end+2,whisper.start)
+    whisper_tag = OBSERVER_WHISPER.match(text,whisper.end,question.start)
+    if (not profile or not perception or not whisper_tag
+            or not (actor:=person_name(profile['actor']))
+            or whisper_tag['subject']!=perception['subject'].casefold()
+            or not (break_after_whisper:=NEXT_PARAGRAPH.match(text,whisper_tag.end(),question.start))
+            or not SUBORDINATE_ADDRESS.match(text,question.start+1,question.end-1)):
+        return
+    subject = whisper_tag['subject']
+    aide = SUBORDINATE_REPORT.search(text,break_after_whisper.end(),question.start)
+    relative = ('His','him') if subject=='he' else ('Her','her')
+    addressed = NEXT_PARAGRAPH.match(text,question.end,realization.start)
+    turn = OBSERVER_TURNS.fullmatch(text,addressed.end(),realization.start) if addressed else None
+    if (not aide or (aide['possessive'],aide['object'])!=relative or not turn
+            or '\n' in text[break_after_whisper.end():question.start]
+            or not OBSERVER_REALIZATION.fullmatch(text,realization.start+1,realization.end-1)
+            or not OBSERVER_DIRECTIVE.fullmatch(text,directive.start+1,directive.end-1)):
+        return
+    aftermath = text[realization.end:directive.start].rstrip(' \t')
+    report = OBSERVER_REPORT.fullmatch(text,directive.end,explanation.start)
+    response = OBSERVER_GROUP_RESPONSE.match(text,explanation.end)
+    first_name = normalize_name(actor).split()[0]
+    if (not aftermath.endswith('\n\n') or '\n' in aftermath[:-2]
+            or NEW_VOICE_COMPETITION.search(aftermath) or VOICE_SCENE_BREAK.search(aftermath)
+            or not report or report['subject']!=subject or not response
+            or any(normalize_name(name)!=first_name for name in (turn['name'],response['name']))):
+        return
+    if any((old:=reports.get(quote)) and normalize_name(old['actor']) not in acceptable
+           for quote,acceptable in ((whisper,{subject}), (realization,set()),
+                                    (directive,{subject}), (explanation,set()))):
+        return
+    proof = witness(start,response.end())
+    if len(proof)!=6:
+        return
+    anchor = {'actor':actor,'mention_start':profile.start('actor'),'mention_end':profile.end('actor'),
+              'basis':'verified_cast_report','introduction_witness':proof}
+    for quote,verb,end in ((whisper,'whispered',whisper_tag.end()),(realization,'said',realization.end),
+                           (directive,'said',report.end()),(explanation,'said',explanation.end)):
+        reports[quote] = {**anchor,'quote':quote,'verb':verb,'reporting_start':quote.end,'reporting_end':end}
+
+
 def observations(text, quotes, direct, witness, *, anonymous_replies=False, service_exchanges=False,
                  first_anonymous_reply=False, indirect_staff_reports=False, returning_staff_reports=False,
-                 profiled_speakers=False, profiled_exchanges=False):
+                 profiled_speakers=False, profiled_exchanges=False, ranked_exchanges=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
+    if ranked_exchanges:
+        ranked_observer_exchange(text,outer,reports,witness)
     introduced = {}
     for index,quote in enumerate(outer):
         previous = outer[index-1] if index else None

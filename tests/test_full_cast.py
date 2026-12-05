@@ -9698,3 +9698,49 @@ def test_reviewed_short_name_assignment_reopens_after_automatic_name_link(merge_
     assert next(q for q in current['full_cast']['quotation_fragments']
                 if q['parts'][0]['block']=='full')['speaker']==ids['Rowan Blake']
     assert any(row['cast']['speaker']==expected and 'Did I?' in row['text'] for row in current['utterances'])
+
+
+@pytest.mark.parametrize(('subject','whisper','address','turn','returning','gap','recovers'),[
+    ('He','he whispered.','Commander?','Rowan','Rowan','',True),
+    ('She','she whispered.','Ma’am?','Rowan','Rowan','',True),
+    ('He','Ivor whispered.','Commander?','Rowan','Rowan','',False),
+    ('He','he whispered.','What now?','Rowan','Rowan','',False),
+    ('He','he whispered.','Commander?','Ivor','Rowan','',False),
+    ('He','he whispered.','Commander?','Rowan','Ivor','',False),
+    ('He','he whispered.','Commander?','Rowan','Rowan','***',False),
+])
+def test_ranked_observer_keeps_their_replies_separate_from_the_subordinate(
+        subject,whisper,address,turn,returning,gap,recovers):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    possessive,object_case=('His','him') if subject=='He' else ('Her','her')
+    doc=Document('The station','text','ranked-observer-exchange',[
+        Block('ivor','“I’ll wait,” said Ivor Lake.',{}),
+        Block('scene','***',{}),
+        Block('profile','At the outer railing, Rowan Pike, Fleet Rank 17, stood by the control panel. '
+              'Watching as Ivor Lake closed the gate.',{}),
+        Block('whisper',f'{subject} sensed a vibration in the platform. “At last,” {whisper}',{}),
+        Block('deputy',f'{possessive} deputy called behind {object_case}. “{address} Do you hear it too?”',{}),
+        *([Block('interruption',gap,{})] if gap else []),
+        Block('turn',f'{turn} turned around. “It’s starting!” The lights came on over the bay.',{}),
+        Block('direction',f'“Watch closely!” {subject.lower()} said, heart racing. “The water will rise first.”',{}),
+        Block('settles',f'The others nodded. Then {returning} looked back.',{}),
+    ])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=revision) for revision in ('faithful-389',RULES)]
+    before,after=(result['full_cast']['quotation_fragments'] for result in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    if not recovers:
+        assert before==after
+        return
+    names={role['id']:role['label'] for role in new['full_cast']['roles']}
+    selected=[row for row in after if names.get(row['speaker'])=='Rowan Pike']
+    assert [row['parts'][0]['block'] for row in selected]==['whisper','turn','direction','direction']
+    assert all(row['basis']=='verified_cast_report' for row in selected)
+    assert all({p['block'] for p in row['attribution_witness']['parts']}
+               =={'profile','whisper','deputy','turn','direction','settles'} for row in selected)
+    assert next(row for row in after if row['parts'][0]['block']=='deputy')['speaker']==next(
+        row for row in before if row['parts'][0]['block']=='deputy')['speaker']
+    assert any(take['cast']['speaker']=='narrator' and 'closed the gate' in take['text'] for take in new['utterances'])
