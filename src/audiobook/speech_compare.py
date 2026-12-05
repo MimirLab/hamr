@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v118'
+POLICY='bounded-english-composed-scale-typed-v119'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -113,6 +113,11 @@ PREDICATIVE_COPULA = re.compile(
     r"(?:(?i:afraid|alive|asleep|awake|aware|ready|sorry)"
     r"(?:[ \t]+(?i:about|for|he|I|it|of|she|that|they|to|we|you)\b|[ \t]*(?:[!?;]|\.(?!\w)|$))"
     r"|the[ \t]+(?:depth|height|length|size|weight|width)[ \t]+of[ \t]+))")
+PARALLEL_DONE_COPULA = re.compile(
+    r"(?P<cue>(?<![\w'’])(?i:am|are|is|i['’]m|(?:you|we|they)['’]re)"
+    r"[ \t]+done[ \t]*[.!?][ \t]+"
+    r"(?i:the|this|that|my|your|his|her|our|their|its)[ \t]+(?:[^\W\d_]+[ \t]+){0,3})"
+    r"(?P<noun>[^\W\d_]+)['’]s(?=[ \t]+done[ \t]*(?:[!?]|\.(?!\w)|$))")
 OBLIGATION_REDUCTION = re.compile(
     r"(?<![\w./'’\-‐‑])((?:I|you|we|they)(?:['’]ve|[ \t]+have)[ \t]+)gotta"
     r"(?=[ \t]+(?:ask|call|find|get|give|help|leave|let|show|take|tell|warn)"
@@ -1212,6 +1217,8 @@ def comparison_tokens(text):
     text=OBJECT_PRONOUN_REDUCTION.sub(r'\1them',text)
     text=TAKE_OBJECT_REDUCTION.sub(r'\1them',text)
     text=PREDICATIVE_COPULA.sub(r'\1 is',text)
+    # A repeated terminal predicate inherits the explicit copula from the adjacent clause.
+    text=PARALLEL_DONE_COPULA.sub(r'\g<cue>\g<noun> is',text)
     text=PAST_PERFECT_CONTRACTION.sub(r'\1 had',text)
     text=OBLIGATION_REDUCTION.sub(r'\1got to',text)
     text=COLLOQUIAL_WHOOPING.sub(r'\1whooping',text)

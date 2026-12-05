@@ -432,6 +432,23 @@ def test_copula_reduction_only_applies_to_a_predicate():
     assert c("The captain's sorry she arrived.")!=c('The captain was sorry she arrived.')
 
 
+def test_parallel_terminal_predicate_can_confirm_the_copula():
+    assert c("You're done. Your whole village’s done!") == c(
+        "You're done. Your whole village is done!")
+    assert c('"I am done. The workshop’s done."') == c(
+        '"I am done. The workshop is done."')
+    assert c("You're done. Your whole village's done!") != c(
+        "You're done. Your whole village has done!")
+    assert c("You're done. Your whole village's done!") != c(
+        "You're done. Your whole village is not done!")
+    assert c("You're done. The operator's done the inventory.") != c(
+        "You're done. The operator is done the inventory.")
+    assert c("You have done it. Your village's done.") != c(
+        "You have done it. Your village is done.")
+    assert c('"You are done." "Your village’s done."') != c(
+        '"You are done." "Your village is done."')
+
+
 def test_measurement_predicate_uses_the_contracted_copula():
     source = "The kitten’s the size of a wolf."
     assert c(source) == c('The kitten is the size of a wolf.')

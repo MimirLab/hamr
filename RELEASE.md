@@ -1,5 +1,6 @@
 # hamr development
 
+- Speech review recognizes an expanded copula when a repeated terminal predicate has an explicit copula in the preceding sentence.
 - Speech review recognizes shortened spellings of a clearly marked opening hesitation while preserving its neighboring words and any recorded delivery finding.
 - Speech review recognizes the usual spoken letter D at a printed grade and the joined “de-ranked” transcription at a printed “D-ranked” occurrence.
 - An optional third local speech checker can help verify recordings when coarse timestamps extend past the clip. Both word-timed readers must recover the complete source wording on the same audio.
