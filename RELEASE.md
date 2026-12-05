@@ -1,6 +1,7 @@
 # hamr development
 
 - Displayed speech treatment edits can reuse the verified dry take for the same synthesis request, including during a resume with synthesis disabled.
+- Full Cast can verify a reply introduced by a named action when the same other speaker is explicitly identified in the turns on each side.
 - Full Cast can use a named action at the start of a paragraph to ground a following pronoun speech tag when the local source identifies a single speaker.
 - EPUB Game Interface suggestions include formatted class descriptions and choice rows when the surrounding catalogue supports their role. Existing quotation assignments and unrelated prose are preserved.
 - Printed class choices can also carry their grouped weapon forms and upgrade descriptions into the Game Interface.
