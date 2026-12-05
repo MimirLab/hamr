@@ -33,12 +33,18 @@ ITEM_TITLE = re.compile(
 CLASS_RARITY = rf'\[(?:{ABILITY_RARITY}|Mythic|Signature)\]'
 CLASS_TITLE = r'[^\W\d_][\w\x27’ -]{0,60}'
 CLASS_HEADING = re.compile(rf'Class:[ \t]+{CLASS_TITLE}[ \t]+{CLASS_RARITY}',re.I)
+CLASS_RANKED_HEADING = re.compile(rf'{CLASS_TITLE}[ \t]+{CLASS_RARITY}',re.I)
 CLASS_OPTION = re.compile(rf'[ \t]*{CLASS_TITLE}[ \t]+{CLASS_RARITY}:[ \t]*(?=\S)',re.I)
 CLASS_PROMPT = re.compile(
     r'\b(?:select|choose) (?:your|a) (?:foundational |starting |base )?class(?: evolution| path)?[.:!]'
-    r'|\bgrants? you (?:a|the) choice of (?:its |a |the )?(?:signature |special )?class path[.:!]',re.I)
+    r'|\bgrants? you (?:a|the) choice of (?:its |a |the )?(?:signature |special )?class path[.:!]'
+    r'|\bclass evolutions? unlocked[.!]',re.I)
 CLASS_EVOLUTIONS = re.compile(r'\b(?:(?:common|possible|first|class) ){0,3}evolutions:[ \t]+\S',re.I)
-CLASS_FEATURE_ROW = re.compile(r'^(?:Soul Weapon|Class Skill|Class Ability):[ \t]+\S',re.I)
+CLASS_FEATURE = r'(?:Soul Weapon|Class Skill|Class Ability)'
+CLASS_FEATURE_ROW = re.compile(rf'^{CLASS_FEATURE}:[ \t]+\S',re.I)
+CLASS_FEATURE_UPGRADE = re.compile(rf'{CLASS_FEATURE} Upgrades?:',re.I)
+CLASS_FEATURE_DETAIL = re.compile(rf'[ \t]*{CLASS_TITLE}:[ \t]*(?=\S)',re.I)
+CLASS_FEATURE_FORM = re.compile(rf'[ \t]*(?:New )?{CLASS_FEATURE} Form:[ \t]*(?=\S)',re.I)
 
 
 def simple_labels(source):
@@ -209,6 +215,10 @@ def class_catalogue_options(source_blocks, groups):
         return any(location[prior]==location[index] and (block:=ordered[prior])
                    and CLASS_PROMPT.search(block.source) for prior in range(max(0,index-4),index))
 
+    def catalogue_runs(indices, stride):
+        for _,group in groupby(enumerate(indices),lambda row:(location[row[1]],row[1]-stride*row[0])):
+            yield [index for _,index in group]
+
     pairs = []
     ranked = []
     for index,block in enumerate(ordered):
@@ -223,18 +233,35 @@ def class_catalogue_options(source_blocks, groups):
         if italic_at(description,start) and CLASS_EVOLUTIONS.search(description.source):
             pairs.append(index)
 
-    for _,group in groupby(enumerate(pairs),lambda row:(location[row[1]],row[1]-2*row[0])):
-        indices = [index for _,index in group]
+    for indices in catalogue_runs(pairs,2):
         if len(indices)>=2 and follows_prompt(indices[0]):
             for index in indices:
                 yield ordered[index+1].id
 
-    for _,group in groupby(enumerate(ranked),lambda row:(location[row[1]],row[1]-row[0])):
-        indices = [index for _,index in group]
+    for indices in catalogue_runs(ranked,1):
         start = indices[0]
         next_block = ordered[start+1] if start+1<len(ordered) and location[start+1]==location[start] else None
         if (len(indices)>=2 or (next_block and CLASS_FEATURE_ROW.match(next_block.source.strip()))) and follows_prompt(start):
             yield from (ordered[index].id for index in indices)
+
+    # An evolution choice can put the description and each upgrade in its own paragraph.
+    expanded = []
+    for index,heading in enumerate(ordered[:-4]):
+        if (not heading or location[index]!=location[index+4]
+                or not CLASS_RANKED_HEADING.fullmatch(heading.source.strip())):
+            continue
+        description,upgrade,detail,form = ordered[index+1:index+5]
+        if (not all((description,upgrade,detail,form))
+                or not italic_at(description,len(description.source)-len(description.source.lstrip()))
+                or not CLASS_FEATURE_UPGRADE.fullmatch(upgrade.source.strip())
+                or not (detail_label:=CLASS_FEATURE_DETAIL.match(detail.source)) or not italic_at(detail,detail_label.end())
+                or not (form_label:=CLASS_FEATURE_FORM.match(form.source)) or not italic_at(form,form_label.end())):
+            continue
+        expanded.append(index)
+    for indices in catalogue_runs(expanded,5):
+        if len(indices)>=2 and follows_prompt(indices[0]):
+            for index in indices:
+                yield from (block.id for block in ordered[index:index+5])
 
 
 def inspect(job, *, styles=(), voice=None):
@@ -259,8 +286,8 @@ def inspect(job, *, styles=(), voice=None):
         if details:
             skill_rows.update(adjacent_skill_changes(job['document']['blocks'],groups))
         announcements = dict.fromkeys(skill_rows,'Printed skill announcement with a structured display row.')
-    announcements.update(dict.fromkeys(class_catalogue_options(job['document']['blocks'],groups),
-                                       'Formatted description in a printed class menu.'))
+    for block in class_catalogue_options(job['document']['blocks'],groups):
+        announcements.setdefault(block,'Formatted description in a printed class menu.')
 
     if not voice:
         report = []

@@ -10374,3 +10374,36 @@ def test_epub_class_catalogue_uses_exact_formatted_options(tmp_path):
     assert {part['block'] for unit in result['utterances'] if unit['cast']['speaker']==ROLE
             for part in unit['cast']['reading_parts']}==proposed
     assert store.get(saved['id'])==saved
+
+
+def test_epub_class_catalogue_keeps_weapon_details_with_each_option(tmp_path):
+    from audiobook.cast_displays import ROLE, inspect
+    from test_upstream_epub import book
+
+    options = [
+        ('River Warden [Rare]','Wardens can part a current.','Tidal Reach','The rod can reach the riverbed.',
+         'Lantern Form','The rod turns into a lantern.'),
+        ('Wind Binder [Epic]','Binders can catch a breeze.','Air Loop','The cord can swing between rooftops.',
+         'Antenna Form','The cord takes the shape of an antenna.'),
+    ]
+    body = ['<p>Second class evolutions unlocked.</p>']
+    expected = []
+    for heading,description,detail,detail_text,form,form_text in options:
+        body.extend([f'<p>{heading}</p>',f'<p><em>{description}</em></p>',
+                     '<p>Soul Weapon Upgrade:</p>',f'<p>{detail}: <i>{detail_text}</i></p>',
+                     f'<p>New Soul Weapon Form: <i>{form}: {form_text}</i></p>'])
+        expected.extend([heading,description,'Soul Weapon Upgrade:',f'{detail}: {detail_text}',
+                         f'New Soul Weapon Form: {form}: {form_text}'])
+    body.append('<p><i>I still had to choose.</i></p>')
+    appendix = ''.join(body[1:])
+    source = tmp_path/'evolution.epub'
+    source.write_bytes(book({'screen':''.join(body),'appendix':appendix},['screen','appendix']))
+    store = Store(tmp_path/'state')
+    created = create(store,source,'cast:brock-samson',{'full_cast':True})
+    saved = store.get(created['job'])
+    recipe = inspect(saved,voice='cast:hal-9000')
+    blocks = {row['id']:row for row in saved['document']['blocks']}
+    proposed = [blocks[row['block']] for row in recipe['roles'][ROLE]['displayed_spans']
+                if row['reason']=='Formatted description in a printed class menu.']
+    assert [row['source'] for row in proposed]==expected
+    assert {row['locator']['path'] for row in proposed}=={'screen.xhtml'}
