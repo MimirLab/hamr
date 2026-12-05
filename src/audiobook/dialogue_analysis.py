@@ -133,6 +133,19 @@ DELIBERATIVE_QUESTION = re.compile(
 NAMED_DELIVERY_REPORT = re.compile(
     rf'[ \t]+(?P<verb>laughed|gushed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\b'
     r'(?=[ \t]*\.)')
+CONFIRMING_REPLY_REPORT = re.compile(
+    rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?P<verb>confirmed)\.')
+NAMED_BREATHLESS_DELIVERY = re.compile(
+    rf'[ \t]+(?P<verb>laughed|gasped)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}),[ \t]+'
+    r'breathless(?: and (?:grinning|smiling|gasping))?\.')
+SPOKEN_INTO_RECEIVER = re.compile(
+    rf'[ \t]+(?P<verb>choked|gasped|rasped)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
+    r'into (?P<receiver_owner>his|her|their|the|a) (?:microphone|radio|handset|communicator|'
+    r'(?:listening|transmission|speaking) crystal)\.')
+DELIVERY_REACTION = re.compile(
+    r'[ \t]*(?P<subject>He|She|They) (?:looked|sounded) [a-z-]+(?:, [a-z-]+)?'
+    r'(?:; (?:all )?(?P<possessive>his|her|their) [a-z-]+ (?:was gone|had faded|had vanished))?\.[ \t]*')
+DELIVERY_POSSESSIVE = {'He':'his','She':'her','They':'their'}
 MIXED_VOCAL_BRIDGE = re.compile(
     rf'[ \t]+(?:(?:he|she|they|{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})'
     r'[ \t]+(?:gasped|gushed|laughed|mocked)|'
@@ -1164,6 +1177,21 @@ def attached_report_continuations(text, quotes, observed, recipes, bridge_blocks
     reports = {row['quote']:row for row in observed}
     for first,second in pairwise(quote for quote in quotes if quote.depth==0):
         lead = reports.get(first)
+        if (lead and lead.get('completed_delivery') and second not in reports
+                and not first.continued_at and not second.continued_at and not first.mixed_delimiters
+                and (not second.mixed_delimiters or lead['verb']=='confirmed')
+                and (lead['verb']!='confirmed' or text[second.end-2] in '.!')
+                and text[first.start]==text[second.start] and PARAGRAPH_TAIL.match(text,second.end)
+                and first.end<=lead['reporting_start']<lead['reporting_end']<=second.start
+                and '\n' not in text[first.end:second.start]):
+            gap = text[lead['reporting_end']:second.start]
+            beat = DELIVERY_REACTION.fullmatch(gap)
+            owner = lead.get('receiver_owner')
+            if (not gap.strip() or beat and owner==DELIVERY_POSSESSIVE[beat['subject']]
+                    and (not beat['possessive'] or beat['possessive']==owner)):
+                if bridge_blocks(first.start,second.end):
+                    reports[second] = {**lead,'quote':second}
+                    continue
         if (not lead or lead['basis']!='explicit_reporting_clause'
                 or any(lead.get(flag) for flag in ('voice_source','kinship_report','standalone_report'))
                 or first.continued_at or second.continued_at
@@ -1285,7 +1313,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_drawled=False, visual_speaker_reveals=False, rumbled_reports=False,
                     coordinated_reporting_subjects=False, affective_reporting_manner=False,
                     named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False,
-                    named_purred_reports=False):
+                    named_purred_reports=False, responsive_delivery=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1626,6 +1654,15 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                         and person_name(candidate['actor'])
                         and re.fullmatch(r'[ \t]*\.[ \t]*',suffix[candidate.end():])):
                     suffix_match = candidate
+                if suffix_match is None and responsive_delivery and text[quote.start] in ('"','“'):
+                    if quote_words.endswith(','):
+                        candidate = CONFIRMING_REPLY_REPORT.match(suffix)
+                    else:
+                        candidate = None
+                    if candidate is None and quote_words.endswith((',', '!', '?', '…')):
+                        candidate = SPOKEN_INTO_RECEIVER.match(suffix) or NAMED_BREATHLESS_DELIVERY.match(suffix)
+                    if candidate and (name:=person_name(candidate['actor'])) and name not in DAYS:
+                        suffix_match = candidate
                 if suffix_match is None and leading_reporting_manner:
                     manner_suffix = suffix
                     seam = quote.end+len(suffix)
@@ -1811,6 +1848,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
                       **introduced,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
+                      **({'completed_delivery':True} if match.re in (
+                          CONFIRMING_REPLY_REPORT,NAMED_BREATHLESS_DELIVERY,SPOKEN_INTO_RECEIVER) else {}),
+                      **({'receiver_owner':match['receiver_owner']} if match.re is SPOKEN_INTO_RECEIVER else {}),
                       **({'hesitant_question':True} if match.re is HESITANT_QUESTION else {}),
                       **({'deliberative_question':True} if match.re is DELIBERATIVE_QUESTION else {}),
                       **({'rejoinder':True} if match.re in rejoinder_patterns else {}),
@@ -2365,7 +2405,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  named_outcry_reports=identity_revision>=251,
                                  apostrophized_reports=identity_revision>=261,
                                  relative_object_reports=identity_revision>=262,
-                                 named_purred_reports=identity_revision>=267)
+                                 named_purred_reports=identity_revision>=267,
+                                 responsive_delivery=identity_revision>=295)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:

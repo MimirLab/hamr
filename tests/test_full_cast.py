@@ -11069,3 +11069,62 @@ def test_mixed_cutoff_can_end_before_an_independent_named_reply(name,beat,prose,
     assert any(unit['cast']['label']=='Mara' and 'Look out!' in unit['text'] for unit in new['utterances'])
     assert any(unit['cast']['label']=='Narrator' and prose in unit['text'] for unit in new['utterances'])
     assert any(unit['cast']['label']=='Narrator' and beat in unit['text'] for unit in new['utterances'])
+
+
+@pytest.mark.parametrize('dialogue,tag,assigned',[
+    ("“It isn't,”",'Mara confirmed.',True),
+    ('“They stopped!”','choked Mara into her radio.',True),
+    ('“Ha!”','laughed Mara, breathless and grinning.',True),
+    ("“It isn't,”",'Mara confirmed the booking.',False),
+    ('“They stopped.”','Mara choked on her drink.',False),
+    ('“Ha!”','laughed Mara, glancing out the window.',False),
+])
+def test_adjacent_named_delivery_requires_a_complete_spoken_report(dialogue,tag,assigned):
+    document = Document('The station','epub','attached-reporting-delivery',[
+        Block('ask','“Is the engine still running?” asked Ellis.',{}),
+        Block('start','“Wait a moment,” said Mara.',{}),
+        Block('reply',dialogue+' '+tag,{}),
+    ])
+    old,new = [plan(document,{'full_cast':True},rule_revision=rule)
+               for rule in ('faithful-411','faithful-412')]
+    before = old['full_cast']['quotation_fragments']
+    after = new['full_cast']['quotation_fragments']
+    if assigned:
+        assert after[-1]['basis']=='explicit_reporting_clause'
+        assert any(unit['cast']['label']=='Mara' and dialogue[1:-1].rstrip(',') in unit['text']
+                   for unit in new['utterances'])
+        assert any(unit['cast']['label']=='Narrator' and tag in unit['text'] for unit in new['utterances'])
+    else:
+        assert before==after
+
+
+@pytest.mark.parametrize('first,report,assigned',[
+    ('“Ha!”','laughed Mara, breathless and grinning.',True),
+    ('“Wait!”','choked Mara into her radio. She sounded breathless; all her confidence was gone.',True),
+    ('“Wait!”','choked Mara into her radio. He sounded breathless; all his confidence was gone.',False),
+    ('“Wait!”','choked Mara into her radio. Ellis opened the door.',False),
+])
+def test_named_delivery_can_continue_past_its_own_report(first,report,assigned):
+    document = Document('The station','epub','printed-delivery-continuation',[
+        Block('ellis','“Is that you?” asked Ellis.',{}),
+        Block('mara','“I’m here,” said Mara.',{}),
+        Block('reply',first+' '+report+' “Leave the door open!”',{}),
+    ])
+    result = plan(document,{'full_cast':True},rule_revision='faithful-412')
+    assert any(unit['cast']['label']=='Mara' and first[1:-1] in unit['text'] for unit in result['utterances'])
+    assert any(unit['cast']['label']=='Mara' and 'Leave the door open!' in unit['text']
+               for unit in result['utterances'])==assigned
+    assert any(unit['cast']['label']=='Narrator' and report.split('.')[0] in unit['text']
+               for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('tail,assigned',[("The bridge is clear.”",True),("Where should we go?”",False)])
+def test_named_confirmation_can_continue_with_a_statement(tail,assigned):
+    document = Document('A crossing','epub','mixed-confirmed-continuation',[
+        Block('ask','“Any danger?” asked Ellis.',{}),
+        Block('confirmed','"No," Mara confirmed. "'+tail,{}),
+    ])
+    result = plan(document,{'full_cast':True},rule_revision='faithful-412')
+    assert any(unit['cast']['label']=='Mara' and 'No,' in unit['text'] for unit in result['utterances'])
+    assert any(unit['cast']['label']=='Mara' and tail[:-1] in unit['text']
+               for unit in result['utterances'])==assigned
