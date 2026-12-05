@@ -22,9 +22,10 @@ PORTRAYAL = re.compile(
     rf'\s+(?:is|was)\s+(?P<description>an?\s+(?:(?:{DESCRIPTORS})(?:,\s*|\s+)){{0,4}}'
     rf'(?P<noun>{"|".join(PRESENTATION)}))\b',re.I)
 REGISTER = {'deep':'low','low-pitched':'low','high-pitched':'high'}
+REGISTER_DEGREE_REVISION = 280
 VOICE = re.compile(
     rf'\s+(?:has|had|normally (?:speaks|spoke) in|usually (?:speaks|spoke) in)\s+'
-    rf'(?P<description>an?\s+(?:very\s+)?(?P<pitch>{"|".join(REGISTER)})'
+    rf'(?P<description>an?\s+(?:(?P<degree>very)\s+)?(?P<pitch>{"|".join(REGISTER)})'
     r'(?:,?\s+(?:and\s+)?(?:rough|husky|breathy|clear|rounded|gravelly))?\s+voice)\b',re.I)
 OWN_ACTION = re.compile(
     r'\s+(?:(?:shook|bowed|turned|nodded)\s+(?P<head>her|his)\s+head'
@@ -56,7 +57,7 @@ EMERGING_VOICE = re.compile(r"\s*The voice that emerged\s+(?:was|is)\s+",re.I)
 INTRODUCED_REGISTER = {**REGISTER,'low pitched':'low','high pitched':'high'}
 INTRODUCED_TEXTURE = dict.fromkeys(('mangled','rough','rasping','gravelly'),'dense rough edge')
 VOICE_WORDS = '|'.join(map(re.escape,(*INTRODUCED_REGISTER,*INTRODUCED_TEXTURE)))
-VOICE_QUALITY = re.compile(rf'(?:(?:so|very)\s+)?(?P<quality>{VOICE_WORDS})\b',re.I)
+VOICE_QUALITY = re.compile(rf'(?:(?P<degree>so|very)\s+)?(?P<quality>{VOICE_WORDS})\b',re.I)
 VOICE_QUALITIES_JOIN = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)',re.I)
 VOICE_QUALIFIER = re.compile(
     r'\b(?:for (?:a|the) (?:second|moment|first time)|this time|for now|just then|'
@@ -71,21 +72,24 @@ def introduced_voice(analysis, block, witnesses):
     first = next(iter(sentence_spans(block.source)),None)
     if not first or not (lead:=EMERGING_VOICE.match(first['text'])) or VOICE_QUALIFIER.search(block.source):
         return
-    traits = []
+    traits = {}
     start = lead.end()
     while match := VOICE_QUALITY.match(first['text'],start):
-        traits.append(match['quality'].casefold())
+        trait = match['quality'].casefold()
+        traits[trait] = traits.get(trait,False) or bool(match['degree'])
         if not (join:=VOICE_QUALITIES_JOIN.match(first['text'],match.end())):
             break
         start = join.end()
     if not traits:
         return
     source = source_part(analysis.blocks,{'block':block.id,'start':first['start'],'end':first['end']})
-    for trait in dict.fromkeys(traits):
+    for trait,marked in traits.items():
         dimension,value = (('register',INTRODUCED_REGISTER[trait]) if trait in INTRODUCED_REGISTER
                            else ('texture',INTRODUCED_TEXTURE[trait]))
         yield {'scope':'narrated_descriptor','dimension':dimension,'value':value,
-               'description':f'a {trait} voice','source':source,'related_sources':witnesses}
+               'description':f'a {trait} voice','source':source,'related_sources':witnesses,
+               **({'degree':'very'} if marked and dimension=='register'
+                  and analysis.discovery['identity_revision']>=REGISTER_DEGREE_REVISION else {})}
 
 
 def reviewed_speaking_descriptions(analysis, *, voice_quality=False):
@@ -278,6 +282,9 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
             proof = source_part(analysis.blocks,{'block':block.id,'start':first,'end':last})
             description = match.groupdict().get('description',match[0].strip())
             row = {'scope':scope,'dimension':dimension,'value':value,'description':description,'source':proof}
+            if (dimension=='register' and match['degree']
+                    and analysis.discovery['identity_revision']>=REGISTER_DEGREE_REVISION):
+                row['degree'] = 'very'
             if numeric:
                 row.update(description=' '.join(text[first:last].split()),
                            elsewhere=bool(AGE_ELSEWHERE.match(text,last,end)))

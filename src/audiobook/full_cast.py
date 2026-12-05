@@ -884,6 +884,8 @@ class Analysis:
                                                name_actor_forms=self.name_actor_forms,
                                                creature_frames=creature_frames,
                                                specific_edition_ages=specific_edition_ages,
+                                               register_descriptions=(*self.named_descriptions.get(role,()),
+                                                                      *self.named_bodies.get(role,())),
                                                pronunciation_witnesses=pronunciation.get(role,()),
                                                identity_witnesses=self.source_voice_introductions.get(role,())):
                     field = ('actor_analysis' if self.source_voice_fit>=17

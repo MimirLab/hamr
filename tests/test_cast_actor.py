@@ -2053,6 +2053,17 @@ def test_linked_description_of_the_voice_keeps_the_narrated_sound(tail,expected)
     assert current['profile']['pitch']=='low'
     assert current['profile']['texture']=='dense rough edge'
     assert 'controlled rough edge' in current['reference_direction']
+    previous = planner.plan(doc,{'full_cast':config},rule_revision='faithful-396')
+    previous_proposal = previous['full_cast']['dossiers'][role]['actor_proposal']
+    assert 'reference_register' not in previous_proposal
+    if 'so deep' in tail:
+        register = current['reference_register']
+        assert register['pitch']=='low' and register['degree']=='very'
+        assert [source['block'] for source in register['sources']]==['voice']
+        assert current['reference_direction'].startswith('Use a very low speaking register. ')
+        assert 'Use low pitch.' not in current['reference_direction']
+    else:
+        assert current==previous_proposal
     graph = Analysis(doc,config,identity_revision=for_rules(planner.RULES),
                      source_voice_fit=planner.CAST_SOURCE_VOICE_FIT[planner.RULES])
     packets = list(cast_analysis.dossier_packets(graph,{'profile':None,'role_evidence_revision':37}))
@@ -2066,6 +2077,34 @@ def test_linked_description_of_the_voice_keeps_the_narrated_sound(tail,expected)
         claim, = fixed[field]['sources']
         assert {dossier['evidence'][part['evidence']]['source']['block']
                 for part in dossier['claims'][claim]['witnesses']}=={'intro','turn','voice'}
+
+
+@pytest.mark.parametrize('brief', ['', 'Use a low voice for this edition.'])
+def test_named_register_degree_reaches_an_enhanced_actor_and_respects_edition_direction(brief):
+    from audiobook import planner
+    from audiobook.dialogue_identity import for_rules
+
+    role = {'id':'bea','label':'Bea',**({'brief':brief} if brief else {})}
+    biography = {'sections':[],'claims':[]}
+    doc = Document('The station','text','edition',[
+        Block('narration','Bea had a very high-pitched voice.',{}),
+    ])
+    config = {'roles':{'bea':{name:value for name,value in role.items() if name!='id'}},
+              'source_sha256':doc.source_sha256}
+    graph = Analysis(doc,config,identity_revision=for_rules(planner.RULES),
+                     source_voice_fit=planner.CAST_SOURCE_VOICE_FIT[planner.RULES])
+    projection,_ = cast_actor.project(role,biography)
+    actor = Model([acoustic_reply() | {'pitch':'low'}])
+    profile,_ = cast_actor.request(actor,projection,accent=cast_actor.editorial_pronunciation())
+    ledger = {'revision':cast_actor.REVISION,'profiles':{'bea':{'input_sha256':key(projection),'design':profile}}}
+    proposal = cast_actor.inspect(role,biography,ledger,register_descriptions=graph.named_descriptions['bea'])
+    if brief:
+        assert proposal['profile']['pitch']=='low'
+        assert 'reference_register' not in proposal
+    else:
+        assert proposal['profile']['pitch']=='high'
+        assert proposal['reference_direction'].startswith('Use a very high speaking register. ')
+        assert proposal['reference_register']['sources'][0]['text']=='Bea had a very high-pitched voice'
 
 
 @pytest.mark.parametrize('statement,brief,expected',[

@@ -1071,9 +1071,11 @@ def compile_direction(profile, *, include_pitch=True, embodiment=None):
 
 
 def reference_direction(profile, body, neutral, *, guided=False, brief='', creature_frames=False,
-                        explicit_voice_properties=()):
+                        explicit_voice_properties=(), register=None):
     """Keep the reviewed embodiment and the actor's other acoustic choices."""
     routes = {}
+    degree_cue = f"Use a {register['degree']} {register['pitch']} speaking register. " if register else ''
+    register_evidence = {'reference_register':register} if register else {}
     accent = profile.get('accent','').rstrip('. ') + '.'
     if profile.get('accent_authority') not in (None,'editorial') and (route:=pronunciation_route(accent)):
         routes['pronunciation'] = route
@@ -1103,7 +1105,8 @@ def reference_direction(profile, body, neutral, *, guided=False, brief='', creat
         elif requested_stoic_warrior(brief):
             neutral += ' ' + STOIC_PRESENCE
             routes['archetype'] = 'stoic-warrior'
-        return {'reference_direction':neutral,**({'reference_guidance':3} if guided or body=='giant-demon' or warrior else {}),
+        return {'reference_direction':degree_cue+neutral,**register_evidence,
+                **({'reference_guidance':3} if guided or body=='giant-demon' or warrior else {}),
                 **({'voice_routes':routes} if routes else {})}
     texture = profile.get('texture','bright ringing edge')
     gesture = profile.get('gesture','connected sweep')
@@ -1121,7 +1124,7 @@ def reference_direction(profile, body, neutral, *, guided=False, brief='', creat
     if voice := ' '.join(profile[name] for name in ('age','placement') if name in profile):
         directions.append(f'Use a {voice} voice.')
     for name,noun in (('pitch','pitch'),('resonance','resonance'),('pace','pace')):
-        if name in profile:
+        if name in profile and (name!='pitch' or not register):
             directions.append(f'Use {profile[name]} {noun}.')
     if 'articulation' in profile:
         directions.append(f'Use {profile["articulation"]}.')
@@ -1133,7 +1136,7 @@ def reference_direction(profile, body, neutral, *, guided=False, brief='', creat
         directions.append(CHILD_DIRECTION)
     directions.extend(HABITS[habit][1] for habit in profile.get('habits',()))
     directions.append('Speak the complete English words.')
-    return {'reference_direction':' '.join(directions),'reference_guidance':3,
+    return {'reference_direction':degree_cue+' '.join(directions),'reference_guidance':3,**register_evidence,
             **({'voice_routes':routes} if routes else {})}
 
 
@@ -1144,6 +1147,21 @@ SOURCE_TRAITS = {
                 'husky':'warm fine grain','breathy':'airy resonance',
                 'nasal':'focused nasal ring','clear':'clean and direct'},
 }
+
+
+def marked_register(descriptions, fixed):
+    """Keep the degree of a consistent narrated pitch when there is no edition direction for it."""
+    pitch = fixed.get('pitch',{})
+    if 'edition' in pitch.get('sources',()):
+        return None
+    descriptions = [row for row in descriptions if row['dimension']=='register']
+    sources = [row['source'] for row in descriptions if row.get('degree')=='very']
+    values = {row['value'] for row in descriptions}
+    if pitch:
+        values.add(pitch['value'])
+    if sources and len(values)==1:
+        value, = values
+        return {'pitch':value,'degree':'very','sources':sources}
 
 
 def source_proposal(role, descriptions, recurring, *, allow_placement=False, series_body=None,
@@ -1200,11 +1218,12 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False, ser
             and any(row['scope']=='narrated_descriptor' and row['value']==embodiment for row in descriptions)):
         properties['gesture'] = 'connected sweep'
     profile = {**properties,**{name:item['value'] for name,item in fixed.items()}}
+    register = marked_register(descriptions,fixed) if 'pitch' in fixed else None
     placement = ' '.join(profile[name] for name in ('age','placement') if name in profile)
     voice = ' '.join(part for part in (placement,embodiment,'speaking voice') if part)
     directions = [voice[0].upper()+voice[1:]+'.']
     for name,noun in (('pitch','pitch'),('resonance','resonance'),('pace','pace')):
-        if name in profile:
+        if name in profile and (name!='pitch' or not register):
             directions.append(f'Use {profile[name]} {noun}.')
     if 'articulation' in profile:
         directions.append(f'Use {profile["articulation"]}.')
@@ -1214,9 +1233,9 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False, ser
     conflicts = {name:options for name,options in observations.items()
                  if len(options)>1 and name not in fixed}
     return {'status':'proposed','method':'source_descriptions',
-            'input_sha256':key([role['id'],profile,body,fixed,witnesses]),
+            'input_sha256':key([role['id'],profile,body,fixed,witnesses,*([register] if register else [])]),
             'profile':profile,**reference_direction(profile,embodiment,' '.join(directions),brief=role.get('brief',''),
-                creature_frames=creature_frames,explicit_voice_properties=fixed),
+                creature_frames=creature_frames,explicit_voice_properties=fixed,register=register),
             'explicit_voice_properties':fixed,'source_evidence':witnesses,
             **({'series_embodiment':series_body} if series_body else {}),
             **({'conflicting_voice_properties':conflicts} if conflicts else {}),
@@ -1584,7 +1603,7 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
 
 def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), registers=None, source_age=False,
             source_voice_fit=0, series=(), series_body=None, pronunciation_witnesses=(), identity_witnesses=(),
-            name_actor_forms=False, creature_frames=False, specific_edition_ages=False):
+            name_actor_forms=False, creature_frames=False, specific_edition_ages=False, register_descriptions=()):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
     projection,scene = project(role,biography,ledger['revision'],narration=narration,registers=registers,source_age=source_age,
@@ -1623,6 +1642,10 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
             else:
                 raise Error('cast_analysis_receipt','A saved series phrasing decision is invalid.')
     fixed = fixed_properties(projection) if projection['revision']>=4 else {}
+    register = marked_register(register_descriptions,fixed) if projection['revision']>=4 else None
+    if register:
+        profile = {**profile,'pitch':register['pitch']}
+        input_sha = key([input_sha,register])
     body = body_properties(projection,fixed)
     guided = ('body' in projection and profile['pitch']=='high'
               and profile.get('texture')=='dense rough edge')
@@ -1630,11 +1653,11 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
     history = row.get('pronunciation_observation')
     witness = history[-1].get('source_witness') if isinstance(history,list) and history else None
     brief = projection['edition_direction']
-    include_pitch = 'pitch' in fixed or not requested_stoic_warrior(brief)
-    neutral = compile_direction(profile,include_pitch=include_pitch,
+    include_pitch = register is not None or 'pitch' in fixed or not requested_stoic_warrior(brief)
+    neutral = compile_direction(profile,include_pitch=include_pitch and register is None,
                                 embodiment=shape if name_actor_forms else None)
     reference = reference_direction(profile,shape,neutral,guided=guided,brief=brief,creature_frames=creature_frames,
-                                    explicit_voice_properties=fixed)
+                                    explicit_voice_properties=fixed,register=register)
     if not include_pitch:
         reference['reference_pitch_open'] = True
     if (source_voice_fit==14 and profile['pitch']=='low'
