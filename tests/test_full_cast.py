@@ -11430,3 +11430,36 @@ def test_printed_identity_and_self_introduction_locally_name_the_entering_speake
     assert {row['parts'][0]['block'] for row in changes}==matched
     assert all(labels[row['speaker']]=='Rowan' for row in changes)
     assert any(profile in unit['text'] and unit['cast']['label']=='Narrator' for unit in after['utterances'])
+
+
+@pytest.mark.parametrize(('target','verified'),[
+    ('Mara nodded. “Yes.”',True),
+    ('Mara shook her head. “Not yet.”',True),
+    ('Mara shrugged. “Then no deal.”',True),
+    ('Mara nodded. “No.”',False),
+    ('Mara nodded. “Yes,” said Leona.',False),
+    ('Leona nodded. Mara looked up. “Yes.”',False),
+    ('Mara looked at Leona. “Yes.”',False),
+])
+def test_named_reply_gesture_needs_the_matching_reply_and_unique_source_subject(target,verified):
+    document = Document('At the desk','epub','named-gesture-reply',[
+        Block('lead','“Can you take us in?” said Leona.',{}),
+        Block('target',target,{}),
+        Block('known','“The door is behind you,” said Mara.',{}),
+    ])
+    prior,current = (plan(document,{'full_cast':True},rule_revision=revision)
+                     for revision in ('faithful-420','faithful-421'))
+    def reply(result):
+        return next(row for row in result['full_cast']['quotation_fragments']
+                    if row['parts'][0]['block']=='target')
+    old,new = reply(prior),reply(current)
+    assert old['speaker']==new['speaker']
+    if verified:
+        roles = {row['id']:row['label'] for row in current['full_cast']['roles']}
+        assert roles[new['speaker']]=='Mara'
+        assert old['basis']=='contextual_speaker'
+        assert new['basis']=='verified_cast_report'
+        assert [item['block'] for item in new['attribution_witness']['parts']]==['target']
+    else:
+        assert old.get('basis')==new.get('basis')
+        assert old.get('attribution_witness')==new.get('attribution_witness')

@@ -1,5 +1,6 @@
 # hamr development
 
+- A short reply can keep its source-identified speaker when a matching named gesture and the spoken words agree.
 - Full Cast can match a character’s spoken introduction to their printed profile when a nearby action confirms the speaker. The profile and unquoted descriptions keep their own reading.
 - Full Cast can keep a speaker across an attached breath or reaction when the source names the speaker and supports the continuation. The reaction and dialogue tag stay with the narrator.
 - Full Cast can attribute unquoted thoughts when an explicit thought introduction and nearby evidence establish the same character, leaving the introducing prose with the narrator.

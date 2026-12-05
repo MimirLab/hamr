@@ -112,6 +112,15 @@ SHOWS_EVIDENCE = re.compile(
     r'(?:a|an|his|her|one) [a-z-]+(?: [a-z-]+){0,3}\.')
 
 
+NAMED_REPLY_GESTURE = re.compile(
+    rf'[ \t]*(?P<actor>{NAME}) (?P<gesture>nodded|shook (?P<possessive>his|her) head|shrugged)\.[ \t]*')
+GESTURE_REPLIES = {
+    'nodded': re.compile(r'(?:yes|yeah|yup|right|okay|all right|sure)[.!]',re.I),
+    'shook': re.compile(r'(?:no|nope|not yet|no thanks)[.!]',re.I),
+    'shrugged': re.compile(r'(?:okay|all right|fine|no thanks|(?:then )?no deal)[.!]',re.I),
+}
+
+
 def _gap(row,index):
     left,right = row.parts[index:index+2]
     return row.text[left['end']:right['start']]
@@ -469,12 +478,40 @@ def reassures_reacting_listener(sequence,pos,scene):
         yield assignments(owner,aside),proof,set()
 
 
+def gesture_reply(sequence,pos,scene):
+    """Promote an already resolved reply when its named gesture matches its printed answer."""
+    row = sequence.row(pos,scene,1)
+    if (not row or row.after.strip() or not (beat:=NAMED_REPLY_GESTURE.fullmatch(row.before))
+            or not GESTURE_REPLIES[beat['gesture'].split()[0]].fullmatch(row.words())):
+        return
+    quote, = row.quotes
+    owner = sequence.speaker(quote)
+    if (not owner or quote.get('basis')!='contextual_speaker' or quote['mixed_delimiters']
+            or sequence.names(scene).get(beat['actor'])!=owner):
+        return
+    if (possessive:=beat['possessive']) and not compatible(sequence.roles[owner],'he' if possessive=='his' else 'she'):
+        return
+    candidates = quote.get('candidates',())
+    if len(candidates)!=1 or candidates[0]['speaker']!=owner:
+        return
+    start,end = beat.span('actor')
+    cue = {'block':row.block.id,'start':start,'end':end}
+    if not any(evidence['kind']=='adjacent_action' and evidence['source']==cue
+               for evidence in candidates[0]['evidence']):
+        return
+    if proof:=sequence.proof(pos,pos,scene,{owner}):
+        yield [(quote,owner)],proof,set()
+
+
 def named_source_handoffs(fragments,roles,blocks,order,scenes, *, outbursts=False, facial_beats=False,
-                          clarified_turns=False, identified_visitors=None, reaction_reassurances=False):
+                          clarified_turns=False, identified_visitors=None, reaction_reassurances=False,
+                          witnessed_gesture_replies=False):
     sequence = SourceSequence(blocks,order,scenes,roles,fragments)
     for pos,turns in sequence.turns.items():
         scene = turns[0]['scene']
         yield from direct_handoffs(sequence,pos,scene)
+        if witnessed_gesture_replies:
+            yield from gesture_reply(sequence,pos,scene)
         yield from carried_explanation(sequence,pos,scene)
         yield from offered_objects(sequence,pos,scene)
         yield from deliberates(sequence,pos,scene)
