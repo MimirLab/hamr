@@ -168,6 +168,8 @@ For printed game notifications or status panels, add a role with an explicit `vo
 
 For an EPUB, `hamr cast displays JOB` reports paragraph styles containing game-interface wording. Review the examples and the counts of eligible and protected paragraphs. Export a proposed cast file with `hamr cast displays JOB --voice cast:hal-9000 > displays.json`. Add `--style STYLE` for each exact style you want to select yourself. Without a style selection, the recipe includes recurring display styles and individually formatted cues. Review the source spans before applying the recipe with `hamr repair JOB --cast-file displays.json --expect-revision REVISION`.
 
+When reopening a saved cast, Hamr can use complete Game Interface paragraphs already assigned to verify adjacent fields in the same printed panel. Export with the saved Game Interface voice if the role was created using manual cast spans. The additional source ranges then extend those manual spans under the existing role and voice.
+
 For a reproducible electronic sound, set `electronic_effect` on the displayed speech role in the cast file. The ring frequency is in hertz, the delay is in milliseconds, and the two mixes must add up to at most one. This example uses ring modulation alone.
 
 ```json

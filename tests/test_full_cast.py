@@ -10460,6 +10460,64 @@ def test_epub_display_fields_need_adjacent_printed_evidence(tmp_path):
     assert fields==['Mara Vale','Key Skills:','Prerequisites: Two Water Arts']
 
 
+@pytest.mark.parametrize('legacy',[False,True])
+def test_new_display_uses_already_assigned_interface_rows_without_replacing_them(tmp_path,legacy):
+    from audiobook.cast_displays import ROLE, inspect
+    from test_upstream_epub import book
+
+    body = ('<p>Mira sighed.</p>'
+            '<p>Level 36</p><p><strong>Key Skills:</strong></p><p>Fog Signal (Active) [Common]</p>'
+            '<p>“Careful,” said Mira.</p>'
+            '<p>Level 10</p><p><strong>Key Skills:</strong></p><p>Steel Leap (Active) [Rare]</p>')
+    source = tmp_path/'existing-displays.epub'
+    source.write_bytes(book({'fields':body},['fields']))
+    store = Store(tmp_path/'state')
+    created = create(store,source,'cast:brock-samson',{'full_cast':True})
+    job = store.get(created['job'])
+    blocks = job['document']['blocks']
+
+    def span(row):
+        return {'block':row['id'],'start':0,'end':len(row['source']),
+                'expected_source_sha256':digest(row['source'].encode()),'reason':'Exact printed panel row.'}
+
+    anchors = [span(row) for row in blocks if row['source'] in ('Level 36','Fog Signal (Active) [Common]')]
+    protected = next(span(row) for row in blocks if row['source']=='Level 10')
+    voice = 'cast:hal-9000'
+    roles = {ROLE:{'label':'Game interface','voice':voice}}
+    protected_narration = {**protected,'speaker':'narrator'}
+    if legacy:
+        spans = [{**row,'speaker':ROLE} for row in anchors]+[protected_narration]
+    else:
+        roles[ROLE]['displayed_spans'] = anchors
+        spans = [protected_narration]
+    initial = {'schema_version':1,'source_sha256':job['document']['source_sha256'],'roles':roles,'spans':spans}
+    repair(store,job['id'],cast_policy=initial,expect_revision=job['revision'])
+    saved = store.get(job['id'])
+    suggestion = inspect(saved,voice=voice)
+    intended, protected_header = [row['id'] for row in blocks if row['source']=='Key Skills:']
+    if legacy:
+        assert suggestion['roles']==roles
+        assert suggestion['spans'][:len(spans)]==spans
+        added, = suggestion['spans'][len(spans):]
+        assert added['speaker']==ROLE and added['reviewed'] is True
+        with pytest.raises(Error,match='Reuse the assigned Game Interface voice'):
+            inspect(saved,voice='cast:brock-samson')
+    else:
+        assert suggestion['spans']==spans
+        display_spans = suggestion['roles'][ROLE]['displayed_spans']
+        assert display_spans[:len(anchors)]==anchors
+        added, = display_spans[len(anchors):]
+    assert added['block']==intended
+    assert store.get(job['id'])==saved
+    repair(store,job['id'],cast_policy=suggestion,expect_revision=saved['revision'])
+    applied = store.get(job['id'])['plan']
+    assert applied['full_cast']['quotation_fragments']==saved['plan']['full_cast']['quotation_fragments']
+    assert {unit['cast']['speaker'] for unit in applied['utterances'] if intended in unit['sources']}=={ROLE}
+    assert {unit['cast']['speaker'] for unit in applied['utterances'] if protected_header in unit['sources']}=={'narrator'}
+    with pytest.raises(Error,match='no eligible displays'):
+        inspect(store.get(job['id']),voice=voice)
+
+
 @pytest.mark.parametrize('competing_subject',[False,True])
 def test_unquoted_self_report_remains_bound_to_a_witnessed_subject(competing_subject):
     thought = 'Stay near the bank!'

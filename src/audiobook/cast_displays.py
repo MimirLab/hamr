@@ -1,6 +1,6 @@
 """Propose exact game-interface spans from the saved edition's EPUB paragraphs."""
 from collections import defaultdict
-from itertools import groupby, pairwise
+from itertools import chain, groupby, pairwise
 from pathlib import Path
 import re
 
@@ -197,6 +197,28 @@ def proposed_group(rows):
     return cues>=4 and cues*3>=readable
 
 
+def assigned_interface_blocks(job):
+    """Use exact, already assigned display paragraphs as structural evidence."""
+    config = job['plan']['policy']['full_cast']
+    if not isinstance(config,dict):
+        return set()
+    role = config.get('roles',{}).get(ROLE)
+    displayed = role.get('displayed_spans',()) if isinstance(role,dict) else ()
+    manual = (span for span in config.get('spans',()) if span['speaker']==ROLE)
+    quoted = {part['block'] for fragment in job['plan']['full_cast']['quotation_fragments']
+              for part in fragment['parts']}
+    blocks = {row['id']:row['source'] for row in job['document']['blocks'] if row['id'] not in quoted}
+    assigned = set()
+    for span in chain(displayed,manual):
+        block = span['block']
+        source = blocks.get(block)
+        if (source and source.strip() and span['start']==len(source)-len(source.lstrip())
+                and span['end']==len(source.rstrip())
+                and span['expected_source_sha256']==digest(source.strip().encode())):
+            assigned.add(block)
+    return assigned
+
+
 def adjacent_skill_changes(source_blocks, groups):
     from .interface_readings import is_detailed_skill_change
 
@@ -319,9 +341,12 @@ def inspect(job, *, styles=(), voice=None):
         if details:
             skill_rows.update(adjacent_skill_changes(job['document']['blocks'],groups))
         announcements = dict.fromkeys(skill_rows,'Printed skill announcement with a structured display row.')
-    for block in class_catalogue_options(job['document']['blocks'],groups):
+    assigned = assigned_interface_blocks(job)
+    context = {name:[(block,held and block.id not in assigned,anchor,styled)
+                     for block,held,anchor,styled in rows] for name,rows in groups.items()} if assigned else groups
+    for block in class_catalogue_options(job['document']['blocks'],context):
         announcements.setdefault(block,'Formatted description in a printed class menu.')
-    for block in structured_display_fields(job['document']['blocks'],groups):
+    for block in structured_display_fields(job['document']['blocks'],context):
         announcements.setdefault(block,'Formatted field between corroborating game-interface rows.')
 
     if not voice:
@@ -361,11 +386,16 @@ def inspect(job, *, styles=(), voice=None):
     order = {block['id']:index for index,block in enumerate(job['document']['blocks'])}
     spans.sort(key=lambda row:order[row['block']])
     config = job['plan']['policy']['full_cast']
-    recipe = dict(config) if isinstance(config,dict) else {}
+    recipe = {**(config if isinstance(config,dict) else {}),'schema_version':1,
+              'source_sha256':job['document']['source_sha256']}
     roles = dict(recipe.get('roles',{}))
     existing = roles.get(ROLE)
     if existing is not None and (not isinstance(existing,dict) or 'displayed_spans' not in existing):
-        raise Error('cast_display_role','The game interface role ID already belongs to another cast role.')
+        saved_voice = existing.get('voice') if isinstance(existing,dict) else existing
+        if not assigned or saved_voice!=voice:
+            raise Error('cast_display_role','Reuse the assigned Game Interface voice to extend its manual cast spans.')
+        additions = [{**span,'speaker':ROLE,'reviewed':True} for span in spans]
+        return {**recipe,'spans':[*recipe['spans'],*additions]}
     role = existing or {'label':'Game interface','displayed_spans':[]}
     roles[ROLE] = {**role,'voice':voice,'displayed_spans':[*role['displayed_spans'],*spans]}
-    return {**recipe,'schema_version':1,'source_sha256':job['document']['source_sha256'],'roles':roles}
+    return {**recipe,'roles':roles}
