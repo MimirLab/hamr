@@ -10325,3 +10325,47 @@ def test_local_pronoun_report_uses_a_named_beat_without_another_actor(beat,tag,v
     else:
         assert not witness
     assert any(tag in u['text'] and u['cast']['speaker']=='narrator' for u in after['utterances'])
+
+
+def test_epub_class_catalogue_uses_exact_formatted_options(tmp_path):
+    from audiobook import jobs
+    from audiobook.cast_displays import ROLE, inspect
+    from test_upstream_epub import book
+
+    source = tmp_path/'catalogue.epub'
+    catalogue = (
+        '<p>Choose your starting class.</p>'
+        '<p>Class: Guide [Common]</p>'
+        '<p><i>Guides read trails. Possible evolutions: Pathfinder, Keeper.</i></p>'
+        '<p>Class: Weaver [Rare]</p>'
+        '<p><em>Weavers work with light. First evolutions: Binder, Lensmaker.</em></p>'
+        '<p>Ivo shut the menu.</p>'
+        '<p>Choose your class evolution.</p>'
+        '<p>Wind Keeper [Rare]: <i>Keepers can read clouds.</i></p>'
+        '<p>Salt Weaver [Common]: <em>Weavers can make sea glass.</em></p>'
+        '<p>The trial grants you the choice of a special class path.</p>'
+        '<p>Sky Astronomer [Legendary]: <i>Astronomers make maps at dusk.</i></p>'
+        '<p>Soul Weapon: Bell of Glass</p>')
+    prose = (
+        '<p>“Choose your class evolution,” said Ivo.</p>'
+        '<p>Forgotten Book [Rare]: <i>A record of a vanished city.</i></p>'
+        '<p>Undrawn Map [Common]: <i>An unfinished illustration.</i></p>')
+    source.write_bytes(book({'catalogue':catalogue,'prose':prose},['catalogue','prose']))
+    store = Store(tmp_path/'state')
+    created = create(store,source,'cast:brock-samson',{'full_cast':True})
+    saved = store.get(created['job'])
+    recipe = inspect(saved,voice='cast:hal-9000')
+    blocks = {row['id']:row['source'] for row in saved['document']['blocks']}
+    spans = recipe['roles'][ROLE]['displayed_spans']
+    expected = ['Guides read trails. Possible evolutions: Pathfinder, Keeper.',
+                'Weavers work with light. First evolutions: Binder, Lensmaker.',
+                'Wind Keeper [Rare]: Keepers can read clouds.',
+                'Salt Weaver [Common]: Weavers can make sea glass.',
+                'Sky Astronomer [Legendary]: Astronomers make maps at dusk.']
+    assert [blocks[row['block']] for row in spans if row['reason'].startswith('Formatted description')]==expected
+    assert not any(blocks[row['block']].startswith(('Forgotten Book','Undrawn Map')) for row in spans)
+    result = plan(jobs.document(saved),{'full_cast':recipe})
+    proposed = {row['block'] for row in spans}
+    assert {part['block'] for unit in result['utterances'] if unit['cast']['speaker']==ROLE
+            for part in unit['cast']['reading_parts']}==proposed
+    assert store.get(saved['id'])==saved

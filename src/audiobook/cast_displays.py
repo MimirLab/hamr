@@ -1,6 +1,6 @@
 """Propose exact game-interface spans from the saved edition's EPUB paragraphs."""
 from collections import defaultdict
-from itertools import pairwise
+from itertools import groupby, pairwise
 from pathlib import Path
 import re
 
@@ -30,6 +30,15 @@ ITEM_TITLE = re.compile(
     r'(?:(?:Common|Uncommon|Rare|Epic|Legendary|Mythic|Unique) )?'
     r"(?:Skill|Spell|Technique)\s+(?P<title>‘[^’\n]+’|'[^'\n]+')"
     r'(?:,\s+|\s+)(?:an?|the)\s+',re.I)
+CLASS_RARITY = rf'\[(?:{ABILITY_RARITY}|Mythic|Signature)\]'
+CLASS_TITLE = r'[^\W\d_][\w\x27’ -]{0,60}'
+CLASS_HEADING = re.compile(rf'Class:[ \t]+{CLASS_TITLE}[ \t]+{CLASS_RARITY}',re.I)
+CLASS_OPTION = re.compile(rf'[ \t]*{CLASS_TITLE}[ \t]+{CLASS_RARITY}:[ \t]*(?=\S)',re.I)
+CLASS_PROMPT = re.compile(
+    r'\b(?:select|choose) (?:your|a) (?:foundational |starting |base )?class(?: evolution| path)?[.:!]'
+    r'|\bgrants? you (?:a|the) choice of (?:its |a |the )?(?:signature |special )?class path[.:!]',re.I)
+CLASS_EVOLUTIONS = re.compile(r'\b(?:(?:common|possible|first|class) ){0,3}evolutions:[ \t]+\S',re.I)
+CLASS_FEATURE_ROW = re.compile(r'^(?:Soul Weapon|Class Skill|Class Ability):[ \t]+\S',re.I)
 
 
 def simple_labels(source):
@@ -181,6 +190,53 @@ def adjacent_skill_changes(source_blocks, groups):
             yield row.id
 
 
+def class_catalogue_options(source_blocks, groups):
+    """Recognize the descriptions in a printed class menu from its adjacent layout."""
+    visible = {block.id:block for rows in groups.values() for block,held,_,_ in rows
+               if not held and not any(span['kind'] in LABEL_PROTECTED
+                                       for span in block.locator.get('inline_semantics',()))}
+    ordered = [visible.get(row['id']) for row in source_blocks]
+    location = [tuple(row['locator'].get(field) for field in ('occurrence','path','chapter_id'))
+                for row in source_blocks]
+
+    def italic_at(block, offset):
+        return any(row['source_start']<=offset<row['source_end']
+                   and (row['kind']=='font_style' and row.get('style') in ('italic','oblique')
+                        or row['kind']=='emphasis' and row.get('element')=='em')
+                   for row in block.locator.get('inline_semantics',()))
+
+    def follows_prompt(index):
+        return any(location[prior]==location[index] and (block:=ordered[prior])
+                   and CLASS_PROMPT.search(block.source) for prior in range(max(0,index-4),index))
+
+    pairs = []
+    ranked = []
+    for index,block in enumerate(ordered):
+        if block is None:
+            continue
+        if ((option:=CLASS_OPTION.match(block.source)) and italic_at(block,option.end())):
+            ranked.append(index)
+        if (index+1>=len(ordered) or location[index]!=location[index+1]
+                or not CLASS_HEADING.fullmatch(block.source.strip()) or not (description:=ordered[index+1])):
+            continue
+        start = len(description.source)-len(description.source.lstrip())
+        if italic_at(description,start) and CLASS_EVOLUTIONS.search(description.source):
+            pairs.append(index)
+
+    for _,group in groupby(enumerate(pairs),lambda row:(location[row[1]],row[1]-2*row[0])):
+        indices = [index for _,index in group]
+        if len(indices)>=2 and follows_prompt(indices[0]):
+            for index in indices:
+                yield ordered[index+1].id
+
+    for _,group in groupby(enumerate(ranked),lambda row:(location[row[1]],row[1]-row[0])):
+        indices = [index for _,index in group]
+        start = indices[0]
+        next_block = ordered[start+1] if start+1<len(ordered) and location[start+1]==location[start] else None
+        if (len(indices)>=2 or (next_block and CLASS_FEATURE_ROW.match(next_block.source.strip()))) and follows_prompt(start):
+            yield from (ordered[index].id for index in indices)
+
+
 def inspect(job, *, styles=(), voice=None):
     from .interface_readings import is_skill_announcement
     from .planner import DETAILED_DISPLAY_READINGS, EXTENDED_DISPLAY_READINGS
@@ -193,15 +249,18 @@ def inspect(job, *, styles=(), voice=None):
     groups = paragraphs(job)
     if selected - groups.keys():
         raise Error('cast_display_style','A selected EPUB paragraph style is absent from this saved reading.')
-    announcements = set()
+    announcements = {}
     if job['plan']['rule_revision'] in EXTENDED_DISPLAY_READINGS:
         details = job['plan']['rule_revision'] in DETAILED_DISPLAY_READINGS
-        announcements = {block.id for rows in groups.values() for block,held,_,_ in rows
-                         if not held and is_skill_announcement(block.source,details=details)
-                         and not any(span['kind'] in ('literal','note_reference')
-                                     for span in block.locator.get('inline_semantics',()))}
+        skill_rows = {block.id for rows in groups.values() for block,held,_,_ in rows
+                      if not held and is_skill_announcement(block.source,details=details)
+                      and not any(span['kind'] in ('literal','note_reference')
+                                  for span in block.locator.get('inline_semantics',()))}
         if details:
-            announcements.update(adjacent_skill_changes(job['document']['blocks'],groups))
+            skill_rows.update(adjacent_skill_changes(job['document']['blocks'],groups))
+        announcements = dict.fromkeys(skill_rows,'Printed skill announcement with a structured display row.')
+    announcements.update(dict.fromkeys(class_catalogue_options(job['document']['blocks'],groups),
+                                       'Formatted description in a printed class menu.'))
 
     if not voice:
         report = []
@@ -225,7 +284,7 @@ def inspect(job, *, styles=(), voice=None):
     for name,rows in groups.items():
         whole_style = name in selected if selected else bool(name and proposed_group(rows))
         for block,held,anchor,styled in rows:
-            announcement = not selected and block.id in announcements
+            announcement = None if selected else announcements.get(block.id)
             if held or not (whole_style or announcement or not selected and anchor and styled):
                 continue
             start = len(block.source)-len(block.source.lstrip())
@@ -234,8 +293,7 @@ def inspect(job, *, styles=(), voice=None):
                           'expected_source_sha256':digest(block.source[start:end].encode()),
                           'reason':f'Printed game-interface paragraph in EPUB style {name}.'
                                     if whole_style and name else
-                                    ('Printed skill announcement with a structured display row.' if announcement
-                                     else 'Game-interface wording in a formatted EPUB paragraph.')})
+                                    announcement or 'Game-interface wording in a formatted EPUB paragraph.'})
     if not spans:
         raise Error('cast_display_empty','The saved EPUB has no eligible displays for this selection.')
     order = {block['id']:index for index,block in enumerate(job['document']['blocks'])}
