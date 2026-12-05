@@ -53,6 +53,8 @@ When a printed character profile identifies a greeter, Hamr can follow that spea
 
 When a printed profile identifies a person disputing admission, Hamr can follow their complaint, question about the wait, and interrupted objection. The narrator reads the surrounding actions.
 
+A lecture banner can identify the person speaking on the dais. A field reporter can identify themselves on the feed. When a named transmission is followed by another separately reported call, Hamr can recover mixed quotation marks and give each speaker their own lines. The reporter’s intervening speech tag stays with the narrator.
+
 A visitor’s printed profile can also identify their follow-up remarks. Hamr checks the listener’s named response and the visitor’s repeated form of address before assigning the visitor’s parting call.
 
 A named parent’s question can establish who explains a comparison in the same conversation. Hamr checks the child’s example, the parent’s pronoun tag and gesture, and the measures repeated in the explanation. The cast report cites the source passages.

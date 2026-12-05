@@ -10019,3 +10019,80 @@ def test_profiled_visitor_keeps_his_followup_remarks_after_a_named_response(conf
                and q['attribution_witness']['parts'][-1]['block']=='call' for q in changed)
     for phrase in ('stared at him','voice ring out behind him'):
         assert any(phrase in take['text'] and take['cast']['speaker']=='narrator' for take in new['utterances'])
+
+
+@pytest.mark.parametrize(('pronoun','expected'),[('her','Elin Frost'),('him',None)])
+def test_lecture_banner_identifies_the_living_speaker(pronoun,expected):
+    from audiobook.planner import RULES
+
+    source=(f"A woman on a dais was lecturing, gesturing to the audience. A banner above {pronoun} read "
+            "'Lecture on Wind, by World Rank #12, Elin Frost.' "
+            '“The first gust bends around the roof.”')
+    doc=Document('The hall','text','banner-lecturer',[Block('hall',source,{})])
+    cast=plan(doc,{'full_cast':True},rule_revision=RULES)['full_cast']
+    sign,spoken=cast['quotation_fragments']
+    roles={role['id']:role['label'] for role in cast['roles']}
+    assert sign['speaker'] is None
+    assert roles.get(spoken['speaker'])==expected
+    if expected:
+        assert spoken['attribution_witness']['parts'][0]['block']=='hall'
+
+
+@pytest.mark.parametrize(('lead','intro','speaker'),[
+    ('A voice cut into the feed—','Field Reporter Novak here—','Field Reporter Novak'),
+    ('A voice broke into the broadcast—','Correspondent Helen Vale here, ','Correspondent Helen Vale'),
+    ('A voice cut into the feed—','We heard from Reporter Novak earlier. ',None),
+    ('Lena wrote in her notebook—','Field Reporter Novak here—',None),
+])
+def test_field_reporter_retains_the_name_spoken_on_the_feed(lead,intro,speaker):
+    from audiobook.planner import RULES
+
+    doc=Document('The dock','text','field-reporter-voice',[
+        Block('presenter','“What is happening?” said the reporter.',{}),
+        Block('incoming',f'{lead}“{intro}The boats are turning back.”',{}),
+        Block('return','“Keep watching,” said the reporter.',{}),
+    ])
+    cast=plan(doc,{'full_cast':True},rule_revision=RULES)['full_cast']
+    roles={role['id']:role['label'] for role in cast['roles']}
+    assert [roles.get(q['speaker']) for q in cast['quotation_fragments']]==[
+        'the reporter',speaker,'the reporter']
+
+
+@pytest.mark.parametrize(('closer','booth','reporter','recovers'),[
+    ('“','In the Bronze Watch’s booth—','said a Harbor Guard Scout, all frantic.',True),
+    ('"','In the Bronze Watch’s booth—','said a Harbor Guard Scout, all frantic.',True),
+    ('“','At the Bronze Watch’s station—','reported a Harbor Guard Scout, breathless.',True),
+    ('“','At the Bronze Watch’s station—','said the guard.',False),
+    ('“','People in the hall heard this—','said a Harbor Guard Scout, all frantic.',False),
+])
+def test_radio_handoff_recovers_each_quotation_around_the_other_scouts_report(
+        closer,booth,reporter,recovers):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    first_end = '”' if closer=='"' else '"'
+    second_start = '“' if closer=='"' else '"'
+    primary = f'Scout Roan was shouting into his handset—"Look at the size of it!{closer}'
+    neighbor = f'{booth}“Captain, wait,{first_end} {reporter} {second_start}It’s already here!”'
+    doc=Document('The watch','text','radio-handoff-boundaries',[
+        Block('primary',primary,{}),Block('neighbor',neighbor,{}),
+    ])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=rev) for rev in ('faithful-394',RULES)]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    cast=new['full_cast']
+    labels={role['id']:role['label'] for role in cast['roles']}
+    excerpts={block.id:block.source for block in doc.blocks}
+    if not recovers:
+        assert cast['quotation_fragments']==old['full_cast']['quotation_fragments']
+        return
+    reported = [(labels[q['speaker']],excerpts[part['block']][part['start']:part['end']])
+                for q in cast['quotation_fragments'] for part in q['parts']]
+    assert reported==[
+        ('Scout Roan',f'"Look at the size of it!{closer}'),
+        ('a Harbor Guard Scout',f'“Captain, wait,{first_end}'),
+        ('a Harbor Guard Scout',f'{second_start}It’s already here!”'),
+    ]
+    scout=next(role for role in cast['roles'] if role['label']=='a Harbor Guard Scout')
+    assert scout.get('scope_scene') is not None
+    assert any(reporter in take['text'] and take['cast']['speaker']=='narrator' for take in new['utterances'])
