@@ -8,7 +8,9 @@ from .dialogue_analysis import visible_source
 from .dialogue_anonymous import PERSON
 from .dialogue_context import addressed_owners, compatible, named_roles, narration_index, protected_ownership
 from .dialogue_identity import PERSON_TOKEN
-from .interface_readings import ABILITY_RARITY_HEADING, ANNOUNCEMENT, RANK_TITLE, TITLE_NAME, roman
+from .interface_readings import ABILITY_RARITY_HEADING, ANNOUNCEMENT, RANK_TITLE, TITLE_NAME
+from .spoken_forms import roman
+from .typed_readings import ARROW, ROMAN_VALUE
 
 
 ACTOR = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
@@ -61,6 +63,12 @@ RELEASE = re.compile(r'(He|She) let (?:it|them) (?:go|loose)\.')
 POSSESSIVE_ACTION = re.compile(r'(His|Her) (?:arm|hand|fist|fingers) [a-z][^.!?]*\.')
 RESULT_ACTION = re.compile(r'(?:But )?[Ii]t (?:still )?(?:came|rushed|flew|shot) out\b[^.!?]*\.')
 QUOTE_MARK = re.compile(r'["“”]')
+PRONOUN_THOUGHT_TAG = re.compile(r'(?P<thought>[A-Z][^,.!?;:"“”\n]{1,60},)[ \t]+(?P<actor>he|she) thought\.')
+SEPARATE_REMINDER = re.compile(
+    r"(?P<thought>Don['’]t [a-z][^.!?\n\"“”]{2,60}[.!])[ \t]+(?P<actor>He|She) told (?P<self>himself|herself)(?=[,.])")
+SKILL_RANK_TRANSITION = re.compile(rf'{TITLE_NAME}[ \t]+(?P<first>{ROMAN_VALUE}){ARROW}(?P<last>{ROMAN_VALUE})')
+COORDINATE_SUBJECT = re.compile(r'[,;][ \t]+(?:and|but|so)(?:[ \t]+[a-z-]+)?[ \t]+$')
+CLEAR_SUBJECT_VERB = re.compile(r'[ \t]+(?:was|had|could|did|thought|wondered|felt|looked|stepped)\b')
 
 
 def usable(block):
@@ -201,6 +209,48 @@ def introduced_reaction_pair(blocks, index, text, scenes, occupied):
     return report['actor'],reaction.span('thought'),[part(block,0,len(block.source)) for block in scope]
 
 
+def pronoun_thought_subject(blocks, index, scene, scenes, names, roles, occupied, report):
+    """Resolve an explicit thought tag through a nearby named subject and its continuing action."""
+    pronoun = report['actor'].casefold()
+    if report.re is SEPARATE_REMINDER and PRONOUN_OF_SELF[report['self']]!=pronoun:
+        return None
+    preceding = index-1
+    if preceding>=1 and ANNOUNCEMENT.fullmatch(visible_source(blocks[preceding-1])):
+        progression = SKILL_RANK_TRANSITION.fullmatch(visible_source(blocks[preceding]))
+        if progression and all(roman(progression[side]) is not None for side in ('first','last')):
+            preceding -= 2
+    for candidate in range(preceding,max(-1,preceding-2),-1):
+        scope = blocks[candidate:index]
+        if any(not usable(block) or block.id in occupied or scenes[block.id]!=scene for block in scope):
+            return None
+        context = [visible_source(block) for block in blocks[candidate:preceding+1]]
+        if any(QUOTE_MARK.search(text) or OTHER_PERSON.search(text) or MEDIATED_WORDS.search(text)
+               or any(match[0].casefold()!=pronoun for match in PRONOUN_SUBJECT.finditer(text)) for text in context):
+            return None
+        mentions = [row for text in context for row in narration_index(text,(),names,protect_titles=True)]
+        if not mentions:
+            continue
+        if len({owner for _,_,owner in mentions})!=1:
+            return None
+        named = context[0]
+        for beat in reversed(list(sentence_spans(named))):
+            words = beat['text']
+            if found:=named_subject(words,names):
+                start,_,actor = found
+            else:
+                found = next(((start,end,actor) for start,end,actor in narration_index(words,(),names,protect_titles=True)
+                              if COORDINATE_SUBJECT.search(words,0,start) and CLEAR_SUBJECT_VERB.match(words,end)),None)
+                if not found:
+                    continue
+                start,_,actor = found
+            if compatible(roles[actor],pronoun):
+                proof = [part(block,0,len(block.source)) for block in scope]
+                proof[0]['start'] = beat['start']+start
+                return actor,proof
+        return None
+    return None
+
+
 def ability_title(announcement, text):
     if not ANNOUNCEMENT.fullmatch(announcement.removeprefix('Class ')):
         return None
@@ -268,7 +318,8 @@ def invocation_subject(blocks, index, start, scene, scenes, names, roles, occupi
 
 
 def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=(), tagged_questions=False,
-                         ability_invocations=False, thought_introductions=False, allow_short_reaction=True):
+                         ability_invocations=False, thought_introductions=False, allow_short_reaction=True,
+                         pronoun_thought_tags=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -286,6 +337,7 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                 skill_notices.setdefault(title,(part(previous,0,len(previous.source)),part(block,0,len(text))))
         echo = SELF_ECHO.fullmatch(text)
         tagged = TAGGED_QUESTION.match(text) if tagged_questions else None
+        pronoun_tag = (PRONOUN_THOUGHT_TAG.match(text) or SEPARATE_REMINDER.match(text)) if pronoun_thought_tags else None
         introduced = (introduced_question(blocks,index,text,scenes,occupied)
                       or introduced_reaction_pair(blocks,index,text,scenes,occupied)) if thought_introductions else None
         styles = {(row['source_start'],row['source_end']) for row in block.locator.get('inline_semantics',())
@@ -293,7 +345,7 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                       or row['kind']=='emphasis' and row.get('element')=='em')}
         thought_starts = {start for start,end in styles if end==len(text)}
         thought_start = next(iter(thought_starts)) if len(thought_starts)==1 else None
-        if not echo and not tagged and not introduced and thought_start is None:
+        if not echo and not tagged and not introduced and not pronoun_tag and thought_start is None:
             continue
         scene = scenes[block.id]
         if scene not in cached_names:
@@ -314,6 +366,11 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             actor, = owners
             _,span,proof = introduced
             parts = [part(block,*span)]
+            observed = None
+        elif pronoun_tag and (owner:=pronoun_thought_subject(blocks,index,scene,scenes,names,roles,occupied,pronoun_tag)):
+            actor,prior = owner
+            parts = [part(block,*pronoun_tag.span('thought'))]
+            proof = [*prior,part(block,0,pronoun_tag.end())]
             observed = None
         elif echo and echo['lead'].strip().casefold()==echo['echo'].strip().rstrip('!?… .').casefold():
             pronoun = PRONOUN_OF_SELF[echo['reflexive'].casefold()]

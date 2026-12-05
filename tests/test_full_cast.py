@@ -11159,3 +11159,32 @@ def test_vocal_cutoff_follows_its_named_speaker(first_speaker,assigned):
     assert any(unit['cast']['label']=='Ellis' and 'After you, Mara' in unit['text']
                for unit in result['utterances'])==assigned
     assert any(unit['cast']['label']=='Narrator' and 'He chuckled.' in unit['text'] for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('action,bridge,thought,report,assigned',[
+    ('The rail jerked, so hard Ellis was jolted sideways.', ['He tightened his grip.'],
+     "Don't let go.", ' He told himself, biting his lip.',True),
+    ('The rail jerked, so hard Ellis was jolted sideways.', ['He felt another man move behind him.'],
+     "Don't let go.", ' He told himself, biting his lip.',False),
+    ('Ellis stepped back and Nora looked up.', ['He tightened his grip.'],
+     "Don't let go.", ' He told himself, biting his lip.',False),
+    ('Ellis opened the recording.', ['He tightened his grip.'],
+     "Don't let go.", ' He told himself, biting his lip.',False),
+    ('And Ellis pulled the lever.', ['Skill up!','Silent Guard II -> III'],
+     'A little late,', ' he thought. He lowered his arms.',True),
+    ('And Ellis pulled the lever.', ['The bell would ring soon.','A new guard entered.'],
+     'A little late,', ' he thought. He lowered his arms.',False),
+])
+def test_pronoun_thought_tags_require_a_locally_attested_actor(action,bridge,thought,report,assigned):
+    blocks = [Block('ellis','“Hold still,” said Ellis.',{}),Block('nora','“I can’t,” said Nora.',{}),
+              Block('action',action,{})]
+    blocks.extend(Block(f'bridge-{i}',line,{}) for i,line in enumerate(bridge))
+    blocks.append(Block('thought',thought+report,{}))
+    document = Document('The lever','epub','pronoun-thought-tag',blocks)
+    result = plan(document,{'full_cast':True},rule_revision='faithful-414')
+    direct = [row for row in result['full_cast']['quotation_fragments'] if row.get('quoted') is False]
+    assert len(direct)==int(assigned)
+    if assigned:
+        assert direct[0]['parts']==[{'block':'thought','start':0,'end':len(thought)}]
+        assert any(unit['cast']['label']=='Ellis' and thought in unit['text'] for unit in result['utterances'])
+    assert any(unit['cast']['label']=='Narrator' and report.strip() in unit['text'] for unit in result['utterances'])
