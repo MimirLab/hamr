@@ -660,6 +660,9 @@ COMPLETE_NAMED_RESTART = re.compile(
     rf'[ \t]+(?:said|asked|replied|answered)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})'
     r'\.[ \t]*(?=\n\n|\Z)')
 VOCAL_OPENING = re.compile(r'(?P<subject>He|She|They) (?:chuckled|laughed|gasped|started to speak)\.[ \t]*')
+NAMED_VOCAL_PREPARATION = re.compile(
+    rf'[ \t]*(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?P<verb>cleared) '
+    r'(?:his|her|their) throat[—–][ \t]*')
 VOCAL_CUTOFF = re.compile(r'[ \t]*\n\n[ \t]*(?:(?:Then|But) )?(?P<subject>he|she|they) '
                           r'(?:choked|broke off|stopped short|fell silent)\.[ \t]*(?=\n\n|\Z)',re.I)
 RESTART_PROSE = re.compile(
@@ -1290,6 +1293,32 @@ def introduced_subject(text, quote_start, previous_quote_end, pronoun):
     return intro['name'],start+intro.start('name'),start+intro.end('name'),start
 
 
+def continued_vocal_delivery(text, quote, prefix, outer, index, found):
+    """Bind a vocal cutoff to the immediately preceding named commentary."""
+    if (not found or index<1 or not quote.mixed_delimiters or quote.continued_at
+            or not VOCAL_OPENING.fullmatch(prefix) or text[quote.end-1]!='"' or text[quote.end-2] not in '—–'):
+        return None
+    report = found[-1]
+    name = person_name(report['actor'])
+    restart = vocal_quote_restart(text,quote.start,quote.end-1)
+    if (report['basis']!='explicit_reporting_clause' or not name or not restart
+            or normalize_name(name)==normalize_name(restart['actor'])):
+        return None
+    earlier = outer[index-1]
+    anchor = report['quote']
+    start = quote.start-len(prefix)
+    if not (anchor==earlier or index>=2 and outer[index-2]==anchor and anchor.end<=report['reporting_end']<=earlier.start
+            and not text[report['reporting_end']:earlier.start].strip()):
+        return None
+    stop = max(earlier.end,report['reporting_end'])
+    if ('\n\n' in text[anchor.start:stop] or not re.fullmatch(r'[ \t]*\n\n[ \t]*',text[stop:start])):
+        return None
+    return {'quote':quote,'actor':name,'verb':report['verb'],'basis':'verified_cast_report',
+            'reporting_start':start,'reporting_end':quote.start,
+            'mention_start':report['mention_start'],'mention_end':report['mention_end'],
+            'introduced_subject':(name,report['mention_start'],report['mention_end'],anchor.start)}
+
+
 def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
                     extended_reporting=False, vocal_manners=False, voice_sources=False,
@@ -1313,7 +1342,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_drawled=False, visual_speaker_reveals=False, rumbled_reports=False,
                     coordinated_reporting_subjects=False, affective_reporting_manner=False,
                     named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False,
-                    named_purred_reports=False, responsive_delivery=False):
+                    named_purred_reports=False, responsive_delivery=False, narrated_vocal_leads=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1713,6 +1742,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             candidate = colon_report.fullmatch(previous_paragraph)
             if candidate is None and named_speech_opening:
                 candidate = opens_turn.search(previous_paragraph)
+            if candidate is None and narrated_vocal_leads and not (quote.continued_at or quote.missing_opening):
+                candidate = NAMED_VOCAL_PREPARATION.fullmatch(previous_paragraph)
             named = candidate and person_name(candidate['actor'])
             if not named and descriptive_onsets:
                 beginning = quote.start-len(prefix)-2-len(previous_paragraph)
@@ -1732,6 +1763,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         # Postposed reporting owns the preceding quote. A new preposed clause
         # immediately before the next quote supplies that next turn's anchor.
         match = suffix_match or prefix_match
+        if match is None and narrated_vocal_leads and (delivery:=continued_vocal_delivery(
+                text,quote,prefix,outer,index,found)):
+            found.append(delivery)
+            continue
         speaking_form = None
         if spoken_forms and match is None and re.search(r'\w',text[quote.content_start:quote.end-1]):
             if not prefix.strip() and '\n\n' in intervening:
@@ -2406,7 +2441,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  apostrophized_reports=identity_revision>=261,
                                  relative_object_reports=identity_revision>=262,
                                  named_purred_reports=identity_revision>=267,
-                                 responsive_delivery=identity_revision>=295)
+                                 responsive_delivery=identity_revision>=295,
+                                 narrated_vocal_leads=identity_revision>=296)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:

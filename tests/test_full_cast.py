@@ -11128,3 +11128,34 @@ def test_named_confirmation_can_continue_with_a_statement(tail,assigned):
     assert any(unit['cast']['label']=='Mara' and 'No,' in unit['text'] for unit in result['utterances'])
     assert any(unit['cast']['label']=='Mara' and tail[:-1] in unit['text']
                for unit in result['utterances'])==assigned
+
+
+@pytest.mark.parametrize('line,actor',[
+    ('“Wait a moment!”','Mara'),
+    ('“Wait a moment!” said Ellis.','Ellis'),
+])
+def test_throat_clear_introduces_the_following_quote(line,actor):
+    lead = 'Mara cleared her throat—'
+    document = Document('An entrance','epub','named-vocal-preparation',[
+        Block('name','“Hello,” said Ellis.',{}),
+        Block('preparation',lead,{}),
+        Block('speech',line,{}),
+    ])
+    result = plan(document,{'full_cast':True},rule_revision='faithful-413')
+    assert any(unit['cast']['label']==actor and 'Wait a moment!' in unit['text'] for unit in result['utterances'])
+    assert any(unit['cast']['label']=='Narrator' and lead in unit['text'] for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('first_speaker,assigned',[('Ellis',True),('Mara',False)])
+def test_vocal_cutoff_follows_its_named_speaker(first_speaker,assigned):
+    interrupted = 'He chuckled. “After you, Mara, but I’d have thought—"'
+    document = Document('The door','epub','reported-vocal-cutoff',[
+        Block('opener',f'“We’re late,” said {first_speaker}.',{}),
+        Block('cutoff',interrupted,{}),
+        Block('reaction','Then he choked.',{}),
+        Block('reply','“Watch the door!” cried Mara.',{}),
+    ])
+    result = plan(document,{'full_cast':True},rule_revision='faithful-413')
+    assert any(unit['cast']['label']=='Ellis' and 'After you, Mara' in unit['text']
+               for unit in result['utterances'])==assigned
+    assert any(unit['cast']['label']=='Narrator' and 'He chuckled.' in unit['text'] for unit in result['utterances'])
