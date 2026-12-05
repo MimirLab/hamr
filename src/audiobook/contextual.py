@@ -325,7 +325,7 @@ class Resolver:
                                              precise_codes=keyboard or rule_revision in ('faithful-27','faithful-28','faithful-29','faithful-30'),
                                              keyboard=keyboard,character_inventories=character_inventories,
                                              grouped_units=continuity>=36,explicit_clock_words=self.explicit_clock_words,
-                                             masked_years=continuity>=148)
+                                             masked_years=continuity>=148,percentage_ranges=continuity>=374)
         self.definitions=defaultdict(list)
         self.chronologies=defaultdict(lambda:defaultdict(list))
         self.number_anchors=defaultdict(lambda:defaultdict(dict))

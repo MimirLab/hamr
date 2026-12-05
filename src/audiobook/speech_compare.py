@@ -9,7 +9,8 @@ from collections import Counter
 from difflib import SequenceMatcher
 import re,unicodedata
 from .abbreviations import EMAIL_HEAD, OBSERVED_TITLES
-from .context_forms import CALENDAR_DAY, MONTH_PATTERN, MONTHS, duration_pair, masked_year_words, money_words
+from .context_forms import (CALENDAR_DAY, MONTH_PATTERN, MONTHS, PERCENTAGE_RANGE, PERCENTAGE_RANGE_TAIL,
+                            duration_pair, masked_year_words, money_words)
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
 from .pronunciation import SOURCE_WORD, masked_letter_spellings, name_observation_spellings, pronunciation_roles, words
@@ -17,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v110'
+POLICY='bounded-english-composed-scale-typed-v111'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -107,6 +108,10 @@ COLLOQUIAL_WHOOPING = re.compile(
     r"(?<![\w./'’\-‐‑])(ass(?:[ \t]+|[-‐‑]))whoopin['’](?![\w/'’\-‐‑]|\.\w)",re.I)
 HAVE_CONTRACTIONS = {word+"'ve":(word,'have') for word in
                      ('i','you','we','they','could','should','would','might','must')}
+PAST_PERFECT_CONTRACTION = re.compile(
+    r"(?<![\w./'’\-‐‑])(I|you|he|she|it|we|they)['’]d"
+    r"(?=[ \t]+(?:(?:already|just|never)[ \t]+)?"
+    r"(?:been|done|gone|had|helped|known|seen|taken|written)(?![\w/'’\-‐‑]|\.\w))",re.I)
 SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored','harbouring':'harboring',
                    'café':'cafe','cafés':'cafes','cádiz':'cadiz','señor':'senor',
                    'fulfilment':'fulfillment','fulfilments':'fulfillments',
@@ -729,6 +734,18 @@ REFERENCE_RANGE = re.compile(
     rf'\b(?P<label>{REFERENCE_LABELS})[ \t]+(?P<start>{RANGE_ENDPOINT})'
     rf'(?P<join>[ \t]*[-–—][ \t]*|[ \t]+(?:to|through)[ \t]+)(?P<end>{RANGE_ENDPOINT})'
     r'(?!\w|[.,:/][0-9]|[ \t]*[-–—][ \t]*[0-9])', re.I)
+POINT_DIGITS = '|'.join(SMALL[:10])
+PERCENTAGE_NUMBER_WORDS = RANGE_WORDS + '|million'
+PERCENTAGE_ENDPOINT = (rf'(?:[0-9]{{1,9}}(?:\.[0-9]{{1,12}})?|'
+                       rf'(?:{PERCENTAGE_NUMBER_WORDS})'
+                       rf'(?:(?:[ -]|{RANGE_CONNECTIVE})(?:{PERCENTAGE_NUMBER_WORDS})){{0,15}}'
+                       rf'(?: point(?: (?:{POINT_DIGITS})){{1,12}})?)')
+SPOKEN_PERCENTAGE_RANGE = re.compile(
+    rf'(?<![\w.])({PERCENTAGE_ENDPOINT})[ \t]+to[ \t]+({PERCENTAGE_ENDPOINT})'
+    r'(?:[ \t]*%(?!\w)|[ \t]+per[ \t]*cent\b)', re.I)
+WRITTEN_PERCENTAGE_RANGE = re.compile(
+    r'(?<![\w./:@#$£€+−–-])(?<![0-9],)' + PERCENTAGE_RANGE.pattern
+    + PERCENTAGE_RANGE_TAIL + r'(?!\w|[.,:/@-]\w)')
 WRITTEN_CLOCK = re.compile(
     rf'(?<![\w.:/+−-])(?<![0-9],)([01]?[0-9]|2[0-3])([.:]?)([0-5][0-9])'
     rf'(?:{CLOCK_SPACE}*([AP])\.?{CLOCK_SPACE}*M)?(?!\w|[.:/][0-9])',re.I)
@@ -761,6 +778,28 @@ def reference_range_observation(expected, observed):
         return match[0]
 
     return REFERENCE_RANGE.sub(matching_range,observed)
+
+
+def percentage_range_observation(expected, observed):
+    if '%' not in observed:
+        return observed
+
+    def site(text, match):
+        return word_context(text,*match.span()), tuple(tuple(comparison_tokens(value)) for value in match.groups())
+
+    ranges = Counter(site(expected,match) for match in SPOKEN_PERCENTAGE_RANGE.finditer(expected))
+    if not ranges:
+        return observed
+    written = Counter(site(observed,match) for match in WRITTEN_PERCENTAGE_RANGE.finditer(observed))
+
+    def expand(match):
+        location = site(observed,match)
+        if ranges[location] == written[location] == 1:
+            first,last = match.groups()
+            return f'{first} to {last} percent'
+        return match[0]
+
+    return WRITTEN_PERCENTAGE_RANGE.sub(expand,observed)
 
 
 def contextual_clock_observation(expected, observed):
@@ -827,6 +866,7 @@ def notation_observation(expected, observed, *, name_roles=None, rank_evidence=N
     observed=revision_id_observation(expected,observed)
     observed=codename_observation(expected,observed)
     observed=reference_range_observation(expected,observed)
+    observed=percentage_range_observation(expected,observed)
     observed=contextual_clock_observation(expected,observed)
     observed=reporting_adverb_observation(expected,observed)
     observed=copyright_account_observation(expected,observed)
@@ -1114,6 +1154,7 @@ def comparison_tokens(text):
     text=OBJECT_PRONOUN_REDUCTION.sub(r'\1them',text)
     text=TAKE_OBJECT_REDUCTION.sub(r'\1them',text)
     text=PREDICATIVE_COPULA.sub(r'\1 is',text)
+    text=PAST_PERFECT_CONTRACTION.sub(r'\1 had',text)
     text=OBLIGATION_REDUCTION.sub(r'\1got to',text)
     text=COLLOQUIAL_WHOOPING.sub(r'\1whooping',text)
     text=text.lower().replace('’',"'").replace('±',' plus or minus ')

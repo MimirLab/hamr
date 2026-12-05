@@ -419,6 +419,33 @@ def test_percent_notation_preserves_rate_value_and_change_of_unit():
     assert 'percent' not in c('5 % 2') and 'percent' not in c('printf 5%s')
 
 
+def test_percentage_range_notation_requires_the_same_endpoints_and_site():
+    from audiobook.pipeline import critical
+    from audiobook.speech_compare import notation_observation
+
+    spoken = 'A twenty to twenty five percent boost.'
+    written = 'A 20-25% boost.'
+    assert notation_observation(spoken,written) == 'A 20 to 25 percent boost.'
+    assert not critical(spoken,written)
+    assert not critical('A three point five to four point two five percent margin.','A 3.5–4.25% margin.')
+    assert not critical('It rose by one million to two million percent.','It rose by 1000000-2000000%.')
+    for unconfirmed in ('A 20-24% boost.','A 20-25% penalty.','A 20-25‰ boost.',
+                        'A 20 minus 25 percent boost.','A 20-25% boost. A 20-25% boost.'):
+        assert notation_observation(spoken,unconfirmed) == unconfirmed
+        assert critical(spoken,unconfirmed)
+
+
+def test_past_perfect_contractions_require_a_participle_that_excludes_would():
+    assert c('She realized it’d helped.') == c('She realized it had helped.')
+    assert c("He'd just taken six.") == c('He had just taken six.')
+    assert c("They'd never seen it.") == c('They had never seen it.')
+    assert c("It'd helped.") != c('It helped.')
+    assert c("It'd helped.") != c('It would have helped.')
+    assert c("He'd read it.") != c('He had read it.')
+    assert c("He'd help.") != c('He had help.')
+    assert c("He'd helped.txt") != c('He had helped.txt')
+
+
 def test_spoken_parenthesis_formatting_preserves_group_boundaries():
     expected = 'Open parenthesis, one plus two, close parenthesis.'
     assert c(expected)==c('Open parentheses, one plus two, close parentheses.')

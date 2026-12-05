@@ -30,6 +30,8 @@ BOUNDS = {'≥':('greater_or_equal','greater than or equal to'),'>=':('greater_o
           '≤':('less_or_equal','less than or equal to'),'<=':('less_or_equal','less than or equal to'),
           '>':('greater','greater than'),'<':('less','less than'),'≈':('approximately','approximately')}
 RATES = {'%':('percent','percent'),'‰':('per_mille','per mille'),'bp':('basis_point','basis points')}
+PERCENTAGE_RANGE = re.compile(rf'({DECIMAL})(?:-|[^\S\r\n]*–[^\S\r\n]*)({DECIMAL})[^\S\r\n]*%')
+PERCENTAGE_RANGE_TAIL = r'(?![%‰]|[^\S\r\n]*(?:[=+×÷*/]|[+−-]?[0-9]))'
 UNIT_NAMES = {'kg':'kilograms','g':'grams','mg':'milligrams','km':'kilometers','cm':'centimeters',
               'mm':'millimeters','m':'meters','s':'seconds','h':'hours','L':'liters','K':'kelvin',
               'mL':'milliliters','°C':'degrees Celsius','°F':'degrees Fahrenheit','°':'degrees',
@@ -133,6 +135,7 @@ def patterns(left,right,months):
         ('duration_units','CR-N022',r'[0-9]{1,5}h[0-9]{1,2}m(?:[0-9]{1,2}s)?'),
         ('coordinate','CR-N033',SIGNED+r'°[NSEW]'),
         ('dimension','CR-N019',DECIMAL+r'(?:\s*×\s*'+DECIMAL+r'){1,2}(?:[ \t]*'+units+r')?'),
+        ('percentage_range','CR-N015',r'(?<![−–])' + PERCENTAGE_RANGE.pattern + PERCENTAGE_RANGE_TAIL),
         ('measurement_range','CR-N043',SIGNED+r'\s*[–—]\s*'+SIGNED+r'[ \t]*'+units),
         ('compound_unit','CR-N018',SIGNED+r'[ \t]*'+units+r'/'+units),
         ('range','CR-N010',DECIMAL+r'\s*[–—]\s*'+DECIMAL),
@@ -162,6 +165,18 @@ def patterns(left,right,months):
 def expand(kind, raw, env):
     """Interpret an admitted form using a source-bound role or explicit convention."""
     owns_identifier=env.cue('identifier') or kind=='uncertainty' and env.header_cue('identifier')
+    if kind=='percentage_range':
+        if owns_identifier or env.header_cue('identifier'):
+            return [literal(raw)]
+        first,last = PERCENTAGE_RANGE.fullmatch(raw).groups()
+        if env.cue('math'):
+            if '–' in raw:
+                return [literal(raw)]
+            return [Candidate('binary_operation',{'left':first,'right':last,'operator':'subtract',
+                             'right_scale':'percent'},number_spoken(first)+' minus '+number_spoken(last)+' percent',
+                             ('governor',))]
+        return [Candidate('percentage_range',{'start':first,'end':last,'scale':'percent'},
+                          number_spoken(first)+' to '+number_spoken(last)+' percent',('syntax',))]
     if owns_identifier and kind in ('telephone','uncertainty','scientific','date_time','mixed_fraction','chemical','version'):
         return [Candidate('label' if kind=='uncertainty' else 'identifier',{'exact':raw},None,('governor',))] if kind=='uncertainty' else [Candidate('identifier',{'exact':raw},raw,('governor',))]
     if kind in ('money_range','money_rate'):

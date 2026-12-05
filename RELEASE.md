@@ -1,5 +1,7 @@
 # hamr development
 
+- Narration reads a compact source percentage range as two values joined by “to.” Speech review verifies both endpoints and the percent unit when the recognizer writes the range with a dash.
+- Speech review recognizes a supported past-perfect contraction when the following participle requires “had.” It still checks the auxiliary and the rest of the sentence.
 - Speech verification keeps the printed site of a known name spelling when a reader expands an adjacent “would’ve” or another supported “have” contraction.
 - Speech verification recognizes “I dunno” as a reduced form of “I don't know” and still checks whether the negation was spoken.
 - Speech verification uses local measurement context for singular “volt.” It keeps mismatches in named abilities visible as word disagreements.

@@ -60,7 +60,8 @@ PATTERNS = {
 }
 
 def expressions(lexicon, initialisms, price_nouns, native_names=(), *, precise_codes=False, keyboard=False,
-                character_inventories=False, grouped_units=False, explicit_clock_words=False, masked_years=False):
+                character_inventories=False, grouped_units=False, explicit_clock_words=False, masked_years=False,
+                percentage_ranges=False):
     fields=dict(context_lexical.expressions(LEFT,RIGHT,initialisms,native_names,keyboard=keyboard,
                                             character_inventories=character_inventories))
     # A dash between two numbers belongs to the numeric expression.
@@ -68,6 +69,8 @@ def expressions(lexicon, initialisms, price_nouns, native_names=(), *, precise_c
     fields={**precise, **PATTERNS, **fields}
     if not masked_years:
         fields.pop('masked_year_date')
+    if not percentage_ranges:
+        fields.pop('percentage_range')
     if explicit_clock_words:
         fields['colon'] = LEFT + CLOCK_TYPOGRAPHIC.pattern + RIGHT
         if precise_codes:

@@ -8998,7 +8998,7 @@ def test_affliction_notice_speaks_its_printed_rank_only_in_the_game_interface():
     policy = {'full_cast':{'source_sha256':document.source_sha256,'roles':{
         ROLE:{'label':'Interface','voice':'cast:hal-9000','displayed_spans':spans}}}}
     prior = plan(document,policy,rule_revision='faithful-370')
-    current = plan(document,policy)
+    current = plan(document,policy,rule_revision='faithful-371')
     before, after = [{row['block']:row for row in result['decisions']} for result in (prior,current)]
     assert before['affliction']['spoken']=='You have been afflicted by: Healing Touch two.'
     assert after['affliction']['spoken']=='You have been afflicted by: Healing Touch, rank two.'

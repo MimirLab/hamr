@@ -646,6 +646,36 @@ def test_compound_expressions_own_their_operands_and_units():
     assert 'math_or_unit' in critical('The panel measures ten by twenty centimeters.','The panel measures 10 x 20 mm.')
 
 
+def test_percentage_ranges_preserve_both_printed_endpoints():
+    source = 'A 20-25% boost. A 3.5 – 4.25% margin. The rate was 8%.'
+    doc = markdown(source.encode())
+    current = plan(doc)
+    assert speech(current) == ('A twenty to twenty five percent boost. '
+                               'A three point five to four point two five percent margin. The rate was eight percent.')
+    pairs = events(current)[:2]
+    assert [event['source'] for event in pairs] == ['20-25%','3.5 – 4.25%']
+    assert [selected(event)['fields'] for event in pairs] == [
+        {'start':'20','end':'25','scale':'percent'},
+        {'start':'3.5','end':'4.25','scale':'percent'},
+    ]
+    for event in pairs:
+        first,last = event['expression_span']
+        assert source[first:last] == event['source']
+    old = plan(doc, rule_revision='faithful-373')
+    assert 'two zero dash two five%' in speech(old)
+    assert plan(doc,old['policy'],rule_revision='faithful-373') == old
+
+
+def test_percentage_range_preserves_literal_arithmetic_and_identifier_context():
+    assert speech(reading('Calculate 20-25%.')) == 'Calculate twenty minus twenty five percent.'
+    assert speech(reading('Enter exactly 20-25%.')) == 'Enter exactly 20-25%.'
+    assert speech(reading('The code is 20-25%.')) == 'The code is 20-25%.'
+    assert speech(reading('The value is `20-25%`.')) == 'The value is 20-25%.'
+    for text in ('If 20-25% = x, solve for x.','The expression includes 20-25% 7.',
+                 'The rate is 20-25‰.','The rate is −20-25%.','The display reads 10–20-25%.'):
+        assert all(selected(event)['kind'] != 'percentage_range' for event in events(reading(text)))
+
+
 def test_quote_and_table_conventions_are_scoped_to_their_source():
     source=('She wrote, “The record uses DD/MM: 03/04.” The hearing is on 03/04.\n\n'
             '| Date | Code |\n| --- | --- |\n| 03/04 | 03/04 |')
