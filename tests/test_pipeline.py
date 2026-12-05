@@ -120,7 +120,7 @@ def test_short_actor_opening_runs_through_retake_and_required_publication_checks
         assert result['status']=='needs_review' and not saved['automatic_retakes']
 
 
-@pytest.mark.parametrize('case',['verified','rejected_cut','one_reader','scene_boundary'])
+@pytest.mark.parametrize('case',['verified','rejected_cut','one_reader','scene_boundary','name_dispute'])
 def test_short_narration_context_uses_a_verified_slice_without_replacing_its_neighbor(tmp_path,monkeypatch,case):
     from copy import deepcopy
     from audiobook import continued_dialogue, narration_retake, qa_cache, quote_timing
@@ -128,18 +128,29 @@ def test_short_narration_context_uses_a_verified_slice_without_replacing_its_nei
 
     source = tmp_path/'scene.txt'
     preceding,short = "Avery's words finally sank in.","They'd won."
+    last_reading = 'The banner was gone.'
+    cast = {}
+    if case=='name_dispute':
+        from audiobook.intake import inspect_source
+        from audiobook.planner import plan
+
+        short,last_reading = 'Reina spoke softly.','“I will wait,” said Reina.'
     separator = '\n\n***\n\n' if case=='scene_boundary' else '\n\n'
-    source.write_text(preceding+separator+short+'\n\n***\n\nThe banner was gone.',encoding='utf-8')
+    source.write_text(preceding+separator+short+'\n\n***\n\n'+last_reading,encoding='utf-8')
+    if case=='name_dispute':
+        roles = plan(inspect_source(source),{'full_cast':{}})['full_cast']['roles']
+        reina, = (role['id'] for role in roles if role['label']=='Reina')
+        cast['roles'] = {reina:'cast:cave-johnson'}
     output = tmp_path/'books'
     output.mkdir()
     store = Store(tmp_path/'state')
     jid = jobs.create(store,source,voice='cast:james-burke',output=output,
-                      policy={'full_cast':{},'performance':'off'})['job']
+                      policy={'full_cast':cast,'performance':'off'})['job']
     job = store.get(jid)
     job['backend'] = {'fixture':'transport-only control'}
     store.save(job)
-    [first,target,last] = job['plan']['utterances']
-    original = {u['id']:jobs.clip_key(u,job) for u in (first,target,last)}
+    first,target,*remaining = job['plan']['utterances']
+    original = {u['id']:jobs.clip_key(u,job) for u in (first,target,*remaining)}
     primary,secondary = Path('/primary'),Path('/secondary')
     requests = []
     observations = []
@@ -154,7 +165,9 @@ def test_short_narration_context_uses_a_verified_slice_without_replacing_its_nei
             take = jobs.valid_take(store,current,unit,clip)
             heard = unit['text']
             if unit['id']==target['id'] and not take.get('narration_context'):
-                if model==primary:
+                if case=='name_dispute':
+                    heard = 'Raina spoke softly.'
+                elif model==primary:
                     heard = 'I had one.'
                 elif case!='one_reader':
                     heard = 'I had won.'
@@ -199,7 +212,7 @@ def test_short_narration_context_uses_a_verified_slice_without_replacing_its_nei
     assert [(u['id'],u['text'],u['pause_samples'],u['cast']['reading_parts']) for u in job['plan']['utterances']]==[
         (u['id'],u['text'],u['pause_samples'],u['cast']['reading_parts']) for u in saved['plan']['utterances']]
     assert not saved.get('audio_acceptances')
-    assert saved['clips'][first['id']]==original[first['id']] and saved['clips'][last['id']]==original[last['id']]
+    assert all(saved['clips'][unit['id']]==original[unit['id']] for unit in (first,*remaining))
     if case in ('verified','rejected_cut'):
         [entry] = saved['automatic_retakes']
         assert entry['reasons']==[narration_retake.REASON] and entry['previous_clip']==original[target['id']]
@@ -221,6 +234,12 @@ def test_short_narration_context_uses_a_verified_slice_without_replacing_its_nei
         else:
             assert result['status']=='needs_review' and 'narration_context' not in receipt
             assert (short,43) in requests
+    elif case=='name_dispute':
+        report = loadjson(store.path(saved)/f'qa-r{saved["revision"]}.json')
+        row = next(row for row in report['rows'] if row['utterance']==target['id'])
+        assert row['cast_name_dispute']['printed']=='Reina'
+        assert saved['status']=='needs_review' and not saved.get('narration_retake_contexts')
+        assert all('\n\n' not in text for text,_ in requests)
     else:
         assert saved['status']=='needs_review' and not saved.get('automatic_retakes')
         assert all('\n\n' not in text for text,_ in requests)

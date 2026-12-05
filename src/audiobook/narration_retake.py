@@ -104,7 +104,7 @@ def register(store, job, unit, neighbor, seed):
 
 
 def selection(job, unit):
-    saved = job.get('narration_retake_contexts',{}).get(unit['id'])
+    saved = job.get('narration_retake_contexts',{}).get(unit.get('id'))
     if not saved or saved['seed']!=unit.get('seed',42):
         return None
     neighbor = saved['members'][1-saved['side']]['utterance']
