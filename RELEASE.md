@@ -1,6 +1,7 @@
 # hamr development
 
 - EPUB display suggestions can use already assigned Game Interface paragraphs to verify adjacent fields. Older manual cast recipes can add those ranges with the saved Game Interface voice.
+- A printed mini-map readout can use the Game Interface voice for the map label while retaining the surrounding narration.
 - Full Cast recognizes directly reported thoughts and repeated self-speech when the printed text establishes the speaker. Indirect reports and uncertain pronouns retain their existing reading.
 - Displayed speech treatment edits can reuse the verified dry take for the same synthesis request, including during a resume with synthesis disabled.
 - Full Cast can verify a reply introduced by a named action when the same other speaker is explicitly identified in the turns on each side.
