@@ -1971,7 +1971,7 @@ def test_source_only_character_dossier_survives_the_handoff_to_speech(tmp_path,l
     assert job['intake']['state']=='complete'
 
 
-@pytest.mark.parametrize('outcome', ['refreshed', 'missing_model', 'changed_reading'])
+@pytest.mark.parametrize('outcome', ['refreshed', 'legacy_refresh', 'missing_model', 'changed_reading'])
 def test_speech_resumes_only_after_stale_automatic_actors_refresh(
         tmp_path,local_model,monkeypatch,outcome):
     from copy import deepcopy
@@ -1998,6 +1998,11 @@ def test_speech_resumes_only_after_stale_automatic_actors_refresh(
     receipt = config['analysis']
     mira = next(role['id'] for role in store.get(earlier['job'])['plan']['full_cast']['roles']
                 if role['label']=='Mira')
+    if outcome=='legacy_refresh':
+        receipt['actors']['revision'] = 8
+        for role,row in receipt['actors']['profiles'].items():
+            if role!=mira:
+                row['projection_revision'] = cast_actor.REVISION
     receipt['actors']['profiles'][mira]['input_sha256'] = 'a'*64
     receipt['sha256'] = key({name:value for name,value in receipt.items() if name!='sha256'})
     jid = jobs.create(store,source,'cast:james-burke',{'full_cast':config})['job']
@@ -2018,11 +2023,14 @@ def test_speech_resumes_only_after_stale_automatic_actors_refresh(
         pass
 
     def inspect_before_speech(state,job):
-        assert outcome=='refreshed'
+        assert outcome in ('refreshed','legacy_refresh')
         assert cast_reference.proposed(job,mira)
         assert cast_reference.stale_roles(job)==[]
         assert cast_dossier_repair.reading_layout(job['plan'])==layout
         assert job['plan']['policy']['full_cast']['analysis']['decisions']==receipt['decisions']
+        if outcome=='legacy_refresh':
+            actors = job['plan']['policy']['full_cast']['analysis']['actors']
+            assert actors['revision']==8 and actors['profiles'][mira]['projection_revision']==cast_actor.REVISION
         assert not jobs.needs_preparation(job)
         raise ReachedSpeech
 
@@ -2046,7 +2054,7 @@ def test_speech_resumes_only_after_stale_automatic_actors_refresh(
             return result
 
         monkeypatch.setattr(jobs,'plan',changed_plan)
-    if outcome=='refreshed':
+    if outcome in ('refreshed','legacy_refresh'):
         with pytest.raises(ReachedSpeech):
             pipeline.run(store,jid,'python','observer')
         assert store.get(jid)['revision']==saved['revision']

@@ -2505,7 +2505,7 @@ def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None
         cast_persona.complete(acquire,evidence,labels,ledger,save,series=series)
     ledger['complete'] = True
     biographies = list(cast_persona.biographies(evidence,ledger,series=series))
-    if actors.get('revision')==cast_actor.REVISION and not actors.get('complete'):
+    if actors.get('revision') in cast_actor.READABLE_REVISIONS and not actors.get('complete'):
         if progress:
             progress('voices')
         cast_actor.complete(acquire,biographies,analysis,actors,save,

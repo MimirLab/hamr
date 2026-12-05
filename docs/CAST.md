@@ -256,6 +256,8 @@ Without text analysis, a clear description of the character's voice, presentatio
 
 When narration directly establishes a very high or very low speaking voice, the Breeze design keeps that degree alongside the character's other voice and creature cues. The dossier includes its source witness. An explicit edition direction still controls pitch.
 
+When updated source evidence makes an automatic actor direction stale, Hamr can regenerate it during cast repair. It uses the current casting prompts for refreshed directions and reuses older directions whose inputs still match.
+
 A directly attributed designation such as “the young woman”, a printed honorific, or an unambiguous named action can also guide a sparse character’s voice. Hamr records the supporting wording and chooses resonance and phrasing to help distinguish speakers in nearby dialogue. A reporting manner such as “moodily” remains with the narrator and the character keeps their original role.
 
 A character can keep one actor when the text switches between a name and a title. Hamr keeps a title like “the captain” tied to the scene that identifies its speaker. The plan retains the printed labels, and `hamr cast inspect JOB --json` includes the source evidence for each link.

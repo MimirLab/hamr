@@ -39,6 +39,31 @@ class Model:
         return reply,{'preflight_tokens':100}
 
 
+def test_refresh_uses_the_current_projection_for_a_stale_design_in_a_legacy_ledger():
+    roles = {role:{'id':role,'label':role.title()} for role in ('mira','jon')}
+    biographies = {role:{'sections':[],'claims':[{
+        'id':role+'-voice','statement':role.title()+' has a low voice.',
+        'scope':'identity','facet':'speech_behavior','basis':'narrator_assertion','stance':'asserted',
+    }]} for role in roles}
+    legacy_revision = 8
+    stable_input,_ = cast_actor.project(roles['jon'],biographies['jon'],revision=legacy_revision)
+    prior,_ = cast_actor.request(Model([acoustic_reply()]),stable_input,
+                                 accent=cast_actor.editorial_pronunciation())
+    stable = {'input_sha256':key(stable_input),'design':prior}
+    stable_sha = key(stable)
+    ledger = {'revision':legacy_revision,'profiles':{'mira':{'input_sha256':'stale','design':prior},'jon':stable}}
+    graph = SimpleNamespace(roles=roles,source_presentations={},discovery={'dialogue_turns':[]})
+    model = Model([acoustic_reply()])
+    cast_actor.complete(lambda:model,biographies.items(),graph,ledger,lambda _:None)
+    assert len(model.calls)==1 and ledger['revision']==legacy_revision
+    assert key(ledger['profiles']['jon'])==stable_sha
+    assert ledger['profiles']['mira']['projection_revision']==cast_actor.REVISION
+    for role in roles:
+        assert cast_actor.inspect(roles[role],biographies[role],ledger)['status']=='proposed'
+    cast_actor.complete(lambda:pytest.fail('A bound design was refreshed'),biographies.items(),
+                        graph,ledger,lambda _:None)
+
+
 def test_printed_pronunciation_survives_an_empty_biography():
     role = {'id':'ivy','label':'Ivy'}
     text = '"So," said Ivy. "Are you ready?" She spoke with a faint Spanish accent.'

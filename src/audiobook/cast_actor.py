@@ -1444,6 +1444,13 @@ def matches_earlier_persona(row, projection):
                for earlier in range(max(12,WRITING_REVISION),revision))
 
 
+def projection_revision(ledger, row):
+    revision = row.get('projection_revision',ledger['revision'])
+    if type(revision) is not int or revision not in READABLE_REVISIONS:
+        raise Error('cast_analysis_receipt','A saved actor design has an unsupported revision.')
+    return revision
+
+
 def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_registers=False,
              source_voice_fit=None):
     projections = {}
@@ -1452,34 +1459,44 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
     series_bodies = getattr(analysis,'series_embodiment',{})
     creature_frames = getattr(analysis,'source_voice_fit',0)>=CREATURE_VOICE_FIT
     specific_edition_ages = analysis.discovery.get('identity_revision',0)>=EXPLICIT_AGE_BRIEF_REVISION
-    # Keep older saved actor inputs reproducible when rendering a pinned plan.
-    ledger['reviewed_pronunciation'] = True
+    # Keep the pronunciation witness policy of older ledgers when repairing them.
+    if ledger['revision']==REVISION:
+        ledger['reviewed_pronunciation'] = True
     witnesses = source_pronunciation(analysis,ledger)
-    for identifier,biography in voice_biographies(analysis,dict(biographies),pronunciation=witnesses).items():
+    biographies = voice_biographies(analysis,dict(biographies),
+                                    pronunciation=witnesses if ledger.get('reviewed_pronunciation') else ())
+    for identifier,biography in biographies.items():
         if identifier not in analysis.roles or not (biography['claims'] or identifier in series
                                                     or identifier in series_bodies
                                                     or witnesses.get(identifier)):
             continue
         role = analysis.roles[identifier]
         registers = analysis.source_registers.get(identifier) if source_registers else None
-        projection,_ = project(role,biography,narration=analysis.source_presentations.get(identifier,()),
-                               registers=registers,source_age=fit>=9,source_voice_fit=fit,
-                               series_body=series_bodies.get(identifier),
-                               creature_frames=creature_frames,
-                               specific_edition_ages=specific_edition_ages,
-                               pronunciation_witnesses=witnesses.get(identifier,()),
-                               identity_witnesses=getattr(analysis,'source_voice_introductions',{}).get(identifier,()))
-        projections[identifier] = projection
-        binding = key(projection)
+        inputs = dict(narration=analysis.source_presentations.get(identifier,()),
+                      registers=registers,source_age=fit>=9,source_voice_fit=fit,
+                      series_body=series_bodies.get(identifier),creature_frames=creature_frames,
+                      specific_edition_ages=specific_edition_ages,
+                      pronunciation_witnesses=witnesses.get(identifier,()),
+                      identity_witnesses=getattr(analysis,'source_voice_introductions',{}).get(identifier,()))
         row = ledger['profiles'].get(identifier,{})
-        if row.get('input_sha256')!=binding and not matches_earlier_persona(row,projection):
+        revision = projection_revision(ledger,row) if row else REVISION
+        projection,_ = project(role,biography,revision=revision,**inputs)
+        binding = key(projection)
+        current = row.get('input_sha256')==binding or matches_earlier_persona(row,projection)
+        if not current or (revision!=REVISION and not {'design','error'}.intersection(row)):
             if row:
                 refresh_contrasts(ledger,{identifier})
+            if revision!=REVISION:
+                projection,_ = project(role,biography,revision=REVISION,**inputs)
+                binding = key(projection)
             same_pronunciation = any(field in projection and row.get('input_sha256')==key(
                 {name:value for name,value in projection.items() if name!=field})
                 for field in ('narrated_ages','portrayal_observations','specific_edition_ages'))
             pronunciation_fields = ('pronunciation','pronunciation_observation') if same_pronunciation else ()
             row = {'input_sha256':binding,**{name:row[name] for name in pronunciation_fields if name in row}}
+            if ledger['revision']!=REVISION:
+                row['projection_revision'] = REVISION
+        projections[identifier] = projection
         if 'design' in row or 'error' in row:
             continue
         try:
@@ -1606,11 +1623,12 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
             name_actor_forms=False, creature_frames=False, specific_edition_ages=False, register_descriptions=()):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
-    projection,scene = project(role,biography,ledger['revision'],narration=narration,registers=registers,source_age=source_age,
+    row = ledger['profiles'][role['id']]
+    projection,scene = project(role,biography,projection_revision(ledger,row),narration=narration,
+                               registers=registers,source_age=source_age,
                                source_voice_fit=source_voice_fit,series_body=series_body,
                                pronunciation_witnesses=pronunciation_witnesses,identity_witnesses=identity_witnesses,
                                creature_frames=creature_frames,specific_edition_ages=specific_edition_ages)
-    row = ledger['profiles'][role['id']]
     if row['input_sha256']!=key(projection) and not matches_earlier_persona(row,projection):
         return {'status':'needs_refresh','scene_evidence':scene}
     if 'error' in row:
