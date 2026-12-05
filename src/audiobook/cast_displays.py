@@ -58,7 +58,7 @@ RANKING_LOOKUP = re.compile(r'\b(?:checked|viewed|opened|consulted|looked at|pul
 RANKING_SCREEN = re.compile(r'\b(?:beacon|in-game (?:menu|screen|leaderboard))\b',re.I)
 RANKING_POSITION = re.compile(r'\b(?:world|global|server|guild|faction|regional) rank(?:ings?)?\b',re.I)
 PAPER_READING = re.compile(
-    r"\b(?:read|copied|checked|opened|unfolded|looked at)\b[ \t]+"
+    r"\b(?:read|studied|copied|checked|opened|unfolded|looked at)\b[ \t]+"
     r"(?:[\w’'-]+[ \t]+){0,7}"
     r"(?:paper|sheet of paper|notebook|ledger|letter|written report|printed (?:list|catalogue|catalog))\b",re.I)
 QUEST_REWARD = re.compile(r'Rewards?:[ \t]+(?=[^\n]*\bquest\b)[^\n]*\bvalidated by (?:the )?system\b[^\n]*',re.I)

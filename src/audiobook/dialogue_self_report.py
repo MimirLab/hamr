@@ -3,11 +3,14 @@
 import re
 
 from .boundaries import sentence_spans
+from .cast_displays import (
+    CLASS_FIELD, ESSENCE_LEVEL_ROW, LAW_FIELD, LAW_HEADING, NUMERIC_STAT, PAPER_READING, SIGNATURE_FIELD,
+)
 from .core import digest
 from .dialogue_analysis import visible_source
 from .dialogue_anonymous import PERSON
 from .dialogue_context import addressed_owners, compatible, named_roles, narration_index, protected_ownership
-from .dialogue_identity import PERSON_TOKEN
+from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
 from .interface_readings import ABILITY_RARITY_HEADING, ANNOUNCEMENT, RANK_TITLE, TITLE_NAME
 from .spoken_forms import roman
 from .typed_readings import ARROW, ROMAN_VALUE
@@ -58,6 +61,7 @@ FIRST_THOUGHT = re.compile(r'First,[ \t]+'+THOUGHT_REACTION)
 SECOND_THOUGHT = re.compile(r'(?:(?:And )?[Tt]hen[ \t]*[—–]|Second,)[ \t]*'+THOUGHT_REACTION)
 ACTION_SUBJECT = re.compile(r'[ \t]*(?:(?:[A-Z]\w*ing [^,.!?]{1,55},|And|But|Then)[ \t]+)?')
 INVOCATION_ACTION = re.compile(r' (?:pounced|lunged|traced a (?:line|circle|arc))\.')
+RANKED_INVOCATION_ACTION = re.compile(rf'(?P<actor>{ACTOR}) (?:struck|attacked) first\.[ \t]+')
 PREPARATION = re.compile(r' (?:took|drew|let out) (?:a|one) (?:[a-z]+ )?breath\.')
 RELEASE = re.compile(r'(He|She) let (?:it|them) (?:go|loose)\.')
 POSSESSIVE_ACTION = re.compile(r'(His|Her) (?:arm|hand|fist|fingers) [a-z][^.!?]*\.')
@@ -263,6 +267,77 @@ def ability_title(announcement, text):
     return None
 
 
+def ranked_skill_panel(blocks, index, scenes, occupied):
+    """Read a named status panel with stats followed by a contiguous skill list."""
+    scene = scenes[blocks[index].id]
+    start = max(0,index-24)
+    stop = min(len(blocks),index+12)
+    nearby = {i:visible_source(block).strip() for i,block in enumerate(blocks[start:stop],start)
+              if scenes[block.id]==scene and block.id not in occupied and usable(block)}
+    header = index-1
+    stats = set()
+    while stat:=NUMERIC_STAT.fullmatch(nearby.get(header,'')):
+        stats.add(stat[1].casefold())
+        header -= 1
+    if len(stats)<3 or nearby.get(header,'').casefold()!='stats:':
+        return None
+    level = header-1
+    while any(kind.fullmatch(nearby.get(level,'')) for kind in (CLASS_FIELD,SIGNATURE_FIELD,LAW_HEADING,LAW_FIELD)):
+        level -= 1
+    name = nearby.get(level-1,'')
+    if (not ESSENCE_LEVEL_ROW.fullmatch(nearby.get(level,'')) or not person_name(name)
+            or any(PAPER_READING.search(visible_source(blocks[i])) for i in range(max(0,level-4),level-1)
+                   if scenes[blocks[i].id]==scene)):
+        return None
+    entries = {}
+    for row in range(index+1,stop):
+        text = nearby.get(row,'')
+        match = RANK_TITLE.fullmatch(text)
+        if not match or roman(match['rank']) is None:
+            break
+        title = text[:match.start('rank_gap')]
+        if not re.fullmatch(TITLE_NAME,title) or title in entries:
+            return None
+        entries[title] = (row,(match['value'] or '').casefold())
+    if len(entries)<3:
+        return None
+    indices = (level-1,level,*range(header,index+1),*(row for row,_ in entries.values()))
+    proof = [part(blocks[i],0,len(blocks[i].source)) for i in indices]
+    skills = [title for title,(_,mode) in entries.items() if mode not in ('passive','signature')]
+    return name,skills,proof
+
+
+def ranked_invocation_owner(profile_name, action_name, names):
+    owners = addressed_owners(action_name,names)
+    if len(owners)!=1:
+        return None
+    printed = normalize_name(profile_name)
+    action = normalize_name(action_name)
+    if printed==action:
+        return next(iter(owners))
+    first = printed.split()[0]
+    forms = {owner for label,owner in names.items() if normalize_name(label).partition(' ')[0]==first}
+    if action==first and forms==owners:
+        return next(iter(owners))
+    if addressed_owners(profile_name,names)==owners:
+        return next(iter(owners))
+    return None
+
+
+def ranked_invocation(text, start, names, ranked_skills):
+    if not start or not text.endswith('!'):
+        return None
+    panels = ranked_skills.get(text[start:-1])
+    action = RANKED_INVOCATION_ACTION.fullmatch(text,0,start)
+    if not panels or not action:
+        return None
+    matches = [(actor,proof) for name,proof in panels.items()
+               if (actor:=ranked_invocation_owner(name,action['actor'],names))]
+    if len(matches)==1:
+        return matches[0]
+    return None
+
+
 def named_invocation_action(text, names, roles, *, releasing=None):
     if QUOTE_MARK.search(text) or MEDIATED_WORDS.search(text):
         return None
@@ -319,17 +394,23 @@ def invocation_subject(blocks, index, start, scene, scenes, names, roles, occupi
 
 def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=(), tagged_questions=False,
                          ability_invocations=False, thought_introductions=False, allow_short_reaction=True,
-                         pronoun_thought_tags=False):
+                         pronoun_thought_tags=False, ranked_skill_invocations=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
     skill_notices = {}
+    ranked_skills = {}
     blocks = document.blocks
     raw_source = {block.id:block.source for block in blocks}
     for index,block in enumerate(blocks):
         if block.id in occupied or not usable(block):
             continue
         text = visible_source(block)
+        if ranked_skill_invocations and text.strip().casefold()=='key skills:':
+            if panel:=ranked_skill_panel(blocks,index,scenes,occupied):
+                name,titles,proof = panel
+                for title in titles:
+                    ranked_skills.setdefault(title,{})[name] = proof
         if ability_invocations and index:
             previous = blocks[index-1]
             if (previous.id not in occupied and usable(previous) and scenes[previous.id]==scenes[block.id]
@@ -418,6 +499,12 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             actor,invocation_proof = invocation
             parts = [part(block,thought_start,len(text))]
             proof = [*notice,*invocation_proof]
+            observed = None
+        elif (ranked_skill_invocations and (invocation:=ranked_invocation(text,thought_start,names,ranked_skills))
+              and not nearby_mediated_words(blocks,index,text,thought_start,scene,scenes)):
+            actor,panel_proof = invocation
+            parts = [part(block,thought_start,len(text))]
+            proof = [*panel_proof,part(block,0,len(text))]
             observed = None
         else:
             continue

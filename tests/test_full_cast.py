@@ -11188,3 +11188,36 @@ def test_pronoun_thought_tags_require_a_locally_attested_actor(action,bridge,tho
         assert direct[0]['parts']==[{'block':'thought','start':0,'end':len(thought)}]
         assert any(unit['cast']['label']=='Ellis' and thought in unit['text'] for unit in result['utterances'])
     assert any(unit['cast']['label']=='Narrator' and report.strip() in unit['text'] for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('mode,expected',[
+    ('ranked',True),('paper',False),('missing_stats',False),
+    ('other_actor',False),('passive_skill',False),('plain_emphasis',False),
+])
+def test_named_ranked_skill_panel_can_ground_a_later_printed_invocation(mode,expected):
+    blocks = [Block('mara','“I’ll go,” said Mara.',{}),Block('adina','“Okay,” said Adina.',{})]
+    if mode=='paper':
+        blocks.append(Block('ledger','Mara studied the ledger. It listed these exercises.',{}))
+    stats = [] if mode=='missing_stats' else ['Stats:','Speed: 18','Vitality: 12','Strength: 19']
+    skill = 'Whirling Arc II (Passive)' if mode=='passive_skill' else 'Whirling Arc II'
+    rows = ['Mara Vale','Essence Level 15','Class: Scout',*stats,'Key Skills:',skill,'Silver Shell I','Keen Vision III']
+    blocks.extend(Block(f'panel-{i}',row,{}) for i,row in enumerate(rows))
+    blocks.append(Block('break','***',{},role='scene_break'))
+    prefix = 'Adina struck first. ' if mode=='other_actor' else 'Mara struck first. '
+    text = prefix+'Whirling Arc!'
+    styles = {'inline_semantics':[{'kind':'font_style','style':'italic','source_start':len(prefix),
+                                  'source_end':len(text),'source':'Whirling Arc!'}]}
+    blocks.append(Block('action',text,{} if mode=='plain_emphasis' else styles))
+    document = Document('A crossing','epub','ranked-skill-panel',blocks)
+    before,after = [plan(document,{'full_cast':True},rule_revision=rule)
+                    for rule in ('faithful-414','faithful-415')]
+    assert before['full_cast']['quotation_fragments']==[
+        row for row in after['full_cast']['quotation_fragments'] if row.get('quoted') is not False]
+    parts = [row for row in after['full_cast']['quotation_fragments'] if row.get('quoted') is False]
+    if expected:
+        fragment, = parts
+        assert fragment['parts']==[{'block':'action','start':len(prefix),'end':len(text)}]
+        assert any(row['text']=='Whirling Arc!' and row['cast']['label']=='Mara' for row in after['utterances'])
+        assert any(row['text']==prefix.strip() and row['cast']['speaker']=='narrator' for row in after['utterances'])
+    else:
+        assert not parts
