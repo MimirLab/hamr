@@ -1,5 +1,6 @@
 # hamr development
 
+- Speech review accepts “Mm” as a spelling of an isolated printed “Hmm.” Acknowledgments, other interjections, and millimeter measurements keep their own checks.
 - Comparison-only speech review can reuse every eligible pair of saved word-timed readings, including longer recordings that lack an ordinary timed readback. New recognition still uses the bounded batch.
 - Speech review matches the spellings “big-wig” and “bigwig” when both occur at the same place in the reading.
 - Speech review recognizes “has come to help” at a printed contraction such as “she’s come to help.” It still verifies the rest of the line.

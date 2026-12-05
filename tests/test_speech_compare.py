@@ -168,6 +168,19 @@ def test_saint_place_and_attested_compound_keep_surrounding_words():
     assert compare('The Saint spoke.','The St. spoke.')=='The St. spoke.'
 
 
+def test_isolated_hesitation_spelling_keeps_other_interjections_and_measurements_distinct():
+    from audiobook.speech_compare import notation_observation
+
+    for expected in ('“Hmm.”','"Hmm,"','“Hmm…”'):
+        assert notation_observation(expected,'Mm.')==expected
+        assert not math(notation_observation(expected,'Mm.'))
+    for expected in ('“Mhm.”','“Hmph.”','“Argh!”','“Hmm, let me think.”'):
+        assert notation_observation(expected,'Mm.')=='Mm.'
+    assert notation_observation('“Hmm.”','Mm, yes.')=='Mm, yes.'
+    assert notation_observation('“Hmm.”','2 mm.')=='2 mm.'
+    assert math('The gap was 2 mm.')=={'unit:millimeter':1}
+
+
 def test_acknowledgment_spelling_preserves_the_sound_and_measurements():
     from audiobook.speech_compare import notation_observation as compare
 
