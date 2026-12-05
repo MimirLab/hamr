@@ -7,7 +7,8 @@ from .jobs import (clip_key,valid_take,summary,final_path,verify_publication,tak
 from .installation import command
 from .full_cast import effective_voice
 from .planner import count_words,SMALL,TENS,COUNT_RE
-from .speech_compare import POLICY,comparison_tokens,quantities,negations,mathematical_markers,notation_observation,unit_sites,residual_edits
+from .speech_compare import (POLICY,comparison_tokens,quantities,negations,mathematical_disagreement,
+                             mathematical_markers,notation_observation,unit_sites,residual_edits)
 
 
 def tokens(s):
@@ -368,7 +369,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             if not sound and opening_word_cut(ref,hyp) is not None:flags.append(OPENING_REVIEW)
             if reference_leakage(u['text'],comparison_text,(effective_voice(j,u) or {}).get('transcript')):flags.append('ASR contains a reference-only phrase; inspect possible conditioning-audio leakage.')
             if [t for t in ref if t in ('checked','unchecked')]!=[t for t in hyp if t in ('checked','unchecked')]:flags.append('Checklist status disagreement requires listening.')
-            if mathematical_markers(u['text'])!=mathematical_markers(comparison_text):flags.append('Fraction, mathematical operator or physical-unit disagreement requires inspection.')
+            if mathematical_disagreement(u['text'],comparison_text):flags.append('Fraction, mathematical operator or physical-unit disagreement requires inspection.')
             if u.get('reaction') and hyp:
                 flags.append('ASR reports extra words in a planned wordless reaction.')
             elif not sound and edits/max(1,len(ref))>.2: flags.append(WORD_ERROR_REVIEW)

@@ -8,7 +8,8 @@ from .core import Error,key,writejson,loadjson,filehash,fault
 from . import continued_dialogue,jobs,performance,qa,qa_cache,quote_timing,speech_text
 from .asr_fluid import BOOK_RAM_HEADROOM, Recipe, memory_available
 from .speech_compare import (aligned_substitutions, comparison_tokens, extra_final_words, isolated_substitutions,
-                             mathematical_markers, negations, notation_observation, quantities,
+                             mathematical_disagreement, mathematical_markers, negations, notation_observation,
+                             quantities,
                              shared_adjacent_substitutions, shared_residual_sites, unit_sites)
 
 
@@ -47,7 +48,7 @@ def critical(expected,observed,protected=None,reference=None):
     if qa.content_gaps(expected,observed):result.add('internal_gap')
     if qa.missing_measurement_instruction(expected,observed):result.add('measurement_instruction')
     if qa.reference_leakage(expected,observed,reference):result.add('reference_leakage')
-    if unit_sites(ref,hyp) or mathematical_markers(expected)!=mathematical_markers(observed):result.add('math_or_unit')
+    if unit_sites(ref,hyp) or mathematical_disagreement(expected,observed):result.add('math_or_unit')
     if qa.missing_parenthetical_counts(expected,observed,protected):result.add('count')
     if qa.missing_final_clause(expected,observed) or qa.missing_final_words(expected,observed):result.add('tail')
     if qa.opening_word_cut(ref,hyp) is not None:result.add('opening_loss')

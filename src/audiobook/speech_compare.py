@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v129'
+POLICY='bounded-english-composed-scale-typed-v130'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -76,6 +76,9 @@ ACKNOWLEDGMENT_FORM = r'mhm|mm[-‐‑]hm{1,2}'
 ACKNOWLEDGMENT = re.compile(r'(?<![\w‐‑-])(?:'+ACKNOWLEDGMENT_FORM+r')(?![\w‐‑-])',re.I)
 ISOLATED_HESITATION = re.compile(r'''[\s"'“”‘’]*hmm+[\s,.?!…—"'“”‘’]*''',re.I)
 ISOLATED_MM = re.compile(r'''[\s"'“”‘’]*mm[\s,.?!…—"'“”‘’]*''',re.I)
+ISOLATED_VOCALIZATION = re.compile(
+    r'''[\s"'“”‘’]*(?:''' + ACKNOWLEDGMENT_FORM + r'''|hmm+|oo+h|ar+gh)[\s,.?!…—"'“”‘’]*''', re.I)
+QUOTED_MM = re.compile(r'''\s*(?:“Mm[,.?!…]+”|"Mm[,.?!…]+"|‘Mm[,.?!…]+’|'Mm[,.?!…]+')\s*''')
 # The historical adverb is hyphenated. A space can begin a different
 # reading, as in “from morning to night”.
 COMPOUND_GAP = r'(?:[^\S\r\n]+|[-‐‑])?'
@@ -1449,6 +1452,14 @@ def singular_voltage_units(tokens):
                 or before in ('a','the') and after in ('','is','was','equals','of','in','at')):
             count += 1
     return count
+
+
+def mathematical_disagreement(expected, observed):
+    # A recognizer can write a standalone vocal sound as “Mm.”.
+    # The printed vocalization supplies the context. Keep the word comparison independent.
+    if ISOLATED_VOCALIZATION.fullmatch(expected) or QUOTED_MM.fullmatch(expected):
+        return not ISOLATED_MM.fullmatch(observed) and bool(mathematical_markers(observed))
+    return mathematical_markers(expected)!=mathematical_markers(observed)
 
 
 def mathematical_markers(text):

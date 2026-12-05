@@ -181,6 +181,31 @@ def test_isolated_hesitation_spelling_keeps_other_interjections_and_measurements
     assert math('The gap was 2 mm.')=={'unit:millimeter':1}
 
 
+def test_standalone_vocalizations_do_not_create_millimeter_disagreements():
+    from audiobook.pipeline import corroborated, critical
+    from audiobook.speech_compare import mathematical_disagreement, notation_observation
+
+    for expected, observed in (
+        ('“Mhm,”', 'Mm.'),
+        ('“Mm.”', 'Ooh.'),
+        ('"ARGH!!!"', 'Mm'),
+        ('Ooh.', 'Mm.'),
+    ):
+        assert not mathematical_disagreement(expected, observed)
+        assert c(notation_observation(expected, observed)) != c(expected)
+        assert 'math_or_unit' not in critical(expected, observed)
+        assert 'math_or_unit' not in corroborated(expected, observed, observed)
+    for expected, observed in (
+        ('Ooh.', '5 mm.'),
+        ('Distance, mm', 'Distance, m'),
+        ('mm', 'Ooh.'),
+        ('"mm."', 'Ooh.'),
+        ('The gap was 5 mm.', 'The gap was 5 cm.'),
+    ):
+        assert mathematical_disagreement(expected, observed)
+        assert 'math_or_unit' in critical(expected, observed)
+
+
 def test_acknowledgment_spelling_preserves_the_sound_and_measurements():
     from audiobook.speech_compare import notation_observation as compare
 
