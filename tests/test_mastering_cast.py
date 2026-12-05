@@ -188,13 +188,18 @@ def test_default_natural_export_and_remaster_keep_raw_audio_and_exact_timing(tmp
     assert len(checked)==len(job['plan']['utterances'])
     assert all(r['deviation_lu'] is None or abs(r['deviation_lu'])<=1 for r in checked)
     assert all(filehash(path) == sha for path, sha in raw.items())
-    from audiobook import cli
+    from audiobook import cli, jobs
     def unnecessary_engine(*args,**kwargs):
         pytest.fail('A book preview must reuse the published job recording.')
-    monkeypatch.setattr(cli,'Engine',unnecessary_engine)
+    monkeypatch.setattr(jobs,'Engine',unnecessary_engine)
     assert cli.main(['--home',str(store.root),'preview',job['id'],'--utterance',quiet,'--json'])==0
     preview=json.loads(capsys.readouterr().out)
     assert preview['cached_recording']
+    unit = next(u for u in job['plan']['utterances'] if u['id']==quiet)
+    binding = preview['source_binding']
+    assert binding['speaker']==unit['cast']['speaker']
+    assert binding['reading_parts']==unit['cast']['reading_parts']
+    assert binding['voice_sha256']==key(voice_identity(effective_voice(job,unit)))
     assert preview['mastering']['level_control']['calibration_origin']=='published_book'
     first_hash = filehash(first / 'book.m4b')
     repair(store, job['id'], mastering_mode='natural')

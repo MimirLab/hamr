@@ -854,6 +854,17 @@ def preview_take(store, job, unit, clip):
     return data,receipt,False
 
 
+def preview_binding(job, unit, clip):
+    """Identify the source reading and voice used for a passage audition."""
+    cast = unit.get('cast',{})
+    voice = full_cast.effective_voice(job,unit)
+    return {'source_sha256':job['document']['source_sha256'],'utterance':unit['id'],
+            'source_blocks':unit['sources'],'reading_parts':cast.get('reading_parts',[]),
+            'speaker':cast.get('speaker'),'take_selection_sha256':take_selection(unit),
+            'voice_sha256':key(full_cast.voice_identity(voice) if cast else voice),
+            'backend_sha256':key(job['backend']),'book_clip_key':clip}
+
+
 RENDER_PROGRESS_INTERVAL = 10
 RENDER_RATE_HISTORY_TAKES = 256
 RENDER_RATE_MINIMUM_TAKES = 12

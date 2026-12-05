@@ -7,7 +7,7 @@ from .importers import inspect,cached_inspect
 from .planner import plan
 from .backend import Engine,doctor,save_voice,setup,setup_cuda,setup_profile
 from .cast import preference
-from .jobs import bind_speech,clip_key,cleanup,create,render,repair,preview_take,summary,excerpt
+from .jobs import bind_speech,clip_key,cleanup,create,render,repair,preview_binding,preview_take,summary,excerpt
 from .installation import command, shell_command
 
 
@@ -1147,6 +1147,7 @@ def dispatch(argv=None):
                     emit({'schema_version':1,'preview':str(dest),'audio_sha256':checksum,'ready':False,
                           'cached_recording':cached,'clip_key':k,'plan_sha256':j['plan']['plan_sha256'],
                           'backend_sha256':key(j['backend']),
+                          'source_binding':preview_binding(j,u,k),
                           'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],
                           'receipt':receipt,'mastering':presentation},True)
             if a.compare:

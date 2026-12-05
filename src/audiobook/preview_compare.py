@@ -7,7 +7,7 @@ import wave
 from . import performance, speech_text
 from .backend import Engine, validate_request
 from .core import Error, RATE, atomic, digest, filehash, key, loadjson, writejson
-from .jobs import clip_key, planned_request, preview_take, take_timing, valid_take
+from .jobs import clip_key, planned_request, preview_binding, preview_take, take_timing, valid_take
 
 
 VARIANT_FIELDS = {'seed', 'instruction', 'markers', 'cfg_scale', 'frame_guidance',
@@ -144,6 +144,7 @@ def audition(store, job, unit, controls):
         'job': job['id'], 'revision': job['revision'], 'utterance': unit['id'],
         'plan_sha256': job['plan']['plan_sha256'], 'source_sha256': job['document']['source_sha256'],
         'expected_words': unit['text'], 'voice': voice['name'],
+        'source_binding': preview_binding(job,unit,book_clip),
         'sources': [b['locator'] for b in job['document']['blocks'] if b['id'] in unit['sources']],
         'backend': {field: backend.get(field) for field in
                     ('profile', 'runtime_revision', 'binary_sha256', 'model_sha256')},

@@ -468,7 +468,7 @@ Hamr makes a new edition and keeps the previous one playable. When a saved take 
 
 Cast introductions are balanced separately for browsing. They are the clips you hear from the cast guide and `hamr voice sample CHARACTER --play`.
 
-Ordinary passage previews use the book's render path for timing, continued dialogue, and contextual retakes. They reuse a matching cached recording when available. For playback, they apply the same delivery policy against a consistent normal-voice reference, so a whisper stays quieter than ordinary speech. Preview JSON identifies the saved plan, take key, and backend. The advanced `preview --compare` workflow saves raw synthesis variants for comparing model settings.
+Ordinary passage previews use the book's render path for timing, continued dialogue, and contextual retakes. They reuse a matching cached recording when available. For playback, they apply the same delivery policy against a consistent normal-voice reference, so a whisper stays quieter than ordinary speech. Preview JSON identifies the saved plan and binds the audition to the source passage, speaker, voice, and backend. The advanced `preview --compare` workflow attaches the same source binding to its manifest and saves raw synthesis variants for comparing model settings.
 
 ## Recovery and repair
 

@@ -1545,6 +1545,11 @@ def test_book_preview_and_saved_comparison_follow_the_render_timing_path(tmp_pat
     preview=json.loads(capsys.readouterr().out)
     assert not preview['cached_recording']
     assert preview['receipt'][mode]['binding']==bound['binding']
+    binding = preview['source_binding']
+    assert binding['source_sha256']==job['document']['source_sha256']
+    assert binding['source_blocks']==unit['sources']
+    assert binding['book_clip_key']==preview['clip_key']
+    assert binding['backend_sha256']==preview['backend_sha256']
     assert not list((store.root/'clips').iterdir())
     assert store.get(job['id'])==job
 
@@ -1552,7 +1557,9 @@ def test_book_preview_and_saved_comparison_follow_the_render_timing_path(tmp_pat
     writejson(controls,{'Saved':{}})
     assert cli.main([*command,'--compare',str(controls)])==0
     comparison=json.loads(capsys.readouterr().out)
-    [audition]=loadjson(Path(comparison['manifest']))['takes']
+    saved_manifest=loadjson(Path(comparison['manifest']))
+    assert saved_manifest['source_binding']==binding
+    [audition]=saved_manifest['takes']
     assert not audition['cached_recording'] and audition['book_clip_key']==preview['clip_key']
     assert audition['receipt']['sha256']==preview['receipt']['sha256']
     assert len(calls)==2 and not list((store.root/'clips').iterdir())
