@@ -528,6 +528,19 @@ def test_title_and_farewell_compounds_keep_their_neighbors_and_words():
     assert c(compare(reported,'She was only feeling second hand surprise.'))!=c(reported)
 
 
+def test_treeline_spelling_keeps_the_surrounding_words():
+    from audiobook.speech_compare import notation_observation
+
+    source = 'They stopped below the treeline before dawn.'
+    for spelling in ('tree line', 'tree-line'):
+        heard = source.replace('treeline',spelling)
+        assert c(notation_observation(source,heard))==c(source)
+    for altered in ('They stopped above the tree line before dawn.',
+                    'They stopped below the tree line after dawn.',
+                    'They stopped below the tree lines before dawn.'):
+        assert c(notation_observation(source,altered))!=c(source)
+
+
 def test_spaced_everybody_keeps_recorded_insertions_and_omissions_visible():
     from audiobook.speech_compare import residual_edits
 

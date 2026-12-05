@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v114'
+POLICY='bounded-english-composed-scale-typed-v115'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -70,7 +70,7 @@ BOUNDARY_COMPOUNDS=(
     ('pigeon','holes'),('pin','cushion'),('plain','clothes'),('plain','spoken'),
     ('pocket','book'),('port','cullis'),('pow','wow'),('rain','water'),('school','books'),('second','hand'),
     ('spy','glasses'),('stable','yard'),('table','cloth'),('tea','pot'),('title','page'),
-    ('trades','people'),('trap','door'),('two','score'),('waste','paper'),('window','sill'),
+    ('trades','people'),('trap','door'),('tree','line'),('two','score'),('waste','paper'),('window','sill'),
 )
 ACKNOWLEDGMENT_FORM = r'mhm|mm[-‐‑]hm{1,2}'
 ACKNOWLEDGMENT = re.compile(r'(?<![\w‐‑-])(?:'+ACKNOWLEDGMENT_FORM+r')(?![\w‐‑-])',re.I)
