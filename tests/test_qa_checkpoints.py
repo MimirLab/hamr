@@ -300,6 +300,61 @@ def test_word_timed_names_preserve_competing_roles_and_require_literal_spellings
     assert loadjson(Path(replay['report']))['rows']==report['rows']
 
 
+def test_cache_only_word_timing_uses_every_bound_pair_on_long_recordings(case,monkeypatch):
+    from audiobook.qa_word_timing import MAX_TAKES
+
+    store,jid,primary,_,_,clips = case
+    job = store.get(jid)
+    template = job['plan']['utterances'][0]
+    successes = MAX_TAKES+2
+    units = [{**template,'id':f'u{index:05d}',
+              'text':f'The carpenter bolted the marked door tagged fixture{index} before leaving.'}
+             for index in range(successes+3)]
+    job['plan']['utterances'] = units
+    job['plan']['plan_sha256'] = key({k:v for k,v in job['plan'].items() if k!='plan_sha256'})
+    store.save(job)
+    clips()
+    coarse = {'model_files':{'model.bin':'ordinary weights'}}
+    first = {'model_files':{'model.bin':'first word timing weights'}}
+    second = {'model_files':{'model.bin':'second word timing weights'}}
+
+    for index,unit in enumerate(units):
+        clip = clip_key(unit,job)
+        receipt = valid_clip(store,clip)
+        text = unit['text']
+        difference = text.replace('carpenter','gardener')
+        cache.write_observation(store,clip,receipt,primary,
+                                {'text':difference,'segments':[],'seconds':0,'timing_kind':'unavailable'})
+        if index==successes+2:
+            cache.write_observation(store,clip,receipt,coarse,
+                                    {'text':difference,
+                                     'segments':[dict(text=difference,start=0,end=2.7,avg_logprob=-.1)],
+                                     'seconds':0})
+        words = [dict(text=word,start=.2*i,end=.2*(i+1),avg_logprob=-.1)
+                 for i,word in enumerate(text.split())]
+        cache.write_observation(store,clip,receipt,first,{'text':text,'segments':words,'seconds':0})
+        if index!=successes:
+            if index==successes+1:
+                words[-1]['end'] = 3.5
+            cache.write_observation(store,clip,receipt,second,{'text':text,'segments':words,'seconds':0})
+    original = qa(case,require_review=True)
+    assert original['flagged_passages']==len(units)
+    path = Path(original['report'])
+    report = loadjson(path)
+    writejson(path,{**report,'word_timing_observers':{'coarse':coarse,'first':first,'second':second}})
+
+    def unavailable(*args,**kwargs):
+        pytest.fail('Comparison-only recheck loaded an observer')
+    monkeypatch.setattr(cache,'recognize',unavailable)
+    monkeypatch.setattr(cache,'observer_identity',unavailable)
+    replay = qa(case,recheck=True)
+    rows = loadjson(Path(replay['report']))['rows']
+    assert replay['flagged_passages']==3
+    assert all(row['audio_seconds']>1.25 and row['word_timing_resolution']['pcm_sha256']==row['pcm_sha256']
+               for row in rows[:successes])
+    assert all(row['flags'] and 'word_timing_resolution' not in row for row in rows[successes:])
+
+
 def test_review_finds_mentioned_names_without_changing_saved_speech_evidence(case, capsys):
     from audiobook.cli import main
     from audiobook.core import filehash

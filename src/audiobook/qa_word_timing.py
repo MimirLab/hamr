@@ -117,6 +117,7 @@ def check_words(store, job, disputes, roles, primary, python, model, coarse, *, 
     required = qa.retaken_boundary_checks(job)
     primary_model = qa_cache.model_fingerprint(primary)
     coarse_model = qa_cache.model_fingerprint(coarse) if coarse else None
+    saved_first = saved.get('first') if recheck else None
     saved_confirmation = saved.get('second') if recheck else None
     untimed, short, coarse_matches, compounds = [], [], [], []
     readings = {}
@@ -168,6 +169,8 @@ def check_words(store, job, disputes, roles, primary, python, model, coarse, *, 
                 compounds.append((unit,row))
                 compound_matches[unit['id']] = candidate
                 readings[unit['id']] = coarse,raw
+        elif saved_first and qa_cache.read_observation(store,clip,receipt,saved_first) is not None:
+            untimed.append((unit,row))
         elif row['audio_seconds']<=SHORT_TAKE_SECONDS:
             short.append((unit,row))
     selected = []
@@ -175,7 +178,7 @@ def check_words(store, job, disputes, roles, primary, python, model, coarse, *, 
     # Reuse an exact readback first so one extra model can settle the passage.
     for unit,row in [*coarse_matches,*compounds,*untimed,*short]:
         clip = clip_key(unit,job)
-        if clip not in clips and len(clips)==MAX_TAKES:
+        if not recheck and clip not in clips and len(clips)==MAX_TAKES:
             continue
         clips.add(clip)
         selected.append((unit,row))

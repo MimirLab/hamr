@@ -403,6 +403,8 @@ The explicit Python and model paths must refer to an installed local checker. Th
 
 Set `word_timing_model` in the state directory’s `speech-checks.json` to the absolute path of an installed third faster-whisper model. Hamr checks a bounded set of passages with unreliable or missing timing evidence and passages where a saved independent readback already recovered the printed words. Two different models must recover every printed word on the same recording within the audio’s duration, with a quarter-second alignment allowance. The report preserves the original transcript and both confirming observations. Recorded listening findings stay in review.
 
+A comparison-only recheck can use all eligible saved readings with word timing, including longer takes that lack an ordinary timed readback. It performs the same checks on each exact recording.
+
 For a cast-name spelling dispute, both confirming transcripts must recover the exact planned spelling. Hamr keeps the flag when another transcript identifies a different cast member at the disputed name.
 
 For a compound printed as one word and anchored by an authored chapter title, three checks can agree on the whole passage while transcribing that word with a space. Hamr verifies the unique source occurrence and measures the waveform at the word boundary. A sustained quiet break or a plausible competing source phrase leaves the passage in review.
