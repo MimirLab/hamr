@@ -286,6 +286,22 @@ def counted_beat_retake(job,unit,voice=None):
     return None
 
 
+def copula_retake(job,unit,voice=None):
+    if (unit.get('performance') or continued_dialogue.selection(job,unit) or quote_timing.active(job,unit)
+            or any(unit.get(flag) for flag in ('reaction','fragment_echo'))):
+        return None
+    for record in reversed(job.get('automatic_retakes',())):
+        if (record.get('seed')!=unit.get('seed',42) or not record.get(speech_text.COPULA_RETAKE_FIELD)
+                or record['identity']!=take_selection(unit)):
+            continue
+        voice = full_cast.effective_voice(job,unit) if voice is None else voice
+        if record[speech_text.COPULA_RETAKE_FIELD]==key(full_cast.voice_identity(voice)):
+            spans = record.get('copula_spans',())
+            if text:=speech_text.copula_variant(unit,spans):
+                return spans,text
+    return None
+
+
 def planned_request(job,unit,voice):
     text,options = performance.request(unit)
     if text==unit['text']:
@@ -295,6 +311,8 @@ def planned_request(job,unit,voice):
             _,text = counted
         elif attempt:=quote_retake(job,unit,voice):
             _,text = attempt
+        elif copula:=copula_retake(job,unit,voice):
+            _,text = copula
     return text,options
 
 
@@ -1572,6 +1590,15 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                     if speech_text.counted_beat_variant(target,sites):
                         retake_record['counted_beat_spans'] = [list(site) for site in sites]
                         retake_record[speech_text.COUNT_RETAKE_FIELD] = key(full_cast.voice_identity(voice))
+                    if not any(field in retake_record for field in (*speech_text.QUOTE_RETAKE_FIELDS,
+                                                                    speech_text.COUNT_RETAKE_FIELD)):
+                        spans = witness.get('copula_spans',())
+                        if active:=copula_retake(j,target,voice):
+                            earlier,_ = active
+                            spans = sorted({tuple(site) for site in (*earlier,*spans)})
+                        if speech_text.copula_variant(target,spans):
+                            retake_record['copula_spans'] = [list(site) for site in spans]
+                            retake_record[speech_text.COPULA_RETAKE_FIELD] = key(full_cast.voice_identity(voice))
                 history.append(retake_record)
             j['repairs'].append({'kind':'retake','utterance':retake,'seed':seed})
             if seed_only:

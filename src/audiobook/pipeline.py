@@ -296,7 +296,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         if final and not row.get('observation_warnings') and not u.get('fragment_echo'):
                             extra_ending = extra_final_words(comparison_tokens(u['text']),comparison_tokens(first))
                 count_retry = final and jobs.counted_beat_retake(j,u)
-                if mismatch or alignment or residual or extra_ending or short_opening or count_retry:
+                copula_retry = final and jobs.copula_retake(j,u)
+                if mismatch or alignment or residual or extra_ending or short_opening or count_retry or copula_retry:
                     candidates.append((row,alignment,residual,extra_ending,short_opening))
                     if short_opening:
                         mismatch.add('short_opening_loss')
@@ -395,6 +396,12 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         shared.add('residual_word_disagreement')
                     else:
                         sites.clear()
+                    copulas = []
+                    if ('residual_word_disagreement' in shared and final and not row.get('observation_warnings')
+                            and not continued_dialogue.selection(j,u) and not quote_timing.active(j,u)):
+                        copulas = speech_text.copula_losses(u,sites)
+                        if copulas and not qa_cache.reading(u,row,other,{},confirming_observer)['timing_valid']:
+                            copulas = []
                     if 'tail' in shared:
                         ref = comparison_tokens(u['text'])
                         first_tokens,second_tokens = (
@@ -441,15 +448,20 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         if shared & {'terminal_word_insertion','terminal_insertion_site'}:
                             terminal_endings={'expected_token_index':len(expected),
                                               'primary':list(extra_ending),'secondary':list(suffix)}
-                    if (not shared and final and not row.get('observation_warnings')
-                            and jobs.counted_beat_retake(j,u)):
+                    replacement = None
+                    if not shared and final and not row.get('observation_warnings'):
+                        if jobs.counted_beat_retake(j,u):
+                            replacement = 'count_replacement_unconfirmed'
+                        elif jobs.copula_retake(j,u):
+                            replacement = 'copula_replacement_unconfirmed'
+                    if replacement:
                         # This is another attempt at the original corroborated
                         # repair. Both readers still need to clear the new take.
                         second_read = qa_cache.reading(u,row,other,{},confirming_observer)
                         if second_read['timing_valid'] and (
                                 comparison_tokens(first)!=comparison_tokens(u['text'])
                                 or not second_read['matches_reading']):
-                            shared.add('count_replacement_unconfirmed')
+                            shared.add(replacement)
                     if shared:
                         witness = {'pcm_sha256':row['pcm_sha256'],
                                    'observer_sha256':[key(observer),key(confirming_observer)]}
@@ -459,6 +471,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             witness['terminal_endings']=terminal_endings
                         if counted_beats:
                             witness['counted_beat_spans'] = counted_beats
+                        if copulas:
+                            witness['copula_spans'] = copulas
                         confirmed.append((u,shared,witness))
                         # Downgraded leads should not stop a search for higher-priority
                         # or earlier same-priority candidates.

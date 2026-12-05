@@ -120,6 +120,94 @@ def test_short_actor_opening_runs_through_retake_and_required_publication_checks
         assert result['status']=='needs_review' and not saved['automatic_retakes']
 
 
+@pytest.mark.parametrize('case',['confirmed','one_reader','bad_replacement','second_attempt'])
+def test_automatic_copula_recovery_preserves_source_and_uses_two_readers(tmp_path,monkeypatch,case):
+    from audiobook import qa,qa_cache
+    from audiobook.core import Store,loadjson
+    from audiobook.intake import inspect_source
+    from audiobook.planner import plan
+
+    source = tmp_path/'dialogue.txt'
+    source.write_text('“I think he’s sorry he missed the ferry,” said Mira.',encoding='utf-8')
+    roster = plan(inspect_source(source),{'full_cast':{}})['full_cast']['roles']
+    role, = (row['id'] for row in roster if row['id']!='narrator')
+    store = Store(tmp_path/'state')
+    output = tmp_path/'books'
+    output.mkdir()
+    jid = jobs.create(store,source,voice='cast:james-burke',output=output,
+                      policy={'full_cast':{'roles':{role:'cast:cave-johnson'}}})['job']
+    job = store.get(jid)
+    job['backend'] = {'fixture':'transport-only control'}
+    store.save(job)
+    unit, = (u for u in job['plan']['utterances'] if u['cast']['speaker']==role)
+    original = unit['text']
+    expanded = original.replace('he’s sorry','he is sorry')
+    assert expanded!=original
+    missing = original.replace('he’s sorry','he sorry')
+    requests = []
+    primary,secondary = Path('/fixture-one'),Path('/fixture-two')
+
+    def identity(_python,model,_worker):
+        return {'model_files':{'model.bin':model.name}}
+
+    def observe(store,current,units,python,model):
+        rows = []
+        for item in units:
+            receipt = jobs.valid_take(store,current,item,jobs.clip_key(item,current))
+            heard = item['text']
+            if item['id']==unit['id']:
+                seed = item.get('seed',42)
+                if seed==42:
+                    heard = missing if model==primary or case!='one_reader' else original
+                elif seed==43 and model==secondary and case in ('bad_replacement','second_attempt'):
+                    heard = missing
+                else:
+                    heard = expanded
+            rows.append({'utterance':item['id'],'text':heard,'pcm_sha256':receipt['sha256'],
+                         'audio_seconds':receipt['seconds'],'audio_samples':receipt['samples'],
+                         'segments':[{'start':0,'end':receipt['seconds'],'text':heard}]})
+        return rows,identity(python,model,None),{}
+
+    def subset(store,current,targets,python,model,_excluded,**options):
+        rows,checker,_ = observe(store,current,[item for item,_ in targets],python,model)
+        return checker,{row['utterance']:row for row in rows}
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,text,voice,seed=42):
+            requests.append((text,voice['reference_sha256'],seed))
+            pcm = (10000*np.sin(np.arange(RATE)*2*np.pi*(220+seed)/RATE)).astype('<i2').tobytes()
+            return validate_pcm(pcm)
+
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    monkeypatch.setattr(qa_cache,'observer_identity',identity)
+    monkeypatch.setattr(qa_cache,'observe',observe)
+    monkeypatch.setattr(qa_cache,'observe_subset',subset)
+    result = pipeline.run(store,jid,Path('/unused'),primary,secondary,max_retakes=2 if case=='second_attempt' else 1)
+    saved = store.get(jid)
+    final, = (u for u in saved['plan']['utterances'] if u['id']==unit['id'])
+    assert final['text']==original and final['cast']==unit['cast']
+    voice = saved['cast_voices'][role]['reference_sha256']
+    assert (original,voice,42) in requests
+    if case=='one_reader':
+        assert not saved['automatic_retakes'] and all(seed==42 for _,_,seed in requests)
+        return
+    attempts = [(text,reference,seed) for text,reference,seed in requests if seed!=42]
+    assert attempts==[(expanded,voice,seed) for seed in ((43,44) if case=='second_attempt' else (43,))]
+    assert saved['automatic_retakes'][0]['word_disagreement']['copula_spans']
+    new_voice = {**saved['cast_voices'][role],'reference_sha256':'f'*64}
+    assert jobs.planned_request(saved,final,new_voice)[0]==original
+    report = loadjson(store.path(saved)/f'qa-r{saved["revision"]}.json')
+    row = next(row for row in report['rows'] if row['utterance']==unit['id'])
+    if case=='bad_replacement':
+        assert result['status']=='needs_review' and qa.RETAKEN_COPULA_REVIEW in row['flags']
+    else:
+        assert result['status']=='ready' and jobs.verify_publication(jobs.final_path(saved),saved)
+        assert row['replacement_copula_confirmation']['matches_reading']
+
+
 @pytest.mark.parametrize('case',['confirmed','one_reader','bad_replacement','later_retry','uncertain_retry'])
 def test_epub_count_recovery_checks_the_same_value_and_both_new_readings(tmp_path,monkeypatch,case):
     from audiobook import qa,qa_cache

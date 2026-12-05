@@ -9,6 +9,7 @@ from .core import Error
 REVISION = 3
 QUOTE_RETAKE_FIELDS = ('unwrapped_quote_voice_sha256','narrated_repeat_voice_sha256')
 COUNT_RETAKE_FIELD = 'counted_beat_voice_sha256'
+COPULA_RETAKE_FIELD = 'predicative_copula_voice_sha256'
 WORD_JOINERS = "\ufeff\u2060"
 PUNCTUATION_LAYOUT = re.compile(r'(?<![\ufeff\u2060 \u200a])[\ufeff\u2060 \u200a]++[—…]')
 DROP_JOINERS = str.maketrans('', '', WORD_JOINERS)
@@ -108,6 +109,39 @@ def counted_beat_variant(unit, sites):
         text = text[:start] + readings[start,end] + text[end:]
         right = start
     return text if text != original and comparison_tokens(text)==comparison_tokens(original) else ''
+
+
+def copula_losses(unit, missing):
+    """Locate a contracted copula omitted at the same word site by both readers."""
+    from .speech_compare import PREDICATIVE_COPULA, comparison_tokens
+
+    if not missing or unit.get('performance') or unit.get('reaction') or unit.get('fragment_echo'):
+        return []
+    text = unit['text']
+    expected = comparison_tokens(text)
+    spans = []
+    for match in PREDICATIVE_COPULA.finditer(text):
+        before = comparison_tokens(text[:match.end(1)])
+        after = comparison_tokens(text[match.end():])
+        site = (len(before),len(before)+1,())
+        if before and after and site in missing and expected==[*before,'is',*after]:
+            spans.append(list(match.span()))
+    return spans
+
+
+def copula_variant(unit, spans):
+    """Expand only selected, unambiguous copulas in the synthesis request."""
+    from .speech_compare import PREDICATIVE_COPULA, comparison_tokens
+
+    original = unit['text']
+    planned = {match.span():match[1]+' is' for match in PREDICATIVE_COPULA.finditer(original)}
+    sites = [tuple(span) for span in spans]
+    if not sites or len(set(sites))!=len(sites) or any(site not in planned for site in sites):
+        return ''
+    text = original
+    for start,end in sorted(sites,reverse=True):
+        text = text[:start]+planned[start,end]+text[end:]
+    return text if comparison_tokens(text)==comparison_tokens(original) else ''
 
 
 def actor_quote(unit):

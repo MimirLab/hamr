@@ -3,7 +3,7 @@ import re,time,unicodedata
 from difflib import SequenceMatcher
 from .core import Error,loadjson,writejson,key,check_revision
 from .jobs import (clip_key,valid_take,summary,final_path,verify_publication,take_signature,take_selection,
-                   quote_retake,counted_beat_retake)
+                   quote_retake,counted_beat_retake,copula_retake)
 from .installation import command
 from .full_cast import effective_voice
 from .planner import count_words,SMALL,TENS,COUNT_RE
@@ -185,6 +185,7 @@ RETAKEN_ENDING_REVIEW = 'An independent speech check has yet to confirm the repl
 OPENING_REVIEW = 'ASR misses the opening words of the planned reading; inspect possible missing speech.'
 RETAKEN_OPENING_REVIEW = 'An independent speech check has yet to confirm the replacement opening words.'
 RETAKEN_COUNT_REVIEW = 'An independent speech check has yet to confirm the replacement count.'
+RETAKEN_COPULA_REVIEW = 'An independent speech check has yet to confirm the replacement wording.'
 SOURCE_LOSS_REVIEWS = {GAP_REVIEW, MEASUREMENT_REVIEW, CLAUSE_REVIEW, TAIL_REVIEW, OPENING_REVIEW}
 
 
@@ -237,6 +238,8 @@ def retaken_boundary_checks(job):
 def boundary_confirmation(job, unit, attempts):
     if counted_beat_retake(job,unit):
         return 'replacement_count_confirmation', RETAKEN_COUNT_REVIEW
+    if copula_retake(job,unit):
+        return 'replacement_copula_confirmation', RETAKEN_COPULA_REVIEW
     attempt = attempts.get((take_selection(unit),unit.get('seed',42)))
     if not attempt and quote_retake(job,unit):
         return 'replacement_ending_confirmation', RETAKEN_ENDING_REVIEW
@@ -245,10 +248,11 @@ def boundary_confirmation(job, unit, attempts):
 
 def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,model,saved,recheck):
     from .qa_cache import model_fingerprint, observe_subset, reading
-    from .speech_text import COUNT_RETAKE_FIELD, QUOTE_RETAKE_FIELDS
+    from .speech_text import COPULA_RETAKE_FIELD, COUNT_RETAKE_FIELD, QUOTE_RETAKE_FIELDS
 
     attempts = retaken_boundary_checks(job)
-    if not attempts and not any(any(field in row for field in (*QUOTE_RETAKE_FIELDS,COUNT_RETAKE_FIELD))
+    if not attempts and not any(any(field in row for field in (
+            *QUOTE_RETAKE_FIELDS,COUNT_RETAKE_FIELD,COPULA_RETAKE_FIELD))
                                 for row in job.get('automatic_retakes',())):
         return None
     candidates = []
