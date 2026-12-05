@@ -1,13 +1,13 @@
 from __future__ import annotations
 import argparse,json,os,signal,subprocess,sys,tempfile,time,wave
 from pathlib import Path
-from . import __version__,quote_timing
+from . import __version__
 from .core import Error,Store,RATE,atomic,digest,dumps,filehash,loadjson,writejson,key
 from .importers import inspect,cached_inspect
 from .planner import plan
 from .backend import Engine,doctor,save_voice,setup,setup_cuda,setup_profile
 from .cast import preference
-from .jobs import bind_speech,clip_key,cleanup,create,render,repair,speak,speak_text,summary,excerpt,valid_take
+from .jobs import bind_speech,clip_key,cleanup,create,render,repair,preview_take,summary,excerpt
 from .installation import command, shell_command
 
 
@@ -1135,22 +1135,14 @@ def dispatch(argv=None):
                     from .preview_compare import audition, read_controls
                     comparison = audition(s, j, u, read_controls(a.compare))
                 else:
-                    from .full_cast import effective_voice
-                    selected_voice = effective_voice(j,u)
                     k=clip_key(u,j)
-                    receipt=valid_take(s,j,u,k)
-                    cached = receipt is not None
-                    if cached:
-                        data=(s.root/'clips'/k/'audio.pcm').read_bytes()
-                    else:
-                        with Engine(s,j['backend']) as e:
-                            if quote_timing.active(j,u):
-                                data,receipt=quote_timing.render(s,j,u,k,
-                                    lambda text,options:speak_text(e,j,text,selected_voice,options))
-                            else:
-                                data,receipt=speak(e,u,selected_voice,j)
+                    data,receipt,cached=preview_take(s,j,u,k)
                     dest,checksum,presentation=save_passage_preview(s,j,u,data,receipt)
-                    emit({'schema_version':1,'preview':str(dest),'audio_sha256':checksum,'ready':False,'cached_recording':cached,'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],'receipt':receipt,'mastering':presentation},True)
+                    emit({'schema_version':1,'preview':str(dest),'audio_sha256':checksum,'ready':False,
+                          'cached_recording':cached,'clip_key':k,'plan_sha256':j['plan']['plan_sha256'],
+                          'backend_sha256':key(j['backend']),
+                          'sources':[b['locator'] for b in j['document']['blocks'] if b['id'] in u['sources']],
+                          'receipt':receipt,'mastering':presentation},True)
             if a.compare:
                 if jm:
                     emit(comparison,True)

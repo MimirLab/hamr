@@ -780,15 +780,16 @@ def generate_takes(engine,j,todo,parallel):
     finally: pool.shutdown(wait=True,cancel_futures=True)
 
 
-def generate_with_timing(store, job, selected, parallel, engine_session, *, record_timing):
-    def mode(unit):
-        if narration_retake.selection(job,unit):
-            return 'narration_context'
-        if continued_dialogue.selection(job,unit):
-            return 'continued_dialogue'
-        return 'quotation_timing' if quote_timing.active(job,unit) else None
+def take_timing(job, unit):
+    if narration_retake.selection(job,unit):
+        return 'narration_context'
+    if continued_dialogue.selection(job,unit):
+        return 'continued_dialogue'
+    return 'quotation_timing' if quote_timing.active(job,unit) else None
 
-    if not any(mode(unit) for unit,_ in selected):
+
+def generate_with_timing(store, job, selected, parallel, engine_session, *, record_timing):
+    if not any(take_timing(job,unit) for unit,_ in selected):
         context = engine_session.use(job['backend']) if engine_session else Engine(store,job['backend'])
         with context as engine:
             yield from generate_takes(engine,job,selected,parallel)
@@ -817,7 +818,7 @@ def generate_with_timing(store, job, selected, parallel, engine_session, *, reco
             prepare_timing_observers()
             return take
 
-        for timed, units in groupby(selected,lambda item:mode(item[0])):
+        for timed, units in groupby(selected,lambda item:take_timing(job,item[0])):
             if not timed:
                 with session.use(job['backend']) as engine:
                     yield from generate_takes(engine,job,units,parallel)
@@ -843,6 +844,14 @@ def generate_with_timing(store, job, selected, parallel, engine_session, *, reco
                     raise
                 receipt['request_wall_seconds']=time.monotonic()-started
                 yield unit,clip,data,receipt,0
+
+
+def preview_take(store, job, unit, clip):
+    """Read the committed take or render it through the book's speech path."""
+    if receipt := valid_take(store,job,unit,clip):
+        return (store.root/'clips'/clip/'audio.pcm').read_bytes(),receipt,True
+    [(_,_,data,receipt,_)] = generate_with_timing(store,job,[(unit,clip)],1,None,record_timing=lambda *_:None)
+    return data,receipt,False
 
 
 RENDER_PROGRESS_INTERVAL = 10

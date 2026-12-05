@@ -7,7 +7,7 @@ import wave
 from . import performance, speech_text
 from .backend import Engine, validate_request
 from .core import Error, RATE, atomic, digest, filehash, key, loadjson, writejson
-from .jobs import planned_request
+from .jobs import clip_key, planned_request, preview_take, take_timing, valid_take
 
 
 VARIANT_FIELDS = {'seed', 'instruction', 'markers', 'cfg_scale', 'frame_guidance',
@@ -97,6 +97,9 @@ def audition(store, job, unit, controls):
     from .full_cast import effective_voice
     voice, backend = effective_voice(job,unit), job['backend']
     cases = list(requests(unit, voice, backend, controls, job=job))
+    book_clip = clip_key(unit,job)
+    book_receipt = valid_take(store,job,unit,book_clip)
+    book_timing = take_timing(job,unit)
     root = store.path(job) / 'auditions'
     if root.is_symlink() or root.is_junction():
         raise Error('unsafe_path', 'The comparison directory cannot be a symlink or junction.')
@@ -106,16 +109,22 @@ def audition(store, job, unit, controls):
     with ExitStack() as stack:
         engine = None
         for name, text, options in cases:
-            request_key = key([backend, voice, text, options])
+            use_book = not controls[name] and (book_receipt or book_timing)
+            request_key = (key([book_clip,book_receipt and book_receipt['sha256'],book_timing]) if use_book
+                           else key([backend,voice,text,options]))
             if request_key not in rendered:
                 record = root / f'{request_key}.take.json'
                 take = saved_take(root, record, request_key)
                 if take:
                     reused_takes += 1
                 else:
-                    if engine is None:
-                        engine = stack.enter_context(Engine(store, backend))
-                    data, receipt = engine.speech(text, voice, **options)
+                    if use_book:
+                        data,receipt,from_book = preview_take(store,job,unit,book_clip)
+                        reused_takes += int(from_book)
+                    else:
+                        if engine is None:
+                            engine = stack.enter_context(Engine(store, backend))
+                        data,receipt = engine.speech(text,voice,**options)
                     buffer = BytesIO()
                     with wave.open(buffer, 'wb') as output:
                         output.setparams((1, 2, RATE, 0, 'NONE', 'not compressed'))
@@ -125,6 +134,8 @@ def audition(store, job, unit, controls):
                     filename = f'{audio_hash}.wav'
                     atomic(root / filename, audio)
                     take = {'file': filename, 'audio_sha256': audio_hash, 'receipt': receipt}
+                    if use_book:
+                        take.update(book_clip_key=book_clip,cached_recording=from_book)
                     writejson(record, {'take': take, 'sha256': key([request_key, take])})
                 rendered[request_key] = take
             takes.append({'name': name, **rendered[request_key]})

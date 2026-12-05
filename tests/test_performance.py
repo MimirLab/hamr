@@ -1480,7 +1480,7 @@ def test_queue_binds_preview_and_render_to_same_directed_request(tmp_path,monkey
     assert clip['control_request']==preview
     def unnecessary_engine(*args,**kwargs):
         pytest.fail('Preview must reuse the exact cached recording without loading Breeze.')
-    monkeypatch.setattr(cli,'Engine',unnecessary_engine)
+    monkeypatch.setattr(jobs,'Engine',unnecessary_engine)
     assert cli.main(['--home',str(store.root),'preview',job['id'],'--utterance',request,'--json'])==0
     reused=json.loads(capsys.readouterr().out)
     assert reused['cached_recording'] and reused['receipt']['sha256']==clip['sha256']
@@ -1497,7 +1497,7 @@ def test_passage_preview_preserves_prior_recordings(tmp_path, monkeypatch, capsy
             _, receipt = super().speech(text, voice, **options)
             return tone, {**receipt, **backend.validate_pcm(tone)[1]}
 
-    monkeypatch.setattr(cli, 'Engine', Engine)
+    monkeypatch.setattr(jobs, 'Engine', Engine)
 
     def audition(unit):
         assert cli.main([*command, unit]) == 0
@@ -1520,6 +1520,55 @@ def test_passage_preview_preserves_prior_recordings(tmp_path, monkeypatch, capsy
     assert other.read_bytes() == other_audio
     assert legacy.read_bytes() == b'previous audition'
     assert len(list(store.path(job).glob('preview-*.wav'))) == 3
+
+
+@pytest.mark.parametrize('mode', ['continued_dialogue','narration_context'])
+def test_book_preview_and_saved_comparison_follow_the_render_timing_path(tmp_path,monkeypatch,capsys,mode):
+    from audiobook import continued_dialogue,narration_retake
+
+    store,job=queued(tmp_path)
+    unit=job['plan']['utterances'][0]
+    bound={'binding':'a'*64,'side':0}
+    renderer = narration_retake if mode=='narration_context' else continued_dialogue
+    timed_pcm = TONE + TONE
+    calls = []
+
+    def timed(store,bound_job,option,synthesize):
+        assert option is bound
+        calls.append(bound_job['id'])
+        return timed_pcm,{**backend.validate_pcm(timed_pcm)[1],mode:{'binding':bound['binding']}}
+
+    monkeypatch.setattr(renderer,'selection',lambda j,u:bound if u['id']==unit['id'] else None)
+    monkeypatch.setattr(renderer,'render',timed)
+    command=['--home',str(store.root),'preview',job['id'],'--utterance',unit['id'],'--json']
+    assert cli.main(command)==0
+    preview=json.loads(capsys.readouterr().out)
+    assert not preview['cached_recording']
+    assert preview['receipt'][mode]['binding']==bound['binding']
+    assert not list((store.root/'clips').iterdir())
+    assert store.get(job['id'])==job
+
+    controls=tmp_path/'compares.json'
+    writejson(controls,{'Saved':{}})
+    assert cli.main([*command,'--compare',str(controls)])==0
+    comparison=json.loads(capsys.readouterr().out)
+    [audition]=loadjson(Path(comparison['manifest']))['takes']
+    assert not audition['cached_recording'] and audition['book_clip_key']==preview['clip_key']
+    assert audition['receipt']['sha256']==preview['receipt']['sha256']
+    assert len(calls)==2 and not list((store.root/'clips').iterdir())
+    assert store.get(job['id'])==job
+
+    jobs.render(store,job['id'],max_new_takes=1)
+    saved=store.get(job['id'])
+    clip=saved['clips'][unit['id']]
+    assert clip==preview['clip_key'] and len(calls)==3
+    assert jobs.valid_clip(store,clip)['sha256']==preview['receipt']['sha256']
+    assert cli.main([*command,'--compare',str(controls)])==0
+    comparison=json.loads(capsys.readouterr().out)
+    [audition]=loadjson(Path(comparison['manifest']))['takes']
+    assert audition['cached_recording'] and comparison['reused_takes']==1
+    assert audition['receipt']['sha256']==preview['receipt']['sha256']
+    assert len(calls)==3
 
 
 def test_preview_comparison_preserves_book_and_records_each_effective_request(tmp_path, monkeypatch, capsys):

@@ -221,7 +221,7 @@ To compare delivery before changing a book, save named settings in `takes.json` 
 hamr preview JOB --utterance u00003 --compare takes.json --play
 ```
 
-All variants start from the same bound passage, voice and engine. An empty object uses the saved take's settings. `instruction` replaces Breeze's text direction. Use `null` to clear it and `"markers": false` to remove optional vocal cues from the synthesis text while keeping the planned words. You can also override a signed 32-bit `seed`, `cfg_scale`, or a sampling setting from the list below. Each variant inherits any settings it omits. The command returns the WAV paths and a local manifest with the original source locations, the exact requests and audio hashes. Use `--json` to read the result in a script. Rerun the same command after an interruption to reuse completed takes that pass a hash check. Comparisons leave the job, render cache, and published book intact.
+All variants start from the same bound passage, voice and engine. An empty object uses the saved book recording when available and follows its timing and retake settings when a new recording is needed. `instruction` replaces Breeze's text direction. Use `null` to clear it and `"markers": false` to remove optional vocal cues from the synthesis text while keeping the planned words. You can also override a signed 32-bit `seed`, `cfg_scale`, or a sampling setting from the list below. Each variant inherits any settings it omits. The command returns the WAV paths and a local manifest with the original source locations, the exact requests and audio hashes. Use `--json` to read the result in a script. Rerun the same command after an interruption to reuse completed takes that pass a hash check. Comparisons leave the job, render cache, and published book intact.
 
 To keep an auditioned instruction on one saved passage, copy the source block ID and expected spoken text from `hamr show JOB --content`. Add the chosen instruction to the source-bound policy.
 
@@ -468,7 +468,7 @@ Hamr makes a new edition and keeps the previous one playable. When a saved take 
 
 Cast introductions are balanced separately for browsing. They are the clips you hear from the cast guide and `hamr voice sample CHARACTER --play`.
 
-Ordinary passage previews reuse a matching cached recording when available, without loading Breeze again. They use the same delivery policy against a consistent normal-voice playback reference, so a whisper stays quieter than ordinary speech. The advanced `preview --compare` workflow retains raw synthesis variants for diagnosing model settings; its recordings are distinct from the consumer preview.
+Ordinary passage previews use the book's render path for timing, continued dialogue, and contextual retakes. They reuse a matching cached recording when available. For playback, they apply the same delivery policy against a consistent normal-voice reference, so a whisper stays quieter than ordinary speech. Preview JSON identifies the saved plan, take key, and backend. The advanced `preview --compare` workflow saves raw synthesis variants for comparing model settings.
 
 ## Recovery and repair
 
