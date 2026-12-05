@@ -71,3 +71,19 @@ def test_compact_web_observation_keeps_every_printed_address_component():
     for changed in (source.replace('8042', '842'), source.replace('Top', 'top'), source.replace('Page=2', 'Page=3'),
                     source.replace('publisher', 'another'), source.replace('https:', 'http:')):
         assert comparison_tokens(notation_observation(expected, changed)) != comparison_tokens(expected)
+
+
+def test_partially_compact_url_matches_only_with_the_same_spoken_components():
+    address = 'https://www.publisher.invalid/author339'
+    expected = spoken_address(address)
+    readback = 'H-T-T-P-S colon slash slash www.publisher.invalid slash author339.'
+    for planned in (expected, expected.replace('S colon', 'S. Colon,').replace('slash slash', 'slash, slash.')):
+        assert comparison_tokens(notation_observation(planned, readback)) == comparison_tokens(expected)
+    for observed in ('HTTPS colon slash slash www dot publisher dot invalid slash author three three nine',
+                     'https colon slash slash www dot publisher dot invalid slash author 339'):
+        assert comparison_tokens(notation_observation(expected, observed)) == comparison_tokens(expected)
+        assert comparison_tokens(notation_observation(expected, observed.replace('publisher', 'publishers'))) != comparison_tokens(expected)
+    for altered in (readback.replace('colon', 'coins'), readback.replace('H-T-T-P-S', 'H-T-T-P'),
+                    readback.replace('339', '338'), readback.replace('author339', 'Author339'),
+                    readback.replace('slash slash', 'slash'), readback.replace('publisher', 'another')):
+        assert comparison_tokens(notation_observation(expected, altered)) != comparison_tokens(expected)

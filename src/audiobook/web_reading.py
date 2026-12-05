@@ -12,6 +12,18 @@ WEB_ADDRESS = re.compile(
     re.I | re.ASCII,
 )
 COMPACT_OBSERVATION = re.compile(r'(?<![\w@])https?://[^\s<>"“”‘’]+', re.I)
+SPEECH_SEPARATOR = r'[ \t,.:]+'
+PARTIAL_SEPARATOR = re.compile(SPEECH_SEPARATOR + 'slash' + SPEECH_SEPARATOR, re.I)
+SPOKEN_DOT = SPEECH_SEPARATOR + 'dot' + SPEECH_SEPARATOR
+HOST_DOT = re.compile(SPOKEN_DOT, re.I)
+PARTIAL_ADDRESS = re.compile(
+    rf'(?<![\w@])(?P<scheme>https?|h[- \t]t[- \t]t[- \t]p(?:[- \t]s)?)'
+    rf'{SPEECH_SEPARATOR}colon{SPEECH_SEPARATOR}slash{SPEECH_SEPARATOR}slash{SPEECH_SEPARATOR}'
+    rf'(?P<host>{LABEL}(?:(?:\.|{SPOKEN_DOT}){LABEL})+)'
+    rf'(?P<tail>(?:{SPEECH_SEPARATOR}slash{SPEECH_SEPARATOR}[a-z0-9._~%-]+(?:[ \t]+[0-9]+)?)*)'
+    r'(?![\w-])',
+    re.I | re.ASCII,
+)
 PART = re.compile(r'[A-Za-z]+|[0-9]+|.', re.ASCII)
 PUNCTUATION = {
     '.': 'dot', '/': 'slash', ':': 'colon', '-': 'hyphen', '_': 'underscore',
@@ -75,17 +87,23 @@ def decorative_divider(block):
 
 
 def compact_observation(expected, observed):
-    """Recover only a compact URL spelling that already matches the planned words."""
-    planned = expected.casefold()
-    if 'colon slash slash' not in planned or '://' not in observed:
+    """Recover compact address spellings with every planned component present."""
+    planned = re.sub(r'\W+', ' ', expected.casefold())
+    if 'colon slash slash' not in planned:
         return observed
 
-    def expand(match):
-        raw = match[0]
+    def exact_reading(raw):
         for address in dict.fromkeys((raw, raw.rstrip('.,;!?'))):
             spoken = spoken_address(address)
             if spoken and re.search(r'(?<!\w)' + re.escape(spoken.casefold()) + r'(?!\w)', planned):
                 return spoken + raw.removeprefix(address)
-        return raw
+        return None
 
-    return COMPACT_OBSERVATION.sub(expand, observed)
+    def partial_readback(match):
+        scheme = re.sub(r'[- \t]', '', match['scheme'])
+        host = HOST_DOT.sub('.', match['host'])
+        path = re.sub(r'[ \t]+(?=[0-9])', '', PARTIAL_SEPARATOR.sub('/', match['tail']))
+        return exact_reading(f'{scheme}://{host}{path}') or match[0]
+
+    observed = COMPACT_OBSERVATION.sub(lambda match: exact_reading(match[0]) or match[0], observed)
+    return PARTIAL_ADDRESS.sub(partial_readback, observed)
