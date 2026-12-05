@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v136'
+POLICY='bounded-english-composed-scale-typed-v137'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -138,7 +138,7 @@ HAVE_CONTRACTIONS = {word+"'ve":(word,'have') for word in
 PAST_PERFECT_CONTRACTION = re.compile(
     r"(?<![\w./'’\-‐‑])(I|you|he|she|it|we|they)['’]d"
     r"(?=[ \t]+(?:(?:already|just|never)[ \t]+)?"
-    r"(?:been|done|gone|had|helped|known|seen|taken|written)(?![\w/'’\-‐‑]|\.\w))",re.I)
+    r"(?:been|done|gone|had|helped|known|seen|taken|won|written)(?![\w/'’\-‐‑]|\.\w))",re.I)
 SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored','harbouring':'harboring',
                    'café':'cafe','cafés':'cafes','cádiz':'cadiz','señor':'senor',
                    'fulfilment':'fulfillment','fulfilments':'fulfillments',
