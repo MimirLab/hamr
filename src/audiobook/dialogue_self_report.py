@@ -39,6 +39,11 @@ MEDIATED_WORDS = re.compile(
     r"\b(?:read|unfolded|opened|played|started|saw|watched|studied|listened to|looked at)\b[ \t]+"
     r"(?:[\w’'-]+[ \t]+){0,5}(?:letter|note|sign|inscription|message|recording|voicemail|transcript|caption)\b",
     re.I)
+TAGGED_QUESTION = re.compile(
+    r'(?P<thought>(?:(?:…|\.\.\.)[ \t]*)?(?i:how|what|when|where|why|who|which|can|could|will|would|should'
+    r'|am|is|are|was|were|do|did|does|have|has|had|may|might)\b[^!?\n"“”]{1,140}\?)'
+    rf'[ \t]+(?P<actor>{ACTOR})[ \t]+thought'
+    r'(?=\.|,(?![ \t]+(?:and|or|but|then)\b)|[ \t]+as[ \t]+(?:he|she|they)\b|$)')
 
 
 def usable(block):
@@ -131,7 +136,7 @@ def marked_reaction_subject(text, start, names, roles):
     return opening,start,actor
 
 
-def mediated_reaction(blocks, index, text, start, scene, scenes):
+def nearby_mediated_words(blocks, index, text, start, scene, scenes):
     if MEDIATED_WORDS.search(text, max(0,start-240), start):
         return True
     if index:
@@ -141,7 +146,7 @@ def mediated_reaction(blocks, index, text, start, scene, scenes):
     return False
 
 
-def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=()):
+def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=(), tagged_questions=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -152,12 +157,13 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             continue
         text = visible_source(block)
         echo = SELF_ECHO.fullmatch(text)
+        tagged = TAGGED_QUESTION.match(text) if tagged_questions else None
         styles = {(row['source_start'],row['source_end']) for row in block.locator.get('inline_semantics',())
                   if (row['kind']=='font_style' and row.get('style') in ('italic','oblique')
                       or row['kind']=='emphasis' and row.get('element')=='em')}
         thought_starts = {start for start,end in styles if end==len(text)}
         thought_start = next(iter(thought_starts)) if len(thought_starts)==1 else None
-        if not echo and thought_start is None:
+        if not echo and not tagged and thought_start is None:
             continue
         scene = scenes[block.id]
         if scene not in cached_names:
@@ -165,7 +171,16 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
         names = cached_names[scene]
         if not names:
             continue
-        if echo and echo['lead'].strip().casefold()==echo['echo'].strip().rstrip('!?… .').casefold():
+        if (tagged and len(owners:=addressed_owners(tagged['actor'],names))==1
+                and not nearby_mediated_words(blocks,index,text,0,scene,scenes)):
+            actor, = owners
+            parts = [part(block,*tagged.span('thought'))]
+            proof = [part(block,0,tagged.end())]
+            report = part(block,tagged.start('actor'),tagged.end())
+            observed = {'verb':'thought','actor':tagged['actor'],'block':block.id,
+                        'mention_start':tagged.start('actor'),'mention_end':tagged.end('actor'),
+                        'reporting_parts':[report]}
+        elif echo and echo['lead'].strip().casefold()==echo['echo'].strip().rstrip('!?… .').casefold():
             pronoun = PRONOUN_OF_SELF[echo['reflexive'].casefold()]
             lead = echo.start('lead')+len(echo['lead'])-len(echo['lead'].lstrip())
             parts = [part(block,lead,echo.end('lead')),part(block,*echo.span('echo'))]
@@ -199,7 +214,7 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             observed = None
         elif (scene in reaction_scenes and thought_start
               and (reaction:=marked_reaction_subject(text,thought_start,names,roles))
-              and not mediated_reaction(blocks,index,text,thought_start,scene,scenes)):
+              and not nearby_mediated_words(blocks,index,text,thought_start,scene,scenes)):
             start,reaction_start,actor = reaction
             parts = [part(block,reaction_start,len(text))]
             proof = [part(block,start,len(text))]

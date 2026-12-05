@@ -10755,3 +10755,45 @@ def test_styled_reaction_does_not_take_words_from_a_letter_sign_or_recording(pre
                      for rule in ('faithful-404','faithful-405')]
     assert prior['full_cast']['quotation_fragments']==updated['full_cast']['quotation_fragments']
     assert any(unit['text']==source and unit['cast']['speaker']=='narrator' for unit in updated['utterances'])
+
+
+@pytest.mark.parametrize('report,expected',[
+    ('Ada thought, listening for the landing bell.',True),
+    ('Ada thought as she stepped off the boat.',True),
+    ('Ada thought about the landing before she left.',False),
+    ('The guide thought, looking over the chart.',False),
+])
+def test_unquoted_question_with_named_thought_tag_keeps_the_reporting_prose(report,expected):
+    thought = '… How did they get here?'
+    document = Document('A landing','epub','named-thought-question',[
+        Block('arrival','“Look at this,” said Ada.',{}),
+        Block('map',thought+' '+report,{}),
+    ])
+    prior,result = [plan(document,{'full_cast':True},rule_revision=rule)
+                    for rule in ('faithful-405','faithful-406')]
+    assert not any(row.get('quoted') is False for row in prior['full_cast']['quotation_fragments'])
+    fragments = [row for row in result['full_cast']['quotation_fragments'] if row.get('quoted') is False]
+    if expected:
+        fragment, = fragments
+        assert fragment['parts']==[{'block':'map','start':0,'end':len(thought)}]
+        assert any(unit['cast']['label']=='Ada' and unit['text']==thought for unit in result['utterances'])
+        assert any(unit['cast']['label']=='Narrator' and report in unit['text'] for unit in result['utterances'])
+    else:
+        assert not fragments
+
+
+@pytest.mark.parametrize('earlier,report',[
+    ('','Ada thought, then went back to the chart.'),
+    ('Ada unfolded Noor’s letter.','Ada thought.'),
+    ('Ada started the recording.','Ada thought as she stepped off the boat.'),
+])
+def test_named_thought_question_respects_other_sources_and_narrative_actions(earlier,report):
+    text = 'How did they get here? ' + report
+    blocks = [Block('arrival','“Look at this,” said Ada.',{})]
+    if earlier:
+        blocks.append(Block('earlier',earlier,{}))
+    blocks.append(Block('question',text,{}))
+    document = Document('A landing','epub','reported-or-mediated-question',blocks)
+    result = plan(document,{'full_cast':True},rule_revision='faithful-406')
+    assert not any(row.get('quoted') is False for row in result['full_cast']['quotation_fragments'])
+    assert any(unit['cast']['speaker']=='narrator' and unit['text']==text for unit in result['utterances'])
