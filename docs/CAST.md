@@ -222,6 +222,8 @@ An indirect report can identify an unnamed attendant, receptionist, concierge, o
 
 Dialogue tags retain printed names such as D’Angelo Hall and O’Neill, including when an attached report describes a sigh or a snort. An unpaired apostrophe in a mid-sentence elision such as “’cause” can be treated as part of the word when the surrounding quotation ranges still agree.
 
+When narration introduces a character by full name immediately before a dialogue tag uses their first name, Hamr can link the two forms. It checks for competing identities and saves both printed witnesses.
+
 A character can also identify themselves by name or be named in reply when they ask another character to recognize them. Hamr can use that exchange to keep one actor for the short and full names, including on the source-only path.
 
 A name and a description like “our visitor” can share one actor when the arrival and departure describe the same person. The link stays within that visit. A clear reply that repeats the character’s reason for coming can carry the same voice into an untagged line. The cast report retains the arrival, departure and exchange as source evidence.

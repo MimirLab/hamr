@@ -9172,3 +9172,40 @@ def test_speaker_label_excludes_the_unmarked_relative_object_report(description,
     assert role['label']==description
     assert source[quote['mention']['start']:quote['mention']['end']]==description
     assert any(boundary in item['text'] for item in current['utterances'] if item['cast']['speaker']=='narrator')
+
+
+@pytest.mark.parametrize(('extra','second_name','inserted','merge'),[
+    ('',None,False,True),
+    (' Mara took the chair next to him.',None,False,False),
+    ('','D’Angelo Reed',False,False),
+    ('',None,True,False),
+])
+def test_preceding_narrated_full_name_links_a_reported_first_name(extra,second_name,inserted,merge):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    blocks=[Block('anchor','“I’ll be upstairs,” said D’Angelo Hall.',{}),
+            Block('other','“I can wait,” said Mara.',{})]
+    if second_name:
+        blocks.append(Block('competitor',f'“I’m leaving,” said {second_name}.',{}))
+    intro='The curtain rose—there was D’Angelo Hall, arms folded. He shook his head.'+extra
+    blocks.append(Block('intro',intro,{}))
+    if inserted:
+        blocks.append(Block('in_between','The hall had been empty all day.',{}))
+    speech='“I saw it myself,” said D’Angelo.'
+    blocks.append(Block('speech',speech,{}))
+    doc=Document('The hall','text','narrated-full-name',blocks)
+    prior,current=[plan(doc,{'full_cast':True},rule_revision=r) for r in ('faithful-378',RULES)]
+    assert [word for take in prior['utterances'] for word in words(take['text'])]==[
+        word for take in current['utterances'] for word in words(take['text'])]
+    before,after=(item['full_cast']['quotation_fragments'][-1] for item in (prior,current))
+    assert before['parts']==after['parts']
+    cast=current['full_cast']
+    roles={item['id']:item for item in cast['roles']}
+    assert roles[after['speaker']]['label']==('D’Angelo Hall' if merge else 'D’Angelo')
+    assert len([row for row in cast['roles'] if row['label']=='D’Angelo'])==int(not merge)
+    if merge:
+        link,=[item for item in cast['identity_links'] if item['basis']=='introduced_full_name']
+        assert len(link['evidence'])==2
+        assert [part['block'] for part in link['evidence']]==['intro','speech']
+        assert 'D’Angelo' in roles[after['speaker']]['aliases']

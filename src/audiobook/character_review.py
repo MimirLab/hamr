@@ -721,6 +721,72 @@ def self_identified_first_names(scenes, reports, bindings):
     return links
 
 
+NARRATED_SPEAKER_NAME = re.compile(
+    rf'(?:^|[—–]|(?<=[.!?])[ \t]+)(?:[Tt]here (?:was|stood|sat))[ \t]+'
+    rf'(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{1,2}})(?=[ \t]*[,.;—–])')
+
+
+def introduced_first_names(scenes, reports, bindings, block_order):
+    """Join a reported first name to a unique full name in the preceding introduction."""
+    from .dialogue_context import protected_ownership
+
+    first_names = defaultdict(set)
+    names = []
+    for label,scope in bindings:
+        if scope is not None:
+            continue
+        names.append(label)
+        first,_,rest = label.partition(' ')
+        if rest and first not in TITLES:
+            first_names[first].add(label)
+    candidates = {first:next(iter(full)) for first,full in first_names.items()
+                  if len(full)==1 and (first,None) in bindings}
+    if not candidates:
+        return {}
+    alternatives = '|'.join(map(re.escape,sorted(names,key=lambda word:(-len(word),word))))
+    named_word = re.compile(rf"(?<![\w'’\-])(?:{alternatives})(?![\w\-]|['’](?!s\b))",re.I)
+    links = {}
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for row in quotes:
+            fragment = row['fragment']
+            report = reports.get(fragment['id'])
+            if (not report or report['basis']!='explicit_reporting_clause'
+                    or fragment.get('continued') or fragment.get('narrative_use')
+                    or not person_name(report['actor']) or report['reporting_start']<row['end']):
+                continue
+            short = normalize_name(report['actor'])
+            full = candidates.get(short)
+            if not full or bindings[short,None]==bindings[full,None]:
+                continue
+            index = bisect_right(offsets,row['start'])-1
+            if index==0:
+                continue
+            block,start,end = locations[index-1]
+            opening,quote_block_start,_ = locations[index]
+            if (block_order[opening.id]!=block_order[block.id]+1
+                    or text[quote_block_start:row['start']].strip() or end-start>650):
+                continue
+            introductions = list(NARRATED_SPEAKER_NAME.finditer(text[start:end]))
+            if len(introductions)!=1 or normalize_name(introductions[0]['name'])!=full:
+                continue
+            named = introductions[0]
+            tail = text[start+named.end():end]
+            if any(mark in tail for mark in '\"“”«»') or any(
+                    normalize_name(other[0]) not in (short,full) for other in named_word.finditer(tail)):
+                continue
+            proof = [
+                witness(locations,offsets,text,start+named.start('name'),end),
+                witness(locations,offsets,text,*report['scene_mention']),
+            ]
+            if (all(proof) and not protected_ownership(block,proof[0])
+                    and not protected_ownership(opening,proof[1])
+                    and all(digest(owner.source[part['start']:part['end']].encode())==part['sha256']
+                            for owner,part in zip((block,opening),proof))):
+                links.setdefault((short,full),(proof,'introduced_full_name'))
+    return links
+
+
 def name_questions(names, reports, scenes, bindings, fixed, *, distinct=None):
     families = defaultdict(list)
     for (folded,scope),label in names.items():

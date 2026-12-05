@@ -2496,6 +2496,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         for pair,proof in self_identified_first_names(scenes,identity_reports,bindings).items():
             source_aliases.setdefault(pair,proof)
+    if identity_revision>=263:
+        from .character_review import introduced_first_names
+
+        for pair,proof in introduced_first_names(scenes,identity_reports,bindings,block_order).items():
+            source_aliases.setdefault(pair,proof)
     contractions = {}
     if identity_revision>=87:
         from .dialogue_titles import title_contractions
@@ -2760,7 +2765,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .character_review import merge_alias
 
             for (short,long),(evidence,basis) in source_aliases.items():
-                preferred,alternate = ((long,short) if basis in ('addressed_full_name','self_identified_full_name')
+                preferred,alternate = ((long,short) if basis in ('addressed_full_name','self_identified_full_name',
+                                                                  'introduced_full_name')
                                        else (short,long))
                 original_roles = (bindings[preferred,None],bindings[alternate,None])
                 if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
