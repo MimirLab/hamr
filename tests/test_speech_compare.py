@@ -582,6 +582,18 @@ def test_title_and_farewell_compounds_keep_their_neighbors_and_words():
     assert c(compare(reported,'She was only feeling second hand surprise.'))!=c(reported)
 
 
+def test_hyphenated_bigwig_matches_the_same_word_in_context():
+    from audiobook.speech_compare import notation_observation
+
+    source = 'His big-wig friends had already arrived.'
+    heard = 'His bigwig friends had already arrived.'
+    assert c(notation_observation(source,heard))==c(source)
+    for expected,observed in ((source,'His bigwig colleagues had already arrived.'),
+                              ('She adjusted the big wig before leaving.',
+                               'She adjusted the bigwig before leaving.')):
+        assert c(notation_observation(expected,observed))!=c(expected)
+
+
 def test_treeline_spelling_keeps_the_surrounding_words():
     from audiobook.speech_compare import notation_observation
 

@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v125'
+POLICY='bounded-english-composed-scale-typed-v126'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -79,7 +79,8 @@ ACKNOWLEDGMENT = re.compile(r'(?<![\w‐‑-])(?:'+ACKNOWLEDGMENT_FORM+r')(?![\w
 COMPOUND_GAP = r'(?:[^\S\r\n]+|[-‐‑])?'
 COMPOUND_SPELLINGS_AT_BOUNDARY = {'harbor':r'harbou?r'}
 COMPOUND_FORMS=re.compile(r"(?<![\w'’\-‐‑])(?<!\w[./\\])(?:"
-    r'(?P<tonight>to[-‐‑]?night)|(?P<acknowledgment>'+ACKNOWLEDGMENT_FORM+r')|'+'|'.join(
+    r'(?P<tonight>to[-‐‑]?night)|(?P<bigwig>big[-‐‑]?wig)|'
+    r'(?P<acknowledgment>'+ACKNOWLEDGMENT_FORM+r')|'+'|'.join(
     rf'(?P<{first}{last}>{COMPOUND_SPELLINGS_AT_BOUNDARY.get(first,first)}{COMPOUND_GAP}{last})'
     for first,last in BOUNDARY_COMPOUNDS
 )+r")(?![\w'’\-‐‑])(?![./\\]\w)",re.I)
