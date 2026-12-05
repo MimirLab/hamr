@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v112'
+POLICY='bounded-english-composed-scale-typed-v113'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -109,8 +109,10 @@ TAKE_OBJECT_REDUCTION = re.compile(
     r"(?=[ \t]+(?i:away|back|down|in|off|out|up)\b)")
 PREDICATIVE_COPULA = re.compile(
     r"(?<![\w./'’\-‐‑])([^\W\d_]+)['’]s"
-    r"(?=[ \t]+(?i:(?:not[ \t]+)?(?:afraid|alive|asleep|awake|aware|ready|sorry))"
-    r"(?:[ \t]+(?i:about|for|he|I|it|of|she|that|they|to|we|you)\b|[ \t]*(?:[!?;]|\.(?!\w)|$)))")
+    r"(?=[ \t]+(?:(?i:not)[ \t]+)?"
+    r"(?:(?i:afraid|alive|asleep|awake|aware|ready|sorry)"
+    r"(?:[ \t]+(?i:about|for|he|I|it|of|she|that|they|to|we|you)\b|[ \t]*(?:[!?;]|\.(?!\w)|$))"
+    r"|the[ \t]+(?:depth|height|length|size|weight|width)[ \t]+of[ \t]+))")
 OBLIGATION_REDUCTION = re.compile(
     r"(?<![\w./'’\-‐‑])((?:I|you|we|they)(?:['’]ve|[ \t]+have)[ \t]+)gotta"
     r"(?=[ \t]+(?:ask|call|find|get|give|help|leave|let|show|take|tell|warn)"

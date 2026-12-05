@@ -405,6 +405,18 @@ def test_copula_reduction_only_applies_to_a_predicate():
     assert c("The captain's sorry she arrived.")!=c('The captain was sorry she arrived.')
 
 
+def test_measurement_predicate_uses_the_contracted_copula():
+    source = "The kitten’s the size of a wolf."
+    assert c(source) == c('The kitten is the size of a wolf.')
+    assert c(source) != c('The kitten is the size of a fox.')
+    assert c(source) != c('The kitten is not the size of a wolf.')
+    assert c("The gate's not the width of that doorway.") == c(
+        'The gate is not the width of that doorway.')
+    assert c("The gate's width surprised her.") != c('The gate is width surprised her.')
+    assert c("The model's The Size of Life label peeled.") != c(
+        'The model is The Size of Life label peeled.')
+
+
 def test_obligation_reduction_needs_an_auxiliary_and_a_verbal_object():
     assert c("You've gotta give me time.")==c('You have got to give me time.')
     assert c("We have gotta tell her.")==c('We have got to tell her.')
