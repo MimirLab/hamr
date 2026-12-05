@@ -9209,3 +9209,41 @@ def test_preceding_narrated_full_name_links_a_reported_first_name(extra,second_n
         assert len(link['evidence'])==2
         assert [part['block'] for part in link['evidence']]==['intro','speech']
         assert 'D’Angelo' in roles[after['speaker']]['aliases']
+
+
+@pytest.mark.parametrize(('arrival','appearance','contents','expected'),[
+    ('A thin, slick-haired man came out to greet them. His glasses had no lenses.',
+     'The man smiled brightly. “Welcome to the station!”', True, ['Elias Calder']),
+    ('A white-bearded, short old man scrambled out to catch her—',
+     '“Is it true?” He said eagerly. “Did you find the marker?”', True, ['Elias Calder','Elias Calder']),
+    ('A white-bearded, short old man followed her up the stairs—',
+     '“Is it true?” He said eagerly.', True, [None]),
+    ('A thin man came out to greet them.',
+     '“Is it true?” said Mara.', True, ['Mara']),
+    ('A thin man came out to greet them.',
+     'The man smiled brightly. “Welcome to the station!”', False, [None]),
+])
+def test_character_profile_identifies_the_new_arrival(arrival,appearance,contents,expected):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    blocks=[Block('arrival',arrival,{}),Block('name','Elias Calder',{}),
+            Block('level','Essence Level 66',{}),Block('class','Class: Wind Archmage',{})]
+    if contents:
+        blocks.append(Block('faction','Faction: Silver Coven.',{}))
+    blocks.append(Block('first_speech',appearance,{}))
+    doc=Document('The station','text','printed-character-profile',blocks)
+    prior,current=[plan(doc,{'full_cast':True},rule_revision=r) for r in ('faithful-379',RULES)]
+    assert [word for take in prior['utterances'] for word in words(take['text'])]==[
+        word for take in current['utterances'] for word in words(take['text'])]
+    cast=current['full_cast']
+    quoted=cast['quotation_fragments']
+    roles={item['id']:item['label'] for item in cast['roles']}
+    assert [roles.get(item['speaker']) for item in quoted]==expected
+    for quote in quoted:
+        if roles.get(quote['speaker'])=='Elias Calder':
+            witness=quote['attribution_witness']['parts']
+            assert [part['block'] for part in witness]==['arrival','name','level','class','faction','first_speech']
+            assert quote['basis']=='verified_cast_report'
+    assert all(unit['cast']['speaker']=='narrator' for unit in current['utterances']
+               if unit['text'] in ('Elias Calder','Essence Level sixty-six','Faction: Silver Coven.'))

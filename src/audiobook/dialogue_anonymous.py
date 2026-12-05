@@ -398,8 +398,73 @@ def indirect_staff_report(text, quote, previous, following, reports, witness, *,
                                       'reporting_end':beat.end(),'introduction_witness':continued}
 
 
+PROFILE_ROLE = r'(?P<role>man|woman|boy|girl|guard|attendant|soldier|worker|traveler|traveller)'
+PROFILE_INTRODUCTION = re.compile(
+    rf'\b(?:a|an)[ \t]+(?:[a-z-]+(?:,[ \t]*|[ \t]+)){{0,6}}{PROFILE_ROLE}\b'
+    r'[^.!?\"“”\n]{0,120}?\b(?:came out to greet|scrambled out to catch|stepped out to greet|'
+    r'stepped forward to greet|approached)\b',re.I)
+NAMED_CHARACTER_PROFILE = re.compile(
+    rf'(?:^|\n\n)(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{1,2}})[ \t]*\n\n'
+    r'Essence Level[ \t]*:?[ \t]+[1-9][0-9]{0,3}[ \t]*\n\n'
+    r'Class:[ \t]+[A-Za-z][^.!?\"“”\n]{1,65}\n\n'
+    r'Faction:[ \t]+[A-Za-z][^.!?\"“”\n]{1,65}\.?[ \t]*\n\n')
+PROFILE_SPEAKER_BEAT = re.compile(
+    rf'[ \t]*(?:The|the)[ \t]+(?:old[ \t]+|young[ \t]+)?{PROFILE_ROLE}[ \t]+'
+    r'(?:smiled|grinned|frowned|nodded)(?:[ \t]+[a-z]+ly)?\.[ \t]*')
+PROFILE_GENDER = {'man':'he','boy':'he','woman':'she','girl':'she'}
+
+
+def profiled_new_speaker(text, quote, previous, following, reports, witness):
+    """Use a printed identity panel between an arrival and that person's first reply."""
+    if not plain_quote(quote):
+        return
+    gap_start = max(0,quote.start-750,previous.end if previous else 0)
+    profiles = list(NAMED_CHARACTER_PROFILE.finditer(text,gap_start,quote.start))
+    if len(profiles)!=1:
+        return
+    profile, = profiles
+    if not person_name(profile['actor']):
+        return
+    prior_end = profile.start()
+    prior_start = text.rfind('\n\n',gap_start,prior_end)
+    prior_start = prior_start+2 if prior_start>=0 else gap_start
+    arrived = list(PROFILE_INTRODUCTION.finditer(text,prior_start,prior_end))
+    if len(arrived)!=1:
+        return
+    arrival, = arrived
+    role = arrival['role'].lower()
+    leading = PROFILE_SPEAKER_BEAT.fullmatch(text,profile.end(),quote.start)
+    tag = STAFF_PRONOUN_REPORT.match(text,quote.end)
+    existing = reports.get(quote)
+    if existing and (not tag or existing['actor'].casefold()!=tag['subject'].casefold()):
+        return
+    if leading and leading['role']!=role:
+        return
+    if not leading and (text[profile.end():quote.start].strip() or not tag
+                        or PROFILE_GENDER.get(role)!=tag['subject'].casefold()):
+        return
+    if tag and role in PROFILE_GENDER and PROFILE_GENDER[role]!=tag['subject'].casefold():
+        return
+    report_start = leading.start() if leading else tag.start()
+    report_end = tag.end() if tag else quote.start
+    proof = witness(arrival.start(),max(report_end,quote.end))
+    if len(proof)!=6:
+        return
+    report = {'quote':quote,'actor':profile['actor'],'verb':'said',
+              'mention_start':profile.start('actor'),'mention_end':profile.end('actor'),
+              'reporting_start':report_start,'reporting_end':report_end,'basis':'verified_cast_report',
+              'introduction_witness':proof}
+    reports[quote] = report
+    if (tag and following and following not in reports and plain_quote(following)
+            and not text[tag.end():following.start].strip()
+            and '\n' not in text[tag.end():following.start]
+            and len(all_proof:=witness(arrival.start(),following.end))==6):
+        reports[following] = {**report,'quote':following,'introduction_witness':all_proof}
+
+
 def observations(text, quotes, direct, witness, *, anonymous_replies=False, service_exchanges=False,
-                 first_anonymous_reply=False, indirect_staff_reports=False, returning_staff_reports=False):
+                 first_anonymous_reply=False, indirect_staff_reports=False, returning_staff_reports=False,
+                 profiled_speakers=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
@@ -410,6 +475,8 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False, serv
         if indirect_staff_reports:
             earlier = outer[index-2] if returning_staff_reports and index>=2 else None
             indirect_staff_report(text,quote,previous,following,reports,witness,earlier=earlier)
+        if profiled_speakers:
+            profiled_new_speaker(text,quote,previous,following,reports,witness)
         if quote in reports:
             continue
         if service_exchanges and (report:=service_courtesy(text,quote,previous,witness)):
