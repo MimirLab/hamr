@@ -10295,3 +10295,33 @@ def test_reported_mixed_sibling_retains_its_witnessed_closing_mark():
             for p in q['parts']]==[
                 '“The ferry is still running,"','"We can get to the pier before sunset?”',
                 '“We can ask the conductor.”','"Tickets are needed after five,"']
+
+
+@pytest.mark.parametrize(('beat','tag','verified'), [
+    ('Mira looked over her shoulder.', 'she said.', True),
+    ('Mira paused.', 'she said softly.', True),
+    ('Mira looked over his shoulder.', 'she said.', False),
+    ('Mira looked at Ivo.', 'she said.', False),
+])
+def test_local_pronoun_report_uses_a_named_beat_without_another_actor(beat,tag,verified):
+    paragraphs = [
+        '“Can we open the gate?” asked Ivo.',
+        f'{beat} “The latch is stuck,” {tag}',
+        '“Try the other handle,” said Mira.',
+    ]
+    doc = Document('The gate','text','local-pronoun-report',[
+        Block(str(index),text,{}) for index,text in enumerate(paragraphs)])
+    after = plan(doc,{'full_cast':True})
+    cast = after['full_cast']
+    roles = {r['id']:r['label'] for r in cast['roles']}
+    target = cast['quotation_fragments'][1]
+    witness = target.get('attribution_witness')
+    if verified:
+        assert roles[target['speaker']]=='Mira'
+        assert target['basis']=='verified_cast_report'
+        assert [p['block'] for p in witness['parts']]==['1']
+        prior = plan(doc,{'full_cast':True},rule_revision='faithful-400')
+        assert not prior['full_cast']['quotation_fragments'][1].get('attribution_witness')
+    else:
+        assert not witness
+    assert any(tag in u['text'] and u['cast']['speaker']=='narrator' for u in after['utterances'])

@@ -3880,6 +3880,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_addressed import addressed_conversation_turns
 
             handoffs = chain(handoffs,addressed_conversation_turns(sequence))
+        if identity_revision>=284:
+            from .dialogue_explanations import witnessed_local_reporting_subjects
+
+            handoffs = chain(handoffs,witnessed_local_reporting_subjects(sequence,reports))
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

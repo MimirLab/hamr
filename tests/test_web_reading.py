@@ -1,6 +1,6 @@
 from audiobook.core import Block, Document
 from audiobook.dialogue_identity import for_rules
-from audiobook.planner import RULES, plan
+from audiobook.planner import plan
 from audiobook.speech_compare import comparison_tokens, notation_observation
 from audiobook.web_reading import spoken_address
 
@@ -31,8 +31,8 @@ def test_visible_web_addresses_and_diamond_dividers_preserve_source_and_cast():
     book = Document('An address', 'epub', 'fixed-book-source', blocks)
     policy = {'full_cast': {}}
     old = plan(book, policy, rule_revision='faithful-395')
-    current = plan(book, policy)
-    assert for_rules(RULES) == for_rules('faithful-395')
+    current = plan(book, policy, rule_revision='faithful-396')
+    assert for_rules('faithful-396') == for_rules('faithful-395')
     assert current['full_cast']['quotation_fragments'] == old['full_cast']['quotation_fragments']
 
     rows = {row['block']: row for row in current['decisions']}

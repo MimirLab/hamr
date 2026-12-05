@@ -499,6 +499,10 @@ NAMED_REPORT_RESTART = re.compile(
     r'swallowed|paused|hesitated|took (?:a|another) breath|looked (?:up|down|away))\.[ \t]+'
     r'(?:(?:But|Then|Still|Nevertheless),?[ \t]+)?(?P<actor>(?i:he|she)) '
     r'(?:said|added|continued|resumed|insisted)(?: [a-z]+ly)?,[ \t]*')
+NAMED_REPORT_LEAD = re.compile(
+    rf'[ \t]*(?P<name>{REPORT_PERSON}) (?:paused|hesitated|nodded|sighed|'
+    r'took (?:a|another) breath|looked (?:up|down|away|back|over (?P<possessive>his|her) shoulder))'
+    r'\.[ \t]*')
 
 
 @dataclass(frozen=True)
@@ -695,6 +699,31 @@ def witnessed_named_report_after_pause(fragments, roles, blocks, order, speaker,
                 continue
         if proof:=_uninterrupted_proof(blocks[a:b+1],manual):
             yield [(resumed,who)],proof
+
+
+def witnessed_local_reporting_subjects(sequence, reports):
+    """Bind a pronoun speech tag to the only named actor in its opening beat."""
+    for group in sequence.turns.values():
+        if len(group) not in (1,2):
+            continue
+        first = group[0]
+        owner = first.get('speaker')
+        if not owner or first.get('basis')!='contextual_speaker':
+            continue
+        observed = reports.get(first['id'])
+        if not observed:
+            continue
+        row = _source_paragraph(tuple(group),first['scene'],sequence.blocks,sequence.order,sequence.manual)
+        if (not row or len(group)==2 and row.after.strip() or any(q.get('mixed_delimiters') for q in group)
+                or not (lead:=NAMED_REPORT_LEAD.fullmatch(row.before)) or not (tag:=row.tag())):
+            continue
+        pronoun = tag['actor'].casefold()
+        names = named_roles(sequence.roles,first['scene'])
+        if (observed['actor'].casefold()!=pronoun or lead['possessive'] not in (None,POSSESSIVE[pronoun])
+                or addressed_owners(lead['name'],names)!={owner}
+                or not compatible(sequence.roles[owner],pronoun) or vocative(row.words(0),names)==owner):
+            continue
+        yield [(first,owner)],_paragraph_proof((row,)),()
 
 
 def witnessed_conditions(fragments, roles, blocks, order, speaker, *, manual=None):
