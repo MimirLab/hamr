@@ -117,10 +117,11 @@ def check_words(store, job, disputes, roles, primary, python, model, coarse, *, 
     required = qa.retaken_boundary_checks(job)
     primary_model = qa_cache.model_fingerprint(primary)
     coarse_model = qa_cache.model_fingerprint(coarse) if coarse else None
-    saved_first = saved.get('first') if recheck else None
-    saved_confirmation = saved.get('second') if recheck else None
+    first_observer = saved.get('first') if recheck else None
+    confirmation_observer = saved.get('second') if recheck else None
     untimed, short, coarse_matches, compounds = [], [], [], []
     readings = {}
+    receipts = {}
     compound_matches = {}
     name_matches = set()
     forms = None
@@ -140,8 +141,9 @@ def check_words(store, job, disputes, roles, primary, python, model, coarse, *, 
         receipt = valid_take(store,job,unit,clip)
         if not receipt or receipt['sha256']!=row['pcm_sha256']:
             raise Error('qa_clip_changed','PCM changed before word timing could be checked.')
+        receipts[unit['id']] = (clip,receipt)
         # A cache-only recheck should spend its take budget on available evidence.
-        if saved_confirmation and qa_cache.read_observation(store,clip,receipt,saved_confirmation) is None:
+        if confirmation_observer and qa_cache.read_observation(store,clip,receipt,confirmation_observer) is None:
             continue
         raw = qa_cache.read_observation(store,clip,receipt,coarse) if coarse else None
         if name:
@@ -169,23 +171,47 @@ def check_words(store, job, disputes, roles, primary, python, model, coarse, *, 
                 compounds.append((unit,row))
                 compound_matches[unit['id']] = candidate
                 readings[unit['id']] = coarse,raw
-        elif saved_first and qa_cache.read_observation(store,clip,receipt,saved_first) is not None:
+        elif first_observer and qa_cache.read_observation(store,clip,receipt,first_observer) is not None:
             untimed.append((unit,row))
         elif row['audio_seconds']<=SHORT_TAKE_SECONDS:
             short.append((unit,row))
+    if not recheck:
+        try:
+            if readings or untimed or short:
+                confirmation_observer = qa_cache.observer_identity(python,Path(extra),WORKER)
+            if untimed or short:
+                first_observer = qa_cache.observer_identity(python,model,WORKER)
+        except (Error,OSError,ValueError):
+            # The observation stage can still use any valid reading it can obtain.
+            pass
     selected = []
-    clips = set()
+    new_work = set()
     # Reuse an exact readback first so one extra model can settle the passage.
     for unit,row in [*coarse_matches,*compounds,*untimed,*short]:
-        clip = clip_key(unit,job)
-        if not recheck and clip not in clips and len(clips)==MAX_TAKES:
-            continue
-        clips.add(clip)
+        uid = unit['id']
+        clip,receipt = receipts[uid]
+        if not recheck and clip not in new_work:
+            first_reading = readings.get(uid)
+            if first_reading is None and first_observer:
+                first_reading = (first_observer,qa_cache.read_observation(store,clip,receipt,first_observer))
+            needs_check = first_reading is None or first_reading[1] is None
+            if not needs_check:
+                identity,raw = first_reading
+                eligible = (uid in compound_matches or complete_timed_reading(
+                    unit,row,raw,roles,exact_names=uid in name_matches))
+                needs_check = eligible and (confirmation_observer is None or (
+                    qa_cache.model_fingerprint(confirmation_observer) not in
+                    {primary_model,qa_cache.model_fingerprint(identity)}
+                    and qa_cache.read_observation(store,clip,receipt,confirmation_observer) is None))
+            if needs_check:
+                if len(new_work)==MAX_TAKES:
+                    continue
+                new_work.add(clip)
         selected.append((unit,row))
     needs_word_boundaries = [(unit,row) for unit,row in selected if unit['id'] not in readings]
     first, observations = qa_cache.observe_subset(
         store,job,needs_word_boundaries,python,model,{primary_model},
-        label='Speech QA word timing',saved=saved.get('first'),recheck=recheck,stage='word_timing',worker=WORKER)
+        label='Speech QA word timing',saved=first_observer,recheck=recheck,stage='word_timing',worker=WORKER)
     readings.update({uid:(first,raw) for uid,raw in observations.items()})
     if not readings:
         return {}
@@ -200,7 +226,7 @@ def check_words(store, job, disputes, roles, primary, python, model, coarse, *, 
     second, confirmations = qa_cache.observe_subset(
         store,job,recovered,python,Path(extra) if extra else None,
         existing,
-        label='Speech QA independent word timing',saved=saved.get('second'),recheck=recheck,
+        label='Speech QA independent word timing',saved=confirmation_observer,recheck=recheck,
         stage='independent_word_timing',worker=WORKER)
     for unit,row in recovered:
         uid = unit['id']

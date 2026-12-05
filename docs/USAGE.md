@@ -407,6 +407,8 @@ Set `word_timing_model` in the state directory’s `speech-checks.json` to the a
 
 A comparison-only recheck can use all eligible saved readings with word timing, including longer takes that lack an ordinary timed readback. It performs the same checks on each exact recording.
 
+When a recognition run reaches its word-timing limit, another run can check the next eligible recordings. Saved confirmations and saved disagreements are reused for the exact take and observer.
+
 For a cast-name spelling dispute, both confirming transcripts must recover the exact planned spelling. Hamr keeps the flag when another transcript identifies a different cast member at the disputed name.
 
 For a compound printed as one word and anchored by an authored chapter title, three checks can agree on the whole passage while transcribing that word with a space. Hamr verifies the unique source occurrence and measures the waveform at the word boundary. A sustained quiet break or a plausible competing source phrase leaves the passage in review.

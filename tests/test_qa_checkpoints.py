@@ -300,6 +300,67 @@ def test_word_timed_names_preserve_competing_roles_and_require_literal_spellings
     assert loadjson(Path(replay['report']))['rows']==report['rows']
 
 
+@pytest.mark.parametrize('invalid_coarse',[False,True])
+def test_repeated_word_timing_checks_advance_past_cached_disagreements(case,monkeypatch,invalid_coarse):
+    from audiobook import checks_setup, qa_word_timing
+
+    store,jid,primary,_,_,clips = case
+    job = store.get(jid)
+    units = job['plan']['utterances'][:3]
+    for unit,place in zip(units,('door','landing','table'),strict=True):
+        unit['text'] = 'Lanterns burned softly beside the '+place+'.'
+        unit['protected_counts'] = []
+    job['plan']['utterances'] = units
+    store.save(job)
+    clips()
+    extra = store.root/'third-model'
+    extra.mkdir()
+    (extra/'model.bin').touch()
+    coarse_path = Path('/independent-model')
+    coarse = {'model_files':{'model.bin':'independent model'}}
+    timed = {**coarse,'word_timing_worker':True}
+    confirmation = {'model_files':{'model.bin':'third speech model'},'word_timing_worker':True}
+    monkeypatch.setattr(qa_word_timing,'MAX_TAKES',1)
+    monkeypatch.setattr(checks_setup,'configured',lambda _:{'word_timing_model':str(extra)})
+    def observer(_,model,worker):
+        if model==coarse_path:
+            return timed if worker==qa_word_timing.WORKER else coarse
+        return confirmation if model==extra else primary
+
+    def observation(text,end=2.8):
+        return {'text':text,'segments':[{'text':text,'start':0,'end':end,'avg_logprob':-.1}],'seconds':.1}
+
+    for unit in units:
+        take = clip_key(unit,job)
+        receipt = valid_clip(store,take)
+        cache.write_observation(store,take,receipt,primary,
+                                observation(unit['text'].replace('Lanterns','Candles')))
+        cache.write_observation(store,take,receipt,coarse,observation(unit['text'],8 if invalid_coarse else 2.8))
+
+    requested = []
+    def recognize(_,model,inputs,*,worker):
+        assert worker==qa_word_timing.WORKER
+        output = []
+        for item in inputs:
+            unit, = [u for u in units if u['id']==item['utterance']]
+            requested.append((model,unit['id']))
+            text = unit['text'].replace('Lanterns','Candles') if unit==units[0] else unit['text']
+            output.append(observation(text))
+        return output
+
+    monkeypatch.setattr(cache,'observer_identity',observer)
+    monkeypatch.setattr(cache,'recognize',recognize)
+    for remaining in (3,2,1,1):
+        result = qa(case,require_review=True,second_model=coarse_path)
+        assert result['flagged_passages']==remaining
+    rows = loadjson(Path(result['report']))['rows']
+    assert rows[0]['flags'] and 'word_timing_resolution' not in rows[0]
+    assert all(row['word_timing_resolution']['pcm_sha256']==row['pcm_sha256'] for row in rows[1:])
+    assert [uid for model,uid in requested if model==extra]==[u['id'] for u in units[int(invalid_coarse):]]
+    assert [uid for model,uid in requested if model==coarse_path]==(
+        [u['id'] for u in units] if invalid_coarse else [])
+
+
 def test_cache_only_word_timing_uses_every_bound_pair_on_long_recordings(case,monkeypatch):
     from audiobook.qa_word_timing import MAX_TAKES
 
